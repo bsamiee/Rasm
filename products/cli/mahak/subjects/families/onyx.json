@@ -1,7 +1,7 @@
 [
     {
         "name": "ambientcg-onyx-015",
-        "title": "Onyx 015_ambientCG",
+        "reference": "Onyx 015_ambientCG",
         "formed": [
             { "stage": "material_banded_stone", "base": "onyx" },
             { "stage": "material_abrasion", "base": "polished" }
@@ -9,7 +9,7 @@
     },
     {
         "name": "emerald-green",
-        "title": "Onyx Polished Marble Slab, Emerald Green_13123_Poliigon",
+        "reference": "Onyx Polished Marble Slab, Emerald Green_13123_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -27,7 +27,7 @@
     },
     {
         "name": "red-amber",
-        "title": "Onyx Polished Stone, Red Amber_13160_Poliigon",
+        "reference": "Onyx Polished Stone, Red Amber_13160_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_banded_stone", "base": "onyx_amber", "slabs": { "turn": 1.78 } },
@@ -36,7 +36,7 @@
     },
     {
         "name": "red-swirl",
-        "title": "Polished Red Onyx Stone, Amber_13161_Poliigon",
+        "reference": "Polished Red Onyx Stone, Amber_13161_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -58,7 +58,7 @@
     },
     {
         "name": "quartzite-black-gold",
-        "title": "Exotic Quartzite Polished Stone, Black And Gold_13118_Poliigon",
+        "reference": "Exotic Quartzite Polished Stone, Black And Gold_13118_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -81,7 +81,7 @@
     },
     {
         "name": "quartzite-honed-banded",
-        "title": "Quartzite Honed Banded Stone_13184_Poliigon",
+        "reference": "Quartzite Honed Banded Stone_13184_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_banded_stone", "base": "quartzite_banded" },

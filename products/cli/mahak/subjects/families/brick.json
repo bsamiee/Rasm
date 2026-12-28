@@ -1,7 +1,7 @@
 [
     {
         "name": "ribbed-terracotta",
-        "title": "Old Industrial Ribbed Running Bond Brick, Terracotta_12143_Poliigon",
+        "reference": "Old Industrial Ribbed Running Bond Brick, Terracotta_12143_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [0.5, 0.152], "joint": [0.018, 0.016], "depth": 0.02, "cell": "running", "scatter": [0.3, 0.03], "tolerance": "molded", "edge": "worn", "crown": "combed", "cut": [1, 1, 1] },
@@ -11,7 +11,7 @@
     },
     {
         "name": "perforated-clay",
-        "title": "Perforated Stretcher Bond Clay Brick Wall_12354_Poliigon",
+        "reference": "Perforated Stretcher Bond Clay Brick Wall_12354_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -27,7 +27,7 @@
     },
     {
         "name": "whitewashed-old",
-        "title": "Old Whitewashed Running Bond Brick_12225_Poliigon",
+        "reference": "Old Whitewashed Running Bond Brick_12225_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_fired_clay", "base": "soft_red", "units": { "size": [0.231, 0.078], "joint": [0.019, 0.02] }, "clays": { "red": { "color": [0.191, 0.062, 0.042], "body": { "matrix": { "porosity": 0.21 } } } } },
@@ -48,7 +48,7 @@
     },
     {
         "name": "peeling-paint",
-        "title": "Peeling Paint Running Bond Brick_12541_Poliigon",
+        "reference": "Peeling Paint Running Bond Brick_12541_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_fired_clay", "base": "handmade", "units": { "size": [0.245, 0.13], "joint": [0.014, 0.014], "cell": "english" }, "clays": { "red": { "color": [0.18, 0.063, 0.037] } } },
@@ -58,7 +58,7 @@
     },
     {
         "name": "polyhaven-factory-brick",
-        "title": "Factory Brick_Poly Haven",
+        "reference": "Factory Brick_Poly Haven",
         "width": 1.6,
         "formed": [
             {
@@ -73,7 +73,7 @@
     },
     {
         "name": "flemish-multicolor",
-        "title": "Old Flemish Bond Brick Wall, Multicolor_10101_Poliigon",
+        "reference": "Old Flemish Bond Brick Wall, Multicolor_10101_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_fired_clay", "base": "handmade", "units": { "size": [0.225, 0.0703], "joint": [0.013, 0.013] }, "clays": { "red": { "color": [0.1, 0.045, 0.034] } } },
@@ -89,7 +89,7 @@
     },
     {
         "name": "thick-mortar-red",
-        "title": "Old Thick Mortar Running Bond Brick Wall, Red_11451_Poliigon",
+        "reference": "Old Thick Mortar Running Bond Brick Wall, Red_11451_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_fired_clay", "base": "handmade", "units": { "size": [0.36, 0.112], "joint": [0.045, 0.04], "edge": "worn", "scatter": [0.15, 0.05] }, "clays": { "red": { "color": [0.15, 0.052, 0.032] } } },
@@ -98,7 +98,7 @@
     },
     {
         "name": "polyhaven-red-brick",
-        "title": "Red Brick_Poly Haven",
+        "reference": "Red Brick_Poly Haven",
         "width": 1.4,
         "formed": [
             { "stage": "material_fired_clay", "base": "molded", "units": { "size": [0.216, 0.0577], "joint": [0.015, 0.016] }, "clays": { "red": { "color": [0.226, 0.1, 0.066] } } },
@@ -107,7 +107,7 @@
     },
     {
         "name": "white-rough",
-        "title": "Rough Brick Wall, White_10347_Poliigon",
+        "reference": "Rough Brick Wall, White_10347_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [0.832, 0.306], "joint": [0.004, 0.006], "depth": 0.012, "cell": "running", "tolerance": "machined", "edge": "eased", "cut": [4, 4, 4] },
@@ -124,7 +124,7 @@
     },
     {
         "name": "wirecut-against-arch",
-        "title": "Sandfaced Arch Pattern Brick, Yellow_12527_Poliigon",
+        "reference": "Sandfaced Arch Pattern Brick, Yellow_12527_Poliigon",
         "width": 2.5,
         "missing": "Historical mismatch of wirecut brick against a sandfaced arch",
         "formed": [
@@ -134,7 +134,7 @@
     },
     {
         "name": "sandfaced-yellow",
-        "title": "Sandfaced Arch Pattern Brick, Yellow_12527_Poliigon",
+        "reference": "Sandfaced Arch Pattern Brick, Yellow_12527_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -149,7 +149,7 @@
     },
     {
         "name": "smooth-red",
-        "title": "Smooth Brick Wall, Red_10212_Poliigon",
+        "reference": "Smooth Brick Wall, Red_10212_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_fired_clay", "base": "pressed", "units": { "size": [0.2005, 0.0607], "joint": [0.0075, 0.009] }, "clays": { "red": { "color": [0.252, 0.115, 0.078] } } },
@@ -179,7 +179,7 @@
     },
     {
         "name": "spotted-red",
-        "title": "Spotted Running Bond Brick Wall, Red_12074_Poliigon",
+        "reference": "Spotted Running Bond Brick Wall, Red_12074_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_fired_clay", "base": "pressed", "units": { "size": [0.21, 0.068], "joint": [0.012, 0.012] }, "clays": { "red": { "color": [0.195, 0.054, 0.031] } }, "formings": ["sandfaced"] },
@@ -210,7 +210,7 @@
     },
     {
         "name": "header-bond-stacked",
-        "title": "Stacked Vertical Header Bond Brick Wall_12173_Poliigon",
+        "reference": "Stacked Vertical Header Bond Brick Wall_12173_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -224,7 +224,7 @@
     },
     {
         "name": "polyhaven-castle-brick-02-red",
-        "title": "Castle Brick 02 Red_Poly Haven",
+        "reference": "Castle Brick 02 Red_Poly Haven",
         "width": 1.5,
         "formed": [
             { "stage": "material_fired_clay", "base": "tumbled", "units": { "cell": "flemish", "size": [0.186, 0.052], "joint": [0.014, 0.014], "scatter": [0.1, 0.0] }, "clays": { "red": { "color": [0.165, 0.069, 0.045] } }, "formings": ["handmade"] },
@@ -234,7 +234,7 @@
     },
     {
         "name": "polyhaven-medieval-red-brick",
-        "title": "Medieval Red Brick_Poly Haven",
+        "reference": "Medieval Red Brick_Poly Haven",
         "width": 2.2,
         "formed": [
             { "stage": "material_fired_clay", "base": "tumbled", "units": { "size": [0.19, 0.054], "joint": [0.02, 0.02] }, "clays": { "red": { "color": [0.154, 0.075, 0.056] } }, "formings": ["handmade"] },
@@ -243,7 +243,7 @@
     },
     {
         "name": "old-scan",
-        "title": "Old Bricks_Textures",
+        "reference": "Old Bricks_Textures",
         "width": 2.1,
         "formed": [
             { "stage": "material_fired_clay", "base": "handmade", "units": { "size": [0.2, 0.065], "joint": [0.013, 0.013] }, "clays": { "red": { "color": [0.18, 0.09, 0.079] } } },
@@ -253,7 +253,7 @@
     },
     {
         "name": "eroded-brown",
-        "title": "Old Eroded Brick Wall, Brown_12172_Poliigon",
+        "reference": "Old Eroded Brick Wall, Brown_12172_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_fired_clay", "base": "tumbled", "units": { "cell": "flemish", "size": [0.16, 0.082], "joint": [0.014, 0.014] }, "clays": { "red": { "color": [0.143, 0.085, 0.065] } }, "formings": ["handmade"] },
@@ -262,7 +262,7 @@
     },
     {
         "name": "mossy-english",
-        "title": "Old Mossy English Bond Brick Wall_10103_Poliigon",
+        "reference": "Old Mossy English Bond Brick Wall_10103_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_fired_clay", "base": "sandfaced", "units": { "size": [0.29, 0.128], "joint": [0.016, 0.016], "cell": "english" }, "clays": { "limy": { "color": [0.374, 0.214, 0.13] } } },
@@ -273,7 +273,7 @@
     },
     {
         "name": "reclaimed-lime-mortar",
-        "title": "Old Reclaimed Running Bond Brick_12403_Poliigon",
+        "reference": "Old Reclaimed Running Bond Brick_12403_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_fired_clay", "base": "reclaimed", "units": { "size": [0.146, 0.043], "joint": [0.024, 0.024], "scatter": [0.32, 0.0] }, "clays": { "red": { "color": [0.279, 0.124, 0.067] } } },
@@ -304,7 +304,7 @@
     },
     {
         "name": "black-old",
-        "title": "Old Running Bond Brick Wall, Black_11543_Poliigon",
+        "reference": "Old Running Bond Brick Wall, Black_11543_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_fired_clay", "base": "clinker", "units": { "size": [0.155, 0.066], "joint": [0.013, 0.013], "cell": "running" }, "clays": { "iron_rich": { "color": [0.079, 0.063, 0.053] } } },
@@ -314,7 +314,7 @@
     },
     {
         "name": "old-running-red",
-        "title": "Old Running Bond Brick Wall, Red_12401_Poliigon",
+        "reference": "Old Running Bond Brick Wall, Red_12401_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_fired_clay", "base": "handmade", "units": { "size": [0.25, 0.075], "joint": [0.025, 0.022], "cell": "running" }, "clays": { "red": { "color": [0.121, 0.051, 0.034] } } },

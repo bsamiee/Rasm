@@ -26,15 +26,15 @@ def test_dwa_margin_piecewise_seam_at_50_and_storage_headroom_clipping() -> None
     assert tuple(formats.Dwa(level=level).margin for level in (0, 45, 50, 51, 100)) == (2048, 3488, 3648, 3752, 10024)
 
     extreme = numpy.array([[[-1e5, 0.5, 1e5, 1.0]]], dtype=numpy.float32)
-    half_plain = settled(Storage(depth=Depth.HALF).stored(extreme))
+    half_plain = Storage(depth=Depth.HALF).stored(extreme)
     numpy.testing.assert_array_equal(half_plain, [[[-65504.0, 0.5, 65504.0, 1.0]]])
 
     dwa50 = formats.Dwa(level=50)
-    half_dwa = settled(Storage(depth=Depth.HALF, compression=Some(dwa50)).stored(extreme))
+    half_dwa = Storage(depth=Depth.HALF, compression=Some(dwa50)).stored(extreme)
     bound = 65504.0 - dwa50.margin
     numpy.testing.assert_array_equal(half_dwa, [[[-bound, 0.5, bound, 1.0]]])
 
-    assert settled(Storage(depth=Depth.FLOAT).stored(extreme)) is extreme
+    assert Storage(depth=Depth.FLOAT).stored(extreme) is extreme
 
 
 def test_format_resolution_depth_validation_and_compressions(tmp_path: pathlib.Path) -> None:

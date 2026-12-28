@@ -15,26 +15,26 @@ import PyOpenColorIO
 from rasm.compositing.effects.inputs import entry_value
 from rasm.compositing.operations.blending import MODE, OPACITY, photoshop
 from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, LayerStack, StackLayer
-from rasm.compositing.stacks.service import LayerStackService, nested_tree
+from rasm.compositing.stacks.store import LayerStackService, nested_tree
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.interfaces.keys import grouped_value
-from rasm.nodes.interfaces.records import item_key
-from rasm.nodes.trees.ownership import owned
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.settings.contents import EditorSettings
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Coded, Depth, unassociated
 from rasm.rasters.files.documents import Document, DocumentLayers, LayerGroup, PixelLayer
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
-from rasm.render_outputs.paths.images import file_output_path
+from rasm.render.paths.images import file_output_path
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def document(stacking: LayerStackService, config: PyOpenColorIO.Config, view: DisplayView, scene: bpy.types.Scene, frame: Multilayer, depth: Depth) -> Outcome[Document]:
     """Reads a stack's composited layers and nested groups at the saved frame."""
-    stack_identity = stacking.identity
+    stack_identity = stacking.addon
     number = (
         option
         .of_optional(next(iter(frame.parts.values()), None))
@@ -43,9 +43,11 @@ def document(stacking: LayerStackService, config: PyOpenColorIO.Config, view: Di
         .bind(lambda text: catch(int, exception=ValueError)(text).map_error(partial(Fault.of, BlenderReason.REFUSED, frame.path)))
     )
 
-    def read_tree(tree: bpy.types.NodeTree, record: LayerStack, at: int, valued_reader: Callable[[Identifier], Outcome[Value]]) -> Outcome[tuple[DocumentLayers, NDArray[numpy.float32]]]:
+    def read_tree(
+        tree: bpy.types.NodeTree, record: LayerStack, at: int, valued_reader: Callable[[Identifier], Outcome[Value | EditorSettings]]
+    ) -> Outcome[tuple[DocumentLayers, NDArray[numpy.float32]]]:
         shown = frozenset(layer.key for layer, _ in record.composited())
-        nodes = owned(tree, stack_identity.manifest.id)
+        nodes = KeyedTree.of(tree, stack_identity.manifest.id).nodes
         path = (
             Seq(nodes.values())
             .try_pick(lambda node: option.of_optional(try_downcast(bpy.types.CompositorNodeOutputFile, node)))
@@ -64,7 +66,7 @@ def document(stacking: LayerStackService, config: PyOpenColorIO.Config, view: Di
                 return raw(name).bind(lambda pixels: view.form(config, pixels)).map(unassociated)
 
             def color(name: str) -> Outcome[tuple[NDArray[Coded], NDArray[Coded]]]:
-                return formed(name).bind(lambda pixels: combined(depth.coded(pixels[..., :3]), depth.coded(pixels[..., 3])).outcome)
+                return formed(name).map(lambda pixels: (depth.coded(pixels[..., :3]), depth.coded(pixels[..., 3])))
 
             def blend(layer: StackLayer) -> Outcome[tuple[object, float]]:
                 read = partial(item_key, layer.key, StackLayer.blend)
@@ -75,13 +77,13 @@ def document(stacking: LayerStackService, config: PyOpenColorIO.Config, view: Di
 
                 def grouped(inner: bpy.types.NodeTree) -> Outcome[LayerGroup]:
                     return combined(stacking.read(inner), blend(layer)).bind(
-                        lambda inner_record, mode: read_tree(inner, inner_record, at, partial(grouped_value, stack_identity.manifest.id, inner, nodes[layer.node])).map(
+                        lambda inner_record, mode: read_tree(inner, inner_record, at, partial(KeyedTree.of(inner, stack_identity.manifest.id).value, nodes[layer.node])).map(
                             lambda held: LayerGroup(name=layer.name, layers=held[0], mode=photoshop(str(mode[0])), opacity=mode[1], visible=visible)
                         )
                     )
 
                 def pictured() -> Outcome[PixelLayer]:
-                    mask = raw(layer.mask_part).bind(lambda pixels: depth.coded(pixels[..., 0])).map(Some) if layer.blend.masks or layer.matte else Ok(NOTHING)
+                    mask = raw(layer.mask_part).map(lambda pixels: Some(depth.coded(pixels[..., 0]))) if layer.blend.masks or layer.matte else Ok(NOTHING)
                     return combined(color(layer.key), mask, blend(layer)).map(
                         lambda alpha, mask_val, mode: PixelLayer(name=layer.name, color=alpha[0], alpha=alpha[1], mask=mask_val, mode=photoshop(str(mode[0])), opacity=mode[1], visible=visible)
                     )
@@ -99,8 +101,8 @@ def document(stacking: LayerStackService, config: PyOpenColorIO.Config, view: Di
     def composed(entry: bpy.types.SceneCompositorEffect, tree: bpy.types.NodeTree, record: LayerStack, at: int) -> Outcome[Document]:
         density = scene.render.ppm_factor / scene.render.ppm_base
         space = view.colorspace(config).to_result_with(partial(Fault.of, Reason.ABSENT, config, member=f"{view.display}/{view.view}"))
-        return combined(read_tree(tree, record, at, partial(entry_value, stack_identity, entry)), space).bind(
-            lambda layered_doc, space_obj: depth.coded(layered_doc[1]).map(lambda composite: Document(layers=layered_doc[0], composite=composite, colorspace=space_obj.getName(), density=density))
+        return combined(read_tree(tree, record, at, partial(entry_value, stack_identity, entry)), space).map(
+            lambda layered_doc, space_obj: Document(layers=layered_doc[0], composite=depth.coded(layered_doc[1]), colorspace=space_obj.getName(), density=density)
         )
 
     return stacking.head(scene).bind(lambda held: combined(stacking.read(held[1]), number).bind(partial(composed, held[0], held[1])))

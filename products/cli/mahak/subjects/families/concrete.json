@@ -1,14 +1,14 @@
 [
     {
         "name": "ambientcg-concrete-034",
-        "title": "Concrete 034_ambientCG",
+        "reference": "Concrete 034_ambientCG",
         "formed": [
             { "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.4975, 0.4975, 0.4975] }, "mottle": 0.05, "patch": 0.5, "relief": 0.0006 } }, "tool": { "direction": 0.0, "swing": 0.25, "bow": 0.6, "bead": 0.0006, "load": 0.35 }, "struck": 0.9 } } }
         ]
     },
     {
         "name": "mottled-wall",
-        "title": "Mottled Concrete Wall_12862_Poliigon",
+        "reference": "Mottled Concrete Wall_12862_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -24,7 +24,7 @@
     },
     {
         "name": "rough-weathered",
-        "title": "Weathered Rough Concrete Wall_12566_Poliigon",
+        "reference": "Weathered Rough Concrete Wall_12566_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -46,7 +46,7 @@
     },
     {
         "name": "exposed-aggregate",
-        "title": "Aggregate Concrete Wall, Beige_11171_Poliigon",
+        "reference": "Aggregate Concrete Wall, Beige_11171_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -80,12 +80,12 @@
     },
     {
         "name": "polyhaven-granular-concrete",
-        "title": "Granular Concrete_Poly Haven",
+        "reference": "Granular Concrete_Poly Haven",
         "formed": [{ "stage": "material_concrete", "base": "washed_gravel", "matrix": { "body": { "color": [0.152, 0.133, 0.1] } }, "aggregate": { "base": "concrete", "packing": { "volume": 0.4 } }, "exposure": { "recess": 0.0009, "fillet": 0.0004, "hold": 0.12 } }]
     },
     {
         "name": "polyhaven-gravel-embedded-concrete",
-        "title": "Gravel Embedded Concrete_Poly Haven",
+        "reference": "Gravel Embedded Concrete_Poly Haven",
         "formed": [
             {
                 "stage": "material_concrete",
@@ -110,10 +110,10 @@
             }
         ]
     },
-    { "name": "3d-printed", "title": "3D Printed Concrete Wall, White_13860_Poliigon", "width": 2.5, "formed": [{ "stage": "material_printed_wall", "base": "walled" }] },
+    { "name": "3d-printed", "reference": "3D Printed Concrete Wall, White_13860_Poliigon", "width": 2.5, "formed": [{ "stage": "material_printed_wall", "base": "walled" }] },
     {
         "name": "polyhaven-concrete-layers-02",
-        "title": "Concrete Layers 02_Poly Haven",
+        "reference": "Concrete Layers 02_Poly Haven",
         "formed": [
             {
                 "stage": "material_concrete",
@@ -129,13 +129,13 @@
     },
     {
         "name": "board-form-damaged",
-        "title": "Damaged Board Form Concrete Wall_12601_Poliigon",
+        "reference": "Damaged Board Form Concrete Wall_12601_Poliigon",
         "width": 2.5,
         "formed": [{ "stage": "material_concrete", "base": "torn_board_marked", "matrix": { "body": { "color": [0.474, 0.371, 0.294] } }, "cement": { "dryness": 0.22, "drying": { "share": 0.16, "size": 0.16, "border": 0.04, "stretch": 0.84 } } }]
     },
     {
         "name": "panel-grey",
-        "title": "Panel Concrete Wall, Grey_12852_Poliigon",
+        "reference": "Panel Concrete Wall, Grey_12852_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -154,7 +154,7 @@
     },
     {
         "name": "polyhaven-concrete-floor-worn-001",
-        "title": "Concrete Floor Worn 001_Poly Haven",
+        "reference": "Concrete Floor Worn 001_Poly Haven",
         "formed": [
             { "stage": "material_concrete", "base": "trowelled", "matrix": { "body": { "color": [0.089, 0.091, 0.085] } }, "cement": { "dryness": 0.15, "drying": { "share": 0.4, "size": 1.1, "border": 0.2 } }, "joints": { "width": 0.0 } },
             { "stage": "material_abrasion", "base": "trodden" },
@@ -163,7 +163,7 @@
     },
     {
         "name": "poured-floor",
-        "title": "Smooth Poured Concrete Floor_12989_Poliigon",
+        "reference": "Smooth Poured Concrete Floor_12989_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_concrete", "base": "trowelled", "matrix": { "body": { "color": [0.352, 0.272, 0.207] } }, "cement": { "dryness": 0.2, "drying": { "share": 0.4, "size": 0.8, "border": 0.2 } }, "joints": { "width": 0.0 } },

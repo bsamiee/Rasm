@@ -2,9 +2,9 @@
 
 import numpy
 from numpy.typing import NDArray
+from rasm.rasters.frames import Quad
 
 from rasm.rasters.color.charts import ChartPlacement, PublishedChart
-from rasm.rasters.geometry.frames import Quad
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
 from rasm.testing.outcomes import settled

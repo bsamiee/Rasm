@@ -1,7 +1,7 @@
 [
     {
         "name": "galvanized-corrugated",
-        "title": "Galvanized Corrugated Metal, Gray_11184_Poliigon",
+        "reference": "Galvanized Corrugated Metal, Gray_11184_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_profile", "base": "corrugated" },
@@ -12,7 +12,7 @@
     },
     {
         "name": "crosshatched",
-        "title": "Crosshatched Zinc Metal_13373_Poliigon",
+        "reference": "Crosshatched Zinc Metal_13373_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "zinc" },

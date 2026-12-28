@@ -5,33 +5,33 @@ from typing import Literal
 import bpy
 
 from rasm.materials.surfaces.closures import ports
-from rasm.nodes.expressions.terms import Expr, Term, vector
+from rasm.nodes.expressions.values import Expr, Input, vector_math
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def bump(height: Term, /, *, distance: Term = None, strength: Term = None, normal: Term = None, filter_width: Term = None, invert: bool = False) -> Expr:
+def bump(height: Input, /, *, distance: Input = None, strength: Input = None, normal: Input = None, filter_width: Input = None, invert: bool = False) -> Expr:
     """Perturbs a normal using a scene-unit distance and a constant pixel filter width."""
     inputs = (("Height", height), ("Distance", distance), ("Strength", strength), ("Normal", normal), ("Filter Width", filter_width))
     return Expr(kind=bpy.types.ShaderNodeBump, inputs=tuple(ports(inputs).items()), members={"invert": invert}, socket=0, socket_type=bpy.types.NodeSocketVector)
 
 
-def displacement(height: Term, /, *, scale: Term, midlevel: Term = 0.0, space: Literal["OBJECT", "WORLD"] = "OBJECT") -> Expr:
+def displacement(height: Input, /, *, scale: Input, midlevel: Input = 0.0, space: Literal["OBJECT", "WORLD"] = "OBJECT") -> Expr:
     """Converts signed height to native displacement in object or world units."""
     return Expr.of(bpy.types.ShaderNodeDisplacement, height, midlevel, scale, socket_type=bpy.types.NodeSocketVector, members={"space": space})
 
 
 def tangent_normal(
-    color: Term, /, *, uv_map: str = "", strength: Term = 1.0, convention: Literal["OPENGL", "DIRECTX"] = "OPENGL", base: Literal["ORIGINAL", "DISPLACED"] | None = None, signed: bool = False
+    color: Input, /, *, uv_map: str = "", strength: Input = 1.0, convention: Literal["OPENGL", "DIRECTX"] = "OPENGL", base: Literal["ORIGINAL", "DISPLACED"] | None = None, signed: bool = False
 ) -> Expr:
     """Decodes a tangent normal in the named UV frame using Blender's handedness and base install_surface."""
-    encoded = vector("MULTIPLY_ADD", color, (0.5, 0.5, 0.5), (0.5, 0.5, 0.5)) if signed else color
+    encoded = vector_math("MULTIPLY_ADD", color, (0.5, 0.5, 0.5), (0.5, 0.5, 0.5)) if signed else color
     return Expr.of(
         bpy.types.ShaderNodeNormalMap, strength, encoded, socket_type=bpy.types.NodeSocketVector, members={"uv_map": uv_map, "convention": convention, **({"base": base} if base is not None else {})}
     )
 
 
-def shading_vector(value: Term, /, *, vector_type: Literal["VECTOR", "NORMAL"], to: Literal["OBJECT", "WORLD"]) -> Expr:
+def shading_vector(value: Input, /, *, vector_type: Literal["VECTOR", "NORMAL"], to: Literal["OBJECT", "WORLD"]) -> Expr:
     """Transforms a shading direction or normal between world and object space."""
     return Expr.of(
         bpy.types.ShaderNodeVectorTransform,

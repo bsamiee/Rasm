@@ -1,7 +1,7 @@
 [
     {
         "name": "polyhaven-laminate-floor-02",
-        "title": "Laminate Floor 02_Poly Haven",
+        "reference": "Laminate Floor 02_Poly Haven",
         "width": 1.6999999284744263,
         "formed": [
             { "stage": "material_units", "base": "plank_floor" },

@@ -1,4 +1,4 @@
-"""The shuffled trials of a comparison: pairs of both sides, the same pairs with sides swapped, two real ones and a degraded one."""
+"""The shuffled trials of a comparison: pairs of both sides, the same pairs with sides swapped, and controls whose answer is known."""
 
 from collections import Counter
 from collections.abc import Iterable, Iterator
@@ -9,10 +9,9 @@ import msgspec
 import numpy
 
 from rasm.mahak.comparisons.pictures import Codes
-from rasm.mahak.rubric.attributes import TRIALS
 from rasm.mahak.views.frames import differences, Frame
+from rasm.mahak.views.matching import shared
 from rasm.mahak.views.shots import CROP
-from rasm.mahak.views.windows import shared
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -47,27 +46,35 @@ class Pair(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def trials(matched: Iterable[tuple[Frame, Frame]], draw: numpy.random.Generator, /, *, real: bool) -> tuple[Pair, ...]:
-    """Mixes test pairs, their swaps and, where the reference is `real`, its controls, without exposing their roles.
+def trials(matched: Iterable[tuple[Frame, Frame]], real: Iterable[Frame], draw: numpy.random.Generator, /, *, most: int, repeats: bool = True) -> tuple[Pair, ...]:
+    """Mixes test pairs, their swaps and controls, without exposing their roles.
+
+    The controls are pairs of `real` pictures, and one reference picture beside its own spoiled copy, on either side
+    in turn, so a judge that answers by the side is sure to miss one of them.
+
+    Args:
+        matched: Pictures of both sides beside each other, and crops of them.
+        real: Pictures of a real reference to show beside each other, none beside a made one.
+        draw: Random stream of the study.
+        most: Test pairs to show at most.
+        repeats: Whether a sample is shown again once every other one was, and controls beside them. An anchor takes neither.
 
     Returns:
-        Pairs in the order a judge sees them. Test pairs show as many different samples as both sides hold before one comes back, crops at native size first.
+        Pairs in the order a judge sees them. Test pairs show as many different samples as both sides hold before one comes back, each first in a crop at native size where it has one.
     """
     visible = tuple(pair for pair in matched if pair[0].channel is None and pair[0].content != pair[1].content)
-    crops = tuple(pair for pair in visible if pair[0].crop)
-    native = tuple(pair for pair in crops if all((frame.resolution or 0) >= CROP for frame in pair))
-    distinct = {pair[0].identity: pair for pair in {pair[1].identity: pair for pair in native or crops or visible}.values()}
-    shuffled = tuple(tuple(distinct.values())[at] for at in draw.permutation(len(distinct)))
+    distinct = tuple({pair[0].identity: pair for pair in {pair[1].identity: pair for pair in visible}.values()}.values())
+    shuffled = sorted((distinct[at] for at in draw.permutation(len(distinct))), key=lambda pair: not pair[0].crop or min(frame.resolution or 0 for frame in pair) < CROP)
     ranks = tuple(map(max, _repeats(own.sample for own, _ in shuffled), _repeats(other.sample for _, other in shuffled)))
-    chosen = tuple(pair for _, pair in sorted(zip(ranks, shuffled, strict=True), key=lambda row: (row[0], row[1][0].view is not None)))[:TRIALS]
+    chosen = tuple(pair for rank, pair in sorted(zip(ranks, shuffled, strict=True), key=lambda row: row[0]) if repeats or not rank)[:most]
 
     tests = tuple((Role.TEST, own.file, other.file, bool(draw.integers(2)), at) for at, (own, other) in enumerate(chosen))
     swaps = tuple((Role.SWAPPED, own, other, not turned, at) for _, own, other, turned, at in tests)
-    originals = tuple(other for _, other in shuffled if real)
-    alike = ((first, second) for first, second in combinations(originals, 2) if (first.view, first.light, first.setting) == (second.view, second.light, second.setting) and _level(first, second))
+    originals = tuple(frame for frame in real if frame.channel is None)
+    alike = ((first, second) for first, second in combinations([originals[at] for at in draw.permutation(len(originals))], 2) if _level(first, second))
     controls = (
         *((Role.REFERENCE, first.file, second.file, bool(draw.integers(2)), -1) for first, second in islice(alike, 2)),
-        *((Role.DEGRADED, frame.file, frame.file, bool(draw.integers(2)), -1) for frame in originals[:1]),
+        *((Role.DEGRADED, other.file, other.file, turned, -1) for _, other in chosen[:1] if repeats for turned in (False, True)),
     )
     rows = (*tests, *swaps, *controls)
     order = tuple(rows[at] for at in draw.permutation(len(rows)))
@@ -86,7 +93,14 @@ def trials(matched: Iterable[tuple[Frame, Frame]], draw: numpy.random.Generator,
 
 
 def independent(pairs: Iterable[tuple[Frame, Frame]], /) -> int:
-    """Counts pairs whose samples no earlier one of them has shown. Two crops of one photograph prove no more than one."""
+    """Counts pairs whose samples no earlier one of them has shown.
+
+    On a real side a sample is one piece, however many photographs and crops show it. On a made side it is one place
+    of the surface, as a design is a population of places.
+
+    Returns:
+        The number of such pairs, which is what a count of them proves.
+    """
     seen: tuple[frozenset[str], frozenset[str], int] = frozenset(), frozenset(), 0
     for own, other in pairs:
         made, real, count = seen
@@ -109,6 +123,7 @@ def _repeats(samples: Iterable[str], /) -> Iterator[int]:
 
 
 def _level(first: Frame, second: Frame, /) -> bool:
-    """Whether two pictures already show the same meters at the same size."""
-    pair = None if differences(first, second) else shared(first, second)
+    """Whether two pictures already show the same meters at the same size in one view and light."""
+    alike = (first.view, first.light, first.setting) == (second.view, second.light, second.setting) and not differences(first, second)
+    pair = shared(first, second) if alike else None
     return pair is not None and all((cut.columns, cut.rows) == (frame.columns, frame.rows) for cut, frame in zip(pair, (first, second), strict=True))

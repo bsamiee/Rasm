@@ -7,51 +7,51 @@ import msgspec
 
 from rasm.materials.weathering.events import Exposed
 from rasm.materials.weathering.transport import Exposure, Flow, Pores, simulate, Solute, transport, Wetting
-from rasm.nodes.expressions.terms import boolean_math, Expr, math, positive, Scalar, Term, vector
-from rasm.nodes.geometry.fields import POSITION
-from rasm.nodes.geometry.matrices import inverted, transform, transformed
-from rasm.nodes.geometry.meshes import joined
-from rasm.nodes.geometry.queries import located, placed, raycast, receiver_transform
-from rasm.nodes.graphs.groups import grouped
+from rasm.nodes.expressions.matrices import combine_transform, invert_matrix, transform_direction, transform_point
+from rasm.nodes.expressions.values import boolean_math, Expr, Input, math, positive, vector_math
+from rasm.nodes.geometry.attributes import POSITION
+from rasm.nodes.geometry.meshes import join_geometry
+from rasm.nodes.geometry.queries import object_geometry, raycast, self_object_transform, transform_geometry
+from rasm.nodes.groups.functions import node_group
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Seconds = Annotated[Scalar, bpy.types.NodeSocketFloatTimeAbsolute, msgspec.Meta(ge=0.0)]
+type Seconds = Annotated[Input[float], bpy.types.NodeSocketFloatTimeAbsolute, msgspec.Meta(ge=0.0)]
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def rainfall(geometry: Expr, shelter: Term, wind: Term, reach: Scalar, gusts: Scalar, /) -> Expr:
+def rainfall(geometry: Expr, shelter: Input, wind: Input, reach: Input[float], gusts: Input[float], /) -> Expr:
     """Rain a face receives over what open level ground does, nothing where the mesh or a shelter stands in its way."""
-    receiver = receiver_transform()
+    receiver = self_object_transform()
     upright = Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=bpy.types.NodeSocketVector)
-    covector = Expr.of(bpy.types.FunctionNodeTransposeMatrix, inverted(receiver), socket_type=bpy.types.NodeSocketMatrix)
-    normal = vector("NORMALIZE", transformed(upright, covector, kind=bpy.types.FunctionNodeTransformDirection))
-    toward = vector("SUBTRACT", (0.0, 0.0, 1.0), wind)
-    start = transformed(POSITION, receiver) + normal * 0.001
-    ways = joined(placed(geometry, receiver), located(shelter, transform()))
-    covered = raycast(ways, start, vector("SCALE", vector("NORMALIZE", toward), reach))
-    arriving = positive(vector("DOT_PRODUCT", normal, toward)) + (1.0 - abs(normal["Z"])) * gusts
+    covector = Expr.of(bpy.types.FunctionNodeTransposeMatrix, invert_matrix(receiver), socket_type=bpy.types.NodeSocketMatrix)
+    normal = vector_math("NORMALIZE", transform_direction(upright, covector))
+    toward = vector_math("SUBTRACT", (0.0, 0.0, 1.0), wind)
+    start = transform_point(POSITION, receiver) + normal * 0.001
+    ways = join_geometry(transform_geometry(geometry, receiver), object_geometry(shelter, combine_transform()))
+    covered = raycast(ways, start, vector_math("SCALE", vector_math("NORMALIZE", toward), reach))
+    arriving = positive(vector_math("DOT_PRODUCT", normal, toward)) + (1.0 - abs(normal["Z"])) * gusts
     return arriving * boolean_math("NOT", covered)
 
 
-@grouped(
-    kind=bpy.types.GeometryNodeTree, members={"is_modifier": True, "description": "Rain runs over the mesh as the animation plays, soaks in and leaves salt where it dries", "color_tag": "GEOMETRY"}
+@node_group(
+    bpy.types.GeometryNodeTree, members={"is_modifier": True, "description": "Rain runs over the mesh as the animation plays, soaks in and leaves salt where it dries", "color_tag": "GEOMETRY"}
 )
 def storm(
     geometry: Annotated[Expr, bpy.types.NodeSocketGeometry],
     /,
     *,
-    rain: Annotated[Scalar, msgspec.Meta(ge=0.0, description="Depth of rain that falls on open level ground", extra={"unit": "m", "usual": (0.001, 0.08)})] = 0.012,
+    rain: Annotated[Input[float], msgspec.Meta(ge=0.0, description="Depth of rain that falls on open level ground", extra={"unit": "m", "usual": (0.001, 0.08)})] = 0.012,
     duration: Annotated[Seconds, msgspec.Meta(description="Time it falls over, after which the mesh dries")] = 1800.0,
-    pace: Annotated[Scalar, msgspec.Meta(ge=0.0, description="Seconds of weather in each second of animation")] = 240.0,
-    wind: Annotated[Term, bpy.types.NodeSocketVector, msgspec.Meta(description="Meters rain drifts sideways for each meter it falls, in the world")] = (0.0, 0.0, 0.0),
-    gusts: Annotated[Scalar, bpy.types.NodeSocketFloatFactor, msgspec.Meta(ge=0.0, le=1.0, description="Share of the rain gusts throw against upright faces")] = 0.25,
-    evaporation: Annotated[Scalar, msgspec.Meta(ge=0.0, description="Depth a wet face loses in a second, in meters")] = 6.0e-8,
+    pace: Annotated[Input[float], msgspec.Meta(ge=0.0, description="Seconds of weather in each second of animation")] = 240.0,
+    wind: Annotated[Input, bpy.types.NodeSocketVector, msgspec.Meta(description="Meters rain drifts sideways for each meter it falls, in the world")] = (0.0, 0.0, 0.0),
+    gusts: Annotated[Input[float], bpy.types.NodeSocketFloatFactor, msgspec.Meta(ge=0.0, le=1.0, description="Share of the rain gusts throw against upright faces")] = 0.25,
+    evaporation: Annotated[Input[float], msgspec.Meta(ge=0.0, description="Depth a wet face loses in a second, in meters")] = 6.0e-8,
     step: Annotated[Seconds, msgspec.Meta(description="Longest step of the simulation. Shorter follows fast water, longer plays faster")] = 0.5,
-    shelter: Annotated[Term, bpy.types.NodeSocketObject, msgspec.Meta(description="Roof, sill or neighbor that keeps rain off")] = None,
-    reach: Annotated[Scalar, bpy.types.NodeSocketFloatDistance, msgspec.Meta(ge=0.0, description="Farthest shelter that counts")] = 10.0,
-    attribute: Annotated[Term, bpy.types.NodeSocketString, msgspec.Meta(description="Name the Water process of a material reads the storm by")] = "water",
+    shelter: Annotated[Input, bpy.types.NodeSocketObject, msgspec.Meta(description="Roof, sill or neighbor that keeps rain off")] = None,
+    reach: Annotated[Input[float], bpy.types.NodeSocketFloatDistance, msgspec.Meta(ge=0.0, description="Farthest shelter that counts")] = 10.0,
+    attribute: Annotated[Input, bpy.types.NodeSocketString, msgspec.Meta(description="Name the Water process of a material reads the storm by")] = "water",
     flow: Flow = Flow(outlet=1.0),
     wetting: Wetting = Wetting(),
     pores: Pores = Pores(pore_capacity=0.0015, sorptivity=0.00012, uptake_rate=0.002, pore_drying=0.00002),

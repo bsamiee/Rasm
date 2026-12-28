@@ -95,7 +95,7 @@ class JobFile(Case, frozen=True, kw_only=True):
         path = Path(self.folder or host.files.folder, f"{stem}.json").absolute()
         return (
             RecordFile(path=path, decoder=RENDER_QUEUE_DECODER)
-            .written(queue)
+            .write(queue)
             .bind(lambda written: option.of_optional(self.command).map(lambda program: host.run(stem, (program, *self.arguments, str(written)))).default_value(Ok(None)))
             .map(lambda _: str(path))
         )

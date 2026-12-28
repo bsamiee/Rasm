@@ -7,11 +7,11 @@ from typing import Final
 import gpu
 import msgspec
 
-from rasm.editors.drawing.canvas import Canvas, RoundedRect
-from rasm.editors.drawing.geometry import Geometry
-from rasm.editors.drawing.textures import TexelEncoding
-from rasm.editors.rectangles import Rect
-from rasm.editors.theme import CLEAR, display_color, Spacing
+from rasm.addons.drawing.canvas import Canvas, RoundedRect
+from rasm.addons.drawing.geometry import Geometry
+from rasm.addons.drawing.textures import TexelEncoding
+from rasm.addons.rectangles import Rect
+from rasm.addons.theme import CLEAR, display_color, Spacing
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

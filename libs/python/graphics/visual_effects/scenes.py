@@ -1,0 +1,578 @@
+"""Scenes of effects in real units: solvers that change over time and layers drawn over one another, read from a document and played."""
+
+from bisect import bisect_right
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from enum import auto, StrEnum
+from functools import partial, reduce
+from itertools import chain, pairwise, starmap
+from pathlib import Path
+import re
+from typing import Annotated, Final, Self
+
+from expression import Error, Ok
+from expression.extra.result import catch
+import msgspec
+import numpy
+from numpy.typing import NDArray
+
+from rasm.bindings.library import Progress
+from rasm.bindings.listing import named
+from rasm.bindings.metal import Texture, Volume
+from rasm.bindings.values import Records
+from rasm.records.faults import accumulated, combined, converted_value, Fault, Faults, keyed, Outcome, Reason
+from rasm.records.fields import Count, NonNegative, Positive
+from rasm.records.files import read_bytes
+from rasm.solvers.library import SolverLibrary
+from rasm.solvers.simulations import Frame, solver_arguments, solver_kinds
+from rasm.solvers.timelines import Follows, Settings, Timeline
+from rasm.visual_effects.library import EffectLibrary
+from rasm.visual_effects.operations import Catalog, Operation, Result
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_STEP: Final = re.compile(r"\w+")
+_UNREAD: Final = Texture(native=0, backing=None, shape=(), copied=lambda: numpy.empty(0, numpy.float32))
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+# --- [NODES]
+
+
+class Interpolation(StrEnum):
+    """How a value goes from one keyframe to the next. Names and records hold until the next in every case."""
+
+    LINEAR = auto()
+    SMOOTH = auto()
+    CONSTANT = auto()
+
+    def share(self, passed: float, /) -> float:
+        """Returns how much of the next value shows once a share of the time has passed."""
+        match self:
+            case Interpolation.LINEAR:
+                return passed
+            case Interpolation.SMOOTH:
+                return passed * passed * (3.0 - 2.0 * passed)
+            case Interpolation.CONSTANT:
+                return 0.0
+
+
+class Curve(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A value over time, as keyframes of seconds and what the value is there."""
+
+    keyframes: Annotated[tuple[tuple[float, object], ...], msgspec.Meta(min_length=1)]
+    interpolation: Interpolation = Interpolation.LINEAR
+
+    def __post_init__(self) -> None:
+        """Holds the keyframes in the order of their times."""
+        if any(start >= end for (start, _), (end, _) in pairwise(self.keyframes)):
+            raise ValueError("Keyframes need rising times")
+
+    def at(self, time: float, /) -> object:
+        """Returns the value at a time, the first and last one holding before and after."""
+        index = bisect_right(self.keyframes, time, key=lambda keyframe: keyframe[0])
+        (start, before), (end, after) = self.keyframes[max(index - 1, 0)], self.keyframes[min(index, len(self.keyframes) - 1)]
+        return before if end <= start else _mixed(before, after, self.interpolation.share((time - start) / (end - start)))
+
+
+class File(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A picture or volume in a file, its path starting at the folder of the document."""
+
+    file: str
+
+
+class SolverField(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A quantity of a solver at the time of the picture."""
+
+    solver: str
+    field: str
+
+
+class LayerOutput(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A picture of an earlier layer."""
+
+    layer: str
+    output: str = "picture"
+
+
+type Reference = File | SolverField | LayerOutput | Follows
+
+
+class _Blank(msgspec.Struct, frozen=True, eq=False):
+    """What stands for a texture, a field or a solver while a scene is checked on a machine that has none."""
+
+    native: object = None
+
+
+# --- [DOCUMENT]
+
+
+class Layer(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
+    """One operation over the layers before it.
+
+    `scene` among its inputs is the picture of the layer before, unless it names another. `outputs` hands more
+    back than the last picture, and needs a `name` to hand it back under.
+    """
+
+    operation: str
+    name: str = ""
+    record: dict[str, object] = msgspec.field(default_factory=dict)
+    inputs: dict[str, object] = msgspec.field(default_factory=dict)
+    outputs: tuple[str, ...] = ()
+    format: str = "rgba16_float"
+
+
+class _Drawn(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """A layer whose curves and references have been read, its inputs as references by role."""
+
+    stated: Layer
+    record: Mapping[str, object]
+    inputs: Mapping[str, "Reference | tuple[Reference, ...]"]
+
+    @property
+    def references(self) -> Iterator["Reference"]:
+        """Everything it names outside its own numbers."""
+        return chain(_references(self.record), _references(self.inputs))
+
+    def operation(self, time: float, size: tuple[int, int], held: Callable[["Reference"], object], supply: Callable[["Reference"], Texture | Result], /) -> Operation:
+        """States the operation at a time, with what `held` gives in place of a reference in its record and `supply` in its inputs."""
+        inputs = {role: tuple(map(supply, value)) if isinstance(value, tuple) else supply(value) for role, value in self.inputs.items()}
+        layer = self.stated
+        return Operation(name=layer.operation, record=_resolved(self.record, time, held), size=size, inputs=inputs, outputs=layer.outputs or ("picture",), format=layer.format)
+
+
+class Document(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
+    """What a scene file states.
+
+    A curve can stand for any value, `{"keyframes": [[0, 1.2], [4, 3]], "interpolation": "smooth"}`. A file, a field of a solver,
+    another solver and a picture of a layer are named as `{"file": ...}`, `{"solver": ..., "field": ...}`, `{"solver": ...}` and `{"layer": ...}`.
+
+    - `solvers`: Each a `kind` and the records that make and drive it
+    - `rate`: Pictures in a second
+    - `frame`: Seconds between two states of the solvers, those between two pictures if left out
+    - `history`: Bytes kept of earlier states
+    """
+
+    size: tuple[Count, Count]
+    layers: tuple[Layer, ...] = ()
+    solvers: dict[str, dict[str, object]] = msgspec.field(default_factory=dict)
+    rate: Positive = 24.0
+    seconds: NonNegative = 0.0
+    frame: Positive | None = None
+    history: Annotated[int, msgspec.Meta(ge=0)] = 1 << 30
+
+
+class Scene(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """A checked scene, whose curves and references have been read.
+
+    `folder` is where the paths of the document start.
+    """
+
+    document: Document
+    folder: Path
+    catalog: Catalog
+    solving: Records | None
+    layers: tuple[_Drawn, ...]
+    solvers: Mapping[str, Mapping[str, object]]
+
+    @classmethod
+    def read(cls, source: Path | str | Mapping[str, object], catalog: Catalog, solving: Records | None = None, /, *, folder: Path | None = None) -> Outcome[Self]:
+        """Reads a scene and checks every value of it, on a machine that need not draw it.
+
+        Args:
+            source: File, its text, or a mapping in the same form.
+            catalog: Operations its layers draw with, as `packaged_catalog` gives them.
+            solving: Records of its solvers, as `packaged_records` gives them. A scene without solvers needs none.
+            folder: Where its paths start, the folder of the file or the present one if left out.
+
+        Returns:
+            Scene, or every fault it holds: each name nothing has with those nearest to it, each value outside its limits and each file that is missing, by its place.
+        """
+        match source:
+            case Path():
+                stated = read_bytes(source).bind(partial(_decoded, source))
+            case str():
+                stated = _decoded("scene", source.encode())
+            case _:
+                stated = converted_value(Document, "scene", source)
+        start = folder or (source.parent if isinstance(source, Path) else Path())
+
+        def drawn(index: int, layer: Layer, /) -> Outcome[_Drawn]:
+            place = f"layers[{index}]"
+            inputs = keyed((role, _supplied(value, f"{place}.inputs.{role}")) for role, value in layer.inputs.items())
+            return combined(_members(layer.record, place), inputs).map(lambda record, inputs: _Drawn(stated=layer, record=record, inputs=inputs))
+
+        def parsed(document: Document, /) -> Outcome[Self]:
+            layers = accumulated(starmap(drawn, enumerate(document.layers)))
+            solvers = keyed((name, _members(records, f"solvers.{name}")) for name, records in document.solvers.items())
+            return combined(layers, solvers).map(lambda layers, solvers: cls(document=document, folder=start, catalog=catalog, solving=solving, layers=layers, solvers=solvers))
+
+        return stated.bind(parsed).bind(lambda scene: _checked(scene).map(lambda _: scene))
+
+    def edited(self, changes: Mapping[str, object], /) -> Outcome[Self]:
+        """Returns the scene with other values at places, all of them or none.
+
+        Args:
+            changes: Values by place, as `solvers.fire.scene.fluid.wind` or `layers[0].record.volumes[0].amount`. `None` takes away what stands there, and a place one past the end of a list adds to it.
+        """
+        document: object = msgspec.to_builtins(self.document)
+        changed = reduce(lambda held, change: _with(held, tuple(_STEP.findall(change[0])), change[1]), changes.items(), document)
+        return converted_value(dict[str, object], "scene", changed).bind(lambda held: type(self).read(held, self.catalog, self.solving, folder=self.folder))
+
+    @property
+    def text(self) -> str:
+        """The document as text a person can edit."""
+        return msgspec.json.format(msgspec.json.encode(self.document), indent=4).decode()
+
+    @property
+    def times(self) -> tuple[float, ...]:
+        """Seconds of each picture, one at the start where the scene has no length."""
+        return tuple(index / self.document.rate for index in range(max(round(self.document.seconds * self.document.rate), 1)))
+
+    @property
+    def references(self) -> tuple[Reference, ...]:
+        """Everything outside itself or its own numbers the scene names, in the order it names them."""
+        drawn, solved = (layer.references for layer in self.layers), map(_references, self.solvers.values())
+        return tuple(dict.fromkeys(chain.from_iterable(chain(drawn, solved))))
+
+    @property
+    def files(self) -> tuple[Path, ...]:
+        """Files the scene reads, each once."""
+        return tuple(dict.fromkeys(self.folder / held.file for held in self.references if isinstance(held, File)))
+
+    def play(self, effects: EffectLibrary, solvers: SolverLibrary | None, read: Callable[[Path], Outcome["NDArray[numpy.generic]"]], /) -> Outcome["Playback"]:
+        """Opens the scene for drawing.
+
+        Args:
+            effects: Library its layers draw with.
+            solvers: Library its solvers run in, on the same queue.
+            read: Reads a file of the scene as rows, columns and lanes in scene light, or as a volume with slices first.
+
+        Returns:
+            Playback at no time yet, or a fault for each file that cannot be read.
+        """
+        if self.solvers and solvers is None:
+            return Error(Fault.of(Reason.UNMET, "scene", member="library of solvers"))
+        playback = Playback(scene=self, effects=effects, solvers=solvers, read=read)
+        return playback.edit(self).map(lambda _: playback)
+
+
+class Playback(msgspec.Struct, kw_only=True, eq=False):
+    """A scene being drawn. One thread uses it at a time."""
+
+    scene: Scene
+    effects: EffectLibrary
+    solvers: SolverLibrary | None
+    read: Callable[[Path], Outcome["NDArray[numpy.generic]"]]
+    _pictures: Mapping[Path, Texture] = msgspec.field(default_factory=dict)
+    _targets: Mapping[LayerOutput, Texture] = msgspec.field(default_factory=dict)
+    _timeline: Timeline | None = None
+
+    def at(self, time: float, /, *, pace: Mapping[str, float] | None = None, progress: Progress | None = None) -> Outcome[Mapping[str, Texture]]:
+        """Draws the scene at a time, earlier or later than the last.
+
+        Args:
+            time: Seconds since the start.
+            pace: Share of the GPU and longest command, by the members of `scheduling_pace`.
+            progress: Reads how far each part has come and stops it.
+
+        Returns:
+            Outputs of the last layer by role, and those other layers state as `<layer>.<role>`, or the fault of the part that failed.
+        """
+
+        def drawn(frame: Frame | None, /) -> Outcome[Mapping[str, Texture]]:
+            wanted = frozenset(held for layer in self.scene.layers for held in layer.references if isinstance(held, SolverField))
+            fields = keyed((held, self._field(frame, held)) for held in wanted)
+            return fields.map(lambda fields: self._operations(time, fields)).bind(self._draw(pace, progress))
+
+        timeline = self._timeline
+        if timeline is None:
+            return drawn(None)
+        return timeline.at(time, pace=pace, progress=progress).bind(drawn)
+
+    def edit(self, scene: Scene, /) -> Outcome[None]:
+        """Plays another version of the scene from here on, solving again only from the first frame its solvers differ at."""
+        columns, rows = scene.document.size
+
+        def read(path: Path, /) -> Outcome[Texture]:
+            held = self._pictures.get(path)
+            return self.read(path).bind(self.effects.queue.upload) if held is None else Ok(held)
+
+        def kept(layers: tuple[_Drawn, ...], /) -> Iterator[LayerOutput]:
+            stated = tuple(LayerOutput(layer=layer.stated.name, output=role) for layer in layers[:-1] for role in layer.stated.outputs)
+            under = {LayerOutput(layer=before.stated.name) for before, layer in pairwise(layers) if _covers(layer, self.effects.catalog)}
+            return (output for output in stated if output in under or output in scene.references)
+
+        def changed(pictures: dict[Path, Texture], targets: dict[LayerOutput, Texture], /) -> Outcome[None]:
+            self.scene, self._pictures, self._targets = scene, pictures, targets
+            return self._follow(scene)
+
+        pictures = keyed((path, read(path)) for path in scene.files)
+        targets = keyed((output, self.effects.queue.create((rows, columns, 4))) for output in kept(scene.layers))
+        return combined(pictures, targets).bind(changed)
+
+    # --- [STEPS]
+
+    def _follow(self, scene: Scene, /) -> Outcome[None]:
+        """Gives the solvers what drives them in a scene, or starts them where they never ran or run on another clock."""
+        solvers, solving = self.solvers, scene.solving
+        if solvers is None or solving is None or not scene.solvers:
+            self._timeline = None
+            return Ok(None)
+
+        def driven(name: str, names: frozenset[str], time: float, /) -> Mapping[str, object]:
+            return _resolved({key: value for key, value in scene.solvers[name].items() if key in names}, time, self._held)
+
+        def settings(name: str, /) -> Settings:
+            kind = str(scene.solvers[name]["kind"])
+            edits = frozenset(argument.name for argument in solving.listing.interface.functions[f"simulation_{kind}_edit"].parameters)
+            return Settings(kind=kind, made=driven(name, frozenset(scene.solvers[name]) - edits - {"kind"}, 0.0), driven=partial(driven, name, edits))
+
+        held, frame = {name: settings(name) for name in scene.solvers}, scene.document.frame or 1 / scene.document.rate
+        timeline = self._timeline
+        if timeline is not None and timeline.frame == frame and timeline.history == scene.document.history:
+            return timeline.edit(held)
+        self._timeline = Timeline(library=solvers, frame=frame, history=scene.document.history, settings=held)
+        return Ok(None)
+
+    def _held(self, reference: Reference, /) -> object:
+        """Returns what a reference of a solver stands for: a texture of a file, or the other solver by its name."""
+        return self._pictures[self.scene.folder / reference.file] if isinstance(reference, File) else reference
+
+    def _field(self, frame: Frame | None, held: SolverField, /) -> Outcome[Volume]:
+        timeline = self._timeline
+        if frame is None or timeline is None:
+            return Error(Fault.of(Reason.ABSENT, "scene", member=held.solver))
+        return named(timeline.solvers, held.solver, "solvers").bind(lambda solver: frame.field(solver, held.field))
+
+    def _operations(self, time: float, fields: Mapping[SolverField, Volume], /) -> tuple[Operation, ...]:
+        """States the layers at a time, each over the one before."""
+        layers, size = self.scene.layers, self.scene.document.size
+
+        def held(reference: Reference, /) -> object:
+            return fields[reference] if isinstance(reference, SolverField) else self._held(reference)
+
+        def over(drawn: tuple[Operation, ...], layer: _Drawn, /) -> tuple[Operation, ...]:
+            names = {before.stated.name: operation for before, operation in zip(layers, drawn, strict=False)}
+
+            def supply(reference: Reference, /) -> Texture | Result:
+                match reference:
+                    case SolverField():
+                        return fields[reference].texture
+                    case LayerOutput(layer=name, output=role):
+                        return names[name].result(role)
+                    case File(file=file):
+                        return self._pictures[self.scene.folder / file]
+                    case Follows(solver=solver):
+                        raise LookupError(solver)
+
+            operation = layer.operation(time, size, held, supply)
+            before = {"scene": drawn[-1].result()} if drawn and _covers(layer, self.effects.catalog) else {}
+            targets = {output.output: texture for output, texture in self._targets.items() if output.layer == layer.stated.name}
+            return (*drawn, msgspec.structs.replace(operation, inputs={**before, **operation.inputs}, targets=targets))
+
+        nothing: tuple[Operation, ...] = ()
+        return reduce(over, layers, nothing)
+
+    def _draw(self, pace: Mapping[str, float] | None, progress: Progress | None, /) -> Callable[[tuple[Operation, ...]], Outcome[Mapping[str, Texture]]]:
+        def drawn(operations: tuple[Operation, ...], /) -> Outcome[Mapping[str, Texture]]:
+            rows = tuple(zip(self.scene.layers, operations, strict=True))
+            asked = tuple((f"{layer.stated.name}.", operation) for layer, operation in rows[:-1] if layer.stated.outputs) + tuple(("", operation) for _, operation in rows[-1:])
+            pictures = self.effects.draw(*(operation for _, operation in asked), pace=pace, progress=progress)
+            return pictures.map(lambda pictures: {f"{opening}{role}": texture for (opening, _), held in zip(asked, pictures, strict=True) for role, texture in held.items()})
+
+        return drawn
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [READING]
+
+
+def _decoded(subject: object, data: bytes, /) -> Outcome[Document]:
+    return catch(msgspec.json.Decoder(Document).decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.INVALID, subject))
+
+
+def _parsed(value: object, place: str, /) -> Outcome[object]:
+    """Reads the curves and references inside a value."""
+    match value:
+        case {"keyframes": _}:
+            return converted_value(Curve, place, value).bind(
+                lambda curve: accumulated(_parsed(held, f"{place}.keyframes[{index}]").map(lambda held, time=time: (time, held)) for index, (time, held) in enumerate(curve.keyframes)).map(
+                    lambda keyframes: msgspec.structs.replace(curve, keyframes=keyframes)
+                )
+            )
+        case {"file": str()}:
+            return converted_value(File, place, value)
+        case {"layer": str()}:
+            return converted_value(LayerOutput, place, value)
+        case {"solver": str(), "field": _}:
+            return converted_value(SolverField, place, value)
+        case {"solver": str()}:
+            return converted_value(Follows, place, value)
+        case Mapping():
+            return _members({str(name): held for name, held in value.items()}, place)
+        case list() | tuple():
+            return accumulated(_parsed(held, f"{place}[{index}]") for index, held in enumerate(value))
+        case _:
+            return Ok(value)
+
+
+def _members(values: Mapping[str, object], place: str, /) -> Outcome[dict[str, object]]:
+    return keyed((name, _parsed(held, f"{place}.{name}")) for name, held in values.items())
+
+
+def _supplied(value: object, place: str, /) -> Outcome["Reference | tuple[Reference, ...]"]:
+    """Reads what a layer takes for a role, which is a reference or a list of them."""
+
+    def reference(held: object, /) -> Outcome[Reference]:
+        found = isinstance(held, File | SolverField | LayerOutput)
+        return Ok(held) if found else Error(Fault.of(Reason.OUTSIDE, place, held, member="a file, a field of a solver or a layer"))
+
+    parsed = _parsed(value, place)
+    return parsed.bind(lambda held: accumulated(map(reference, held)) if isinstance(held, tuple) else reference(held))
+
+
+def _with(value: object, steps: tuple[str, ...], change: object, /) -> object:
+    """Returns a document with another value at a place, or without one where the change is `None`."""
+    if not steps:
+        return change
+    step, rest = steps[0], steps[1:]
+    if isinstance(value, list | tuple):
+        index = int(step)
+        held = _with(value[index] if index < len(value) else {}, rest, change)
+        return (*value[:index], *(() if held is None else (held,)), *value[index + 1 :])
+    members = {str(name): held for name, held in value.items()} if isinstance(value, Mapping) else {}
+    held = _with(members.pop(step, {}), rest, change)
+    return members if held is None else {**members, step: held}
+
+
+# --- [CHECKING]
+
+
+def _checked(scene: Scene, /) -> Outcome[object]:
+    """Reads every record at each of its keyframes with nothing behind its references."""
+    solving = scene.solving
+    kinds = {} if solving is None else solver_kinds(solving)
+    library = "library of solvers" if solving is None else "solvers"
+    makers = accumulated(named(kinds, str(records.get("kind")), library).map(lambda maker, name=name: (name, maker)) for name, records in scene.solvers.items())
+
+    def blank(reference: Reference, /) -> object:
+        match reference:
+            case SolverField():
+                return _Blank(scene.catalog.records.types.structure("field_volume")())
+            case File():
+                return _Blank(0)
+            case _:
+                return _Blank()
+
+    def referred(reference: Reference, place: str, layers: Collection[str], /) -> Outcome[object]:
+        match reference:
+            case File(file=file):
+                return Ok(file) if (scene.folder / file).is_file() else Error(Fault.of(Reason.ABSENT, scene.folder.absolute(), member=file))
+            case SolverField(solver=solver, field=field):
+                return named(scene.solvers, solver, place).bind(lambda records: named(_quantities(solving, str(records["kind"])), field, solver))
+            case Follows(solver=solver):
+                return named(scene.solvers, solver, place)
+            case LayerOutput(layer=layer):
+                return named(dict.fromkeys(layers), layer, place)
+
+    def drawn(index: int, layer: _Drawn, /) -> Iterator[Outcome[object]]:
+        place, name, last = f"layers[{index}]", layer.stated.name, index == len(scene.layers) - 1
+        earlier = tuple(held.stated.name for held in scene.layers[:index] if held.stated.name)
+        if name in earlier or (layer.stated.outputs and not name and not last):
+            yield Error(Fault.of(Reason.UNMET, place, member="name of its own"))
+        yield from (referred(reference, place, earlier) for reference in layer.references)
+        yield from (scene.catalog.planned(layer.operation(time, scene.document.size, blank, lambda _: _UNREAD), place) for time in _times(layer.record))
+
+    def solved(records_of: Records, name: str, maker: str, /) -> Iterator[Outcome[object]]:
+        place, records = f"solvers.{name}", {key: value for key, value in scene.solvers[name].items() if key != "kind"}
+        yield from (referred(reference, place, ()) for reference in _references(records))
+        yield from (solver_arguments(records_of, maker, _resolved(records, time, blank), place=place) for time in _times(records))
+
+    def parts(makers: tuple[tuple[str, str], ...], /) -> Outcome[object]:
+        solvers = () if solving is None else chain.from_iterable(solved(solving, name, maker) for name, maker in makers)
+        return accumulated(chain(solvers, chain.from_iterable(starmap(drawn, enumerate(scene.layers)))))
+
+    return makers.bind(parts).map_error(_distinct)
+
+
+def _distinct(faults: Faults, /) -> Faults:
+    """Keeps each fault once, as a value outside a curve is as wrong at every keyframe."""
+    first, *rest = {fault.message: fault for fault in faults}.values()
+    return (first, *rest)
+
+
+def _quantities(solving: Records | None, kind: str, /) -> Mapping[str, int]:
+    """Names what a solver can be asked for, from the enumeration its reading function takes."""
+    if solving is None or (signature := solving.listing.interface.functions.get(f"simulation_{kind}_field_read")) is None:
+        return {}
+    cases = solving.listing.interface.cases
+    return next((cases[argument.type] for argument in signature.parameters if argument.type in cases), {})
+
+
+def _covers(layer: _Drawn, catalog: Catalog, /) -> bool:
+    """Whether a layer is drawn over the picture before it, as its operation takes a scene and it names no other."""
+    return "scene" not in layer.inputs and "scene" in catalog.roles(layer.stated.operation)
+
+
+# --- [TIME]
+
+
+def _mixed(before: object, after: object, share: float, /) -> object:
+    match before, after:
+        case bool(), _:
+            return before
+        case (int() | float(), int() | float()):
+            return before + (after - before) * share if share else before
+        case (list() | tuple(), list() | tuple()) if len(before) == len(after):
+            return tuple(_mixed(start, end, share) for start, end in zip(before, after, strict=True))
+        case _:
+            return before
+
+
+def _resolved[K](value: Mapping[K, object], time: float, held: Callable[[Reference], object], /) -> dict[K, object]:
+    """Returns a record at a time, with what each reference stands for in its place."""
+
+    def resolved(value: object, /) -> object:
+        match value:
+            case Curve():
+                return resolved(value.at(time))
+            case File() | SolverField() | LayerOutput() | Follows():
+                return held(value)
+            case Mapping():
+                return _resolved(value, time, held)
+            case list() | tuple():
+                return tuple(map(resolved, value))
+            case _:
+                return value
+
+    return {name: resolved(member) for name, member in value.items()}
+
+
+def _parts(value: object, /) -> Iterable[object]:
+    match value:
+        case Curve(keyframes=keyframes):
+            return (held for _, held in keyframes)
+        case Mapping():
+            return value.values()
+        case list() | tuple():
+            return value
+        case _:
+            return ()
+
+
+def _references(value: object, /) -> Iterator[Reference]:
+    if isinstance(value, File | SolverField | LayerOutput | Follows):
+        yield value
+    yield from chain.from_iterable(map(_references, _parts(value)))
+
+
+def _times(value: object, /) -> frozenset[float]:
+    """Times at which a value has a keyframe, and the start."""
+    own = frozenset(time for time, _ in value.keyframes) if isinstance(value, Curve) else frozenset((0.0,))
+    return own.union(*map(_times, _parts(value)))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Curve", "Document", "File", "Interpolation", "Layer", "LayerOutput", "Playback", "Scene", "SolverField"]

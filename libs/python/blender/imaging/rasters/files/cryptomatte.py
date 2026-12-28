@@ -1,10 +1,11 @@
-"""Cryptomatte manifest decoding, per-view rank grouping, coverage sampling, and matte fills."""
+"""Cryptomatte manifests, their ranks per view, and the coverage of the objects they name."""
 
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Collection, Mapping
 from copy import replace
 from functools import partial
 import itertools
+import math
 from types import MappingProxyType
 from typing import Annotated, Self
 
@@ -14,11 +15,76 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
+from scipy.ndimage import find_objects
 
+from rasm.rasters.files.buffers import by_rows
 from rasm.rasters.files.multilayer import Layer, Multilayer
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.structs import ArrayRecord
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class ObjectMatte(ArrayRecord, frozen=True, kw_only=True, eq=False):
+    """Coverage of one object over the rectangle of pixels it touches, `origin` its left column and top row."""
+
+    name: str
+    origin: tuple[int, int]
+    coverage: NDArray[numpy.float32]
+
+
+class Ranks(ArrayRecord, frozen=True, kw_only=True, eq=False):
+    """Decoded object indices into `names`, or -1, and coverage of each pixel, one plane per rank along the last axis."""
+
+    names: tuple[str, ...]
+    objects: NDArray[numpy.int32]
+    weights: NDArray[numpy.float32]
+
+    @classmethod
+    def of(cls, ids: Mapping[str, int], planes: tuple[NDArray[numpy.float32], ...]) -> Self:
+        """Matches the ID codes of RGBA rank pairs with a manifest."""
+        order = sorted(ids, key=ids.__getitem__)
+        known = numpy.fromiter((ids[name] for name in order), dtype=numpy.uint32, count=len(order))
+        height, width = planes[0].shape[:2]
+        objects = numpy.empty((height, width, 2 * len(planes)), numpy.int32)
+        weights = numpy.empty(objects.shape, numpy.float32)
+
+        def match(rows: "slice[int, int, None]") -> None:
+            for index, plane in enumerate(planes):
+                codes = numpy.ascontiguousarray(plane[rows]).view(numpy.uint32)[..., 0::2]
+                nearest = numpy.minimum(numpy.searchsorted(known, codes), max(len(known) - 1, 0))
+                objects[rows][..., 2 * index : 2 * index + 2] = numpy.where(known[nearest] == codes, nearest, -1) if len(known) else -1
+                weights[rows][..., 2 * index : 2 * index + 2] = plane[rows][..., 1::2]
+
+        by_rows(match, height, 4 * width * len(planes))
+        return cls(names=tuple(order), objects=objects, weights=weights)
+
+    def coverage(self, names: Collection[str]) -> NDArray[numpy.float32]:
+        """Returns the summed `(height, width)` coverage of named objects, unknown names adding nothing."""
+        chosen = numpy.fromiter((name in names for name in self.names), dtype=numpy.bool, count=len(self.names))
+        return numpy.asarray(self.weights.sum(axis=-1, where=numpy.append(chosen, False)[self.objects]), dtype=numpy.float32)
+
+    def areas(self) -> dict[str, float]:
+        """Returns the share of the frame each object covers, zero for those outside it."""
+        held = self.objects >= 0
+        totals = numpy.bincount(self.objects[held], weights=self.weights[held], minlength=len(self.names)) / math.prod(self.objects.shape[:2])
+        return dict(zip(self.names, totals.tolist(), strict=True))
+
+    def shown(self) -> tuple[ObjectMatte, ...]:
+        """Returns the objects covering any pixel, in name order, each over its own rectangle."""
+        labels = numpy.where(self.weights > 0.0, self.objects + 1, 0)
+        boxes = [find_objects(labels[..., rank], len(self.names)) for rank in range(labels.shape[-1])]
+
+        def cut(index: int, name: str) -> ObjectMatte | None:
+            match [box for ranked in boxes if (box := ranked[index]) is not None]:
+                case []:
+                    return None
+                case found:
+                    rows, columns = (slice(min(box[axis].start for box in found), max(box[axis].stop for box in found)) for axis in (0, 1))
+                    coverage = self.weights[rows, columns].sum(axis=-1, where=self.objects[rows, columns] == index)
+                    return ObjectMatte(name=name, origin=(columns.start, rows.start), coverage=numpy.asarray(coverage, dtype=numpy.float32))
+
+        return tuple(matte for name, index in sorted(zip(self.names, itertools.count())) if (matte := cut(index, name)) is not None)
 
 
 class Matte(msgspec.Struct, frozen=True, kw_only=True):
@@ -84,56 +150,15 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
 
                 return accumulated((*refused, *itertools.starmap(decoded, jobs))).map(lambda groups: tuple(itertools.chain.from_iterable(groups)))
 
-    def coverage(self, names: frozenset[str]) -> Outcome[NDArray[numpy.float32]]:
-        """Sums coverage of named IDs, unknown names adding nothing.
+    def read(self) -> Outcome["Ranks"]:
+        """Decodes every rank once.
 
         Returns:
-            `(height, width)` coverage, or `UNREADABLE` fault.
+            Ranks answering for any object, or `UNREADABLE` fault.
         """
-        return self.sampler().map(lambda sample: sample(names))
-
-    def sampler(self) -> Outcome[Callable[[frozenset[str]], NDArray[numpy.float32]]]:
-        """Decodes float32 Cryptomatte ranks once and returns a reusable coverage function."""
-
-        def sample(codes: NDArray[numpy.uint32], weights: NDArray[numpy.float32], names: frozenset[str], /) -> NDArray[numpy.float32]:
-            targets = numpy.fromiter(map(self.ids.__getitem__, names & self.ids.keys()), dtype=numpy.uint32)
-            return numpy.asarray(weights.sum(axis=-1, where=numpy.isin(codes, targets)), dtype=numpy.float32)
-
-        return self._planes().map(lambda held: partial(sample, *held))
-
-    def areas(self) -> Outcome[dict[str, float]]:
-        """Measures frame share each manifest name covers.
-
-        Returns:
-            Share per name, 0 for names no pixel holds, or `UNREADABLE` fault.
-        """
-
-        def summed(planes: tuple[NDArray[numpy.uint32], NDArray[numpy.float32]]) -> dict[str, float]:
-            codes, inverse = numpy.unique(planes[0], return_inverse=True)
-            found = dict(zip(codes.tolist(), (numpy.bincount(inverse.reshape(-1), weights=planes[1].reshape(-1)) / numpy.prod(planes[0].shape[:2])).tolist()))
-            return {entity: found.get(code, 0.0) for entity, code in self.ids.items()}
-
-        return self._planes().map(summed)
-
-    def filled(self, names: frozenset[str], color: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float32]]:
-        """Fills named ID coverage with a `(3,)` color as associated RGBA.
-
-        Returns:
-            `(height, width, 4)` plane with coverage alpha, or `UNREADABLE` fault.
-        """
-        tint = numpy.append(color, 1.0).astype(numpy.float32)
-        return self.coverage(names).map(lambda covered: covered[..., None] * tint)
-
-    def _planes(self) -> Outcome[tuple[NDArray[numpy.uint32], NDArray[numpy.float32]]]:
-        """ID codes and coverage weights of every rank pair, stacked along the last axis, `(height, width, 2 * ranks)`."""
-        return (
-            self.file
-            .planes((rank, rank.channels) for rank in self.ranks)
-            .map(lambda ranked: ranked[0] if len(ranked) == 1 else numpy.concatenate(ranked, axis=-1))
-            .map(lambda stacked: (stacked.view(numpy.uint32)[..., 0::2], stacked[..., 1::2]))
-        )
+        return self.file.planes((rank, rank.channels) for rank in self.ranks).map(partial(Ranks.of, self.ids))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Matte"]
+__all__ = ["Matte", "ObjectMatte", "Ranks"]

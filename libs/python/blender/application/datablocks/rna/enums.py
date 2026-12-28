@@ -57,7 +57,7 @@ def enum_items(source: type[enum.Enum] | TypeAliasType | Iterable[bpy.types.Enum
     match source:
         case type() as kind if issubclass(kind, enum.Flag):
             return tuple((name, label(name.lower()), "", "NONE", member.value) for member in kind for name in (str(member.name),))
-        case type() as kind:
+        case type() as kind if issubclass(kind, enum.Enum):
             return numbered_items(
                 (member.value, label(member.name.lower()), member.description) if isinstance(member, DescribedEnum) else (member.name, label(member.name.lower()), "") for member in kind
             )

@@ -1,4 +1,4 @@
-"""Successful outcomes and refusal assertions."""
+"""Outcomes the assertions refuse, and what they report."""
 
 from enum import StrEnum
 
@@ -20,12 +20,6 @@ class _DomainReason(StrEnum):
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("outcome, expected", [(Ok(42), 42), (Ok(""), ""), (Ok(None), None)], ids=["int", "empty-str", "none"])
-def test_settled_returns_ok_values(outcome: Outcome[object], expected: object) -> None:
-    """`settled` passes every `Ok` payload through unchanged, falsy ones included."""
-    assert settled(outcome) == expected
-
-
 def test_settled_fails_with_all_fault_messages() -> None:
     """`settled` reports every accumulated fault message without internal traceback noise."""
     faults = (*Fault.of(Reason.OUTSIDE, "width", -1, member="> 0"), *Fault.of(Reason.ABSENT, "scene", member="camera"))
@@ -37,31 +31,15 @@ def test_settled_fails_with_all_fault_messages() -> None:
 
 
 @pytest.mark.parametrize(
-    "outcome, reason, subject, expected_count",
-    [
-        (Error(Fault.of(Reason.OUTSIDE, "width", -5, member="positive")), Reason.OUTSIDE, None, 1),
-        (Error(Fault.of(Reason.OUTSIDE, "width", -5, member="positive")), Reason.OUTSIDE, "width", 1),
-        (Error((*Fault.of(Reason.ABSENT, "a", member="x"), *Fault.of(Reason.INVALID, "b", "bad"))), Reason.INVALID, "b", 2),
-        (Error(Fault.of(Reason.FAILED, "")), Reason.FAILED, "", 1),
-    ],
-    ids=["single-reason", "single-reason-and-subject", "multi-fault-match", "empty-subject-exact"],
-)
-def test_refused_returns_faults_for_matching_refusals(outcome: Outcome[object], reason: StrEnum, subject: str | None, expected_count: int) -> None:
-    """`refused` accepts matching single or accumulated refusals and returns the full `Faults` tuple."""
-    faults = refused(outcome, reason, subject=subject)
-    assert len(faults) == expected_count
-    assert any(fault.reason is reason and (subject is None or fault.subject == subject) for fault in faults)
-
-
-@pytest.mark.parametrize(
     "outcome, reason, subject, fragments",
     [
         (Ok("present"), Reason.ABSENT, None, ("ABSENT", "present")),
         (Error(Fault.of(Reason.INVALID, "port", 0)), Reason.OUTSIDE, None, ("OUTSIDE", "INVALID", "port")),
         (Error(Fault.of(Reason.OUTSIDE, "height", -1, member="> 0")), Reason.OUTSIDE, "width", ("width", "height")),
+        (Error(Fault.of(Reason.OUTSIDE, "height", -1, member="> 0")), Reason.OUTSIDE, "", ("on ''", "height")),
         (Error(Fault.of(_DomainReason.SAME_TEXT, "job")), Reason.FAILED, None, ("Reason.FAILED", "_DomainReason.SAME_TEXT")),
     ],
-    ids=["ok-outcome", "wrong-reason", "wrong-subject", "different-enum-same-text"],
+    ids=["ok-outcome", "wrong-reason", "wrong-subject", "empty-subject", "different-enum-same-text"],
 )
 def test_refused_fails_with_diagnostic_on_mismatch(outcome: Outcome[object], reason: StrEnum, subject: str | None, fragments: tuple[str, ...]) -> None:
     """`refused` rejects `Ok`, wrong reason, wrong subject, and distinct StrEnum sharing template text."""

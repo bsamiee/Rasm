@@ -7,18 +7,18 @@ from itertools import chain
 from typing import overload, TypeIs, Unpack
 
 import bpy
-from expression import Error, identity, Ok, Option, option, Some
+from expression import Error, identity, Ok, Option, option
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id, copy_id
 from rasm.datablocks.operators import call_operator, OperatorValue
 from rasm.datablocks.rna.structs import struct_at
-from rasm.datablocks.snapshots.restoration import temporary
+from rasm.datablocks.rna.writes import write
 from rasm.materials.baking.passes import Bake, BakeOptions, Projection, ShaderField
 from rasm.materials.baking.routing import field_tree, group_outputs, route_signal
-from rasm.nodes.trees.editing import created, tree_of
+from rasm.nodes.trees.editing import new_node, tree_of
 from rasm.records.faults import completed, Fault, Outcome, Reason
-from rasm.records.transactions import commit
+from rasm.records.transactions import commit, unwrap
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -75,14 +75,14 @@ def bake_maps(
     ports = cache(partial(group_outputs, options.get("groups", {}), options.get("namespace")))
 
     def target(tree: bpy.types.ShaderNodeTree, /) -> Outcome[tuple[bpy.types.ShaderNodeTree, bpy.types.ShaderNodeTexImage]]:
-        return created(tree, bpy.types.ShaderNodeTexImage).map(lambda node: (tree, node))
+        return new_node(tree, bpy.types.ShaderNodeTexImage).map(lambda node: (tree, node))
 
     def run() -> Outcome[tuple[bpy.types.Image, ...]]:
         project_fields = projection is not None and any(not isinstance(item.source, str) for _, item in requests)
         tiles = options.get("tiles", ())
         with ExitStack() as allocation, ExitStack() as state:
-            temporary(state, scene.render, engine="CYCLES")
-            temporary(state, layer, material_override=None)
+            unwrap(write(scene.render, {"engine": "CYCLES"}, scope=state))
+            unwrap(write(layer, {"material_override": None}, scope=state))
             state.enter_context(context.temp_override(screen=None, active_object=receiver, object=receiver, selected_objects=[receiver, *donors]))
             received = _mount_materials(state, (receiver,), target, uv)
             if isinstance(received, Error):
@@ -110,14 +110,14 @@ def _mount_materials[T](
     @cache
     def copied(material: bpy.types.Material | None, /) -> Outcome[tuple[bpy.types.Material, T]]:
         made = Ok(bpy.data.materials.new(objects[0].name)) if material is None else copy_id(material)
-        return build_id(made, lambda block: tree_of(block).bind(describe).map(lambda value: (block, value)), Some(scope))
+        return build_id(made, lambda block: tree_of(block).bind(describe).map(lambda value: (block, value)), scope)
 
     def mount(slot: bpy.types.MaterialSlot, /) -> Outcome[tuple[bpy.types.Material | None, T]]:
         original = slot.material
 
         def installed(copy: tuple[bpy.types.Material, T], /) -> tuple[bpy.types.Material | None, T]:
             block, value = copy
-            temporary(scope, slot, link="OBJECT", material=block)
+            unwrap(write(slot, {"link": "OBJECT", "material": block}, scope=scope))
             return original, value
 
         return copied(original).map(installed)
@@ -130,18 +130,18 @@ def _slots(scope: ExitStack, owner: bpy.types.Object, uv: int | None, /) -> Outc
         if not owner.material_slots:
             data.materials.append(None)
         scope.callback(setattr, owner, "active_material_index", owner.active_material_index)
-        temporary(scope, owner, data=data)
+        unwrap(write(owner, {"data": data}, scope=scope))
         return chart(data)
 
     def chart(data: bpy.types.ID | None, /) -> tuple[bpy.types.MaterialSlot, ...]:
         if uv is not None and isinstance(data, bpy.types.Mesh):
-            temporary(scope, data.uv_layers, active_index=uv)
+            unwrap(write(data.uv_layers, {"active_index": uv}, scope=scope))
         return tuple(owner.material_slots)
 
     data = owner.data
     changes_shared_chart = isinstance(data, bpy.types.Mesh) and uv is not None and data.uv_layers.active_index != uv and (data.users > 1 or data.library is not None)
     if isinstance(data, bpy.types.Mesh | bpy.types.Curve | bpy.types.MetaBall) and (not owner.material_slots or changes_shared_chart):
-        return build_id(copy_id(data), Ok, Some(scope)).map(assigned)
+        return build_id(copy_id(data), Ok, scope).map(assigned)
     return Ok(chart(data))
 
 
@@ -164,7 +164,7 @@ def _target_image(context: bpy.types.Context, scope: ExitStack, name: str, item:
         image.tiles.active_index = 0
         return Ok(image)
 
-    return build_id(Ok(bpy.data.images.new(name, width, height, float_buffer=True, is_data=item.is_data, tiled=bool(tiles))), tiled if tiles else Ok, Some(scope))
+    return build_id(Ok(bpy.data.images.new(name, width, height, float_buffer=True, is_data=item.is_data, tiled=bool(tiles))), tiled if tiles else Ok, scope)
 
 
 def _rendered(
@@ -200,10 +200,10 @@ def _rendered(
             scope.callback(setattr, multires, "uv_smooth", multires.uv_smooth)
         if not isinstance(source, str):
             if kind == "EMIT":
-                for cycles in struct_at(scene, ("cycles",), bpy.types.PropertyGroup).to_list():
-                    temporary(scope, cycles, samples=item.field_samples, use_adaptive_sampling=False, film_exposure=1.0, sample_clamp_direct=0.0, sample_clamp_indirect=0.0)
+                for cycles in struct_at(scene, "cycles", bpy.types.PropertyGroup).to_list():
+                    unwrap(write(cycles, {"samples": item.field_samples, "use_adaptive_sampling": False, "film_exposure": 1.0, "sample_clamp_direct": 0.0, "sample_clamp_indirect": 0.0}, scope=scope))
             route = field_tree(scope, source) if isinstance(source, ShaderField) else Ok(source)
-            routed = route.bind(lambda binding: completed(route_signal(scope, tree, material, binding, ports, name) for material, tree in sampled.items()))
+            routed = route.bind(lambda binding: completed(route_signal(scope, tree, material, binding, ports, name, displaced=item.displaced) for material, tree in sampled.items()))
             if isinstance(routed, Error):
                 return routed
         for tree, node in targets:

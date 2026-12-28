@@ -1,0 +1,14 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name    = "rasm-bindings-tests"
+version = "0.1.0"
+
+dependencies = [
+    "expression",    # Results the calls answer with
+    "msgspec",       # Listings built from declarations
+    "pytest",        # Fixtures and parameters
+    "rasm-bindings", # Library under test: values to records, calls, handles and faults
+    "rasm-records",  # Reasons of the faults
+    "rasm-testing",  # Outcome assertions, and declarations as a listing states them
+]

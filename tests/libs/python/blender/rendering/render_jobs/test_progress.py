@@ -92,7 +92,7 @@ def test_observed_reads_absent_valid_and_corrupt_progress_files(tmp_path: Path) 
     file = QueueFiles(folder=tmp_path).progress(progress.queue.hex())
     path = file.path
     assert settled(observed(path)) == NOTHING
-    settled(file.written(progress))
+    settled(file.write(progress))
     (loaded, mtime) = settled(observed(path)).to_list()[0]
     assert loaded == progress
     assert mtime.tzinfo is UTC

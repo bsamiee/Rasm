@@ -3,42 +3,40 @@
 from functools import partial
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, option
 import msgspec
 import PyOpenColorIO
 
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.color import transforms
-from rasm.compositing.color.transforms import associated_color, converted_color, pointwise_color, with_alpha
+from rasm.compositing.color.transforms import associated_color, converted_color, pointwise_color
 from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE
-from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT
 from rasm.compositing.effects.graph_inputs import declared_inputs, GraphInputs, PreviewFrame
 from rasm.compositing.effects.inputs import DerivedInputs
 from rasm.compositing.effects.records import CompositorRecord, Entry, Mix, ResultOverBase
 from rasm.compositing.operations.blending import blended
 from rasm.compositing.operations.coordinates import PixelGrid, uv_mapped
-from rasm.compositing.render_layers.nodes import output_ports, render_layer, render_layers
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.ids.references import IdName
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr
-from rasm.nodes.graphs.groups import build_group
-from rasm.nodes.graphs.topology import NodeGroup
-from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.records import bound, item_key
+from rasm.nodes.expressions.values import Expr, set_alpha
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.interfaces.controls import item_key, replace_controls
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
+from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.traversal import nested
-from rasm.rasters.geometry.frames import Raster
+from rasm.rasters.frames import Raster
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Identifier
-from rasm.render_outputs.framing.overscan import FrameSize
-from rasm.render_outputs.view_layers.passes import PassRequest
+from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
+from rasm.render.files.render_layers import output_ports, render_layer, render_layers
+from rasm.render.resolution.grids import render_rasters
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def effect_graph(
-    identity: Identity,
+    addon: Addon,
     scene: bpy.types.Scene,
     record: Entry[CompositorRecord],
     config: PyOpenColorIO.Config,
@@ -77,11 +75,11 @@ def effect_graph(
         return convert(term) if straight else pointwise_color(f"{key}_scope", term, convert)
 
     def camera_raster() -> Outcome[Raster]:
-        return rasters.map(lambda frames: Ok(frames[1])).default_with(lambda: FrameSize().bound(identity).bind(lambda frame: frame.rasters(scene)).map(lambda frames: frames[1]))
+        return rasters.map(lambda frames: Ok(frames[1])).default_with(lambda: render_rasters(scene, addon.manifest.id).map(lambda frames: frames[1]))
 
     def graph(resolved: Interface) -> Outcome[Expr | ResultOverBase]:
         sockets = {item.key: Socket(key=item.key, kind=bpy.types.NodeSocketBool) if isinstance(item, InterfacePanel) else item for item in declared_inputs(resolved)}
-        effect = bound(record.record, {key: group_input(socket) for key, socket in sockets.items()})
+        effect = replace_controls(record.record, {key: group_input(socket) for key, socket in sockets.items()})
         color = space.map(lambda name: matrix("space_in", linear, name, source)).default_value(Ok(source))
         passes = (
             render_layers(
@@ -95,7 +93,7 @@ def effect_graph(
         )
         return combined(color, passes).bind(
             lambda entering, outputs: effect.graph(
-                GraphInputs(identity=identity, config=config, color=entering, render=render, sockets=sockets, camera=camera_raster, output_ports=outputs, rasters=rasters, preview=preview)
+                GraphInputs(addon=addon, config=config, color=entering, render=render, sockets=sockets, camera=camera_raster, output_ports=outputs, rasters=rasters, preview=preview)
             )
         )
 
@@ -112,14 +110,14 @@ def effect_graph(
 
         def finished(color: Expr, background: Expr) -> Outcome[Expr]:
             alpha = original["Alpha"].keyed(item_key(COLOR_RESULT.key, "alpha_split"))
-            result = with_alpha(color, alpha).keyed(item_key(COLOR_RESULT.key, "alpha")) if mix is Mix.INPUT else color
+            result = set_alpha(color, alpha).keyed(item_key(COLOR_RESULT.key, "alpha")) if mix is Mix.INPUT else color
             frame = (original, group_input(FRAME_ASPECT), group_input(FRAME_SCALE))
             return Ok(result) if mix is Mix.REPLACE else blended(record.blend, background, result, frame, config)
 
         return combined(result, base).bind(finished)
 
     def assembled(result: Expr) -> Outcome[NodeGroup]:
-        return build_group(ownership.key, interface, {COLOR_RESULT.key: result.keeping(*kept)}, bpy.types.CompositorNodeTree, name=Some(title)).map(
+        return NodeGroup.of(ownership.key, interface, {COLOR_RESULT.key: result.keeping(*kept)}, bpy.types.CompositorNodeTree, name=title).map(
             lambda group: msgspec.structs.replace(
                 group, single=ownership.single, graph=msgspec.structs.replace(group.graph, members=option.of_optional(description).map(lambda text: {"description": text}).default_value({}))
             )

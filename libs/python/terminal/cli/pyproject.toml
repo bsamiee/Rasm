@@ -1,0 +1,50 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name              = "rasm-cli"
+version           = "0.1.0"
+description       = "Command-line programs over cyclopts: name and version from the distribution, options and variables, per-user folders, results as text or JSON lines, exit statuses and a log"
+classifiers       = ["Private :: Do Not Upload"]
+import-names      = ["rasm.cli"]
+import-namespaces = ["rasm"]
+requires-python   = ">=3.13"
+
+dependencies = [
+    # --- [CORE]
+
+    "anyio",                                                                    # Event loop of async commands and results
+    "expression",                                                               # Results every command answers in
+    "msgspec",                                                                  # JSON-line encoding of command results
+    "rasm-records",                                                             # Fault results and the reasons exit statuses key on
+
+    # --- [COMMANDS]
+
+    "cyclopts>=5.9.0",                                                          # `allow_config` of a parameter from 5.9.0. Meta app settings, command selection, and argument binding
+    "platformdirs>=4.14.5",                                                     # Per-user cache, log, runtime, and state folders on each platform
+    "rich",                                                                     # Refused command lines printed without breaking them
+    "sysexits>=0.5.0",                                                          # Portable process exit codes
+
+    # --- [TELEMETRY]
+
+    "opentelemetry-api",                                                        # Root span of each invocation and its failed status
+    "opentelemetry-configuration",                                              # Refusal of a declarative configuration file an invocation exits on
+    "rasm-telemetry[configuration,faults,metrics,otlp-grpc,otlp-http,process]", # Log settings and the instrumented process scope with every part a setting can ask for
+    "structlog",                                                                # Bound logger of each invocation
+]
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+dev-mode-dirs              = ["../../../../.config/python/rasm-cli"]
+exclude                    = ["*", "!*.py", "!py.typed"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources      = { "." = "rasm/cli" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../pyproject.toml" # Ruff reads this manifest's `requires-python` through its own table

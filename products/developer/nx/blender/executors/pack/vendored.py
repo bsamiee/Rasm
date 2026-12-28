@@ -19,7 +19,7 @@ lazy from collections.abc import Collection, Iterable, Iterator, Mapping, Sequen
 lazy import copy
 lazy from email.parser import BytesParser
 lazy from io import BytesIO, StringIO
-lazy from itertools import accumulate, filterfalse, pairwise
+lazy from itertools import accumulate, chain, filterfalse, pairwise
 lazy from token import STRING
 lazy from tokenize import detect_encoding, generate_tokens
 lazy import tomllib
@@ -29,7 +29,7 @@ from anyio.to_thread import run_sync
 import msgspec
 lazy from packaging.markers import Environment, Marker
 lazy from packaging.metadata import Metadata
-lazy from packaging.pylock import PackageDirectory, PackageWheel, Pylock
+lazy from packaging.pylock import PackageWheel, Pylock, PylockSelectError
 lazy from packaging.specifiers import Specifier
 lazy from packaging.tags import compatible_tags, cpython_tags, mac_platforms, parse_tag
 lazy from packaging.utils import canonicalize_name, parse_wheel_filename
@@ -37,8 +37,10 @@ lazy from packaging.version import InvalidVersion, Version
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+_FAMILIES = frozendict({"darwin": "macosx", "linux": "linux", "win32": "win"})
 _LEGACY_MANYLINUX = frozendict({5: "manylinux1", 12: "manylinux2010", 17: "manylinux2014"})
 _MACHINES = frozendict({"linux-arm64": "aarch64", "macos-arm64": "arm64", "windows-arm64": "ARM64", "windows-x64": "AMD64"})
+_OWN = "vendored-platforms"
 _SYSTEMS = frozendict({
     "linux": {"os_name": "posix", "platform_system": "Linux", "sys_platform": "linux"},
     "macos": {"os_name": "posix", "platform_system": "Darwin", "sys_platform": "darwin"},
@@ -76,21 +78,31 @@ def _sole[T](items: Iterable[T], subject: str, /) -> T:
             raise ValueError(f"{subject}: expected 1 entry, found {len(found)}")
 
 
-def _vendor(stage: Path, wheels: Collection[Path], /) -> None:
-    staged = tuple(map(partial(_stage_wheel, stage), wheels))
-    imports = sorted((name, path) for origins, _ in staged for name, path in origins.items())
-    _require((left == right or right.startswith(f"{left}."), f"overlapping import ownership: {left}, {right}") for (left, _), (right, _) in pairwise(imports))
-    files = tuple(entry for _, contents in staged for entry in contents)
-    paths = Counter(path for path, _ in files)
-    _require((count > 1, f"overlapping file {path}") for path, count in paths.items())
-    sources = (*files, *((module, None) for module in stage.rglob("*.py")))
-    mapping = dict(imports)
+def _vendor(stage: Path, selections: Mapping[str, Collection[Path]], /) -> None:
+    """Stage what every platform holds alike once, and the rest in a folder for each platform, which its archive unpacks."""
+    staged = {wheel: _stage_wheel(stage, wheel) for wheel in sorted(frozenset(chain.from_iterable(selections.values())))}
+
+    def layout(wheels: Collection[Path], /) -> tuple[dict[str, str], dict[Path, bytes]]:
+        imports = sorted((name, path) for wheel in wheels for name, path in staged[wheel][0].items())
+        _require((left == right or right.startswith(f"{left}."), f"overlapping import ownership: {left}, {right}") for (left, _), (right, _) in pairwise(imports))
+        files = tuple(entry for wheel in wheels for entry in staged[wheel][1])
+        _require((count > 1, f"overlapping file {path}") for path, count in Counter(path for path, _ in files).items())
+        return dict(imports), dict(files)
+
+    layouts = {platform: layout(wheels) for platform, wheels in selections.items()}
+    mapping = {name: path for imports, _ in layouts.values() for name, path in imports.items()}
     portions = frozenset(mapping)
+    files = tuple(contents for _, contents in layouts.values())
+    shared = {path: contents for path, contents in files[0].items() if all(held.get(path) == contents for held in files)}
+    own = tuple((stage / _OWN / platform / path.relative_to(stage), path, contents) for platform, (_, held) in layouts.items() for path, contents in held.items() if path not in shared)
+    vendored = (*((path, path, contents) for path, contents in shared.items()), *own)
+    sources = (*vendored, *((module, module, None) for module in stage.rglob("*.py")))
+    added = frozenset(path for path, _, _ in vendored)
 
     async def apply() -> None:
         prepared = await amap(partial(run_sync, partial(_prepared, stage, portions)), sources)
         with (stage / "vendored-imports.toml").open("xb") as stream:
-            await amap(partial(run_sync, partial(_write, paths.keys())), (entry for entry in prepared if entry is not None))
+            await amap(partial(run_sync, partial(_write, added)), (entry for entry in prepared if entry is not None))
             stream.write(msgspec.toml.encode(mapping, order="sorted"))
 
     run(apply)
@@ -151,10 +163,10 @@ def _import_fields(values: Sequence[str], /) -> frozendict[str, str]:
     return fields
 
 
-def _prepared(stage: Path, portions: frozenset[str], entry: tuple[Path, bytes | None], /) -> tuple[Path, bytes] | None:
-    path, contents = entry
+def _prepared(stage: Path, portions: frozenset[str], entry: tuple[Path, Path, bytes | None], /) -> tuple[Path, bytes] | None:
+    path, installed, contents = entry
     source = path.read_bytes() if contents is None else contents
-    rewritten = _rebound(source, portions, path.relative_to(stage)) if path.suffix == ".py" else source
+    rewritten = _rebound(source, portions, installed.relative_to(stage)) if path.suffix == ".py" else source
     return (path, rewritten) if contents is not None or rewritten != source else None
 
 
@@ -248,65 +260,84 @@ def _platforms(environment: Environment, glibc: str | None, /) -> Iterable[str]:
         case "linux", str(oldest):
             major, newest = Version(oldest).release[:2]
             supported = range(newest, 4 if machine == "x86_64" else 16, -1)
-            return (*(f"{name}_{machine}" for minor in supported for name in (f"manylinux_{major}_{minor}", _LEGACY_MANYLINUX.get(minor)) if name is not None), f"linux_{machine}")
+            return tuple(f"{name}_{machine}" for minor in supported for name in (f"manylinux_{major}_{minor}", _LEGACY_MANYLINUX.get(minor)) if name is not None)
         case "win32", _:
             return (f"win_{machine.lower()}",)
         case _:
             return ()
 
 
-def _selected(lock: Pylock, request: _Request, /) -> Iterator[PackageWheel]:
-    """Choose the locked wheel of each registry package per required environment, or the one loading everywhere under a lock requiring none."""
+def _built_for(wheels: Sequence[PackageWheel], environment: Environment, /) -> Sequence[PackageWheel]:
+    """Keep the wheels built for the system of an environment where there are any, so none for every system hides one that system is too old for."""
+    family, machine = _FAMILIES.get(environment["sys_platform"]), environment["platform_machine"].lower()
+    native = tuple(
+        wheel for wheel in wheels if family is not None and any(family in tag.platform.partition("_")[0] and tag.platform.endswith(f"_{machine}") for tag in parse_wheel_filename(wheel.filename)[-1])
+    )
+    return native or wheels
+
+
+def _selected(lock: Pylock, request: _Request, built: Mapping[str, Sequence[PackageWheel]], /) -> dict[str, tuple[PackageWheel, ...]]:
+    """Choose one wheel of each package per required environment, or the one loading everywhere under a lock requiring none."""
     match tuple(lock.requires_python or ()):
         case (Specifier(operator="==", version=stated),) if stated.endswith(".*") and len(version := Version(stated.removesuffix(".*")).release) == 2:
             python, interpreter = "{}.{}".format(*version), "cp{}{}".format(*version)
         case _:
             raise ValueError(f"requires-python {lock.requires_python}: expected a single Python minor as ==<major>.<minor>.*, the one interpreter the bundled wheels load in")
-    newest = tuple(copy.replace(package, wheels=sorted(package.wheels or (), key=lambda wheel: parse_wheel_filename(wheel.filename)[2], reverse=True) or None) for package in lock.packages)
+    newest = tuple(
+        copy.replace(package, directory=None, wheels=sorted(built.get(package.name, package.wheels or ()), key=lambda wheel: parse_wheel_filename(wheel.filename)[2], reverse=True) or None)
+        for package in lock.packages
+    )
     ranked = copy.replace(lock, packages=newest) if request.environments else copy.replace(lock, environments=None, packages=tuple(copy.replace(package, marker=None) for package in newest))
     environments = {platform: _environment(python, platform, marker) for platform, marker in request.environments.items()} or {"every platform": _environment(python)}
-    for platform, environment in environments.items():
+
+    def chosen(platform: str, environment: Environment, /) -> Iterator[PackageWheel]:
         platforms = tuple(_platforms(environment, request.glibc))
-        for package, source in ranked.select(environment=environment, tags=(*cpython_tags(version, (interpreter,), platforms), *compatible_tags(version, interpreter, platforms))):
+        packages = tuple(copy.replace(package, wheels=_built_for(package.wheels or (), environment)) if package.name in built else package for package in ranked.packages)
+        tags = (*cpython_tags(version, (interpreter,), platforms), *compatible_tags(version, interpreter, platforms))
+        unfit = f"no wheel loads on {platform} from the oldest system `required-environments` and `minimum-libc-version` state"
+        try:
+            sources = tuple(copy.replace(ranked, packages=packages).select(environment=environment, tags=tags))
+        except PylockSelectError as refused:
+            raise ValueError(f"{unfit}: {refused}") from refused
+        for package, source in sources:
             match source:
-                case PackageWheel(url=str()):
+                case PackageWheel() if source.url is not None or package.name in built:
                     yield source
-                case PackageDirectory():
-                    continue
                 case _:
-                    raise ValueError(f"{package.name} {package.version}: no locked wheel loads on {platform} from the oldest system `required-environments` and `minimum-libc-version` state")
+                    raise ValueError(f"{package.name} {package.version}: {unfit}")
+
+    return {platform: tuple(chosen(platform, environment)) for platform, environment in environments.items()}
 
 
 def _stage(stage: Path, /) -> None:
     request = msgspec.json.decode(sys.stdin.buffer.read(), type=_Request)
     lock = Pylock.from_dict(tomllib.loads(request.lock))
     local = {package.name: package.version for package in lock.packages if package.directory is not None}
-    candidates = (
-        (name, version, any(tag.platform != "any" for tag in tags), build, wheel)
-        for wheel in map(Path, request.wheels)
-        for name, version, build, tags in (parse_wheel_filename(wheel.name),)
-        if name in local and local[name] in (None, version)
-    )
-    built = {name: wheel for name, *_, wheel in sorted(candidates)}
-    missing = local.keys() - built.keys()
-    _require(((bool(missing), f"no build wrote a wheel of {', '.join(sorted(missing))}"),))
+    named = tuple((name, version, wheel) for wheel in sorted(request.wheels) for name, version, *_ in (parse_wheel_filename(Path(wheel).name),))
+    built = {name: tuple(PackageWheel(path=wheel, hashes={}) for owner, version, wheel in named if owner == name and stated in {None, version}) for name, stated in local.items()}
+    missing = ", ".join(sorted(name for name, wheels in built.items() if not wheels))
+    _require(((bool(missing), f"no build wrote a wheel of {missing}"),))
+    selections = _selected(lock, request, built)
     if local:
-        _vendor(stage, tuple(built[name] for name in sorted(local)))
-    chosen = {wheel.hashes["sha256"]: wheel for wheel in _selected(lock, request)}
+        _vendor(stage, {platform: tuple(Path(wheel.path) for wheel in selected if wheel.path is not None) for platform, selected in selections.items()})
+    chosen = {wheel.hashes["sha256"]: wheel for wheel in chain.from_iterable(selections.values()) if wheel.path is None}
     sys.stdout.buffer.write(msgspec.json.encode([{"url": wheel.url, "sha256": digest, "file": wheel.filename} for digest, wheel in chosen.items()]))
 
 
 def _seal(folder: Path, built: Path, /) -> None:
-    """Rewrite an archive with fixed times, permissions, and member order, placing the manifest first and stored wheels before other deflated files."""
+    """Rewrite an archive with the files of its platform in place, fixed times, permissions, and member order, the manifest first and stored wheels before other deflated files."""
     with ZipFile(built) as source, ZipFile(folder / built.name, "x", compresslevel=9) as sealed:
         manifest = tomllib.loads(source.read("blender_manifest.toml").decode())
         platforms = manifest.get("build", {}).get("generated", {}).get("platforms", manifest.get("platforms", ()))
-        members = source.infolist()
-        if platforms and "macos-arm64" not in platforms:
-            listings = {str(PurePosixPath(entry.filename).with_suffix(".json")) for entry in members if entry.filename.endswith(".metallib")}
-            members = [entry for entry in members if entry.filename not in listings and not entry.filename.endswith((".dylib", ".metallib"))]
-        for entry in sorted(members, key=lambda entry: (entry.filename != "blender_manifest.toml", entry.compress_type, entry.filename)):
-            member = ZipInfo(entry.filename)
+        members = tuple((entry, PurePosixPath(entry.filename)) for entry in source.infolist())
+        own = PurePosixPath(_OWN, _sole(platforms, f"{built.name} platforms")) if any(path.is_relative_to(_OWN) for _, path in members) else None
+        placed = (
+            (entry, entry.filename if own is None or not path.is_relative_to(_OWN) else str(path.relative_to(own)))
+            for entry, path in members
+            if own is None or not path.is_relative_to(_OWN) or path.is_relative_to(own)
+        )
+        for entry, name in sorted(placed, key=lambda placement: (placement[1] != "blender_manifest.toml", placement[0].compress_type, placement[1])):
+            member = ZipInfo(name)
             member.compress_type, member.file_size = entry.compress_type, entry.file_size
             member.external_attr = (stat.S_IFREG | (0o755 if entry.external_attr >> 16 & stat.S_IXUSR else 0o644)) << 16
             with source.open(entry) as reader, sealed.open(member, "w") as writer:

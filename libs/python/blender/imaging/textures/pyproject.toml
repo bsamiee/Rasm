@@ -7,17 +7,18 @@ description       = "Texture synthesis, material maps, MaterialX documents and M
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.textures"]
 import-namespaces = ["rasm"]
-requires-python   = "==3.13.*"
+requires-python   = ">=3.13"
 
 dependencies = [
-    "expression>=7.0",
-    "msgspec>=0.23.0",
+    "expression",
+    "msgspec",
     "numpy",
     "opencolorio",
     "openimageio",
     "rasm-rasters",
     "rasm-records",
     "scipy",
+    "typing-extensions",
 ]
 
 [project.optional-dependencies]

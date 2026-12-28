@@ -1,10 +1,10 @@
 [
     {
         "name": "polyhaven-hexagonal-concrete-paving",
-        "title": "Hexagonal Concrete Paving_Poly Haven",
-        "width": 1.98,
+        "reference": "Hexagonal Concrete Paving_Poly Haven",
+        "width": 1.6,
         "formed": [
-            { "stage": "material_units", "base": "hexagon_pavers", "size": [0.212, 0.182] },
+            { "stage": "material_units", "base": "hexagon_pavers", "size": [0.1713, 0.1471], "joint": [0.0065, 0.0065] },
             { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.44, 0.355, 0.255] } } },
             { "stage": "material_abrasion", "base": "trodden" },
             { "stage": "material_shade_variation", "base": "slight" },
@@ -13,7 +13,7 @@
     },
     {
         "name": "polyhaven-medieval-blocks-05",
-        "title": "Medieval Blocks 05_Poly Haven",
+        "reference": "Medieval Blocks 05_Poly Haven",
         "width": 2.0,
         "formed": [
             { "stage": "material_units", "base": "random_ashlar", "size": [0.42, 0.36], "joint": [0.038, 0.038], "edge": "hammer_dressed", "tolerance": { "base": "salvaged", "tilt": [0.09, 0.09], "thickness": 0.016 } },
@@ -31,7 +31,7 @@
     },
     {
         "name": "ambientcg-paving-stones-128",
-        "title": "Paving Stones 128_ambientCG",
+        "reference": "Paving Stones 128_ambientCG",
         "width": 3.5,
         "formed": [
             { "stage": "material_units", "base": "hexagon_pavers", "turns": 2, "size": [0.58, 0.29], "joint": [0.0015, 0.0015], "depth": 0.002, "cell": "running", "scatter": [0.25, 0], "tolerance": "machined", "edge": "square", "cut": [6, 6, 6] },
@@ -46,10 +46,10 @@
     },
     {
         "name": "polyhaven-cobblestone-floor-04",
-        "title": "Cobblestone Floor 04_Poly Haven",
-        "width": 1.8,
+        "reference": "Cobblestone Floor 04_Poly Haven",
+        "width": 1.5,
         "formed": [
-            { "stage": "material_units", "base": "cobbles", "size": [0.128, 0.103], "joint": [0.028, 0.028] },
+            { "stage": "material_units", "base": "cobbles", "size": [0.1067, 0.0858], "joint": [0.0233, 0.0233] },
             {
                 "stage": "material_banded_stone",
                 "base": "sandstone",
@@ -63,7 +63,7 @@
     },
     {
         "name": "polyhaven-cobblestone-floor-08",
-        "title": "Cobblestone Floor 08_Poly Haven",
+        "reference": "Cobblestone Floor 08_Poly Haven",
         "width": 2.0,
         "formed": [
             { "stage": "material_units", "base": "cobbles", "size": [0.15, 0.135], "joint": [0.02, 0.02] },
@@ -77,13 +77,13 @@
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.15, 0.125, 0.095] } } }, "joint": { "recess": 0.006 } }
         ]
     },
-    { "name": "medieval-cobblestone", "title": "Medieval Cobblestone Pavement_Textures", "width": 3.0, "formed": [{ "stage": "material_concrete", "base": "washed", "matrix": { "body": { "color": [0.13, 0.108, 0.078] } } }] },
+    { "name": "medieval-cobblestone", "reference": "Medieval Cobblestone Pavement_Textures", "width": 3.0, "formed": [{ "stage": "material_concrete", "base": "washed", "matrix": { "body": { "color": [0.13, 0.108, 0.078] } } }] },
     {
         "name": "polyhaven-mossy-cobblestone",
-        "title": "Mossy Cobblestone_Poly Haven",
-        "width": 2.3,
+        "reference": "Mossy Cobblestone_Poly Haven",
+        "width": 2.0,
         "formed": [
-            { "stage": "material_units", "base": "cobbles", "size": [0.17, 0.113], "joint": [0.035, 0.035] },
+            { "stage": "material_units", "base": "cobbles", "size": [0.148, 0.0983], "joint": [0.0304, 0.0304] },
             {
                 "stage": "material_banded_stone",
                 "base": "sandstone",

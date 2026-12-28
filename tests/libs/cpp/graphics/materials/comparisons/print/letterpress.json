@@ -1,0 +1,12 @@
+[
+    {
+        "name": "macaque-two-colors",
+        "medium": "print",
+        "families": ["relief print"],
+        "formed": [
+            { "stage": "picture", "file": "pictures/macaque.jpg", "width": 0.1 },
+            { "stage": "print_process", "base": "letterpress" },
+            { "stage": "paper_sheet", "size": [0.13, 0.17] }
+        ]
+    }
+]

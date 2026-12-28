@@ -1,7 +1,7 @@
 [
     {
         "name": "ambientcg-surface-imperfections-003",
-        "title": "Surface Imperfections 003_ambientCG",
+        "reference": "Surface Imperfections 003_ambientCG",
         "width": 1.0,
         "formed": [
             { "stage": "material_compound", "base": "abs_white", "body": { "color": [0.42, 0.4, 0.33], "roughness": 0.35 } },

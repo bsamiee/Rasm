@@ -28,6 +28,7 @@ dev   = [
     "materialx>=1.39.6",                                    # Host module for the generated MaterialX submodule stubs
     "scipy-stubs",
     "types-defusedxml",
+    "types-greenlet",
     "types-psutil",
 ]
 test  = ["defusedxml", "rasm-testing"]
@@ -72,13 +73,13 @@ environments            = [
     "sys_platform == 'linux' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython'",
     "sys_platform == 'win32' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython'",
 ]                                                                                                                                                # The platforms the Blender extensions bundling these members ship for
-minimum-libc-version    = { glibc = "2.28" }                                                                                                     # Linux wheels in `required-environments` load on glibc 2.28, the `x86_64-manylinux_2_28` tag the extension build selects
+minimum-libc-version    = { glibc = "2.34" }                                                                                                     # Linux wheels in `required-environments` load on glibc 2.34, the newest symbol version our Linux library reads
 prerelease              = "allow"
 required-environments   = [
-    "sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release == '22.0.0' and platform_python_implementation == 'CPython'",
+    "sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release == '27.0.0' and platform_python_implementation == 'CPython'",
     "sys_platform == 'linux' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython'",
     "sys_platform == 'win32' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython'",
-]                                                                                                                                                # Each needs a wheel or source distribution of every package, else `uv lock` fails, and `@rasm/nx-blender` packs one archive per entry the lock records. Darwin 22 is macOS 13, the oldest Blender runs on
+]                                                                                                                                                # Each needs a wheel or source distribution of every package, else `uv lock` fails, and `@rasm/nx-blender` packs one archive per entry the lock records. Darwin 27 is macOS 27, the system our Mac libraries are built for
 
 [tool.uv.workspace]
 members = [
@@ -88,31 +89,29 @@ members = [
     "../../../tests/benchmarks/python/blender/*",
     "../../../tests/libs/python/blender/*/*",
     "../../../tests/libs/python/blender/extension",
-    "../../../tests/libs/python/stubs/imaging-stubs",
+    "../../../tests/libs/python/graphics/imaging-stubs",
     "../../../tests/products/apps/blender/*",
     "../../../tests/support/python/blender_host",
 ]
 exclude = [".venv/*", "../../../**/__pycache__", "../../../tests/libs/python/blender/extension/*"] # Folders `*/*` also matches
 
 [tool.uv.sources]
-imaging-stubs            = { path = "../stubs/imaging-stubs", editable = false }
-rasm-addons              = { workspace = true }
+imaging-stubs            = { path = "../graphics/imaging-stubs", editable = false }
+rasm-blender-addons      = { workspace = true }
 rasm-blender-blend-files = { workspace = true }
+rasm-blender-compositing = { workspace = true }
 rasm-blender-datablocks  = { workspace = true }
 rasm-blender-host        = { workspace = true }
 rasm-blender-image-data  = { workspace = true }
+rasm-blender-lights      = { workspace = true }
 rasm-blender-materials   = { workspace = true }
 rasm-blender-nodes       = { workspace = true }
-rasm-compositing         = { workspace = true }
-rasm-editors             = { workspace = true }
-rasm-lighting            = { workspace = true }
-rasm-mahak               = { workspace = true }
+rasm-blender-render      = { workspace = true }
+rasm-blender-review      = { workspace = true }
+rasm-lighting-design     = { workspace = true }
 rasm-rasters             = { workspace = true }
 rasm-records             = { workspace = "../../.." }
 rasm-render-jobs         = { workspace = true }
-rasm-render-outputs      = { workspace = true }
-rasm-render-sessions     = { workspace = true }
-rasm-scene-editing       = { workspace = true }
 rasm-telemetry           = { workspace = "../../.." }
 rasm-testing             = { workspace = "../../.." }
 rasm-textures            = { workspace = true }

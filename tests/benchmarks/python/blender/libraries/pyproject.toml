@@ -12,7 +12,7 @@ dependencies = [
     "openexr",
     "psdtags",
     "pytest",
-    "rasm-lighting",
+    "rasm-lighting-design",
     "rasm-rasters",
     "rasm-records",
     "rasm-render-jobs",

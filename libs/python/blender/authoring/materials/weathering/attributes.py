@@ -5,7 +5,7 @@ from typing import Final
 
 import bpy
 
-from rasm.nodes.expressions.terms import Expr
+from rasm.nodes.expressions.values import Expr
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -21,4 +21,4 @@ def geometry_attribute(name: str, kind: type[bpy.types.NodeSocket] = bpy.types.N
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["geometry_attribute"]
+__all__ = ()

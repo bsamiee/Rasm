@@ -5,26 +5,28 @@ name    = "rasm-extension-tests"
 version = "0.1.0"
 
 dependencies = [
+    "colour-science",                  # Independent colorimetry of graded plates
     "expression",                      # Results and options the extension operations answer in
     "msgspec",                         # Records the extension stores and encodes
     "numpy",                           # Pixel planes and coordinate grids
     "opencolorio",                     # Configs and transforms of compositor colors
     "openimageio",                     # Readback of rendered and written images
     "pytest",                          # Fixtures, parameters, and raised refusals inside Blender
-    "rasm-addons",
+    "rasm-blender-addons[telemetry]",
     "rasm-blender-blend-files[addon]",
+    "rasm-blender-compositing",
     "rasm-blender-datablocks",
-    "rasm-blender-host",               # Host lifecycle, registration, and pixel matchers inside Blender
+    "rasm-blender-host[compositing]",  # Host lifecycle, registration, and pixel matchers inside Blender
     "rasm-blender-image-data",
+    "rasm-blender-lights",
     "rasm-blender-materials",
     "rasm-blender-nodes",
-    "rasm-compositing",
-    "rasm-editors",
+    "rasm-blender-render",
+    "rasm-blender-review",
+    "rasm-lighting-design",
     "rasm-rasters",
     "rasm-records",                    # Faults and outcomes of refused operations
     "rasm-render-jobs",
-    "rasm-render-outputs",
-    "rasm-render-sessions",
-    "rasm-scene-editing",
+    "rasm-textures",
     "rasm-testing[arrays,ocio]",       # Seeded plates, array digests, the session OCIO config, and settled outcomes
 ]

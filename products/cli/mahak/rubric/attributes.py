@@ -1,4 +1,4 @@
-"""The ten attributes a thing is graded for, and the scale of a grade with what a defect or a told pair leaves of it."""
+"""The ten attributes a thing is graded for, the scale of a grade with what a defect or a told pair leaves of it, and the pairs a claim takes beside the real thing and in a contest with a made one."""
 
 from collections.abc import Iterable, Mapping
 from enum import StrEnum
@@ -13,6 +13,7 @@ FLOOR: Final = 9.3
 HALVES: Final = 9.0
 UNNAMED: Final = 3.0
 TRIALS: Final = 8
+CONTESTS: Final = 16
 
 SCALE: Final[Mapping[float, str]] = {
     10.0: "Best photograph, or better",

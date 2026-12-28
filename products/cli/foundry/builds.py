@@ -7,7 +7,7 @@ from importlib import metadata
 from importlib.util import find_spec
 from pathlib import Path
 import sys
-from typing import get_args, Self
+from typing import get_args, override, Self
 lazy from collections import Counter
 lazy from collections.abc import Callable, Iterable
 lazy import hashlib
@@ -17,8 +17,10 @@ lazy import time
 
 from expression.extra.result import catch
 import msgspec
+from rasm.foundry.checks import Check, findings, inspected, ran
 from rasm.typography.faces.glyphs import VerticalMetrics
 from rasm.typography.shaping.corpus import Corpus
+from rasm.typography.shaping.expectations import Expected
 lazy from anyio import amap, to_process, to_thread
 lazy from expression import Error, Ok, Option
 lazy from fontTools.ttLib import TTFont, TTLibError
@@ -28,22 +30,20 @@ lazy from packaging.markers import prepare_environment
 lazy from packaging.requirements import Requirement
 lazy from packaging.utils import canonicalize_name
 lazy from rasm.typography.faces.coverage import Coverage
+lazy from rasm.typography.faces.declaration import Face, OrnamentFace
+lazy from rasm.typography.faces.joining import fetched
+lazy from rasm.typography.requirements import Expectations, Finding, requirements, verified
+lazy from rasm.typography.rules.metrics import Metrics
 lazy from rasm.typography.rules.plans import planned, Rules
+lazy from rasm.typography.shaping.runs import Binary
 lazy import ufoLib2
 
-from rasm.foundry.checks import Check, findings, inspected, ran
 from rasm.foundry.declaration import Declared, Faces, FontSet
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.files import atomic_write, read_bytes, RecordFile
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.traversal import reachable
-from rasm.typography.shaping.expectations import Expected
 lazy from rasm.typography.builds import compressed, constructed, Construction, metered
-lazy from rasm.typography.faces.declaration import Face, OrnamentFace
-lazy from rasm.typography.faces.joining import fetched
-lazy from rasm.typography.requirements import Expectations, Finding, requirements, verified
-lazy from rasm.typography.rules.metrics import Metrics
-lazy from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -55,6 +55,11 @@ class Report(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     duration: timedelta
     hash: str | None = None
     current: bool = False
+
+    @override
+    def __str__(self) -> str:
+        """Returns the face, how long it took, and whether its build was kept."""
+        return f"{self.face}, {self.duration.total_seconds():.1f} s{', unchanged' if self.current else ''}"
 
 
 class _Stamp(msgspec.Struct, frozen=True, array_like=True):
@@ -164,7 +169,7 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
         """Writes a face's binary and records beside it the build's inputs and bytes hashes, its own vertical metrics, and the ones the binary holds."""
         stamp = _Stamp(inputs, _hashed(data), own, own if metrics is None else metrics)
         return atomic_write(self.declaration.binary(face), data).bind(
-            lambda path: RecordFile(path=self.declaration.stamp(face), decoder=msgspec.json.Decoder(_Stamp)).written(stamp).map(lambda _: _Built(face=face, path=path, stamp=stamp))
+            lambda path: RecordFile(path=self.declaration.stamp(face), decoder=msgspec.json.Decoder(_Stamp)).write(stamp).map(lambda _: _Built(face=face, path=path, stamp=stamp))
         )
 
     def _aligned(self, members: tuple[_Built, ...], /) -> Outcome[frozendict[Path, _Built]]:

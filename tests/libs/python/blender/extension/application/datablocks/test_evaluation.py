@@ -8,8 +8,8 @@ from expression import NOTHING, Ok, Some
 from mathutils import Vector
 import pytest
 
-from rasm.addons.lifecycle.callbacks import DepsgraphHandler
-from rasm.blender_host.plugin import Registered
+from rasm.addons.lifecycle.callbacks import Handler
+from rasm.blender_host.addons import Registered
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import instances
 from rasm.datablocks.evaluation.meshes import evaluated_mesh, surface_hit
@@ -124,7 +124,7 @@ def test_instance_geometry_and_update_are_observed_at_native_boundaries(register
         seen_updates.extend(entry for item in graph.updates for entry in IdUpdate.of(item).to_list() if entry.reference == target)
         return Ok(None)
 
-    registered((DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=capture),))
+    registered((Handler(bpy.app.handlers.depsgraph_update_post, capture),))
     cube.location.z = 9.0
     depsgraph.update()
 

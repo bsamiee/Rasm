@@ -7,26 +7,25 @@ import bpy
 from expression import Ok, Some
 import pytest
 
-from rasm.blender_host.plugin import BlendFile, CallOp, Registered
-from rasm.compositing.render_layers.routing import RoutingRow
+from rasm.blender_host.addons import Registered
+from rasm.blender_host.plugin import BlendFile
+from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.enums import enum_flag
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.nodes.trees.links import endpoints
 from rasm.records.faults import Reason
-from rasm.render_outputs.paths.templates import OutputPath, ScenePaths
-from rasm.render_outputs.view_layers.collections import collection_state, view_layer_split
-from rasm.render_outputs.view_layers.freestyle import FREESTYLE, freestyle_copy
-from rasm.render_outputs.view_layers.passes import Family, PassFlags, PassRequest, required
-from rasm.render_outputs.view_layers.tags import LAYER_TAG
-from rasm.render_sessions.editors.view_layers import LAYERS, view_layer_override, view_layer_rename, view_layer_solo, view_layer_tint
+from rasm.render.files.routing import RoutingRow
+from rasm.render.paths.templates import OutputPath, ScenePaths
+from rasm.render.view_layers.controls import LayerControls
+from rasm.render.view_layers.passes import Family, PassFlags, PassRequest, required
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_view_layer_split_isolates_top_level_collections_is_idempotent_and_persists_across_reload(registered: Registered, call_op: CallOp, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
+def test_view_layer_split_isolates_top_level_collections_is_idempotent_and_persists_across_reload(registered: Registered, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """Persist collection isolation without creating duplicates on repeat."""
-    active = registered((LAYERS,))
+    active = registered((LayerControls(),))
     names = ("Hero", "Props", "Env")
     for name in names:
         scene.collection.children.link(bpy.data.collections.new(name))
@@ -36,34 +35,34 @@ def test_view_layer_split_isolates_top_level_collections_is_idempotent_and_persi
 
     split = {"others": "indirect_only"}
     expected = {(target, source): source != target for target in names for source in names}
-    settled(call_op(active, view_layer_split.key, split))
+    settled(call_operator(active.name(bpy.types.Operator, LayerControls.split.key), split))
     assert flags(scene) == expected
     before = tuple(scene.view_layers)
-    refused(call_op(active, view_layer_split.key, split), Reason.FAILED)
+    refused(call_operator(active.name(bpy.types.Operator, LayerControls.split.key), split), Reason.FAILED)
     assert tuple(scene.view_layers) == before
     assert flags(blend_file.reload()) == expected
 
 
-def test_view_layer_rename_handles_cyclic_swap_and_solo_tint_override_and_restrictions(registered: Registered, call_op: CallOp, scene: bpy.types.Scene) -> None:
+def test_view_layer_rename_handles_cyclic_swap_and_solo_tint_override_and_restrictions(registered: Registered, scene: bpy.types.Scene) -> None:
     """Preserve layer identities through cyclic renames and scoped editor operations."""
-    active = registered((LAYERS, collection_state))
+    active = registered((LayerControls(),))
     first = scene.view_layers[0]
     first.name = "02_Shot"
     second = scene.view_layers.new("03_Shot")
     third = scene.view_layers.new("01_Shot")
 
-    settled(call_op(active, view_layer_rename.key, {"template": "{order:2}_{layer}", "scope": "SCENE"}))
+    settled(call_operator(active.name(bpy.types.Operator, LayerControls.rename.key), {"template": "{order:2}_{layer}", "scope": "SCENE"}))
     assert tuple((layer, layer.name) for layer in scene.view_layers) == ((first, "01_Shot"), (second, "02_Shot"), (third, "03_Shot"))
 
     with bpy.context.temp_override(scene=scene, view_layer=second):
-        settled(call_op(active, view_layer_solo.key))
+        settled(call_operator(active.name(bpy.types.Operator, LayerControls.solo.key), {}))
     assert [layer.use for layer in scene.view_layers] == [False, True, False]
     third.use = True
 
     with bpy.context.temp_override(scene=scene, view_layer=first):
-        settled(call_op(active, view_layer_override.key, {"setup": "CLAY"}))
+        settled(call_operator(active.name(bpy.types.Operator, LayerControls().override.key), {"setup": "CLAY"}))
         assert first.material_override is not None
-        settled(call_op(active, view_layer_override.key, {"setup": "CLAY"}))
+        settled(call_operator(active.name(bpy.types.Operator, LayerControls().override.key), {"setup": "CLAY"}))
         assert scene.view_layers[first.name].material_override is None
 
     parent_col = bpy.data.collections.new("ParentCol")
@@ -73,22 +72,26 @@ def test_view_layer_rename_handles_cyclic_swap_and_solo_tint_override_and_restri
     scene.collection.children.link(parent_col)
     scene.collection.children.link(sibling_col)
 
-    settled(call_op(active, view_layer_tint.key, {"palette": "WONG"}))
-    tagged = settled(LAYER_TAG.bound(active))
+    settled(call_operator(active.name(bpy.types.Operator, LayerControls.tint.key), {"palette": "WONG"}))
+    tagged = settled(LayerControls.attachment.bound(active))
     assert len({tuple(round(float(channel), 4) for channel in tagged.struct(layer).color) for layer in scene.view_layers}) == 3
 
-    settled(call_op(active, collection_state.key, {"layer": first.name, "collection": parent_col.session_uid, "flag": "exclude", "value": True, "extent": "CHILDREN"}))
+    settled(
+        call_operator(active.name(bpy.types.Operator, LayerControls.restrict.key), {"layer": first.name, "collection": parent_col.session_uid, "flag": "exclude", "value": True, "extent": "CHILDREN"})
+    )
     parent_lc = first.layer_collection.children["ParentCol"]
     assert parent_lc.exclude
     assert parent_lc.children["ChildCol"].exclude
     assert not first.layer_collection.children["SiblingCol"].exclude
 
-    settled(call_op(active, collection_state.key, {"layer": first.name, "collection": sibling_col.session_uid, "flag": "holdout", "value": True, "extent": "ISOLATE"}))
+    settled(
+        call_operator(active.name(bpy.types.Operator, LayerControls.restrict.key), {"layer": first.name, "collection": sibling_col.session_uid, "flag": "holdout", "value": True, "extent": "ISOLATE"})
+    )
     assert first.layer_collection.children["SiblingCol"].holdout
     assert not parent_lc.holdout
 
 
-def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal(registered: Registered, scene: bpy.types.Scene, render_output_dir: Path, tmp_path: Path) -> None:
+def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal(registered: Registered, scene: bpy.types.Scene, render_output_directory: Path, tmp_path: Path) -> None:
     """Wire native passes and preserve the routing graph after a rejected Cryptomatte name."""
     all_flags = PassFlags.of()
     flag_ids = {flag.prop.identifier for _, flag in all_flags.every}
@@ -110,11 +113,11 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     settled(required(scene, bpy.context, (denoising,)))
     assert layer.eevee.denoising_store_passes
 
-    settled(written(scene.render, ("engine",), "CYCLES"))
+    settled(write(scene.render, {"engine": "CYCLES"}))
     outputs = routing.pathed.attached.struct(scene)
     outputs.template = "{layer}/{pass}/{frame:4}"
     day = datetime.date(2026, 5, 1)
-    explicit = settled(OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), Some(tmp_path / "shot_01.blend"), day))
+    explicit = settled(OutputPath.of(outputs, scene, (render_output_directory.as_posix(), render_output_directory), Some(tmp_path / "shot_01.blend"), day))
     layer_routing.split = "CLASSES"
     layer_routing.totals = {"DIFFUSE"}
     layer_routing.derived = {"DEPTH_MAP"}
@@ -141,9 +144,9 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     assert not layer.use_pass_cryptomatte_object
 
 
-def test_freestyle_copy_propagates_settings_linesets_and_style_modifiers(registered: Registered, call_op: CallOp, scene: bpy.types.Scene) -> None:
+def test_freestyle_copy_propagates_settings_linesets_and_style_modifiers(registered: Registered, scene: bpy.types.Scene) -> None:
     """Copy ordered line sets and independent styles to used layers."""
-    active = registered((FREESTYLE,))
+    active = registered((LayerControls(),))
     src = scene.view_layers[0]
     dst = scene.view_layers.new("TargetLayer")
     unused = scene.view_layers.new("Unused")
@@ -159,7 +162,7 @@ def test_freestyle_copy_propagates_settings_linesets_and_style_modifiers(registe
     lineset.linestyle.color_modifiers.new(name="DepthTint", type="DISTANCE_FROM_CAMERA")
 
     with bpy.context.temp_override(scene=scene, view_layer=src):
-        settled(call_op(active, freestyle_copy.key))
+        settled(call_operator(active.name(bpy.types.Operator, LayerControls.copy_freestyle.key), {}))
 
     assert dst.freestyle_settings.crease_angle == pytest.approx(1.25)
     assert tuple(dst.freestyle_settings.linesets.keys()) == tuple(src.freestyle_settings.linesets.keys())

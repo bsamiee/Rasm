@@ -115,8 +115,8 @@ def test_stopping_live_worker_preserves_marks_and_resumes_unfinished_frames(
         assert worker_ready.wait(10), host.files.folder
         active = settled(records.read())
         assert host.files.active(local_queue.stem)
-        assert len(refused(supervise(host, interval), JobReason.LOCKED)) == 1
-        assert len(refused(local_run.started(local_queue, host), JobReason.LOCKED)) == 1
+        assert len(refused(supervise(host, interval), Reason.LOCKED)) == 1
+        assert len(refused(local_run.started(local_queue, host), Reason.LOCKED)) == 1
         assert len(refused(active.requested(Request.CANCEL_SHUTDOWN), JobReason.UNREACHABLE)) == 1
         assert active.control is not None
         port, attempt = active.control.port, active.control.attempt

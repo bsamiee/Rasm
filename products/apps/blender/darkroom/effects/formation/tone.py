@@ -14,21 +14,21 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import ColorSpace
 
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.color import tone_curves
 from rasm.compositing.color.luts import tabled, TILES
 from rasm.compositing.color.tone_curves import Hable, Logarithmic, PiecewisePower, Reinhard, Rendering, Sigmoid
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix, Prepared, Stage, StagedEffect
-from rasm.nodes.expressions.choices import menu
-from rasm.nodes.expressions.terms import Expr, Input
+from rasm.compositing.panels.viewers import READ
+from rasm.image_data.color.management import ColorspaceName
+from rasm.nodes.expressions.conditions import menu_switch
+from rasm.nodes.expressions.values import Expr, Input
+from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Fixed
-from rasm.nodes.interfaces.records import item_key
-from rasm.nodes.interfaces.stock import StockInput
+from rasm.nodes.interfaces.sockets import Fixed, NodeInput
 from rasm.rasters.analysis.metering import Extent, Samples
 from rasm.rasters.color.lattices import cube_split, Lattice, Rational
 from rasm.rasters.color.processors import REC709_SCENE, rendering_basis
@@ -36,7 +36,6 @@ from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Unit
-from rasm.render_sessions.editors.viewers import READ
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -56,7 +55,7 @@ class ToneCurve(StagedEffect, frozen=True, kw_only=True):
 
     curve: Annotated[Input[Curve], msgspec.Meta(description="Curve each rendering channel takes")] = Curve.SIGMOID
     measure_white: Annotated[Input[bool], msgspec.Meta(description="Take scene white from the brightest part of the picture, for the curves that have one")] = False
-    space: Annotated[ColorSpace, Fixed] = PyOpenColorIO.ROLE_SCENE_LINEAR
+    space: Annotated[ColorspaceName, Fixed] = PyOpenColorIO.ROLE_SCENE_LINEAR
     sigmoid: Sigmoid = Sigmoid()
     piecewise_power: PiecewisePower = PiecewisePower()
     logarithmic: Logarithmic = Logarithmic()
@@ -84,7 +83,7 @@ class ToneCurve(StagedEffect, frozen=True, kw_only=True):
         """Runs the chosen curve between the rendering primaries."""
 
         def shaped(channels: Expr) -> Expr:
-            return menu(self.curve, {MenuItem.of(choice): curve(channels) for choice, curve in self.curves.items()})
+            return menu_switch(self.curve, {MenuItem.of(choice): curve(channels) for choice, curve in self.curves.items()})
 
         return rendering_basis(inputs.config, self.space).map(lambda basis: self.rendering(inputs.color, basis, shaped))
 
@@ -99,8 +98,8 @@ class ToneCurve(StagedEffect, frozen=True, kw_only=True):
     def whitened(self, stops: float, /) -> Outcome[Self]:
         """Returns the record with the chosen curve's scene white in stops from 1.0, refusing a curve without one."""
         match self.curve:
-            case Curve.LOGARITHMIC | Curve.REINHARD | Curve.HABLE as chosen:
-                return Ok(msgspec.structs.replace(self, **{chosen.value: msgspec.structs.replace(self.curves[chosen], white=stops)}))
+            case Curve() as chosen if isinstance(held := self.curves[chosen], Logarithmic | Reinhard | Hable):
+                return Ok(msgspec.structs.replace(self, **{chosen.value: msgspec.structs.replace(held, white=stops)}))
             case curve:
                 return Error(Fault.of(Reason.ABSENT, curve, member="scene white"))
 
@@ -124,10 +123,10 @@ class KhronosPBRNeutral(CompositorRecord, frozen=True, kw_only=True):
 class Photoreceptor(CompositorRecord, frozen=True, kw_only=True):
     """Reinhard and Devlin's response of the eye, adapting to the picture or to each pixel."""
 
-    intensity: Annotated[Input[float], StockInput(node=bpy.types.CompositorNodeTonemap, input="Intensity")] = 0.0
-    contrast: Annotated[Input[float], StockInput(node=bpy.types.CompositorNodeTonemap, input="Contrast")] = 0.0
-    light_adaptation: Annotated[Input[float], StockInput(node=bpy.types.CompositorNodeTonemap, input="Light Adaptation")] = 0.0
-    chromatic_adaptation: Annotated[Input[float], StockInput(node=bpy.types.CompositorNodeTonemap, input="Chromatic Adaptation")] = 0.0
+    intensity: Annotated[Input[float], NodeInput(node=bpy.types.CompositorNodeTonemap, input="Intensity")] = 0.0
+    contrast: Annotated[Input[float], NodeInput(node=bpy.types.CompositorNodeTonemap, input="Contrast")] = 0.0
+    light_adaptation: Annotated[Input[float], NodeInput(node=bpy.types.CompositorNodeTonemap, input="Light Adaptation")] = 0.0
+    chromatic_adaptation: Annotated[Input[float], NodeInput(node=bpy.types.CompositorNodeTonemap, input="Chromatic Adaptation")] = 0.0
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
@@ -175,9 +174,9 @@ def scene_white(config: PyOpenColorIO.Config, plane: NDArray[numpy.float32]) -> 
     )
 
 
-def measure_scene_white(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
+def measure_scene_white(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
     """Measure scene white in the picture entering the curve."""
-    return scene_white(PyOpenColorIO.GetCurrentConfig(), file.pixels).bind(lambda stops: tone_curve.revised(identity, scene, entry, lambda record: record.whitened(stops)))
+    return scene_white(PyOpenColorIO.GetCurrentConfig(), file.pixels).bind(lambda stops: tone_curve.revised(addon, scene, entry, lambda record: record.whitened(stops)))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -196,4 +195,4 @@ tony: Final = CompositorEffect(Tony, mix=Mix.STRAIGHT, pointwise=True, synonyms=
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Curve", "KhronosPBRNeutral", "Photoreceptor", "ToneCurve", "Tony", "neutral", "photoreceptor", "scene_white", "tone_curve", "tony"]
+__all__ = ["Curve", "KhronosPBRNeutral", "Photoreceptor", "ToneCurve", "Tony", "neutral", "photoreceptor", "tone_curve", "tony"]

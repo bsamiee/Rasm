@@ -1,4 +1,4 @@
-"""Graph walks checked against an independent transitive closure, and grouping order."""
+"""Graph walks checked against an independent transitive closure."""
 
 from functools import reduce
 import sys
@@ -6,7 +6,7 @@ import sys
 from expression.collections import Block
 from hypothesis import given, strategies
 
-from rasm.records.traversal import grouped, reachable
+from rasm.records.traversal import reachable
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
@@ -41,8 +41,3 @@ def test_reachable_handles_chain_deeper_than_twice_recursion_limit() -> None:
     depth = 2 * sys.getrecursionlimit() + 50
     walked = reachable((0,), lambda node: range(node + 1, min(node + 2, depth)))
     assert tuple(walked) == tuple(range(depth))
-
-
-def test_grouped_keeps_the_order_keys_and_values_first_appear() -> None:
-    """Keys come out in first-seen order with their values in row order."""
-    assert tuple(grouped((("b", 1), ("a", 2), ("b", 3), ("a", 2))).items()) == (("b", (1, 3)), ("a", (2, 2)))

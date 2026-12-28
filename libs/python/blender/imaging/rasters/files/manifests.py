@@ -14,8 +14,8 @@ from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 import numpy
 import OpenImageIO
-from rasm.rasters.errors import RasterReason
 
+from rasm.rasters.errors import RasterReason
 from rasm.records.faults import Fault, Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------

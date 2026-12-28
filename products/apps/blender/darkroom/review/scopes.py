@@ -10,34 +10,31 @@ from expression.collections import seq
 import gpu
 import msgspec
 
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.placements import Placement
-from rasm.addons.commands.results import Answer, Done
-from rasm.addons.input.keymaps import Chord, Keymap
+from rasm.addons.addon import Addon
+from rasm.addons.drawing.canvas import Canvas, Widget
+from rasm.addons.drawing.overlays import Overlay, RedrawTrigger
+from rasm.addons.drawing.textures import image_texture, TexelEncoding
+from rasm.addons.image_editor.viewers import draw_masks, image_editors, image_shown, RENDER_SHOWN, shown_image
+from rasm.addons.keymaps import Chord, Keymap
+from rasm.addons.layout.items import Layout
+from rasm.addons.layout.properties import properties
+from rasm.addons.layout.text import Label
 from rasm.addons.lifecycle.callbacks import Subscription
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions, Declaration
+from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.panels import Panel
+from rasm.addons.rectangles import Rect
+from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
-from rasm.datablocks.rna.definitions import annotated
+from rasm.addons.settings.definitions import property_definitions
+from rasm.addons.theme import Color, Metrics, Spacing
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.writes import assigned
-from rasm.editors.drawing.canvas import Canvas, Widget
-from rasm.editors.drawing.overlays import Overlay, RedrawTrigger
-from rasm.editors.drawing.textures import image_texture, TexelEncoding
-from rasm.editors.image_editor.viewers import draw_masks, image_editors, image_shown, RENDER_SHOWN, shown_image
-from rasm.editors.layout.containers import aligned
-from rasm.editors.layout.controls import Property
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.rows import Layout
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.text import Label
-from rasm.editors.rectangles import Rect
-from rasm.editors.theme import Color, Metrics, Spacing
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, Outcome
-from rasm.render_sessions.previews.scheduling import PreviewQueue
-from rasm.render_sessions.scopes.overlay import ScopeKind, ScopeOverlay, ScopeSample
+from rasm.render.previews.queue import PreviewQueue
+from rasm.review.scopes.overlay import ScopeKind, ScopeOverlay, ScopeSample
 
 from .frames import Frame, IMAGE_AREA, READ, shown_frame
 from .loupe import LoupeState, LoupeZoom
@@ -84,39 +81,39 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True):
         """Registers the switches and the frames they read."""
         return (SETTINGS, self.frames, PreviewQueue())
 
-    def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
+    def declarations(self, addon: Addon) -> Outcome[Declarations]:
         """Returns the scopes, the clipping and contour tints, the pixel values, the loupe, and their keys."""
-        triggers: tuple[RedrawTrigger, ...] = (READ[identity], *((SETTINGS, name) for name in annotated(ScopeSettings)))
+        triggers: tuple[RedrawTrigger, ...] = (READ[addon], *((SETTINGS, name) for name in property_definitions(ScopeSettings)))
 
         def switched() -> Outcome[None]:
-            PreviewQueue.invalidate(identity, scene=bpy.context.scene)
-            return READ[identity].fired()
+            PreviewQueue.invalidate(addon, scene=bpy.context.scene)
+            return READ[addon].fired()
 
-        return SETTINGS.bound(identity).map(
+        return SETTINGS.bound(addon).map(
             lambda attached: (
                 *(ScopeOverlay(kind=kind, source=scope_sample, enabled=partial(switched_on, name), shown=PICTURE, anchor=anchor) for name, kind, anchor in KINDS),
                 Overlay(
                     area=image_editors(PICTURE),
-                    read=lambda _metrics: framed(identity, lambda held: held.low or held.high or held.contours, self.tints),
+                    read=lambda _metrics: framed(addon, lambda held: held.low or held.high or held.contours, self.tints),
                     draw=draw_masks,
                     triggers=triggers,
                     draw_type="POST_VIEW",
                 ),
-                Overlay[LoupeState](area=IMAGE_AREA, read=partial(loupe_read, identity), draw=LoupeState.drawn, triggers=triggers, cursor="IMAGE_EDITOR", respect_overlays=False),
+                Overlay[LoupeState](area=IMAGE_AREA, read=partial(loupe_read, addon), draw=LoupeState.drawn, triggers=triggers, cursor="IMAGE_EDITOR", respect_overlays=False),
                 Overlay[tuple[Frame, bool]](
                     area=IMAGE_AREA,
-                    read=lambda _metrics: framed(identity, lambda held: held.values, lambda held, frame: Ok(Some((frame, held.loupe)))),
+                    read=lambda _metrics: framed(addon, lambda held: held.values, lambda held, frame: Ok(Some((frame, held.loupe)))),
                     draw=draw_values,
                     triggers=triggers,
                     cursor="IMAGE_EDITOR",
                 ),
-                *Subscription.on(attached.form, *(name for name, _, _ in KINDS), body=switched),
+                Subscription(attached.form, tuple(name for name, _, _ in KINDS), switched),
                 cycle_loupe,
                 Keymap(
-                    keymap="Image",
-                    bindings=(
-                        *((Chord(type=key), Placement.context(bpy.ops.wm.context_toggle, ("screen", attached.name, name))) for key, name in (("O", "high"), ("U", "low"))),
-                        (Chord(type="Z"), Placement(cycle_loupe)),
+                    "Image",
+                    (
+                        *((Chord(type=key), OperatorCall.context(bpy.ops.wm.context_toggle, f"screen.{attached.name}.{name}")) for key, name in (("O", "high"), ("U", "low"))),
+                        (Chord(type="Z"), cycle_loupe),
                     ),
                 ),
             )
@@ -134,22 +131,17 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     @property
-    def section(self) -> Section:
+    def panel(self) -> Panel:
         """Switches for the readings, with the clipped share of the picture."""
-
-        def switches(*names: str) -> tuple[Property, ...]:
-            return tuple(Property(target=Member(root=SETTINGS, path=(name,)), keywords={"toggle": True}) for name in names)
-
-        return Section(
+        return Panel(
             key=SETTINGS.key,
-            opened=True,
-            split=False,
-            rows=(
-                Layout(rows=switches(*(name for name, _, _ in KINDS)), container=Some(aligned)),
-                *(Property(target=Member(root=SETTINGS, path=(name,))) for name in ("values", "contours")),
-                Layout(rows=(Label(text="Clipping"), Layout(rows=switches("low", "high"), container=Some(aligned))), container=Some(lambda layout: layout.row())),
-                Layout(builder=Some(lambda identity: Ok((Label(text=partial(clipped_shares, identity)),)))),
-                Layout(rows=(*switches("loupe"), Property(target=Member(root=SETTINGS, path=("loupe_zoom",)), keywords={"expand": True})), container=Some(aligned)),
+            use_property_split=False,
+            items=(
+                Layout.row(*properties(SETTINGS, *(name for name, _, _ in KINDS), toggle=True), align=True),
+                *properties(SETTINGS, "values", "contours"),
+                Layout.row(Label("Clipping"), Layout.row(*properties(SETTINGS, "low", "high", toggle=True), align=True)),
+                Label(clipped_shares),
+                Layout.row(*properties(SETTINGS, "loupe", toggle=True), *properties(SETTINGS, "loupe_zoom", expand=True), align=True),
             ),
         )
 
@@ -159,46 +151,46 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True):
 # --- [READS]
 
 
-def framed[S](identity: Identity, on: Callable[[ScopeSettings], bool], drawn: Callable[[ScopeSettings, Frame], Outcome[Option[S]]]) -> Outcome[Option[S]]:
+def framed[S](addon: Addon, on: Callable[[ScopeSettings], bool], drawn: Callable[[ScopeSettings, Frame], Outcome[Option[S]]]) -> Outcome[Option[S]]:
     """Reads the shown frame through a drawing while its switch is on."""
     context = bpy.context
 
     def read(frame: Frame) -> Outcome[Option[S]]:
-        return context_member(context, bpy.types.Screen).bind(partial(SETTINGS.read, identity)).bind(lambda held: drawn(held, frame) if on(held) else Ok(NOTHING))
+        return context_member(context, bpy.types.Screen).bind(partial(SETTINGS.read, addon)).bind(lambda held: drawn(held, frame) if on(held) else Ok(NOTHING))
 
-    return shown_frame(identity, context).map(read).default_value(Ok(NOTHING))
+    return shown_frame(addon, context).map(read).default_value(Ok(NOTHING))
 
 
-def scope_sample(identity: Identity, _scene: bpy.types.Scene) -> Outcome[Option[ScopeSample]]:
+def scope_sample(addon: Addon, _scene: bpy.types.Scene) -> Outcome[Option[ScopeSample]]:
     """Supplies the shown frame's pixels before and after effects."""
-    return Ok(shown_frame(identity, bpy.context).map(lambda frame: (frame.ungraded.default_value(frame.linear), frame.ungraded.map(lambda _: frame.linear), frame.working)))
+    return Ok(shown_frame(addon, bpy.context).map(lambda frame: (frame.ungraded.default_value(frame.linear), frame.ungraded.map(lambda _: frame.linear), frame.working)))
 
 
-def switched_on(name: str, identity: Identity, screen: bpy.types.Screen) -> Outcome[bool]:
+def switched_on(name: str, addon: Addon, screen: bpy.types.Screen) -> Outcome[bool]:
     """Reads one switch of a screen."""
-    return SETTINGS.read(identity, screen).map(lambda held: bool(getattr(held, name)))
+    return SETTINGS.read(addon, screen).map(lambda held: bool(getattr(held, name)))
 
 
-def clipped_shares(identity: Identity, context: bpy.types.Context) -> Iterable[str]:
+def clipped_shares(addon: Addon, context: bpy.types.Context) -> Iterable[str]:
     """States how much of the picture the file clips."""
-    return (f"{low:.1f}% of shadows, {high:.1f}% of highlights clipped" for frame in shown_frame(identity, context).to_list() for low, high in frame.clipped_share.to_list())
+    return (f"{low:.1f}% of shadows, {high:.1f}% of highlights clipped" for frame in shown_frame(addon, context).to_list() for low, high in frame.clipped_share.to_list())
 
 
-def loupe_read(identity: Identity, _metrics: Metrics) -> Outcome[Option[LoupeState]]:
-    """Returns the shown frame in display colors, or the texture Blender draws any other image from."""
+def loupe_read(addon: Addon, _metrics: Metrics) -> Outcome[Option[LoupeState]]:
+    """Returns the shown frame in display colors, or the texture Blender draws a file or painted image from. A render or viewer without a frame draws nothing, as its texture lacks the view."""
     context = bpy.context
 
     def pictured() -> Outcome[Option[tuple[gpu.types.GPUTexture, TexelEncoding]]]:
         return (
-            shown_frame(identity, context)
+            shown_frame(addon, context)
             .map(lambda frame: frame.display_texture.map(lambda texture: Some((texture, TexelEncoding.DISPLAY))))
-            .default_with(lambda: Ok(shown_image(context.space_data).bind(image_texture)))
+            .default_with(lambda: Ok(shown_image(context.space_data).filter(lambda image: image.source != "VIEWER").bind(image_texture)))
         )
 
     def shown(held: ScopeSettings) -> Outcome[Option[LoupeState]]:
         return pictured().map(lambda found: found.map(lambda pair: LoupeState(texture=pair[0], encoding=pair[1], zoom=LoupeZoom[held.loupe_zoom]))) if held.loupe else Ok(NOTHING)
 
-    return context_member(context, bpy.types.Screen).bind(partial(SETTINGS.read, identity)).bind(shown)
+    return context_member(context, bpy.types.Screen).bind(partial(SETTINGS.read, addon)).bind(shown)
 
 
 # --- [DRAWING]
@@ -223,19 +215,19 @@ def draw_values(state: tuple[Frame, bool], canvas: Canvas) -> None:
 # --- [COMMANDS]
 
 
-@Operator.of(Empty, condition=Some(PICTURE), options=frozenset())
-def cycle_loupe(call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of(condition=PICTURE, options=frozenset())
+def cycle_loupe(call: Call) -> Outcome[OperatorResult]:
     """Magnify the pixels under the cursor 1:1, 2:1, then 4:1, then hide the loupe."""
 
-    def cycled(screen: bpy.types.Screen, held: ScopeSettings) -> Outcome[Answer]:
+    def cycled(screen: bpy.types.Screen, held: ScopeSettings) -> Outcome[OperatorResult]:
         zooms = tuple(LoupeZoom)
         following = zooms[zooms.index(LoupeZoom[held.loupe_zoom]) + 1 :] if held.loupe else zooms
         zoom = next(iter(following), zooms[0])
 
-        def redrawn(_: None) -> Answer:
+        def redrawn(_: None) -> OperatorResult:
             seq.iter(lambda area: area.tag_redraw())(screen.areas)
-            return Done(notes=(("INFO", f"Loupe {zoom.caption}" if following else "Loupe off"),))
+            return Finished(reports=(("INFO", f"Loupe {zoom.caption}" if following else "Loupe off"),))
 
-        return assigned(held, {("loupe",): bool(following), ("loupe_zoom",): zoom.name}).map(redrawn)
+        return write(held, {"loupe": bool(following), "loupe_zoom": zoom.name}).map(redrawn)
 
-    return context_member(call.context, bpy.types.Screen).bind(lambda screen: SETTINGS.read(call.identity, screen).bind(partial(cycled, screen)))
+    return context_member(call.context, bpy.types.Screen).bind(lambda screen: SETTINGS.read(call.addon, screen).bind(partial(cycled, screen)))

@@ -248,6 +248,7 @@ core          = [
     "msgspec",                                          # Typed records and codecs
     "pydantic-settings",                                # Settings models read from environment and files
     "pyobjc-framework-Cocoa; sys_platform == 'darwin'", # AppKit, Foundation, and CoreFoundation for apps and main run loop
+    "pyobjc-framework-Metal; sys_platform == 'darwin'", # Metal queues, textures and buffers shared with native libraries
     "xxhash",                                           # Content identity hashes matching C# System.IO.Hashing
 ]
 execution     = [
@@ -415,12 +416,12 @@ extra-build-variables    = { pdal = { CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCL
 # --- [WORKSPACE]
 
 [tool.uv.workspace]
-exclude = ["**/__pycache__", "**/blender*", "products/cli/mahak", "tests/libs/python/stubs/*"] # Each Blender uv root member sits below a `blender*` folder or is named here, and `*` crosses `/` in uv exclusion globs
+exclude = ["**/__pycache__", "**/blender*", "products/cli/mahak", "tests/libs/python/graphics/imaging-stubs"] # Each Blender uv root member sits below a `blender*` folder or is named here, and `*` crosses `/` in uv exclusion globs
 members = [
     "libs/python/*/*",
     "products/cli/*",
     "products/developer/refurb/*",
-    "tests/benchmarks/python/libraries/*",
+    "tests/benchmarks/python/*/*",
     "tests/libs/python/*/*",
     "tests/products/cli/*",
     "tests/products/developer/refurb/*",
@@ -430,14 +431,17 @@ members = [
 # --- [SOURCES]
 
 [tool.uv.sources]
-imaging-stubs   = { workspace = true }
-rasm-cli        = { workspace = true }
-rasm-foundry    = { workspace = true }
-rasm-records    = { workspace = true }
-rasm-telemetry  = { workspace = true }
-rasm-testing    = { workspace = true }
-rasm-typography = { workspace = true }
-refurb-taraz    = { workspace = true }
+imaging-stubs       = { workspace = true }
+rasm-bindings       = { workspace = true }
+rasm-cli            = { workspace = true }
+rasm-foundry        = { workspace = true }
+rasm-records        = { workspace = true }
+rasm-solvers        = { workspace = true }
+rasm-telemetry      = { workspace = true }
+rasm-testing        = { workspace = true }
+rasm-typography     = { workspace = true }
+rasm-visual-effects = { workspace = true }
+refurb-taraz        = { workspace = true }
 
 # --- [MYPY] -----------------------------------------------------------------------------
 
@@ -600,7 +604,7 @@ skip-magic-trailing-comma = true
 # --- [TARGET_VERSIONS]
 
 [tool.ruff.per-file-target-version]
-"tests/libs/python/stubs/imaging-stubs/*.py"                            = "py313"
+"tests/libs/python/graphics/imaging-stubs/*.py"                         = "py313"
 "products/cli/mahak/**/*.py"                                            = "py313" # Member of the Blender uv root, whose libraries it measures with
 "{libs/python,products/apps,tests/*/*,plugins/shared}/blender*/**/*.py" = "py313" # Blender's embedded interpreter loads every file under a category-level blender folder
 
@@ -761,15 +765,15 @@ task-tags                 = ["---", "FIXME", "TODO", "XXX"]                     
 
 "libs/python/blender/authoring/{compositing/color,materials/{patterns,weathering}}/**/*.py" = ["function-call-in-parameter-default"] # Node groups take their controls as frozen records, and ruff reads no `frozen=True`
 "libs/python/blender/imaging/rasters/files/buffers.py"                                      = ["banned-api"]                         # Pixel operations are plain calls with no event loop, so a thread pool of their own shares the rows
-"libs/python/runtime/telemetry/logs.py"                                                     = ["banned-api"]                         # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
-"libs/python/runtime/telemetry/process.py"                                                  = ["banned-api", "import-private-name"]  # Configures structlog and standard logging, reads the OpenTelemetry environment carrier and the system-metrics defaults
+"libs/python/observability/telemetry/logs.py"                                               = ["banned-api"]                         # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
+"libs/python/observability/telemetry/process.py"                                            = ["banned-api", "import-private-name"]  # Configures structlog and standard logging, reads the OpenTelemetry environment carrier and the system-metrics defaults
 
 # --- [PRODUCTS]
 
-"products/ai/derang/inject.py"             = ["banned-api", "debugger", "implicit-namespace-package", "import-outside-top-level"] # derang runs it in a foreign interpreter through `sys.remote_exec`, holding the standard library alone until debugpy's site joins its path
-"products/cli/mahak/scene.py"              = ["banned-api"]                                                                       # Blender calls it with no event loop, so a thread pool of its own forms the texels
-"products/apps/blender/*/**/*.py"          = ["relative-imports"]                                                                 # Blender loads an extension as `bl_ext.<repository>.<id>`, so its modules reach each other by relative import alone
-"products/developer/refurb/taraz/rules.py" = ["exception-class-without-error-suffix"]                                             # Rule bases subclass refurb `Error` records, which are no exceptions
+"products/ai/derang/inject.py"                   = ["banned-api", "debugger", "implicit-namespace-package", "import-outside-top-level"] # derang runs it in a foreign interpreter through `sys.remote_exec`, holding the standard library alone until debugpy's site joins its path
+"products/apps/blender/*/**/*.py"                = ["relative-imports"]                                                                 # Blender loads an extension as `bl_ext.<repository>.<id>`, so its modules reach each other by relative import alone
+"products/apps/blender/darkroom/effects/**/*.py" = ["function-call-in-parameter-default"]                                               # Node groups take their controls as frozen records, and ruff reads no `frozen=True`
+"products/developer/refurb/taraz/rules.py"       = ["exception-class-without-error-suffix"]                                             # Rule bases subclass refurb `Error` records, which are no exceptions
 
 # --- [TEMPLATES]
 
@@ -777,12 +781,12 @@ task-tags                 = ["---", "FIXME", "TODO", "XXX"]                     
 
 # --- [TESTS]
 
-"**/tests/**"                                         = ["assert", "implicit-namespace-package"]                                     # pytest imports each test file by rootdir path, a test root holds no package
-"tests/libs/python/runtime/telemetry/test_process.py" = ["banned-api"]                                                               # Cases log through third-party stdlib loggers and read the logger class the scope restores
-"tests/libs/python/runtime/telemetry/test_records.py" = ["banned-api"]                                                               # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
-"tests/support/python/blender_host/bootstrap.py"      = ["import-outside-top-level", "import-private-name", "private-member-access"] # Test-env site-packages join sys.path before pytest loads, and UI timer mode drives pytest's Config lifecycle hooks
-"tests/support/python/blender_host/plugin.py"         = ["pytest-fixture-autouse"]                                                   # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown
-"tests/support/python/testing/telemetry.py"           = ["banned-api", "pytest-fixture-autouse"]                                     # The fixture surrounds every test and restores third-party process logging and structlog configuration
+"**/tests/**"                                               = ["assert", "implicit-namespace-package"] # pytest imports each test file by rootdir path, a test root holds no package
+"tests/libs/python/observability/telemetry/test_process.py" = ["banned-api"]                           # Cases log through third-party stdlib loggers and read the logger class the scope restores
+"tests/libs/python/observability/telemetry/test_records.py" = ["banned-api"]                           # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
+"tests/support/python/blender_host/bootstrap.py"            = ["import-outside-top-level"]             # Packages of the test environment join `sys.path` before pytest loads
+"tests/support/python/blender_host/plugin.py"               = ["pytest-fixture-autouse"]               # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown
+"tests/support/python/testing/telemetry.py"                 = ["banned-api", "pytest-fixture-autouse"] # The fixture surrounds every test and restores third-party process logging and structlog configuration
 
 # --- [IMPORTS]
 
@@ -933,10 +937,10 @@ exclude         = [
     "products/apps/blender/",
     "products/cli/mahak/",
     "tests/**/blender*/",
-    "tests/libs/python/stubs/imaging-stubs/",
+    "tests/libs/python/graphics/imaging-stubs/",
     "tests/support/python/testing/ocio.py",
-]                                             # Blender folders and templates and the 3.13-only OCIO plugin resolve through the Blender uv root
-exclude-scripts = true                        # PEP 723 scripts check through their own inline environments
+]                                                # Blender folders and templates and the 3.13-only OCIO plugin resolve through the Blender uv root
+exclude-scripts = true                           # PEP 723 scripts check through their own inline environments
 
 [tool.ty.analysis]
 allowed-unresolved-imports   = ["uharfbuzz.**"] # uharfbuzz re-exports compiled extensions without stubs

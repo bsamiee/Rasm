@@ -13,6 +13,6 @@ dependencies = [
     "opentelemetry-sdk",
     "pytest",
     "rasm-records",
-    "rasm-render-jobs",
-    "rasm-testing[hosting]",
+    "rasm-render-jobs[notices,supervision]",
+    "rasm-testing",
 ]

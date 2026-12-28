@@ -1,7 +1,7 @@
 [
     {
         "name": "large-chip-cream",
-        "title": "Large Chip Terrazzo Tile, Cream_11233_Poliigon",
+        "reference": "Large Chip Terrazzo Tile, Cream_11233_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -50,7 +50,7 @@
     },
     {
         "name": "paver",
-        "title": "Rectangular Terrazzo Stone Paver_13538_Poliigon",
+        "reference": "Rectangular Terrazzo Stone Paver_13538_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -96,7 +96,7 @@
     },
     {
         "name": "cool-grey-slab",
-        "title": "Polished Terrazzo Slab, Cool Grey_12969_Poliigon",
+        "reference": "Polished Terrazzo Slab, Cool Grey_12969_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -152,7 +152,7 @@
     },
     {
         "name": "stone-chip",
-        "title": "Terrazzo Stone_Textures",
+        "reference": "Terrazzo Stone_Textures",
         "width": 0.5,
         "formed": [
             {
@@ -191,7 +191,7 @@
     },
     {
         "name": "black-tile",
-        "title": "Large Chip Square Terrazzo Tile, Black Onyx_9339_Poliigon",
+        "reference": "Large Chip Square Terrazzo Tile, Black Onyx_9339_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -231,7 +231,7 @@
     },
     {
         "name": "polyhaven-terrazzo-tiles",
-        "title": "Terrazzo Tiles_Poly Haven",
+        "reference": "Terrazzo Tiles_Poly Haven",
         "width": 2.0,
         "formed": [
             {

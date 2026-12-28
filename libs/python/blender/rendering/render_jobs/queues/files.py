@@ -1,20 +1,19 @@
 """Files of the queues recorded in one folder, from their inventories to their removal."""
 
 from collections.abc import Callable, Collection
+from datetime import timedelta
 from enum import StrEnum
 from itertools import chain
 from pathlib import Path
-from shutil import rmtree
 
 from expression import Error, Ok, Option, Some
 from expression.extra.result import catch
 import msgspec
 
 from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
-from rasm.records.files import RecordFile, remove_file
-from rasm.render_jobs.errors import JobReason
+from rasm.records.files import RecordFile, remove_file, remove_folder
+from rasm.records.locks import with_lock
 from rasm.render_jobs.queues.inventory import RENDER_QUEUE_DECODER, RenderQueue, saved_key
-from rasm.render_jobs.queues.leases import leased
 from rasm.render_jobs.queues.progress import Ending, Progress, PROGRESS_DECODER
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -54,11 +53,11 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
 
     def active(self, key: str, /) -> bool:
         """Checks whether a supervisor holds the queue."""
-        return leased(self.lease(key), lambda: Ok(None)).is_error()
+        return with_lock(self.lease(key), lambda: Ok(None), timeout=timedelta()).is_error()
 
     def recorded(self, queue: RenderQueue) -> Outcome[Path]:
         """Saves a queue's inventory before any worker reads its files."""
-        return self._retained(lambda: self.inventory(queue.stem).written(queue))
+        return self._retained(lambda: self.inventory(queue.stem).write(queue))
 
     def completed(self, queue: RenderQueue) -> Outcome[None]:
         """Removes the raw frames of a finished queue that no unfinished queue reads."""
@@ -91,16 +90,17 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
                 .found()
                 .bind(lambda found: found.map(self._raw_frames_removed).default_value(Ok(None)))
                 .bind(lambda _: remove_file(inventory.path))
-                .bind(lambda _: _folder_removed(self.folder / key))
+                .bind(lambda _: remove_folder(self.folder / key))
+                .map(lambda _: None)
             )
 
         def held(faults: Faults) -> Outcome[None]:
-            return Ok(None) if faults[0].reason is JobReason.LOCKED else Error(faults)
+            return Ok(None) if faults[0].reason is Reason.LOCKED else Error(faults)
 
-        return leased(self.lease(key), lambda: self._retained(cleared)).or_else_with(held)
+        return with_lock(self.lease(key), lambda: self._retained(cleared), timeout=timedelta()).or_else_with(held)
 
     def _retained[T](self, operation: Callable[[], Outcome[T]]) -> Outcome[T]:
-        return leased(self.folder / ".leases" / ".retention", operation, wait=True)
+        return with_lock(self.folder / ".leases" / ".retention", operation)
 
     def _raw_frames_removed(self, queue: RenderQueue) -> Outcome[None]:
         def unfinished(key: str) -> bool:
@@ -113,22 +113,11 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
         def removed(others: tuple[Option[RenderQueue], ...]) -> Outcome[None]:
             read = (job.raw_path for other in others for held in other.to_list() for job in held.jobs if job.raw_frames)
             kept = frozenset(chain.from_iterable((path, *path.parents) for path in read))
-            return accumulated(_folder_removed(path) for path in raw if path not in kept).map(lambda _: None)
+            return accumulated(remove_folder(path) for path in raw if path not in kept).map(lambda _: None)
 
         raw = queue.raw_paths
         others = (path.stem for path in self.folder.glob("*.json") if path.stem != queue.stem and saved_key(path.stem).is_some())
         return accumulated(self.inventory(key).found() for key in others if unfinished(key)).bind(removed) if raw else Ok(None)
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _folder_removed(path: Path, /) -> Outcome[None]:
-    match catch(lambda: rmtree(path), exception=OSError)():
-        case Error(error) if not isinstance(error, FileNotFoundError):
-            return Error(Fault.of(Reason.UNWRITABLE, path, error))
-        case _:
-            return Ok(None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

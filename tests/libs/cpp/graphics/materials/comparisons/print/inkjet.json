@@ -1,0 +1,23 @@
+[
+    {
+        "name": "parrots",
+        "medium": "print",
+        "families": ["ink jet", "giclee"],
+        "source": "No published measurement was found. Values of the plate, the ink and the press are estimates within the range of each control",
+        "missing": "Dyes of an inkjet. The colors are those of offset inks",
+        "formed": [
+            { "stage": "picture", "file": "pictures/parrots.jpg", "width": 0.18 },
+            { "stage": "print_process", "base": "offset", "stock": { "reflectance": "reflectance_office_paper", "weight": 0.09, "density": 800, "spread": 8e-5, "tooth": 5e-6, "tooth_size": 0.00011, "roughness": 0.9 } },
+            {
+                "stage": "print_plates",
+                "base": "offset",
+                "0": { "press": { "film": 5e-7, "roughness": 0.88, "spread": 1e-5, "misregistration": 1e-5, "skew": 0 } },
+                "1": { "press": { "film": 5e-7, "roughness": 0.88, "spread": 1e-5, "misregistration": 1e-5, "skew": 0 } },
+                "2": { "press": { "film": 5e-7, "roughness": 0.88, "spread": 1e-5, "misregistration": 1e-5, "skew": 0 } },
+                "3": { "press": { "film": 5e-7, "roughness": 0.88, "spread": 1e-5, "misregistration": 1e-5, "skew": 0 } }
+            },
+            { "stage": "print_head", "marks": { "resolution": [1200, 1200], "dot": 4e-5, "roundness": 1, "coalescence": 8e-6, "wander": 4e-6, "band": 128, "banding": 4e-6, "seed": 1 }, "diffusion": { "jitter": 0.15, "clustering": 0, "seed": 1, "sizes": 3 } },
+            { "stage": "paper_sheet", "size": [0.21, 0.15] }
+        ]
+    }
+]

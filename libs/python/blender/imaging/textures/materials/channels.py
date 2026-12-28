@@ -1,6 +1,6 @@
 """Recognize texture maps and normal conventions from filenames."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from enum import IntEnum
 from functools import cache
 from pathlib import Path
@@ -66,22 +66,44 @@ class MapKind(IntEnum):
 
 
 def map_kind(path: Path, /, *, aliases: Mapping[MapKind, tuple[str, ...]] = MappingProxyType({})) -> Option[MapKind]:
-    """Returns the role with the longest matching filename alias, or Nothing for a tie."""
+    """Finds the role a file name tells. A single letter counts as the last word alone, before the number of a tile.
+
+    Returns:
+        The role whose name stands nearest the end, the longest one there, or Nothing for a tie.
+    """
     stem = "_".join(words(path.stem))
-    matches = {kind: max((len(match.group()) for word in (*kind.aliases, *aliases.get(kind, ())) if (match := _map_pattern(word).search(stem))), default=0) for kind in MapKind}
-    longest = max(matches.values())
-    match tuple(kind for kind, size in matches.items() if size == longest and size):
+    places = {kind: max(((found.end(), len(found.group())) for word in (*kind.aliases, *aliases.get(kind, ())) for found in _map_pattern(word).finditer(stem)), default=(0, 0)) for kind in MapKind}
+    nearest = max(places.values())
+    match tuple(kind for kind, place in places.items() if place == nearest and any(place)):
         case (kind,):
             return Some(kind)
         case _:
             return NOTHING
 
 
+def map_kinds(paths: Iterable[Path], /, *, aliases: Mapping[MapKind, tuple[str, ...]] = MappingProxyType({})) -> dict[Path, MapKind | None]:
+    """Sorts the files of one surface by the role their names tell.
+
+    A single file that tells none is the color where no other file is and every other name goes on from
+    its own, as `bricks` beside `bricks_normal`. So is a file that stands alone.
+
+    Returns:
+        Role of each file, `None` where nothing tells it.
+    """
+    roles = {path: map_kind(path, aliases=aliases).default_value(None) for path in paths}
+    spelled = {path: tuple(map(str.casefold, words(path.stem))) for path in roles}
+    match tuple(path for path, kind in roles.items() if kind is None):
+        case (lone,) if MapKind.BASE_COLOR not in roles.values() and all(name[: len(spelled[lone])] == spelled[lone] for name in spelled.values()):
+            return roles | {lone: MapKind.BASE_COLOR}
+        case _:
+            return roles
+
+
 @cache
 def _map_pattern(alias: str, /) -> re.Pattern[str]:
-    return re.compile(rf"(?<![a-z]){'_?'.join(words(alias))}(?![a-z])", re.IGNORECASE)
+    return re.compile(rf"(?<![a-z]){'_?'.join(words(alias))}{'(?=(?:_[0-9]{4})?$)' if len(alias) == 1 else '(?![a-z])'}", re.IGNORECASE)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["MapKind", "map_kind"]
+__all__ = ["MapKind", "map_kind", "map_kinds"]

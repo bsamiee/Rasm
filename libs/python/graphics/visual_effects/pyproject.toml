@@ -1,0 +1,39 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name              = "rasm-visual-effects"
+version           = "0.1.0"
+description       = "Skies, smoke, fire, rain, transitions, film and print drawn over a picture on a Metal queue, alone or as a scene that plays"
+classifiers       = ["Private :: Do Not Upload"]
+requires-python   = ">=3.13"
+import-names      = ["rasm.visual_effects"]
+import-namespaces = ["rasm"]
+
+dependencies = [
+    "expression",
+    "msgspec",
+    "numpy>=2.3.4",  # The release Blender bundles
+    "rasm-bindings",
+    "rasm-records",
+]
+
+[project.optional-dependencies]
+metal  = ["rasm-bindings[metal]"]
+scenes = ["rasm-solvers"]         # A scene document whose layers draw what its solvers compute
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+dev-mode-dirs              = ["../../../../.config/python/rasm-visual-effects"]
+exclude                    = ["*", "!*.py", "!py.typed"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources      = { "." = "rasm/visual_effects" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../pyproject.toml" # Ruff reads this manifest's `requires-python` through its own table
