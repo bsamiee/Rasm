@@ -160,54 +160,57 @@ inline auto material_crests::reached(const float supply) const -> float {
 }
 
 [[gnu::always_inline]] inline auto material_crests::formed(const Surface_location at, const Pattern_period period, const Dual<2> supply) const -> Crest {
-    constexpr uint impulses = 3U;
-    const Lattice_repeat cell = Lattice_repeat::fitted(period, float2(wavelength * coherence()));
-    const Place<2, 2, true, true> place{in_plane(at) * (1.0F / cell.pitch), metal::float2x2(1.0F), int2(cell.count), seed, 0U};
-    const auto local = place.local_place();
-    const float2 unit = wavelength / cell.pitch;
-    const Dual<2> passed = traveled(at, period, cell.pitch);
-    const auto course = gradient(passed.without_unresolved_variance());
-    const Dual<2> pace = length(course * unit);
-    const auto kept = course * (pace.value > 0.0F ? powr(pace, compression - 1.0F) : Dual<2>(1.0F));
-    const float seen = frequency_clamp(metal::length(local.across(passed)));
-    const auto strayed = [&]() __attribute__((always_inline)) {
-        const auto wave = splatted<2>(Dual_vector<2, 2>{}, local, Steps<impulses>(), [&](const Dual_vector<2, 2> sum, const Impulse<2>& packet) {
-            const float2 draw = unit_draws(pcg(packet.words)).xy;
-            const float2 heading = bearing(M_PI_F * spread * (draw.x - 0.5F));
-            const auto offset = Dual_vector<2, 2>::variables(packet.delta);
-            const Dual<2> phase = 2.0F * (dot(kept, offset.turned<2>(float2(heading.x, -heading.y))) - dot(course, offset) + draw.y);
-            const float2 circle(metal::cospi(phase.value), metal::sinpi(phase.value));
-            const float2 rate = M_PI_F * float2(-circle.y, circle.x);
-            return sum
-                   + Dual_vector<2, 2>::made([&](const int part) __attribute__((always_inline)) { return packet.window * phase.mapped(circle[part], rate[part], -M_PI_F * M_PI_F * circle[part]); });
-        });
-        return turn(wave[0], wave[1]);
-    };
-    const Dual<2> phase = run * seen > 0.0F ? passed + strayed() : passed;
-    const Dual<2> sure = phase.without_unresolved_variance();
-    const Dual<2> crowding = length(gradient(sure) * unit);
-    const Dual<2> eased = crowding.value > 1.0F ? 1.0F / crowding : Dual<2>(1.0F);
-    const float lee = metal::clamp(safe_div(steepness * (1.0F + metal::abs(sharpness)), metal::tan(repose), 0.5F), 0x1p-6F, 0.5F);
-    const Shape ridge{lee, sharpness, reached(supply.value / eased.value)};
-    const auto side = ridge.flank(phase.value);
-    const Dual<2> up = (sure - side.trough) * (1.0F / side.run);
-    const auto slid = [&] {
-        constexpr float carried = 8.0F / 15.0F;
-        const float2 across = kept.value();
-        const Dual<2> beyond = (side.trough + side.run - sure) * safe_div(1.0F, metal::length_squared(across));
-        const auto brink = Dual_vector<2, 2>::made([&](const int axis) { return local.at[axis] + beyond * across[axis]; });
-        const Dual<2> lobes = gradient_noise(branch(seed, impulses))(local.moved(brink).scaled(cell.pitch / tongue)) * flows;
-        const Dual<2> middle = (up + ridge.top - 1.0F) * safe_div(1.0F, ridge.top);
-        const Dual<2> shown = side.run < 0.0F && side.climb > 0.0F ? lobes.without_unresolved_variance() * (4.0F * middle * (1.0F - middle)) : Dual<2>();
-        const float share = carried * ridge.feature();
-        return shown + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), lobes.variance * share, lobes.slope_covariance * share);
-    };
-    const auto outward = [&](const Dual<2>& held) { return composed<2>(held, place.at); };
-    const Dual<2> climbed = local.averaged(Profile<Shape>{ridge}, with<&Dual<2>::variance>(phase, phase.variance + 0.25F * (1.0F - seen)));
-    const Dual<2> level = outward((flows * tongue > 0.0F ? climbed + slid() : climbed) * eased);
-    const Dual<2> covered = ridge.top < 1.0F ? mix(Dual<2>(ridge.top), shape_coverage(outward(1.0F - ridge.top - up)), seen) : Dual<2>(1.0F);
-    const Dual<2> beyond = supply - outward(eased) * ridge.integral(1.0F).x;
-    return {level, max(level + beyond * (covered * safe_div(1.0F, ridge.top)), 0.0F), covered};
+    return by_reference([&]() __attribute__((always_inline)) -> Crest {
+        constexpr uint impulses = 3U;
+        const Lattice_repeat cell = Lattice_repeat::fitted(period, float2(wavelength * coherence()));
+        const Place<2, 2, true, true> place{in_plane(at) * (1.0F / cell.pitch), metal::float2x2(1.0F), int2(cell.count), seed, 0U};
+        const auto local = place.local_place();
+        const float2 unit = wavelength / cell.pitch;
+        const Dual<2> passed = traveled(at, period, cell.pitch);
+        const auto course = gradient(passed.without_unresolved_variance());
+        const Dual<2> pace = length(course * unit);
+        const auto kept = course * (pace.value > 0.0F ? powr(pace, compression - 1.0F) : Dual<2>(1.0F));
+        const float seen = frequency_clamp(metal::length(local.across(passed)));
+        const auto strayed = [&]() __attribute__((always_inline)) {
+            const auto wave = splatted<2>(Dual_vector<2, 2>{}, local, Steps<impulses>(), [&](const Dual_vector<2, 2> sum, const Impulse<2>& packet) {
+                const float2 draw = unit_draws(pcg(packet.words)).xy;
+                const float2 heading = bearing(M_PI_F * spread * (draw.x - 0.5F));
+                const auto offset = Dual_vector<2, 2>::variables(packet.delta);
+                const Dual<2> phase = 2.0F * (dot(kept, offset.turned<2>(float2(heading.x, -heading.y))) - dot(course, offset) + draw.y);
+                const float2 circle(metal::cospi(phase.value), metal::sinpi(phase.value));
+                const float2 rate = M_PI_F * float2(-circle.y, circle.x);
+                return sum + Dual_vector<2, 2>::made([&](const int part) __attribute__((always_inline)) {
+                    return packet.window * phase.mapped(circle[part], rate[part], -M_PI_F * M_PI_F * circle[part]);
+                });
+            });
+            return turn(wave[0], wave[1]);
+        };
+        const Dual<2> phase = run * seen > 0.0F ? passed + strayed() : passed;
+        const Dual<2> sure = phase.without_unresolved_variance();
+        const Dual<2> crowding = length(gradient(sure) * unit);
+        const Dual<2> eased = crowding.value > 1.0F ? 1.0F / crowding : Dual<2>(1.0F);
+        const float lee = metal::clamp(safe_div(steepness * (1.0F + metal::abs(sharpness)), metal::tan(repose), 0.5F), 0x1p-6F, 0.5F);
+        const Shape ridge{lee, sharpness, reached(supply.value / eased.value)};
+        const auto side = ridge.flank(phase.value);
+        const Dual<2> up = (sure - side.trough) * (1.0F / side.run);
+        const auto slid = [&] {
+            constexpr float carried = 8.0F / 15.0F;
+            const float2 across = kept.value();
+            const Dual<2> beyond = (side.trough + side.run - sure) * safe_div(1.0F, metal::length_squared(across));
+            const auto brink = Dual_vector<2, 2>::made([&](const int axis) { return local.at[axis] + beyond * across[axis]; });
+            const Dual<2> lobes = gradient_noise(branch(seed, impulses))(local.moved(brink).scaled(cell.pitch / tongue)) * flows;
+            const Dual<2> middle = (up + ridge.top - 1.0F) * safe_div(1.0F, ridge.top);
+            const Dual<2> shown = side.run < 0.0F && side.climb > 0.0F ? lobes.without_unresolved_variance() * (4.0F * middle * (1.0F - middle)) : Dual<2>();
+            const float share = carried * ridge.feature();
+            return shown + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), lobes.variance * share, lobes.slope_covariance * share);
+        };
+        const auto outward = [&](const Dual<2>& held) { return composed<2>(held, place.at); };
+        const Dual<2> climbed = local.averaged(Profile<Shape>{ridge}, with<&Dual<2>::variance>(phase, phase.variance + 0.25F * (1.0F - seen)));
+        const Dual<2> level = outward((flows * tongue > 0.0F ? climbed + slid() : climbed) * eased);
+        const Dual<2> covered = ridge.top < 1.0F ? mix(Dual<2>(ridge.top), shape_coverage(outward(1.0F - ridge.top - up)), seen) : Dual<2>(1.0F);
+        const Dual<2> beyond = supply - outward(eased) * ridge.integral(1.0F).x;
+        return {level, max(level + beyond * (covered * safe_div(1.0F, ridge.top)), 0.0F), covered};
+    });
 }
 
 inline auto material_crests::operator()(const Surface_location& at, const Pattern_period period) const -> Dual<2> { return active() ? formed(at, period, 1.0F).level : Dual<2>(); }
