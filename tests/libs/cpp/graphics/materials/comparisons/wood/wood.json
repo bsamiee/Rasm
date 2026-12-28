@@ -199,17 +199,16 @@
             {
                 "stage": "material_log",
                 "base": "maple",
-                "stem": { "base": "burl", "radius": 0.58, "branches": { "color": [0.055, 0.018, 0.008] }, "eccentricity": 0.055, "taper": 0.005, "swells": { "amplitude": 0.0084 } },
+                "stem": { "base": "burl", "radius": 0.58, "branches": { "color": [0.184, 0.092, 0.047] }, "eccentricity": 0.055, "taper": 0.005, "swells": { "amplitude": 0.0084 } },
                 "grain": {
                     "base": "burl",
-                    "buds": { "rim": 3.1, "spacing": 0.00465, "size": 0.0046, "depth": 0.0027, "core": 0.39, "share": 0.419, "cluster": 0.045, "clustering": 3.12, "swelling": 0.0077, "stretch": 1.17, "raggedness": 0.55, "spread": 0.81 },
-                    "fibers": { "fray": 0.00045, "clouding": 0.13, "contrast": 0.08, "hue": 0.065, "variety": 0.082 }
+                    "buds": { "rim": 2.36, "spacing": 0.0052, "size": 0.0053, "depth": 0.0037, "core": 0.27, "share": 0.38, "cluster": 0.045, "clustering": 2.75, "swelling": 0.0081, "stretch": 1.17, "raggedness": 0.55, "spread": 0.58 },
+                    "fibers": { "fray": 0.00019, "clouding": 0.13, "contrast": 0.055, "hue": 0.016, "variety": 0.03 }
                 },
-                "wood": { "earlywood_vessels": { "plugged": 0.33 }, "deposit_share": 0.62 }
+                "wood": { "earlywood_vessels": { "plugged": 0.33 }, "deposit_share": 0.62, "deposit": [0.058, 0.021, 0.009], "ring": 0.00224, "heartwood": [0.307, 0.193, 0.096], "sapwood": [0.39, 0.254, 0.124] }
             },
             { "stage": "material_tooling", "base": "sanded" },
-            { "stage": "material_oiling", "base": "antique", "tint": [0.132, 0.061, 0.024], "roughness": 0.22, "haze": 0.25, "uptake": 0.882 },
-            { "stage": "material_paint", "coats": [{ "name": "finish", "base": "varnish" }] }
+            { "stage": "material_oiling", "base": "antique", "tint": [0.179, 0.112, 0.063], "roughness": 0.22, "haze": 0.25, "uptake": 0.83 }
         ]
     },
     {
