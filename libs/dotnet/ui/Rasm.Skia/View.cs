@@ -298,7 +298,7 @@ public sealed record BuildContext(SolvedTheme Theme, Phase Phase, Tier Tier, Qua
     [Description("What a person folded, pinned, sized and typed in this pane, kept by the session showing it")]
     public Option<Bound<SessionLayout>> Layout { get => Scope.Fold(field, static (layout, scope) => scope.Read(layout)); init; }
 
-    public bool RightToLeft => Format.Culture.TextInfo.IsRightToLeft;
+    public bool RightToLeft => Scope.Map(static held => held.Pass.Mirrors).IfNone(() => Format.Culture.TextInfo.IsRightToLeft);
 
     public bool IsHovered(Key key)
         => Hovered.Exists(path => new Key.Path([key]).Segments is { IsEmpty: false } run
