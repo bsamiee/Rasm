@@ -134,7 +134,8 @@ struct Follicle_relief {
         const float2 pitch = scale * float2(grain.rows.pitch);
         const float narrow = metal::min(pitch.x, pitch.y);
         const float reach = 0.5F * grain.width * narrow;
-        const float peak = grain.steepness * metal::powr(grain.persistence, float(order)) * reach;
+        const float steep = grain.steepness * metal::powr(grain.persistence, float(order));
+        const float peak = steep * reach;
         const uint seed = branch(grain.seed, order);
         const Dual<2> gain = powr(loosened, 1.0F + float(order));
         const Dual<2> seen = frequency_clamp(skin.pixel / narrow);
@@ -170,13 +171,13 @@ struct Follicle_relief {
         };
         const auto averaged = [&] {
             const float crowd = metal::dot(1.0F / joined, 1.0F / (pitch * float2(1.0F, skin.width.value)));
-            return float2(metal::min(crowd * reach * moments.x, 1.0F), crowd * peak * peak * moments.y / reach);
+            return float2(-expm1(-crowd * reach * moments.x), crowd * peak * peak * moments.y / reach);
         };
         const Crease_relief found = seen.value > 0.0F ? parted() : Crease_relief{};
         const float2 mean = seen.value < 1.0F ? averaged() : float2(0.0F);
         const Dual<2> left = 1.0F - held.openness;
         const Dual<2> depth = mix(Dual<2>(mean.x), found.depth, seen) * gain * peak;
-        const Dual<2> exposed = mix(Dual<2>(mean.x), found.openness, seen) * min(gain, 1.0F);
+        const Dual<2> exposed = mix(Dual<2>(mean.x), found.openness, seen) * Crease_relief::opening(gain * steep);
         return Crease_relief{held.depth + depth * left + skin.at.unresolved_slopes(mean.y * gain.value * gain.value, seen.value), max(held.edge, found.edge), 1.0F - left * (1.0F - exposed)};
     });
 }

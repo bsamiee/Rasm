@@ -190,6 +190,11 @@ struct Crease_relief {
     Dual<2> depth = 0.0F;
     Dual<2> edge MEANING("Meters to the nearest crease, negative inside a cell") = -FLT_MAX;
     Dual<2> openness MEANING("Share of the face inside a crease") = 0.0F;
+
+    static auto opening(const Dual<2> steepness) -> Dual<2> {
+        constexpr float opened_up = 0.2F;
+        return min(abs(steepness) / opened_up, 1.0F);
+    }
 };
 
 struct Marking_shares {
@@ -372,7 +377,6 @@ static inline auto crease_profile(const Dual<2>& distance, const Dual<2> reach, 
     return by_reference([&]() __attribute__((always_inline)) -> Crease_relief {
         constexpr float halvings = 12.0F;
         constexpr float sharpest = 0.5F;
-        constexpr float opened_up = 0.2F;
         constexpr float vanishing = 1.0e-9F;
         const material_fracture_network& lines = set.lines;
         const material_fractures cracks{.network = lines};
@@ -401,7 +405,7 @@ static inline auto crease_profile(const Dual<2>& distance, const Dual<2> reach, 
         const Dual<2> deepened = set.regions(skin);
         const Dual<2> steep = deepened * set.steepness;
         const float lost = 0.5F * crowd * frame.gathered.value * lines.share * steep.value * steep.value * crease_moments(set.fullness).y / (1.0F + lines.taper);
-        return {found.depth * steep + skin.at.unresolved_slopes(lost), found.edge, found.openness * min(abs(steep) / opened_up, 1.0F)};
+        return {found.depth * steep + skin.at.unresolved_slopes(lost), found.edge, found.openness * Crease_relief::opening(steep)};
     });
 }
 
