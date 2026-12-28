@@ -1,8 +1,10 @@
 using System.Buffers;
 using System.ComponentModel;
+using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.ClangSharp;
+using UnitsNet;
 using static Rasm.Geometry.Meshes.MeshCalls;
 
 namespace Rasm.Geometry.Meshes;
@@ -42,6 +44,12 @@ public sealed record MeshWater(ReadOnlyMemory<Vector2> Runoff, ReadOnlyMemory<fl
     [Description("Share of the rain a face takes in the open that arrives, and 1 for a face that takes none there")]
     public ReadOnlyMemory<float> Share
         => MemoryMarshal.ToEnumerable(Arriving).Zip(MemoryMarshal.ToEnumerable(Unsheltered), static (arriving, free) => free > 0f ? arriving / free : 1f).ToArray();
+
+    [Description("Liters an hour that cross each meter of width, to the right and down the texture, in steady rain of this intensity on open ground")]
+    public ReadOnlyMemory<Vector2> Flow(Speed rainfall) {
+        float intensity = (float)rainfall.MillimetersPerHour;
+        return MemoryMarshal.ToEnumerable(Runoff).Select(ground => intensity * ground).ToArray();
+    }
 }
 
 [Description("Where to measure. Every measure takes either kind, and one that was cancelled gives nothing")]
@@ -55,10 +63,10 @@ public unsafe closed record MeshPlaces {
         public Option<(MeshScene Scene, int Body)> Among { get; init; }
 
         [Description("Omit for the whole")]
-        public Option<mesh_window> Window { get; init; }
+        public Option<Rectangle> Window { get; init; }
 
-        [Description("Width in meters of the smallest thing whose effect counts, 0 to go by the values alone")]
-        public float Detail { get; init; }
+        [Description("Width of the smallest thing whose effect counts, 0 to go by the values alone")]
+        public Length Detail { get; init; }
     }
 
     private delegate mesh_status Measure<TRows>(mesh_places* places, uint* cancelled, double* share, TRows rows);
@@ -70,7 +78,7 @@ public unsafe closed record MeshPlaces {
                 return Filled(new mesh_places { scene = (mesh_scene*)held, sites = (mesh_site*)pinned.Pointer, count = (nuint)sites.Length }, sites.Length, cancelled, share);
             }),
             Texels { Atlas: var atlas, Among: var among, Window: var window, Detail: var detail } => atlas.Native.Walked(progress, (held, cancelled, share) => {
-                mesh_places laid = new() { atlas = (mesh_atlas*)held, window = window.IfNone(atlas.Whole), detail = detail };
+                mesh_places laid = new() { atlas = (mesh_atlas*)held, window = window.IfNone(atlas.Whole), detail = (float)detail.Meters };
                 return among.Match(
                     Some: row => row.Scene.Native.Retained(scene => Filled(laid with { scene = (mesh_scene*)scene, body = (uint)row.Body }, laid.window.Count, cancelled, share)),
                     None: () => Filled(laid, laid.window.Count, cancelled, share));
@@ -88,7 +96,7 @@ public unsafe closed record MeshPlaces {
     // --- [SURFACE]
 
     [Description("Reads all rows asked for in one walk. The space is that of positions, normals and tangents, and up is z where omitted")]
-    public IO<MeshSurface> Surface(MeshRows wanted, mesh_space space = mesh_space.scene, Option<Vector3> up = default, Option<IProgress<double>> progress = default) {
+    public IO<MeshSurface> Surface(MeshRows wanted, MeshSpace space = MeshSpace.Scene, Option<Vector3> up = default, Option<IProgress<double>> progress = default) {
         return Read((wanted, space), count => (
                 Sites: Wanted<mesh_site>(MeshRows.Sites, count), Charts: Wanted<uint>(MeshRows.Charts, count), Positions: Wanted<Vector4>(MeshRows.Positions, count), Normals: Wanted<Vector4>(MeshRows.Normals, count),
                 Tangents: Wanted<Vector4>(MeshRows.Tangents, count), Facings: Wanted<Vector4>(MeshRows.Facings, count), Parts: Wanted<uint>(MeshRows.Parts, count)),
@@ -104,32 +112,33 @@ public unsafe closed record MeshPlaces {
     [Description("Largest and smallest curvature within each radius, positive on crests. The error is a share of the curvature of a ball of that radius. With axes for them it also gives the way the largest "
         + "runs, and measures every texel for that")]
     public IO<Seq<(ReadOnlyMemory<Vector2> Bends, ReadOnlyMemory<Vector3> Directions)>> Curvature(
-        Seq<float> radii, float error = 0.02f, Option<mesh_space> directions = default, Option<IProgress<double>> progress = default)
-        => Read(radii, count => (Radii: Rows(radii), Bends: Rows<Vector2>(checked(count * radii.Count)), Directions: Rows<Vector3>(directions.IsSome ? checked(count * radii.Count) : 0)),
+        Seq<Length> radii, float error = 0.02f, Option<MeshSpace> directions = default, Option<IProgress<double>> progress = default)
+        => Read(radii, count => (Radii: Rows(radii.Map(static radius => (float)radius.Meters)), Bends: Rows<Vector2>(checked(count * radii.Count)),
+                Directions: Rows<Vector3>(directions.IsSome ? checked(count * radii.Count) : 0)),
             (at, cancelled, share, rows) => NativeMethods.mesh_curvature_measure(
-                at, First(rows.Radii), (nuint)rows.Radii.Length, error, directions.IfNone(mesh_space.raster), cancelled, share, First(rows.Bends), First(rows.Directions)), progress)
+                at, First(rows.Radii), (nuint)rows.Radii.Length, error, directions.IfNone(MeshSpace.Raster), cancelled, share, First(rows.Bends), First(rows.Directions)), progress)
             .Map(rows => radii.Map((_, index) => (Part(rows.Bends, index, radii.Count), Part(rows.Directions, index, radii.Count))).Strict());
 
     [Description("Meters of its own body behind each place, 0 for one with no far side. Asked for the site each shortest way out ends at, it measures every texel")]
-    public IO<(ReadOnlyMemory<float> Depths, ReadOnlyMemory<mesh_site> Ends)> Thickness(mesh_thickness thickness, bool ends = false, Option<IProgress<double>> progress = default)
+    public IO<(ReadOnlyMemory<float> Depths, ReadOnlyMemory<mesh_site> Ends)> Thickness(MeshThickness thickness, bool ends = false, Option<IProgress<double>> progress = default)
         => Read(thickness, count => (Depths: Rows<float>(count), Ends: Rows<mesh_site>(ends ? count : 0)), (at, cancelled, share, rows) => {
-            mesh_thickness stated = thickness;
+            mesh_thickness stated = thickness.Parameters();
             return NativeMethods.mesh_thickness_measure(at, &stated, cancelled, share, First(rows.Depths), First(rows.Ends));
         }, progress).Map(static rows => ((ReadOnlyMemory<float>)rows.Depths, (ReadOnlyMemory<mesh_site>)rows.Ends));
 
     // --- [SURROUNDINGS]
 
     [Description("Mean open direction with the open share, and what arrives against a surface in the open that faces the middle of the search")]
-    public IO<(ReadOnlyMemory<Vector4> Open, ReadOnlyMemory<float> Received)> Openness(mesh_openness openness, Option<IProgress<double>> progress = default)
+    public IO<(ReadOnlyMemory<Vector4> Open, ReadOnlyMemory<float> Received)> Openness(MeshOpenness openness, Option<IProgress<double>> progress = default)
         => Read(openness, static count => (Open: Rows<Vector4>(count), Received: Rows<float>(count)), (at, cancelled, share, rows) => {
-            mesh_openness stated = openness;
+            mesh_openness stated = openness.Parameters();
             return NativeMethods.mesh_openness_measure(at, &stated, cancelled, share, First(rows.Open), First(rows.Received));
         }, progress).Map(static rows => ((ReadOnlyMemory<Vector4>)rows.Open, (ReadOnlyMemory<float>)rows.Received));
 
-    public IO<MeshLineReadings> Nearest(MeshLines lines, float reach, Vector3 up, Option<IProgress<double>> progress = default)
+    public IO<MeshLineReadings> Nearest(MeshLines lines, Length reach, Vector3 up, Option<IProgress<double>> progress = default)
         => Read(reach, static count => (Distances: Rows<float>(count), Heights: Rows<float>(count), Strokes: Rows<Vector4>(count), Lines: Rows<uint>(count)),
             (at, cancelled, share, rows) => lines.Native.Retained(drawn => NativeMethods.mesh_lines_measure(
-                (mesh_lines*)drawn, at, reach, up, cancelled, share, First(rows.Distances), First(rows.Heights), First(rows.Strokes), First(rows.Lines))), progress)
+                (mesh_lines*)drawn, at, (float)reach.Meters, up, cancelled, share, First(rows.Distances), First(rows.Heights), First(rows.Strokes), First(rows.Lines))), progress)
             .Map(static rows => new MeshLineReadings(rows.Distances, rows.Heights, rows.Strokes, rows.Lines));
 
     [Description("The error is the greatest one of the splash, as a depth")]

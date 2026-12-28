@@ -6,6 +6,7 @@
         <Version>0.1.0</Version>
         <Description>Measure the curvature, shelter, thickness, edges, contact and running water of triangle meshes among the meshes around them</Description>
         <PortableLibrary>rasm-meshes</PortableLibrary>
+        <RecordForm>Records;Parameters</RecordForm>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -13,6 +14,7 @@
     <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
+        <PackageReference Include="UnitsNet" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
@@ -21,7 +23,19 @@
         <ProjectReference Include="../Rasm.Geometry/Rasm.Geometry.csproj" />
     </ItemGroup>
 
+    <ItemGroup Label="Friends">
+        <InternalsVisibleTo Include="Rasm.Materials.Meshes" />
+    </ItemGroup>
+
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeSources)meshes/*.h" Exclude="$(NativeSources)meshes/body.h" Access="Public" LibraryPath="$(PortableLibrary)" />
+        <BindingHeader Include="$(NativeSources)meshes/*.h" Exclude="$(NativeSources)meshes/body.h" LibraryPath="$(PortableLibrary)" />
+        <BindingAccess Include="mesh_continuation;mesh_edge;mesh_line_point;mesh_raster;mesh_segment;mesh_site" Access="Public" />
+        <BindingRemap Include="System.Drawing.Rectangle" Declaration="mesh_window" />
+    </ItemGroup>
+
+    <ItemGroup Label="Typed Records">
+        <RecordHeader Include="$(NativeSources)meshes/drainage.h;$(NativeSources)meshes/lines.h;$(NativeSources)meshes/openness.h;$(NativeSources)meshes/scene.h" Namespace="$(RootNamespace)" />
+        <RecordEnumeration Include="$(RootNamespace).MeshEdgeKind" Declaration="mesh_edge_kind" />
+        <RecordEnumeration Include="$(RootNamespace).MeshSpace" Declaration="mesh_space" />
     </ItemGroup>
 </Project>

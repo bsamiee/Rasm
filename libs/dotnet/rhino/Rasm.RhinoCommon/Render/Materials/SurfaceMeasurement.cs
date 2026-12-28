@@ -75,10 +75,10 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
     private IO<Scene> Found(RhinoDoc doc, Seq<Guid> owners, Seq<(Seq<Guid> Path, Seq<ComponentIndex> Faces)> asked)
         => from tolerances in Tolerances.Read(doc)
            from meters in IO.lift(() => Quantities.From(1d, doc.ModelUnits).Meters.ToDouble())
-           let fall = Measures.Rain.fall
-           let neighbors = new Neighbors(Measures.Reach / meters) {
+           let fall = Measures.Rain.Fall
+           let neighbors = new Neighbors(Measures.Reach.Meters.ToDouble() / meters) {
                Rain = fall == Vector3.Zero ? new Vector3d(-Measures.Up.X, -Measures.Up.Y, -Measures.Up.Z) : new Vector3d(fall.X, fall.Y, fall.Z),
-               Gap = Some(Measures.Gap / meters), Among = Shelter, Viewport = Viewport,
+               Gap = Some(Measures.Gap.Meters.ToDouble() / meters), Among = Shelter, Viewport = Viewport,
            }
            from scene in neighbors.Find(tolerances, doc, new ObjectTarget.Ids(owners.Distinct().Strict()))
            from ground in RenderSettingsSource.Read(doc, settings => use(() => settings.GroundPlane).Map(plane => (GroundPlane && plane.Enabled, plane.AutoAltitude) switch {
@@ -153,13 +153,13 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
            from stretched in Scopes.Acquired(Calls.Copied(own.Row.Placed.Mesh))
            from sized in unless(own.Row.Stretch.IsIdentity, Stretched(stretched, own.Row.Stretch)).As()
            from atlas in Scopes.Acquired(new SurfaceAtlas(wall.Texel / found.Meters) {
-               Faces = faces, Up = new Vector3d(Measures.Up.X, Measures.Up.Y, Measures.Up.Z), Crease = Measures.Crease,
+               Faces = faces, Up = new Vector3d(Measures.Up.X, Measures.Up.Y, Measures.Up.Z), Crease = Measures.Crease.Radians.ToDouble(),
            }.Run(found.Tolerances, stretched))
            from shapes in Prepared(Seq(Body(atlas.Mesh, Transform.Identity, found.Meters)))
            select new Unwrapped(wall, properties, own.Index, own.Row, atlas, shapes[0]);
 
     private IO<MeasuredObject> Measured(Unwrapped laid, MeshScene scene, Option<MeshDrainage> drainage)
-        => (from atlas in Scopes.Acquired(laid.Shape.Atlas(new() { slot = uint.MaxValue, width = (uint)laid.Atlas.Texels.Width, height = (uint)laid.Atlas.Texels.Height }))
+        => (from atlas in Scopes.Acquired(laid.Shape.Atlas(new(laid.Atlas.Texels.Width, laid.Atlas.Texels.Height)))
             from surface in (Measures with { Properties = laid.Properties }).Over(scene, laid.Index, atlas, drainage: drainage)
             from mesh in Scopes.Transfer(laid.Atlas.Mesh.DuplicateMesh, copy => Unstretched(copy, laid.Own.Stretch).Map(_ => copy))
             select new MeasuredObject(laid.Wall.Body.Object.Path, laid.Wall.Body.Object.Placement, laid.Wall.Faces, mesh, surface, laid.Wall.Alone, laid.Wall.Among)).Bracket();
