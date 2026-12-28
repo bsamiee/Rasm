@@ -101,7 +101,7 @@ Public API is what a project outside the repository constructs, matches, receive
 - Repeated tuples become a named type once they are one value with operations of its own
 - Tuple elements a host reads by name to bind an override keep the host's spelling
 - `[Description]` states what a public signature cannot, as source holds no comments, written `[property: Description]` on a record parameter
-- Members a native listing describes take their meaning, unit, and range from it, with no `[Description]` of their own
+- Members a native header or listing describes take their meaning, unit, and range from it, with no `[Description]` written by hand
 - Native records stay `internal`, filled by a record with typed units that callers edit
 - Native records are public where a caller hands them to native code of its own, or reads small values in bulk
 - Flags enums name their zero `None`

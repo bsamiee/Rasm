@@ -50,12 +50,12 @@ Packages declare one primary target named for the package, and a second target o
 
 C++ reads no file as a package root, so `CMakeLists.txt` roots each package and a source entry file exists only where a reader requires one:
 - `CMakeLists.txt` declares targets and links
-- `target_interface(<target>)` publishes each `.h` and `.metal` of the folder, the module map and its API notes
+- `target_interface(<target>)` publishes each `.h` and `.metal` of the folder and the module map
 - Carry changes to a public operation through its declaration, publication, and every consumer that exposes it
 - Extensions decide each file's role, so a new header or kernel enters no list. Glob units and `.hpp` headers with `CONFIGURE_DEPENDS`
 - Swift reads a package through one `module.modulemap` with `umbrella "."`, a `use` per module it includes and `export *`
 - Module maps name only what a C importer cannot read, as `exclude header` rows for `.hpp` files and the generated `interface_digest.h`
-- `<Module>.apinotes` beside the map states what neither the declaration nor the importer can, such as Swift names of members and the class an opaque handle imports as
+- Declarations state what each language takes from them, in the forms of [imports](#10-imports). Packages here hold no API notes
 - Declare package-wide causes in `errors.hpp`. Keep operation-specific detail with the operation
 - Declare each C status once in a public header. Packages sharing a status include its owner's header
 - Templates reporting a caller's errors constrain the supplied type to the cases they use
@@ -65,7 +65,7 @@ C++ reads no file as a package root, so `CMakeLists.txt` roots each package and 
 | :-----: | :-------------------------------------------------------- | :---------------------------------------------- |
 |  [01]   | Header including every header of its package              | Consumers include each concept header they read |
 |  [02]   | Aggregate `.metal` including every kernel source          | Each `.metal` in `kernels` compiling alone      |
-|  [03]   | Module map or API notes outside the package they describe | Beside the package's manifest                   |
+|  [03]   | Module map outside the package it describes | Beside the package's manifest                   |
 |  [04]   | Module map listing each header it covers                  | `umbrella "."` with `exclude header` rows       |
 |  [05]   | Packages of one library repeating its status definitions  | One declaration in their shared interface       |
 
@@ -184,24 +184,39 @@ C headers declare the interface used by foreign bindings:
 
 ## [10]-[IMPORTS]
 
-Swift and .NET read the C declaration, so ownership, bounds, nullability and enum meaning go on it:
-- Count elements with `__counted_by` and bytes with `__sized_by`, and mark `__noescape` a borrow the callee finishes before it returns
+Swift, C#, Python and shaders read one C declaration, so each fact stands on it once. `graphics/shading/parameter.h` declares the forms:
+
+| [INDEX] | [FORM]                                                    | [STATES]                                         | [READ_AS]                                             |
+| :-----: | :-------------------------------------------------------- | :----------------------------------------------- | :---------------------------------------------------- |
+|  [01]   | `PRESET(<record>, <look>) = {...};`                       | Named value of a record                          | `<record>_<look>`, in Swift `<record>.<look>`         |
+|  [02]   | `PRESETS(<record>, <look>) = {...};`                      | Named list of records                            | The same                                              |
+|  [03]   | `CONSTANT <type> <name> = ...;`                           | Named number or vector                           | Global of that name                                   |
+|  [04]   | `MEMBER(<record>, <name>(self:...:))` before a function   | Operation on a record                            | Method or `init` of the record in Swift               |
+|  [05]   | `MEMBER(<record>, <name>)` after an enumerator            | Limit or count that belongs to a record          | Static member of the record in Swift                  |
+|  [06]   | `PROPERTY(<record>, <name>)` before a function            | Value computed from one record                   | Property of the record in Swift                       |
+|  [07]   | `typedef struct REFERENCE <object> <object>;`             | Opaque object, closed by the function named here | Class in Swift, pointer to its own type in C#, Python |
+|  [08]   | `SENDABLE` after `REFERENCE`                              | Object any thread may use                        | `Sendable` class                                      |
+|  [09]   | `typedef struct EQUATABLE <record> {`                     | Record callers compare                           | `Equatable` in Swift                                  |
+|  [10]   | `MEANING("...")`, `PARAMETER(...)` and others with words  | What a member is for                             | `[Description]` of a public C# record, the listing    |
+
+- Presets open with their record's name, as enumerators open with their enum's, and a look opens with a letter
+- Members carry at most one annotation with words, as C# refuses a second description
+- Names keep their C spelling in every language. Rename the declaration where one language wants a better word
+- Leave out `SENDABLE` where the header says one thread at a time uses the object
+- Headers Apple systems alone read can count elements with `__counted_by` and mark a borrow `__noescape`, as other compilers lack `<ptrcheck.h>`. Swift then takes a `Span`
 - Accept a null address for an empty buffer, as an empty `Span` can have no address
-- Give unrelated handles distinct incomplete struct tags. Handles imported as a class mark unsafe use, and their release stays with the owner
 - Close an enum on its declaration with `__attribute__((enum_extensibility(closed)))` when its producer guarantees every case. Preserve unknown values of any other
 - Function pointers in a table can lose the bounds and ownership the importer derives from a declaration
-- Place an operation on its receiver with `swift_name` where every reader accepts the attribute, and in `<Module>.apinotes` elsewhere
+- Exported functions take numbers, packed vectors, records and pointers. C# and Python cannot pass a `simd_*` value
 
-```yaml
-Name: Geometry
-Functions:
-    - { Name: pixel_extent_scaled, SwiftName: 'pixel_extent.scaled(self:by:)' }
+```c
+MEANING("Same shape at another size") MEMBER(pixel_extent, scaled(self:by:)) static inline pixel_extent pixel_extent_scaled(const pixel_extent extent, const float factor) {
+    const pixel_extent scaled = {extent.width * factor, extent.height * factor};
+    return scaled;
+}
 ```
 
-- `self:` marks the receiver, and the linker still resolves the C name
-- Spell each `Name` as the header does, as notes matching no declaration pass silently. Put `Fields` under their tag
-- Read the imported interface before listing `Enumerators`, as a common prefix can disappear on import
-- `Where.Parameters` selects an overloaded C++ declaration by its parameter types
+`self:` marks the receiver, so Swift calls `extent.scaled(by: factor)`, and the linker still resolves `pixel_extent_scaled`.
 
 C# also runs `static inline` bodies of a set with `Bodies="true"`, translated by ClangSharp. Write them in the C both compile:
 - Choose between two truths with `&&` and `||`, as `?:` over them tests a number in C# (`(a && b) || (!a && c)`)
@@ -227,7 +242,7 @@ Names derive from the path, `<library>` being the package folder's name, or the 
 |  [06]   | Second target                          | `<primary target>-<part>` (`-abi`), never a kind of file                              |
 |  [07]   | Imported target                        | `<project>::<target>`                                                                 |
 |  [08]   | Namespace                              | `<category>::<package>`, `<host>::<subject>` in a host package                        |
-|  [09]   | Clang module, API notes                | `<Library>Layout` for shader layouts, `<Library>` otherwise, `<Module>.apinotes`      |
+|  [09]   | Clang module                           | `<Library>Layout` for shader layouts, `<Library>` otherwise                           |
 |  [10]   | Package-wide error type                | `<Library>_error` in `errors.hpp`, a case per cause a caller handles apart            |
 |  [11]   | C record, enum, entry, MSL entry point | `<package word>_<name>`, never a mechanism (`metal_`, `shader_`)                      |
 
@@ -237,7 +252,7 @@ Names derive from the path, `<library>` being the package folder's name, or the 
 - Composing package folders name the concept they hold (the library's session and lifecycle), as a folder named for the category repeats it
 - Types a C reader sees are `snake_case` (`material_kiln`), and types C++ or shaders alone read are `Leading_upper` (`Surface_state`)
 - Template parameters are `PascalCase` and macros `UPPER_CASE`. Types take no `_t` suffix, as POSIX reserves it
-- C enumerators open with their enum's name (`rhino_status_done`), and C functions that act end on a verb (`rhino_gumball_frame_read`)
+- C enumerators open with their enum's name (`rhino_status_done`), presets with their record's (`shading_conductor_gold`), and C functions that act end on a verb (`rhino_gumball_frame_read`)
 - Flag enums end on `_flags` with `__attribute__((flag_enum))`, which binds as `[Flags]` in C# and an option set in Swift
 - Objective-C classes and protocols open with 3 or more capitals. SDK names and overrides keep their spelling
 - Use [Naming](../Naming.md) for the casing every language shares

@@ -84,7 +84,7 @@ Combine independent flags with set operations. Keep `none` as a case when it nam
 
 Clang module maps group headers for import. Take `umbrella "."` over the package folder and exclude each header an importer cannot read, as every header of a package is public. An include, a link dependency and a Swift import each have their own declaration.
 
-Put ownership, bounds, nullability and enum semantics on the declaration. Read the Swift interface the importer derives. Use `swift_name` to place an operation on its receiver when all readers accept the attribute. For a shared or external header, put the refinement in `<Module>.apinotes` beside the map. Frameworks carry public notes in `Headers`.
+Put ownership, bounds, nullability and enum semantics on the declaration. Read the Swift interface the importer derives. Use `swift_name` to place an operation on its receiver. Headers of this workspace state every refinement on the declaration, in the forms of [C++](architecture/Cpp.md#10-imports). Put those of a header you cannot edit in `<Module>.apinotes` beside the map. Frameworks carry public notes in `Headers`.
 
 ```yaml
 Name: Geometry
@@ -124,7 +124,7 @@ Match field offsets, scalar widths, alignment and array stride across host and d
 - Give a public case a public type and readable properties when callers match it. Keep construction internal when a factory enforces its invariants
 - Name a repeated tuple when it represents one value with its own operations. Preserve tuple element names a host uses to bind an override
 - Keep native functions internal, and native records behind a record with typed units that callers edit
-- Publish a native record where callers hand it to native code of their own, or read many small values in bulk
+- Publish a native record where callers hand it to native code of their own, or read many small values in bulk. Its members carry the words of their header as `[Description]`
 - Give a flags enum a named zero value, `None`. In Swift, the same bits form an empty option set, written `[]`
 
 ### [03.5]-[RUST]
