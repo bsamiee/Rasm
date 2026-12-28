@@ -11,7 +11,7 @@
     },
     "material_constituent": { "residue": { "base": "dense", "roughness": 0.14 } },
     "material_fracture_filling": {
-        "streaked_calcite": { "body": { "base": "clouded_calcite" }, "core": { "base": "clouded_calcite" }, "margin": { "base": "clouded_calcite" }, "opacity": 0.95, "batter": 0.3, "core_share": 0.4, "band": 0.002, "banding": 0.8, "margin_width": 0.001, "margin_spread": 0.7, "feathering": 0.8 },
+        "streaked_calcite": { "adhesion": 1.0, "body": { "base": "clouded_calcite" }, "core": { "base": "clouded_calcite" }, "margin": { "base": "clouded_calcite" }, "opacity": 0.95, "batter": 0.3, "core_share": 0.4, "band": 0.002, "banding": 0.8, "margin_width": 0.001, "margin_spread": 0.7, "feathering": 0.8 },
         "red_paste": {
             "base": "streaked_calcite",
             "source": "Calcite with 15 % of hematite and 3 of magnetite, Colors mixed from measured mineral spectra, USGS splib06a. Outdoors it dissolves before the spar of white veins, library.tee.gr m2616, Lazzarini, so it is softer here",
@@ -2063,7 +2063,7 @@
                     "name": "mend",
                     "network": { "walls": { "amplitude": 0.012, "wavelength": 0.3, "hurst": 0.8, "ductility": 0.2 }, "attitude": { "strike": 0.7 }, "spacing": 0.9, "length": 0.9, "turn": 0.6, "share": 0.5, "aperture": 0.0008, "aperture_spread": 0.3, "finest": 0.5, "division": 0.8, "seed": 9 },
                     "motion": { "slip": 1.5 },
-                    "filling": { "body": { "color": [0.58, 0.46, 0.33], "free_path": [0.001, 0.0008, 0.0006], "roughness": 0.12, "ior": 1.55, "hardness": 0.2 }, "opacity": 0.92 }
+                    "filling": { "body": { "color": [0.58, 0.46, 0.33], "free_path": [0.001, 0.0008, 0.0006], "roughness": 0.12, "ior": 1.55, "hardness": 0.2 }, "adhesion": 1.0, "opacity": 0.92 }
                 },
                 { "stage": "material_abrasion", "base": "polished" }
             ]
