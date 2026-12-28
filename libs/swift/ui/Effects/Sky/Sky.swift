@@ -20,7 +20,7 @@ internal import simd
         public var galaxy: (any MTLTexture)? = nil
     }
 
-    public struct Fog: Sendable {
+    @safe public struct Fog: Sendable {
         fileprivate struct Bound: Sendable {
             let colors: UInt32
             let glow: UInt32
@@ -34,11 +34,11 @@ internal import simd
         public var follows: [FieldMember<effect_sky_fog>] = []
 
         @safe public var form: effect_sky_fog {
-            get { held.record }
-            set { held.record = newValue }
+            get { unsafe held.record }
+            set { unsafe held.record = newValue }
         }
 
-        @safe public init(_ form: effect_sky_fog, in colors: any MTLTexture, glow: (any MTLTexture)? = nil) { (held, self.colors, self.glow) = (HeldRecord(form), colors, glow) }
+        @safe public init(_ form: effect_sky_fog, in colors: any MTLTexture, glow: (any MTLTexture)? = nil) { unsafe (held, self.colors, self.glow) = (HeldRecord(form), colors, glow) }
 
         public init(
             in colors: any MTLTexture, visibility: Float = 300, from start: Float = 10, to end: Float = .infinity, height: Float = .infinity, thickness: Float = 100,

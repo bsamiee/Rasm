@@ -5,7 +5,7 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct MotionLayer {
+public struct MotionLayer: Sendable {
     public var picture: any MTLTexture
     public var record: imaging_motion_layer
 
