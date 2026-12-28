@@ -6,12 +6,9 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/signed_distance.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef enum Glyph_coloring_code : uint32_t { glyph_coloring_code_input, glyph_coloring_code_text, glyph_coloring_code_per_cell } Glyph_coloring_code;
 
 typedef struct Mosaic_finish {
     float grout;
@@ -26,26 +23,9 @@ typedef struct Mosaic_sites {
     Mosaic_finish finish;
 } Mosaic_sites;
 
-typedef struct Glyph_alignment {
-    packed_float3 luminance;
-    float follow;
-} Glyph_alignment;
-
-typedef struct Glyph_tiles {
-    packed_float3 luminance;
-    Glyph_coloring_code coloring;
-    float saturation;
-    float jitter;
-    uint32_t side;
-    metal_seed_parameters seed;
-    metal_table_texture alignment;
-} Glyph_tiles;
-
 static_assert(sizeof(Mosaic_finish) == 16U && alignof(Mosaic_finish) == 4U);
 static_assert(sizeof(Mosaic_sites) == 160U && alignof(Mosaic_sites) == 4U);
-static_assert(sizeof(Glyph_alignment) == 16U && alignof(Glyph_alignment) == 4U);
-static_assert(sizeof(Glyph_tiles) == 48U && alignof(Glyph_tiles) == 8U);
-static_assert(__builtin_offsetof(Mosaic_sites, seed) == 132U && __builtin_offsetof(Glyph_tiles, seed) == 28U);
+static_assert(__builtin_offsetof(Mosaic_sites, seed) == 132U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -60,7 +40,7 @@ static inline auto cell_seam(const float2 local, const float2 period) -> float3 
 template <typename Grout>
 static inline auto tiled_color(const float4 source, const float4 mean, const Grout grout, const float3 edge, const Mosaic_finish finish) -> float4 {
     const float beyond = edge.x - 0.5F * finish.grout;
-    const float mortar = finish.grout > 0.0F ? shape_coverage(beyond, 1.0F) : 0.0F;
+    const float mortar = finish.grout > 0.0F ? metal::saturate(0.5F - beyond) : 0.0F;
     const float rim = finish.bevel > 0.0F ? 1.0F - metal::smoothstep(0.0F, finish.bevel, beyond) : 0.0F;
     const float exposure = (1.0F - mortar) * rim * metal::dot(edge.yz, float2(finish.light));
     const float3 tile = unpremultiply(mean).rgb * metal::exp2(exposure);
