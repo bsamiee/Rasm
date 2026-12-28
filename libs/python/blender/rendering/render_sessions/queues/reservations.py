@@ -10,7 +10,6 @@ from types import MappingProxyType
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
-import portalocker
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
@@ -53,11 +52,7 @@ def reserved(plan: Plan, pathed: Pathed, *, source: Option[Path] = NOTHING) -> O
         match NumberKey.VERSION in keys, scope.raw_frames:
             case True, _:
                 ledger = RecordFile(path=path.base.resolve() / "snapshots" / ".versions.json", decoder=msgspec.json.Decoder(VersionReservations))
-                return leased(
-                    ledger.path.with_suffix(".lock"),
-                    lambda: ledger.found().map(lambda held: held.default_with(VersionReservations)).bind(partial(written_ledger, ledger)),
-                    flags=portalocker.LockFlags.EXCLUSIVE,
-                )
+                return leased(ledger.path.with_suffix(".lock"), lambda: ledger.found().map(lambda held: held.default_with(VersionReservations)).bind(partial(written_ledger, ledger)), wait=True)
             case _, ():
                 return Ok(NOTHING)
             case _:
