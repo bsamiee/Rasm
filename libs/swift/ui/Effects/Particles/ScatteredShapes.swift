@@ -40,7 +40,7 @@ public import SwiftUI
             frame: .identity, edge: edge, band: Float(frame.context.pixelLength) / max(1, frame.bounds.size.extent.min()), outline_offset: -rim / 2, outline_width: rim,
             roughness: Float(max(0, edgeRoughness)), inverted: 0)
         let layer = effect_population_layer(
-            population: metal_population_parameters(elements: shapes.record(at: frame.context.time, stream: Self.self), clusters: .init(), cluster: .init()),
+            population: metal_population_parameters(elements: shapes.record(at: frame.context.time, stream: "shapes"), clusters: .init(), cluster: .init()),
             sprite: population_sprite(program: metal_field_program_parameters(count: 1, depth: 1), style: style, radius: hypot(half.x, half.y), colors: 2))
         let colors = [
             frame.context.resolveColor(primaryColor, fallback: \.accent, opacity: fillOpacity.unit), frame.context.resolveColor(secondaryColor, fallback: \.selection, opacity: fillOpacity.unit),

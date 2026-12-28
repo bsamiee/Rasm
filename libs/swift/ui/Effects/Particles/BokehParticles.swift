@@ -42,7 +42,7 @@ public import SwiftUI
             fringe: Float(fringe), clipping: Float(min(max(catEye, 0), 1)), rim: Float(max(0, rim)), rim_width: Float(min(max(rimWidth, 0), 1)))
         let travel = SIMD2<Float>(Float(cos(direction.radians)), Float(sin(direction.radians))) * Float(time * speed)
         return effect_population_layer(
-            population: metal_population_parameters(elements: placed.record(at: time, travel: travel, stream: Self.self), clusters: .init(), cluster: .init()),
+            population: metal_population_parameters(elements: placed.record(at: time, travel: travel, stream: "particle-field"), clusters: .init(), cluster: .init()),
             sprite: population_sprite(lens: lens, softness: Float(min(max(0, softness), 1)), additivity: layers == 1 ? 1 : 0, colors: 2))
     }
 }

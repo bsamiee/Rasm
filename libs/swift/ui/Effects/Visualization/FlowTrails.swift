@@ -11,6 +11,8 @@ public struct FlowTrails: Sendable {
     public let count: Int
     public let starts: Scatter?
 
+    private static let stream = "flow-trails"
+
     private let writing: any MTLTexture
     private let particles: (reading: any MTLBuffer, writing: any MTLBuffer)
     private let emission: shader_flow_emission
@@ -49,7 +51,7 @@ public struct FlowTrails: Sendable {
             return try ImagePresentation.copy(picture.texture, into: light, color: .init(from: stored, to: metal_pixel_encoding(space: .extendedLinearSRGB, alpha: .straight)))
         }
         let spawn = EffectLibrary.pass(
-            "flow_trails_seed", buffers: [.buffer(particles), .value(emission)] + (try starts.arguments(at: 0, over: extent, reading: light, on: device)),
+            "flow_trails_seed", buffers: [.buffer(particles), .value(emission)] + (try starts.arguments(at: 0, over: extent, reading: light, stream: Self.stream, on: device)),
             grid: .threads(RasterVisualization.grid(count)))
         let clear = Pass.render(into: first, label: "FlowTrails.Clear")
         return (
@@ -78,7 +80,7 @@ public struct FlowTrails: Sendable {
             let step = EffectLibrary.pass(
                 "flow_trails_step", textures: [velocity],
                 buffers: [.buffer(particles.reading), .buffer(particles.writing), .value(shader_flow_step(travel: travel, elapsed: deltaTime)), .value(emission)]
-                    + (try starts.arguments(at: elapsed, over: emission.extent, reading: picture, on: velocity.device)), grid: .threads(RasterVisualization.grid(count)))
+                    + (try starts.arguments(at: elapsed, over: emission.extent, reading: picture, stream: Self.stream, on: velocity.device)), grid: .threads(RasterVisualization.grid(count)))
             let retention = fadeHalfLife > 0 ? exp2(-deltaTime / fadeHalfLife) : 0
             let fade = Pass.RenderCommand.draw(
                 .functions(vertex: "viewport_fullscreen_vertex", fragment: "flow_trails_fade", library: .bundle(EffectLibrary.bundle)), .primitives(.triangle, vertexCount: 3),

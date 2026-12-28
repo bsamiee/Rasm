@@ -78,7 +78,7 @@ extension Following {
     public static func clusters(spacing: CGFloat = 0.34, size: CGFloat = 0.075, share: CGFloat = 0.6, seed: UInt32 = 0) -> Self {
         let cell = Double(max(spacing, 0.02))
         let spots = Scatter(spacing: cell, size: Varying(min(max(Double(size), 0), 0.5 * cell)), density: Varying(Double(share)), seed: seed, sizes: .power(exponent: 2, within: 1...2))
-        return Self(spots.covered(at: field_placement(basis: .side, origin: .init(), turn: .init()), softness: 1, stream: Self.self))
+        return Self(spots.covered(at: field_placement(basis: .side, origin: .init(), turn: .init()), softness: 1, stream: "mask"))
     }
 
     public static func light(_ range: ClosedRange<Float>, softness: Float = 0.1) -> Self {

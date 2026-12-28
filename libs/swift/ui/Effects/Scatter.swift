@@ -101,11 +101,11 @@ internal import SwiftUI
             + gain.members(at: path.appending(path: \.gain), reach: .element) + Varying(1, follows: attractor).members(at: path.appending(path: \.attractor), reach: .element)
     }
 
-    internal func covered(at place: field_placement, softness: Float, stream: Any.Type) -> Field {
+    internal func covered(at place: field_placement, softness: Float, stream: String) -> Field {
         Field(AuthoredRecord(field_scatter(elements: record(at: 0, stream: stream), place: place, clock: 0, drift: .zero, softness: softness, reading: .covered), members(at: \.elements)))
     }
 
-    internal func record(at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: Any.Type = Scatter.self) -> metal_scatter_parameters {
+    internal func record(at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: String, use: UInt32 = 1) -> metal_scatter_parameters {
         let (levels, cell, numbers) = (effectiveLevels, effectiveSpacing, numbers)
         func finite(_ value: Double) -> Float {
             let packed = Float(value)
@@ -124,7 +124,7 @@ internal import SwiftUI
         elements.ranks = SIMD4(growth < 0 ? -1 : 1, rise < 0 ? -1 : 1, 0, 0)
         elements.variation = variation
         elements.attitude = attitude.record
-        elements.seed = metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: stream)
+        elements.seed = metal_seed_parameters(seed: Int32(bitPattern: seed), stream: stream, use: use)
         elements.travel = travel
         elements.fall = motion.fall
         elements.evenness = evenness
@@ -147,8 +147,8 @@ internal import SwiftUI
 }
 
 extension Scatter? {
-    internal func arguments(at time: Double, over extent: SIMD2<Float>, reading content: (any MTLTexture)? = nil, on device: any MTLDevice) throws(RenderingError) -> [Pass.Argument] {
-        let stated = AuthoredRecord(map { starts in starts.record(at: time) } ?? metal_scatter_parameters(), map { starts in starts.members(at: \.self) } ?? [])
+    internal func arguments(at time: Double, over extent: SIMD2<Float>, reading content: (any MTLTexture)? = nil, stream: String, on device: any MTLDevice) throws(RenderingError) -> [Pass.Argument] {
+        let stated = AuthoredRecord(map { starts in starts.record(at: time, stream: stream) } ?? metal_scatter_parameters(), map { starts in starts.members(at: \.self) } ?? [])
         let conditions = FieldConditions(extent: extent, time: time, content: content.map { content in .texture(content) })
         let lowered = try Result { () throws(FieldRefusal) in try stated.lowered(under: conditions) }.mapError { refusal in RenderingError(refusal) }.get()
         try RenderingError.require(!lowered.readsContent, .requiredInput)

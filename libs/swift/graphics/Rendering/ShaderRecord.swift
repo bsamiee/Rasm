@@ -47,8 +47,9 @@ extension Pass {
 }
 
 extension metal_seed_parameters {
-    package init(seed: Int32, draw: UInt32, stream: Any.Type) {
-        self.init(seed: seed, draw: draw, stream: String(reflecting: stream).utf8.reduce(2_166_136_261) { key, byte in (key ^ UInt32(byte)) &* 16_777_619 })
+    package init(seed: Int32, draw: UInt32 = 0, stream: String, use: UInt32? = nil) {
+        let named = unsafe metal_seed_stream(stream)
+        self.init(seed: seed, draw: draw, stream: use.map { use in metal_seed_use(named, use) } ?? named)
     }
 }
 

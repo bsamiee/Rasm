@@ -163,7 +163,7 @@ public import SwiftUI
         var spots = spots
         (spots.spacing, spots.attraction) = (spots.spacing * meters, spots.attraction * meters)
         spots.size = spots.size.scaled(by: meters)
-        return spots.covered(at: field_placement(basis: .site, origin: .init(x: 0.5 * grid.size.x, y: 0.5 * grid.size.y, z: 0), turn: .init()), softness: 0.25, stream: Scatter.self)
+        return spots.covered(at: field_placement(basis: .site, origin: .init(x: 0.5 * grid.size.x, y: 0.5 * grid.size.y, z: 0), turn: .init()), softness: 0.25, stream: "reaction")
     }
 
     private func record(of step: SimulationStep, over grid: SimulationSpace.Grid) -> simulation_reaction_step {

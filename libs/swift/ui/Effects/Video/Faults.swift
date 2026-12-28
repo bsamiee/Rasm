@@ -25,7 +25,7 @@ internal import simd
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let side = Float(max(frame.context.pixelLength, min(frame.bounds.width, frame.bounds.height)))
         var glitch = damage
-        glitch.blocks = blocks.record(at: frame.context.time, stream: Glitch.self)
+        glitch.blocks = blocks.record(at: frame.context.time, stream: "glitch")
         glitch.blocks.spacing = max(glitch.blocks.spacing, Float(frame.context.pixelLength) / side)
         glitch.blocks.seed.draw = frame.context.period(rate)
         let slid = abs(glitch.tear) + abs(glitch.drift) + abs(glitch.ragged) + simd_length(glitch.split)

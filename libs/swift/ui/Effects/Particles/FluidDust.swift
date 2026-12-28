@@ -26,7 +26,7 @@ public import SwiftUI
 
     private func layer(at time: Double, travel: SIMD2<Float>) -> effect_population_layer {
         effect_population_layer(
-            population: metal_population_parameters(elements: motes.record(at: time, travel: travel, stream: Self.self), clusters: .init(), cluster: .init()),
+            population: metal_population_parameters(elements: motes.record(at: time, travel: travel, stream: "particle-field"), clusters: .init(), cluster: .init()),
             sprite: population_sprite(
                 wind: population_wind(strength: Float(min(max(turbulence, 0), motes.spacing)), eddy: Float(max(0.001, eddy)), evolution: Float(time * speed / max(0.001, eddy))), softness: 1,
                 additivity: 1, colors: 2))

@@ -107,7 +107,7 @@ public import SwiftUI
         let record = imaging_motion_blur(
             through: shutter, following: motion_field_displacement(-Float(interval)), depth: view.current.depth, discontinuity: max(discontinuity, .ulpOfOne),
             reach: Float(frame.points(reach) / (Double(min(source.width, source.height)) * Double(frame.context.pixelLength))), taps: taps,
-            seed: metal_seed_parameters(seed: 0, draw: draw, stream: 0))
+            seed: metal_seed_parameters(seed: 0, draw: draw, stream: "camera-motion-blur"))
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in
             [
