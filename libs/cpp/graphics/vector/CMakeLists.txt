@@ -1,4 +1,4 @@
-project(rasm-vector-shaders VERSION 0.1.0 DESCRIPTION "Vector outlines as exact coverage, paint, contours and distances, and a C23 interface that draws them on the GPU" LANGUAGES C CXX OBJCXX)
+project(rasm-vector VERSION 0.1.0 DESCRIPTION "Fill, stroke, paint, contour and tile vector outlines on the GPU through Metal functions or a C23 interface" LANGUAGES C CXX OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 

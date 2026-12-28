@@ -17,7 +17,7 @@ list(FILTER relief INCLUDE REGEX "/relief/(conversion|exposure|padding|profiles|
 add_library(${PROJECT_NAME} SHARED ${implementations})
 target_interface(${PROJECT_NAME})
 target_sources(${PROJECT_NAME} INTERFACE FILE_SET documents TYPE SOURCES BASE_DIRS ../.. FILES ${listing_documents})
-target_link_libraries(${PROJECT_NAME} PUBLIC rasm-imaging rasm-scheduling-pace rasm-shading rasm-vector-shaders PRIVATE rasm-reconstruction rasm-scheduling)
+target_link_libraries(${PROJECT_NAME} PUBLIC rasm-imaging rasm-scheduling-pace rasm-shading rasm-vector PRIVATE rasm-reconstruction rasm-scheduling)
 target_exports(${PROJECT_NAME} material_)
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX)
 
