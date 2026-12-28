@@ -320,7 +320,7 @@ local configured: Mapping<String, Step> = new {
   // --- [C_FAMILY]
 
   ["clang-format"] = new Step {
-    glob = "**/*.{\(cFamily)}"
+    glob = List("**/*.{\(cFamily)}", "**/emulation/metal_*")
     batch = true
     depends = "ast-grep"
     check = reads("clang-format --fail-on-incomplete-format --dry-run -Werror {{files}}")
