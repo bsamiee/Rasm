@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
+using Rasm.Imaging.Patterns;
 using UnitsNet;
 
 namespace Rasm.Metal.Simulation;
@@ -50,10 +51,10 @@ public sealed record Matter {
     [Description("Mass share of the gas that has burned, which takes the place of oxygen")]
     public Followed<float> Products { get; init; }
 
-    [Description("Color of the smoke in linear light. 1 leaves it as it is drawn. A picture it takes Each number of gives its own colors")]
+    [Description("Color of the smoke in linear light. 1 leaves it as it is drawn. Each number of a picture gives its own colors")]
     public Followed<Vector3> Color { get; init; } = Vector3.One;
 
-    internal (simulation_matter Record, Seq<FollowedNumber> Follows) Stated(nint within, UnitsNet.Temperature otherwise) {
+    internal (simulation_matter Record, Seq<FieldPart.Following> Follows) Stated(nint within, UnitsNet.Temperature otherwise) {
         StatedNumber heat = (Temperature == default ? otherwise : Temperature).Stated<simulation_matter>(nameof(simulation_matter.temperature), 1u, static held => new((float)held.Kelvins), within);
         StatedNumber fuel = Fuel.Stated<simulation_matter>(nameof(simulation_matter.fuel), 1u, static share => new(share), within);
         StatedNumber smoke = Smoke.Stated<simulation_matter>(nameof(simulation_matter.smoke), 1u, static held => new((float)held.KilogramsPerCubicMeter), within);
@@ -77,7 +78,7 @@ public sealed record MatterRates {
     [Description("One rate for all the matter, which leaves the color of standing smoke alone")]
     public static MatterRates Alike(Followed<Frequency> rate) => new() { Temperature = rate, Fuel = rate, Smoke = rate, Products = rate };
 
-    internal (simulation_matter_rates Record, Seq<FollowedNumber> Follows) Stated(nint within) {
+    internal (simulation_matter_rates Record, Seq<FieldPart.Following> Follows) Stated(nint within) {
         StatedNumber temperature = Rate(Temperature, nameof(simulation_matter_rates.temperature));
         StatedNumber fuel = Rate(Fuel, nameof(simulation_matter_rates.fuel));
         StatedNumber smoke = Rate(Smoke, nameof(simulation_matter_rates.smoke));
@@ -107,7 +108,7 @@ public closed record FluidSupply(Matter Matter) {
         public static Total Burner(Power power, Fuel fuel) => new(Fuel: MassFlow.FromKilogramsPerSecond(power.Watts / fuel.Heat.Value.JoulesPerKilogram));
     }
 
-    internal (simulation_fluid_source Record, Seq<FollowedNumber> Follows) Stated(simulation_fluid_source source, Medium medium) {
+    internal (simulation_fluid_source Record, Seq<FieldPart.Following> Follows) Stated(simulation_fluid_source source, Medium medium) {
         Frequency whole = Frequency.FromPerSecond(1);
         (MatterRates paced, simulation_supply supply, UnitsNet.Temperature otherwise) = this switch {
             Toward { Rates: var rates } => (rates, simulation_supply.toward, medium.Temperature),
@@ -116,8 +117,8 @@ public closed record FluidSupply(Matter Matter) {
                 Temperature = whole, Fuel = Frequency.FromPerSecond(total.Fuel.KilogramsPerSecond), Smoke = Frequency.FromPerSecond(total.Smoke.KilogramsPerSecond), Products = Frequency.FromPerSecond(total.Products.KilogramsPerSecond),
             }, simulation_supply.total, default(UnitsNet.Temperature)),
         };
-        (simulation_matter matter, Seq<FollowedNumber> given) = Matter.Stated(FollowedNumber.Place<simulation_fluid_source>(nameof(simulation_fluid_source.matter)), otherwise);
-        (simulation_matter_rates pace, Seq<FollowedNumber> timed) = paced.Stated(FollowedNumber.Place<simulation_fluid_source>(nameof(simulation_fluid_source.rates)));
+        (simulation_matter matter, Seq<FieldPart.Following> given) = Matter.Stated(StatedNumber.Place<simulation_fluid_source>(nameof(simulation_fluid_source.matter)), otherwise);
+        (simulation_matter_rates pace, Seq<FieldPart.Following> timed) = paced.Stated(StatedNumber.Place<simulation_fluid_source>(nameof(simulation_fluid_source.rates)));
         return (source with { matter = matter, rates = pace, supply = supply }, given + timed);
     }
 }
@@ -144,7 +145,7 @@ public sealed record FluidSource(SimulationShape Shape) {
     [Description("Omit for a source that never stops")]
     public Option<NodaTime.Duration> End { get; init; }
 
-    internal (simulation_fluid_source Record, Seq<FollowedNumber> Follows) Stated(Medium medium) {
+    internal (simulation_fluid_source Record, Seq<FieldPart.Following> Follows) Stated(Medium medium) {
         StatedNumber velocity = Velocity.Stated<simulation_fluid_source>(nameof(simulation_fluid_source.velocity), 3u, static way => new(way, 0f));
         StatedNumber push = Push.Stated<simulation_fluid_source>(nameof(simulation_fluid_source.push), 1u, static rate => new((float)rate.PerSecond));
         StatedNumber force = Force.Stated<simulation_fluid_source>(nameof(simulation_fluid_source.force), 3u, static held => new(held, 0f));
@@ -153,7 +154,7 @@ public sealed record FluidSource(SimulationShape Shape) {
             matter = new simulation_matter { color = Vector3.One }, velocity = velocity.Value.AsVector3(), push = push.Value.X, force = force.Value.AsVector3(), expansion = expansion.Value.X,
             active = new Vector2((float)Start.TotalSeconds, End.Map(static end => (float)end.TotalSeconds).IfNone(float.PositiveInfinity)),
         };
-        (simulation_fluid_source record, Seq<FollowedNumber> supplied) = Supply.Map(supply => supply.Stated(moved, medium)).IfNone((moved, []));
+        (simulation_fluid_source record, Seq<FieldPart.Following> supplied) = Supply.Map(supply => supply.Stated(moved, medium)).IfNone((moved, []));
         return (record, supplied + velocity.Follows + push.Follows + force.Follows + expansion.Follows);
     }
 }
@@ -216,15 +217,15 @@ public sealed record FluidScene {
     public Seq<FluidQuantity> Tracked { get; init; }
 
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer) {
-        nint fluid = FollowedNumber.Place<simulation_fluid_scene>(nameof(simulation_fluid_scene.fluid));
+        nint fluid = StatedNumber.Place<simulation_fluid_scene>(nameof(simulation_fluid_scene.fluid));
         StatedNumber drag = Drag.Stated<simulation_fluid_parameters>(nameof(simulation_fluid_parameters.drag), 1u, static rate => new((float)rate.PerSecond), fluid);
         StatedNumber confinement = Confinement.Stated<simulation_fluid_parameters>(nameof(simulation_fluid_parameters.confinement), 1u, static rate => new((float)rate.PerSecond), fluid);
-        (simulation_matter_rates fading, Seq<FollowedNumber> lost) = Fading.Stated(fluid + FollowedNumber.Place<simulation_fluid_parameters>(nameof(simulation_fluid_parameters.fading)));
-        (simulation_fuel fuel, Seq<FollowedNumber> burned) = Fuel.Map(static fuel => fuel.Stated()).IfNone((default, []));
-        Seq<(simulation_fluid_source Record, Seq<FollowedNumber> Follows)> sources = Sources.Map(source => source.Stated(Medium)).Strict();
+        (simulation_matter_rates fading, Seq<FieldPart.Following> lost) = Fading.Stated(fluid + StatedNumber.Place<simulation_fluid_parameters>(nameof(simulation_fluid_parameters.fading)));
+        (simulation_fuel fuel, Seq<FieldPart.Following> burned) = Fuel.Map(static fuel => fuel.Stated()).IfNone((default, []));
+        Seq<(simulation_fluid_source Record, Seq<FieldPart.Following> Follows)> sources = Sources.Map(source => source.Stated(Medium)).Strict();
         return BoundFields.Of(renderer, Sources.Map(static source => source.Shape) + Bodies.Map(static body => body.Shape),
-            new FollowedRow(0, 0, drag.Follows + confinement.Follows + lost + FollowedNumber.Within<simulation_fluid_scene>(nameof(simulation_fluid_scene.fuel), burned)).Cons(
-                FollowedRow.Of<simulation_fluid_scene, (simulation_fluid_source Record, Seq<FollowedNumber> Follows)>(nameof(simulation_fluid_scene.sources), sources, static source => source.Follows)
+            new FollowedRow(0, 0, drag.Follows + confinement.Follows + lost + StatedNumber.Within<simulation_fluid_scene>(nameof(simulation_fluid_scene.fuel), burned)).Cons(
+                FollowedRow.Of<simulation_fluid_scene, (simulation_fluid_source Record, Seq<FieldPart.Following> Follows)>(nameof(simulation_fluid_scene.sources), sources, static source => source.Follows)
                 + FollowedRow.Of<simulation_fluid_scene, SimulationBody>(nameof(simulation_fluid_scene.bodies), Bodies, static body => body.Follows)))
             .Map(fields => {
                 simulation_fluid_source[] given = [.. Sources.Zip(sources, (source, stated) => stated.Record with { shape = source.Shape.Record(fields) })];
@@ -239,7 +240,7 @@ public sealed record FluidScene {
                         air = new simulation_air {
                             temperature = (float)Medium.Temperature.Kelvins, density = (float)Medium.Density.KilogramsPerCubicMeter, oxygen = Medium.Oxygen, expansion = (float)Medium.Expansion.PerKelvin,
                         },
-                        tracked = Tracked.Fold(0u, static (kept, quantity) => kept | (1u << (int)quantity)), passing = fields.Passing,
+                        tracked = Tracked.Fold(0u, static (kept, quantity) => kept | (1u << (int)quantity)), passing = BoundFields.Passing(fields.Shown),
                         sources = new() { first = pins.Of<simulation_fluid_source>(given), count = (uint)given.Length }, bodies = new() { first = pins.Of<simulation_body>(standing), count = (uint)standing.Length },
                         follows = fields.Stated(pins),
                     },

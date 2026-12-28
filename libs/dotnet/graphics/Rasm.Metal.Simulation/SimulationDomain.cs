@@ -54,19 +54,19 @@ public sealed record SimulationShape([property: Description("Middle of the box i
     public UnitsNet.Length Rounding { get; init; }
 
     [Description("What the shape is cut out by: a drawn mask, a moving picture, a sculpted volume or an earlier result")]
-    public Option<SimulationField> Field { get; init; }
-
-    [Description("Number of the field that cuts it, W for the share of a picture that is painted")]
-    public FieldLane Lane { get; init; }
+    public Option<Field> Field { get; init; }
 
     [Description("The field gives signed meters to a surface, negative inside, in place of the share of each place that is there")]
     public bool Distance { get; init; }
 
     public static SimulationShape Ball(Vector3 center, UnitsNet.Length radius) => new(center, new Vector3((float)radius.Meters)) { Rounding = radius };
 
+    [Description("The field as a shape reads one, by a number of its record alone")]
+    internal Option<Field> Cut => Field.Map(static held => held.Lane is FieldLane.Each || held.Response.IsSome ? held.Shown.X : held);
+
     internal simulation_shape Record(BoundFields fields)
         => new() {
-            center = Center, extent = Extent, turn = Turn, radius = (float)Rounding.Meters, field = Field.Map(fields.Number).IfNone(0u), lane = Lane,
+            center = Center, extent = Extent, turn = Turn, radius = (float)Rounding.Meters, field = Cut.Map(fields.Number).IfNone(0u), lane = Cut.Map(static field => field.Lane).IfNone(FieldLane.X),
             measure = Distance ? simulation_shape_measure.distance : simulation_shape_measure.coverage,
         };
 }
@@ -89,7 +89,7 @@ public sealed record SimulationBody(SimulationShape Shape) {
 
     private StatedNumber Gaps => Openness.Stated<simulation_body>(nameof(simulation_body.openness), 1u, static share => new(share));
 
-    internal Seq<FollowedNumber> Follows => Travel.Follows + Gaps.Follows;
+    internal Seq<FieldPart.Following> Follows => Travel.Follows + Gaps.Follows;
 
     internal simulation_body Record(BoundFields fields)
         => new() {

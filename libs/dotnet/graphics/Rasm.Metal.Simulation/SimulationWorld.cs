@@ -210,7 +210,7 @@ public sealed unsafe class SimulationFrame : IDisposable {
         => Grid(growth, quantity, (solver, frame, grid, error) => NativeMethods.simulation_reaction_field_read((simulation_reaction*)solver, frame, (simulation_reaction_quantity)quantity, grid, error));
 
     private IO<VolumeGrid> Grid<TScene>(Solver<TScene> solver, object quantity, ReadCall<field_picture> call)
-        => Of(solver, quantity, call, held => Lent(held.picture.texture, quantity).Map(cells => new VolumeGrid(cells, held) { Rewritten = true }));
+        => Of(solver, quantity, call, held => Lent(held.picture.texture, quantity).Map(cells => new VolumeGrid(cells, held)));
 
     // --- [PICTURES]
 

@@ -94,7 +94,7 @@ public closed record DistanceField {
                picture = new field_picture_slot { form = program.Distances.Exists(static held => held.Layered) ? field_picture_form.layers : field_picture_form.single },
            })
                .Listing(static (ref field_shape held) => ref held.figures, [.. program.Steps.Map(static step => new field_figure { shape = step })])
-           select (Field)program.Distances.Fold(drawn, static (shape, distances) => shape.Showing(static (ref field_shape held) => ref held.picture, Some(distances.Picture)));
+           select (Field)program.Distances.Fold(drawn, static (shape, distances) => shape.Showing(static (ref field_shape held) => ref held.picture, Some<KernelResource>(distances.Picture)));
 
     // --- [FRAMES]
 

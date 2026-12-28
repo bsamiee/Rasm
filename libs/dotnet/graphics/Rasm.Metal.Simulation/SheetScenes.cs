@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Metal;
+using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
 using Rasm.Traversals;
 using UnitsNet;
@@ -24,13 +25,13 @@ public sealed record WaveScene(
     public Seq<SimulationBody> Bodies { get; init; }
 
     [Description("Push on the surface across the box in meters a second squared, in the first channel")]
-    public Option<SimulationField> Forcing { get; init; }
+    public Option<KernelResource> Forcing { get; init; }
 
     [Description("Share of the speed across the box, from 0 to 1 in the first channel. The root of the depth over the deepest")]
-    public Option<SimulationField> Speeds { get; init; }
+    public Option<KernelResource> Speeds { get; init; }
 
     [Description("Heights in meters the surface takes, at rest, as this scene begins. Omit to go on from where it is")]
-    public Option<SimulationField> Raised { get; init; }
+    public Option<KernelResource> Raised { get; init; }
 
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
         => BoundSheet.Of<simulation_wave_scene>(renderer, nameof(simulation_wave_scene.bodies), Bodies, Forcing, Speeds, Raised).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_wave_scene>(new[] {
@@ -88,16 +89,16 @@ public sealed record ReactionScene([property: Description("Kind, spacing and spe
     public Seq<SimulationBody> Bodies { get; init; }
 
     [Description("Where it starts, from 0 to 1 in the first channel, and in the second the ground a pulse cannot enter yet. It adds to what has grown")]
-    public Option<SimulationField> Raised { get; init; }
+    public Option<KernelResource> Raised { get; init; }
 
     [Description("The two rates of the pattern from place to place in the first two channels, in place of its own")]
-    public Option<SimulationField> Rates { get; init; }
+    public Option<KernelResource> Rates { get; init; }
 
     [Description("Share of the speed at each place, from 0 to 1 in the first channel")]
-    public Option<SimulationField> Pace { get; init; }
+    public Option<KernelResource> Pace { get; init; }
 
     [Description("Direction stripes run along from place to place in the first two channels, in place of that of the pattern")]
-    public Option<SimulationField> Grain { get; init; }
+    public Option<KernelResource> Grain { get; init; }
 
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
         => BoundSheet.Of<simulation_reaction_scene>(renderer, nameof(simulation_reaction_scene.bodies), Bodies, Raised, Rates, Pace, Grain).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_reaction_scene>(new[] {
@@ -121,8 +122,8 @@ public enum ReactionQuantity {
 
 [Description("Bodies of a scene, the fields they follow and pictures that cover the whole box, in the order they were given")]
 internal sealed record BoundSheet(simulation_body[] Bodies, BoundFields Fields, Seq<Option<IMTLTexture>> Textures, uint Passing) {
-    internal static IO<BoundSheet> Of<TScene>(MetalRenderer renderer, string list, Seq<SimulationBody> bodies, params Seq<Option<SimulationField>> covering) where TScene : unmanaged
+    internal static IO<BoundSheet> Of<TScene>(MetalRenderer renderer, string list, Seq<SimulationBody> bodies, params Seq<Option<KernelResource>> covering) where TScene : unmanaged
         => from fields in BoundFields.Of(renderer, bodies.Map(static body => body.Shape), FollowedRow.Of<TScene, SimulationBody>(list, bodies, static body => body.Follows))
-           from textures in covering.MapM(field => field.Traverse(held => held.Deepened(renderer)).As())
-           select new BoundSheet([.. bodies.Map(body => body.Record(fields))], fields, textures.Strict(), covering.Somes().Exists(static field => field.Rewritten) ? 1u : fields.Passing);
+           from textures in covering.MapM(shown => shown.Traverse(held => BoundFields.Textured(renderer, held, MTLTextureType.k3D)).As())
+           select new BoundSheet([.. bodies.Map(body => body.Record(fields))], fields, textures.Strict(), BoundFields.Passing(covering.Somes() + fields.Shown));
 }
