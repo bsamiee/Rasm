@@ -35,6 +35,8 @@ using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::within;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 // --- [CROSSINGS]
 
 struct Crossing {
@@ -61,7 +63,7 @@ auto finest_of(std::span<const vector_curve> curves) -> double {
     });
 }
 
-// --- [AREAS] ---------------------------------------------------------------------------
+// --- [AREAS]
 
 class Edges {
 public:
@@ -178,6 +180,8 @@ struct Area_record {
     }
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 auto spread_of(std::span<const Quadratic> edges) -> vector_area {
     const auto origin = edges.empty() ? simd_double2{0, 0} : edges.front().start;
     const auto moments = std::ranges::fold_left(edges, std::pair<simd_double3, simd_double3>{}, [&](const auto& sum, const Quadratic& edge) {
@@ -239,7 +243,7 @@ auto enclosed(const vector_paths& paths, vector_fill_rule rule, float flatness, 
     return every(within("paths.verbs", needs.curve_count, paths.verb_count > 0U ? 1.0 : 0.0, vector_curve_limit), within("flatness", flatness, 0.0, greatest_finite)).and_then(traced);
 }
 
-// --- [ARCS] ----------------------------------------------------------------------------
+// --- [ARCS]
 
 auto snapped(const Quadratic& piece) -> Quadratic {
     constexpr auto steps = double{vector_pixel_steps};
@@ -267,7 +271,7 @@ auto leaf_count(std::span<const vector_arc> arcs) -> std::uint32_t {
     return count;
 }
 
-// --- [HATCHES] -------------------------------------------------------------------------
+// --- [HATCHES]
 
 enum class Lane : std::uint8_t { row, turn, drift, start, end, bow, along, across, length, path, joint };
 

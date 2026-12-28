@@ -193,6 +193,8 @@ struct Shared_buffer {
     auto content(bool zeroed = false) const -> scheduling_resource { return buffer(bytes, zeroed); }
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 // --- [WINDOWS]
 
 auto cell_ranges(const vector_batch& batch, const Box& visible) -> std::array<Box, 2> {
@@ -485,7 +487,7 @@ auto leaves_of(std::span<const Window> windows, std::span<const vector_totals> t
     return leaves;
 }
 
-// --- [PASSES] --------------------------------------------------------------------------
+// --- [PASSES]
 
 class Picture_plan {
 public:
@@ -888,7 +890,7 @@ auto planned(const vector_viewing& viewing, const scheduling_request& request) -
 
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 std::size_t vector_picture_plan(
     const vector_viewing* const viewing, const scheduling_request* const request, void* _Nullable const storage, const std::size_t size, scheduling_refusal* _Nullable const refusal) noexcept {

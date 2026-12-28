@@ -17,7 +17,7 @@ constant bool draws_color [[function_constant(vector_result_constant_color)]];
 constant bool draws_coverage [[function_constant(vector_result_constant_coverage)]];
 constant bool draws_identity [[function_constant(vector_result_constant_identity)]];
 
-// --- [RESOURCES] -----------------------------------------------------------------------
+// --- [RESOURCES]
 
 const device uchar* constant drawing_bytes [[buffer(0)]];
 const device vector_level* constant levels [[buffer(1)]];
