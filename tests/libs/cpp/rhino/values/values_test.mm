@@ -127,7 +127,7 @@ TEST_CASE("Counted text preserves zeros and terminated arguments reject them wit
     CHECK(rhino::values::terminated_text(text) == std::unexpected{rhino::values::Rhino_error::invalid});
 }
 
-TEST_CASE("UTF-16 rows round-trip Rhino wide text with astral code points and keep empty rows addressable", "[rhino][values]") {
+TEST_CASE("UTF-16 rows round-trip Rhino wide text, join the surrogate halves its macOS calls return and keep empty rows addressable", "[rhino][values]") {
     rhino::values::Text_rows rows;
     const ON_wString source{L"a🦏水"};
     const auto encoded = rows.try_view(source);
@@ -136,6 +136,9 @@ TEST_CASE("UTF-16 rows round-trip Rhino wide text with astral code points and ke
     REQUIRE(units.has_value());
     CHECK_THAT(*units, Catch::Matchers::RangeEquals(std::u16string_view{u"a🦏水"}));
     CHECK(rhino::values::wide_text(*encoded) == source);
+    constexpr std::array<wchar_t, 2> halves{0xD83E, 0xDD8F};
+    CHECK(rows.try_units(std::wstring_view{halves.data(), halves.size()}).transform([](std::span<const std::uint16_t> joined) static { return std::ranges::equal(joined, std::u16string_view{u"🦏"}); })
+          == true);
     const auto empty = rows.try_view(std::wstring_view{});
     REQUIRE(empty.has_value());
     CHECK(empty->units != nullptr);
