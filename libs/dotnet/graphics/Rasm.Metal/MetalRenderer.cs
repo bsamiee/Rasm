@@ -269,6 +269,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
             ImageSource.Frame held => TexturePool.Bounded(held.Data.Extent).Map(_ => held.Data.Digest),
             ImageSource.File file => TextureCache.Digest(file, new FileInfo(file.Path)),
             ImageSource.Held held => held.Resource.Identity,
+            ImageSource.Deferred deferred => deferred.Key,
         };
 
     [Description("A caller's texture as a lease that states what it holds now, so pictures made from it are kept for reuse. What writes it must have ended")]

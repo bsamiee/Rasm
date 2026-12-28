@@ -6,6 +6,7 @@ using Rasm.Editing.Values;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
@@ -42,6 +43,13 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Option<(Picture Pass, ColorEncoding Encoding)> SourceColor { get; init; }
     public HashMap<string, PixelFrame> Images { get; init; }
     public HashMap<string, ColorTransform> Luts { get; init; }
+    public HashMap<string, PictureSequence> Clips { get; init; }
+
+    [Description("Shot the picture is a frame of. Where none is given, every frame is the picture in hand")]
+    public Option<Shot> Shot { get; init; }
+
+    internal Func<int, Fin<(IEffect State, Picture Input, EffectContext Context)>> Ahead { get; init; } = static frame => Fault.Of(ImagingReason.Missing, (nameof(Shot), frame));
+
     public int Samples { get; init; } = 32;
     public bool Rendering { get; init; }
 
@@ -85,6 +93,21 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Fin<PixelFrame> Image(string path) => Images.Find(path).ToFin(Fault.Of(ImagingReason.Missing, path));
 
     public Fin<ColorTransform> Lut(string path) => Luts.Find(path).ToFin(Fault.Of(ImagingReason.Missing, path));
+
+    [Description("Pictures of a clip in the light of this one, at the rate the clip states")]
+    public Fin<PictureSequence> Clip(Clip clip)
+        => (Clips.Find(clip.Path).ToFin(Fault.Of(ImagingReason.Missing, clip.Path)), Fault.Unless(clip.Rate.ForAll(static rate => rate is > 0d and < double.PositiveInfinity), ImagingReason.Range, clip.Rate))
+            .Apply((held, _) => held with { Rate = clip.Rate.IfNone(held.Rate), Picture = index => Lit(held.Picture(index)) }).As();
+
+    private Picture Lit(Picture picture) => picture.Content.Encoding.Fold(picture, (source, stated) => source.Converted(stated, new ColorEncoding(Working, new Transfer.Linear())));
+
+    [Description("Number of the frame drawn")]
+    public int Number => Time.Map(Numbered).IfNone(0);
+
+    private int Numbered(NodaTime.Duration time) => Shot.Map(shot => PictureSequence.At(time, shot.Rate)).IfNone(0);
+
+    [Description("Frame of the shot at a time, as the effect that asks finds it, with what is known of that frame")]
+    public Fin<(Picture Input, EffectContext Context)> At(NodaTime.Duration time) => Ahead(Numbered(time)).Map(static held => (held.Input, held.Context));
 
     public Fin<Vector4> Light(Guid light) => Lights.Bind(held => held.Lights.Find(light)).ToFin(Fault.Of(ImagingReason.Missing, light));
 
@@ -177,6 +200,12 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         => PixelFrame.Row(lights.AsSpan(), new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Working, new Transfer.Linear())))
             .Map(Picture (row) => new Picture.Point(Picture.Of(row), Signal.Encode));
 }
+
+[Description("Frames at a steady rate, each with the picture a chain of effects starts from and what is known of it")]
+public sealed record Shot(
+    [property: Description("Frames a second")] double Rate,
+    [property: Description("Names what a frame shows, so a frame rendered again has another key")] Func<int, UInt128> Key,
+    Func<int, Fin<(Picture Input, EffectContext Context)>> Frame);
 
 public sealed record SceneLights(Option<Vector4> Sun, HashMap<Guid, Vector4> Lights);
 

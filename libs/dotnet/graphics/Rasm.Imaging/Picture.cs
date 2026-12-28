@@ -139,6 +139,7 @@ public closed class Picture : KernelResource {
                 ImageSource.Frame { Data.Content: var content } => content.WithAlpha(AlphaConvention.Associated),
                 ImageSource.File file => file.Content.Map(Uploaded).IfNone(s_colors),
                 ImageSource.Held held => held.Content,
+                ImageSource.Deferred deferred => Uploaded(deferred.Content),
             },
             Point point => point.Encoding.Fold(point.Input.Content, static (content, target) => content.Encoded(target)),
             Composited pass => pass.Backdrop.Content.WithAlpha(AlphaConvention.Associated),

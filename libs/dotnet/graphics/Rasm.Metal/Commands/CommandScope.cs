@@ -427,6 +427,7 @@ internal sealed class CommandScope {
     private IO<IMTLTexture> Uploaded(Node node, ImageSource source)
         => Content(node.Key.IfNone(TextureKey.Pass(node.Digest)), source switch {
             ImageSource.Frame held => IO.lift(() => Renderer.Textures.Leased(held.Data)),
+            ImageSource.Deferred deferred => deferred.Read.Bind(read => IO.lift(() => Renderer.Textures.Leased(read))),
             ImageSource.File file => ImageFile.Read(file.Path, file.Layer).Bind(decoded => IO.lift(() => Renderer.Textures.Leased(decoded.As(file.Content
                 .IfNone(decoded.Content))))),
         });

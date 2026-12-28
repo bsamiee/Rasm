@@ -23,6 +23,8 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
 
     internal Seq<Effect> Chain { get; init; }
 
+    internal Seq<Effect> Applied { get; init; }
+
     public Seq<(ColorTransform Color, float Mix)> Colors => Steps.Filter(IsWithin).Choose(static step => step.Color.Map(color => (Color: color, Mix: step.Effect.Mixed)));
 
     public Seq<Effect> Omitted {
@@ -56,7 +58,7 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
             : stage == EffectStage.Display && !Start.DisplayReferred
                 ? Stepped(Prefix([], kept), All.Filter(static effect => effect.Kind.Stage == EffectStage.Formation)).Bind(prior => {
                     EffectContext formed = prior.Context with { Depth = Start.Depth };
-                    return Stepped(new EffectGraph(formed, [], prior.Root, formed) { Chain = kept }, kept);
+                    return Stepped(new EffectGraph(formed, [], prior.Root, formed) { Chain = kept, Applied = prior.Applied }, kept);
                 })
                 : Stepped(Prefix([], kept), kept);
     }
@@ -73,10 +75,24 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
 
     internal static Fin<EffectGraph> Stepped(EffectGraph initial, Seq<Effect> effects)
         => effects.Filter(static effect => effect.Runs)
-            .FoldM(initial, static (graph, effect) => effect.Stepped(graph.Root, graph.Context with { Depth = graph.Context.DisplayReferred ? graph.Start.Depth : None })
-                .Map(found => found.Map(step => graph with { Steps = graph.Steps.Add(step), Root = step.Mixed, Context = step.Context }).IfNone(graph)))
+            .FoldM(initial, static (graph, effect) => effect.Stepped(graph.Root, graph.Context with { Depth = graph.Context.DisplayReferred ? graph.Start.Depth : None }, graph.At)
+                .Map(found => found.Map(step => graph with { Steps = graph.Steps.Add(step), Root = step.Mixed, Context = step.Context }).IfNone(graph) with { Applied = graph.Applied.Add(effect) }))
             .As()
             .Map(static graph => graph with { Through = StageOf(graph.Context) });
+
+    private Fin<(Picture Input, EffectContext Context)> At(int frame)
+        => from shot in Start.Shot.ToFin(Fault.Of(ImagingReason.Missing, nameof(EffectContext.Shot)))
+           from opened in shot.Frame(frame)
+           let start = opened.Context with {
+               Shot = Start.Shot,
+               Images = Start.Images,
+               Luts = Start.Luts,
+               Clips = Start.Clips,
+               Time = Some(NodaTime.Duration.FromSeconds(frame / shot.Rate)),
+               SourceColor = Some(opened.Context.SourceColor.IfNone((opened.Input, opened.Context.Encoding))),
+           }
+           from graph in Stepped(new EffectGraph(start, [], opened.Input, start), Applied)
+           select (graph.Root, graph.Context);
 
     private Seq<Effect> All => Chain.IsEmpty ? Steps.Map(static step => step.Effect) : Chain;
 
@@ -84,8 +100,15 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
 
     private EffectGraph Prefix(Seq<EffectStep> steps, Seq<Effect> chain)
         => steps.Last.Match(
-            Some: last => this with { Steps = steps, Root = last.Mixed, Context = last.Context, Through = StageOf(last.Context), Chain = chain },
-            None: () => this with { Steps = [], Root = Steps.Head.Map(static step => step.Input).IfNone(Root), Context = Start, Through = StageOf(Start), Chain = chain });
+            Some: last => this with {
+                Steps = steps,
+                Root = last.Mixed,
+                Context = last.Context,
+                Through = StageOf(last.Context),
+                Chain = chain,
+                Applied = Applied.TakeWhile(effect => effect.Id != last.Effect.Id).Add(last.Effect).Strict(),
+            },
+            None: () => this with { Steps = [], Root = Steps.Head.Map(static step => step.Input).IfNone(Root), Context = Start, Through = StageOf(Start), Chain = chain, Applied = [] });
 
     private static EffectStage StageOf(EffectContext context) => context.DisplayReferred ? EffectStage.Display : EffectStage.SceneLight;
 
