@@ -120,43 +120,7 @@ public sealed record PointScatter(Scatter Places, VaryingNumber Density, Varying
             && Places is { Sizes: not Distribution.Tabulated, Lights: not Distribution.Tabulated };
 }
 
-public sealed record ClusterShape {
-    public static ClusterShape Globular { get; } = new() { Core = 0.08f, Falloff = 1.1f, Segregation = 0.15f, Edge = 0.35f };
-    public static ClusterShape Open { get; } = new() { Core = 0.4f, Falloff = 1f, Edge = 0.5f, Flattening = 0.4f, Knots = 0.35f, KnotCount = 4, KnotRadius = 0.22f };
-    public static ClusterShape Clump { get; } = new() { Core = 0.3f, Edge = 0.2f };
-
-    [Description("Radius of the dense center as a share of the cluster's")]
-    [Range(0d, 1d)]
-    public float Core { get; init; } = 0.2f;
-
-    [Description("Exponent of density beyond the core, 0 for an even disc, 1 for a globular halo and 2 for a Plummer sphere")]
-    [Range(0d, 8d)]
-    public float Falloff { get; init; } = 2f;
-
-    [Description("Outer share of the radius over which members thin to none")]
-    [Range(0d, 1d)]
-    public float Edge { get; init; } = 0.25f;
-
-    [Description("Largest shortening of one axis")]
-    [Range(0d, 0.95d)]
-    public float Flattening { get; init; }
-
-    [Description("Halvings of the core from one level to the next, so bright members sink")]
-    [Range(0d, 4d)]
-    public float Segregation { get; init; }
-
-    [Description("Share of members held in smaller clusters inside")]
-    [Range(0d, 1d)]
-    public float Knots { get; init; }
-
-    [Description("Radius of those as a share of the cluster's")]
-    [Range(0d, 1d)]
-    public float KnotRadius { get; init; } = 0.2f;
-
-    [Description("Smaller clusters inside each cluster")]
-    [Range(0, 16)]
-    public int KnotCount { get; init; }
-
+public sealed partial record Cluster {
     internal double Pitch(int level) {
         double core = double.Max(Core, double.Sqrt(float.BitIncrement(1f) - 1f)) * double.Exp2(-Segregation * level);
         double rim = 1d + 1d / (core * core);
@@ -167,7 +131,7 @@ public sealed record ClusterShape {
     }
 }
 
-public sealed record PointPopulation(PointScatter Elements, Option<(PointScatter Places, ClusterShape Shape)> Clusters = default) {
+public sealed record PointPopulation(PointScatter Elements, Option<(PointScatter Places, Cluster Shape)> Clusters = default) {
     public bool Uniform => Elements.Uniform && Clusters.ForAll(static held => held.Places.Uniform);
 
     [Description("Distance between places where elements stand closest")]
@@ -355,7 +319,7 @@ public sealed record Clustering(
     [property: Description("Members of a cluster of richness 1")] float Members) {
     private static readonly ShortSideLength s_alone = ShortSideLength.Create(16f);
 
-    public ClusterShape Shape { get; init; } = new();
+    public Cluster Shape { get; init; } = new();
 
     [Description("Clusters of measured spreads in radius and richness, spread over the frame")]
     public static Clustering Over(ShortSideLength spacing, ShortSideLength radius, float members)
