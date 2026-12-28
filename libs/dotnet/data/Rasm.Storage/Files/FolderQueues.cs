@@ -20,10 +20,10 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
     internal Fin<Execution<WriteOutcome<WorkId>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
         Option<NodaTime.Duration> delay, Option<Dedupe> dedupe)
         => Exclusive(queue, (folder, at) =>
-            from holder in dedupe.Match(
+            dedupe.Match(
                 Some: stated => Rows(folder).Map(rows => rows.Find(row => Reserves(row, partition, stated.Key))),
                 None: static () => IO.pure(Option<WorkRow>.None))
-            from outcome in holder.Filter(row => row.Holds(at)).Match(
+            .Bind(holder => holder.Filter(row => row.Holds(at)).Match(
                 Some: static row => IO.pure<WriteOutcome<WorkId>>(new WriteOutcome<WorkId>.Deduplicated(row.Id)),
                 None: () => Created(folder, holder, id => new WorkRow(queue, id, partition, WorkStatus.Ready, priority, at + delay.IfNone(NodaTime.Duration.Zero), at,
                     data.Kind, data.Bytes.ToArray(), maxAttempts) {
