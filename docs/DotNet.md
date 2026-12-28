@@ -184,7 +184,7 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [05]   | `InterfaceLibrary`, `PortableLibrary`                 | C library a package ships, built for macOS alone or for every system        |
 |  [06]   | `NativeLibrary` (`NxImplicitDependency`, `Portable`)  | Library a build copies and packs, its C++ project, and its systems          |
 |  [07]   | `NativeAsset`                                         | File to copy or pack for a runtime identifier and native preset             |
-|  [08]   | `BindingHeader`, `BindingRemap`                       | ClangSharp binding sets by `MethodClassName`, with `Access` and `Presets`   |
+|  [08]   | `BindingHeader`, `BindingRemap`, `BindingAccess`      | Binding sets by `MethodClassName`, with `Access` of a set or of one name    |
 |  [09]   | `FetchedResource` (`Sha256`)                          | URL a graphics library embeds, downloaded once and verified                 |
 |  [10]   | `NxImplicitDependency` (`Configuration`)              | Implicit edge to a project, built in the configuration it names             |
 |  [11]   | `NxOutput`                                            | Generated file a build supplies to consumers from outside its output folder |
@@ -198,7 +198,8 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [19]   | `NxPlatforms`                                         | Systems that run the configuration it is set in (`macOS` for `xcode-asan`)  |
 |  [20]   | `NxWorkload` (`Sources`)                              | Workload a restore of the project installs from the feeds it names          |
 |  [21]   | `ConsumerItem`                                        | XML of an MSBuild item each project installing the package gets             |
-|  [22]   | `RecordHeader`, `RecordType`, `RecordForm`            | Typed records of listed headers by `Namespace`, or the code filling them    |
+|  [22]   | `RecordHeader`, `RecordType`, `RecordForm`            | Typed records of listed headers by `Namespace`, the code filling them, both |
+|  [23]   | `RecordEnumeration` (`Declaration`)                   | .NET enum of a C one, written from its listing and taken by every binding   |
 
 Catalog rules (`Directory.Packages.props`):
 - Rows sit under `ItemGroup` labels named by field, each with one comment stating what the package supplies
