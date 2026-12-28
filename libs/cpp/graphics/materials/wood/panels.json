@@ -9,12 +9,13 @@
     },
     "material_flaking": {
         "strands": {
-            "source": "Strands 100 to 150 by 20 to 40 mm, EN 300",
-            "chips": { "length": 0.1, "length_spread": 0.8, "width": 0.016, "width_spread": 1.3, "depth": 0.00012, "depth_spread": 0.6, "curvature_spread": 0.8, "orientation_spread": 0.7, "density": 5.0, "taper": 0.12, "effaced": 0.8, "seed": 31, "stiffness": 1.0 },
+            "source": "Large flakes of 110 to 160 by 21 to 43 mm over slivers of 6 to 28 mm: Poly Haven oriented_strand_board at 0.61 mm a pixel. EN 300 names 100 to 150 by 20 to 40. Density, broken ends and heights estimated",
+            "chips": { "length": 0.13, "length_spread": 0.4, "width": 0.029, "width_spread": 0.7, "depth": 0.00012, "depth_spread": 0.6, "curvature_spread": 0.8, "orientation_spread": 0.95, "density": 1.15, "taper": 0.02, "effaced": 0.8, "seed": 31, "stiffness": 1.0 },
             "slicing": 1.0,
-            "distance": 40.0,
-            "shade": 0.35,
-            "raising": 3.0
+            "shade": 0.2,
+            "raising": 3.0,
+            "fines": { "length": 0.013, "length_spread": 1.0, "width": 0.0024, "width_spread": 1.0, "depth": 6e-5, "depth_spread": 0.8, "curvature_spread": 4.0, "orientation_spread": 3.1416, "density": 3.5, "taper": 0.3, "effaced": 0.8, "seed": 37, "stiffness": 1.0 },
+            "splintering": 0.012
         },
         "particles": {
             "chips": { "length": 0.035, "length_spread": 1.2, "width": 0.008, "width_spread": 1.5, "depth": 5e-5, "depth_spread": 0.8, "curvature_spread": 3.0, "orientation_spread": 3.1416, "density": 6.0, "taper": 0.3, "effaced": 0.8, "seed": 32, "stiffness": 1.0 },
@@ -78,6 +79,16 @@
                 "dry": { "share": 0.05, "size": 0.05, "finest": 0.04, "hurst": 1.0, "seed": 16 },
                 "gap": 0.0008,
                 "seed": 16
+            }
+        },
+        "pine_thin": {
+            "base": "pine",
+            "source": "Sheet of three plies and 6 mm",
+            "layup": {
+                "plies": [
+                    { "name": "face", "thickness": 0.002 },
+                    { "name": "core", "thickness": 0.002, "count": 1 }
+                ]
             }
         },
         "pine_delaminated": {
@@ -152,8 +163,14 @@
             }
         },
         "oriented": {
-            "source": "Strand board of 18 mm in three layers of 0.7 mm flakes, its core half the depth and turned across. Flakes: EN 300",
-            "substances": [{ "name": "strands", "wood": { "wood": { "base": "pine", "sapwood": [0.62, 0.42, 0.24] }, "stem": "pole", "grain": "straight", "trees": 12 }, "flakes": "strands" }],
+            "source": "Strand board of 18 mm in three layers of 0.7 mm flakes, its core half the depth and turned across. Stained and dark wood: 3 % and 4 % of the face of Poly Haven oriented_strand_board, whose colors the heartwood takes",
+            "substances": [
+                {
+                    "name": "strands",
+                    "wood": { "wood": { "base": "pine", "sapwood": [0.62, 0.42, 0.24], "heartwood": [0.32, 0.16, 0.075], "living": 0.068 }, "stem": { "base": "pole", "radius": 0.09 }, "grain": "straight", "defects": { "stain": { "base": "blue_stain", "share": 0.07 } }, "trees": 12 },
+                    "flakes": "strands"
+                }
+            ],
             "layup": {
                 "plies": [
                     { "name": "face", "body": "mat", "thickness": 0.0007, "count": 6, "substance": "strands" },
@@ -248,7 +265,7 @@
     },
     "material_terrazzo": {
         "cork": {
-            "source": "Agglomerated cork sliced from a block. Share, gradation and colors estimated",
+            "source": "Agglomerated cork sliced from a block. Voids: the dark share of ambientCG Cork 001 and 002. Gradation and colors of the binder estimated",
             "mixes": [
                 {
                     "name": "board",
@@ -265,19 +282,31 @@
                                 ]
                             },
                             "shape": "crushed",
-                            "volume": 0.86,
+                            "volume": 0.9,
                             "film": 0.0001,
                             "seed": 33
                         },
                         "parts": [{ "name": "cork", "kind": "cork", "share": 1.0 }]
                     },
-                    "exposure": { "cut": 0.04, "hold": 0.15, "hold_spread": 0.1 }
+                    "exposure": { "cut": 0.04, "hold": 0.15, "hold_spread": 0.1 },
+                    "air": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.004, "passing": 1.0 },
+                                { "opening": 0.002, "passing": 0.4 },
+                                { "opening": 0.001, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": "crushed",
+                        "volume": 0.006,
+                        "seed": 36
+                    }
                 }
             ]
         },
         "cork_fine": {
             "base": "cork",
-            "source": "Sheet for floors and pin boards. Color: ambientCG Cork 004. Grain sizes estimated",
+            "source": "Sheet for floors and pin boards. Color and voids: ambientCG Cork 004. Grain sizes estimated",
             "mixes": {
                 "board": {
                     "chips": {
@@ -292,6 +321,16 @@
                             },
                             "seed": 34
                         }
+                    },
+                    "air": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0016, "passing": 1.0 },
+                                { "opening": 0.0008, "passing": 0.4 },
+                                { "opening": 0.0004, "passing": 0.0 }
+                            ]
+                        },
+                        "volume": 0.04
                     }
                 }
             }

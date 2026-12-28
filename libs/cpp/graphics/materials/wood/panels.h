@@ -45,9 +45,12 @@ typedef struct material_lathe_checks {
 } material_lathe_checks;
 
 typedef struct material_flaking {
-    material_strands chips MEANING("Flakes pressed over one another, their length along the turn of their ply");
+    material_strands chips MEANING("Large flakes, their length along the turn of their ply. Below a density of about 3 the bed under them shows between");
+    material_strands fines MEANING("Slivers they lie on, which show where no large one covers them");
+    float splintering PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Farthest the end of a flake broke back along its grain, in steps a few bundles of fibers wide, 0 for a square cut")
+        USUAL(0.0F, 0.02F);
     float slicing PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Farthest a flake's face turns from the bark toward the rays");
-    float distance PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Mean distance from the pith, far beside a flake's width where its years lie flat") USUAL(1.0F, 100.0F);
+    float distance PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Mean distance from the pith, 0 for flakes from anywhere in the stem, heartwood, stain and all") USUAL(0.0F, 0.2F);
     float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of absorption between flakes") USUAL(0.1F, 0.5F);
     float raising PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Height damp adds to a flake, over the height it stands dry") USUAL(0.0F, 10.0F);
 } material_flaking;
@@ -142,14 +145,17 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
 
 [[gnu::always_inline]] inline auto material_panel_substance::flaked(const Laid_ply ply, const Laid_ply under, const Surface_state start, const Surface_state binder, const Dual<2> wet) const
     -> Surface_state {
-    const bool last = under.index == ply.index;
+    constexpr float lengths = 32.0F;
+    constexpr float bundles = 4.0F;
+    const uint lowest = under.index == ply.index ? 1U : 0U;
     const auto laid = [&](const uint step, const Surface_state below) __attribute__((always_inline)) -> Surface_state {
-        const bool deeper = !last && step == 0U;
+        const uint layer = lowest + step;
+        const bool deeper = layer == 0U;
+        const material_strands cut_to = layer == 1U ? flakes.fines : flakes.chips;
         const Laid_ply mat = deeper ? under : ply;
         const Surface_location at = deeper ? under.seat(start.stock, ply.turn, ply.top) : start.stock;
         const float scale = metal::exp2(mat.ply.coarsening);
-        const auto strands = with<&material_strands::length, &material_strands::width, &material_strands::seed>(
-            flakes.chips, flakes.chips.length * scale, flakes.chips.width * scale, branch(flakes.chips.seed, mat.index));
+        const auto strands = with<&material_strands::length, &material_strands::width, &material_strands::seed>(cut_to, cut_to.length * scale, cut_to.width * scale, branch(cut_to.seed, mat.index));
         const Strand_guide guide = straight_guide(at, 0.0F).closing(start.period, rotation(mat.turn));
         const Strand_sample flake = strands.sampled<4U * material_strand_visits>(guide);
         const auto exposed = [&] {
@@ -157,19 +163,22 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
             const Dual<2> along = flake.half_length > 0.0F ? flake.run() * flake.half_length : guide.along;
             const Dual<2> across = flake.half_length > 0.0F ? flake.offset() : guide.across;
             const auto lean = rotation(flakes.slicing * (2.0F * draw.x - 1.0F));
-            const float span = wood.stem.branches.limbs.count > 0U ? metal::max(strands.length, wood.stem.branches.limbs.first[0].spacing) : strands.length;
+            const float pith = flakes.distance > 0.0F ? flakes.distance * (0.5F + draw.z) : wood.stem.radius * metal::sqrt(draw.z);
             const auto section = metal::transpose(lean) * Dual_vector<2, 2>{{{across, at.along(float3(0.0F, 0.0F, 1.0F))}}};
-            const Wood_cut cut{{{{along + span * draw.y, section[0], section[1]}}}, flake.element, flakes.distance * (0.5F + draw.z)};
+            const Wood_cut cut{{{{along + lengths * strands.length * draw.y, section[0], section[1]}}}, flake.element, pith};
             const Surface_state sliced = wood.grown(start, cut).state;
             const float3 toned = reflectance_scaled(sliced.surface.base.rgb, float3(lognormal(flakes.shade, normal_quantile(draw.w))));
+            const float torn = metal::min(flakes.splintering, 0.5F * flake.half_length)
+                               * unit_draws(int2(int(metal::floor(across.value / (bundles * wood.grain.fibers.bundle))), int(along.value > 0.0F)), flake.element).x;
+            const Dual<2> whole = torn > 0.0F ? shape_coverage(abs(along) - (flake.half_length - torn)) : Dual<2>(1.0F);
             const Dual<2> height = flake.height * (1.0F + flakes.raising * wet) - (deeper ? ply.ply.thickness : 0.0F);
             return covered(below,
                 sliced.with<&Surface_state::surface, &Surface_state::element>(with<&metal_surface_properties::base>(sliced.surface, float4(toned, 1.0F)), flake.element).raised(height),
-                saturate(flake.area()));
+                saturate(flake.area()) * whole);
         };
         return flake.coverage() > 0.0F ? exposed() : below;
     };
-    return fold(Steps<2U>(last ? 1U : 2U), binder.raised(-ply.ply.thickness - (last ? 0.0F : under.ply.thickness)), laid);
+    return fold(Steps<3U>(3U - lowest), binder.raised(-ply.ply.thickness - (lowest > 0U ? 0.0F : under.ply.thickness)), laid);
 }
 
 // --- [FIBERS]
