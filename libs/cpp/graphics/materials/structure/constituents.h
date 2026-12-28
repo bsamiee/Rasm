@@ -584,7 +584,7 @@ static inline auto redyed(const Surface_state held, const Absorption absorption)
 
 MEANING("A body light crosses with matter stirred into it, which turns light aside and absorbs it that often on one way through, and that share of its own left")
 [[gnu::always_inline]] static inline auto
-clouded(const metal_surface_properties body, const Clear_matter own, const float3 turned, const float3 absorbed, const float left = 1.0F) -> metal_surface_properties {
+suspended(const metal_surface_properties body, const Clear_matter own, const float3 turned, const float3 absorbed, const float left = 1.0F) -> metal_surface_properties {
     const auto& matter = own.medium;
     const float rate = 1.0F / own.thickness;
     return matter.attenuating(left * float3(matter.absorption) + rate * absorbed, left * (1.0F - matter.asymmetry) * float3(matter.scattering) + rate * turned, 0.0F).filling(body, own.thickness);
@@ -595,7 +595,7 @@ clouded(const metal_surface_properties body, const Clear_matter own, const float
     const Clear_matter host = Clear_matter::of(held.surface);
     const float stopped = shading::channel_mean(turned + absorbed);
     const bool crossed = host.share > 0.0F;
-    const auto filled = [&] { return held.with<&Surface_state::surface>(clouded(held.surface, host, turned, absorbed, metal::saturate(1.0F - hollow / host.thickness))); };
+    const auto filled = [&] { return held.with<&Surface_state::surface>(suspended(held.surface, host, turned, absorbed, metal::saturate(1.0F - hollow / host.thickness))); };
     const Embedded_body bodies = !crossed && stopped > 0.0F ? behind(safe_div(turned, turned + absorbed), 1.0F - metal::exp(-stopped), hung / stopped) : *this;
     const Surface_state body = crossed && stopped + hollow > 0.0F ? filled() : held;
     const auto submerged = [&] {
@@ -613,7 +613,7 @@ MEANING("Stirs matter into the body, by the light it scatters and absorbs over w
     const metal_surface_properties surface, const float scattering, const Band_spectrum absorption = 0.0F) -> metal_surface_properties {
     const auto opaque = [&] { return shading::repigmented(surface, [&](const Pigment own) { return Pigment{own.absorption + absorption * own.scattering, own.scattering * (1.0F + scattering)}; }); };
     const auto clear = [&] {
-        return surface.thickness > 0.0F ? clouded(surface, Clear_matter::of(surface), float3(scattering), absorption.color())
+        return surface.thickness > 0.0F ? suspended(surface, Clear_matter::of(surface), float3(scattering), absorption.color())
                                         : phase_mixed(surface, beneath(surface, Pigment{absorption, scattering}.opaque()), -expm1(-scattering));
     };
     return scattering <= 0.0F && absorption.total() <= 0.0F ? surface : surface.transmission.a > 0.0F ? clear() : opaque();

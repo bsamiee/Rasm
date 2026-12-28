@@ -138,7 +138,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
         const float stopped = metal::min(returned / (1.0F + returned) * thin.value, densest);
         const float returning = stopped / (1.0F - stopped);
         const auto iced = with<&metal_surface_properties::ior, &metal_surface_properties::roughness>(held.surface, matter.ior, tone.roughness);
-        const auto seen_through = [&] { return clouded(iced, Clear_matter::of(iced), float3(returning / shading::two_stream_scattering), 0.5F * returning * kubelka_munk_ratio(color)); };
+        const auto seen_through = [&] { return suspended(iced, Clear_matter::of(iced), float3(returning / shading::two_stream_scattering), 0.5F * returning * kubelka_munk_ratio(color)); };
         const auto sheeted = [&] { return shading::lit_through(iced, laid_over(shading::layer_light(Pigment::from(color, returning)), shading::sheet_light(held.surface))); };
         const auto solid = [&] { return shade_deposit(held.surface, matter, {safe_div(returning, matter.scattering), front.age.value / hours_a_year, {}, 0.0F}); };
         const auto crystal = held.surface.thickness * held.surface.transmission.a > 0.0F ? seen_through() : held.surface.thin_wall > 0.0F ? sheeted() : solid();
