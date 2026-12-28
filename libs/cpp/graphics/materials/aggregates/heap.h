@@ -22,7 +22,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_heap_blades = 32, material_heap_layers = 4 };
+enum { material_heap_blades = 32, material_heap_layers = 4, material_heap_visits = 1536 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -220,7 +220,7 @@ inline auto material_heap::area(const Surface_location at) const -> float {
 inline auto material_heap::unseen(const Surface_location at, const Heap_reach reach) const -> float {
     const Crowd around = clustering.crowd(at, branch(seed, 1U));
     const Boolean_model wanted = with<&Boolean_model::kept>(model(reach), around.content.value / clustering.ceiling());
-    const Boolean_model drawn = wanted.within(blades > 1U ? boolean_layer_visits : boolean_visits, at);
+    const Boolean_model drawn = wanted.within(material_heap_visits, at);
     const auto bare = [&] {
         const float2 one = wanted.element();
         const float seen = reach.seen(at);
@@ -314,7 +314,7 @@ inline auto material_heap::laid(const Heap heap, const Surface_location at, cons
         return fold(Steps<material_heap_blades>(metal::popcount(active)), Fan{held, active}, next).heap;
     };
     const auto scattered = [&] {
-        const Boolean_model law = model(reach).within(sprung ? boolean_layer_visits : boolean_visits, at);
+        const Boolean_model law = model(reach).within(material_heap_visits, at);
         const auto placed = [&](const Heap held, const Boolean_element<2> plant) {
             const uint4 words = pcg(plant.words + 1U);
             const float2 offset = plant.local.value() * plant.radius;
@@ -333,7 +333,7 @@ inline auto material_heap::laid(const Heap heap, const Surface_location at, cons
             };
             return plant.draw.y < clustering.accepted(at.shifted(float3(middle - at.point.xy, 0.0F)).widened(0.0F), breadth, branch(seed, 1U)) ? standing() : held;
         };
-        return heap.joined(boolean_fold<2>(law, at, seed, Heap{}, placed, [](const Heap held, const Heap drawn, const Boolean_level) { return held.joined(drawn); }));
+        return heap.joined(boolean_fold<2, material_heap_visits>(law, at, seed, Heap{}, placed, [](const Heap held, const Heap drawn, const Boolean_level) { return held.joined(drawn); }));
     };
     return share > 0.0F && reach.seen(at) > 0.0F ? scattered() : heap;
 }
