@@ -125,15 +125,15 @@ static_assert(sizeof(material_constituent) == 100U && alignof(material_constitue
 struct Constituent_mixture {
     static constexpr constant float faintest = 0x1p-10F;
 
-    float thickness MEANING("Thickness of the piece, which settles what its patches let through, 0 where no light leaves its back") = 0.0F;
     graphics::shading::Sheet light MEANING("Light the matter of its patches sends back and lets through, or that their faces show where none leaves the back") = {float3(0.0F), float3(0.0F)};
     float3 traveled MEANING("Free path by the light sent back") = 0.0F;
     float3 absorbed = 0.0F;
     float3 turned = 0.0F;
-    float forward = 0.0F;
     float3 bulk MEANING("Index, dispersion and metalness") = 0.0F;
-    float variance MEANING("Fourth power of roughness") = 0.0F;
     float2 firm MEANING("Hardness, and the share that states one") = 0.0F;
+    float thickness MEANING("Thickness of the piece, which settles what its patches let through, 0 where no light leaves its back") = 0.0F;
+    float forward = 0.0F;
+    float variance MEANING("Fourth power of roughness") = 0.0F;
     float share MEANING("Settled at a segregation of 0 the parts lie finer than light travels, at 1 as patches that each send their own light back") = 0.0F;
 
     [[gnu::always_inline]] auto joined(const material_constituent part, const float amount) const -> Constituent_mixture {
@@ -142,15 +142,15 @@ struct Constituent_mixture {
             const float3 scattered = amount * float3(body.scattering);
             const auto own = thickness > 0.0F ? body.matter().sheet(thickness) : graphics::shading::Sheet{float3(body.color), float3(0.0F)};
             return {
-                .thickness = thickness,
                 .light = light + own * float3(amount),
                 .traveled = traveled + amount * (own.reflected + faintest) * float3(body.free_path),
                 .absorbed = absorbed + amount * float3(body.absorption),
                 .turned = turned + scattered,
-                .forward = forward + body.asymmetry * metal::dot(scattered, float3(1.0F)),
                 .bulk = bulk + amount * float3(body.ior, body.dispersion, body.metalness),
-                .variance = variance + amount * roughness_variance(body.roughness),
                 .firm = firm + (body.hardness > 0.0F ? amount : 0.0F) * float2(body.hardness, 1.0F),
+                .thickness = thickness,
+                .forward = forward + body.asymmetry * metal::dot(scattered, float3(1.0F)),
+                .variance = variance + amount * roughness_variance(body.roughness),
                 .share = share + amount
             };
         });
@@ -171,7 +171,7 @@ struct Constituent_mixture {
         };
         const auto parted = [&] {
             const float left = scale * segregation;
-            const Constituent_mixture apart{.thickness = thickness, .light = light * float3(left), .traveled = traveled * left};
+            const Constituent_mixture apart{.light = light * float3(left), .traveled = traveled * left, .thickness = thickness};
             const Constituent_mixture whole = segregation < 1.0F ? apart.joined(stirred, 1.0F - segregation) : apart;
             return stirred.matching(thickness > 0.0F ? whole.light : stirred.bare(whole.light), thickness, whole.traveled / (whole.light.reflected + faintest), stirred.kept());
         };

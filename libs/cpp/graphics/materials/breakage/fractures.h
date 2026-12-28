@@ -264,7 +264,7 @@ struct Fracture_ground {
     Surface_unit unit MEANING("Unit laid here and the one beside it, which a crack can go round"){};
     Dual<2> sparser MEANING("Doublings of the length at which a crack opens here, as a film cracks farther apart where it lies thick") = 0.0F;
 
-    Fracture_ground(const Surface_location at)
+    Fracture_ground(const Surface_location& at)
         : stock(at) {}
 
     Fracture_ground(const Surface_state& held)
@@ -290,21 +290,21 @@ struct Fractured {
     Dual<2> edge;
     Dual<2> opening;
     Dual<2> presence;
-    float altered;
     float3 normal;
-    uint name;
     Surface_location stock;
-    uint piece;
-    Surface_piece shape MEANING("That piece as a later crack meets it"){};
     Dual<2> gathering;
     Dual<2> gap;
     Dual<2> side;
-    float deep MEANING("Meters the crack in view reaches below the face") = INFINITY;
-    float worn MEANING("Meters later events take off at this place") = 0.0F;
-    Surface_wall nearest MEANING("Middle of the nearest crack that stands open"){};
     Dual<2> unseen;
     Dual<2> settled MEANING("Meters a loose piece came to rest above the face, running to the one beside it across the wall between them");
     Dual<2> bend MEANING("Radius its plates curl to here over the mean one") = 1.0F;
+    float altered;
+    uint name;
+    uint piece;
+    float deep MEANING("Meters the crack in view reaches below the face") = INFINITY;
+    float worn MEANING("Meters later events take off at this place") = 0.0F;
+    Surface_wall nearest MEANING("Middle of the nearest crack that stands open"){};
+    Surface_piece shape MEANING("That piece as a later crack meets it"){};
 
     auto influence(const Dual<2> reach) const -> Dual<2> {
         const auto falloff = [&] {
@@ -351,7 +351,7 @@ struct Fracture_frame {
 
         auto operator()(const Surface_location place) const -> Dual<2> { return with<&Dual<2>::value>(place.along(pole), distance); }
 
-        auto standing(const Surface_location place) const -> Surface_wall {
+        auto standing(const Surface_location& place) const -> Surface_wall {
             constexpr float flattest = 0x1p-6F;
             const float upright = metal::dot(pole, place.normal());
             const float across = metal::max(metal::sqrt(metal::max(1.0F - upright * upright, 0.0F)), flattest);
@@ -465,37 +465,37 @@ struct Fracture_frame {
 
     float3 at;
     float3 aside;
+    float3 density;
+    float3 inward MEANING("Direction from the joint into the unit in view");
     metal::float3x3 rate;
-    metal::array<metal::float2x3, 3> bend;
-    float unseen_slope;
     metal::float3x3 axes;
+    metal::float3x3 stated MEANING("Takes a place in a set the tile closed to one in the set as stated") = metal::float3x3(1.0F);
+    metal::array<metal::float2x3, 3> bend;
     Surface_location stock;
+    metal::array<Unit, 2> units MEANING("Unit in view and the one beside it");
+    Piece left MEANING("Piece an older set left here, its size 0 where this one lays out its own");
+    metal::float2x2 sides MEANING("Of the tile, across the set and along it, 0 for an open one") = metal::float2x2(0.0F);
+    Lattice_tiling tiling MEANING("Cells of the set the tile comes round on") = {metal::float2x2(1.0F), int2(0), 0};
     Dual<2> texture;
     Dual<2> gathering;
-    float3 density;
     Dual<2> likely;
     Dual<2> aperture;
     Dual<2> parting MEANING("Meters half the distance between two walls departs from the opening");
+    Dual<2> gap;
+    Dual<2> joint MEANING("Meters from the middle of the joint into the unit in view");
+    Dual<2> stray MEANING("Meters a fracture keeps off that middle");
+    Dual<2> least = 0.0F;
+    Dual<2> gathered = 1.0F;
+    float unseen_slope;
     float feathering;
     float widest;
     float blur;
     float influence;
-    Dual<2> gap;
     uint seed;
     float worn;
-    bool sheared MEANING("The sides of a sheet slid, which moves matter far beside it");
-    Piece left MEANING("Piece an older set left here, its size 0 where this one lays out its own");
-    metal::array<Unit, 2> units MEANING("Unit in view and the one beside it");
     float detour MEANING("Meters a fracture can lie from the joint it runs in, 0 where it goes round nothing");
-    Dual<2> joint MEANING("Meters from the middle of the joint into the unit in view");
-    Dual<2> stray MEANING("Meters a fracture keeps off that middle");
-    float3 inward MEANING("Direction from the joint into the unit in view");
-    metal::float2x2 sides MEANING("Of the tile, across the set and along it, 0 for an open one") = metal::float2x2(0.0F);
-    metal::float3x3 stated MEANING("Takes a place in a set the tile closed to one in the set as stated") = metal::float3x3(1.0F);
-    Lattice_tiling tiling MEANING("Cells of the set the tile comes round on") = {metal::float2x2(1.0F), int2(0), 0};
     int columns MEANING("Cells across the set after which one comes round in every row") = 0;
-    Dual<2> least = 0.0F;
-    Dual<2> gathered = 1.0F;
+    bool sheared MEANING("The sides of a sheet slid, which moves matter far beside it");
 
     template <typename Away>
     [[gnu::always_inline]] auto routed(const float offside, const float3 across, const Away away, const Route before) const -> Route {
@@ -644,19 +644,19 @@ struct Fracture_hold {
         const Fracture_frame frame{
             .at = float3(at),
             .axes = transform(axes),
+            .sides = sides,
             .texture = Dual<2>(texture[0], float2(0.0F), metal::float2x2(0.0F), texture[1]),
             .likely = likely,
             .aperture = aperture,
             .parting = parting,
+            .least = least,
+            .gathered = gathered,
             .feathering = feathering,
             .blur = blur,
             .influence = influence,
             .seed = seed,
-            .sheared = sheared != 0U,
             .detour = detour,
-            .sides = sides,
-            .least = least,
-            .gathered = gathered
+            .sheared = sheared != 0U
         };
         return frame.halted(set, away, hold, younger);
     }
@@ -881,33 +881,33 @@ struct Filled {
         const Fracture_frame frame{
             .at = straight - inside * swerve.x,
             .aside = shift,
+            .density = frequency,
+            .inward = rounds ? safe_normalize(reciprocal * seam.slope) : float3(0.0F),
             .rate = (metal::float3x3(1.0F) - Dual<3>::outer(inside, inside * swerve.y)) * across * metal::float3x3(bent(0), bent(1), bent(2)),
-            .bend = {{curvature(0), curvature(1), curvature(2)}},
-            .unseen_slope = broad > 1.0F ? 0.0F : strayed[0].slope_variance() / 3.0F,
             .axes = orientation,
+            .bend = {{curvature(0), curvature(1), curvature(2)}},
             .stock = location,
+            .units = {{own, other}},
+            .left = resumed.own.share > 0.0F && resumed.own.share <= (set.maturity > 0.0F ? 1.0F : 2.0F) ? resumed : Piece{},
+            .sides = fringed ? metal::float2x2(0.0F) : (across * location).tile(),
             .texture = set.zone > 0.0F ? drawn_over(textures) : Dual<2>(),
             .gathering = uneven_wall,
-            .density = frequency,
             .likely = bordered * set.share * (set.zoning * set.zone > 0.0F ? uneven(drawn_over(zones), set.zoning * swing) : Dual<2>(1.0F)),
             .aperture = set.aperture * scale,
             .parting = unmatched > 0.0F ? pinched() * scale : Dual<2>(),
+            .gap = filling.beading * filling.bead > 0.0F ? strung() : 0.0F,
+            .joint = seam,
+            .stray = rounds ? uneven_wall * (ground.gap + min(ground.edge, 0.0F)) * keeping : Dual<2>(),
+            .unseen_slope = broad > 1.0F ? 0.0F : strayed[0].slope_variance() / 3.0F,
             .feathering = filling.feathered_share(),
             .widest = metal::exp(widest_standard * set.aperture_spread) * (1.0F + filling.feathered_share()),
             .blur = pixel,
             .influence = metal::max3(-metal::log(least_share) * faded, depth, cracks.chips.reach()) + filling.widest_margin() + (filling.asymmetry > 0.0F ? filling.fade : 0.0F)
                          + widest_standard * unmatched + resolution,
-            .gap = filling.beading * filling.bead > 0.0F ? strung() : 0.0F,
             .seed = drawn,
             .worn = ground.worn,
-            .sheared = cracks.motion.offset != 0.0F,
-            .left = resumed.own.share > 0.0F && resumed.own.share <= (set.maturity > 0.0F ? 1.0F : 2.0F) ? resumed : Piece{},
-            .units = {{own, other}},
             .detour = rounds ? metal::max(metal::length(own.place - straight), metal::length(other.place - straight)) : 0.0F,
-            .joint = seam,
-            .stray = rounds ? uneven_wall * (ground.gap + min(ground.edge, 0.0F)) * keeping : Dual<2>(),
-            .inward = rounds ? safe_normalize(reciprocal * seam.slope) : float3(0.0F),
-            .sides = fringed ? metal::float2x2(0.0F) : (across * location).tile()
+            .sheared = cracks.motion.offset != 0.0F
         };
         const auto banded = [&]() __attribute__((always_inline)) {
             const auto places = with<&material_patches::seed>(set.bands, branch(branch(set.seed, bands), set.bands.seed));
