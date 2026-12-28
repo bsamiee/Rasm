@@ -4,13 +4,13 @@ from itertools import pairwise, product, starmap
 import math
 from typing import ClassVar, Self
 
-from colour.models import eotf_ST2084
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
+from rasm.rasters.color.colour_science import colour
 from rasm.rasters.color.processors import basis, GRAY, WorkingSpace
 from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import unassociated
@@ -229,7 +229,7 @@ def pq_peak(color: NDArray[numpy.float32], covered: NDArray[numpy.bool], /) -> O
     """Returns the covered percentile of the largest straight PQ channel, in cd/m²."""
     codes = color.max(axis=-1)
     return _sampled(codes[covered & numpy.isfinite(codes)]).map(
-        lambda held: float(eotf_ST2084(numpy.clip(numpy.percentile(held, Extent.percentile, overwrite_input=True, method="inverted_cdf"), 0.0, 1.0)))
+        lambda held: float(colour.models.eotf_ST2084(numpy.clip(numpy.percentile(held, Extent.percentile, overwrite_input=True, method="inverted_cdf"), 0.0, 1.0)))
     )
 
 

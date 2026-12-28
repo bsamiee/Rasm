@@ -3,7 +3,6 @@
 import math
 from typing import ClassVar, Self
 
-from colour.models import matrix_YCbCr
 from expression import NOTHING, Ok, Option, Some
 import numpy
 from numpy.typing import NDArray
@@ -11,6 +10,7 @@ import PyOpenColorIO
 
 from rasm.rasters.analysis.metering import ClippedCounts, Samples
 from rasm.rasters.color.colorimetry import coordinates
+from rasm.rasters.color.colour_science import colour
 from rasm.rasters.color.processors import basis, chromaticities, converted, GRAY, WorkingSpace, xyz
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import combined, Outcome
@@ -121,7 +121,7 @@ class Vectorscope(ArrayRecord, frozen=True, kw_only=True, eq=False):
         def traced(samples: Samples) -> Vectorscope:
             chroma, reach = samples.chroma(samples.covered), 0.5 / zoom
             cb, cr = chroma[((chroma >= -reach) & (chroma < reach)).all(axis=-1)].T
-            return cls(trace=numpy.histogram2d(cr, cb, bins=(cells[1], cells[0]), range=((-reach, reach), (-reach, reach)))[0], inverse=matrix_YCbCr(samples.basis[1, (0, 2)]))
+            return cls(trace=numpy.histogram2d(cr, cb, bins=(cells[1], cells[0]), range=((-reach, reach), (-reach, reach)))[0], inverse=colour.models.matrix_YCbCr(samples.basis[1, (0, 2)]))
 
         return Samples.of(config, plane, working=working).map(traced)
 

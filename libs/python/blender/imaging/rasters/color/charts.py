@@ -7,9 +7,6 @@ import sys
 from types import MappingProxyType
 from typing import Annotated, Final, Self
 
-from colour.characterisation import CCS_COLOURCHECKERS
-from colour.colorimetry import CCS_ILLUMINANTS
-from colour.models import xy_to_XYZ, xyY_to_XYZ
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import numpy
@@ -19,6 +16,7 @@ import PyOpenColorIO
 
 from rasm.rasters.color.calibration import Colors, validated_colors
 from rasm.rasters.color.colorimetry import bradford_matrix
+from rasm.rasters.color.colour_science import colour
 from rasm.rasters.color.processors import basis, converted, matrix, WorkingSpace
 from rasm.rasters.geometry.frames import Homography, Quad, StMap
 from rasm.rasters.geometry.panoramas import PanoramaView
@@ -72,9 +70,16 @@ class ChartData(ArrayRecord, frozen=True, kw_only=True, eq=False):
     @classmethod
     def of(cls, name: str) -> Self:
         """Returns a chart from `colour`'s published data under its name there."""
-        chart = CCS_COLOURCHECKERS[name]
+        chart = colour.characterisation.CCS_COLOURCHECKERS[name]
         across, up = chart.illuminant
-        return cls(name=name, patches=tuple(chart.data), tristimulus=xyY_to_XYZ(numpy.array(tuple(chart.data.values()))), illuminant=(float(across), float(up)), rows=chart.rows, columns=chart.columns)
+        return cls(
+            name=name,
+            patches=tuple(chart.data),
+            tristimulus=colour.models.xyY_to_XYZ(numpy.array(tuple(chart.data.values()))),
+            illuminant=(float(across), float(up)),
+            rows=chart.rows,
+            columns=chart.columns,
+        )
 
 
 class PublishedChart(IntEnum):
@@ -102,7 +107,7 @@ class PublishedChart(IntEnum):
     def values(self, config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[Colors]:
         """Returns Bradford white-adapted reference patch RGB in explicit `working` space."""
         checker = self.checker
-        white = numpy.asarray(xy_to_XYZ(checker.illuminant), dtype=numpy.float64)
+        white = numpy.asarray(colour.models.xy_to_XYZ(checker.illuminant), dtype=numpy.float64)
         return (
             basis(config, working)
             .bind(
@@ -125,7 +130,7 @@ PUBLISHED_CHARTS: Final[Mapping[PublishedChart, ChartData]] = MappingProxyType({
         name="SpyderCheckr 24",
         patches=tuple(name for name, _ in SPYDERCHECKR_24_PATCHES),
         tristimulus=numpy.array(tuple(row for _, row in SPYDERCHECKR_24_PATCHES), dtype=numpy.float64),
-        illuminant=tuple(CCS_ILLUMINANTS["CIE 1931 2 Degree Standard Observer"]["D50"].tolist()),
+        illuminant=tuple(colour.colorimetry.CCS_ILLUMINANTS["CIE 1931 2 Degree Standard Observer"]["D50"].tolist()),
     ),
 })
 
