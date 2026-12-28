@@ -61,6 +61,39 @@ endfunction()
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
+# --- [RUNTIME]
+
+set(rhino_sdk_cpp_Runtime_ROOT "" CACHE PATH "Rhino application bundle suites and benchmarks load at run time")
+block(SCOPE_FOR VARIABLES)
+    set(apps "${rhino_sdk_cpp_Runtime_ROOT}")
+    if(NOT apps)
+        find_package(rhino_sdk_cpp REQUIRED)
+        string(REGEX MATCH "^[0-9]+" major "${rhino_sdk_cpp_VERSION}")
+        set(apps "$ENV{HOME}/Applications/Rhino ${major}.app" "/Applications/Rhino ${major}.app")
+    endif()
+    add_library(rhino_sdk_cpp::Runtime INTERFACE IMPORTED GLOBAL)
+    foreach(app IN LISTS apps)
+        target_link_options(rhino_sdk_cpp::Runtime INTERFACE "LINKER:-rpath,${app}/Contents/Frameworks" "LINKER:-rpath,${app}/Contents/MacOS")
+    endforeach()
+    set(image_io "${CMAKE_CURRENT_BINARY_DIR}/libOpenImageIORH.tbd")
+    file(
+        CONFIGURE
+        OUTPUT "${image_io}"
+        CONTENT
+            [=[
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '@rpath/libOpenImageIORH.dylib'
+...
+]=]
+        @ONLY
+    )
+    add_library(rhino_sdk_cpp::OpenImageIO INTERFACE IMPORTED GLOBAL)
+    target_link_libraries(rhino_sdk_cpp::OpenImageIO INTERFACE rhino_sdk_cpp::Runtime)
+    target_link_options(rhino_sdk_cpp::OpenImageIO INTERFACE "LINKER:-needed_library,${image_io}")
+endblock()
+
 # --- [DOCUMENTS]
 
 set(document_headers geometry_kernel.hxx headless_document.hxx library_session.hxx top_view.hxx)
