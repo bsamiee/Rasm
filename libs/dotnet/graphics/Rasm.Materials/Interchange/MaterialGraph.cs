@@ -385,8 +385,8 @@ internal sealed class MaterialGraph {
 
     [Description("Whether it shifts, turns or scales a picture, for which a tile of maps has no place")]
     private bool Moves(XElement node)
-        => node.Name.LocalName is "place2d" or "UsdTransform2d" && Definition(node).ToSeq().Bind(static definition => toSeq(definition.Elements("input")))
-            .Filter(static port => Name(port) is "scale" or "rotate" or "rotation" or "offset" or "translation")
+        => node.Name.LocalName is "place2d" or "UsdTransform2d" or "tiledimage" && Definition(node).ToSeq().Bind(static definition => toSeq(definition.Elements("input")))
+            .Filter(static port => Name(port) is "scale" or "rotate" or "rotation" or "offset" or "translation" or "uvtiling" or "uvoffset")
             .Exists(port => Input(node, Name(port)).Map(static held => held.At(0).AsVector2()) != Literal(port).Map(static held => held.At(0).AsVector2()));
 
     private static MapPlacement Placed(Seq<XElement> images) {
