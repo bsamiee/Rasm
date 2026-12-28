@@ -342,7 +342,11 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const Nap_tuft tuft = combed.tufted(held.stock, Nap_ground::flat(held.stock));
         const Cut whole_cut = cut_at(center, width);
         const auto filling = [](const Dual<2> length) { return length.value > 0.0F ? length.value * length.value / (length.value * length.value + length.variance) : 0.0F; };
-        const float grown = whole_cut.length.value > 0.0F ? metal::max(filling(whole_cut.length), walled ? filling(ridging(center, width)) : 0.0F) : 0.0F;
+        const auto footed = [&] {
+            const Dual<2> rise = ridging(center, width) * (1.0F / peak);
+            return metal::max(filling(rise), metal::min(rise.value + 3.0F * (rise.value * (1.0F - rise.value) - rise.variance), 1.0F));
+        };
+        const float grown = whole_cut.length.value > 0.0F ? metal::max(filling(whole_cut.length), walled ? footed() : 0.0F) : 0.0F;
         const Cut cut{whole_cut.length * safe_div(1.0F, grown), whole_cut.inside, whole_cut.spent};
         const Dual<2> upright = tuft.lie.upright();
         const Dual<2> crown = longest * cut.length * upright;
