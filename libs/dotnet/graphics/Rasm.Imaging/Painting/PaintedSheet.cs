@@ -31,17 +31,24 @@ public sealed record KuwaharaFilter(Kuwahara Brush) : ImageFilter {
     [Description("Directions the brush lies along. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
 }
 
-public sealed partial record Stipple : IEffect<Stipple> {
+public sealed partial record Stipple : IEffect<Stipple>, IDomains<Stipple> {
+    public static Seq<DomainRule<Stipple>> Domains { get; } = [DomainRule.Of(static (Stipple state) => state.Stamp, static _ => EffectFiles.Picture)];
+
+    [Description("Shape of a mark in red, drawn toward the right. It stretches along the form as a dot does")]
+    public Option<string> Stamp { get; init; }
+
     [Description("What dots are drawn out along and move with, in place of what the picture shows by itself")]
     public Option<FormGuides> Form { get; init; }
 
-    public EffectNeeds Needs => Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None);
+    public EffectNeeds Needs => Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None) + new EffectNeeds { Images = Stamp.ToSeq() };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         ColorEncoding light = ColorEncoding.Linear(context.Working);
         Picture seen = input.Converted(context.Encoding, light);
-        return Form.Traverse(guides => guides.Led(seen, light, (float)Uniformity.Pixels(context.Canvas), context)).As().Map(lead => Some<EffectResult>(
-            new Picture.Filtered(seen, new StippleFilter(this, context.Working) { Lead = lead.IfNone(static () => new FormLead()) }).Converted(light, context.Encoding)));
+        return from stamp in Stamp.Traverse(context.Image).As()
+               from lead in Form.Traverse(guides => guides.Led(seen, light, (float)Uniformity.Pixels(context.Canvas), context)).As()
+               let marks = new StippleFilter(this, context.Working) { Lead = lead.IfNone(static () => new FormLead()), Stamp = stamp.Map(static frame => Picture.Of(frame)) }
+               select Some<EffectResult>(new Picture.Filtered(seen, marks).Converted(light, context.Encoding));
     }
 }
 
