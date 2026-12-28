@@ -217,9 +217,9 @@ public static class MaterialEditor {
 
         [Description("Members of a record inside a stage, a part in a group of its own, or all of them side by side where the rows are flat")]
         internal Seq<(Option<parameter_subject> Subject, Row<MaterialDesign> Row)> Record(MaterialStep step, MaterialRecord record, string within, bool flat)
-            => step.Members(record, within).Choose(parameter => step.Placed(MaterialPath.Joined(within, parameter.Name))).Bind(place => Rows(step, place, flat));
+            => step.Members(record, within).Choose(parameter => step.Placed(MaterialPath.Joined(within, parameter.Name))).Bind(place => MemberRows(step, place, flat));
 
-        private Seq<(Option<parameter_subject> Subject, Row<MaterialDesign> Row)> Rows(MaterialStep step, MaterialPlace place, bool flat) {
+        private Seq<(Option<parameter_subject> Subject, Row<MaterialDesign> Row)> MemberRows(MaterialStep step, MaterialPlace place, bool flat) {
             MaterialParameter parameter = place.Parameter;
             string title = flat ? place.Title : place.Label;
             return MaterialRows.Drawn(step, place).Map(field => Seq((place.Subject, (Row<MaterialDesign>)field))).IfNone(() => step.Listing.Inside(parameter).Match(
