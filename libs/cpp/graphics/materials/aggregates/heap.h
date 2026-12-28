@@ -121,19 +121,21 @@ struct Heaped {
 struct Heap {
     metal::array<Heaped, material_heap_layers> pieces = {};
     float edge = INFINITY;
+    Dual<2> highest MEANING("Top of the highest piece if all their feet rest on the ground");
+    Dual<2> piled MEANING("Height of all pieces resting on one another, including those too far down to show");
 
     auto holds(const uint place) const -> bool { return pieces[place].size > 0.0F; }
 
     [[gnu::always_inline]] auto laid(const Heaped next) const -> Heap {
         const auto over = [&](const uint place) { return holds(place) && pieces[place].order >= next.order; };
         const auto ranked = [&](const uint place) { return over(place) ? pieces[place] : place == 0U || over(place - 1U) ? next : pieces[place - 1U]; };
-        return {collected<material_heap_layers>(ranked), edge};
+        return {collected<material_heap_layers>(ranked), edge, highest, piled};
     }
 
     [[gnu::always_inline]] auto joined(const Heap other) const -> Heap {
         const Heap whole =
             fold(Steps<material_heap_layers>(), *this, [&](const uint place, const Heap& held) __attribute__((always_inline)) { return other.holds(place) ? held.laid(other.pieces[place]) : held; });
-        return with<&Heap::edge>(whole, metal::min(edge, other.edge));
+        return {whole.pieces, metal::min(edge, other.edge), max(highest, other.highest), piled + other.piled};
     }
 
     auto shown() const -> uint {
@@ -289,7 +291,8 @@ template <typename Section>
                             const Heaped piece{point, heading, size, foot, raised, order, name, kind, false};
                             const Heaped_section seen = section(piece, Dual<2>(point.x), Dual<2>(point.y));
                             const float edge = seen.edge.value;
-                            const Heap near = with<&Heap::edge>(so, metal::min(so.edge, edge));
+                            const Dual<2> rise = seen.lies ? max(seen.rise + order, 0.0F) * shape_coverage(seen.edge) : Dual<2>();
+                            const Heap near{so.pieces, metal::min(so.edge, edge), max(so.highest, rise), so.piled + rise};
                             const Heaped ranked = with<&Heaped::order, &Heaped::closed>(piece, sprung ? order + seen.rise.value : order, opaque && seen.whole && edge < -pixel - reach.stray);
                             return seen.lies && edge < pixel + reach.stray ? near.laid(ranked) : near;
                         };
