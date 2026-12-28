@@ -156,10 +156,10 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     device material_texel* joined [[buffer(1)]],
     const device Surface_state* state [[buffer(3)]],
     const device material_texel* texels [[buffer(4)]],
-    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_has_points)]]) {
+    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]]) {
     const uint group = grid_index().x;
     const uint first = group * material_points_together;
-    const auto texel_at = [&](const uint at) __attribute__((always_inline)) -> material_texel { return material_has_points ? texel_of(state[at], points[at].coverage) : texels[at]; };
+    const auto texel_at = [&](const uint at) __attribute__((always_inline)) -> material_texel { return material_has_points() ? texel_of(state[at], points[at].coverage) : texels[at]; };
     const auto area = fold(Steps<material_points_together>(metal::subsat(batch.count, first)), Material_area{}, [&](const uint offset, const Material_area& held) __attribute__((always_inline)) {
         const material_texel next = texel_at(first + offset);
         return held.joined(next);
