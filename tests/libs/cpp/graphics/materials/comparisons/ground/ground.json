@@ -4,14 +4,14 @@
         "reference": "Forest Leaves 02_Poly Haven",
         "width": 3.0009725093841553,
         "formed": [
-            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.127, 0.092, 0.025] }, "pitch": 0.009, "relief": 0.0012, "mottle": 0.061, "patch": 0.32, "speckle": 0.56 }, "swell": { "amplitude": 0.008, "wavelength": 0.23, "finest": 0.015 } },
+            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.127, 0.092, 0.025] }, "pitch": 0.009, "relief": 0.0012, "mottle": 0.061, "patch": 0.32, "speckle": 0.56 }, "swell": { "amplitude": 0.013, "wavelength": 0.36, "finest": 0.031 } },
             {
                 "stage": "material_litter",
                 "base": "haircap",
                 "leaves": {
                     "frond": {
-                        "heap": { "share": 4.51, "clustering": { "contrast": 0.97, "reach": [0.53, 0.53, 0] } },
-                        "leaf": { "living": { "chlorophyll": 0.00022, "browning": 0.12, "air": 0.188 }, "young": { "chlorophyll": 0.000073, "browning": 0.17, "air": 0.321 }, "upper": { "roughness": 0.88 }, "lower": { "roughness": 0.92 } }
+                        "heap": { "share": 5.4, "clustering": { "contrast": 0.76, "reach": [0.53, 0.53, 0] } },
+                        "leaf": { "living": { "chlorophyll": 0.00022, "browning": 0.12, "air": 0.24 }, "young": { "chlorophyll": 0.000073, "browning": 0.17, "air": 0.4 }, "upper": { "roughness": 0.88 }, "lower": { "roughness": 0.92 } }
                     }
                 }
             },
@@ -22,7 +22,7 @@
                 "moisture": 0.28,
                 "leaves": {
                     "oak": {
-                        "heap": { "share": 0.077, "depth": 0.0037, "draping": 0.49 },
+                        "heap": { "share": 0.29, "depth": 0.0037, "draping": 0.49, "clustering": { "contrast": 1.63, "reach": [0.75, 0.56, 0] } },
                         "leaf": {
                             "form": { "length": 0.06885, "width": 0.04374, "cup": 0.00136, "ripple": 0.00078, "quilting": 0.00026, "pleats": 0.00043 },
                             "spongy": 0.89,
@@ -37,7 +37,7 @@
                         "turned": 0.018
                     },
                     "beech": {
-                        "heap": { "share": 0.36, "depth": 0.0037, "draping": 0.49 },
+                        "heap": { "share": 0.51, "depth": 0.0037, "draping": 0.49, "clustering": { "contrast": 1.44, "reach": [0.91, 0.65, 0] } },
                         "leaf": {
                             "form": { "length": 0.05265, "width": 0.03078, "cup": 0.00068, "ripple": 0.000546, "quilting": 0.00021, "pleats": 0.00043 },
                             "spongy": 0.89,
@@ -59,14 +59,19 @@
                 "age": 1.3,
                 "moisture": 0.24,
                 "debris": {
-                    "bark": { "heap": { "share": 0.15, "depth": 0.0014, "draping": 0.78 }, "piece": { "length": 0.028, "width": 0.43, "tilt": 0.037, "thickness": 0.0012 }, "matrix": { "body": { "roughness": 0.88 } }, "color": [[0, [0.335, 0.156, 0.066]]] },
-                    "chip": { "heap": { "share": 0.095, "depth": 0.0011, "draping": 0.72, "clustering": { "reach": [0.43, 0.43, 0], "contrast": 1.4 } }, "piece": { "length": 0.065, "width": 0.289, "tilt": 0.058, "thickness": 0.0014 }, "matrix": { "body": { "roughness": 0.94 } }, "color": [[0, [0.34, 0.216, 0.126]]] }
+                    "bark": { "heap": { "share": 0.09, "depth": 0.0014, "draping": 0.78 }, "piece": { "length": 0.028, "width": 0.43, "tilt": 0.037, "thickness": 0.0012 }, "matrix": { "body": { "roughness": 0.88 } }, "color": [[0, [0.335, 0.156, 0.066]]] },
+                    "chip": {
+                        "heap": { "share": 0.067, "depth": 0.0011, "draping": 0.72, "clustering": { "reach": [0.43, 0.43, 0], "contrast": 1.4 } },
+                        "piece": { "length": 0.065, "width": 0.289, "tilt": 0.058, "thickness": 0.0014 },
+                        "matrix": { "body": { "roughness": 0.94 } },
+                        "color": [[0, [0.34, 0.216, 0.126]]]
+                    }
                 }
             },
             {
                 "stage": "material_litter",
                 "base": "twigs",
-                "debris": { "twig": { "heap": { "share": 0.105, "depth": 0.0041, "draping": 0.41 }, "piece": { "length": 0.224, "width": 0.039, "thickness": 0.0041, "tilt": 0.042, "raggedness": 0.41 }, "matrix": { "body": { "color": [0.382, 0.287, 0.195] } }, "variety": 0.35 } }
+                "debris": { "twig": { "heap": { "share": 0.063, "depth": 0.0041, "draping": 0.41 }, "piece": { "length": 0.224, "width": 0.039, "thickness": 0.0041, "tilt": 0.042, "raggedness": 0.41 }, "matrix": { "body": { "color": [0.382, 0.287, 0.195] } }, "variety": 0.35 } }
             }
         ]
     },
