@@ -19,7 +19,7 @@ public enum CaptiveChange {
 public closed record CagePlace {
     public sealed record Control(Option<ObjectAttributes> Attributes = default, Option<HistoryRecord> History = default, bool Reference = false) : CagePlace;
 
-    public sealed record Cage : CagePlace;
+    public sealed record Cage(Option<ObjectAttributes> Attributes = default) : CagePlace;
 
     public sealed record Replacing(Guid Id) : CagePlace;
 }
@@ -39,22 +39,13 @@ public static unsafe class Cages {
                 add.Attributes.ValueUnsafe(),
                 add.History.ValueUnsafe(),
                 add.Reference)).ToFin(Fault.Of(RhinoReason.Declined, place)),
-            CagePlace.Cage => Placed(doc, control, place, Guid.Empty),
-            CagePlace.Replacing { Id: var id } => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Invalid, place)).Bind(held => Placed(doc, control, place, held)),
+            CagePlace.Cage { Attributes: var attributes } => Placed(doc, control, place, Guid.Empty, attributes),
+            CagePlace.Replacing { Id: var id } => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Invalid, place)).Bind(held => Placed(doc, control, place, held, None)),
         }).OnMainThread;
 
-    private static Fin<Guid> Placed(RhinoDoc doc, MorphControl control, CagePlace place, Guid replaced)
-        => Native.Value<Guid>(place, id => DocumentNative.rhino_control_set(
-            Address(doc, replaced), (void*)Interop.NativeGeometryConstPointer(control), id), control);
-
-    public static IO<Guid> SetLattice(RhinoDoc doc, Func<Func<nint, Fin<Guid>>, IO<Guid>> source, Option<Guid> replace = default, Option<ObjectAttributes> attributes = default)
-        => IO.lift(() => Fault.Unless(replace.IsNone || attributes.IsNone, RhinoReason.Invalid, replace)
-                .Bind(_ => replace.Traverse(id => Revision(doc, id)).As()))
-            .Bind(target => source(lattice => target.Match(
-                Some: revision => Current(doc, revision).Bind(id => Native.Value<Guid>(revision, result =>
-                    DocumentNative.rhino_control_set(Address(doc, id), (void*)lattice, result))),
-                None: () => Native.Value<Guid>(replace, id => DocumentNative.rhino_cage_add(doc.RuntimeSerialNumber, (void*)lattice,
-                    (void*)attributes.Map(Native.ConstPointer).IfNone(nint.Zero), id), attributes.ValueUnsafe())))).OnMainThread;
+    private static Fin<Guid> Placed(RhinoDoc doc, MorphControl control, CagePlace place, Guid replaced, Option<ObjectAttributes> attributes)
+        => Native.Value<Guid>(place, id => DocumentNative.rhino_control_set(Address(doc, replaced), (void*)Interop.NativeGeometryConstPointer(control),
+            (void*)attributes.Map(Native.ConstPointer).IfNone(nint.Zero), id), control, attributes.ValueUnsafe());
 
     // --- [CAPTIVES]
 

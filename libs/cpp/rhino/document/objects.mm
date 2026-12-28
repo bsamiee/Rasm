@@ -534,33 +534,28 @@ auto lattice_of(const ON_Geometry& shape) -> std::expected<std::reference_wrappe
     return values::present(lattice, values::Rhino_error::mismatched);
 }
 
-auto set_cage(const rhino_object& object, const ON_Geometry& shape) -> std::expected<rhino_uuid, values::Rhino_error> {
+auto set_cage(const rhino_object& object, const ON_Geometry& shape, std::optional<const ON_3dmObjectAttributes&> attributes) -> std::expected<rhino_uuid, values::Rhino_error> {
     return document_at(object.document).and_then([&](CRhinoDoc& doc) {
-        const auto place = [&](std::optional<const CRhinoCageObject&> cage) {
-            return lattice_of(shape).and_then([&](const ON_NurbsCage& lattice) { return place_cage(doc, lattice, std::nullopt, cage); });
+        const auto place = [&](std::optional<const ON_3dmObjectAttributes&> stated, std::optional<const CRhinoCageObject&> cage) {
+            return lattice_of(shape).and_then([&](const ON_NurbsCage& lattice) { return place_cage(doc, lattice, stated, cage); });
         };
-        return ON_UuidIsNil(std::bit_cast<ON_UUID>(object.id)) ? place(std::nullopt) : values::object_of(object).and_then([&](const CRhinoObject& found) {
+        return ON_UuidIsNil(std::bit_cast<ON_UUID>(object.id)) ? place(attributes, std::nullopt) : values::object_of(object).and_then([&](const CRhinoObject& found) {
             const auto* const control = CRhinoMorphControl::Cast(&found);
             return control != nullptr ? values::as<ON_MorphControl>(shape).and_then(std::bind_front(replace_volume, std::cref(*control)))
-                                      : values::as<CRhinoCageObject>(found).and_then([&](const CRhinoCageObject& cage) { return place(cage); });
+                                      : values::as<CRhinoCageObject>(found).and_then([&](const CRhinoCageObject& cage) { return place(std::nullopt, cage); });
         });
     });
 }
 
 }
 
-extern "C" rhino_status rhino_control_set(rhino_object object, const void* control, rhino_uuid* id) noexcept {
-    return values::boundary(values::borrowed(id), [object, control] { return values::as<ON_Geometry>(control).and_then(std::bind_front(set_cage, std::cref(object))); });
-}
-
-extern "C" rhino_status rhino_cage_add(uint32_t document, const void* cage, const void* _Nullable attributes, rhino_uuid* id) noexcept {
-    return values::boundary(values::borrowed(id), [=] {
+extern "C" rhino_status rhino_control_set(rhino_object object, const void* control, const void* _Nullable attributes, rhino_uuid* id) noexcept {
+    return values::boundary(values::borrowed(id), [&object, control, attributes] {
         return values::build_from(
-            [](CRhinoDoc& doc, const ON_NurbsCage& lattice, const std::optional<std::reference_wrapper<const ON_3dmObjectAttributes>>& stated) static {
-                return place_cage(doc, lattice, stated.transform(&std::reference_wrapper<const ON_3dmObjectAttributes>::get));
+            [&object](const ON_Geometry& shape, const std::optional<std::reference_wrapper<const ON_3dmObjectAttributes>>& stated) {
+                return set_cage(object, shape, stated.transform(&std::reference_wrapper<const ON_3dmObjectAttributes>::get));
             },
-            document_at(document),
-            values::as<ON_NurbsCage>(cage),
+            values::as<ON_Geometry>(control),
             values::decode_optional(values::borrowed(static_cast<const ON_Object*>(attributes)), [](const ON_Object& row) static { return values::as<ON_3dmObjectAttributes>(row); }));
     });
 }

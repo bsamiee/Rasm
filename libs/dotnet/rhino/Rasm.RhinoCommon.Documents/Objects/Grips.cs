@@ -284,7 +284,7 @@ public static unsafe class Grips {
         return Native.Pinned(revisions, owners => Native.Rows<rhino_status, rhino_grip_update, (ObjectRevision Owner, Option<ObjectRevision> Installed)>(
             (commit, targets), static update => (new ObjectRevision(update.owner, update.owner_serial),
                 Conversions.Present(update.installed_serial).Map(serial => new ObjectRevision(update.installed, serial))),
-            (stopped, rows) => DocumentNative.rhino_grips_publish(document, owners, (nuint)revisions.Count, (rhino_grip_commit)commit, keepStationary, before, stopped, rows)))
+            (stopped, rows) => DocumentNative.rhino_grips_update(document, owners, (nuint)revisions.Count, (rhino_grip_commit)commit, keepStationary, before, stopped, rows)))
             .Map(result => Complete(targets, new GripPublication(document, result.Rows, [], (preparation?.Refusal ?? None)
                 || result.Value.ToFin(commit, unit, result.Rows.Count).Match(Succ: static _ => Option<Error>.None, Fail: static error => Some(error)))));
     }
@@ -339,7 +339,7 @@ public static unsafe class Grips {
         => Capture(doc, grips).Bind(held => IO.lift(() => {
             Seq<uint> serials = held.Map(static grip => grip.GripSerial).Strict();
             return serials.IsEmpty ? unit : Native.Pinned(serials, indices => Native.Value<byte>(motion, _ =>
-                DocumentNative.rhino_grips_drag_serials(doc.RuntimeSerialNumber, motion.Viewport, motion.Pointer, motion.By, indices, (nuint)serials.Count))).Map(static _ => unit);
+                DocumentNative.rhino_grips_drag(doc.RuntimeSerialNumber, motion.Viewport, motion.Pointer, motion.By, indices, (nuint)serials.Count))).Map(static _ => unit);
         })).OnMainThread;
 
     public static IO<Unit> Move(RhinoDoc doc, Seq<GripReference> grips, GripMotion motion)
@@ -493,16 +493,19 @@ public static unsafe class Grips {
 
     public static IO<Unit> Delete(RhinoDoc doc, Seq<GripReference> grips)
         => Capture(doc, grips).Bind(found => found.IsEmpty ? unitIO : Commits.Commit(doc, nameof(Delete),
-            toSeq(found.GroupBy(static grip => grip.OwnerSerial)).IterM(ownerGrips => IO.lift(() =>
-                from owner in Conversions.Required(doc.Objects.Find(ownerGrips.Key), subject: ownerGrips.Key)
-                from current in Calls.Each(toSeq(ownerGrips), (address, index) => address.Current(doc, index).Map(static grip => grip.Index))
-                from deleted in Remove(doc, owner, current.Distinct().Strict())
-                select deleted).OnMainThread), new Redraw.Silent()).Map(static _ => unit)).OnMainThread;
+            IO.lift(() => Native.Available ? DeleteNative(doc, found) : DeleteManaged(doc, found)).OnMainThread, new Redraw.Silent()).Map(static _ => unit)).OnMainThread;
 
-    private static Fin<Unit> Remove(RhinoDoc doc, RhinoObject owner, Seq<int> indices)
-        => Native.Available
-            ? Native.Pinned(indices, held => Native.Value<byte>(owner.Id, _ => DocumentNative.rhino_grips_delete(Address(doc, owner.Id), held, (nuint)indices.Count))).Map(static _ => unit)
-            : Fault.Unless(doc.Objects.DeleteGrips(owner, indices) == indices.Count, RhinoReason.Declined, owner.Id);
+    private static Fin<Unit> DeleteNative(RhinoDoc doc, Seq<GripReference.Installed> grips) {
+        Seq<uint> serials = grips.Map(static grip => grip.GripSerial).Strict();
+        return Native.Pinned(serials, held => Native.Value<byte>(grips, _ => DocumentNative.rhino_grips_delete(doc.RuntimeSerialNumber, held, (nuint)serials.Count))).Map(static _ => unit);
+    }
+
+    private static Fin<Unit> DeleteManaged(RhinoDoc doc, Seq<GripReference.Installed> grips)
+        => toSeq(grips.GroupBy(static grip => grip.OwnerSerial)).FoldM(unit, (_, held) =>
+            from owner in Conversions.Required(doc.Objects.Find(held.Key), subject: held.Key)
+            from indices in Calls.Each(toSeq(held), (address, index) => address.Current(doc, index).Map(static grip => grip.Index)).Map(static found => found.Distinct().Strict())
+            from deleted in Fault.Unless(doc.Objects.DeleteGrips(owner, indices) == indices.Count, RhinoReason.Declined, owner.Id)
+            select deleted).As();
 
     public static IO<Unit> SetWeight(RhinoDoc doc, GripReference grip, double weight)
         => (from valid in IO.lift(() => Fault.Unless(weight is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, weight))
@@ -543,42 +546,41 @@ public static unsafe class Grips {
         => grip.Find(doc).Bind(found => IO.lift(() => ReadTransformation(doc, found))).OnMainThread;
 
     private static Fin<(Transform Value, bool Full)> ReadTransformation(RhinoDoc doc, GripObject grip)
-        => Native.Value<rhino_grip_transform>(grip.RuntimeSerialNumber,
-            row => DocumentNative.rhino_grip_transform_read(doc.RuntimeSerialNumber, grip.RuntimeSerialNumber, row))
+        => Native.Value<rhino_grip_xform>(grip.RuntimeSerialNumber,
+            row => DocumentNative.rhino_grip_xform_read(doc.RuntimeSerialNumber, grip.RuntimeSerialNumber, row))
             .Map(static row => (row.value, row.full));
 
     public static IO<Unit> WatchTransformation(RhinoDoc doc, GripReference grip, bool enabled = true)
         => grip.Find(doc).Bind(found => IO.lift(() => Native.Value<byte>(grip,
-                _ => DocumentNative.rhino_grip_transform_watch(doc.RuntimeSerialNumber, found.RuntimeSerialNumber, enabled)).Map(static _ => unit))).OnMainThread;
+                _ => DocumentNative.rhino_grip_xform_enable(doc.RuntimeSerialNumber, found.RuntimeSerialNumber, enabled)).Map(static _ => unit))).OnMainThread;
 
     // --- [CONTROL_POINTS]
 
-    public static IO<Seq<(int I, int J, int K)>> CageCVIndices(RhinoDoc doc, GripReference grip)
-        => grip.Find(doc).Bind(found => IO.lift(() => CageIndices(doc, found))).OnMainThread;
-
-    private static Fin<Seq<(int I, int J, int K)>> CageIndices(RhinoDoc doc, GripObject grip)
-        => Native.Rows<rhino_cage_cv_index, (int I, int J, int K)>(grip.OwnerId, static index => (index.i, index.j, index.k),
-            rows => DocumentNative.rhino_grip_cage_cv_indices_read(Address(doc, grip.OwnerId), grip.Index, *rows));
-
-    public static IO<Option<uint>> MeshVertexIndex(RhinoDoc doc, GripReference grip)
-        => grip.Find(doc).Bind(found => IO.lift(() => MeshIndex(doc, found))).OnMainThread;
-
-    private static Fin<Option<uint>> MeshIndex(RhinoDoc doc, GripObject grip)
-        => Native.Value<uint>(grip.OwnerId, vertex => DocumentNative.rhino_grip_mesh_vertex_read(Address(doc, grip.OwnerId), grip.Index, vertex)).Found;
-
     public static IO<Seq<GripControlPoint>> ControlPoints(RhinoDoc doc, GripReference grip)
-        => grip.Find(doc).Bind(found => IO.lift(() => Controls(doc, found))).OnMainThread;
+        => grip.Find(doc).Bind(found => IO.lift(() => Native.Available
+            ? Native.Rows<rhino_grip_cv, GripControlPoint>(grip, ControlPoint, rows => DocumentNative.rhino_grip_cvs_read(doc.RuntimeSerialNumber, found.RuntimeSerialNumber, *rows))
+            : found.Owner is { ObjectType: ObjectType.Mesh or ObjectType.Cage or ObjectType.MorphControl } ? Native.Unavailable : ManagedControls(found))).OnMainThread;
 
-    private static Fin<Seq<GripControlPoint>> Controls(RhinoDoc doc, GripObject grip)
-        => grip.SubDComponentId switch {
-            > 0u and var component => Seq<GripControlPoint>(new GripControlPoint.SubD(component)),
-            _ when grip.Owner is { ObjectType: ObjectType.Mesh } => MeshIndex(doc, grip).Map(static vertex => vertex.Map<GripControlPoint>(static index => new GripControlPoint.Mesh(index)).ToSeq()),
-            _ => SplineControls(grip) switch {
-                { IsEmpty: true } when grip.Owner is { ObjectType: ObjectType.Cage or ObjectType.MorphControl } =>
-                    CageIndices(doc, grip).Map(static rows => rows.Map<GripControlPoint>(static index => new GripControlPoint.Cage(index.I, index.J, index.K)).Strict()),
-                var points => points,
-            },
+    private static GripControlPoint ControlPoint(rhino_grip_cv cv)
+        => cv.kind switch {
+            rhino_grip_cv_kind.curve => new GripControlPoint.Curve(cv.i),
+            rhino_grip_cv_kind.surface => new GripControlPoint.Surface(cv.i, cv.j),
+            rhino_grip_cv_kind.cage => new GripControlPoint.Cage(cv.i, cv.j, cv.k),
+            rhino_grip_cv_kind.mesh => new GripControlPoint.Mesh((uint)cv.i),
+            rhino_grip_cv_kind.subd => new GripControlPoint.SubD((uint)cv.i),
         };
+
+    private static rhino_grip_cv ControlPoint(GripControlPoint point)
+        => point switch {
+            GripControlPoint.Curve(var at) => new() { kind = rhino_grip_cv_kind.curve, i = at },
+            GripControlPoint.Surface(var u, var v) => new() { kind = rhino_grip_cv_kind.surface, i = u, j = v },
+            GripControlPoint.Cage(var r, var s, var t) => new() { kind = rhino_grip_cv_kind.cage, i = r, j = s, k = t },
+            GripControlPoint.Mesh(var vertex) => new() { kind = rhino_grip_cv_kind.mesh, i = unchecked((int)vertex) },
+            GripControlPoint.SubD(var component) => new() { kind = rhino_grip_cv_kind.subd, i = unchecked((int)component) },
+        };
+
+    private static Seq<GripControlPoint> ManagedControls(GripObject grip)
+        => grip.SubDComponentId is > 0u and var component ? [new GripControlPoint.SubD(component)] : SplineControls(grip);
 
     private static Seq<GripControlPoint> SplineControls(GripObject grip)
         => grip.GetCurveCVIndices(out int[] curve) > 0 ? toSeq(curve).Map<GripControlPoint>(static index => new GripControlPoint.Curve(index)).Strict()
@@ -586,32 +588,18 @@ public static unsafe class Grips {
                 ? toSeq(surface).Map<GripControlPoint>(static index => new GripControlPoint.Surface(index.Item1, index.Item2)).Strict() : [];
 
     public static IO<Option<GripReference.Installed>> OfControlPoint(RhinoDoc doc, Guid owner, GripControlPoint point)
-        => IO.lift(() => point switch {
-            GripControlPoint.Curve(var at) => FindControl(doc, owner, point, rhino_grip_cv.curve, new() { i = at }),
-            GripControlPoint.Surface(var u, var v) => FindControl(doc, owner, point, rhino_grip_cv.surface, new() { i = u, j = v }),
-            GripControlPoint.Cage(var r, var s, var t) => FindNativeControl(doc, owner, rhino_grip_cv.cage, new() { i = r, j = s, k = t }),
-            GripControlPoint.Mesh { Vertex: <= int.MaxValue and var vertex } => FindNativeControl(doc, owner, rhino_grip_cv.mesh, new() { i = (int)vertex }),
-            GripControlPoint.Mesh => Fault.Of(RhinoReason.OutOfRange, point),
-            GripControlPoint.SubD(var component) => FindManagedControl(doc, owner, grip => component > 0 && grip.SubDComponentId == component),
+        => IO.lift(() => ControlPoint(point) switch { { i: < 0 } or { j: < 0 } or { k: < 0 } => Fault.Of(RhinoReason.OutOfRange, point),
+            var cv when Native.Available => Native.Value<uint>((owner, point), grip => DocumentNative.rhino_grip_find(Address(doc, owner), cv, grip)).Found
+                .Bind(found => found.Traverse(serial => GripAt(doc, serial)).As()),
+            { kind: rhino_grip_cv_kind.cage or rhino_grip_cv_kind.mesh } => Native.Unavailable,
+            _ => FindManagedControl(doc, owner, point),
         }).OnMainThread;
 
-    private static Fin<Option<GripReference.Installed>> FindControl(RhinoDoc doc, Guid owner, GripControlPoint point, rhino_grip_cv kind, rhino_cage_cv_index index)
-        => Native.Available ? FindNativeControl(doc, owner, kind, index) : Fault.Unless(index.i >= 0 && index.j >= 0, RhinoReason.OutOfRange, point)
-            .Bind(_ => FindManagedControl(doc, owner, grip => SplineControls(grip).Exists(control => control == point)));
-
-    private static Fin<Option<GripReference.Installed>> FindNativeControl(RhinoDoc doc, Guid owner, rhino_grip_cv kind, rhino_cage_cv_index index)
-        => Native.Value<uint>((owner, kind, index), serial => DocumentNative.rhino_grip_cv_find(Address(doc, owner), kind, index, serial)).Found
-            .Bind(found => found.Traverse(serial => GripAt(doc, serial)).As());
-
-    private static Fin<Option<GripReference.Installed>> FindManagedControl(RhinoDoc doc, Guid owner, Func<GripObject, bool> matches)
+    private static Fin<Option<GripReference.Installed>> FindManagedControl(RhinoDoc doc, Guid owner, GripControlPoint point)
         => Conversions.Required(doc.Objects.FindId(owner), subject: owner)
-            .Bind(held => Conversions.Rows(held.GetGrips()).Filter(matches).Take(2).ToArray() switch {
+            .Bind(held => Conversions.Rows(held.GetGrips()).Filter(grip => ManagedControls(grip).Contains(point)).Take(2).ToArray() switch {
                 [] => Option<GripReference.Installed>.None,
                 [GripObject grip] => Installed(grip, default).Map(static found => Some(found)),
                 _ => Fault.Of(RhinoReason.Mismatched, owner),
             });
-
-    public static IO<Option<int>> OfCage(RhinoDoc doc, Guid owner, (int I, int J, int K) at)
-        => IO.lift(() => Native.Value<int>((owner, at), grip => DocumentNative.rhino_cage_grip_read(
-            Address(doc, owner), at.I, at.J, at.K, grip)).Found).OnMainThread;
 }

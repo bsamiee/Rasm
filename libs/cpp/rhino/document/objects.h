@@ -140,9 +140,7 @@ typedef struct rhino_captive_link {
 
 // --- [CAGES]
 
-[[gnu::nothrow]] rhino_status rhino_control_set(rhino_object object, const void* control, rhino_uuid* id);
-
-[[gnu::nothrow]] rhino_status rhino_cage_add(uint32_t document, const void* cage, const void* _Nullable attributes, rhino_uuid* id);
+[[gnu::nothrow]] rhino_status rhino_control_set(rhino_object object, const void* control, const void* _Nullable attributes, rhino_uuid* id);
 
 [[gnu::nothrow]] rhino_status rhino_captives_read(rhino_object object, rhino_uuid* control, rhino_rows captives);
 
