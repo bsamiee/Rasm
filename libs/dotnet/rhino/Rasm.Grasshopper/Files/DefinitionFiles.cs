@@ -48,7 +48,7 @@ public sealed record Opening {
 
 public sealed record Saving {
     public FileContents Contents { get; init; } = FileContents.All;
-    public Option<Compression> Compression { get; init; }
+    public Option<GrasshopperIO.DataBase.Compression> Compression { get; init; }
     public BackupMethod Backup { get; init; } = BackupMethod.Default;
     public Option<string> Stamp { get; init; }
     public Option<Action<Archive>> Sidecars { get; init; }
