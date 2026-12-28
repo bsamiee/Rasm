@@ -61,7 +61,7 @@ public enum ImageScope: Sendable {
             }
         let (reference, origin) = exposure ?? (1, 0)
         let floor = reference * exp2(origin)
-        try ImageGPU.requireCompatible([source], target)
+        try RenderingError.requireCompatible([source], target)
         try RenderingError.require(target.height == 1 && binsPerStop.isFinite && binsPerStop > 0 && reference.isFinite && reference > 0 && floor.isNormal, .parameters)
         let settings = Histogram_accumulate(
             luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), bins_per_stop: binsPerStop, bins: UInt32(target.width), floor: floor, reference: reference, origin: origin,

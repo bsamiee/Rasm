@@ -63,17 +63,11 @@ enum ImageGPU {
     // --- [VALIDATION]
 
     static func match(_ inputs: [any MTLTexture], _ target: any MTLTexture, sampling tables: [any MTLTexture] = [], type: MTLTextureType = .type2D) throws(RenderingError) {
-        try requireMatchingExtent(inputs, target, sampling: tables, type: type)
-        try requireDisjoint(inputs + tables, from: target)
-    }
-
-    static func requireMatchingExtent(_ inputs: [any MTLTexture], _ target: any MTLTexture, sampling tables: [any MTLTexture] = [], type: MTLTextureType = .type2D) throws(RenderingError) {
         try RenderingError.requireMatchingExtent(inputs, target, sampling: tables, type: type)
+        try RenderingError.requireDisjoint(inputs + tables, from: target)
     }
 
-    static func requireCompatible(_ inputs: [any MTLTexture], _ target: any MTLTexture, type: MTLTextureType = .type2D) throws(RenderingError) {
-        try RenderingError.requireCompatible(inputs, target, type: type)
-    }
+    static func requireCompatible(_ inputs: [any MTLTexture], _ target: any MTLTexture) throws(RenderingError) { try RenderingError.requireCompatible(inputs, target) }
 
     static func requireDisjoint(_ inputs: [any MTLTexture], from target: any MTLTexture) throws(RenderingError) { try RenderingError.requireDisjoint(inputs, from: target) }
 

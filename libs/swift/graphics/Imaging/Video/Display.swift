@@ -46,8 +46,8 @@ public enum ImageDisplay: Sendable {
 
     public func passes(from picture: any MTLTexture, into target: any MTLTexture, view: Display_view? = nil, beside pictures: DisplayPictures = .init()) throws(RenderingError) -> [Pass] {
         let lights = [picture] + [pictures.prior].compactMap(\.self)
-        try ImageGPU.requireCompatible(lights + [pictures.dose, pictures.tile, pictures.wall].compactMap(\.self), target)
-        try ImageGPU.requireDisjoint(lights, from: target)
+        try RenderingError.requireCompatible(lights + [pictures.dose, pictures.tile, pictures.wall].compactMap(\.self), target)
+        try RenderingError.requireDisjoint(lights, from: target)
         let viewed = Pass.Argument.value(view ?? self.view)
         let halo = try halo(around: picture)
         switch self {
@@ -65,15 +65,15 @@ public enum ImageDisplay: Sendable {
 
     public static func respond(to picture: any MTLTexture, after prior: (any MTLTexture)? = nil, by response: Display_response = .init(), into state: any MTLTexture) throws(RenderingError) -> Pass {
         let inputs = [picture] + [prior].compactMap(\.self)
-        try ImageGPU.requireCompatible(inputs, state)
-        try ImageGPU.requireDisjoint(inputs, from: state)
+        try RenderingError.requireCompatible(inputs, state)
+        try RenderingError.requireDisjoint(inputs, from: state)
         try RenderingError.require(prior.map { held in held.width == state.width && held.height == state.height } ?? true, .matchingExtent)
         try RenderingError.require(response.interval >= 0, .parameters)
         return Pass("imaging_display_respond", bindings: Pass.bindings([state, picture, prior], buffers: [.value(response)]), library: .imaging)
     }
 
     public func wear(from picture: any MTLTexture, for years: Float, after prior: (any MTLTexture)? = nil, into dose: any MTLTexture) throws(RenderingError) -> Pass {
-        try ImageGPU.requireCompatible([picture] + [prior].compactMap(\.self), dose)
+        try RenderingError.requireCompatible([picture] + [prior].compactMap(\.self), dose)
         try RenderingError.require(prior.map { held in held.width == dose.width && held.height == dose.height } ?? true, .matchingExtent)
         return ImageGPU.kernel("imaging_display_wear", into: dose, reading: [picture, prior], buffers: [.value(screen), .value(Display_wear(interval: years))])
     }

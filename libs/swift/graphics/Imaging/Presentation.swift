@@ -80,7 +80,7 @@ internal import simd
         case let depth?:
             try RenderingError.require(depth.device === source.device, .sameDevice)
             try RenderingError.require(depth.textureType == .type2D, .textureType(.type2D))
-            try ImageGPU.requireDisjoint([depth], from: target)
+            try RenderingError.requireDisjoint([depth], from: target)
         case nil: ()
         }
         let grid: (columns: UInt32, rows: UInt32) = depth == nil ? (1, 1) : (projection.columns, projection.rows)
@@ -115,7 +115,7 @@ internal import simd
     private func colorRecord(_ mapping: ColorMapping?, from source: any MTLTexture, to target: any MTLTexture) throws(RenderingError) -> Present_color? {
         try RenderingError.require(source.device === target.device, .sameDevice)
         try RenderingError.require(source.textureType == .type2D, .textureType(.type2D))
-        try ImageGPU.requireDisjoint([source], from: target)
+        try RenderingError.requireDisjoint([source], from: target)
         return try mapping.map { color throws(RenderingError) in
             let record = try color.record(from: source, to: target)
             let encoding = record.destination.encoding
