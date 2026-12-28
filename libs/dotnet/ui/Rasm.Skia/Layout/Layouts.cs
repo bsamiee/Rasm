@@ -127,7 +127,7 @@ internal static class Layouts {
                 .AddOrUpdateRange(held.Members.Map(static child => (child.Path, child)))).IfNone([]);
             Option<BuildContext.Measurement> scope = node.Case<View.Component>().Map(_ => shell.Room(pass, offer))
                 .Map(room => new BuildContext.Measurement(descendants with { Width = room.Width, Height = room.Height }, path,
-                    prior.Bind(static held => held.Scope).Map(static held => held.Memory).IfNone(static () => Atom(HashMap<MethodInfo, object>()))));
+                    prior.Bind(static held => held.Scope).Map(static held => held.Memory).IfNone(static () => new BuildContext.BuildMemory())));
             LayoutPass nearby = scope.Map(static held => held.Pass).IfNone(descendants);
             Seq<(LayoutNode Layout, int Ordinal)> built = (node switch {
                 View.List list => window.Map(held => held.Visible(pass, list)).IfNone([])
@@ -155,7 +155,7 @@ internal static class Layouts {
                 Virtual = window.Bind(static held => held.Layout.Virtual),
                 Mirrors = pass.Mirrors,
                 Offer = offer,
-                Scope = scope || node.Case<View.Arranged>().Map(_ => new BuildContext.Measurement(descendants with { Prior = [] }, path, Atom(HashMap<MethodInfo, object>()))),
+                Scope = scope || node.Case<View.Arranged>().Map(_ => new BuildContext.Measurement(descendants with { Prior = [] }, path, new BuildContext.BuildMemory())),
                 Members = members,
                 Children = members.Take((node.Case<View.Overflowing>().Map(static overflowing => overflowing.Views.Count)
                     | node.Case<View.Fitted>().Map(static _ => 1)).IfNone(members.Count)).Strict(),
