@@ -153,7 +153,7 @@ TEST_CASE("Wind carries clouds past a painted clearing and leaves the clearing o
         const auto chain = following(deck,
             offsetof(effect_cloud_deck, coverage),
             {.shape = field_ramp_shape_linear, .past = field_repeat_held, .basis = field_basis_site, .start = {.x = 500, .y = 0, .z = 0}, .end = {.x = -500, .y = 0, .z = 0}});
-        const effect_cloud_following clearing{.chain = chain.data(), .bytes = std::as_bytes(std::span{chain}).size(), .cells = 512U};
+        const effect_cloud_following clearing{.chain = chain.data(), .bytes = chain.size(), .cells = 512U};
         auto drawing = drawing_of(deck);
         drawing.following = &clearing;
         auto scene = from_above(drawing, 500);

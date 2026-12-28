@@ -18,6 +18,7 @@
 #include "graphics/effects/effect.h"
 #include "graphics/imaging/filters/downsampling.h"
 #include "graphics/shading/fields/lowering.h"
+#include "metal/chains.hpp"
 #include "metal/image.hpp"
 
 namespace effects {
@@ -54,16 +55,8 @@ struct Placed {
         };
         const field_node node{.type = field_kind_picture, .record = &picture};
         const field_control control{.field = 1U, .lane = field_lane_w, .reach = field_reach_texel, .offset = offsetof(effect_placement, mix), .lanes = 1U, .scalar = parameter_scalar_float32};
-        const field_graph graph{.fields = &node, .field_count = 1U, .controls = &control, .control_count = 1U};
-        field_picture_slot slot{};
-        const auto lowered = [&](std::span<std::byte> room) {
-            const field_storage storage{.record = &placement, .bytes = room.data(), .capacity = room.size(), .pictures = &slot, .picture_capacity = 1U};
-            const auto found = field_graph_lower(&graph, &storage);
-            REQUIRE(found.refusal == field_refusal_none);
-            return std::size_t{found.bytes};
-        };
-        std::vector<std::byte> chain(lowered({}));
-        lowered(chain);
+        std::array<field_picture_slot, 1> bound{};
+        const auto chain = test::metal::lowered({.fields = &node, .field_count = 1U, .controls = &control, .control_count = 1U}, &placement, bound);
         placement.chain = sizeof(effect_placement) + sizeof(effect_picture_part);
         placement.masked = 1U;
         const effect_picture_part shown{.area = part, .lanes = 4U};
