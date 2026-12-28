@@ -48,7 +48,7 @@
             "coverage": 0.5,
             "extent": 0.0,
             "updrafts": { "depth_spread": 0.7, "spacing": 1500.0, "radius": 560.0 },
-            "edge": { "turbulence": 650.0, "mixing": 0.5, "mixing_depth": 90.0, "boiling": 1.5 },
+            "edge": { "turbulence": 650.0, "mixing": 0.65, "mixing_depth": 200.0, "boiling": 1.5 },
             "matter": { "water": 0.0005 }
         },
         "mediocris": {
@@ -60,7 +60,7 @@
             "coverage": 0.75,
             "extent": 0.0,
             "updrafts": { "depth_spread": 0.5, "spacing": 1500.0, "radius": 800.0 },
-            "edge": { "turbulence": 900.0, "mixing": 0.45, "mixing_depth": 100.0, "boiling": 2.5 },
+            "edge": { "turbulence": 900.0, "mixing": 0.65, "mixing_depth": 200.0, "boiling": 2.5 },
             "matter": { "water": 0.0007 }
         },
         "pileus": { "base": "congestus", "seed": 12, "updrafts": { "cap": 140.0 } },
@@ -187,7 +187,7 @@
             "base_height": 5200.0,
             "base_spread": 80.0,
             "depth": 1600.0,
-            "sheet": { "cell": 12000.0, "swelling": 0.0, "hanging": 450.0, "pouch": 950.0 },
+            "sheet": { "cell": 12000.0, "swelling": 0.0, "hanging": 700.0, "pouch": 2000.0 },
             "edge": { "turbulence": 500.0, "protrusion": 0.12, "mixing": 0.15, "mixing_depth": 60.0, "interface": 30.0 },
             "matter": { "condensate": 1e-6, "water": 0.00025 }
         },
