@@ -1,10 +1,10 @@
 """One view for each camera: its own grade and renders over the scene all of them share."""
 
 from functools import partial
-from typing import Annotated, Final
+from typing import Annotated, Final, override
 
 import bpy
-from expression import Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
 
@@ -24,6 +24,7 @@ from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import EditorArea
 from rasm.compositing.shared_effects import EffectCopy, SharedEffects
+from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -59,6 +60,19 @@ class ViewStep(bpy.types.PropertyGroup):
     """Views to move by."""
 
     offset: Annotated[int, bpy.props.IntProperty(name="Offset", description="Views forward, or backward below zero", default=1)]
+
+
+class HasViews(Condition, frozen=True, kw_only=True):
+    """Holds once there is more than one view to choose from."""
+
+    @override
+    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+        return len(bpy.data.scenes) > 1
+
+    @property
+    @override
+    def message(self) -> str:
+        return "a second view"
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -214,14 +228,17 @@ views: Final = Panel(
     key="views",
     items=(
         Layout(draw_setup, prerequisites=(set_up_views,)),
-        UIList(
-            key="views",
-            collection=DataPath(bpy.types.BlendData, "scenes"),
-            active=DataPath(bpy.types.Window, "scene"),
-            cells=(draw_state, Property(DataPath(RenderSet.scenes, "rendered"), text="")),
-            side=(Button(set_up_views, text="", icon="ADD"), Button(queue.sets.commands[render_set_remove], text=""), Button(queue.sets.commands[render_set_share_contents], text="")),
-            where=lambda addon, context, _ui, scene: listed(addon, context).map(lambda scenes: scene in scenes),
-            rows=4,
+        Layout(
+            UIList(
+                key="views",
+                collection=DataPath(bpy.types.BlendData, "scenes"),
+                active=DataPath(bpy.types.Window, "scene"),
+                cells=(draw_state, Property(DataPath(RenderSet.scenes, "rendered"), text="")),
+                side=(Button(set_up_views, text="", icon="ADD"), Button(queue.sets.commands[render_set_remove], text=""), Button(queue.sets.commands[render_set_share_contents], text="")),
+                where=lambda addon, context, _ui, scene: listed(addon, context).map(lambda scenes: scene in scenes),
+                rows=4,
+            ),
+            visible=HasViews(),
         ),
         *queue.items,
     ),

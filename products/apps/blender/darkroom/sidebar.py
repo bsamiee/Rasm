@@ -51,7 +51,7 @@ from .review.image_editor import comparison, history, proof, scopes
 from .review.metering import meter
 from .review.scopes import cycle_loupe, PICTURE
 from .review.viewer import hold_original, IMAGE_SPACE
-from .views import copy_grade, latest, views
+from .views import copy_grade, HasViews, latest, views
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -216,7 +216,7 @@ grade: Final = Panel(
         quick_grade,
         effect_chain.stack_editor.look,
         Layout.row(Button(open_look, text="Open Look..."), Button(save_look, text="Save Look..."), Button(apply_film_stock, enum="stock", expand=False, text="Film Stock"), align=True),
-        Button(copy_grade, text="Copy to Other Views"),
+        Layout(Button(copy_grade, text="Copy to Other Views"), visible=HasViews()),
     ),
     subpanels=(
         Panel(
