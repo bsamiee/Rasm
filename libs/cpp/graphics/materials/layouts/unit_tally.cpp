@@ -203,7 +203,7 @@ auto counted(std::span<const material_set_unit> units, std::span<const material_
     const auto of_unit = std::views::chunk_by([&](const material_set_unit& a, const material_set_unit& b) { return named(a) == named(b); });
     const auto of_piece = std::views::chunk_by([](const material_set_unit& a, const material_set_unit& b) static { return a.piece == b.piece; });
     const auto extent = [&](const material_set_unit& face) { return measured(face, corners); };
-    const auto counted_in = [&](const Share& held, auto&& faces) {
+    const auto counted_in = [&](Share held, auto&& faces) {
         const auto cut = std::ranges::any_of(faces, [&](const material_set_unit& face) {
             const auto outline = corners.subspan(face.first_corner, face.corner_count);
             return face.piece_depth < face.depth || std::ranges::any_of(outline, [](const material_set_corner& corner) static { return corner.sawn != 0U; });
@@ -211,22 +211,23 @@ auto counted(std::span<const material_set_unit> units, std::span<const material_
         const auto fronts = faces | of_piece | std::views::transform([&](auto&& piece) { return extent(*std::ranges::begin(piece)); }) | std::ranges::to<std::vector>();
         const auto least = [&](float narrowest, float Extent::* side) { return cut ? std::ranges::fold_left(fronts | std::views::transform(side), narrowest, std::ranges::min) : narrowest; };
         const auto areas = faces | std::views::transform([&](const material_set_unit& face) { return extent(face).area; });
-        auto next = held;
-        next.tally.whole += cut ? 0U : 1U;
-        next.tally.cut += cut ? static_cast<std::uint32_t>(fronts.size()) : 0U;
-        next.area = std::ranges::fold_left(areas, held.area, std::plus{});
-        next.length = least(held.length, &Extent::length);
-        next.height = least(held.height, &Extent::height);
-        return next;
+        held.tally.whole += cut ? 0U : 1U;
+        held.tally.cut += cut ? static_cast<std::uint32_t>(fronts.size()) : 0U;
+        held.area = std::ranges::fold_left(areas, held.area, std::plus{});
+        held.length = least(held.length, &Extent::length);
+        held.height = least(held.height, &Extent::height);
+        return held;
+    };
+    const auto summed = [](Share held) static {
+        held.tally.area = static_cast<float>(held.area);
+        return held;
     };
     const auto shared = [&](auto&& rows) {
         const material_set_unit& unit = *std::ranges::begin(rows);
         const Share none_yet{
             .tally = {.kind_name = nullptr, .lot_name = nullptr, .kind = unit.kind, .lot = unit.lot, .whole = 0U, .cut = 0U, .area = 0.0F, .reserved = 0U}, .area = 0.0, .length = none, .height = none
         };
-        auto held = std::ranges::fold_left(rows | of_unit, none_yet, counted_in);
-        held.tally.area = static_cast<float>(held.area);
-        return held;
+        return summed(std::ranges::fold_left(rows | of_unit, none_yet, counted_in));
     };
     const auto lengths = lengths_bought(
         units | std::views::transform([](const material_set_unit& unit) static { return std::array{unit.size.x, unit.size.y, unit.depth}; }) | std::views::join | std::ranges::to<std::vector>());
