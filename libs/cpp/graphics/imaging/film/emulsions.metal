@@ -425,10 +425,6 @@ template <uint Count, typename Value, typename Make>
     output.write(chain(at), at);
 }
 
-[[stitchable]] auto film(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(Film_table{parameters_of<Film_parameters>(step).table}(color.rgb), color.a);
-}
-
 // --- [EXPOSURE]
 
 [[kernel]] void imaging_film_exposure(metal::texture2d<float, metal::access::write> output [[texture(0)]],

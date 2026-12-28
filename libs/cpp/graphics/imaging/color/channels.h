@@ -2,6 +2,11 @@
 
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/textures.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) Channel_source_code : uint32_t {
@@ -49,12 +54,34 @@ static_assert(sizeof(Matte_parameters) == 8U && alignof(Matte_parameters) == 8U)
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-static inline auto channel_routed(const float4 input, const float4 source, const Channel_source_code route) -> float {
-    return route < channel_source_code_source_red ? input[uint(route)] : source[uint(route) - uint(channel_source_code_source_red)];
+inline auto channels_applied(const float4 color, const float2 point, const Channels_parameters routes) -> float4 {
+    const uint2 position = uint2(point);
+    const float4 second = !metal::is_null_texture(routes.source) && metal::all(position < texture_extent(routes.source)) ? routes.source.read(position) : float4(0.0F);
+    const auto picked = [&](const Channel_source_code route) { return route < channel_source_code_source_red ? color[uint(route)] : second[uint(route) - uint(channel_source_code_source_red)]; };
+    return float4(picked(routes.red), picked(routes.green), picked(routes.blue), picked(routes.alpha));
 }
 
-inline auto channels_from(const float4 color, const float2, const Channels_parameters routes) -> float4 {
-    const auto picked = [&](const Channel_source_code route) { return channel_routed(color, float4(0.0F), route); };
-    return float4(picked(routes.red), picked(routes.green), picked(routes.blue), picked(routes.alpha));
+inline auto opaque_applied(const float4 color, const float2) -> float4 { return float4(color.rgb, 1.0F); }
+
+inline auto reciprocal_applied(const float4 color, const float2) -> float4 { return float4(float3(1.0F / color.r), 1.0F); }
+
+inline auto difference_applied(const float4 color, const float2 point, const Difference_parameters parameters) -> float4 {
+    const auto scaled = [&] {
+        const float reach = metal::max(parameters.reach.read(uint2(1U, 0U)).x, parameters.floor);
+        const float gain = reach > 0.0F ? metal::rint(parameters.gain / reach) : parameters.gain > 0.0F ? parameters.high : parameters.low;
+        return metal::clamp(gain, parameters.low, parameters.high);
+    };
+    const float gain = parameters.scaled != 0U ? scaled() : parameters.gain;
+    const float3 delta = gain != 0.0F ? gain * (unpremultiply(color).rgb - unpremultiply(parameters.reference.read(uint2(point))).rgb) : float3(0.0F);
+    const float3 magnitude = metal::abs(delta);
+    const float peak = metal::copysign(metal::max3(magnitude.r, magnitude.g, magnitude.b), gain);
+    const float alpha = metal::clamp(metal::fma(peak, parameters.alpha_slope, parameters.alpha_base), 0.0F, parameters.alpha_limit);
+    return premultiply(float4(metal::saturate(parameters.midpoint + delta), alpha));
+}
+
+inline auto matte_applied(const float4 color, const float2, const Matte_parameters parameters) -> float4 {
+    const float index = color.r;
+    const auto material = [&] { return uint(index) < table_size(parameters.table) ? table_entry(parameters.table, uint(index)) : float4(0.0F); };
+    return !metal::is_null_texture(parameters.table) && index >= 0.0F && index < 0x1p32F && index == metal::trunc(index) ? material() : float4(0.0F);
 }
 #endif

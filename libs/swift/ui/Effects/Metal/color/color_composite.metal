@@ -19,10 +19,8 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto channels_applied(const float4 color, const float2, const Channels_parameters routes) -> float4 {
-    const float4 input = unpremultiply(color);
-    const auto pick = [&](const Channel_source_code route) { return channel_routed(input, float4(0.0F), route); };
-    return associated(float4(pick(routes.red), pick(routes.green), pick(routes.blue), pick(routes.alpha)));
+inline auto channels_layered(const float4 color, const float2 point, const Channels_parameters routes) -> float4 {
+    return associated(channels_applied(unpremultiply(color), point, routes));
 }
 
 // --- [VIEWS]
@@ -85,7 +83,7 @@ INSTANTIATE_NAMED_VIEW("range_pbr_neutral", Color_view<range_applied, pbr_neutra
 INSTANTIATE_NAMED_VIEW("range_tone_curve_rational", Color_view<range_applied, tone_curve_applied<Tone_curve_rational_parameters>>);
 INSTANTIATE_NAMED_VIEW("pbr_neutral_range", Color_view<pbr_neutral_applied, range_applied>);
 INSTANTIATE_NAMED_VIEW("tone_curve_rational_range", Color_view<tone_curve_applied<Tone_curve_rational_parameters>, range_applied>);
-INSTANTIATE_NAMED_VIEW("channels", Layer_view<channels_applied>);
+INSTANTIATE_NAMED_VIEW("channels", Layer_view<channels_layered>);
 INSTANTIATE_NAMED_VIEW("color_fill", Layer_view<color_fill_applied>);
 INSTANTIATE_NAMED_VIEW("chroma_key", Layer_view<chroma_key_applied>);
 INSTANTIATE_NAMED_VIEW("threshold_matte", Layer_view<threshold_matte_applied>);
