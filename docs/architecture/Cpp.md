@@ -6,7 +6,7 @@ Use [API design](../API.md) for what callers need from a package, [File organiza
 
 ## [01]-[CATEGORIES]
 
-Paths read `libs/cpp/<category>/<package>/<domain>/<file>`. A category with one package is that package, with its manifest in the category folder. GPU code joins the field it computes, as Metal is a mechanism and names no category, package, record or function.
+Paths read `libs/cpp/<category>/<package>/<domain>/<file>`. GPU code joins the field it computes, as Metal is a mechanism and names no category, package, record or function.
 
 ## [02]-[PACKAGES]
 
@@ -54,7 +54,7 @@ C++ reads no file as a package root, so `CMakeLists.txt` roots each package and 
 - Extensions decide each file's role, so a new header or kernel enters no list. Glob units and `.hpp` headers with `CONFIGURE_DEPENDS`
 - Swift reads a package through one `module.modulemap` with `umbrella "."`, a `use` per module it includes and `export *`
 - Module maps name only what a C importer cannot read, as `exclude header` rows for `.hpp` files and the generated `interface_digest.h`
-- `<Module>.apinotes` beside the map states what the importer cannot derive, such as enum closure, ownership or receiver placement
+- `<Module>.apinotes` beside the map states what neither the declaration nor the importer can, such as Swift names of members and the class an opaque handle imports as
 - Declare package-wide causes in `errors.hpp`. Keep operation-specific detail with the operation
 - Declare each C status once in a public header. Packages sharing a status include its owner's header
 - Templates reporting a caller's errors constrain the supplied type to the cases they use
@@ -92,6 +92,9 @@ Extensions state the language of a file and the readers it serves:
 
 - Headers declare one concept each, C headers included, and its units sit beside it under one stem (`<concept>.h` beside `<concept>.mm`)
 - Include a sibling by filename and every other header as `<category>/<package>/<path>`, which resolves in the checkout and the installation
+- Include the header of each name a file uses, in Metal sources too. Headers passing on another package's names mark that include `// IWYU pragma: export`
+- Use `#import` for a header that declares Objective-C and `#include` for one C can read
+- Put annotation macros between a member's name and its array bound (`planes MEANING("...")[6]`), as C rejects them after the bound
 - Link the owning target before including headers from its interface file sets
 
 | [INDEX] | [SMELL]                                                                   | [REBUILD]                                                 |
@@ -118,7 +121,7 @@ Each declaration takes the narrowest scope its readers need, stated once by the 
 
 - Module maps exclude what an importer cannot read, and `target_exports(<target> <prefix>)` hides every symbol without the prefix
 - Helpers a header's templates share go to `private` static members of their type, as an unnamed namespace in a header copies into every unit
-- C++ namespaces are `<category>::<package>`, or `<package>::<subject>` where a category is one package (`rhino::widgets`)
+- C++ namespaces are `<category>::<package>`, or `<host>::<subject>` in a host's package (`rhino::widgets`)
 - Subjects are the folders directly under such a package. Folders inside them, and inside any other package, add no segment
 - Names no other file reads move into the file that uses them, and the operation above them offers what they did
 
@@ -150,6 +153,7 @@ Objective-C, Objective-C++, and MSL files sit in the package of their domain bes
 - Shared host/shader layouts sit in freestanding C `.h` files with `static_assert` size, alignment, and `__builtin_offsetof` checks beside `.metal`
 - Packages hold the kernels and MSL headers of their domain, which consumers compile into their own `.metallib` through the `kernels` file set
 - Kernels sit in the package that links every other package they include
+- `graphics/emulation` compiles `.metal` sources as C++ for a processor. Suites and products call its `target_metal_sources`
 - `.metal` files hold one effect family each, in domain folders named for the effect (optics, color, procedural)
 - One operation has one entry point. Direction, format, radius, pass and variant are function constants, template arguments or fields of its record
 - Pass order belongs to the library that owns the operation and is data a caller encodes or schedules, written by portable C++ beside its record
@@ -183,7 +187,7 @@ Swift and .NET read the C declaration, so ownership, bounds, nullability and enu
 - Count elements with `__counted_by` and bytes with `__sized_by`, and mark `__noescape` a borrow the callee finishes before it returns
 - Accept a null address for an empty buffer, as an empty `Span` can have no address
 - Give unrelated handles distinct incomplete struct tags. Handles imported as a class mark unsafe use, and their release stays with the owner
-- Close an enum when its producer guarantees every case, and preserve unknown values of any other
+- Close an enum on its declaration with `__attribute__((enum_extensibility(closed)))` when its producer guarantees every case. Preserve unknown values of any other
 - Function pointers in a table can lose the bounds and ownership the importer derives from a declaration
 - Place an operation on its receiver with `swift_name` where every reader accepts the attribute, and in `<Module>.apinotes` elsewhere
 
@@ -211,7 +215,7 @@ Names derive from the path, `<library>` being the package folder's name, or the 
 |  [05]   | Composing project, shared library      | `<prefix>-<category>`                                                                 |
 |  [06]   | Second target                          | `<primary target>-<part>` (`-abi`), never a kind of file                              |
 |  [07]   | Imported target                        | `<project>::<target>`                                                                 |
-|  [08]   | Namespace                              | `<category>::<package>`, `<package>::<subject>` for a category of one package         |
+|  [08]   | Namespace                              | `<category>::<package>`, `<host>::<subject>` in a host package                        |
 |  [09]   | Clang module, API notes                | `<Library>Layout` for shader layouts, `<Library>` otherwise, `<Module>.apinotes`      |
 |  [10]   | Package-wide error type                | `<Library>_error` in `errors.hpp`, a case per cause a caller handles apart            |
 |  [11]   | C record, enum, entry, MSL entry point | `<package word>_<name>`, never a mechanism (`metal_`, `shader_`)                      |
@@ -219,7 +223,6 @@ Names derive from the path, `<library>` being the package folder's name, or the 
 - `<prefix>` is the owner's identity in CMake package and target names
 - Package words are singular nouns (`vector_resolve`, `material_light`). Unprefixed names meet a caller's own, in C and in one `.metallib`
 - Packages publish one Clang module, named for the package whichever of its targets holds the map
-- Renames of a public name change every caller, binding and archive key in the same commit
 - Composing package folders name the concept they hold (the library's session and lifecycle), as a folder named for the category repeats it
 - Types a C reader sees are `snake_case` (`material_kiln`), and types C++ or shaders alone read are `Leading_upper` (`Surface_state`)
 - Template parameters are `PascalCase` and macros `UPPER_CASE`. Types take no `_t` suffix, as POSIX reserves it
