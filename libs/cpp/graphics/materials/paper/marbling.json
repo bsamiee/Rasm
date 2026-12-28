@@ -1,18 +1,82 @@
 {
-    "material_marbling_comb": { "rake": { "pitch": 0.03, "pull": 0.06, "sharpness": 2.0, "alternating": 1 }, "fine_comb": { "pitch": 0.003, "pull": 0.012, "sharpness": 1.5, "direction": 1.5708 }, "bouquet": { "pitch": 0.02, "pull": 0.012, "sharpness": 3.0, "direction": 1.5708, "wave": 0.01, "wavelength": 0.04 } },
+    "material_marbling_drop": {
+        "gall": { "color": [1.0, 1.0, 1.0], "size": 0.008 },
+        "indigo": { "color": [0.02, 0.035, 0.11], "hiding": 0.3, "size": 0.03 },
+        "madder": { "color": [0.42, 0.03, 0.025], "hiding": 0.25, "size": 0.02 },
+        "ochre": { "color": [0.66, 0.42, 0.08], "hiding": 0.6, "size": 0.012 },
+        "slate": { "color": [0.3, 0.42, 0.5], "hiding": 0.55, "size": 0.03 },
+        "chalk": { "color": [0.82, 0.78, 0.68], "hiding": 0.9, "size": 0.018 },
+        "sumi": { "color": [0.12, 0.13, 0.15], "size": 0.034 },
+        "lake": { "source": "Rijksmuseum RP-D-00-49 (CC0), red of its commonest band over that of its bare paper. Hiding estimated", "color": [0.37, 0.12, 0.15], "hiding": 0.3, "size": 0.022 },
+        "verdigris": { "base": "lake", "source": "The same sheet, its green", "color": [0.29, 0.45, 0.39], "hiding": 0.5 },
+        "smalt": { "base": "lake", "source": "The same sheet, its blue", "color": [0.41, 0.59, 0.71], "hiding": 0.5 }
+    },
     "material_marbling_throw": {
-        "indigo": { "color": [0.02, 0.035, 0.11], "hiding": 0.3, "drop": 0.03, "least": 0.4, "cover": 0.9, "rings": 1 },
-        "madder": { "color": [0.42, 0.03, 0.025], "hiding": 0.25, "drop": 0.02, "least": 0.3, "cover": 0.35, "rings": 1 },
-        "ochre": { "color": [0.66, 0.42, 0.08], "hiding": 0.6, "drop": 0.012, "least": 0.25, "cover": 0.18, "rings": 1 },
-        "slate": { "color": [0.3, 0.42, 0.5], "hiding": 0.55, "drop": 0.03, "least": 0.25, "cover": 0.62, "rings": 1 },
-        "chalk": { "color": [0.82, 0.78, 0.68], "hiding": 0.9, "drop": 0.018, "least": 0.2, "cover": 0.3, "rings": 1 },
-        "sumi": { "color": [0.12, 0.13, 0.15], "drop": 0.17, "least": 0.6, "cover": 0.35, "rings": 25 }
+        "indigo_ground": { "drops": ["indigo"], "least": 0.4, "cover": 0.9 },
+        "madder_spots": { "drops": ["madder"], "least": 0.3, "cover": 0.35 },
+        "ochre_spots": { "drops": ["ochre"], "least": 0.25, "cover": 0.18 },
+        "slate_spots": { "drops": ["slate"], "least": 0.25, "cover": 0.62 },
+        "chalk_spots": { "drops": ["chalk"], "least": 0.2, "cover": 0.3 },
+        "ink_and_water": { "drops": [{ "base": "gall", "size": 0.034 }, "sumi"], "repeats": 11, "least": 0.6, "cover": 0.35 },
+        "lake_ground": { "drops": [{ "base": "lake", "size": 0.03 }], "least": 0.4, "cover": 0.95 },
+        "verdigris_rows": { "drops": ["gall", "verdigris"], "least": 0.95, "pitch": [0.025, 0.078], "stray": 0.0005 },
+        "lake_rows": { "base": "verdigris_rows", "drops": ["gall", { "base": "lake", "size": 0.02 }], "place": [0.01, 0.0156] },
+        "gall_rows": { "base": "verdigris_rows", "drops": [{ "base": "gall", "size": 0.022 }], "place": [0.02, 0.0312] },
+        "smalt_rows": { "base": "verdigris_rows", "drops": ["gall", "smalt"], "place": [0.005, 0.0468] },
+        "poppies": {
+            "source": "Flowers of a Turkish hatip sheet, four colors let fall one into the other. Sizes estimated",
+            "drops": [
+                { "base": "gall", "size": 0.02 },
+                { "base": "madder", "size": 0.024 },
+                { "base": "ochre", "size": 0.009 },
+                { "base": "indigo", "size": 0.004 }
+            ],
+            "least": 0.95,
+            "pitch": [0.05, 0.05],
+            "stray": 0.0008
+        }
+    },
+    "material_marbling_comb": {
+        "rake": { "source": "Bands of RP-D-00-49 run the whole 239 mm of the sheet and lean about 1 in 7, which this pull and reach give between teeth 30 mm apart, drawn there and back", "gaps": [{ "width": 0.06 }], "pull": 0.15, "reach": 0.012 },
+        "rake_back": { "base": "rake", "place": 0.03, "direction": 3.14159 },
+        "fine_comb": { "source": "RP-D-00-49 at 0.1035 mm a pixel. Drag fitted on two bands to 0.03 mm", "gaps": [{ "width": 0.0058 }], "stray": 0.0004, "pull": 0.0044, "reach": 0.00062, "thread": 0.00015, "direction": 1.5708 },
+        "uneven_comb": {
+            "source": "Rijksmuseum RP-D-00-33 (CC0) at 0.1035 mm a pixel. Drag fitted on two of its wide arches to 0.1 and 0.24 mm",
+            "gaps": [{ "width": 0.0155 }, { "width": 0.007 }, { "width": 0.007 }, { "width": 0.0073 }],
+            "stray": 0.0003,
+            "pull": 0.013,
+            "reach": 0.0026,
+            "thread": 0.00015,
+            "direction": 1.5708
+        },
+        "close_comb": { "base": "fine_comb", "source": "Half the teeth of the fine comb, estimated", "gaps": [{ "width": 0.003 }], "stray": 0.0001, "pull": 0.005, "reach": 0.0006, "thread": 0.0 },
+        "bouquet": { "source": "Two rows of teeth half a gap apart, the second half a sway behind. Estimated", "gaps": [{ "width": 0.036 }], "pull": 0.012, "reach": 0.0035, "direction": 1.5708, "wave": 0.009, "wavelength": 0.036 },
+        "bouquet_second_row": { "base": "bouquet", "place": 0.018, "wave": -0.009 },
+        "petals": {
+            "source": "A stylus drawn inward four times through each flower. Estimated",
+            "path": {
+                "waypoints": [
+                    { "name": "above", "position": [0.0, -0.021, 0.0], "from": 4294967295 },
+                    { "name": "above_heart", "position": [0.0, -0.004, 0.0], "from": 0 },
+                    { "name": "below", "position": [0.0, 0.021, 0.0], "from": 4294967295 },
+                    { "name": "below_heart", "position": [0.0, 0.004, 0.0], "from": 2 },
+                    { "name": "left", "position": [-0.021, 0.0, 0.0], "from": 4294967295 },
+                    { "name": "left_heart", "position": [-0.004, 0.0, 0.0], "from": 4 },
+                    { "name": "right", "position": [0.021, 0.0, 0.0], "from": 4294967295 },
+                    { "name": "right_heart", "position": [0.004, 0.0, 0.0], "from": 6 }
+                ],
+                "period": [0.05, 0.05]
+            },
+            "reach": 0.003
+        }
     },
     "material_marbling": {
-        "stone": { "source": "Order of throwing from the trade, a dark ground color first and the widest spots last. Colors, sizes and shares estimated", "colors": ["indigo", "madder", "ochre", "slate"], "drift": 0.0022, "reach": 0.018, "strength": 1.0 },
-        "nonpareil": { "base": "stone", "colors": ["indigo", "madder", "ochre", "chalk"], "combs": ["rake", "fine_comb"], "seed": 1 },
-        "peacock": { "base": "nonpareil", "combs": ["rake", "fine_comb", "bouquet"], "seed": 2 },
+        "stone": { "source": "Order of throwing from the trade, a dark ground color first and the widest spots last. Colors, sizes and shares estimated", "throws": ["indigo_ground", "madder_spots", "ochre_spots", "slate_spots"], "drift": 0.0022, "reach": 0.018, "strength": 1.0 },
+        "nonpareil": { "source": "Rijksmuseum RP-D-00-49, colors in rows 78 mm from set to set", "throws": ["lake_ground", "verdigris_rows", "lake_rows", "gall_rows", "smalt_rows"], "combs": ["rake", "rake_back", "fine_comb"], "strength": 1.0, "seed": 1 },
+        "uneven_nonpareil": { "source": "Rijksmuseum RP-D-00-33. Shares of its colors estimated", "throws": ["lake_ground", "ochre_spots", "slate_spots", { "base": "chalk_spots", "drops": [{ "base": "gall", "size": 0.018 }] }], "combs": ["rake", "rake_back", "uneven_comb"], "strength": 1.0, "seed": 2 },
+        "peacock": { "synonyms": ["bouquet"], "base": "uneven_nonpareil", "source": "Bouquet comb drawn through a close nonpareil. Sizes estimated", "combs": ["rake", "rake_back", "close_comb", "bouquet", "bouquet_second_row"], "seed": 1 },
+        "turkish_flowers": { "synonyms": ["hatip", "ebru"], "source": "Drops let fall into one another on a stone ground, then drawn into petals. Sizes estimated", "throws": [{ "base": "slate_spots", "cover": 0.9 }, "poppies"], "combs": ["petals"], "strength": 1.0, "seed": 3 },
         "spanish": { "base": "stone", "rocking": 0.45, "band": 0.014, "direction": 0.6, "seed": 4 },
-        "suminagashi": { "source": "Ink and clear drops let fall in turn at one place, then moved by breath. Sizes estimated", "colors": ["sumi"], "drift": 0.02, "reach": 0.09, "strength": 0.6, "seed": 3 }
+        "suminagashi": { "source": "Ink and clear drops let fall in turn at one place, then moved by breath. Sizes estimated", "throws": ["ink_and_water"], "drift": 0.02, "reach": 0.09, "strength": 0.6, "seed": 3 }
     }
 }
