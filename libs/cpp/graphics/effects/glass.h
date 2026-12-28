@@ -152,4 +152,19 @@ struct Glass {
         };
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto beveled(const Shape_contour contour, const float bezel, const float thickness, const float pixel) -> Glass_form {
+    const float share = metal::saturate(bezel / pixel);
+    const auto height = [&](const float step) {
+        const float edge = metal::smoothstep(0.0F, 1.0F, 1.0F + metal::min(contour.distance + step * pixel, 0.0F) / metal::max(bezel, pixel));
+        return thickness * metal::mix(1.0F, metal::sqrt(1.0F - edge * edge), share);
+    };
+    const float3 heights(height(-0.5F), height(0.0F), height(0.5F));
+    const float2 fall = 2.0F * (heights.xy - heights.yz) / pixel;
+    const float bend = fall.y - fall.x;
+    const Lens_surface surface{metal::normalize(float3(0.5F * (fall.x + fall.y) * contour.slope, 1.0F)), metal::dot(heights, float3(0.25F, 0.5F, 0.25F))};
+    return {contour.distance, contour.slope, surface, bend * bend / 3.0F, shape_coverage(contour.distance, pixel)};
+}
 #endif

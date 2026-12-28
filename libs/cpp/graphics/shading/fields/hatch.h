@@ -6,7 +6,6 @@
 #ifdef __METAL_VERSION__
 #include "coverage.h"
 #include "graphics/shading/numerics/iteration.h"
-#include "lines.h"
 #include "noise.h"
 #include "signed_distance.h"
 #endif
