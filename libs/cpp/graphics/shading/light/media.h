@@ -225,7 +225,7 @@ struct Medium {
     metal::vec<float, N> emission = metal::vec<float, N>(0.0F);
 
     static constexpr constant int lanes = N;
-    static constexpr constant float2 van_de_hulst(0.139F, 1.17F);
+    static constexpr constant float2 van_de_hulst = float2(0.139F, 1.17F);
 
     auto extinction() const -> metal::vec<float, N> { return absorption + scattering; }
 

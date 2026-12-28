@@ -251,7 +251,7 @@ struct Microfacets {
     float3 variance;
 
     static constexpr constant float smoothest_variance = FLT_EPSILON;
-    static constexpr constant float2 turned_spread(1.014F, -0.887F);
+    static constexpr constant float2 turned_spread = float2(1.014F, -0.887F);
     static constexpr constant float coat_blur = 0.132F;
 
     auto tensor(const metal::float3x3 frame) const -> metal::float3x3 {

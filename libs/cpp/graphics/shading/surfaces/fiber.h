@@ -90,10 +90,10 @@ struct Fiber {
     float3 axis;
     float3 normal;
 
-    static constexpr constant float3 longitudinal_roughness_fit(0.726F, 0.812F, 3.7F);
-    static constexpr constant float3 azimuthal_roughness_fit(0.265F, 1.194F, 5.372F);
+    static constexpr constant float3 longitudinal_roughness_fit = float3(0.726F, 0.812F, 3.7F);
+    static constexpr constant float3 azimuthal_roughness_fit = float3(0.265F, 1.194F, 5.372F);
     static constexpr constant float absorption_fit[] = {0.245F, 5.574F, -10.73F, 2.532F, -0.215F, 5.969F};
-    static constexpr constant metal::float2x3 melanin_absorption(float3(0.419F, 0.697F, 1.37F), float3(0.187F, 0.4F, 1.05F));
+    static constexpr constant metal::float2x3 melanin_absorption = metal::float2x3(float3(0.419F, 0.697F, 1.37F), float3(0.187F, 0.4F, 1.05F));
 
     static auto absorbing(const float3 color, const float spread) -> float3 {
         const float crossed = fold(Steps<sizeof(absorption_fit) / sizeof(float)>(), 0.0F, [&](const uint power, const float held) { return held * spread + absorption_fit[power]; });
