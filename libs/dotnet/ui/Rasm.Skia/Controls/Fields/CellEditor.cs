@@ -130,9 +130,9 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
     private View Drawn(CellGrid<T> grid, PlotPlane fit, BuildContext context) {
         PlotPlane plane = Navigation.Bind(static navigate => navigate.Plane.Value).IfNone(fit);
         Option<CellPen<T>> pen = Pen.Value.Filter(_ => Value.Settable);
-        ImageSource cells = context.Remembered(new CellColors(grid, Color, Ground, context.Theme.Over(context.Tier, None).Inked(Ink.Strong)), CellColors.Drawn);
-        Seq<Positioned> ground = Seq(
-                new Positioned(Vector2.Zero, new Image(cells) { Rules = ImageRules.Default with { Rendering = ImageRendering.Pixelated } }) { Span = new Vector2(grid.Columns, grid.Rows) })
+        Option<ImageSource> cells = context.Remembered(new CellColors(grid, Color, Ground, context.Theme.Over(context.Tier, None).Inked(Ink.Strong)), CellColors.Drawn);
+        Seq<Positioned> ground = cells.ToSeq().Map(source =>
+                new Positioned(Vector2.Zero, new Image(source) { Rules = ImageRules.Default with { Rendering = ImageRendering.Pixelated } }) { Span = new Vector2(grid.Columns, grid.Rows) })
             + toSeq(PhysicalAxis.Items).Bind(static axis => Seq<Positioned>(
                 new Mark(new Figure.Grid(axis) { Major = false }) { Style = StyleRole.GridFine, Inspect = false },
                 new Mark(new Figure.Grid(axis)) { Style = StyleRole.Grid, Inspect = false }))
@@ -177,15 +177,16 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
     private static Mark Marked(Figure figure) => new(figure) { Style = StyleRole.Selection, Inspect = false };
 
     private sealed record CellColors(CellGrid<T> Grid, Option<Func<T, Option<Unicolour>>> Color, T Ground, Unicolour Ink) {
-        internal static ImageSource Drawn(CellColors held) {
+        internal static Option<ImageSource> Drawn(CellColors held) {
             FrozenDictionary<T, SKColorF> palette = held.Grid.Cells.Distinct().ToFrozenDictionary(static kind => kind,
                 kind => held.Of(kind).Map(static color => color.ToSKColorF()).IfNone(SKColorF.Empty));
             SKColorF[] colors = [.. held.Grid.Cells.Select(kind => palette[kind])];
             Span<float> lanes = MemoryMarshal.Cast<SKColorF, float>(colors.AsSpan());
             using SpanOwner<Half> pixels = SpanOwner<Half>.Allocate(lanes.Length);
             TensorPrimitives.ConvertToHalf(lanes, pixels.Span);
-            return new ImageSource.Still(SKImage.FromPixelCopy(
-                new SKImageInfo(held.Grid.Columns, held.Grid.Rows, SKColorType.RgbaF16, SKAlphaType.Unpremul, SKColorSpace.CreateSrgb()), MemoryMarshal.AsBytes(pixels.Span)));
+            using SKColorSpace space = SKColorSpace.CreateSrgb();
+            return Optional(SKImage.FromPixelCopy(new SKImageInfo(held.Grid.Columns, held.Grid.Rows, SKColorType.RgbaF16, SKAlphaType.Unpremul, space),
+                MemoryMarshal.AsBytes(pixels.Span))).Map<ImageSource>(static image => new ImageSource.Still(image));
         }
 
         private Option<Unicolour> Of(T kind)
