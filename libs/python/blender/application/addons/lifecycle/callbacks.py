@@ -13,8 +13,8 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.lifetimes import Handlers, timed
+from rasm.addons.settings.definitions import group_targets, property_definitions
 from rasm.datablocks.errors import BlenderReason, bpy_call
-from rasm.datablocks.rna.definitions import annotated, group_targets
 from rasm.datablocks.rna.messages import subscribe_rna
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.records.faults import Fault, Outcome
@@ -92,7 +92,7 @@ class Subscription(msgspec.Struct, frozen=True):
         if self.names is not None:
             return tuple((owner, name) for name in self.names)
         if issubclass(owner, bpy.types.PropertyGroup):
-            return tuple((group, name) for group in reachable((owner,), group_targets) for name in annotated(group))
+            return tuple((group, name) for group in reachable((owner,), group_targets) for name in property_definitions(group))
         return tuple((owner, prop.identifier) for prop in rna_definition(owner).properties if prop.identifier != "rna_type")
 
     @contextmanager

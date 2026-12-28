@@ -18,11 +18,11 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Startup
 from rasm.addons.registration.declarations import Declarations
+from rasm.addons.settings.definitions import property_definitions
 from rasm.addons.settings.forms import hosted, PropertyCallbacks, scoped_form, Update
 from rasm.addons.settings.presets import skipped_paths
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import node_trees
-from rasm.datablocks.rna.definitions import annotated
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import parsed_path, rna, RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
@@ -85,7 +85,7 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         return (
             parsed_path(key)
             .to_option()
-            .filter(lambda path: bool(path) and path[0] in annotated(self.form))
+            .filter(lambda path: bool(path) and path[0] in property_definitions(self.form))
             .to_result_with(lambda: Fault.of(Reason.ABSENT, self.form, member=key))
             .bind(lambda path: Descriptor.resolve(self.form, path, bpy.types.Property))
             .map(member)

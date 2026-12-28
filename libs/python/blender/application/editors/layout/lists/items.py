@@ -21,9 +21,9 @@ from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
 from rasm.addons.registration.lifetimes import hook_draw
 from rasm.addons.settings.attachments import Attached, attached_property, Attachment
+from rasm.addons.settings.definitions import property_definitions, replaced_keywords
 from rasm.addons.settings.forms import PropertyCallbacks
 from rasm.datablocks.operators import OperatorFunction
-from rasm.datablocks.rna.definitions import annotated, replaced_keywords
 from rasm.datablocks.rna.paths import rna
 from rasm.datablocks.rna.structs import BpyStruct, path_from_context, RnaOwner
 from rasm.editors.layout.buttons import draw_button, operator_button
@@ -232,7 +232,7 @@ class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: BpySt
             return attachment.bound(addon).bind(
                 lambda attached: accumulated(
                     Property(target=Member(root=attached.form, path=(member,)), keywords={"text": ""}).drawn(addon).map(lambda draw: partial(draw_grouped, attached, draw))
-                    for member in annotated(attached.form)
+                    for member in property_definitions(attached.form)
                 )
             )
 
@@ -299,11 +299,11 @@ class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: BpySt
                     sorts.prop(ui, "use_filter_sort_reverse", toggle=True, icon_only=True, icon="SORT_DESC" if ui.use_filter_sort_reverse else "SORT_ASC")
 
                 if isinstance(filters := self.filters, Some):
-                    for member in annotated(filters.value):
+                    for member in property_definitions(filters.value):
                         layout.prop(ui, member)
 
             filtering = {"filter_items": filter_items} if dragging or self.where.is_some() or order.is_some() else {}
-            declared = self.filters.map(lambda form: {"__annotations__": annotated(form), "draw_filter": draw_filter}).default_value({})
+            declared = self.filters.map(lambda form: {"__annotations__": property_definitions(form), "draw_filter": draw_filter}).default_value({})
             return type(name, (bpy.types.UIList,), {"bl_idname": name, "draw_item": draw_item, **filtering, **declared})
 
         return combined(cells, icon, item_property(self.order, fixed, bpy.types.Property)).outcome.map(lambda parts: (classed(parts),))

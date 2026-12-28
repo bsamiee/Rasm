@@ -14,6 +14,8 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 from rasm.image_data.sources.tags import Tag
+from rasm.rasters.geometry.frames import Quad, StMap
+from rasm.rasters.geometry.panoramas import PanoramaView
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
@@ -22,8 +24,8 @@ from rasm.addons.operators.operator import Call, Invoke, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached
+from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.ids.references import IdReference
-from rasm.datablocks.rna.definitions import annotated
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import written
@@ -41,8 +43,6 @@ from rasm.nodes.controls.images import Generated
 from rasm.rasters.color.calibration import Colors
 from rasm.rasters.color.charts import ChartPlacement, Clipped, Finding, PublishedChart, Reversed, Skewed, Wide
 from rasm.rasters.files.images import ImageFile
-from rasm.rasters.geometry.frames import Quad, StMap
-from rasm.rasters.geometry.panoramas import PanoramaView
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash
 from rasm.review.calibration.patches import ChartImage, Charting, Need, PlacedChart
@@ -324,7 +324,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             def owner(context: bpy.types.Context) -> Option[bpy.types.Image]:
                 return self.charting.shown(addon, context).map(lambda images: images[0])
 
-            return Ok(tuple(Property(target=Member(root=self.charting.charts, path=(name,), reach=Some(owner))) for name in annotated(ChartImage)))
+            return Ok(tuple(Property(target=Member(root=self.charting.charts, path=(name,), reach=Some(owner))) for name in property_definitions(ChartImage)))
 
         return (
             Layout(builder=Some(properties)),

@@ -18,7 +18,7 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
-from rasm.datablocks.rna.definitions import annotated
+from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import assigned
@@ -83,7 +83,7 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True):
 
     def declarations(self, addon: Addon) -> Outcome[Declarations]:
         """Returns the scopes, the clipping and contour tints, the pixel values, the loupe, and their keys."""
-        triggers: tuple[RedrawTrigger, ...] = (READ[addon], *((SETTINGS, name) for name in annotated(ScopeSettings)))
+        triggers: tuple[RedrawTrigger, ...] = (READ[addon], *((SETTINGS, name) for name in property_definitions(ScopeSettings)))
 
         def switched() -> Outcome[None]:
             PreviewQueue.invalidate(addon, scene=bpy.context.scene)

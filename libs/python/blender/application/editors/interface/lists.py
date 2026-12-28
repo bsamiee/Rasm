@@ -22,10 +22,10 @@ from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.addons.registration.lifetimes import hook_draw
 from rasm.addons.settings.attachments import attached_property
+from rasm.addons.settings.definitions import property_definitions, replaced_keywords
 from rasm.addons.settings.forms import PropertyCallbacks
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.conditions import Condition
-from rasm.datablocks.rna.definitions import annotated, replaced_keywords
 from rasm.datablocks.rna.structs import BpyStruct, path_from_context, struct_at
 from rasm.datablocks.rna.values import assign
 from rasm.editors.interface.buttons import Button
@@ -307,10 +307,10 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
                     sorts = line.row(align=True)
                     sorts.prop(ui, "use_filter_sort_alpha", toggle=True, icon_only=True)
                     sorts.prop(ui, "use_filter_sort_reverse", toggle=True, icon_only=True, icon="SORT_DESC" if ui.use_filter_sort_reverse else "SORT_ASC")
-                seq.iter(partial(layout.prop, ui))(() if self.filters is None else annotated(self.filters))
+                seq.iter(partial(layout.prop, ui))(() if self.filters is None else property_definitions(self.filters))
 
             filtering = {"filter_items": filter_items} if drag is not None or self.where is not None or order is not None else {}
-            declared = {} if self.filters is None else {"__annotations__": annotated(self.filters), "draw_filter": draw_filter}
+            declared = {} if self.filters is None else {"__annotations__": property_definitions(self.filters), "draw_filter": draw_filter}
             return (type(name, (bpy.types.UIList,), {"bl_idname": name, "draw_item": draw_item, **filtering, **declared}),)
 
         return combined(drawing(addon, self.cells), _item_property(prop, self.icon_value, bpy.types.IntProperty), _item_property(prop, self.sort_by, bpy.types.Property)).map(classed)

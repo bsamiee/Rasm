@@ -12,8 +12,8 @@ import bpy
 from expression import Option, option, Some
 
 from rasm.addons.addon import Addon
+from rasm.addons.settings.definitions import annotated_subclass, group_target, group_targets, property_definitions, replaced_keywords
 from rasm.datablocks.ids.references import embedding_id, IdReference
-from rasm.datablocks.rna.definitions import annotated, annotated_subclass, group_target, group_targets, replaced_keywords
 from rasm.datablocks.rna.enums import EnumRow
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.records.faults import Outcome
@@ -113,18 +113,19 @@ def needs_hosting(form: type, /) -> bool:
     """Whether a class already exposes the property definitions and callbacks Blender can register directly."""
     declared = vars(form).get("__annotations__", {})
     return any(
-        declared.get(name) is not definition or any(_callback_needs_hosting(callback, keyword) for keyword, callback in definition.keywords.items()) for name, definition in annotated(form).items()
+        declared.get(name) is not definition or any(_callback_needs_hosting(callback, keyword) for keyword, callback in definition.keywords.items())
+        for name, definition in property_definitions(form).items()
     )
 
 
 def hosted_annotations(form: type, /, *, remap: Mapping[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = MappingProxyType({})) -> dict[str, bpy.props._PropertyDeferred]:
     """Returns fresh hosted property definitions for `form`, remapping pointer/collection targets without mutating `form.__annotations__`."""
-    return {name: hosted(definition, remap=remap) for name, definition in annotated(form).items()}
+    return {name: hosted(definition, remap=remap) for name, definition in property_definitions(form).items()}
 
 
 def with_callbacks[T: BpyStruct](form: type[T], /, **callbacks: PropertyCallbacks | PropertyCallbacks[T]) -> type[T]:
     """Return a form whose named properties take the callbacks, leaving the class it derives from as it was."""
-    held = annotated(form)
+    held = property_definitions(form)
     return annotated_subclass(form, form.__name__, {name: replaced_keywords(held[name], bound) for name, bound in callbacks.items()})
 
 
@@ -146,7 +147,7 @@ def scoped_form[G: bpy.types.PropertyGroup](
     groups: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = {}
 
     def rebuilt[P: bpy.types.PropertyGroup](group: type[P], bindings: Mapping[str, PropertyCallbacks[Never]], /) -> type[P]:
-        fresh = {name: hosted(definition, remap=groups, callbacks=bindings.get(name), update=update) for name, definition in annotated(group).items()}
+        fresh = {name: hosted(definition, remap=groups, callbacks=bindings.get(name), update=update) for name, definition in property_definitions(group).items()}
         return annotated_subclass(group, scoped_group_name(addon, group, scope=scope), fresh)
 
     ordered = tuple(graphlib.TopologicalSorter(dependencies).static_order())

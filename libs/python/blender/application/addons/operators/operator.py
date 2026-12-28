@@ -16,10 +16,10 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult, Report
 from rasm.addons.registration.declarations import Declarations
+from rasm.addons.settings.definitions import property_definitions
 from rasm.addons.settings.forms import hosted_annotations, PropertyCallbacks, scoped_form, with_callbacks
 from rasm.datablocks.errors import BlenderReason, report
 from rasm.datablocks.rna.conditions import Condition
-from rasm.datablocks.rna.definitions import annotated
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned
 from rasm.records.faults import combined, Fault, Outcome, Reason
@@ -180,7 +180,7 @@ class Operator[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](OperatorTyp
         """Setting a search popup edits and an enum button describes, the form's one enum while none is stated."""
         if self.primary is not None:
             return Some(self.primary)
-        match tuple(name for name, definition in annotated(self.form).items() if definition.function is bpy.props.EnumProperty) if self.form is not None else ():
+        match tuple(name for name, definition in property_definitions(self.form).items() if definition.function is bpy.props.EnumProperty) if self.form is not None else ():
             case (name,):
                 return Some(name)
             case _:
@@ -232,7 +232,7 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
         base: type[bpy.types.Operator], namespace: Mapping[str, object], /, *mixins: type, properties: Mapping[str, bpy.props._PropertyDeferred] = MappingProxyType({})
     ) -> type[bpy.types.Operator]:
         """Derive the class Blender registers, declaring its inherited properties on itself."""
-        fields = {name: definition for form in (base, *reversed(mixins)) for name, definition in annotated(form).items()}
+        fields = {name: definition for form in (base, *reversed(mixins)) for name, definition in property_definitions(form).items()}
         return type(base.__name__, (*mixins, base), {**namespace, "__annotations__": {**fields, **properties}})
 
     # --- [CALLBACKS]

@@ -17,8 +17,8 @@ from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import PopupTarget
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
 from rasm.addons.settings.attachments import Attached
+from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.rna.conditions import Condition, satisfied
-from rasm.datablocks.rna.definitions import annotated
 from rasm.datablocks.rna.structs import BpyStruct, context_member, is_collection, path_from_context, rna_definition, struct_at
 from rasm.datablocks.snapshots.storage import PropertyOwner
 from rasm.editors.layout.buttons import Opens, OperatorButton
@@ -291,7 +291,7 @@ def field_rows(struct: type[BpyStruct], key: Identifier, replacements: Mapping[s
             case _:
                 return (Property(target=member),)
 
-    declared = tuple(row for name, deferred in annotated(struct).items() if "HIDDEN" not in deferred.keywords.get("options", ()) for row in field(name, deferred))
+    declared = tuple(row for name, deferred in property_definitions(struct).items() if "HIDDEN" not in deferred.keywords.get("options", ()) for row in field(name, deferred))
     custom = issubclass(struct, bpy.types.ID) and not issubclass(struct, (bpy.types.PropertyGroup, bpy.types.AddonPreferences))
     return (*declared, *((Section(key=f"{key}_custom_properties", title=Some(rna_prop_ui.PropertyPanel.bl_label), rows=(partial(customized, struct),)),) if custom else ()))
 

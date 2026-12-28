@@ -26,10 +26,10 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
+from rasm.addons.settings.definitions import property_definitions
 from rasm.addons.settings.forms import PropertyCallbacks
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.definitions import annotated
 from rasm.datablocks.rna.enums import enum_items, EnumItem, IconedItem, items_or_none
 from rasm.datablocks.rna.paths import rna, RnaPath
 from rasm.datablocks.rna.structs import context_member
@@ -294,7 +294,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def triggers(self, addon: Addon) -> tuple[RedrawTrigger, ...]:
         """Returns a refresh per browser field and the stored render signal."""
-        return (*((self.browsing, name) for name in annotated(Browsing)), RenderHistory.signal[addon], HandlerTrigger(ids=(bpy.types.Scene, bpy.types.Image)))
+        return (*((self.browsing, name) for name in property_definitions(Browsing)), RenderHistory.signal[addon], HandlerTrigger(ids=(bpy.types.Scene, bpy.types.Image)))
 
     # --- [COMMANDS]
 

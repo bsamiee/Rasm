@@ -15,9 +15,9 @@ from rasm.addons.operators.operator import Call, OperatorType
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached, Attachment
+from rasm.addons.settings.definitions import property_definitions
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.ids.scopes import Scoped
-from rasm.datablocks.rna.definitions import annotated
 from rasm.datablocks.rna.structs import BpyStruct, context_member, resolve_path, rna_definition
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import PropertyOwner
@@ -85,7 +85,7 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
         stem, form = self.attachment.key, self.attachment.form
 
         def locked() -> type[FieldLock]:
-            field = bpy.props.EnumProperty(name="Member", description="Member to lock or unlock", items=tuple((name, name, "") for name in annotated(form)), options={"HIDDEN"})
+            field = bpy.props.EnumProperty(name="Member", description="Member to lock or unlock", items=tuple((name, name, "") for name in property_definitions(form)), options={"HIDDEN"})
             return type(f"{form.__name__}Lock", (FieldLock,), {"__annotations__": {"field": field}})
 
         locking = self.presets.map(lambda _: {StoreCommand.LOCK: StoreCommand.LOCK.command(stem, locked(), self.lock_value)}).default_value(dict[StoreCommand, OperatorType]())
@@ -197,7 +197,7 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
         listing(layout, holder, context)
 
         def drawn_locks(host: PropertyOwner, lock: OperatorType) -> None:
-            kept, group, declared = attached.locks(host), attached.struct(host), annotated(attached.form)
+            kept, group, declared = attached.locks(host), attached.struct(host), property_definitions(attached.form)
             locks = addon.log.to_option(kept).default_value(frozenset())
 
             def drawn_lock(prop: bpy.types.Property) -> None:

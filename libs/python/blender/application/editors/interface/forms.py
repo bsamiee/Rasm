@@ -19,9 +19,9 @@ from rasm.addons.operators.operator import Call, Draw, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
 from rasm.addons.settings.attachments import Attached, Attachment
+from rasm.addons.settings.definitions import property_definitions
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.ids.scopes import Scoped
-from rasm.datablocks.rna.definitions import annotated
 from rasm.datablocks.rna.structs import BpyStruct, context_member, path_from_context, resolve_path, rna_definition
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import PropertyOwner
@@ -151,7 +151,7 @@ class Form(msgspec.Struct, frozen=True, dict=True):
 
     def _draw_locks(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
         for attached, host in addon.log.to_option(self.held(addon, context)).to_list():
-            locks, declared = addon.log.to_option(attached.locks(host)).default_value(frozenset()), annotated(attached.form)
+            locks, declared = addon.log.to_option(attached.locks(host)).default_value(frozenset()), property_definitions(attached.form)
             for prop in rna_definition(attached.struct(host)).properties:
                 if (name := prop.identifier) in declared:
                     icon = "LOCKED" if name in locks else "UNLOCKED"
@@ -278,7 +278,7 @@ def fields(struct: type[BpyStruct], key: Identifier, controls: Mapping[str, Call
             case _:
                 return (Property(path),)
 
-    return tuple(item for name, definition in annotated(struct).items() if "HIDDEN" not in definition.keywords.get("options", ()) for item in field(name, definition))
+    return tuple(item for name, definition in property_definitions(struct).items() if "HIDDEN" not in definition.keywords.get("options", ()) for item in field(name, definition))
 
 
 def reset_group(group: bpy.types.PropertyGroup, /) -> bool:

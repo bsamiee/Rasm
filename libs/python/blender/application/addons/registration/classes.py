@@ -13,10 +13,10 @@ from expression import Error, Ok
 from expression.extra.result import catch
 
 from rasm.addons.addon import Addon
+from rasm.addons.settings.definitions import annotated_subclass, group_target, property_definitions
 from rasm.addons.settings.forms import hosted, scoped_group_name
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import operator_type
-from rasm.datablocks.rna.definitions import annotated, annotated_subclass, group_target
 from rasm.records.faults import completed, Fault, Outcome
 from rasm.records.traversal import reachable
 
@@ -70,7 +70,7 @@ def entered(addon: Addon, stack: ExitStack, items: tuple[type | Interface | Abst
     """
     classes = dict.fromkeys(item for item in items if isinstance(item, type))
     panels = {getattr_static(panel, "bl_idname", panel.__name__): panel for panel in classes if issubclass(panel, bpy.types.Panel)}
-    annotations = cache(annotated)
+    annotations = cache(property_definitions)
     prefix = f"{addon.manifest.id.upper()}_"
 
     @cache

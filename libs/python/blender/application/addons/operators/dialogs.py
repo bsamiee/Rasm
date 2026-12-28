@@ -13,7 +13,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import Body, Call, Draw
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
-from rasm.datablocks.rna.definitions import annotated
+from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.rna.structs import addon_preferences, context_member, rna_definition
 from rasm.datablocks.rna.writes import written
 from rasm.records.faults import combined, Outcome
@@ -160,7 +160,7 @@ class Popup[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct
             draw(layout, context, properties, addon)
         else:
             form = body.definition.form
-            declared = annotated(form) if form is not None else {}
+            declared = property_definitions(form) if form is not None else {}
             shown = self.fields if self.fields is not None else (prop.identifier for prop in rna_definition(properties).properties if prop.identifier in declared and not prop.is_hidden)
             seq.iter(lambda name: layout.prop(properties, name))(shown)
         if self.suppressible and _declared(addon, self.flag(body.definition.key)).is_some():
