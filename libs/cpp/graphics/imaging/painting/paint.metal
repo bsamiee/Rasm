@@ -34,6 +34,7 @@ constexpr constant float grain_surroundings = 4.0e-4F;
 constexpr constant float crowding MEANING("Depth of paint whose grains lie too close to move on, over that of its dry film. Fitted to washes that grain by 15 to 25 % in scans") = 1.5F;
 constexpr constant float lodging MEANING("Micrometers of the grain that stays between the fibers where it sank as often as it slides into a hollow. Fitted to how much 131 watercolors of 11 pigments "
                                          "grain, as Bruce MacEvoy rates them") = 1.5F;
+constexpr constant float stroke_settling MEANING("Seconds in which a stroke of a clip turns to what the picture shows now, grows where it is new and goes where nothing needs it") = 0.25F;
 constexpr constant uint stroke_planes = 2U;
 constexpr constant uint stroke_side = 2U * imaging_paint_limit_reach + 1U;
 constexpr constant uint stroke_colors = 2U;
