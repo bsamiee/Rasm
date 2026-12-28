@@ -46,9 +46,9 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
     private Option<int> Bed
         => Outer.Bind(outer => Drawing.Match(Some: drawing => drawing.Read(Design).Map(static drawn => drawn.bed), None: () => outer.joint)).Map(static joint => int.Max(0, (int)joint - 1));
 
-    internal Field<MaterialDesign, double> Length => Sized("Length", static (ref material_units units) => ref units.size.X);
+    internal Field<MaterialDesign, double> Length => Sized("Length", Smallest, static (ref material_units units) => ref units.size.X);
 
-    internal Field<MaterialDesign, double> Height => Sized("Height", static (ref material_units units) => ref units.size.Y);
+    internal Field<MaterialDesign, double> Height => Sized("Height", Smallest, static (ref material_units units) => ref units.size.Y);
 
     internal Field<MaterialDesign, double> Beside => Jointed("Upright joint", Bed.Map(static _ => 0), static (ref material_units units) => ref units.joint.X);
 
@@ -62,9 +62,9 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
         }
     }
 
-    private Field<MaterialDesign, double> Sized(string name, MaterialMember<material_units, float> side) {
+    private Field<MaterialDesign, double> Sized(string name, double least, MaterialMember<material_units, float> side) {
         MaterialControl<float> control = Units.Control(side);
-        return Measured(name, control, Smallest, (design, length) => design.Edit(control.Set((float)length)));
+        return Measured(name, control, least, (design, length) => design.Edit(control.Set((float)length)));
     }
 
     private Field<MaterialDesign, double> Jointed(string name, Option<int> row, MaterialMember<material_units, float> gap)
@@ -78,10 +78,7 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
                         most = float.Max(held.most, (float)width),
                     })));
             },
-            None: () => {
-                MaterialControl<float> control = Units.Control(gap);
-                return Measured(name, control, 0d, (design, width) => design.Edit(control.Set((float)width)));
-            });
+            None: () => Sized(name, 0d, gap));
 
     private Field<MaterialDesign, double> Measured(string name, MaterialControl<float> control, double least, Func<MaterialDesign, double, Fin<MaterialDesign>> write) {
         Option<Field<MaterialDesign>> listed = control.Field(Design);
