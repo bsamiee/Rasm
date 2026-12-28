@@ -81,30 +81,21 @@ struct Unroll_results {
     ON_ClassArray<ON_SimpleArray<ON_Curve*>> curves{};
     ON_ClassArray<ON_SimpleArray<ON_3dPoint>> points{};
     ON_ClassArray<ON_SimpleArray<ON_TextDot*>> dots{};
-    bool collected{};
 
     Unroll_results() = default;
     Unroll_results(const Unroll_results&) = delete;
     auto operator=(const Unroll_results&) -> Unroll_results& = delete;
 
     ~Unroll_results() {
-        const auto written = collected ? std::max({faces.Count(), curves.Count(), dots.Count()}) : std::min(dots.Count(), std::max(0, faces.Count() - 1));
-        const auto owned = std::views::take(written);
-        std::ranges::for_each(faces | owned, std::default_delete<ON_Brep>{});
-        std::ranges::for_each(curves | owned | std::views::join, std::default_delete<ON_Curve>{});
-        std::ranges::for_each(dots | owned | std::views::join, std::default_delete<ON_TextDot>{});
+        std::ranges::for_each(faces, std::default_delete<ON_Brep>{});
+        std::ranges::for_each(curves | std::views::join, std::default_delete<ON_Curve>{});
+        std::ranges::for_each(dots | std::views::join, std::default_delete<ON_TextDot>{});
     }
 
-    auto collect(CRhinoUnroll& unroller, std::size_t face_capacity) -> std::expected<void, values::Rhino_error> {
+    auto collect(CRhinoUnroll& unroller) -> std::expected<void, values::Rhino_error> {
+        unroller.CollectResults(faces, curves, points, dots);
         return values::require(
-            faces.Reserve(face_capacity) != nullptr && curves.Reserve(face_capacity) != nullptr && points.Reserve(face_capacity) != nullptr && dots.Reserve(face_capacity) != nullptr,
-            values::Rhino_error::out_of_memory)
-            .and_then([&] {
-                unroller.CollectResults(faces, curves, points, dots);
-                collected = true;
-                return values::require(
-                    faces.Count() == curves.Count() && faces.Count() == points.Count() && faces.Count() == dots.Count() && std::ranges::any_of(faces, std::identity{}), values::Rhino_error::failed);
-            });
+            faces.Count() == curves.Count() && faces.Count() == points.Count() && faces.Count() == dots.Count() && std::ranges::any_of(faces, std::identity{}), values::Rhino_error::failed);
     }
 
     auto deliver(const Unroll_marks& marks, const rhino_owned_rows& receiver) -> std::expected<void, values::Rhino_error> {
@@ -237,10 +228,10 @@ auto arguments_of(const rhino_loft& loft) -> std::expected<CArgsRhinoLoftEx, val
         .transform([&] { return arguments; });
 }
 
-auto make_loft(std::span<const rhino_loft_section> sections, CArgsRhinoLoftEx arguments, ON_SimpleArray<ON_Geometry*>& geometries) -> std::expected<void, values::Rhino_error> {
+auto make_loft(std::span<const rhino_loft_section> sections, CArgsRhinoLoftEx arguments, ON_SimpleArray<ON_Geometry*>& geometries, std::int32_t& refused) -> std::expected<void, values::Rhino_error> {
     Geometry_output<ON_Geometry> made;
     return values::require(sections.size() >= 2U, values::Rhino_error::out_of_range)
-        .and_then([&] { return values::traverse(sections, loft_curve_of); })
+        .and_then([&] { return values::traverse(sections, naming(refused, loft_curve_of)); })
         .and_then([&](const std::vector<std::unique_ptr<const CRhinoLoftCurve>>& curves) {
             const bool start_edge = curves.front()->m_trim != nullptr;
             const bool end_edge = curves.back()->m_trim != nullptr;
@@ -259,15 +250,16 @@ auto make_loft(std::span<const rhino_loft_section> sections, CArgsRhinoLoftEx ar
 
 }
 
-extern "C" rhino_status rhino_loft_create(const rhino_loft* loft, const rhino_loft_section* sections, size_t count, void* geometries) noexcept {
+extern "C" rhino_status rhino_loft_create(const rhino_loft* loft, const rhino_loft_section* _Nullable sections, size_t count, void* geometries, int32_t* refused) noexcept {
     return values::boundary(
-        [sections, count](const rhino_loft& stated, ON_SimpleArray<ON_Geometry*>& made) {
-            return values::build_from([&](std::span<const rhino_loft_section> rows, const CArgsRhinoLoftEx& arguments) { return make_loft(rows, arguments, made); },
+        [sections, count](const rhino_loft& stated, ON_SimpleArray<ON_Geometry*>& made, std::int32_t& named) {
+            return values::build_from([&](std::span<const rhino_loft_section> rows, const CArgsRhinoLoftEx& arguments) { return make_loft(rows, arguments, made, named); },
                 values::elements_of(sections, count),
                 arguments_of(stated));
         },
         values::borrowed(loft),
-        values::borrowed(static_cast<ON_SimpleArray<ON_Geometry*>*>(geometries)));
+        values::borrowed(static_cast<ON_SimpleArray<ON_Geometry*>*>(geometries)),
+        refusal_slot(refused));
 }
 
 // --- [BLENDS]
@@ -377,30 +369,27 @@ extern "C" rhino_status rhino_fit_create(const void* geometry, rhino_fit_kind ki
 
 namespace {
 
-auto unroll_marks(std::span<const void* const> marked) -> std::expected<Unroll_marks, values::Rhino_error> {
+auto unroll_marks(std::span<const void* const> marked, std::int32_t& refused) -> std::expected<Unroll_marks, values::Rhino_error> {
     Unroll_marks marks{.inputs = marked};
-    return values::bounded_count<int>(marked.size())
-        .and_then([&](int count) {
-            return values::each(std::views::indices(count), [&](int at) {
-                return values::as<ON_Geometry>(marked[static_cast<std::size_t>(at)]).and_then([&](const ON_Geometry& geometry) {
-                    return values::as<ON_Curve>(geometry)
-                        .transform([&](const ON_Curve& curve) { marks.curves.append(curve, at); })
-                        .or_else([&](values::Rhino_error) { return values::as<ON_TextDot>(geometry).transform([&](const ON_TextDot& dot) { marks.dots.append(dot, at); }); })
-                        .or_else([&](values::Rhino_error) {
-                            return values::as<ON_Point>(geometry).and_then([](const ON_Point& point) static { return values::check(point.point); }).transform([&](const ON_3dPoint& point) {
-                                auto marker = std::make_unique<ON_TextDot>(point, L"•", nullptr);
-                                marks.dots.append(*marker, at);
-                                marks.point_markers.push_back(std::move(marker));
-                            });
-                        });
+    const auto append = [&](int source) {
+        return values::as<ON_Geometry>(marked[static_cast<std::size_t>(source)]).and_then([&](const ON_Geometry& geometry) {
+            return values::as<ON_Curve>(geometry)
+                .transform([&](const ON_Curve& curve) { marks.curves.append(curve, source); })
+                .or_else([&](values::Rhino_error) { return values::as<ON_TextDot>(geometry).transform([&](const ON_TextDot& dot) { marks.dots.append(dot, source); }); })
+                .or_else([&](values::Rhino_error) {
+                    return values::as<ON_Point>(geometry).and_then([](const ON_Point& point) static { return values::check(point.point); }).transform([&](const ON_3dPoint& point) {
+                        auto marker = std::make_unique<ON_TextDot>(point, L"•", nullptr);
+                        marks.dots.append(*marker, source);
+                        marks.point_markers.push_back(std::move(marker));
+                    });
                 });
-            });
-        })
-        .transform([&] { return std::move(marks); });
+        });
+    };
+    return values::bounded_count<int>(marked.size()).and_then([&](int count) { return values::each(std::views::indices(count), naming(refused, append)); }).transform([&] { return std::move(marks); });
 }
 
 auto unroll(const ON_Geometry& source, double absolute, double relative, const Unroll_marks& marks, const rhino_owned_rows& receiver) -> std::expected<void, values::Rhino_error> {
-    const auto flatten = [&](const auto& shape, std::size_t face_capacity) {
+    const auto flatten = [&](const auto& shape) {
         CRhinoUnroll unroller{&shape, absolute, relative};
         Unroll_results flattened;
         return values::require(unroller.PrepareFaces() == 0, values::Rhino_error::declined)
@@ -409,29 +398,30 @@ auto unroll(const ON_Geometry& source, double absolute, double relative, const U
                 std::ranges::for_each(marks.curves.non_empty(), [&unroller](const ON_SimpleArray<const ON_Curve*>& curves) { unroller.PrepareCurves(curves); });
                 return values::require(unroller.FlattenFaces() && unroller.CreateFlatBreps(false, 0.0) > 0, values::Rhino_error::declined);
             })
-            .and_then([&] { return flattened.collect(unroller, face_capacity); })
+            .and_then([&] { return flattened.collect(unroller); })
             .and_then([&] { return flattened.deliver(marks, receiver); });
     };
     const auto brep = values::borrowed(ON_Brep::Cast(&source));
-    return brep ? flatten(*brep, brep->m_F.UnsignedCount()) : values::as<ON_Surface>(source).and_then([&](const ON_Surface& surface) { return flatten(surface, 1U); });
+    return brep ? flatten(*brep) : values::as<ON_Surface>(source).and_then([&](const ON_Surface& surface) { return flatten(surface); });
 }
 
 }
 
-extern "C" rhino_status rhino_unroll_read(
-    const void* source, const void* _Nullable const* _Nullable marks, size_t mark_count, double absolute_tolerance, double relative_tolerance, rhino_owned_rows results) noexcept {
+extern "C" rhino_status rhino_unroll_create(
+    const void* source, const void* _Nonnull const* _Nullable marks, size_t mark_count, double absolute_tolerance, double relative_tolerance, rhino_owned_rows results, int32_t* refused) noexcept {
     return values::boundary(
-        [=](const rhino_owned_rows& out) {
+        [=](const rhino_owned_rows& out, std::int32_t& named) {
             return values::build_from(
                 [&](const ON_Geometry& geometry, double absolute, double relative, std::span<const void* const> following) {
-                    return unroll_marks(following).and_then([&](const Unroll_marks& prepared) { return unroll(geometry, absolute, relative, prepared, out); });
+                    return unroll_marks(following, named).and_then([&](const Unroll_marks& prepared) { return unroll(geometry, absolute, relative, prepared, out); });
                 },
                 values::as<ON_Geometry>(source),
                 values::positive(absolute_tolerance),
                 values::positive(relative_tolerance),
                 values::elements_of(marks, mark_count));
         },
-        values::receiver_of(results));
+        values::receiver_of(results),
+        refusal_slot(refused));
 }
 
 // --- [CROSSINGS]

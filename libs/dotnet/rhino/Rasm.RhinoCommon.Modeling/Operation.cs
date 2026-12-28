@@ -179,6 +179,13 @@ public static class Operations {
 
     // --- [ERRORS]
 
+    internal static unsafe Fin<T> Refusing<T>(SentEntry<int, Fin<T>> call) {
+        int refused = -1;
+        Fin<T> answer = call(&refused);
+        Option<int> index = Conversions.Present(refused);
+        return answer.MapFail(error => index.Fold(error, static (held, at) => held.Indexed(at)));
+    }
+
     extension(Error error) {
         internal Error Indexed(int index) => Error.Many(error.FoldM(leaf => Seq(leaf is Fault<RhinoReason> { Index.IsNone: true } fault ? fault.At(index) : leaf)).As());
 

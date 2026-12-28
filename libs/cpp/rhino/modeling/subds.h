@@ -184,26 +184,16 @@ typedef struct rhino_subd_patch_region {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [EDITS]
-
-[[gnu::nothrow]] rhino_status rhino_subd_edit_apply(void* staged, const rhino_subd_edit* edit, rhino_rows added);
-
-[[gnu::nothrow]] rhino_status rhino_subd_edit_apply_tracked(void* staged, const rhino_subd_edit* edit, rhino_rows changes, rhino_subd_correspondence_kind* _Nullable correspondence);
-
-[[gnu::nothrow]] rhino_status rhino_subd_edit_create(
-    const void* subd, const rhino_subd_edit* edit, const rhino_rows* _Nullable changes, rhino_subd_edit_report* _Nullable report, void* _Nullable* _Nonnull result);
-
-[[gnu::nothrow]] rhino_status rhino_subd_preview_set(rhino_object object, const void* _Nullable staged);
-
-// --- [SYMMETRY]
+[[gnu::nothrow]] rhino_status rhino_subd_edit_apply(
+    void* subd, const rhino_subd_edit* edit, rhino_subd_edit_report* _Nullable report, rhino_rows changes, void* _Nullable* _Nullable result, int32_t* refused);
 
 [[gnu::nothrow]] rhino_status rhino_subd_symmetry_read(const void* subd, rhino_subd_symmetry_state* state);
 
 [[gnu::nothrow]] rhino_status rhino_subd_symmetry_sets_read(const void* subd, const rhino_component_index* _Nullable components, size_t count, rhino_rows sets);
 
-// --- [PATCHES]
-
 [[gnu::nothrow]] rhino_status rhino_subd_patches_read(const void* subd, uint8_t size, rhino_owned_rows patches);
+
+[[gnu::nothrow]] rhino_status rhino_subd_dynamic_display_set(rhino_object object, const void* _Nullable subd);
 
 #pragma clang assume_nonnull end
 

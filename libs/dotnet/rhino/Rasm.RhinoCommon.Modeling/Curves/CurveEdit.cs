@@ -252,11 +252,8 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                  select only).Bracket()),
             Symmetric { Symmetry: var symmetry }
                 => Step.Then<Curve>(curve => curve.Nurbs.Bind(nurbs => IO.lift(() => Native.Geometry<Curve>(this, made => {
-                    rhino_curve_edit edit = new() {
-                        kind = rhino_curve_edit_kind.symmetrize,
-                        data = new() { symmetrize = symmetry.Lowered(conditions.Tolerances.Absolute) },
-                    };
-                    return ModelingNative.rhino_curve_edit_apply((void*)Interop.NativeGeometryConstPointer(nurbs), &edit, (void**)made);
+                    rhino_curve_symmetry stated = symmetry.Lowered(conditions.Tolerances.Absolute);
+                    return ModelingNative.rhino_curve_symmetrize((void*)Interop.NativeGeometryConstPointer(nurbs), &stated, (void**)made);
                 }, nurbs))).Bracket()),
             Involute { Start: var start } => Step.Then<Curve>(curve =>
                 from at in IO.lift(Conversions.Within(curve.Domain, start))

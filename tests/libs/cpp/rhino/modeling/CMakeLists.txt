@@ -8,7 +8,6 @@ add_rhino_suite(
     deformation/cages_test.mm
     deformation/morphs_test.mm
     meshes_test.mm
-    proximity_test.mm
     subds_test.mm
     surfaces_test.mm
 )

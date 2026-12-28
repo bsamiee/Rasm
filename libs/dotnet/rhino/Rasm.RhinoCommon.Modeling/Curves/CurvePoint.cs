@@ -89,22 +89,9 @@ public static class CurvePoints {
                from jet in Conversions.Required(curve.DerivativeAt(t, order, direction))
                from complete in Fault.Unless(jet.Length - 1 == order, RhinoReason.Mismatched, (order, jet.Length))
                let sample = new CurvePoint(t, new Point3d(jet[0]), direction, toSeq(jet).Tail.Strict())
-               from station in order is 0 ? sample : Native.Available ? Differentials(sample, jet) : Evaluated(curve, sample)
+               from station in order is 0 ? sample : Evaluated(curve, sample)
                select station;
     }
-
-    private static unsafe Fin<CurvePoint> Differentials(CurvePoint sample, Vector3d[] jet)
-        => Native.Value<rhino_curve_differentials>(sample.Parameter, result => {
-            ReadOnlySpan<Vector3d> derivatives = jet.AsSpan(1, int.Min(4, jet.Length - 1));
-            fixed (Vector3d* first = derivatives)
-                return ModelingNative.rhino_curve_differentials_read(first, (nuint)derivatives.Length, result);
-        }).Map(value => sample with {
-            Tangent = Conversions.Present(value.defined.HasFlag(rhino_curve_differential_flags.tangent), value.tangent),
-            Curvature = Conversions.Present(value.defined.HasFlag(rhino_curve_differential_flags.curvature), value.curvature),
-            Torsion = Conversions.Present(value.defined.HasFlag(rhino_curve_differential_flags.torsion), value.torsion),
-            Jerk = Conversions.Present(value.defined.HasFlag(rhino_curve_differential_flags.jerk), value.jerk),
-            Yank = Conversions.Present(value.defined.HasFlag(rhino_curve_differential_flags.yank), value.yank),
-        });
 
     private static Fin<CurvePoint> Evaluated(Curve curve, CurvePoint sample) {
         double t = sample.Parameter;

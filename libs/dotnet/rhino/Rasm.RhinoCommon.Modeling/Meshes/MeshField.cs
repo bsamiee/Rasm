@@ -8,7 +8,6 @@ using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
 using Rhino.Geometry.Collections;
 using Rhino.Runtime;
-using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Modeling.Meshes;
 
@@ -80,16 +79,13 @@ public sealed record MeshField {
 
     public unsafe IO<MeshField> Laplacian()
         => OnSource((mesh, _) =>
-            (from valid in IO.lift(Fault.Unless(Space == MeshVertexSpace.TopologyVertex, RhinoReason.Mismatched, Space))
-             from finite in IO.lift(Finite(Values))
-             from output in use(static () => new SimpleArrayDouble())
-             from computed in IO.lift(() => Native.Value<byte>(Space, _ => {
-                 fixed (double* input = Values.AsSpan())
-                     return ModelingNative.rhino_mesh_laplacian_read((void*)Interop.NativeGeometryConstPointer(mesh), input, (nuint)Values.Count, (void*)output.NonConstPointer());
-             }, mesh, output))
-             let values = toSeq(output.ToArray()).Map(static value => RhinoMath.IsValidDouble(value) ? value : double.NaN).Strict()
-             from counted in IO.lift(Fault.Unless(values.Count == Values.Count, RhinoReason.Mismatched, (values.Count, Values.Count)))
-             select this with { Values = values }).Bracket());
+            from valid in IO.lift(Fault.Unless(Space == MeshVertexSpace.TopologyVertex, RhinoReason.Mismatched, Space))
+            from finite in IO.lift(Finite(Values))
+            from values in IO.lift(() => Native.Rows<double, double>(Space, static value => value, samples => {
+                fixed (double* input = Values.AsSpan())
+                    return ModelingNative.rhino_mesh_laplacian_read((void*)Interop.NativeGeometryConstPointer(mesh), input, (nuint)Values.Count, *samples);
+            }, mesh))
+            select this with { Values = values });
 
     private static Fin<Unit> Finite(Seq<double> values, Func<int, bool>? present = null)
         => toSeq(values.Index().Where(row => !RhinoMath.IsValidDouble(row.Item) && present?.Invoke(row.Index) is not false)).Strict() switch {

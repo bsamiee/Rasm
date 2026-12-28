@@ -386,18 +386,18 @@ public closed record SubDEdit : GeometryEdit<SubD> {
             type = (int)row.Component.ComponentIndexType, id = row.Component.Index, reversed = row.Reversed,
         })];
 
-        rhino_status Apply(void** result, rhino_rows* changes = null, rhino_subd_edit_report* receipt = null) {
+        rhino_status Apply(rhino_subd_edit_report* receipt, rhino_rows changes, void** result, int* refused) {
             fixed (rhino_subd_component* first = rows) {
                 rhino_subd_edit edit = new() { kind = kind, parameters = parameters, components = first, count = (nuint)rows.Length };
-                return detached
-                    ? ModelingNative.rhino_subd_edit_create((void*)Interop.NativeGeometryConstPointer(subject), &edit, changes, receipt, result)
-                    : ModelingNative.rhino_subd_edit_apply((void*)Interop.NativeGeometryNonConstPointer(subject), &edit, default);
+                return ModelingNative.rhino_subd_edit_apply(
+                    (void*)(result is null ? Interop.NativeGeometryNonConstPointer(subject) : Interop.NativeGeometryConstPointer(subject)),
+                    &edit, receipt, changes, result, refused);
             }
         }
 
         return report
-            ? Shapes<SubD>.Reported(result => Native.Rows<rhino_subd_edit_report, rhino_subd_change, rhino_subd_change>(
-                this, static row => row, (receipt, changes) => Apply(result, &changes, receipt), subject)
+            ? Shapes<SubD>.Reported(result => Operations.Refusing(refused => Native.Rows<rhino_subd_edit_report, rhino_subd_change, rhino_subd_change>(
+                this, static row => row, (receipt, changes) => Apply(receipt, changes, result, refused), subject))
                 .Bind(answer => Conversions.Known(answer.Value.correspondence).Map(quality => (answer.Rows, Receipt: answer.Value, Quality: quality))))
                 .Map(static outcome => {
                     (Seq<rhino_subd_change> changes, rhino_subd_edit_report receipt, rhino_subd_correspondence_kind quality) = outcome.Report;
@@ -407,9 +407,9 @@ public closed record SubDEdit : GeometryEdit<SubD> {
                         Affected = Conversions.Present(receipt.has_affected_count, receipt.affected),
                     };
                 })
-            : IO.lift(() => detached
-                    ? Native.Geometry<SubD>(this, result => Apply((void**)result), subject)
-                    : Native.Value<byte>(this, _ => Apply(result: null), subject).Map(_ => subject))
+            : IO.lift(() => Operations.Refusing(refused => detached
+                    ? Native.Geometry<SubD>(this, result => Apply(receipt: null, default, (void**)result, refused), subject)
+                    : Native.Value<byte>(this, _ => Apply(receipt: null, default, result: null, refused), subject).Map(_ => subject)))
                 .Map(static value => new SubDEditResult(value, []));
     }
 }
@@ -456,7 +456,7 @@ public closed record SubDSymmetry {
 
 public static class SubDPreview {
     public static unsafe IO<Unit> Show(RhinoDoc document, Guid subject, Option<SubD> preview)
-        => IO.lift(() => Native.Value<Unit>(subject, _ => ModelingNative.rhino_subd_preview_set(
+        => IO.lift(() => Native.Value<Unit>(subject, _ => ModelingNative.rhino_subd_dynamic_display_set(
                 new() { document = document.RuntimeSerialNumber, id = subject },
                 (void*)preview.Map(static shown => Interop.NativeGeometryConstPointer(shown)).IfNone(nint.Zero)), preview))
             .OnMainThread;
