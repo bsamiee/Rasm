@@ -20,7 +20,7 @@ internal enum LightFunction: String, EffectFunction {
     case rimLight = "rim_light"
     case layerStyles = "layer_styles"
     case backlitTile = "backlit_tile"
-    case gathered = "gathered_light"
+    case gathered = "indirect_light"
 
     var usage: Shader.UsageType {
         switch self {
@@ -535,12 +535,18 @@ public enum LightingEffect: Sendable {
         public func draw(in frame: EffectFrame) -> EffectDraw {
             let extent = max(Float(reach), 0)
             let reads = frame.reads()
-            let rays = min(1 << (2 * min(max(1, levels), 6)), reads / 4, Int(shader_most_gather_rays))
+            let rays = min(1 << (2 * min(max(1, levels), 6)), reads / 4, Int(effect_indirect_light_ray_limit))
             let steps = min(Float(reads / rays), max(1, (extent / Float(max(1, probeSpacing))).rounded(.up)))
-            let record = shader_gathered_light(
-                reach: extent, intensity: Float(max(0, intensity)), falloff: Float(max(0, falloff)), threshold: Float(max(emissionThreshold, 0)), relative: 0, knee: Float(max(0, knee)), occlusion: 0,
-                spill: 1, rays: UInt32(rays), steps: UInt32(min(steps, Float(shader_most_gather_steps))))
-            return EffectDraw(LightFunction.gathered, record, reach: .square(record.reach))
+            let gain = Float(max(0, intensity))
+            var record = effect_indirect_light_glow
+            record.threshold = Float(max(emissionThreshold, 0))
+            record.knee = Float(max(0, knee))
+            record.reach = extent
+            record.falloff = Float(max(0, falloff))
+            record.tint = packed_float3(x: gain, y: gain, z: gain)
+            record.rays = UInt32(rays)
+            record.steps = UInt32(min(steps, Float(effect_indirect_light_step_limit)))
+            return EffectDraw(LightFunction.gathered, record, reach: .square(extent))
         }
 
         public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -560,10 +566,15 @@ public enum LightingEffect: Sendable {
         public var levels: Int = 2
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = shader_gathered_light(
-                reach: max(Float(radius), 0), intensity: Float(max(0, bounceStrength)), falloff: Float(max(0, falloff)), threshold: 0, relative: 1, knee: 0,
-                occlusion: Float(min(max(aoStrength, 0), 1)), spill: 0, rays: UInt32(min(8, frame.reads() / 4)), steps: 4)
-            return EffectDraw(LightFunction.gathered, record, reach: .square(record.reach))
+            let extent = max(Float(radius), 0)
+            let gain = Float(max(0, bounceStrength))
+            var record = effect_indirect_light_bounce
+            record.reach = extent
+            record.falloff = Float(max(0, falloff))
+            record.tint = packed_float3(x: gain, y: gain, z: gain)
+            record.occlusion = Float(min(max(aoStrength, 0), 1))
+            record.rays = min(record.rays, UInt32(frame.reads() / 4))
+            return EffectDraw(LightFunction.gathered, record, reach: .square(extent))
         }
 
         public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
