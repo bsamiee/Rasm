@@ -166,7 +166,7 @@ func layouts() throws -> [Target] {
             let dependencies = declarations.matches(of: /\buse\s+(\w+)/).map { Target.Dependency.target(name: String($0.output.1)) }
             let members = files.filter { $0.hasPrefix("\(folder)/") }.map { String($0.dropFirst(folder.count + 1)) }
             let linksFrameworks = declarations.contains(/\blink\s+framework\b/)
-            let excluded = members.filter { $0.contains(/\.(?:cmake|in|jq|json|metal|sh|txt)$/) || ($0.hasSuffix(".mm") && !linksFrameworks) }
+            let excluded = members.filter { $0.hasPrefix("processor/") || $0.contains(/\.(?:cmake|in|jq|json|metal|sh|txt)$/) || ($0.hasSuffix(".mm") && !linksFrameworks) }
             let settings = members.contains { $0.contains(/\.[cm]$/) } ? cSettings + [.unsafeFlags([nativeInclude])] : nil
             return .target(name: name, dependencies: dependencies, path: path, exclude: excluded, publicHeadersPath: ".", cSettings: settings, cxxSettings: layoutSettings, plugins: ["PresetsPlugin"])
         }
