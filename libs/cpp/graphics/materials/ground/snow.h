@@ -68,9 +68,10 @@ struct Snowpack {
 
     [[gnu::always_inline]] static auto of(const thread Surface_state& held, const Dual<2>& top) -> Snowpack {
         constexpr float packed = 1.0F - material_bearing::loosest_packing;
-        const Dual<2> fallen = held.ice.field();
+        const Dual<2> fallen = abs(held.ice.field());
+        const Dual<2> trodden = held.ice.value > 0.0F ? held.recess : Dual<2>();
         const Dual<2> depth = fallen.value > 0.0F ? max(top - held.bed - held.overburden.field(), 0.0F).without_unresolved_variance() : Dual<2>();
-        return depth.value > 0.0F ? Snowpack{depth, held.recess, min(fallen * (1.0F + held.recess / depth), max(fallen, packed))} : Snowpack{};
+        return depth.value > 0.0F ? Snowpack{depth, trodden, min(fallen * (1.0F + trodden / depth), max(fallen, packed))} : Snowpack{};
     }
 };
 
@@ -123,10 +124,9 @@ constexpr constant float thinnest_snow MEANING("Meters of snow too thin to tell 
     const Dual<2> left = thickness - max(around.worn, 0.0F);
     const Dual<2> whole = older.depth + thickness;
     const Dual<2> mass = older.ice * older.depth + thickness * settled;
-    const Surface_state host = ground.with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::overburden>(
-        with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, (snowed ? min(around.loose, older.depth) : Dual<2>()) + thickness, float3(snow.body.solved().color)),
-        firm,
-        snowed ? ground.overburden : Differential());
+    const Dual<2> fallen = mass / (whole + older.pressed);
+    const Surface_state host = ground.with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden>(
+        with<&Surface_surroundings::loose>(around, around.loose + thickness), firm, snowed && ground.ice.value > 0.0F ? ground.ice : Differential(-fallen), snowed ? ground.overburden : Differential());
 
     const auto covering = [&] {
         const Surface_state bare =
@@ -155,7 +155,11 @@ constexpr constant float thinnest_snow MEANING("Meters of snow too thin to tell 
             1.0F - mass / whole, whole, (older.depth * ground.moisture.field() + thickness * metal::saturate(snow.moisture * (1.0F + warmed))) / whole, flakes);
         const Surface_state skin =
             pored.with<&Surface_state::surface, &Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden, &Surface_state::height, &Surface_state::coat>(
-                seen, host.surroundings, firm, mass / (whole + older.pressed), host.overburden, firm + face.height, added(ground.coat, thickness, -1.0F) + face.height);
+                seen,
+                with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, (snowed ? around.loose : Dual<2>()) + thickness, float3(snow.body.solved().color)),
+                firm,
+                fallen,
+                host.overburden, firm + face.height, added(ground.coat, thickness, -1.0F) + face.height);
         return standing.value > thinnest_snow ? covered(host, skin, shape_coverage(0.5F * edge - standing, edge)) : host;
     };
     return thickness.value <= 0.0F || settled * grain <= 0.0F ? ground : left.value > -snow.crest() ? covering() : host;
@@ -172,21 +176,22 @@ inline auto material_thaw::lost(const Surface_state held) const -> Surface_loss 
         const Dual<2> gone = min(water / (snow.ice * water_of_ice) + bowls, snow.depth - finest_relief);
         return gone.value > 0.0F ? gone * (1.0F + snow.pressed / snow.depth) + held.overburden.field() : Dual<2>();
     };
-    return snow.depth.value > finest_relief ? melted() : Dual<2>();
+    return held.ice.value > 0.0F && snow.depth.value > finest_relief ? melted() : Dual<2>();
 }
 
 inline auto material_thaw::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     const auto sunk = [&] {
         const Snowpack snow = Snowpack::of(held, held.coat + taken);
         const Dual<2> laid = held.overburden.field();
-        const Dual<2> left = snow.depth.value > 0.0F ? max(snow.depth - (taken - laid) / (1.0F + snow.pressed / snow.depth), 0.0F) : Dual<2>();
+        const Dual<2> left = held.ice.value > 0.0F && snow.depth.value > 0.0F ? max(snow.depth - (taken - laid) / (1.0F + snow.pressed / snow.depth), 0.0F) : Dual<2>();
         const bool lies = left.value > thinnest_snow;
+        const bool lay = lies || (held.ice.value < 0.0F && held.surroundings.worn.value > 0.0F);
         const Dual<2> rise = (held.bed + laid + (lies ? left : Dual<2>()) - held.coat).without_unresolved_variance();
         return held.with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden, &Surface_state::height, &Surface_state::coat, &Surface_state::recess>(
-            with<&Surface_surroundings::loose>(held.surroundings, lies ? max(left - laid, 0.0F) : Dual<2>()),
-            lies ? held.bed : Dual<2>(-INFINITY),
-            lies ? held.ice : Differential(),
-            lies ? held.overburden : Differential(),
+            with<&Surface_surroundings::loose>(held.surroundings, max(lies ? left - laid : held.surroundings.loose - (taken - laid), 0.0F)),
+            lay ? held.bed : Dual<2>(-INFINITY),
+            lay ? held.ice : Differential(),
+            lay ? held.overburden : Differential(),
             lies ? min(held.height + taken.without_unresolved_variance(), held.coat + rise) : held.height + rise,
             held.coat + rise,
             lies ? held.recess * left / snow.depth : held.recess);

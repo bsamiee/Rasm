@@ -286,15 +286,16 @@ static inline auto stained(const Surface_state held, const material_deposit matt
     return path.stated() && held.surroundings.loose.value > 0.0F ? wiped() : Dual<2>();
 }
 
-[[gnu::always_inline]] inline auto material_wiping::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_wiping::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     constexpr float repose = 0.7F;
+    const Surface_state wiped = held.with<&Surface_state::surroundings>(with<&Surface_surroundings::loose>(held.surroundings, max(held.surroundings.loose - taken, 0.0F)));
     const auto heaped_beside = [&] {
         const Dual<2> beyond = abs(path(held.site)).without_unresolved_variance() - 0.5F * width;
         const float crest = metal::sqrt(held.surroundings.loose.value * 0.5F * width * (1.0F - left) * heaped * repose);
         const Dual<2> ridge = max(crest - abs(beyond - crest / repose) * repose - held.surroundings.worn, 0.0F);
-        return held.strewn(ridge, dielectric_surface(held.surroundings.matter));
+        return wiped.strewn(ridge, dielectric_surface(held.surroundings.matter));
     };
-    return path.stated() && heaped > 0.0F ? heaped_beside() : held;
+    return path.stated() && heaped > 0.0F ? heaped_beside() : wiped;
 }
 
 // --- [FINGERPRINTS]

@@ -294,7 +294,7 @@ struct Surface_state {
     Surface_location stock;
     Pattern_period period MEANING("Repeat of the wall, which no layout changes. A pattern closes on what of it its own place lies on, by on(at)");
     Dual<2> bed MEANING("Height of the ground under the last layer, the lowest where none lies") = -INFINITY;
-    Differential ice MEANING("Share of the matter lying loose on that ground that is ice, as it lay before feet pressed it, 0 for dust, sand and bare ground"){};
+    Differential ice MEANING("Share of the matter lying loose on that ground that is ice, as it lay before feet pressed it, 0 for dust, sand and bare ground, and below 0 where a later thaw left none of it"){};
     Differential overburden MEANING("Meters laid over or into loose matter since it came to lie, as leaves on snow and between two falls of it"){};
     MATERIAL_PROPERTIES(HELD_MEMBER, NOTHING, NOTHING)
     float4 spread MEANING("Variance over the texel of oxide, deposit, wear and heat, where a mixture averaged them") = 0.0F;
