@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;

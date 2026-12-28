@@ -7,6 +7,7 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Styling;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Input;
 using Rhino.UI;

@@ -24,6 +24,7 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
