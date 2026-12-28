@@ -5,6 +5,7 @@
 #include "rows.h"
 #ifdef __METAL_VERSION__
 #include "filtered.h"
+#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -23,7 +24,8 @@ typedef enum field_blend : uint32_t {
     field_blend_smooth MEANING("Curve through the knots that never passes beyond two neighbors"),
     field_blend_linear,
     field_blend_step MEANING("Value of the last knot reached"),
-    field_blend_pigment MEANING("Colors between two knots as their pigments mix")
+    field_blend_pigment MEANING("Colors between two knots as their pigments mix"),
+    field_blend_perceptual MEANING("Colors between two knots in even steps to the eye")
 } field_blend;
 
 typedef enum field_measure : uint32_t {
@@ -70,14 +72,19 @@ static inline auto answered(const Knots knots, const uint count, const field_ble
     constexpr float outer_node = 0.7745966692F;
     constexpr float3 weights(5.0F / 18.0F, 8.0F / 18.0F, 5.0F / 18.0F);
     const uint last = metal::max(count, 1U) - 1U;
-    const bool tinted = blend == field_blend_pigment;
+    const bool mixed = blend == field_blend_pigment;
+    const bool even = blend == field_blend_perceptual;
+    const bool converted = mixed || even;
     const auto shown = [&](const float4 held) {
-        const float3 seen = kubelka_munk_reflectance(metal::abs(held.rgb), float3(1.0F));
-        return tinted ? float4(metal::select(seen, 1.0F / seen, held.rgb < 0.0F), held.a) : held;
+        const auto pigment = [&] {
+            const float3 seen = kubelka_munk_reflectance(metal::abs(held.rgb), float3(1.0F));
+            return metal::select(seen, 1.0F / seen, held.rgb < 0.0F);
+        };
+        return converted ? float4(mixed ? pigment() : oklab_to_rgb(held.rgb), held.a) : held;
     };
     const auto mixable = [&](const float4 value) {
-        const float3 mass = kubelka_munk_ratio(metal::min(value.rgb, 1.0F / metal::max(value.rgb, FLT_MIN)));
-        return tinted ? float4(metal::copysign(mass, 1.0F - value.rgb), value.a) : value;
+        const auto pigment = [&] { return metal::copysign(kubelka_munk_ratio(metal::min(value.rgb, 1.0F / metal::max(value.rgb, FLT_MIN))), 1.0F - value.rgb); };
+        return converted ? float4(mixed ? pigment() : rgb_to_oklab(value.rgb), value.a) : value;
     };
     const auto knot = [&](const uint index) {
         const field_knot held = knots(metal::min(index, last));
@@ -91,7 +98,10 @@ static inline auto answered(const Knots knots, const uint count, const field_ble
     const float4 lowest = shown(first.value);
     const float4 highest = shown(ending.value);
     const Averaged ends{beyond.x * lowest + beyond.y * highest, beyond.x * lowest * lowest + beyond.y * highest * highest, 0.0F, 0.0F, 0.0F, 0.0F};
-    const Averaged total = fold(Steps<field_rows_limit>(last), ends, [&](const uint index, const Averaged held) {
+    const uint start = partition_point(0U, last, [&](const uint index) { return field_knot(knots(index + 1U)).at <= window.x; });
+    const uint past = partition_point(start, last, [&](const uint index) { return field_knot(knots(index)).at <= window.y; });
+    const Averaged total = fold(Steps<field_rows_limit>(past - start), ends, [&](const uint step, const Averaged held) {
+        const uint index = start + step;
         const Knot from = knot(index);
         const Knot to = knot(index + 1U);
         const float span = to.at - from.at;
@@ -119,8 +129,8 @@ static inline auto answered(const Knots knots, const uint count, const field_ble
                 const float s = middle + float(node - 1) * (0.5F * outer_node) * (seen.y - seen.x);
                 const float weight = share * weights[node];
                 const float4 level = shown(from.value + s * (entering + s * (second + s * third)));
-                const float4 rate = tinted ? chord : entering + s * (2.0F * second + 3.0F * s * third);
-                const float4 bend = tinted ? float4(0.0F) : 2.0F * second + 6.0F * s * third;
+                const float4 rate = converted ? chord : entering + s * (2.0F * second + 3.0F * s * third);
+                const float4 bend = converted ? float4(0.0F) : 2.0F * second + 6.0F * s * third;
                 return Averaged{sum.level + weight * level, sum.square + weight * level * level, sum.rate + weight * rate, sum.steepness + weight * rate * rate, sum.bend + weight * bend, sum.jump};
             });
         };
