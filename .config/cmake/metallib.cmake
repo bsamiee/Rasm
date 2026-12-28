@@ -35,6 +35,7 @@ function(compile_metal units includes)
             COMMAND "${node}" "${driver}" "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${textures}" "${unit}" "${air}" "${arguments}"
             DEPENDS "${unit}" "${metal_config}" ${driver_sources} ${texture_sources}
             DEPFILE "${air}.d"
+            DEPENDS_EXPLICIT_ONLY
             COMMAND_EXPAND_LISTS
             VERBATIM
         )
@@ -124,6 +125,7 @@ function(target_metallib target)
         COMMAND "${node}" "${driver}" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${output}" ${metal_options} -frecord-sources ${library_LINK_OPTIONS} -- ${air_files} ${linked}
         COMMAND "$<${released}:${xcrun};--sdk;macosx;metal-dsymutil;--flat;--remove-source;${output}>"
         DEPENDS ${air_files} ${linked} "${metal_config}" ${driver_sources} ${codegen}
+        DEPENDS_EXPLICIT_ONLY
         COMMAND_EXPAND_LISTS
         VERBATIM
     )
