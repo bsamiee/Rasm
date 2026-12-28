@@ -176,9 +176,9 @@ auto Timings::timing(std::uint64_t workload) -> std::shared_ptr<Timing> {
     const std::unique_lock held{lock_};
     const auto found = std::ranges::find(recent_, workload, &Entry::workload);
     const auto begin = [&] {
-        const auto neighbor = std::ranges::fold_left(recent_, scheduling_cost{}, [](const scheduling_cost& held, const Entry& entry) static {
+        const auto neighbor = std::ranges::fold_left(recent_, scheduling_cost{}, [](const scheduling_cost& dearest, const Entry& entry) static {
             const auto cost = entry.timing->measured();
-            return dearness(cost) > dearness(held) ? cost : held;
+            return dearness(cost) > dearness(dearest) ? cost : dearest;
         });
         auto timing = std::make_shared<Timing>(neighbor);
         recent_.resize(std::min(recent_.size(), most_timings - 1U));
