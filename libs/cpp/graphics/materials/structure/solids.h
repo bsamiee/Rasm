@@ -214,7 +214,7 @@ inline auto material_figure::operator()(const Surface_location at, const uint fi
             const float row = metal::floor(along.value) + ended * (float(index / 3U) - 1.0F);
             const float shift = stagger * (row - 2.0F * metal::floor(0.5F * row));
             const float column = metal::floor(across.value - shift) + float(index % 3U) - 1.0F;
-            const float4 draw = drawn(int4(int(column), int(row), 0, 0), field) - 0.5F;
+            const float4 draw = unit_draws(int4(int(column), int(row), 0, 0), field) - 0.5F;
             const Dual<2> x = across - (column + 0.5F + shift + scatter * draw.x);
             const Dual<2> y = (along - (row + 0.5F + scatter * draw.y)) * ended;
             return joined(held, (spread * draw.z - powr(x * x + y * y, 0.5F * crest) - unmet) * near(x) * near(y) + unmet);

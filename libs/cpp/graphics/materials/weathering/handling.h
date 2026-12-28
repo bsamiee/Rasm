@@ -178,7 +178,7 @@ inline auto material_condensation::operator()(const Surface_state held) const ->
         const float bend = 0.5F * runs;
         return fold(Steps<3U>(), Drops{}, [&](const uint index, const Drops over) {
             const float site = metal::floor(aside.value / runs) + float(index) - 1.0F;
-            const float4 draw = drawn(int4(int(site), 0, 0, 5), seed);
+            const float4 draw = unit_draws(int4(int(site), 0, 0, 5), seed);
             const Dual<2> stray = gradient_noise(branch(seed, 2U))(Place<2, 2>{{{{down * (1.0F / bend), site + 0.5F}}}, metal::float2x2(0.0F), int2(0), 0U, 0U});
             const Dual<2> across = aside - stray * (meander * bend) - (site + draw.x) * runs;
             const Dual<2> place = down * (0.5F / run_length) - draw.y;

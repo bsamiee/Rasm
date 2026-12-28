@@ -877,7 +877,7 @@ static inline auto wander(const float3 at, const float reach, const float hurst,
         const float3 widening = (span_rate / 6.0F) * coverage * (3.0F - 2.0F * part);
         const int3 extra = metal::select(int3(-1), int3(2), offset_to_edge < 0.0F);
         const auto difference = [](const auto low, const auto high, const auto beyond, const int side) { return beyond + (side < 0 ? high - 2.0F * low : low - 2.0F * high); };
-        const auto corner = [&](const int x, const int y, const int z) { return signed_draws(keyed(int4(cell + int3(x, y, z), 0), words.x)); };
+        const auto corner = [&](const int x, const int y, const int z) { return signed_draws(hashed(int4(cell + int3(x, y, z), 0), words.x)); };
         const auto edge = [&](const int y, const int z) {
             const float4 low = corner(0, y, z);
             const float4 high = corner(1, y, z);

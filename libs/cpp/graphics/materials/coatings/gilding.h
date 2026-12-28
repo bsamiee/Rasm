@@ -7,8 +7,8 @@
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/materials/weathering/fronts.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/primitives.h"
 #include "strokes.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -47,7 +47,7 @@ inline auto material_metal_leaf::operator()(const Surface_state held) const -> S
     const auto laid = [&] {
         const Laid_unit leaf = leaves.laid(held.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), Dual<2>()));
         const Surface_location stock = leaf.state.stock;
-        const float4 draws = drawn(int4(as_type<int>(leaf.state.element), 0, 0, 0), leaves.seed);
+        const float4 draws = unit_draws(int4(as_type<int>(leaf.state.element), 0, 0, 0), leaves.seed);
         const auto overlapped = [&](const int axis) {
             const Dual<2> inside(leaf.within.point[axis] + leaf.half_extent[axis], float2(leaf.within.dx[axis], leaf.within.dy[axis]));
             const float half_lap = 0.5F * metal::mix(lap[0], lap[1], draws[axis]);

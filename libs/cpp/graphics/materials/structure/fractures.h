@@ -427,10 +427,10 @@ static inline auto sheets(const material_fracture_network& set, const Fracture_f
     const Dual<2> across = frame.projected(frame.at.x, float3(1.0F, 0.0F, 0.0F));
     return fold(Steps<sheet_layers>(float(set.sized()) * (metal::floor(at.x - 0.5F + bound) - first + 1.0F)), state, [&](const uint index, const State& found) {
         const int layer = int(first) + int(index);
-        const float2 patch = at.yz + drawn(int4(layer, 0, 0, shift), seed).xy;
+        const float2 patch = at.yz + unit_draws(int4(layer, 0, 0, shift), seed).xy;
         const float2 cell = metal::floor(patch) * held.yz;
         const int4 key(layer, int2(cell), pose_of_patch);
-        const uint4 words = keyed(key, seed);
+        const uint4 words = hashed(key, seed);
         const uint name = mixed_word(words.z);
         const auto grown = [&] {
             const float4 draw = unit_draws(words);
@@ -448,7 +448,7 @@ static inline auto sheets(const material_fracture_network& set, const Fracture_f
                 const float segment = scale * set.segment;
                 const float section = along.value / segment;
                 const float whole = metal::floor(section);
-                const auto offset = [&](const float end) { return shifting * (drawn(int4(layer, int(whole + end), int(cell.x), offset_of_segment), seed).x - 0.5F); };
+                const auto offset = [&](const float end) { return shifting * (unit_draws(int4(layer, int(whole + end), int(cell.x), offset_of_segment), seed).x - 0.5F); };
                 const float2 ends(offset(0.0F), offset(1.0F));
                 const float jog = metal::saturate((section - whole - 1.0F) / crossing + 1.0F);
                 return float2(metal::mix(ends.x, ends.y, jog), (ends.y - ends.x) * float(jog > 0.0F && jog < 1.0F) / (crossing * segment));
@@ -477,7 +477,7 @@ static inline auto sheets(const material_fracture_network& set, const Fracture_f
             const Dual<2> remaining = 1.0F - squared(depth);
             const State parent = traced(path, slope, remaining - squared(along / half_length), found);
             return fold(Steps<material_fracture_branches>(set.branch_length > 0.0F ? set.branches : 0U), parent, [&](const uint child, const State& before) {
-                const float4 fork = signed_draws(keyed(int4(key.xyz, first_fork + int(child) + pose_of_patch), seed));
+                const float4 fork = signed_draws(hashed(int4(key.xyz, first_fork + int(child) + pose_of_patch), seed));
                 const float heading = metal::copysign(1.0F, fork.x);
                 const float root = 2.0F * metal::abs(fork.x) - 1.0F;
                 const float2 smaller = 1.0F - (1.0F - ratio) * metal::abs(fork.yw);
@@ -535,11 +535,11 @@ static inline auto network(const material_fracture_network& set, const Fracture_
 
     const auto block_at = [&](const float middle, const int3 corner) {
         const int column = int(metal::floor(place.x - middle)) + corner.x;
-        const float aside = drawn(int4(column, 0, 0, row_offset), set.seed).x;
+        const float aside = unit_draws(int4(column, 0, 0, row_offset), set.seed).x;
         const int row = int(metal::floor(place.y + aside - middle)) + corner.y;
-        const float below = active_axes.z * drawn(int4(column, row, 0, level_offset), set.seed).x;
+        const float below = active_axes.z * unit_draws(int4(column, row, 0, level_offset), set.seed).x;
         const int3 cell(column, row, int(metal::floor(place.z + below - middle * active_axes.z)) + corner.z);
-        const uint4 words = keyed(int4(cell, 0), set.seed);
+        const uint4 words = hashed(int4(cell, 0), set.seed);
         const float3 center = float3(cell) + (0.5F + disorder * set.healing * set.spread * signed_draws(words << 16U).xyz) * active_axes - float3(0.0F, aside, below);
         const float3 offset = place - center;
         const float3 squared = offset * offset;
@@ -557,7 +557,7 @@ static inline auto network(const material_fracture_network& set, const Fracture_
             const auto faced_by = [&] {
                 const float3 gradient = -side * float3(lanes == 0) * frame.density;
                 return parting(
-                    0.5F - metal::abs(local[axis]), Dual_vector<3, 2>::made([&](const int i) { return gradient[i]; }), 1.0F, -side[axis], true, keyed(int4(cell, first_face + int(axis)), set.seed).x);
+                    0.5F - metal::abs(local[axis]), Dual_vector<3, 2>::made([&](const int i) { return gradient[i]; }), 1.0F, -side[axis], true, hashed(int4(cell, first_face + int(axis)), set.seed).x);
             };
             return active_axes[axis] > 0.0F ? step(faced_by(), before) : before;
         });
