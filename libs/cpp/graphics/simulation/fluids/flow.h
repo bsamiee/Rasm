@@ -9,6 +9,7 @@
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/motion.h"
 #include "graphics/simulation/potentials/poisson.h"
@@ -120,18 +121,20 @@ typedef struct SUBJECT(motion) simulation_resolution {
                                      "matter alike");
 } simulation_resolution;
 
+ROWS(simulation_fluid_source);
+
+ROWS(simulation_body);
+
 typedef struct SUBJECT(motion) simulation_fluid_scene {
     simulation_fluid_parameters fluid;
+    simulation_fuel fuel MEANING("What burns where the matter holds fuel. At a rate of 0 the flow only carries it, and its weight still lifts or sinks what it fills");
     simulation_air air MEANING("What fills the box at rest, and stands outside its open sides");
     uint32_t tracked MEANING("Quantities kept though no source needs them, a bit for each. Color and age begin with the smoke as it then stands, white and new. Vorticity, divergence and motion are "
                              "worked out at the "
                              "end of a frame");
     uint32_t passing MEANING("1 where a texture named here is written again after the frame it served. Its frames are then solved once, and a time that needs them again is refused");
-    const simulation_fluid_source* _Nullable sources MEANING("What feeds the flow");
-    size_t source_count PARAMETER(parameter_unit_one, 0, simulation_most_sources, "Sources given");
-    const simulation_body* _Nullable bodies MEANING("What stands in the flow");
-    size_t body_count PARAMETER(parameter_unit_one, 0, simulation_most_bodies, "Bodies given");
-    const simulation_fuel* _Nullable fuel MEANING("What burns where the matter holds fuel, null for a flow that only carries");
+    simulation_fluid_source_rows sources MEANING("What feeds the flow, simulation_most_sources at most");
+    simulation_body_rows bodies MEANING("What stands in the flow, simulation_most_bodies at most");
     simulation_fields follows MEANING("What the scene follows. A number of a source, a body, the fluid or its fuel can follow a picture, a stroke, a noise or a result of another solver from place to "
                                       "place and in time. Those of "
                                       "the air, the wind, the diffusivity, the sharpness and the weight of the fuel hold for the whole box, and follow time alone");
