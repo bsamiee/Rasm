@@ -28,7 +28,6 @@ if sys.platform != "win32":
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _MAXRSS_BYTES: Final = 1 if sys.platform == "darwin" else 1024
-_STARTER: Final = "import resource, subprocess, sys; code = subprocess.call(sys.argv[1:], stdout=subprocess.DEVNULL); print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss); sys.exit(code)"
 _COUNTERS: Final = {"phys_footprint": 7, "logical_writes": 27, "lifetime_max_phys_footprint": 28, "instructions": 29, "cycles": 30, "pcycles": 39, "energy_nj": 40}
 _PERFORMANCE_SHARE: Final = 0.98
 _MEASURING: Final = ContextVar("measuring", default=True)
@@ -221,8 +220,8 @@ def waited(command: Sequence[str], /, *, env: Mapping[str, str] | None = None) -
     """
     if sys.platform == "win32":
         return {}
-    words = (sys.executable, "-I", "-S", "-c", _STARTER, *command)
-    with subprocess.Popen(words, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as starter:
+    starting = "import resource, subprocess, sys; code = subprocess.call(sys.argv[1:], stdout=subprocess.DEVNULL); print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss); sys.exit(code)"
+    with subprocess.Popen((sys.executable, "-I", "-S", "-c", starting, *command), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as starter:
         try:
             printed, errors = starter.communicate()
         except BaseException:

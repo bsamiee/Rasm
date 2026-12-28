@@ -35,7 +35,7 @@ def test_view_layer_split_edited(benchmark: BenchmarkFixture, registered: Regist
         chosen.derived = {Derived.DEPTH_MAP.name}
 
     path = settled(OutputPath.of(scene, "{layer}/{pass}/{frame:4}", folder=render_output_directory))
-    settled(routing.placed(scene, path))
+    settled(routing.set_up(scene, path))
     tree = routing.held(scene).value
     edited = routing.routing.struct(subject)
 

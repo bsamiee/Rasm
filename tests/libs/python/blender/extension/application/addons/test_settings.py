@@ -69,7 +69,7 @@ def test_preset_preserves_locked_nested_value(registered: Registered, scene: bpy
     settings = attached.struct(scene)
 
     def values() -> tuple[float, float, tuple[float, ...]]:
-        return settings.exposure.gain, settings.exposure.offset, tuple(settings.exposure.weights)
+        return settings.exposure.gain, settings.exposure.offset, settings.exposure.weights[:]
 
     def change(gain: float, offset: float, weights: tuple[float, float]) -> None:
         settings.exposure.gain, settings.exposure.offset, settings.exposure.weights = gain, offset, weights

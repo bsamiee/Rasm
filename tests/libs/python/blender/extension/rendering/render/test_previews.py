@@ -111,7 +111,7 @@ def test_a_feed_makes_each_request_once_and_shows_nothing_for_a_refused_one(regi
     asked, made = {"left": 1, "right": 1}, list[int]()
 
     def wanted(_addon: Addon, _context: bpy.types.Context) -> Outcome[dict[str, int]]:
-        return Ok(dict(asked)) if asked else Error(Fault.of(Reason.UNMET, "The feed", member="a picture"))
+        return Ok(asked.copy()) if asked else Error(Fault.of(Reason.UNMET, "The feed", member="a picture"))
 
     def make(_addon: Addon, _place: str, request: int) -> Outcome[int]:
         made.append(request)

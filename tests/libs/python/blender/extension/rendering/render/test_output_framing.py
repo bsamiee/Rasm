@@ -161,7 +161,7 @@ def test_output_format_refuses_preview_and_a_preset_returns_the_encoder_of_a_mov
     """Refuse preview EXR and read back native FFmpeg settings."""
     refused(OutputFormat.exr(Output.PREVIEW, layered=False), Reason.OUTSIDE)
     addon, ffmpeg = registered(()), scene.render.ffmpeg
-    settled(write(scene.render, {"image_settings.media_type": "VIDEO", "ffmpeg": {"format": "MPEG4", "codec": "H264", "gopsize": 7, "encoder": "SOFTWARE"}}))
+    settled(write(scene.render, {"image_settings.media_type": "VIDEO", "ffmpeg.format": "MPEG4", "ffmpeg.codec": "H264", "ffmpeg.gopsize": 7, "ffmpeg.encoder": "SOFTWARE"}))
     stored = settled(FORMATS.current(addon, bpy.context))
     settled(write(ffmpeg, {"format": "MKV", "codec": "H265", "gopsize": 12}))
 
@@ -231,8 +231,8 @@ def test_compositor_capacity_enforces_device_limit(camera_scene: bpy.types.Scene
 )
 def test_an_hdr_movie_takes_a_codec_and_a_depth_that_keep_its_range(scene: bpy.types.Scene, display: str, codec: str, depth: str, faults: set[RenderReason]) -> None:
     """Refuse a movie for an HDR display in 8 bits or in a codec without HDR, which one for an ordinary display takes."""
-    movie = {"media_type": "VIDEO", "color_depth": depth}
-    settled(write(scene, {"display_settings.display_device": display, "render.image_settings": movie, "render.ffmpeg": {"format": "MPEG4", "encoder": "SOFTWARE", "codec": codec}}))
+    settled(write(scene.render, {"image_settings.media_type": "VIDEO", "image_settings.color_depth": depth, "ffmpeg.format": "MPEG4", "ffmpeg.encoder": "SOFTWARE", "ffmpeg.codec": codec}))
+    settled(write(scene, {"display_settings.display_device": display}))
     assert {fault.reason for fault in preflight(scene).swap().default_value(())} == faults
 
 

@@ -4,6 +4,7 @@ from collections.abc import Callable
 import copy
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from rasm.fonts.checks import Check, checked, Finding, ShapingTests
@@ -28,7 +29,7 @@ def _found(
 ) -> tuple[Finding, ...]:
     """Runs one check on a font with the face's own texts replaced, its own original where none is given."""
     font, *others = (OpenTypeFont(data=held) for held in (data, *family))
-    texted = copy.replace(face, coverage=copy.replace(face.coverage, texts=corpus or Corpus()))
+    texted = msgspec.structs.replace(face, coverage=copy.replace(face.coverage, texts=corpus or Corpus()))
     return settled(checked(font, texted, original=font if original is None else OpenTypeFont(data=original), family=others, checks=(check,), shapers=shapers))
 
 

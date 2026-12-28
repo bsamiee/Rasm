@@ -268,7 +268,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     """Record how the session ended."""
     config = session.config
     ending = {
-        "exit_code": int(exitstatus),
+        "exit_code": exitstatus,
         "faults": config.stash.get(FAULTS, ()),
         "blender_version": bpy.app.version_string,
         "blender_build_hash": bpy.app.build_hash.decode("ascii"),

@@ -208,8 +208,8 @@ def run_pytest(
         if artifacts is None:
             passing.callback(shutil.rmtree, evidence, ignore_errors=True)
         collected, workers, installed, ending = (evidence / name for name in ("main", "workers", "install.log", "session-exit.json"))
-        for folder in (collected, workers):
-            shutil.rmtree(folder, ignore_errors=True)
+        for folder in filter(Path.is_dir, (collected, workers)):
+            shutil.rmtree(folder)
         collected.mkdir(parents=True)
         for file in (installed, ending):
             file.unlink(missing_ok=True)
