@@ -218,10 +218,10 @@ inline auto material_tension::pulled(const Surface_location at, const Pattern_pe
         };
         const Dual<2> folds = away.value > tie.radius && tie.pull * gathering > 0.0F ? gathered() : Dual<2>();
         const float hollow = opening * tie.radius;
-        const auto ringed = [&](const Taut_sheet pulled) -> Taut_sheet {
+        const auto ringed = [&](const Taut_sheet sheet) -> Taut_sheet {
             const Dual<2> hole = shape_coverage(away - hollow);
             const Dual<2> crown = 1.0F - squared((away * 2.0F - (tie.radius + hollow)) / (tie.radius - hollow));
-            return {pulled.rise + max(crown, 0.0F) * (0.25F * (tie.radius - hollow)), pulled.strain, max(pulled.hole, hole), max(pulled.ring, shape_coverage(away - tie.radius) * (1.0F - hole))};
+            return {sheet.rise + max(crown, 0.0F) * (0.25F * (tie.radius - hollow)), sheet.strain, max(sheet.hole, hole), max(sheet.ring, shape_coverage(away - tie.radius) * (1.0F - hole))};
         };
         const Taut_sheet drawn = with<&Taut_sheet::rise, &Taut_sheet::strain>(held, held.rise + folds, held.strain + tie.pull * eased);
         return opening > 0.0F ? ringed(drawn) : drawn;

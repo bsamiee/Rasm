@@ -35,7 +35,7 @@
 
 // --- [REINFORCEMENT]
 
-typedef struct ROLE(substance, 0.3F) material_chips {
+typedef struct material_chips {
     material_strands chips MEANING("Bundles of parallel fibers pressed over one another");
     material_fiber fiber;
     packed_float3 color COLOR("Color of a dry mass of the fibers, linear Rec.709");
@@ -48,7 +48,6 @@ typedef struct ROLE(substance, 0.3F) material_chips {
 
     auto pressed(const Surface_state held) const -> Cloth_layer;
 #endif
-    STAGE
 } material_chips;
 
 typedef struct material_honeycomb {
@@ -178,12 +177,6 @@ inline auto material_chips::pressed(const Surface_state held) const -> Cloth_lay
             .with<&Surface_state::surface, &Surface_state::element>(surface, cover > 0.5F ? sample.element : held.element),
         sample.area()
     };
-}
-
-inline auto material_chips::operator()(const Surface_state held) const -> Surface_state {
-    const Cloth_layer layer = pressed(held);
-    const float share = layer.opacity.value;
-    return layer.state.with<&Surface_state::surface, &Surface_state::constituent>(phase_mixed(held.surface, layer.state.surface, share), share > 0.5F ? 1U : held.constituent);
 }
 
 // --- [HONEYCOMB]

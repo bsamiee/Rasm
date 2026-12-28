@@ -240,7 +240,8 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "polylactide_white" },
-                { "stage": "material_printing", "base": "top" }
+                { "stage": "material_printing", "base": "top" },
+                { "stage": "material_hairs", "base": "nozzle_hairs" }
             ]
         },
         "printed_resin": {
@@ -248,7 +249,8 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "photopolymer_gray" },
-                { "stage": "material_printing", "base": "cured" }
+                { "stage": "material_printing", "base": "cured" },
+                { "stage": "material_stress_whitening", "base": "support_scars" }
             ]
         },
         "sintered_nylon": {

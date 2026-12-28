@@ -1,9 +1,7 @@
 #pragma once
 
-#include "compounds.h"
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -38,11 +36,8 @@ typedef struct ROLE(finish, 0.02F) material_printing {
     float seam PARAMETER(parameter_unit_meter, 0.0F, 0.005F, "Height of the drop where a loop starts and ends, 0 for a hidden one") USUAL(0.0F, 0.0002F);
     float scatter PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of that place between layers");
     material_ringing ringing;
-    material_strands strings MEANING("Hairs a nozzle drew as it crossed a gap, none at a density of 0");
     material_marks grains MEANING("Grains of powder stuck to the melted face, standing out at a depth below 0, none at a share of 0");
     float sparkle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the facets that flash on those grains, 0 for none") USUAL(0.0F, 0.4F);
-    material_marks stubs MEANING("Scars where the posts that held the part were snapped off, none at a share of 0");
-    float paling PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Light the torn plastic of a scar scatters over what the sound body does") USUAL(0.0F, 4.0F);
     uint32_t seed MEANING("Draw of the print");
     STAGE
 #ifdef __METAL_VERSION__
@@ -127,16 +122,9 @@ inline auto material_printing::step() const -> float {
         const auto facets = shading::Flakes::of(sparkle > 0.0F ? grains.share / (grains.size * grains.size) : 0.0F, sparkle);
         return so.with<&Surface_state::flakes>(facets).raised(grains.landed(at, turn).rise);
     };
-    const auto snapped = [&](const Surface_state so) {
-        const Impression torn = stubs.landed(at, turn);
-        return so.with<&Surface_state::surface>(turbid(so.surface, float3(0.0F), paling * torn.pressed.value)).raised(torn.rise);
-    };
-    const auto strung = [&](const Surface_state so) { return so.raised(strings.relief(path)); };
     const Dual<2> built = (pitch > 0.0F ? layered() + strayed() : Dual<2>()) + (cell > 0.0F && facing > 0.0F ? pixelled() : Dual<2>()) + (loop * ringing.height > 0.0F ? rung() : Dual<2>());
     const Surface_state solid = held.raised(built);
-    const Surface_state dusted = grains.active() ? grained(solid) : solid;
-    const Surface_state freed = stubs.active() ? snapped(dusted) : dusted;
-    return strings.active() ? strung(freed) : freed;
+    return grains.active() ? grained(solid) : solid;
 }
 
 #endif
