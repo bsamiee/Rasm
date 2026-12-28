@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using Rasm.RhinoCommon.Display.Analysis;
 using Rasm.RhinoCommon.Documents;
@@ -42,9 +43,11 @@ public enum GraphicStage {
     Overlay,
 }
 
+[Description("A point of two numbers lies flat on the view, in pixels of 1/96 inch from its upper left")]
 public readonly union TextSpot(Point2d, Point3d, Plane);
 
 public readonly union Finish(Color, DisplayPen, DisplayMaterial, GrasshopperDisplayMaterial, Finish.Gradient, Finish.VertexColors, Finish.Analysis) {
+    [Description("Fills a hatch or a mesh, and colors a line along its course. The boundary is the pen around a hatch, or the pen of the line")]
     public sealed record Gradient(ColorGradient Value) {
         public Option<DisplayPen> Boundary { get; init; }
         public Color Background { get; init; }
@@ -59,7 +62,8 @@ public closed record Graphic {
         public Option<MeshingParameters> Meshing { get; init; }
         public Option<RhinoObject> Parent { get; init; }
         public Option<DrawnLength> Width { get; init; }
-        public Option<ColorGradient> Gradient { get; init; }
+        [Description("Height of the words of an annotation, with its arrows and gaps in proportion. Without one it is as large as its style makes it")]
+        public Option<DrawnLength> TextHeight { get; init; }
         public Option<(DisplayPen Smooth, DisplayPen Crease, DisplayPen Nonmanifold)> Interior { get; init; }
         public int WireDensity { get; init; } = 1;
     }
@@ -77,8 +81,8 @@ public closed record Graphic {
         public (TextHorizontalAlignment Across, TextVerticalAlignment Down) Align { get; init; }
     }
     public sealed record Dot(TextDot Value, Color Fill, Color Text, Color Border) : Graphic;
-    public sealed record Panel(Func<DisplayPipeline, RectangleF> Area, Corners Radius, Color Fill, DrawnLength Border, Color Edge) : Graphic;
-    public sealed record Picture(DisplayImage Image, Func<DisplayPipeline, Rectangle> Destination) : Graphic;
+    public sealed record Panel(Func<SizeF, RectangleF> Area, Corners Radius, Color Fill, DrawnLength Border, Color Edge) : Graphic;
+    public sealed record Picture(DisplayImage Image, Func<SizeF, RectangleF> Area) : Graphic;
     public sealed record Sprites(DisplayBitmap Image, Seq<(Point3d At, Color Tint)> Places, DrawnLength Size) : Graphic {
         public Vector3d Translation { get; init; }
 

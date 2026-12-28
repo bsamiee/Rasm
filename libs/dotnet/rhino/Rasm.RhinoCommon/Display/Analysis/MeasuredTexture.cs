@@ -42,14 +42,8 @@ public sealed record MeasuredTexture(ReadOnlyMemory2D<float> Values, ColorScale 
         return new DisplayImage.Pixels(pixels, new Size(Values.Width, Values.Height)) { BottomUp = BottomUp };
     }
 
-    private Fin<Bitmap> Painted
-        => from picture in Picture
-           from stride in picture.Stride
-           from bitmap in new PixelView(picture.Size, stride, picture.Format, picture.Data.Span, picture.BottomUp).ToBitmap()
-           select bitmap;
-
     internal Fin<string> Load()
-        => Painted.Bind(static picture => {
+        => Picture.Bind(static picture => picture.Painted).Bind(static picture => {
             using (picture)
                 return Named(picture);
         });
@@ -63,7 +57,7 @@ public sealed record MeasuredTexture(ReadOnlyMemory2D<float> Values, ColorScale 
 
     public IO<Graphic.Geometry> On(params Seq<GeometryBase> shapes)
         => from name in Scopes.Acquired(
-               use(IO.lift(() => Painted)).Bind(static picture => IO.lift(() => Named(picture)).OnMainThread).Bracket(),
+               use(IO.lift(() => Picture.Bind(static picture => picture.Painted))).Bind(static picture => IO.lift(() => Named(picture)).OnMainThread).Bracket(),
                static name => IO.lift(() => ignore(TextureCache.Remove(name))).OnMainThread)
            from shading in Scopes.Acquired(IO.lift(Fin<DisplayMaterial> () => {
                using SimulatedTexture placement = Laid(None);
