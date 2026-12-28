@@ -95,7 +95,7 @@ auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, con
                         std::ranges::for_each(painted(color, std::exp(-squared / (radius * radius))), [&](const ON_Color& tint) { held.DrawLinesNoClip(1, &piece, tint, width); });
                     });
                 };
-                pointer&& radius > 0.0 ? fade_line() : held.DrawLinesNoClip(1, &line, color, width);
+                (pointer && radius > 0.0) ? fade_line() : held.DrawLinesNoClip(1, &line, color, width);
             });
         });
     };
@@ -128,7 +128,7 @@ auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, con
         grid ? draw_lattice() : draw_paths();
     };
     const auto region = !comparative ? borrowed(built.fill.get()) : std::nullopt;
-    std::ranges::for_each(region, [&](const ON_Hatch&) { built.hatch&& engine ? draw_hatch(pipeline, built, row, ramp, style, view) : draw_fill(pipeline, built, ramp, style); });
+    std::ranges::for_each(region, [&](const ON_Hatch&) { (built.hatch && engine) ? draw_hatch(pipeline, built, row, ramp, style, view) : draw_fill(pipeline, built, ramp, style); });
     const auto filled_marks = comparative ? std::nullopt : marks;
     std::ranges::for_each(filled_marks | std::views::transform([](const Marks& held) static { return std::span{held.cells}; }) | std::views::join, [&](const Ruler_cell& cell) {
         const ON_3dPoint center = 0.25 * (cell.corners[0] + cell.corners[1] + cell.corners[2] + cell.corners[3]);
