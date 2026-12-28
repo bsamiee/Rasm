@@ -67,7 +67,7 @@ def reveal_render(context: bpy.types.Context) -> Outcome[EditorArea]:
 def show_image(context: bpy.types.Context, image: bpy.types.Image, /) -> Outcome[bpy.types.Image]:
     """Shows an image in the current Image Editor, or in the one showing renders from any other editor."""
     editor = context_member(context, bpy.types.SpaceImageEditor).bind(lambda _: EditorArea.current(context)).or_else_with(lambda _: reveal_render(context))
-    return combined(EditorState.of(bpy.types.SpaceImageEditor, {"image": image}), editor).bind(EditorState.applied).map(lambda _: image)
+    return editor.bind(EditorState(root=bpy.types.SpaceImageEditor, values={"image": image}).applied).map(lambda _: image)
 
 
 # --- [IMAGES]
@@ -90,10 +90,8 @@ def image_rect(region: bpy.types.Region) -> Rect:
 def image_aspect(context: bpy.types.Context) -> Outcome[float]:
     """Returns the width of the shown image over its height, pixel aspect included, for renders too, whose size Blender leaves at zero."""
     return (
-        present(context.area, "image", shown_image(context.space_data))
-        .bind(lambda _: EditorArea.current(context))
-        .bind(EditorArea.region_of)
-        .map(image_rect)
+        combined(present(context.area, "image", shown_image(context.space_data)), EditorArea.current(context).bind(EditorArea.region_of))
+        .map(lambda _, region: image_rect(region))
         .filter_with(lambda frame: frame.height > 0.0, lambda frame: Fault.of(Reason.ABSENT, frame, member="displayed image frame"))
         .map(lambda frame: frame.width / frame.height)
     )

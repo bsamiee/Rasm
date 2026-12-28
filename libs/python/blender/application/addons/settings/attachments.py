@@ -210,7 +210,9 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
             form: object = None if target is None else bpy.types.PropertyGroup.bl_rna_get_subclass_py(target.identifier)
             return Ok(Attached(name=name, owner=owner, form=form)) if isinstance(form, type) and issubclass(form, self.form) else Error(Fault.of(Reason.ABSENT, self.form, member=name))
 
-        stated: Outcome[type[PropertyOwner]] = present(addon.package, bpy.types.AddonPreferences, addon.preferences(bpy.types.AddonPreferences).map(type)) if self._preferred else Ok(self.owner)
+        stated: Outcome[type[PropertyOwner]] = (
+            present(addon.package, bpy.types.AddonPreferences, addon.preferences(bpy.types.AddonPreferences).map(lambda held: held.__class__)) if self._preferred else Ok(self.owner)
+        )
         return stated.bind(lambda owner: Descriptor.resolve(owner, name, bpy.types.PointerProperty).bind(partial(attached, owner)))
 
     def read(self, addon: Addon, host: PropertyOwner | bpy.types.Context | None = None) -> Outcome[G]:

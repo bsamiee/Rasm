@@ -111,15 +111,16 @@ class Table(msgspec.Struct, frozen=True, kw_only=True):
                     names.alignment = self.alignment
                     for _ in range(row.depth):
                         names.label(text="", icon="BLANK1")
-                    named = None if isinstance(row.label, str) else rna_definition(row.label).name_property
-                    names.label(text=row.label if isinstance(row.label, str) else "" if named is None else getattr(row.label, named.identifier), icon=row.icon, translate=False)
-                    if not isinstance(row.label, str):
+                    if isinstance(row.label, str):
+                        names.label(text=row.label, icon=row.icon, translate=False)
+                    else:
+                        named = rna_definition(row.label).name_property
+                        names.label(text="" if named is None else getattr(row.label, named.identifier), icon=row.icon, translate=False)
                         marks(names, context, row.label, addon)
-                    if cells is not None:
-                        for draw in row.cells:
-                            cell = cells.row(align=True)
-                            if draw is not None:
-                                draw(cell)
+                    for draw in () if cells is None else row.cells:
+                        cell = cells.row(align=True)
+                        if draw is not None:
+                            draw(cell)
             case Error(faults):
                 refusal(addon, faults)(layout, context, data, addon)
 
