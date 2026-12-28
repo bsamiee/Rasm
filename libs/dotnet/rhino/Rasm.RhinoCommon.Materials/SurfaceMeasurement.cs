@@ -27,7 +27,8 @@ public sealed record MeasuredObject(
     Seq<Guid> Path, Transform Placement, Seq<ComponentIndex> Faces, Mesh Mesh, MeasuredSurface Surface, UInt128 Alone, UInt128 Among) : IDisposable {
     public Guid Owner => Path[0];
 
-    internal Guid Identity { get; init; } = Path[0];
+    internal Option<Guid> WallIdentity { get; init; }
+    internal Guid Identity => WallIdentity.IfNone(Owner);
     internal Option<ComponentIndex> Part { get; init; }
 
     internal IO<PlacedObject> Current(RhinoDoc doc) => Instances.Current(doc, Owner, Part);
@@ -63,6 +64,7 @@ public sealed record MeasuredObject(
 }
 
 public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures Measures) {
+    private static readonly uint[] s_levelTriangles = [0u, 1u, 2u, 0u, 2u, 3u];
     private sealed record Wall(BoundedObject Body, Guid Identity, Seq<ComponentIndex> Faces, double Texel, UInt128 Alone, UInt128 Among);
 
     private sealed record Scene(Tolerances Tolerances, double Meters, Neighbors Neighbors, Option<double> Ground, Seq<BoundedObject> Bodies, Seq<Option<Wall>> Walls);
@@ -193,7 +195,7 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
     private IO<Unwrapped> Laid(Scene found, Seq<Standing> standing, Wall wall, Seq<MaterialProperty> properties)
         => from own in IO.lift(standing.Map(static (row, index) => (Row: row, Index: index)).Find(row => ReferenceEquals(row.Row.Placed.Body, wall.Body))
                 .ToFin(Fault.Of(RhinoReason.Missing, wall.Body.Object.Path)))
-           from faces in IO.lift(wall.Faces.IsEmpty ? Fin.Succ(Option<Seq<int>>.None) : Chosen(own.Row.Placed, wall.Faces).Map(static rows => Some(rows)))
+           from faces in IO.lift(wall.Faces.IsEmpty ? Option<Seq<int>>.None : Chosen(own.Row.Placed, wall.Faces).Map(static rows => Some(rows)))
            from stretched in Scopes.Acquired(Calls.Copied(own.Row.Placed.Mesh))
            from sized in PlacedMesh.Moved(stretched, own.Row.Stretch)
            from atlas in Scopes.Acquired(new SurfaceAtlas(wall.Texel / found.Meters) {
@@ -208,7 +210,7 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
             from mesh in Scopes.Transfer(laid.Atlas.Mesh.DuplicateMesh, copy =>
                 IO.lift(Fin<Transform> () => laid.Own.Stretch.TryGetInverse(out Transform back) ? back : Fault.Of(RhinoReason.Invalid, laid.Own.Stretch)).Bind(back => PlacedMesh.Moved(copy, back)).Map(_ => copy))
             select new MeasuredObject(laid.Wall.Body.Object.Path, laid.Wall.Body.Object.Placement, laid.Wall.Faces, mesh, surface, laid.Wall.Alone, laid.Wall.Among) {
-                Identity = laid.Wall.Identity, Part = laid.Wall.Body.Object.Part,
+                WallIdentity = Some(laid.Wall.Identity), Part = laid.Wall.Body.Object.Part,
             }).Bracket();
 
     private static IO<Seq<MeshShape>> Prepared(Seq<MeshBody> bodies)
@@ -233,8 +235,6 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
                 }), turn);
             });
 
-    private static Point3d Middle(Mesh mesh) => mesh.GetBoundingBox(accurate: false).Center;
-
     [Description("Leaves out the faces that have no place in the maps of a mesh")]
     internal static int DropUnplaced(Mesh mesh) => mesh.Faces.DeleteFaces([.. Enumerable.Range(0, mesh.Faces.Count).Where(face => mesh.TextureCoordinates[mesh.Faces[face].A].X < 0f)]);
 
@@ -256,11 +256,11 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
 
     [Description("A square that faces up, as far as the reach on each side of its middle")]
     public static MeshBody Level(float reach)
-        => new(new Vector3[] { new(-reach, -reach, 0f), new(reach, -reach, 0f), new(reach, reach, 0f), new(-reach, reach, 0f) }, new uint[] { 0u, 1u, 2u, 0u, 2u, 3u });
+        => new(new Vector3[] { new(-reach, -reach, 0f), new(reach, -reach, 0f), new(reach, reach, 0f), new(-reach, reach, 0f) }, s_levelTriangles);
 
     private static MeshPlacement Placement(Standing standing, Mesh mesh, Transform stretch, MeshShape shape, double meters) {
         Transform placement = standing.Placed.Body.Object.Placement;
-        Point3d origin = new Point3d(placement.M03, placement.M13, placement.M23) + (Vector3d)(standing.Turn * (stretch * Middle(mesh)));
+        Point3d origin = new Point3d(placement.M03, placement.M13, placement.M23) + (Vector3d)(standing.Turn * (stretch * mesh.GetBoundingBox(accurate: false).Center));
         return new(shape) { Frame = Turned(standing.Turn), Origin = (origin.X * meters, origin.Y * meters, origin.Z * meters) };
     }
 
