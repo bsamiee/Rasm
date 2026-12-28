@@ -71,7 +71,7 @@ internal sealed record SurfacePicture(string Suffix, Seq<MaterialProperty> Sourc
 
     internal static Vector4 Facing(Vector2 slope) => new((material_slope_normal(slope) * 0.5f) + new Vector3(0.5f), 1f);
 
-    internal Vector4 Sample(material_texel texel) => Pack(material_exchanged(texel, MaterialLibrary.Daylight(texel.surface)));
+    internal Vector4 Sample(material_texel texel) => Pack(material_exchanged(texel, MaterialLibrary.Daylight(in texel.surface)));
 
     internal MeasuredPicture Measured(MaterialMaps maps) => new(this, maps, maps.Range(Sources[0], Sources.Tail, (texel, _) => Sample(texel)));
 }

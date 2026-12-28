@@ -70,7 +70,7 @@ public sealed record MaterialX : MaterialFormat {
             shading_surface_properties own = texel.surface;
             material_texel folded = material_open_pbr(Merged ? texel with {
                 surface = own with { conductor = (own.conductor * own.conductor_weight).WithElement(3, own.conductor[3]), conductor_weight = 1f },
-            } : texel, Split, MaterialLibrary.Daylight(own));
+            } : texel, Split, MaterialLibrary.Daylight(in own));
             shading_surface_properties surface = folded.surface;
             material_highlight one = surface.Highlight;
             return folded with {
