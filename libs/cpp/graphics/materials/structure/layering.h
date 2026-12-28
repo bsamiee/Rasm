@@ -91,6 +91,15 @@ typedef struct material_seam {
 #endif
 } material_seam;
 
+typedef struct material_rings {
+    float spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from the joint that let the water in to the first ring, 0 for none") USUAL(0.002F, 0.05F);
+    float growth PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Share each ring is wider by than the one before it") USUAL(0.0F, 0.5F);
+    float gathering PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Power by which the mineral rises towards the outer rim of a ring, 0 staining it evenly") USUAL(0.0F, 8.0F);
+#ifdef __METAL_VERSION__
+    auto settled(const Dual<2> inward) const -> Dual<2>;
+#endif
+} material_rings;
+
 typedef struct material_layering {
     material_fold folds[material_fold_generations];
     material_rhythm beds;
@@ -656,6 +665,26 @@ inline auto material_seam::laid(const Stratigraphy_sample layers, const uint fie
         return Seam_sample{share.pulled_back(at.pixel), (host.resolved * max(half_width - abs(distance), 0.0F)).pulled_back(at.pixel)};
     };
     return thickness > 0.0F && draw.x < occupancy ? covered() : Seam_sample{};
+}
+
+inline auto material_rings::settled(const Dual<2> inward) const -> Dual<2> {
+    const auto place = placed(float2(0.0F), 1.0F);
+    const Dual<2> soaked = max(inward, 0.0F) / spacing;
+    const float ratio = 1.0F + growth;
+    const Dual<2> order = growth > 0.0F ? log(soaked * growth + 1.0F) / metal::log(ratio) : soaked;
+    const auto spread = place.filter(order);
+    const Dual<2> width = max(spread.width, metal::sqrt(FLT_EPSILON));
+    const float power = gathering + 1.0F;
+    const auto mass = [&](const Dual<2> end) {
+        const float whole = metal::floor(end.value);
+        return whole + powr(end - whole, power);
+    };
+    const auto interval = [&](const Dual<2> half_width) {
+        const Dual<2> cycle = order - metal::floor(order.value);
+        return mass(cycle + half_width) - mass(cycle - half_width);
+    };
+    const Dual<2> deposit = mix(interval(0.5F * width), interval(1.5F * width) / 3.0F, 3.0F * spread.shoulder);
+    return saturate(deposit / (power * width));
 }
 
 // --- [LAYUP]
