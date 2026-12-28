@@ -86,12 +86,14 @@ public static class GraphSearch {
             }, cancellationToken);
 
         public Seq<TVertex> Reachable(Seq<TVertex> roots, Func<TEdge, bool>? edgeFilter = null) {
-            Seq<IDictionary<TVertex, GraphColor>> searches = roots.Filter(graph.ContainsVertex).Map(root => {
-                BreadthFirstSearchAlgorithm<TVertex, TEdge> search = graph.BreadthFirst(edgeFilter);
-                search.Compute(root);
-                return search.VerticesColors;
-            }).Strict();
-            return toSeq(graph.Vertices).Filter(vertex => searches.Exists(colors => colors[vertex] is GraphColor.Black)).Strict();
+            ImmutableHashSet<TVertex> first = roots.Filter(graph.ContainsVertex).ToImmutableHashSet();
+            ImmutableHashSet<TVertex> reached = LanguageExt.List.unfold((Pending: first, Seen: first), state => {
+                ImmutableHashSet<TVertex> next = state.Pending.SelectMany(graph.OutEdges)
+                    .Where(edge => (edgeFilter is null || edgeFilter(edge)) && !state.Seen.Contains(edge.Target))
+                    .Select(static edge => edge.Target).ToImmutableHashSet();
+                return next.IsEmpty ? None : Some((Pending: next, Seen: state.Seen.Union(next)));
+            }).Last().Seen;
+            return toSeq(graph.Vertices).Filter(reached.Contains).Strict();
         }
 
         private BreadthFirstSearchAlgorithm<TVertex, TEdge> BreadthFirst(Func<TEdge, bool>? edgeFilter = null)
