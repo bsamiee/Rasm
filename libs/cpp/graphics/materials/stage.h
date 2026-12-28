@@ -400,10 +400,10 @@ template <typename Stage>
 
 [[gnu::always_inline]] static inline auto texel_of(const Surface_state held, const float coverage) -> material_texel {
     const auto& around = held.surroundings;
-    const auto base = metric_relief(held.site, held.height);
     const auto coat = metric_relief(held.site, held.coat);
     const auto directional = [](const metal::float2x2 covariance) { return float2(covariance[0].x - covariance[1].y, covariance[0].y + covariance[1].x); };
     const auto surface = held.pores.value * held.moisture.value > 0.0F ? shading::wetted(held.surface, held.pores.value, held.moisture.value, held.moisture_ior) : held.surface;
+    const auto base = around.loose.value > 0.0F && surface.coat.a <= 0.0F ? coat : metric_relief(held.site, held.height);
     const bool visible = coverage * surface.opacity > 0.0F;
     const auto named = [&](const uint key) { return visible ? float(key) : 0.0F; };
     const auto halves = [&](const uint key) { return float2(named(key & 0xFFFFU), named(key >> 16U)); };
