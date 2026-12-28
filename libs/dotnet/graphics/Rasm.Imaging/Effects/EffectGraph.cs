@@ -1,6 +1,11 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.IO.Hashing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 
@@ -123,4 +128,49 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
 
     private static Option<int> IndexOf<T>(Seq<T> items, Func<T, bool> match)
         => items.Map(static (item, index) => (Item: item, Index: index)).Find(entry => match(entry.Item)).Map(static entry => entry.Index);
+}
+
+public sealed record EffectLut(int Size = 33, [property: Range(-24f, 16f)] float Low = -10f, [property: Range(1f, 40f)] float Span = 20f)
+    : IDomains<EffectLut> {
+    public static Seq<DomainRule<EffectLut>> Domains { get; } = [
+        DomainRule.Of(static (EffectLut lut) => lut.Size, static lut => Scale.Count.Within(2d, lut.MaximumEdge)),
+        DomainRule.Of(static (EffectLut lut) => lut.Gamut, static _ => Gamut.Known),
+        DomainRule.Of(static (EffectLut lut) => lut.Transfer, static _ => Transfer.Known),
+        DomainRule.Of(static (EffectLut lut) => lut.Format, static _ => toSeq(LutFormat.Items).Filter(static format => format.WritesShapedLattice).Strict()),
+    ];
+
+    private Option<PixelExtent> Canvas { get; init; }
+
+    private double MaximumEdge => double.Floor(double.Cbrt(Canvas.Map(static canvas => canvas.Width * canvas.Height).IfNone(PixelExtent.MaximumPixels)));
+
+    public EffectLut BoundedBy(PixelExtent canvas) => this with { Canvas = canvas };
+
+    public Gamut Gamut { get; init; } = Gamut.StandardRgb;
+    public Transfer Transfer { get; init; } = new Transfer.Linear();
+    public LutFormat Format { get; init; } = LutFormat.Cube;
+
+    public ColorEncoding Target => new(Gamut, Transfer);
+
+    public LutSpace Space(Gamut working) => LutSpace.Of(working, LogCurve.Allocation(Low, Low + Span, float.Exp2(Low)));
+
+    public IO<ColorTransform> Baked(EffectGraph graph, IRenderer renderer)
+        => Space(graph.Start.Working).Baked(renderer, Size, graph.Colored, graph.Start.Working, Target);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class PixelFrameEffects {
+    extension(PixelFrame picture) {
+        public IO<PixelFrame> With(IRenderer renderer, params Seq<IEffect> effects) => picture.With(renderer, EffectCatalog.Standard.Chain(effects));
+
+        public IO<PixelFrame> With(IRenderer renderer, Fin<EffectChain> chain, Option<EffectContext> context = default) {
+            ColorEncoding stated = picture.Content.Encoding.IfNone(ColorEncoding.Srgb);
+            EffectContext start = context.IfNone(() => new EffectContext(picture.Extent, stated.Gamut, DisplayDevice.Srgb));
+            return from effects in IO.lift(chain)
+                   from graph in effects.Graph(new Picture.Point(Picture.Of(picture), stated.To(start.Encoding)), start, EffectFiles.Create())
+                   let ended = graph.Context.DisplayReferred && !start.DisplayReferred ? graph.Context.Encoding : stated
+                   from drawn in renderer.Rendered(graph.Root.Converted(graph.Context.Encoding, ended), picture)
+                   select drawn.As(drawn.Content.Encoded(Some(ended)));
+        }
+    }
 }
