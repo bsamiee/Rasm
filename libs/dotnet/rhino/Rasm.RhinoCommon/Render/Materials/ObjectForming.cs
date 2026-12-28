@@ -21,12 +21,7 @@ namespace Rasm.RhinoCommon.Render.Materials;
 public sealed record ObjectForming(SurfaceMeasurement Measurement) {
     private sealed record Sheet(MeasuredObject Measured) : MaterialPlacement(TextureMappingType.MeshMappingPrimitive) {
         public override IO<Seq<TexturePlacement>> Laid(RhinoDoc doc, Option<UnitsNet.Length> repeat, int channel, Seq<(GeometryBase Shape, Transform Motion)> shapes)
-            => from faces in IO.lift(() => {
-                Point3d[] points = Measured.Mesh.Vertices.ToPoint3dArray();
-                return toSeq(Measured.Mesh.Faces.ToIntArray(asTriangles: true).Chunk(3)).Map(face => toSeq(face)
-                        .Map(vertex => (points[vertex], new Point2d(Measured.Mesh.TextureCoordinates[vertex]))).Strict())
-                    .Filter(static face => face.ForAll(static corner => corner.Item2 is { X: >= 0d, Y: >= 0d })).Strict();
-            })
+            => from faces in IO.lift(() => Textured(Measured.Mesh).Filter(static face => face.ForAll(static corner => corner.Lengths is { X: >= 0d, Y: >= 0d })).Strict())
                from mapping in MeshMapping(new Plane(Measured.Mesh.GetBoundingBox(accurate: false).Center, Vector3d.XAxis, Vector3d.YAxis), Transform.Identity, 1d, faces)
                select Seq(new TexturePlacement(channel, mapping));
     }

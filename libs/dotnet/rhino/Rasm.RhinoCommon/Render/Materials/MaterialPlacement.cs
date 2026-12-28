@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
@@ -87,13 +88,6 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
             (false, false) => Fault.Of(RhinoReason.Invalid, row.Motion, index),
         });
 
-    protected static IO<GeometryBase> Standing((GeometryBase Shape, Transform Motion) row)
-        => row.Motion.IsIdentity ? IO.pure(row.Shape) : Scopes.Acquired(Calls.Copied(row.Shape, copy => copy.Transform(row.Motion)));
-
-    protected static IO<Seq<Mesh>> Tessellated(RhinoDoc doc, GeometryBase shape)
-        => use(Calls.Of(() => MeshingParameters.DocumentCurrentSetting(doc)))
-            .Bind(meshing => MeshRequest.Tessellate(shape, MeshType.Render, Some(meshing)));
-
     protected static IO<Seq<T>> Surfaces<T>(GeometryBase shape, Func<Surface, T> read)
         => shape switch {
             Brep brep => IO.lift(() => toSeq(brep.Faces).Map(face => read(face)).Strict()),
@@ -101,6 +95,16 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
             Surface surface => IO.lift(() => Seq(read(surface))),
             _ => IO.pure(Seq<T>()),
         };
+
+    protected static Seq<Seq<(Point3d At, Point2d Lengths)>> Triangles(Mesh mesh, Func<int, Point2d> lengths) {
+        Point3d[] points = mesh.Vertices.ToPoint3dArray();
+        return toSeq(mesh.Faces.ToIntArray(asTriangles: true).Select((vertex, corner) => (At: points[vertex], Lengths: lengths(corner))).Chunk(3)).Map(static face => toSeq(face)).Strict();
+    }
+
+    protected static Seq<Seq<(Point3d At, Point2d Lengths)>> Textured(Mesh mesh) {
+        int[] corners = mesh.Faces.ToIntArray(asTriangles: true);
+        return Triangles(mesh, corner => mesh.TextureCoordinates[corners[corner]] switch { { X: var across, Y: var up } => new Point2d(across, up) });
+    }
 
     protected static IO<TextureMapping> MeshMapping(Plane datum, Transform repeated, double width, Seq<Seq<(Point3d At, Point2d Lengths)>> faces)
         => from present in IO.lift(Fault.Unless(!faces.IsEmpty, RhinoReason.Missing, nameof(Mesh.Faces)))
@@ -207,9 +211,13 @@ public sealed record MappedPlacement(TextureMappingType Shape) : MaterialPlaceme
 
     // --- [ROUND_SHAPES]
 
+    private static IO<GeometryBase> Standing((GeometryBase Shape, Transform Motion) row)
+        => row.Motion.IsIdentity ? IO.pure(row.Shape)
+            : Scopes.Acquired(Calls.Copied(row.Shape)).Bind(copy => Scopes.Retained(copy, Step.Transformed<GeometryBase>(row.Motion).Run(copy)));
+
     private static IO<Sphere> Fitted(GeometryBase shape)
         => MeshRequest.Tessellate(shape, MeshType.Render).Bind(parts => IO.lift(Fin<Sphere> () => Sphere.FitSphereToPoints(parts.Bind(static part => toSeq(part.Vertices.ToPoint3dArray()))) switch {
-                { IsValid: true } sphere => sphere,
+            { IsValid: true } sphere => sphere,
             _ => Fault.Of(RhinoReason.Mismatched, shape.ObjectType),
         }));
 
