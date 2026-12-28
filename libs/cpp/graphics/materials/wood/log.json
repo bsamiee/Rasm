@@ -565,15 +565,7 @@
             "youth_reach": 0.06
         },
         "uneven": { "base": "even", "rhythm": { "variation": 0.7, "pinching": 0.6 }, "extractives": { "contrast": 1.6, "coherence": 0.2 }, "vigor": 0.5, "youth": 0.8, "youth_reach": 0.1 },
-        "northern": {
-            "rhythm": { "thickness": 1.0, "variation": 0.55, "correlation": 0.45, "extent": 60.0, "pinching": 0.3, "doublings": 5 },
-            "latewood": { "contrast": 0.45, "coherence": 0.3 },
-            "extractives": { "contrast": 1.0, "coherence": 0.35 },
-            "density": { "contrast": 0.35, "coherence": 0.3 },
-            "vigor": 0.8,
-            "youth": 0.8,
-            "youth_reach": 0.04
-        }
+        "northern": { "base": "even", "rhythm": { "correlation": 0.45, "extent": 60.0, "pinching": 0.3 }, "latewood": { "contrast": 0.45, "coherence": 0.3 }, "density": { "contrast": 0.35 }, "vigor": 0.8, "youth": 0.8, "youth_reach": 0.04 }
     },
     "material_branch": { "sound": { "size": 0.16, "rise": 0.5, "life": 5.0, "shed": 5.0 }, "loose": { "size": 0.13, "rise": 0.4, "life": 0.06, "shed": 0.25 }, "pin": { "size": 0.03, "rise": 0.4, "life": 0.2, "shed": 0.3 } },
     "material_stem": {
@@ -591,10 +583,9 @@
         },
         "pole": { "years": "northern", "swells": { "amplitude": 0.005, "wavelength": 0.12, "hinge": 0.35, "persistence": 0.08, "roughness": 0.5, "octaves": 4 }, "radius": 0.17, "taper": 0.008, "eccentricity": 0.08, "sweep": 0.006, "sweep_span": 0.9 },
         "limby": {
-            "years": "even",
-            "swells": { "amplitude": 0.006, "wavelength": 0.09, "hinge": 0.25, "persistence": 0.09, "roughness": 0.5, "octaves": 4 },
+            "base": "broadleaf",
+            "swells": { "amplitude": 0.006, "hinge": 0.25, "roughness": 0.5 },
             "branches": { "limbs": [{ "name": "whorls", "spacing": 0.5, "stagger": 0.25, "count": 2, "size": 0.13, "spread": 1.4, "rise": 0.5, "life": 0.14, "shed": 0.3 }], "color": [0.13, 0.06, 0.028], "stain": 0.7, "lead": 0.1, "collar": 1.6, "bark": 0.0012, "trail": 1.5 },
-            "radius": 0.3,
             "taper": 0.012,
             "eccentricity": 0.18,
             "sweep": 0.016,
@@ -603,14 +594,11 @@
         "one_limb": { "base": "broadleaf", "branches": { "limbs": [{ "base": "sound", "height": 0.3 }], "color": [0.13, 0.06, 0.028], "stain": 0.7, "lead": 0.1, "collar": 1.6, "trail": 1.5, "bark": 0.0012 } },
         "burl": { "years": "even", "swells": { "amplitude": 0.012, "wavelength": 0.07, "hinge": 0.07, "persistence": 0.06, "roughness": 0.5, "octaves": 4 }, "radius": 0.3, "taper": 0.01, "eccentricity": 0.12, "sweep": 0.012, "sweep_span": 0.9, "branches": { "color": [0.12, 0.06, 0.034] } },
         "forked": {
-            "years": "even",
-            "swells": { "amplitude": 0.005, "wavelength": 0.08, "hinge": 0.2, "persistence": 0.08, "roughness": 0.5, "octaves": 4 },
+            "base": "broadleaf",
+            "swells": { "amplitude": 0.005, "wavelength": 0.08, "hinge": 0.2, "persistence": 0.08, "roughness": 0.5 },
             "branches": { "limbs": [{ "name": "whorls", "spacing": 3.0, "stagger": 0.25, "count": 1, "size": 0.92, "rise": 1.12, "life": 5.0, "shed": 5.0 }], "collar": 0.8 },
-            "radius": 0.3,
-            "taper": 0.01,
             "eccentricity": 0.1,
-            "sweep": 0.01,
-            "sweep_span": 0.9
+            "sweep": 0.01
         }
     },
     "material_fibers": {

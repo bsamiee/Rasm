@@ -3,26 +3,7 @@
         "name": "galvanized-corrugated",
         "reference": "Galvanized Corrugated Metal, Gray_11184_Poliigon",
         "width": 2.5,
-        "formed": [{ "chain": "corrugated_sheets" }, { "stage": "material_alloy", "base": "zinc" }, { "stage": "material_metal_finish", "base": "grit_blast", "waves": ["sheet"], "seed": 240, "name": "grit" }, { "stage": "material_corrosion", "base": "white_rust" }]
+        "formed": [{ "chain": "corrugated_sheets" }, { "stage": "material_alloy", "base": "zinc" }, { "stage": "material_metal_finish", "base": "grit_blast", "name": "grit" }, { "stage": "material_corrosion", "base": "white_rust" }]
     },
-    {
-        "name": "crosshatched",
-        "reference": "Crosshatched Zinc Metal_13373_Poliigon",
-        "width": 0.3,
-        "formed": [
-            { "stage": "material_alloy", "base": "zinc" },
-            {
-                "stage": "material_metal_finish",
-                "base": "crosshatch",
-                "waves": [
-                    { "amplitude": 1.2e-5, "wavelength": 0.0025, "stretch": 8.0 },
-                    { "amplitude": 1e-5, "wavelength": 0.02, "stretch": 0.125 },
-                    { "amplitude": 4e-6, "wavelength": 0.025, "stretch": 2.0 }
-                ],
-                "seed": 160,
-                "name": "first"
-            },
-            { "stage": "material_metal_finish", "base": "crosshatch_back", "seed": 161, "name": "second" }
-        ]
-    }
+    { "name": "crosshatched", "reference": "Crosshatched Zinc Metal_13373_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "zinc" }, { "chain": "crosshatched_finish" }] }
 ]

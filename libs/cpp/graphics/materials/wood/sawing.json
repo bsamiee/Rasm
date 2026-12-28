@@ -24,7 +24,8 @@
         "resawn": { "distance": 0.12, "feed": 0.012, "kerf": 0.002, "flitch": 2, "match": "book", "stem_scatter": 3.0, "pith_scatter": 0.03, "turn_scatter": 6.2832, "seed": 3 },
         "pith_up": { "base": "plain", "flipped": 0.5 },
         "log": { "source": "Peeled stem left round", "radius": 0.11, "wall": 0.11, "bow": 0.03, "bow_length": 3.0, "stem_scatter": 3.0, "turn_scatter": 6.2832, "reversed": 0.5, "seed": 3 },
-        "half_log": { "base": "log", "source": "Split logs, their flat side in view where they lie pith side up", "flipped": 0.5 }
+        "half_log": { "base": "log", "source": "Split logs, their flat side in view where they lie pith side up", "flipped": 0.5 },
+        "oyster": { "source": "Across a branch at 50 degrees to it", "leaf": [0.09, 0.07], "dip": 0.87, "stem_scatter": 3.0, "turn_scatter": 6.2832, "match": "random", "seed": 3 }
     },
     "material_tolerance": { "floor": { "tilt": [0.0, 0.0003], "thickness": 4e-5, "reach": 1.0, "span": 10.0 } },
     "material_edge_section": { "floor": { "width": 0.0012, "depth": 0.0005, "fullness": 1.4 } },
@@ -53,7 +54,7 @@
             "depth": 0.02,
             "seed": 45
         },
-        "strips": { "cell": "third", "tolerance": "floor", "edge": "floor", "size": [0.45, 0.069], "joint": [0.0002, 0.0002], "depth": 0.002, "scatter": [0.3, 0.0], "turns": 2, "seed": 46 },
+        "strips": { "base": "plank_floor", "source": "Faces of 57 mm, about 1 m long in the mean as in select oak, 0.7 m in common: Wood Handbook, chapter 6. Ends fall at random, as the NWFA guidelines of 2025 ask", "size": [1.0, 0.057], "joint": [0.0002, 0.0002], "depth": 0.002, "scatter": [0.45, 0.0], "seed": 46 },
         "chevron": { "cell": "chevron", "tolerance": "floor", "edge": "floor", "size": [0.42, 0.127], "joint": [0.0004, 0.0004], "depth": 0.003, "angle": 1.5708, "turns": 2, "seed": 47 },
         "chevron_veneer": { "cell": "chevron", "tolerance": { "reach": 1.0, "span": 10.0 }, "edge": "square", "size": [0.05, 0.022], "depth": 0.0001, "turns": 2, "seed": 48 },
         "lamellae": { "cell": "running", "tolerance": { "reach": 1.0, "span": 10.0 }, "edge": "square", "size": [0.32, 0.0125], "depth": 0.0002, "scatter": [0.4, 0.0], "turns": 2, "seed": 49 },
@@ -73,6 +74,7 @@
         "cladding_matched": { "base": "cladding", "turns": 1, "seed": 53 },
         "slabs": { "base": "panel", "size": [2.6, 0.62], "joint": [0.006, 0.006], "seed": 54 },
         "logs": { "base": "culms", "size": [4.8, 0.22], "tolerance": { "size": [0.0, 0.01] }, "angle": 0.0, "seed": 59 },
-        "sheathing": { "base": "slabs", "source": "Strand board of 1.25 by 2.5 m, sold with 3 mm to spare for a gap", "size": [2.497, 1.247], "joint": [0.003, 0.003], "depth": 0.018, "angle": 1.5708, "seed": 60 }
+        "sheathing": { "base": "slabs", "source": "Strand board of 1.25 by 2.5 m, sold with 3 mm to spare for a gap", "size": [2.497, 1.247], "joint": [0.003, 0.003], "depth": 0.018, "angle": 1.5708, "seed": 60 },
+        "glulam": { "base": "panel", "source": "Lamellae of 45 mm, 33 in curved members, under glue lines of 0.1 mm at most: Swedish Wood, Glulam Handbook 1, 2024", "size": [4.8, 0.045], "joint": [0.0001, 0.0001], "seed": 61 }
     }
 }

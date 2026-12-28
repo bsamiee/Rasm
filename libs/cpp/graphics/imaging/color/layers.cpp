@@ -142,13 +142,13 @@ auto planned(const imaging_layers& stack, const scheduling_request& request) -> 
 
 }
 
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_layers_plan(const imaging_layers* stack, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*stack, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*stack, *request); }, storage, size, refusal);
+}
+
 }
 
 #pragma clang assume_nonnull end

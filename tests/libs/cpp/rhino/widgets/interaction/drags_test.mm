@@ -23,12 +23,12 @@ TEST_CASE("Inverting a drag preserves its active axes when the solved components
     ON::Begin();
     const auto rows = std::make_shared<Rows>();
     auto& part = rows->parts.emplace_back();
-    part.frame = values::plane_record(ON_Plane::World_xy);
+    part.xaxis.x = part.yaxis.y = 1.0;
     part.input.kind = rhino_input_kind_hold;
     part.motions.count = 1U;
     rows->drags.emplace_back().motions = part.motions;
     auto& motion = rows->motions.emplace_back();
-    motion.plane = part.frame;
+    motion.plane = values::plane_record(ON_Plane::World_xy);
     Drag drag{};
     drag.base.snapshot.rows = rows;
     drag.start = ON_3dPoint{1.0, 2.0, 3.0};

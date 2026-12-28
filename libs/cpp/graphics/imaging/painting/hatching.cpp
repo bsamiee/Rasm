@@ -119,10 +119,10 @@ auto planned(const imaging_hatching_work& work, const scheduling_request& reques
 
 }
 
-}
-
-// --- [PLAN]
+// --- [INTERFACE]
 
 extern "C" auto imaging_hatching_plan(const imaging_hatching_work* work, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*work, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*work, *request); }, storage, size, refusal);
+}
+
 }

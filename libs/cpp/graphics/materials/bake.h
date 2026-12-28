@@ -93,20 +93,28 @@ typedef struct material_wash {
     Relief_transport path;
 } material_wash;
 
-typedef struct material_given {
-    void* _Nullable relief MEANING("Heights in meters the first stage starts from. A program without stages bakes them as they are");
-    void* _Nullable normals MEANING("Normal map, y up, to find those heights from where relief is null");
-    void* _Nullable sky MEANING("Absolute bent normal and sky visibility in place of the mesh and relief exposure at the formed surface");
-    void* _Nullable curvature MEANING("Absolute largest and smallest convexity in 1/m at every size in place of the mesh and relief curvature at the formed surface");
-    void* _Nullable ground MEANING("Bed, loose matter and water in meters");
-    void* _Nullable runoff MEANING("Direction and amount of water leaving a texel");
-    void* _Nullable regions MEANING("Integer texture naming the region of each texel");
-    void* _Nullable hardness MEANING("Hardness by which the bed resists erosion, Mohs over 10, null for that of the surface");
-    void* _Nullable supply MEANING("Share of the rain and of the falling matter each texel receives, null for all of it");
-    void* _Nullable mesh MEANING("RGBA32Float. X and Y give the largest and smallest mesh convexity in 1/m, Z the open share of the sky before the face, 1 for a wall in the open, W reserved. "
-                                 "Each relief measurement multiplies sky openness and "
-                                 "adds mean curvature, combining curvature spreads in quadrature for unknown relative directions");
-} material_given;
+typedef struct material_lane {
+    material_property property;
+    uint32_t lane PARAMETER(parameter_unit_one, 0, 3, "Lane of that property. The first lane of an identity gives its whole number in an integer texture");
+    float least MEANING("Value the format's 0 stands for");
+    float most MEANING("Value the format's 1 stands for. Equal to least to store the value itself, less than least to invert it");
+} material_lane;
+
+typedef enum __attribute__((enum_extensibility(closed))) material_supply_basis : uint32_t {
+    material_supply_basis_finished MEANING("The finished surface, as it is. What the bake would measure of the property by itself is left out"),
+    material_supply_basis_object MEANING("The object alone, joined with the relief the stages form: openness to the sky multiplied, curvature added")
+} material_supply_basis;
+
+typedef struct material_supply {
+    void* texture MEANING("Values of the surface before the first stage, spanning the domain at a size of their own");
+    material_lane lanes MEANING("Lanes of the stored properties each channel holds. geometry_normal is a normal map, y up, whose heights are found where no supply gives a height. It and a region, an "
+                                "integer texture, are taken as they are stored")[4];
+    uint32_t lane_count MEANING("Channels stated, 0 for every lane of the property the first one names, in its range");
+    float radius PARAMETER(
+        parameter_unit_meter, 0.0F, INFINITY, "Radius a convexity was measured within, 0 for no size. Of several, a stage or field reads the first as wide as it asks for, or the widest");
+    material_supply_basis basis;
+    uint32_t reserved;
+} material_supply;
 
 typedef struct material_passes {
     const Relief_relaxation* _Nullable relaxation MEANING("Passes over the heights found from normals, null for 8 of 0.8");
@@ -116,6 +124,10 @@ typedef struct material_passes {
     const material_wash* _Nullable wash MEANING("Matter water carries down the relief, read as the property washed");
     const material_grouping* _Nullable grouping MEANING("Areas that become regions, null for none");
     const material_outline* _Nullable outline MEANING("Drawn units every stage finds as units of its own, null for none");
+    void* _Nullable ground MEANING("Bed, loose matter and water in meters, in place of weathering");
+    void* _Nullable runoff MEANING("Direction and amount of water leaving a texel, in place of what weathering finds");
+    void* _Nullable rainfall MEANING("Factor weathering takes on the rain in red and on the matter that falls in green, null for the rain of the surface and all of that matter");
+    void* _Nullable hardness MEANING("Hardness by which the bed resists weathering, Mohs over 10, null for that of the surface");
     float finest PARAMETER(parameter_unit_meter,
         0.0F,
         1.0F,
@@ -125,18 +137,12 @@ typedef struct material_passes {
 } material_passes;
 
 typedef struct material_environment {
-    material_given given MEANING("Starting relief, mesh surroundings, weather inputs and replacements for individual passes. Each spans the domain at a size of its own");
+    const material_supply* _Nullable supplies MEANING("What is known of the surface before it is formed, which every stage and field reads as it reads what a stage left");
+    size_t supply_count;
     material_passes passes MEANING("What the bake finds from the relief");
 } material_environment;
 
 // --- [OUTPUTS]
-
-typedef struct material_lane {
-    material_property property;
-    uint32_t lane PARAMETER(parameter_unit_one, 0, 3, "Lane of that property. The first lane of an identity gives its whole number in an integer texture");
-    float least MEANING("Value the format's 0 stands for");
-    float most MEANING("Value the format's 1 stands for. Equal to least to store the value itself, less than least to invert it");
-} material_lane;
 
 typedef struct material_plane {
     void* texture MEANING("Texture of the output size, in any format compute shaders write, that no other queue uses during the bake");
@@ -178,6 +184,10 @@ typedef struct material_cost {
         material_domain, \
         (const material_program* program, float width MEANING("Meters the domain spans, 0 for the width the program shows itself at"), uint32_t columns, uint32_t rows), \
         MEANING("Repeating domain a program is usually baked on: square texels, an eighth of the shorter side to cut over, a fourth of that to blend over, and every spacing free to close it")) \
+    OPERATION(program_radii_read, \
+        size_t, \
+        (const material_program* program, float* _Nullable radii, size_t capacity), \
+        MEANING("Radii in meters a program reads the convexity within, the least first, so a host measures an object at those alone. Gives how many there are, also past the capacity")) \
     OPERATION(bake_create, \
         material_status, \
         (material_program * program, \

@@ -284,19 +284,6 @@ internal func velocity3DTexture(device: any MTLDevice, size: Int, frame: UInt32)
     return texture
 }
 
-internal func rayOrigins(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let shift: Float = frame == 0 ? 0 : 0.12
-    return try sampledTexture(device: device, width: width, height: height, texels: .rgba32) { _, _ in SIMD4(shift, 0, 4, 1) }
-}
-
-internal func rayDirections(device: any MTLDevice, width: Int, height: Int) throws(RenderingError) -> any MTLTexture {
-    try sampledTexture(device: device, width: width, height: height, texels: .rgba32) { x, y in
-        let u = Float(x) / Float(width) * 2 - 1
-        let v = Float(y) / Float(height) * 2 - 1
-        return SIMD4(simd_normalize(SIMD3(u * 0.8, v * 0.5, -1)), 0)
-    }
-}
-
 // --- [VIEWPORT]
 
 internal func defaultViewportCamera(width: Int, height: Int, shift: Float = 0) throws(RenderingError) -> Camera {

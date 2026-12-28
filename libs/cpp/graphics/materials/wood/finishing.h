@@ -93,8 +93,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_nailing {
     float radius PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Radius of a head") USUAL(0.001F, 0.006F);
     float rise PARAMETER(parameter_unit_meter, -0.02F, 0.02F, "Height a head stands above the board, below 0 where it was punched in") USUAL(-0.003F, 0.002F);
     packed_float3 stain COLOR("Color of wood full of its iron: blue-black where tannin holds it, rust brown in wood without");
-    float strength PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Iron the wood beside a head holds once the stain is full, 1 for as much as that color shows, 0 for a head that never rusts")
-        USUAL(0.0F, 2.0F);
+    float strength PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Iron beside a head once the stain is full, 1 for as much as that color shows, 0 for a head that never rusts") USUAL(0.0F, 2.0F);
     float strength_spread PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Halvings and doublings a stain reaches from one head to the next");
     float halo PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance iron soaks along the grain from a head") USUAL(0.0F, 0.03F);
     float narrowing PARAMETER(parameter_unit_one, 1.0F, 20.0F, "Times farther it soaks along the grain than across") USUAL(1.0F, 5.0F);
@@ -150,10 +149,9 @@ struct Nail_marks {
 [[gnu::always_inline]] inline auto material_tooling::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
     const Tooled_wood own = worked(held);
     const Surface_state cut = own.marks.left(held);
-    const float loose = metal::max(fuzz, own.split.share.value);
-    const float whole = 1.0F - loose;
+    const float whole = metal::min(1.0F - fuzz, 1.0F - own.split.share.value);
     const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::haze>(
-        cut.surface, mixed_roughness(cut.surface.roughness, 1.0F, loose), cut.surface.anisotropy * whole, float4(cut.surface.haze.rgb, cut.surface.haze.a * whole));
+        cut.surface, mixed_roughness(cut.surface.roughness, 1.0F, 1.0F - whole), cut.surface.anisotropy * whole, float4(cut.surface.haze.rgb, cut.surface.haze.a * whole));
     const Surface_state left = cut.with<&Surface_state::surface, &Surface_state::leveled>(face, held.leveled.field() - own.marks.crest);
     return own.split.share.value > 0.0F ? Wood_sample::celled(left, own.wood.solid, own.wood.pore.crossed(own.split)) : left;
 }
@@ -278,7 +276,6 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
             const Dual<2> iron = (nail.own && halo > 0.0F ? soaked() : Dual<2>()) + (carried > 0.0F ? run.below(down, aside, size) * carried : Dual<2>());
             return {nail.own ? max(before.cover, nail.covered(radius)) : before.cover, before.iron + iron * size};
         });
-
         const float grown = -expm1(-metal::min(years, held.age) / run.filling);
         const Dual<2> iron = marks.iron * (strength * grown) * unit_coverage(held.edge);
         const Band_spectrum black = Pigment::from(float3(stain)).absorption;

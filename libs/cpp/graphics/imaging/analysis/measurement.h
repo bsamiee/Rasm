@@ -14,7 +14,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { measured_tile_side = 64, measured_group_side = 16, measured_columns = 7, measured_part_words = 28 };
+enum { measured_columns = 7 };
 
 enum : uint32_t { imaging_ranks_limit = 1U << 8U, imaging_palette_limit = 1U << 8U, imaging_palette_turn_limit = 1U << 6U };
 
@@ -53,7 +53,9 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_measurement_rol
     imaging_measurement_role_tones MEANING("Level at the low and at the high share of each tile, in red and green, with 1 in alpha where a tile holds a pixel that counts"),
     imaging_measurement_role_patches MEANING("Mean of the first three lanes of the first reading in each patch, and the weight of its reads in alpha"),
     imaging_measurement_role_sums MEANING("The picture as it is stored, added up along its lines"),
-    imaging_measurement_role_digest MEANING("Buffer of four words that tell the texels of one picture from those of another, whatever its reading")
+    imaging_measurement_role_digest MEANING("Buffer of four words that tell the texels of one picture from those of another, whatever its reading"),
+    imaging_measurement_role_counts MEANING("The whole counts of a scope as a picture of its bins, a plane to a lane"),
+    imaging_measurement_role_cells MEANING("For each pixel the bin of a scope it falls in, a plane to a lane, below 0 where a plane does not count it")
 } imaging_measurement_role;
 
 // --- [READINGS]
@@ -109,7 +111,6 @@ typedef struct Imaging_measured {
     float chroma_power MEANING("Exponent of the spread between the channels, 0 to leave it out");
     float offset MEANING("Weight added to every pixel. A sum below 0 counts as 0");
     uint32_t coverage MEANING("1 to weigh a pixel by its coverage, 0 to count alike every pixel with any");
-    uint32_t row MEANING("Row of the table this reading takes");
     Measured_column column MEANING("Column written alone, its last lane replaced by the weight, where the table is one texel wide");
 } Imaging_measured;
 
@@ -248,12 +249,12 @@ typedef struct imaging_measurement {
 #endif
 
 static_assert(sizeof(Sample_region) == 16U && alignof(Sample_region) == 4U);
-static_assert(sizeof(Imaging_measured) == 144U && alignof(Imaging_measured) == 4U);
+static_assert(sizeof(Imaging_measured) == 140U && alignof(Imaging_measured) == 4U);
 static_assert(sizeof(Imaging_followed) == 24U && alignof(Imaging_followed) == 4U);
 static_assert(__builtin_offsetof(imaging_palette, gamut) == 16U && sizeof(imaging_tiles) == 16U && sizeof(imaging_patches) == 88U && alignof(imaging_patches) == 4U);
 static_assert(sizeof(imaging_running_sum) == 12U && alignof(imaging_running_sum) == 4U);
-static_assert(sizeof(imaging_scope_levels) == 16U && sizeof(imaging_scope) == 244U && alignof(imaging_scope) == 4U && __builtin_offsetof(imaging_scope, pixels) == 100U);
-static_assert(sizeof(imaging_scope_mark) == 60U && sizeof(imaging_scope_drawing) == 348U && alignof(imaging_scope_drawing) == 4U);
+static_assert(sizeof(imaging_scope_levels) == 16U && sizeof(imaging_scope) == 240U && alignof(imaging_scope) == 4U && __builtin_offsetof(imaging_scope, pixels) == 100U);
+static_assert(sizeof(imaging_scope_mark) == 60U && sizeof(imaging_scope_drawing) == 344U && alignof(imaging_scope_drawing) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -263,26 +264,18 @@ MEANING("Passes that answer what a picture holds: readings and their course over
         "roles asked for are worked out") size_t
 imaging_measurement_plan(const imaging_measurement* _Nonnull measurement, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-// --- [SIZES]
-
-static inline uint32_t measured_tiles(const uint32_t side) { return side == 0U ? 1U : (side + measured_tile_side - 1U) / measured_tile_side; }
-
-static inline uint32_t measured_scratch_bytes(const uint32_t width, const uint32_t height) { return (4U + measured_tiles(width) * measured_tiles(height) * measured_part_words) * 4U; }
-
 static inline uint32_t imaging_scope_bytes(const imaging_scope* _Nonnull scope) { return scope->columns * scope->rows * scope->planes * 4U; }
 
 // --- [MARKS]
 
-static inline imaging_scope_mark imaging_scope_level(const float level, const float width, const packed_float4 ink) {
-    const imaging_scope_mark mark = {
-        .from = {level, level, level},
-        .to = {level, level, level},
-        .from_place = {0.0F, 0.0F},
-        .to_place = {1.0F, 1.0F},
-        .width = width,
-        .ink = ink,
-    };
+static inline imaging_scope_mark imaging_scope_line(const packed_float3 from, const packed_float3 to, const float first_place, const float last_place, const float width, const packed_float4 ink) {
+    const imaging_scope_mark mark = {.from = from, .to = to, .from_place = {first_place, first_place}, .to_place = {last_place, last_place}, .width = width, .ink = ink};
     return mark;
+}
+
+static inline imaging_scope_mark imaging_scope_level(const float level, const float width, const packed_float4 ink) {
+    const packed_float3 gray = {level, level, level};
+    return imaging_scope_line(gray, gray, 0.0F, 1.0F, width, ink);
 }
 
 static inline packed_float3 imaging_scope_corner(const uint32_t corner, const float level) {
@@ -292,28 +285,14 @@ static inline packed_float3 imaging_scope_corner(const uint32_t corner, const fl
 }
 
 static inline imaging_scope_mark imaging_scope_edge(const uint32_t side, const float level, const float width, const packed_float4 ink) {
-    const imaging_scope_mark mark = {
-        .from = imaging_scope_corner(side, level),
-        .to = imaging_scope_corner(side + 1U, level),
-        .from_place = {0.5F, 0.5F},
-        .to_place = {0.5F, 0.5F},
-        .width = width,
-        .ink = ink,
-    };
-    return mark;
+    return imaging_scope_line(imaging_scope_corner(side, level), imaging_scope_corner(side + 1U, level), 0.5F, 0.5F, width, ink);
 }
 
 static inline imaging_scope_mark imaging_scope_skin(const float gray, const float width, const packed_float4 ink) {
     const float reach = 0.4F * gray / 0.5F;
-    const imaging_scope_mark mark = {
-        .from = {gray, gray, gray},
-        .to = {gray + 0.956F * reach, gray - 0.272F * reach, gray - 1.106F * reach},
-        .from_place = {0.5F, 0.5F},
-        .to_place = {0.5F, 0.5F},
-        .width = width,
-        .ink = ink,
-    };
-    return mark;
+    const packed_float3 neutral = {gray, gray, gray};
+    const packed_float3 skin = {gray + 0.956F * reach, gray - 0.272F * reach, gray - 1.106F * reach};
+    return imaging_scope_line(neutral, skin, 0.5F, 0.5F, width, ink);
 }
 
 #ifdef __cplusplus

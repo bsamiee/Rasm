@@ -151,8 +151,8 @@ typedef struct SUBJECT(motion) simulation_fluid_scene {
 
 struct Flow {
     Grid grid;
-    Grid_field velocity;
-    Grid_field faces;
+    metal::texture3d<float> velocity;
+    metal::texture3d<float> faces;
     float3 wind;
 
     auto component(const float3 place, const uint axis) const -> float {
@@ -198,7 +198,7 @@ struct Flow {
 
 struct Heaviness {
     Grid grid;
-    Grid_cells loads;
+    metal::texture3d<float, metal::access::read> loads;
     bool even;
 
     auto surplus(const int3 cell) const -> float { return loads.read(uint3(cell)).r; }
@@ -225,11 +225,11 @@ struct Moment {
     Flow flow;
 
     template <typename Texture>
-    [[gnu::always_inline]] static auto of(constant simulation_fluid_step& step, const Texture cells, const Grid_field velocity, const Grid_field faces) -> Moment {
+    [[gnu::always_inline]] static auto of(constant simulation_fluid_step& step, const Texture cells, const metal::texture3d<float> velocity, const metal::texture3d<float> faces) -> Moment {
         return {step, {Grid::of(step.domain, cells), velocity, faces, float3(step.numbers.fluid.wind)}};
     }
 
-    auto heaviness(const Grid_cells loads) const -> Heaviness { return {flow.grid, loads, record.even != 0U}; }
+    auto heaviness(const metal::texture3d<float, metal::access::read> loads) const -> Heaviness { return {flow.grid, loads, record.even != 0U}; }
 
     auto lift(const simulation_fluid_parameters fluid, const Heaviness heaviness, const float surplus) const -> float3 {
         return fluid.buoyancy * surplus * heaviness.yielding(surplus) * float3(fluid.gravity);

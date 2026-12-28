@@ -129,25 +129,20 @@ PRESET metal_packed_float4x4 warp_gain_exchanged = {.rows = {{1.0F, 0.0F, 0.0F, 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
 MEANING("Seconds from the pictured moment at which a chain is stated. The chains stand evenly over the exposure of the whole frame, or over an interval where it takes no time") static inline float
 imaging_warp_moment(const Warp_sampling sampling, const uint32_t index) {
     const packed_float2 whole = {0.0F, 1.0F};
     const packed_float2 span = imaging_shutter_span(sampling.shutter, whole);
     const float spread = span.y > span.x ? span.y - span.x : sampling.interval;
-    const float share = sampling.moments > 1U ? (float)index / (float)(sampling.moments - 1U) - 0.5F : 0.0F;
+    const float share = sampling.moments > 1U ? STATIC_CAST(float, index) / STATIC_CAST(float, sampling.moments - 1U) - 0.5F : 0.0F;
     return 0.5F * (span.x + span.y) + share * spread;
 }
 
 MEANING("Pixels around a place that its filter reads") static inline float warp_filter_reach(const Warp_sampling sampling) {
     const int32_t most = metal_sampling_limit_reach;
     const int32_t lobes = sampling.reach < 1 ? 1 : sampling.reach < most ? sampling.reach : most;
-    return sampling.sampling == metal_sampling_code_lanczos ? (float)lobes : (float)sampling.sampling;
+    return sampling.sampling == metal_sampling_code_lanczos ? STATIC_CAST(float, lobes) : STATIC_CAST(float, sampling.sampling);
 }
-
-#pragma clang diagnostic pop
 
 #ifndef __METAL_VERSION__
 

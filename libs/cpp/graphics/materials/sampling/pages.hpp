@@ -95,7 +95,7 @@ struct Relief_pages {
 
     auto records(std::span<const Page> pages, std::span<const std::uint32_t> objects) const -> id<MTLBuffer>;
 
-    auto measure(std::size_t survey, std::size_t map, id<MTLBuffer> records, std::size_t pages, id<MTLTexture> _Nullable mesh) const -> void;
+    auto measure(std::size_t survey, std::size_t map, id<MTLBuffer> records, std::size_t pages, const Environment& around) const -> void;
 
     auto mark(Page_map& map, std::span<const Page> pages) const -> void;
 

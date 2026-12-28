@@ -20,25 +20,17 @@ typedef struct SUBJECT(relief) material_carving {
     float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its length the pile loses in the middle of that groove") USUAL(0.2F, 0.7F);
 } material_carving;
 
-typedef struct SUBJECT(form) material_foundation {
-    float knot PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Height of the knots that hold the pile, 0 for a cloth or a glue that holds it") USUAL(0.0F, 0.003F);
-    float weft PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Thickness of the wefts, which show between two rows of knots") USUAL(0.0002F, 0.002F);
-    float warp PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Thickness of the warps left bare where the wefts wear through, 0 for a cloth that never does") USUAL(0.0003F, 0.002F);
-    packed_float3 warps COLOR("Color of the warps, linear Rec.709");
-} material_foundation;
-
-typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_pile {
+typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
     material_yarn yarn MEANING("Yarn a tuft or a loop is made of");
     material_tufts tufts;
     material_nap nap MEANING("Length and lie of the pile, tufts within a clump leaning together");
     field_pressing wale MEANING("Ridge the pile is cut to across its rows, in meters, its depth standing for a full length of pile. None leaves it level");
     material_carving carving;
     material_hairs hairs;
-    material_foundation foundation;
+    float knot PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Height of the knots that tie it to the warps under it, 0 for a pile woven, tufted or glued in") USUAL(0.0F, 0.003F);
+    float knot_gap PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Width of the wefts in view between two rows of knots") USUAL(0.0002F, 0.002F);
     material_guide worn PARAMETER(
-        parameter_unit_meter, 0.0F, 0.3F, "Depth feet have rubbed off from the tips down: the pile, then its knots, then the wefts, until the warps stand bare. None leaves it whole");
-    packed_float3 backing COLOR("Color of the ground cloth or of the wefts, linear Rec.709");
-    simd_float2 weave PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Distance between the yarns of that cloth, 0 for a plain sheet") USUAL(0.0003F, 0.004F);
+        parameter_unit_meter, 0.0F, 0.3F, "Depth feet have rubbed off from the tips down: the pile, then its knots, until the cloth it stands on lies bare. None leaves it whole");
     float heather_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the tufts made of a second yarn");
     material_yarn_order rows MEANING("Dyes of that second yarn, row after row");
     material_yarn_dye_rows dyes MEANING("Dyes the rows name");
@@ -56,7 +48,7 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_pile {
 
     auto fed() const -> float { return metal::max(2.0F * nap.length / tufts.pitch.y + tufts.reach, 1.0F); }
 
-    auto spacings() const -> metal::array<Pattern_steps, 4>;
+    auto spacings() const -> metal::array<Pattern_steps, 3>;
 #endif
     STAGE
 } material_pile;
@@ -84,12 +76,11 @@ MEANING("Tufts across and along the rows after which the pile comes round again"
     return float2(ribs().x, float(yarn_repeat(2U, uint(order_count(rows)))));
 }
 
-inline auto material_pile::spacings() const -> metal::array<Pattern_steps, 4> {
+inline auto material_pile::spacings() const -> metal::array<Pattern_steps, 3> {
     const float2 drawn(1.0F, 1.0F / fed());
     const Pattern_steps dyed = dye_steps(yarn.dyeing, pitch().x, true);
     return {
         {grid_steps(pitch() * repeat()),
-            grid_steps(2.0F * weave),
             Pattern_steps{float2(nap.swaths.active() ? 2.0F * nap.swaths.width : 0.0F, 0.0F), float2(0.0F), nap.swaths.direction + M_PI_2_F},
             Pattern_steps{float2(dyed.along) * drawn, float2(dyed.up) * drawn, 0.0F}}
     };
@@ -99,8 +90,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
     const bool walled = ridged();
     const float2 rib = ribs();
     const Lattice_repeat grid = Lattice_repeat::fitted(held.period, pitch(), repeat());
-    const float2 woven = Lattice_repeat::fitted(held.period, weave, float2(2.0F)).pitch;
-    const Repeating_lattice stretches = repeating(spacings()[3], held.period);
+    const Repeating_lattice stretches = repeating(spacings()[2], held.period);
     const float wide = rib.x * grid.pitch.x / rib.y;
     const field_pressing ridge =
         with<&field_pressing::pitch, &field_pressing::origin>(wale, packed_float2(wide, 0.0F), packed_float2(wale.origin.x + metal::fract(0.5F * (rib.y - 1.0F)) * wide, wale.origin.y));
@@ -125,7 +115,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
     struct Cut {
         Dual<2> length;
         float inside;
-        Dual<2> spent MEANING("Meters rubbed off below the foot of the pile");
+        Dual<2> spent MEANING("Meters rubbed off its knots");
     };
 
     const auto stock_at = [&](const float2 at, const float width) { return held.stock.shifted(float3(at - center, 0.0F)).widened(width / held.stock.footprint()); };
@@ -189,74 +179,29 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         return with<&Cloth_sample::color, &Cloth_sample::open>(sample, color * (kept / metal::max(1.0F - color * lost, FLT_EPSILON)), metal::saturate((1.0F - lost) / kept));
     };
 
-    struct Bed {
-        Cloth_sample knot = {};
-        Dual<2> tied MEANING("Share of the place under knots") = 0.0F;
-        float left MEANING("Share of the wefts that still hold") = 1.0F;
-        float depth MEANING("Meters from the top of the knots down to the wefts") = 0.0F;
-    };
-
-    const float2 knotted = 0.5F * float2(grid.pitch.x, metal::max(grid.pitch.y - foundation.weft, 0.25F * grid.pitch.y));
-    const float warped = woven.x > 0.0F ? woven.x : 0.5F * grid.pitch.x;
-    const auto standing = [&](const float height, const Dual<2> spent, const float width) {
-        const float spread = 1.75F * metal::max(metal::sqrt(spent.variance + metal::length_squared(spent.slope) * width * width / 12.0F), FLT_MIN);
-        return spent.value > 0.0F ? metal::smoothstep(-spread, spread, height - spent.value) : 1.0F;
-    };
-    const auto founded = [&](const Bed bed, const float2 at, const float width, const float depth) __attribute__((always_inline)) -> Cloth_sample {
-        const float finest = metal::min(woven.x, woven.y);
-        const float seen = finest > 0.0F ? frequency_clamp(width / finest) : 0.0F;
-        const auto crossing = [&] { return (0.25F * finest * seen) * (cospi(Dual<2>::variable(at.x, 0) / woven.x) * cospi(Dual<2>::variable(at.y, 1) / woven.y)); };
-        const Dual<2> rise = (seen > 0.0F ? crossing() : Dual<2>()) - foundation.knot;
-        const float hidden = finest > 0.0F ? 0.0625F * (0.25F * M_PI_F * M_PI_F) * (1.0F - seen * seen) : 0.0F;
-        const Cloth_sample cloth = Cloth_sample::lying(yarn.fiber, float3(backing), float3(1.0F, 0.0F, 0.0F), metal::normalize(float3(-rise.slope, 1.0F)), rise, packing, 0U);
-        const Cloth_sample wefts = shaded(with<&Cloth_sample::power>(cloth, cloth.power + float3(hidden, hidden, 0.0F)), depth);
-        const float steep = safe_div(bed.depth, foundation.weft);
-        const auto threadbare = [&] {
-            const float away = at.x - (metal::floor(at.x / warped) + 0.5F) * warped;
-            const float resolved = frequency_clamp(width / foundation.warp);
-            const float half_width = 0.5F * foundation.warp;
-            const float strip = metal::mix(metal::min(foundation.warp / warped, 1.0F), metal::smoothstep(-0.5F, 0.5F, (half_width - metal::abs(away)) / width), resolved);
-            const float offset = metal::clamp(away / half_width, -1.0F, 1.0F);
-            const Dual<2> round(half_width * (metal::mix(2.0F / 3.0F, 1.0F - offset * offset, resolved) - 1.0F) - foundation.knot - foundation.weft, float2(-2.0F * resolved * offset, 0.0F));
-            const Cloth_sample warps = Cloth_sample::lying(yarn.fiber, float3(foundation.warps), float3(0.0F, 1.0F, 0.0F), metal::normalize(float3(-round.slope, 1.0F)), round, packing, 0U);
-            const float unseen = 4.0F / 3.0F * (1.0F - resolved * resolved);
-            return shaded(with<&Cloth_sample::power>(warps, warps.power + float3(unseen, 0.0F, 0.0F)), depth) * ((1.0F - bed.left) * strip);
+    const float2 knotted = 0.5F * float2(grid.pitch.x, metal::max(grid.pitch.y - knot_gap, 0.25F * grid.pitch.y));
+    const auto tied = [&](const float2 at, const float width, const float depth) __attribute__((always_inline)) -> Cloth_sample {
+        const Tuft own = trod.over(at, grid, seed);
+        const float2 away = at - trod.middle(own.place) * grid.pitch;
+        const Dual<2> x = Dual<2>::variable(away.x, 0) * (1.0F / knotted.x);
+        const Dual<2> y = Dual<2>::variable(away.y, 1) * (1.0F / knotted.y);
+        const float left = knot - worked_at(own.center, width).spent.value;
+        const auto stood = [&]() -> Cloth_sample {
+            const Dual<2> rise = min(max(1.0F - squared(x), 0.0F) * max(1.0F - squared(y), 0.0F) * knot, Dual<2>(left));
+            const Cloth_sample yarns = Cloth_sample::lying(yarn.fiber, dyed(own, width), metal::normalize(float3(1.0F, 0.0F, rise.slope.x)), slope_normal(rise.slope), rise, packing, own.key.x);
+            return shaded(yarns, depth) * smoothstep(-0.5F, 0.5F, (1.0F - abs(y)) * (knotted.y / width));
         };
-        const Cloth_sample held_by = with<&Cloth_sample::open>(wefts, wefts.open * (metal::sqrt(1.0F + steep * steep) - steep)) * bed.left;
-        const Cloth_sample lower = (bed.left < 1.0F ? held_by + threadbare() : held_by) * (1.0F - bed.tied);
-        return bed.tied.value > 0.0F ? shaded(bed.knot, depth) * bed.tied + lower : lower;
+        return left > 0.0F ? stood() : Cloth_sample{};
     };
-    const auto rooted = [&](const float2 at, const float width, const float depth) __attribute__((always_inline)) -> Cloth_sample {
-        const auto tied = [&]() -> Bed {
-            const Tuft own = trod.over(at, grid, seed);
-            const float2 away = at - trod.middle(own.place) * grid.pitch;
-            const Dual<2> x = Dual<2>::variable(away.x, 0) * (1.0F / knotted.x);
-            const Dual<2> y = Dual<2>::variable(away.y, 1) * (1.0F / knotted.y);
-            const float spent = worked_at(own.center, width).spent.value;
-            const Dual<2> round = max(1.0F - x * x, 0.0F) * max(1.0F - y * y, 0.0F);
-            const Dual<2> rise = min(foundation.knot * (round - 1.0F), Dual<2>(-spent));
-            const float3 tangent = metal::normalize(float3(1.0F, 0.0F, rise.slope.x));
-            const Cloth_sample knot = Cloth_sample::lying(yarn.fiber, dyed(own, width), tangent, metal::normalize(float3(-rise.slope, 1.0F)), rise, packing, own.key.x);
-            const Dual<2> cover = spent < foundation.knot ? smoothstep(-0.5F, 0.5F, (1.0F - abs(y)) * (knotted.y / width)) : Dual<2>(0.0F);
-            return {knot, cover, 1.0F, metal::max(foundation.knot - spent, 0.0F)};
-        };
-        const Bed bed = foundation.knot > 0.0F ? tied() : Bed{};
-        const float2 line(at.x, metal::rint(at.y / grid.pitch.y) * grid.pitch.y);
-        const float left = foundation.warp > 0.0F && rubbed ? standing(foundation.knot + foundation.weft, worked_at(line, width).spent, width) : 1.0F;
-        return founded(with<&Bed::left>(bed, left), at, width, depth);
+    const auto tied_afar = [&](const Cut cut, const float3 color, const float width, const float depth) -> Cloth_sample {
+        const float left = knot - cut.spent.value;
+        const float spread = 1.75F * metal::max(metal::sqrt(cut.spent.variance + metal::length_squared(cut.spent.slope) * width * width / 12.0F), FLT_MIN);
+        const float2 steep = metal::max(left, 0.0F) / knotted;
+        const Cloth_sample flat = Cloth_sample::lying(yarn.fiber, color, float3(1.0F, 0.0F, 0.0F), float3(0.0F, 0.0F, 1.0F), metal::clamp(left, 0.0F, 4.0F / 9.0F * knot), packing, 0U);
+        const Cloth_sample yarns = with<&Cloth_sample::power>(flat, flat.power + float3(32.0F / 45.0F * steep * steep, 0.0F));
+        return shaded(yarns, depth) * Dual<2>(metal::smoothstep(-spread, spread, left) * 2.0F * knotted.y / grid.pitch.y);
     };
-    const auto averaged = [&](const Cut cut, const float3 color, const float width, const float depth) __attribute__((always_inline)) -> Cloth_sample {
-        const auto tied = [&]() -> Bed {
-            const float kept = metal::max(foundation.knot - cut.spent.value, 0.0F);
-            const float2 steep = kept / knotted;
-            const Cloth_sample flat =
-                Cloth_sample::lying(yarn.fiber, color, float3(1.0F, 0.0F, 0.0F), float3(0.0F, 0.0F, 1.0F), metal::min(-5.0F / 9.0F * foundation.knot, -cut.spent.value), packing, 0U);
-            const Cloth_sample knots = with<&Cloth_sample::power>(flat, flat.power + float3(32.0F / 45.0F * steep * steep, 0.0F));
-            return {knots, standing(foundation.knot, cut.spent, width) * 2.0F * knotted.y / grid.pitch.y, 1.0F, kept};
-        };
-        const Bed bed = foundation.knot > 0.0F ? tied() : Bed{};
-        return founded(with<&Bed::left>(bed, foundation.warp > 0.0F ? standing(foundation.knot + foundation.weft, cut.spent, width) : 1.0F), center, width, depth);
-    };
+    const auto sheltering = [&](const Cloth_sample pile, const float depth) { return with<&Cloth_sample::open>(pile, pile.open - metal::max(1.0F - pile.cover, 0.0F) * nap.lost(crowding * depth)); };
     const auto searched = [&](const float2 at, const float width) {
         const Tuft_growth most = combed.farthest(
             swept(at, width), {stock_at(at, width)}, longest * tallest, drawn ? metal::max(tufts.looped, carving.looped) : tufts.looped, [&](const float2 step) { return swept(at + step, width); });
@@ -301,7 +246,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
                     .forward = at.beyond,
                     .across = at.across,
                     .heading = at.heading,
-                    .lift = at.lift,
+                    .lift = at.lift + knot,
                     .flatness = strand.flatness,
                     .radius = at.radius,
                     .crest = at.held,
@@ -311,7 +256,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
                 };
                 const Yarn_section section = yarn_section(own, path, footprint).covered(strand.share);
                 const auto laid = [&]() -> Canopy {
-                    const Cloth_sample sample = shaded(shade_yarn_section(own, section, dyed(found.tuft, pixel), footprint), metal::max(crown - section.height.value, 0.0F));
+                    const Cloth_sample sample = shaded(shade_yarn_section(own, section, dyed(found.tuft, pixel), footprint), metal::max(knot + crown - section.height.value, 0.0F));
                     const Dual<2> area = section.area();
                     return {above.cloth + with<&Cloth_sample::element>(sample, found.tuft.yarn) * (above.clear * area), above.clear * (1.0F - area)};
                 };
@@ -320,12 +265,12 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
             shorn);
         const auto deeper = [&] {
             const float3 tangent = metal::normalize(float3(lie.lean, 1.0F));
-            const Cloth_sample rest = Cloth_sample::lying(yarn.fiber, blended(here, point, pixel), tangent, float3(0.0F, 0.0F, 1.0F), layers.beneath, packing, 0U);
+            const Cloth_sample rest = Cloth_sample::lying(yarn.fiber, blended(here, point, pixel), tangent, float3(0.0F, 0.0F, 1.0F), knot + layers.beneath, packing, 0U);
             return shaded(rest, metal::max(crown - layers.beneath, 0.0F)) * (seen.clear * (1.0F - layers.passed));
         };
         const Cloth_sample pile = layers.passed < 1.0F ? seen.cloth + deeper() : seen.cloth;
         const Dual<2> bare = seen.clear * layers.passed;
-        return bare.value > 0.0F ? pile + rooted(point, pixel, crown) * bare : pile;
+        return sheltering(bare.value * knot > 0.0F ? pile + tied(point, pixel, crown) * bare : pile, crown);
     };
 
     const auto far = [&](const float width) -> Cloth_sample {
@@ -357,7 +302,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const float whole = safe_div(1.0F, filled);
         const float strand = trod.width(yarn.diameter);
         const float dome = 0.5F * strand * (1.0F - tufts.compression) * (0.95F - 0.165F / metal::max(canopy.layers, 1.0F));
-        const Dual<2> rise = canopy.stand * (shown.height * whole) * max(1.0F + tuft.rise * (tufts.unevenness * noise_reach), 0.0F) + dome;
+        const Dual<2> rise = canopy.stand * (shown.height * whole) * max(1.0F + tuft.rise * (tufts.unevenness * noise_reach), 0.0F) + dome + knot;
         const float slope = metal::length(growth.lean);
         const float2 way = safe_normalize(growth.lean);
         const float coherence = (1.0F - growth.looped) * slope * metal::rsqrt(slope * slope + 2.0F * trod.disorder * trod.disorder + growth.disorder * growth.disorder + FLT_MIN);
@@ -370,19 +315,22 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const float3 tangent = safe_normalize(float3(way * canopy.lay.x, canopy.lay.y));
         const Cloth_sample laid = Cloth_sample::lying(loose, shown.color * whole, tangent, metal::normalize(float3(-rise.slope, 1.0F)), rise, packing, 0U);
         const Dual<2> cover = canopy.ground * (filled * grown);
-        return with<&Cloth_sample::power, &Cloth_sample::open>(laid, laid.power + power + float3(canopy.hidden, 0.0F), shown.open * whole) * cover
-               + averaged(whole_cut, color, width, crown.value) * (1.0F - cover);
+        const Cloth_sample pile = with<&Cloth_sample::power, &Cloth_sample::open>(laid, laid.power + power + float3(canopy.hidden, 0.0F), shown.open * whole) * cover;
+        return sheltering(knot > 0.0F ? pile + tied_afar(whole_cut, color, width, crown.value) * (1.0F - cover) : pile, crown.value);
     };
 
     const float width = held.stock.footprint();
     const float beyond = metal::smoothstep(0.75F, 1.0F, searched(center, width).breadth);
-    const Surface_state napped = hairs(sample_filtered_cloth<2U>(held.stock, narrow, near, far, beyond).over(held, foundation.knot + foundation.weft + foundation.warp));
+    const Cloth_sample pile = sample_filtered_cloth<2U>(held.stock, narrow, near, far, beyond);
+    const Dual<2> area = saturate(Dual<2>(pile.cover, held.stock.differential(float3(pile.edge, 0.0F))));
+    const Dual<2> foot = mix(held.height, metal::isfinite(held.bed.value) ? held.bed : held.height, area);
+    const Surface_state napped = hairs(pile.bedded(held.with<&Surface_state::height, &Surface_state::coat>(foot, foot)));
     const Nap_lie lie = combed.tufted({held.stock}).lie;
     const float bald = rubbed ? metal::saturate(rubbed_off(held.stock).value / (longest * tallest)) : 0.0F;
     return napped.with<&Surface_state::surface, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::moisture, &Surface_state::wear>(
-        Nap_lie{lie.lean * (1.0F - bald)}.combed(napped.surface, held.stock),
+        with<&metal_surface_properties::thickness>(Nap_lie{lie.lean * (1.0F - bald)}.combed(napped.surface, held.stock), held.surface.thickness + knot),
         max(napped.pores, 1.0F - packing),
-        max(napped.pore_depth, longest * tallest * (1.0F - bald) + foundation.knot),
+        max(napped.pore_depth, longest * tallest * (1.0F - bald) + knot),
         Differential(max(napped.moisture.field(), wet)),
         metal::max3(napped.wear, matted, bald));
 }

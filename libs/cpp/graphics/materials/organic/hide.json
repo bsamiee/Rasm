@@ -248,24 +248,28 @@
         },
         "nubuck": { "nap": { "direction": 0.4, "lean": 0.8, "disorder": 0.3, "strokes": 0.5, "stroke_length": 0.07, "stroke_width": 0.03, "length": 8e-5, "clump": 0.0003, "hollow": 0.35, "cover": 0.35, "seed": 2 }, "sanding": 0.35 }
     },
-    "material_abrasive": { "scuff": { "source": "Clothes, buckles and stone edges over years. Depth, softness and roughness estimated", "tool": { "share": 1.0, "removal": 0.00018, "bridging": 0.003 }, "roughness": 0.85 } },
+    "material_abrasive": {
+        "scuff": { "source": "Clothes, buckles and stone edges over years. Depth, softness and roughness estimated", "tool": { "share": 1.0, "removal": 0.00018, "bridging": 0.003 }, "roughness": 0.85 },
+        "handling": { "source": "Hands and cloth on the high grain. Depth and roughness estimated", "tool": { "share": 1.0, "removal": 6e-6, "bridging": 0.003 }, "roughness": 0.5 }
+    },
     "material_abrasion": {
         "scuffed": { "source": "Places 3 cm apart on 6% of the face, estimated", "passes": ["scuff"], "load": { "field": { "stage": "material_patches", "share": 0.06, "size": 0.03, "hurst": 0.5, "border": 0.006, "seed": 5 } }, "seed": 5 },
         "worn_folds": {
-            "source": "The same rubbing where bending opened the skin, estimated",
+            "source": "The same rubbing where bending opened the skin and a twelfth of it elsewhere, estimated",
             "passes": ["scuff"],
             "load": {
                 "field": { "stage": "material_reading", "property": "wear" },
                 "knots": [
-                    [0.35, 0.0],
+                    [0.35, 0.08],
                     [0.9, 1.0]
                 ],
                 "blend": "linear"
             },
             "seed": 6
-        }
+        },
+        "worn_grain": { "passes": ["handling"], "load": 1.0, "seed": 7 },
+        "worn_strap": { "base": "worn_grain", "load": 2.5 }
     },
-    "material_leather_wear": { "milled": { "bending": 0.7 }, "handled": { "bending": 0.35, "rubbing": 0.35, "abrasion": 6e-6 }, "strap": { "bending": 0.7, "rubbing": 0.7, "abrasion": 1.5e-5 } },
     "material_stamping": {
         "car_seat": { "shapes": { "rows": { "spacing": [0.0062, 0.0031], "stagger": 0.5, "angle": 1.5708 }, "extent": [0.001, 0.001], "ground": "unit" }, "section": { "corners": [{ "height": -0.18 }, { "place": 0.45, "radius": 0.8 }] }, "gauge": 0.0011, "open": 1.0 },
         "glove": { "shapes": { "rows": { "spacing": [0.0022, 0.0022], "stagger": 0.5, "angle": 1.5708 }, "extent": [0.00085, 0.00085], "ground": "unit" }, "section": "rollover", "gauge": 0.0008, "open": 1.0 }

@@ -39,10 +39,10 @@ auto planned(const imaging_motion_stack& stack, const scheduling_request& reques
 
 }
 
-}
-
 // --- [PLANS]
 
 extern "C" auto imaging_motion_layers_plan(const imaging_motion_stack* stack, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*stack, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*stack, *request); }, storage, size, refusal);
+}
+
 }

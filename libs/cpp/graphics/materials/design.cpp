@@ -1230,73 +1230,71 @@ material_design::material_design(
     graph.graph.variant_count = variants.size();
 }
 
+namespace graphics::materials {
+
 // --- [INTERFACE]
 
-using graphics::materials::catalog_of;
-using graphics::materials::Document;
-using graphics::materials::host_of;
-using graphics::materials::opened;
-
-auto material_design_read(const material_library* library, const char* text, size_t size, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error) noexcept
-    -> material_status {
+extern "C" auto material_design_read(
+    const material_library* library, const char* text, size_t size, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
     const auto catalog = catalog_of(*library);
     return opened(catalog, host_of(*library), design, error, [&] {
         const auto held = borrowed(text, size);
         const std::string_view stated{held.data(), held.size()};
         const auto woven = [&] {
-            return graphics::materials::weave_of(stated, std::nullopt).transform([](glz::generic stage) static {
+            return weave_of(stated, std::nullopt).transform([](glz::generic stage) static {
                 glz::generic::object_t whole{};
                 whole["formed"] = glz::generic::array_t{std::move(stage)};
                 return glz::generic(std::move(whole));
             });
         };
         Document made{};
-        return (graphics::materials::is_weaving_file(stated) ? woven() : graphics::materials::parsed(stated))
-            .and_then([&](const glz::generic& value) { return graphics::materials::decoded(*catalog, made, value); })
-            .transform([&] { return std::move(made); });
+        return (is_weaving_file(stated) ? woven() : parsed(stated)).and_then([&](const glz::generic& value) { return decoded(*catalog, made, value); }).transform([&] { return std::move(made); });
     });
 }
 
-auto material_design_create(const material_library* library, const material_graph* graph, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error) noexcept
-    -> material_status {
+extern "C" auto material_design_create(
+    const material_library* library, const material_graph* graph, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
     const auto catalog = catalog_of(*library);
-    return opened(catalog, host_of(*library), design, error, [&] { return graphics::materials::document_of(*catalog, *graph); });
+    return opened(catalog, host_of(*library), design, error, [&] { return document_of(*catalog, *graph); });
 }
 
-auto material_design_edit(
+extern "C" auto material_design_edit(
     const material_design* design, const material_edit* edits, size_t count, material_design* _Nullable* _Nonnull changed, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
     return opened(design->catalog, design->host, changed, error, [&] {
-        graphics::materials::Editor editor{.catalog = *design->catalog, .graph = design->graph, .document = design->document};
+        Editor editor{.catalog = *design->catalog, .graph = design->graph, .document = design->document};
         return each(borrowed(edits, count), [&](const material_edit& edit) { return editor.apply(edit); }).transform([&] { return std::move(editor.document); });
     });
 }
 
-auto material_design_lift(const material_design* design, const char* place, material_design* _Nullable* _Nonnull part, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return opened(
-        design->catalog, design->host, part, error, [&] { return graphics::materials::part_of(*design->catalog, design->document, graphics::materials::whole_place(design->document, place)); });
+extern "C" auto material_design_lift(const material_design* design, const char* place, material_design* _Nullable* _Nonnull part, const material_error* _Nullable* _Nullable error) noexcept
+    -> material_status {
+    return opened(design->catalog, design->host, part, error, [&] { return part_of(*design->catalog, design->document, whole_place(design->document, place)); });
 }
 
-auto material_design_graph_read(const material_design* design) noexcept -> const material_graph* { return &design->graph.graph; }
+extern "C" auto material_design_graph_read(const material_design* design) noexcept -> const material_graph* { return &design->graph.graph; }
 
-auto material_design_text_read(const material_design* design) noexcept -> const char* {
-    std::call_once(design->written, [&] { design->text = graphics::materials::text_of(graphics::materials::document_json(design->document)) + "\n"; });
+extern "C" auto material_design_text_read(const material_design* design) noexcept -> const char* {
+    std::call_once(design->written, [&] { design->text = text_of(document_json(design->document)) + "\n"; });
     return design->text.c_str();
 }
 
-auto material_design_weave_read(const material_design* design, const char* place, const char* _Nullable* _Nonnull text, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return graphics::materials::answered(borrowed(error), contain([&] -> std::expected<void, graphics::materials::Refusal> {
-        const auto at = graphics::materials::whole_place(design->document, place);
-        const auto weave = graphics::materials::standing(design->document, graphics::materials::tokens(at)).value_or(glz::generic{});
-        return graphics::materials::weaving_file(weave, at).transform([&](std::string made) { *text = design->catalog->kept(std::move(made)); });
+extern "C" auto material_design_weave_read(const material_design* design, const char* place, const char* _Nullable* _Nonnull text, const material_error* _Nullable* _Nullable error) noexcept
+    -> material_status {
+    return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
+        const auto at = whole_place(design->document, place);
+        const auto weave = standing(design->document, tokens(at)).value_or(glz::generic{});
+        return weaving_file(weave, at).transform([&](std::string made) { *text = design->catalog->kept(std::move(made)); });
     }));
 }
 
-auto material_design_changes_read(const material_design* design, const material_design* other, const char* _Nullable* _Nullable places, size_t capacity) noexcept -> size_t {
+extern "C" auto material_design_changes_read(const material_design* design, const material_design* other, const char* _Nullable* _Nullable places, size_t capacity) noexcept -> size_t {
     std::vector<std::string> made{};
-    graphics::materials::differences(graphics::materials::document_json(design->document), graphics::materials::document_json(other->document), {}, made);
+    differences(document_json(design->document), document_json(other->document), {}, made);
     std::ranges::transform(made | std::views::take(capacity), borrowed(places, std::min(capacity, made.size())).begin(), [&](const std::string& place) { return design->catalog->kept(place); });
     return made.size();
 }
 
-auto material_design_destroy(material_design* _Nullable design) noexcept -> void { std::default_delete<material_design>{}(design); }
+extern "C" auto material_design_destroy(material_design* _Nullable design) noexcept -> void { std::default_delete<material_design>{}(design); }
+
+}

@@ -16,7 +16,7 @@ public import Rendering
         painting.sheet.pixel = Float(width / Double(source.width))
         let plan = painting
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(plan.plan(of: input, into: [.shown: output]))]
+            input, output, _ throws(RenderingError) in [.plan(try plan.plan(of: input, into: [.shown: output]))]
         }
     }
 }

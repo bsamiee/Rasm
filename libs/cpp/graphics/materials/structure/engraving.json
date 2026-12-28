@@ -53,27 +53,10 @@
             "seed": 1911
         },
         "sunk": {
+            "base": "v_cut",
             "source": "Letters cleared to one depth by a flat diamond cutter stepping inward from their edge. The step, the depth and the chips are estimates",
             "tools": [{ "name": "disc", "cut": { "feed": 0.0035, "flat": 0.003, "flank": 8.0, "runout": 0.0002 }, "share": 1.0, "removal": 0.01 }],
-            "lay": {
-                "path": {
-                    "waypoints": [
-                        { "position": [0.096, 0.372, 0.0], "width": 0.0, "facing": [0.0, 0.0, 1.0], "pressure": 0.3, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.144, 0.24, 0.0], "width": 0.0132, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 0, "smoothness": 1.0 },
-                        { "position": [0.24, 0.18, 0.0], "width": 0.018, "facing": [0.0, 0.0, 1.0], "pressure": 1.0, "from": 1, "smoothness": 1.0 },
-                        { "position": [0.324, 0.276, 0.0], "width": 0.0072, "facing": [0.0, 0.0, 1.0], "pressure": 0.6, "from": 2, "smoothness": 1.0 },
-                        { "position": [0.3, 0.396, 0.0], "width": 0.0156, "facing": [0.0, 0.0, 1.0], "pressure": 0.9, "from": 3, "smoothness": 1.0 },
-                        { "position": [0.216, 0.396, 0.0], "width": 0.0108, "facing": [0.0, 0.0, 1.0], "pressure": 0.7, "from": 4, "smoothness": 1.0 },
-                        { "position": [0.228, 0.288, 0.0], "width": 0.006, "facing": [0.0, 0.0, 1.0], "pressure": 0.5, "from": 5, "smoothness": 1.0 },
-                        { "position": [0.372, 0.216, 0.0], "width": 0.0168, "facing": [0.0, 0.0, 1.0], "pressure": 1.0, "from": 6, "smoothness": 1.0 },
-                        { "position": [0.504, 0.264, 0.0], "width": 0.0, "facing": [0.0, 0.0, 1.0], "pressure": 0.3, "from": 7, "smoothness": 1.0 }
-                    ],
-                    "width": 1.0,
-                    "corner": 0.6,
-                    "period": [0.6, 0.6]
-                }
-            },
-            "chips": { "share": 0.35, "size": 0.008, "slope": 0.4, "jag": 0.3, "hurst": 0.86, "halvings": 3 },
+            "chips": { "share": 0.35, "size": 0.008, "slope": 0.4 },
             "breakout": 0.006,
             "roughness": 0.66,
             "bruising": 0.6,

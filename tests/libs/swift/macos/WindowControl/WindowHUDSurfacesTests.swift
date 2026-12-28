@@ -1,12 +1,14 @@
+internal import Color
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
 internal import Effects
+internal import EffectsLayout
 internal import Foundation
 internal import IdentifiedCollections
 internal import Interface
-internal import OverlayLayout
 internal import Rendering
+internal import ShadingLayout
 internal import SwiftUI
 internal import Tagged
 internal import Testing
@@ -26,7 +28,7 @@ struct WindowHUDSurfacesTests {
 
     private static func regions(of group: RegionGroup) -> [SurfaceRegion] {
         switch group.outline {
-        case .figures(let figures, _):
+        case .figures(let figures, _, _):
             figures.compactMap { figure in
                 switch figure {
                 case .region(let region): region
@@ -106,56 +108,65 @@ struct WindowHUDSurfacesTests {
         expectNoDifference(surfaces.map(\.1), [CGRect(x: 1_688, y: 108, width: 232, height: 904), CGRect(x: 1_920, y: 108, width: 412, height: 792)])
     }
 
+    private static let bordered = DesktopFixtures.makeWindow(id: 9, frame: CGRect(x: 100, y: 100, width: 400, height: 200), displayID: DesktopFixtures.primaryDisplay.id)
+
+    private static func lines(_ configuration: FocusBorderConfiguration) -> [RegionLine] { configuration.standardLook(of: bordered).flatMap(\.styles).compactMap(\.line) }
+
     @Test(arguments: [(FocusBorderAlignment.inside, CGFloat(0), CGFloat(0)), (.center, 0, 2), (.outside, 0, 4), (.inside, 6, 18), (.center, 6, 20), (.outside, 6, 22)]) func aBorderKeepsRoomForItsGlow(
         alignment: FocusBorderAlignment, glow: CGFloat, margin: CGFloat
-    ) { expectNoDifference(FocusBorderConfiguration(alignment: alignment, thickness: 4, glowRadius: glow).margin, margin) }
+    ) throws {
+        let drawing = try #require(FocusBorderConfiguration(alignment: alignment, thickness: 4, glowRadius: glow).drawing(around: Self.bordered))
+        expectNoDifference(drawing.canvas, Self.bordered.frame.insetBy(dx: -margin - 2, dy: -margin - 2))
+        expectNoDifference(drawing.region.frame.size, Self.bordered.frame.size)
+    }
 
     @Test(arguments: FocusBorderStyle.allCases) func aBorderFinishesItsPulseWithinOneTurn(style: FocusBorderStyle) {
-        let look = FocusBorderConfiguration(style: style).look
-        #expect(look.rise + look.hold + look.fall <= 1)
+        #expect(Self.lines(FocusBorderConfiguration(style: style)).allSatisfy { line in line.line.wave.pulse.rise + line.line.wave.pulse.hold + line.line.wave.pulse.fall <= 1 })
     }
 
-    @Test func aBorderIsDrawnInStripsThatLeaveTheMiddleOfItsWindowOut() {
-        let border = FocusBorderConfiguration(thickness: 2)
-        let strips = border.strips(of: CGSize(width: 800, height: 600), around: CGRect(x: 10, y: 10, width: 780, height: 580), radii: .uniform(16))
-        expectNoDifference(
-            strips,
-            [CGRect(x: 0, y: 0, width: 800, height: 24), CGRect(x: 0, y: 576, width: 800, height: 24), CGRect(x: 0, y: 24, width: 24, height: 552), CGRect(x: 776, y: 24, width: 24, height: 552)])
-        expectNoDifference(border.strips(of: CGSize(width: 40, height: 30), around: CGRect(x: 10, y: 10, width: 20, height: 10), radii: .uniform(16)), [CGRect(x: 0, y: 0, width: 40, height: 30)])
+    @Test(arguments: FocusBorderStyle.allCases) func aRampColorsEveryBorder(style: FocusBorderStyle) throws {
+        let ramp = ColorGradient(colors: [SIMD3(1, 0, 0), SIMD3(0, 1, 0)].map { color in PerceptualColor(gamut: .displayP3, linear: color) })
+        let line = try #require(Self.lines(FocusBorderConfiguration(style: style, colorRamp: ramp)).first)
+        expectNoDifference(line.colors, ramp)
+        let pulse = line.line.wave.pulse
+        #expect(line.line.standing == 1 || pulse.rise + pulse.fall > 0)
     }
 
-    @Test(arguments: [
-        (FocusBorderStyle.rotatingGradient, SIMD4<Float>(1, 0, 0, 1), SIMD4<Float>(0, 0, 1, 1)), (.aurora, SIMD4<Float>(0.45, 0.4125, 0.4125, 1), SIMD4<Float>(1, 0.1375, 0.1375, 1)),
-        (.sheen, SIMD4<Float>(1, 0, 0, 1), SIMD4<Float>(0, 0, 1, 1))
-    ]) func aTurningBorderHasTheColorsOfItsShader(style: FocusBorderStyle, edge: SIMD4<Float>, middle: SIMD4<Float>) {
-        let tones = FocusBorderConfiguration(style: style).tones(from: SIMD4(1, 0, 0, 1), to: SIMD4(0, 0, 1, 1), samples: 2)
-        let differences = [tones[0].color - edge, tones[1].color - middle, tones[2].color - edge]
-        #expect(differences.allSatisfy { difference in abs(difference.min()) < 1e-5 && abs(difference.max()) < 1e-5 })
+    @Test func aRailRunsAlongItsShareOfItsSide() {
+        let outline = OverlayOutline(size: CGSize(width: 400, height: 200), radii: .zero)
+        let (tabs, stack) = (outline.part(of: .top, over: 100...300), outline.part(of: .leading, over: 0...200))
+        #expect(abs(tabs.x - 11.0 / 12) < 1e-5 && abs(tabs.y - 1.0 / 6) < 1e-5)
+        #expect(abs(stack.x - 2.0 / 3) < 1e-5 && abs(stack.y - 1.0 / 6) < 1e-5)
+        let grouped = FocusBorderConfiguration(secondaryColor: PerceptualColor(gamut: .displayP3, linear: SIMD3(0, 0, 1)), tabbedRail: true, stackedRail: true, railSpan: 0.5)
+        expectNoDifference(Self.lines(grouped).dropFirst().count, 2)
     }
 
     private static let move = WindowMove(
         window: HiddenWindow(id: 42, pid: 70, alpha: 0.75, connection: 8), from: CGRect(x: -150, y: 250, width: 300, height: 150), to: CGRect(x: -100, y: 900, width: 150, height: 75),
         cornerRadii: .uniform(16))
 
-    @Test func aWindowStaysInPlaceUnderReducedMotion() {
-        expectNoDifference(Self.move.transform(at: 0.5, flags: [.continuous_corners, .reduce_motion]), .identity)
-        expectNoDifference(Self.move.transform(at: 0.5), CGAffineTransform(a: 0.75, b: 0, c: 0, d: 0.75, tx: -12.5, ty: 306.25))
+    @Test func aWindowGrowsAndTravelsInEqualShares() { expectNoDifference(Self.move.transform(at: 0.5), CGAffineTransform(a: 0.75, b: 0, c: 0, d: 0.75, tx: -12.5, ty: 306.25)) }
+
+    @Test(arguments: [(0, CGRect(x: 50, y: 50, width: 300, height: 150)), (0.5, CGRect(x: 75, y: 375, width: 225, height: 112.5)), (1, CGRect(x: 100, y: 700, width: 150, height: 75))] as [(Double, CGRect)])
+    func aMovingWindowIsDrawnOnceOnItsWay(progress: Double, frame: CGRect) {
+        let travel = Self.move.travel(in: CGRect(x: -200, y: 200, width: 1_000, height: 800))
+        let groups = travel.groups(showing: nil, at: progress, as: .card, .standard, opacity: 0.75)
+        expectNoDifference(groups.map(\.frame), [frame])
+        expectNoDifference(groups.map(\.opacity), [0.75])
     }
 
-    @Test func aMovingWindowIsPlacedFromTheTopLeftOfItsCanvas() {
-        let placed = Self.move.instance(in: CGRect(x: -200, y: 200, width: 1_000, height: 800), at: 0.25, direction: .vanish, style: .standard)
-        expectNoDifference(placed.bounds, CGRect(x: 50, y: 50, width: 300, height: 150))
-        expectNoDifference(placed.targetBounds, CGRect(x: 100, y: 700, width: 150, height: 75))
-        expectNoDifference(placed.opacity, 0.75)
+    @Test(arguments: [(0, 0.0, 1.0), (0.25, 0, 0.5), (0.75, 1, 0.5), (1, 1, 1)] as [(Double, Double, Double)]) func aWindowFadesFromPlaceToPlaceUnderReducedMotion(progress: Double, place: Double, opacity: Double) {
+        let travel = Self.move.travel(in: .zero)
+        let groups = travel.groups(showing: nil, at: progress, as: .genie, .standard, moves: false)
+        expectNoDifference(groups.map(\.frame), [travel.frame(at: place)])
+        expectNoDifference(groups.map(\.opacity), [opacity])
     }
 
-    @Test(arguments: [Float(0), 0.25, 1]) func aWindowAppearsAlongThePathItVanishesBy(progress: Float) {
-        let canvas = Self.move.from.union(Self.move.to)
-        let appearing = Self.move.instance(in: canvas, at: progress, direction: .appear, style: .standard)
-        let vanishing = Self.move.instance(in: canvas, at: 1 - progress, direction: .vanish, style: .standard)
-        expectNoDifference(appearing.bounds, vanishing.targetBounds)
-        expectNoDifference(appearing.targetBounds, vanishing.bounds)
-        expectNoDifference([appearing.progress, vanishing.progress], [1 - progress, 1 - progress])
+    @Test(arguments: [(CGPoint(x: 0, y: 300), SwiftUI.Edge.bottom), (CGPoint(x: 0, y: -300), .top), (CGPoint(x: 300, y: 0), .trailing), (CGPoint(x: -300, y: 0), .leading)]) func aWindowLeavesBySideOfItsTarget(
+        way: CGPoint, edge: SwiftUI.Edge
+    ) {
+        let from = CGRect(x: 0, y: 0, width: 200, height: 200)
+        expectNoDifference(WindowTravel(from: from, to: from.offsetBy(dx: way.x, dy: way.y)).edge, edge)
     }
 
     @Test func desktopCaptureNormalizesOnlyIncludedWindowsInsideTheUsableDisplay() {

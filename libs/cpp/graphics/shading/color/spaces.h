@@ -187,6 +187,8 @@ static inline auto map_unpremultiplied(const metal::vec<T, 4> color, const Map m
 
 // --- [LEVELS]
 
+constexpr constant float3 rec601_luma_weights(0.299F, 0.587F, 0.114F);
+
 static inline auto luminance_weights(const metal_working_gamut gamut = rec709_gamut) -> float3 { return float3(gamut.to_xyz.c0.y, gamut.to_xyz.c1.y, gamut.to_xyz.c2.y); }
 
 template <typename T>

@@ -50,7 +50,7 @@ constexpr auto operand(std::uint32_t index, rhino_operation_kind kind = rhino_op
 
 auto part_at(std::uint32_t group = 0U, rhino_range origin_x = {}, rhino_range primitives = {}) -> rhino_part {
     rhino_part part{};
-    part.frame = rhino::values::plane_record(ON_Plane::World_xy);
+    part.xaxis.x = part.yaxis.y = 1.0;
     part.group = group;
     part.origin.x.program = origin_x;
     part.primitives = primitives;

@@ -31,7 +31,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_shape_measur
 } simulation_shape_measure;
 
 typedef struct SUBJECT(form) simulation_shape {
-    uint32_t field ENTRY("fields", "Field that cuts a shape out of its box, as a picture, a stroke, a volume or a noise does. 0 fills the whole box");
+    uint32_t field FIELD("Field that cuts a shape out of its box, as a picture, a stroke, a volume or a noise does. 0 fills the whole box");
     field_lane lane MEANING("Lane of that field, as the fourth of a picture with an alpha");
     simulation_shape_measure measure;
     float radius PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Rounding of the box. Half the extent on every axis gives a ball");
@@ -73,10 +73,6 @@ static_assert(sizeof(simulation_body) == 92U && alignof(simulation_body) == 4U &
 static_assert(sizeof(simulation_standing) == 60U && alignof(simulation_standing) == 4U && __builtin_offsetof(simulation_standing, bodies) == 48U);
 
 #ifdef __METAL_VERSION__
-
-typedef metal::texture3d<float, metal::access::sample> Grid_field;
-typedef metal::texture3d<float, metal::access::read> Grid_cells;
-typedef metal::texture3d<float, metal::access::write> Grid_output;
 
 struct Grid {
     int3 cells;
@@ -182,9 +178,9 @@ static inline auto dithered(const float4 value, const uint4 place, const uint tu
 
 // --- [PICTURES]
 
-static inline auto is_open(const Grid_cells openness, const uint3 cell) -> bool { return metal::is_null_texture(openness) || openness.read(cell).w > 0.5F; }
+static inline auto is_open(const metal::texture3d<float, metal::access::read> openness, const uint3 cell) -> bool { return metal::is_null_texture(openness) || openness.read(cell).w > 0.5F; }
 
-static inline auto pictured(const Grid_field picture, const Grid grid, const float3 place, const float4 otherwise) -> float4 {
+static inline auto pictured(const metal::texture3d<float> picture, const Grid grid, const float3 place, const float4 otherwise) -> float4 {
     const auto read = [&] {
         const float3 margin = 0.5F / float3(metal::min(uint3(grid.cells), Grid::extent(picture)));
         const float3 share = place / float3(grid.cells);

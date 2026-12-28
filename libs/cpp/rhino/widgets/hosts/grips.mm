@@ -403,7 +403,7 @@ private:
     static auto axes_of(const Reader& reader, const rhino_motion& motion) -> std::optional<ON_Plane> {
         auto plane = moves_plane(motion) && motion.kind != rhino_motion_kind_scale ? plane_at([&](std::size_t at) { return reader.value(motion.components.first + static_cast<std::uint32_t>(at)); })
                      : motion.kind == rhino_motion_kind_outward                    ? station_of(reader, motion)
-                                                                                   : frame_at(reader, motion.plane, motion.origin);
+                                                                                   : frame_at(reader, motion);
         const auto align = [&] {
             std::array<ON_3dPoint, 1> points{};
             std::array<ON_3dVector, 1> tangents{};

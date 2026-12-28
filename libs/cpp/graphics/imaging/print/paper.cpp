@@ -18,7 +18,6 @@
 #include "paper.h"
 #include "processes.h"
 #include "proof.h"
-#include "tearing.h"
 
 namespace graphics::imaging {
 
@@ -173,15 +172,15 @@ auto handled(const Print_job& job) -> std::expected<void, scheduling_refusal> {
     const auto& paper = job.sheet.paper;
     const auto drawn = [&] {
         return each_row(laid(job.sheet.rips), [&](const auto& rip, std::uint32_t row) {
-            return every(within("rips.count", rip.count, 2.0, double{tearing_limit_points}, row),
+            return every(within("rips.count", rip.count, 2.0, double{paper_limit_rip_points}, row),
                 within("rips.first", rip.first, 0.0, static_cast<double>(paper.point_count) - rip.count, row),
                 within("rips.straying", rip.straying, least_normal, greatest_finite, row));
         });
     };
     return every(within("fold_count", paper.fold_count, 0.0, double{paper_limit_folds}),
         within("curl_count", paper.curl_count, 0.0, double{paper_limit_curls}),
-        within("rip_count", paper.rip_count, 0.0, double{tearing_limit_rips}),
-        within("fastener_count", paper.fastener_count, 0.0, double{tearing_limit_fasteners}),
+        within("rip_count", paper.rip_count, 0.0, double{paper_limit_rips}),
+        within("fastener_count", paper.fastener_count, 0.0, double{paper_limit_fasteners}),
         within("wave_count", paper.wave_count, 0.0, double{paper_limit_waves}),
         within("mark_count", paper.mark_count, 0.0, double{paper_limit_marks}),
         within("sheet.size", std::min(paper.size.x, paper.size.y), least_normal, greatest_finite),

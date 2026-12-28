@@ -121,10 +121,10 @@ auto planned(const effect_aurora& aurora, const scheduling_request& request) -> 
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto effect_aurora_plan(const effect_aurora* aurora, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::effects::planned(*aurora, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*aurora, *request); }, storage, size, refusal);
+}
+
 }

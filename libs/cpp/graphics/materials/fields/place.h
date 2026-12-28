@@ -115,17 +115,26 @@ material_setting_constant(const void* _Nonnull setting, packed_float4 clock, pac
 struct Face_bearings {
     float3 north;
     float3 up;
+    float3 east;
 
     static auto of(const Surface_state held, const material_place place) -> Face_bearings {
         const float3 up = held.surroundings.facing * float3(-1.0F, -1.0F, 1.0F);
-        const float3 ahead = safe_normalize(float3(0.0F, 0.0F, 1.0F) - up * up.z);
-        const float2 turned = bearing(place.bearing);
-        const bool drawn = metal::all(float3(place.north) == 0.0F);
-        const float3 toward = drawn ? ahead * turned.x + metal::cross(ahead, up) * turned.y : metal::transpose(surface_axes(held.site)) * float3(place.north);
-        return {safe_normalize(toward - up * metal::dot(toward, up)), up};
+        const auto drawn = [&] {
+            const float3 ahead = safe_normalize(float3(0.0F, 0.0F, 1.0F) - up * up.z);
+            const float2 turned = bearing(place.bearing);
+            const float3 north = ahead * turned.x + metal::cross(ahead, up) * turned.y;
+            return Face_bearings{north, up, metal::cross(up, north)};
+        };
+        const auto stood = [&] {
+            const metal::float3x3 axes = surface_axes(held.site);
+            const float3 above = axes * up;
+            const float3 east = safe_normalize(metal::cross(float3(place.north), above));
+            return Face_bearings{metal::cross(above, east) * axes, up, east * axes};
+        };
+        return metal::any(float3(place.north) != 0.0F) ? stood() : drawn();
     }
 
-    auto looking(const float3 way) const -> packed_float3 { return packed_float3(metal::dot(way, north), metal::dot(way, up), metal::dot(way, metal::cross(up, north))); }
+    auto looking(const float3 way) const -> packed_float3 { return packed_float3(metal::dot(way, north), metal::dot(way, up), metal::dot(way, east)); }
 };
 
 template <typename Read>

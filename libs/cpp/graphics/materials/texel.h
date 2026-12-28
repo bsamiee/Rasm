@@ -31,7 +31,7 @@
     SURFACE(base, 0U, 4, base, COLORED EXCHANGE("base_color", "base_weight") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color light leaves the body with, linear Rec.709, and its weight")) \
     SURFACE(conductor, 4U, 4, conductor, COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Reflectance of the metal at normal incidence, linear Rec.709, where gold and copper pass 1 in red, and its share of the surface")) \
     SURFACE(base_metalness, 7U, 1, conductor, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the surface that is metal")) \
-    SURFACE(edge_tint, 8U, 3, edge, COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Tint of the metal at 82 degrees, linear Rec.709")) \
+    SURFACE(edge_tint, 8U, 3, edge, COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color at 82 degrees over that head on, linear Rec.709, of the metal and of haze from within")) \
     SURFACE(base_diffuse_roughness, 11U, 1, diffuse_roughness, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flattening of the diffuse falloff")) \
     SURFACE(specular, 12U, 4, specular, COLORED EXCHANGE("specular_color", "specular_weight") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Tint of the dielectric highlight, linear Rec.709, and its weight")) \
     SURFACE(specular_roughness, 16U, 1, roughness, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the highlight, stating all relief finer than 0.1 mm, without the coarser relief a texel hides")) \

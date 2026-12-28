@@ -3,6 +3,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
+public import SwiftUI
 public import ViewportLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -52,33 +53,14 @@ extension viewport_marks: NativeRecord {}
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
-extension viewport_marks {
-    public static let drawn = Self(
-        camera: .init(), frame: viewport_plane(origin: .init(), across: packed_float3(x: 1, y: 0, z: 0), up: packed_float3(x: 0, y: 1, z: 0)), paper: .model, pixel: 1, unit: 1e-6, least: 6, growth: 2,
-        steps: .infinity, aspect: 0.2, sharpness: 0, softness: 0, weights: packed_float3(x: 0.2126, y: 0.7152, z: 0.0722), tone: SIMD2(1, 0), gamma: 1, ground: SIMD4(0.96, 0.94, 0.9, 1),
-        outline: .zero, outline_width: 0, reach: .infinity, count: 0, seed: 0)
-
-    public static let hidden: Self = {
-        var marks = Self.drawn
-        (marks.tone, marks.ground, marks.outline_width) = (SIMD2(0, 0), .zero, 2)
-        return marks
-    }()
-
-    public static let grid: Self = {
-        var marks = Self.drawn
-        (marks.paper, marks.unit, marks.least, marks.growth, marks.ground, marks.reach) = (.ground, 1, 4, 10, .zero, 100)
-        return marks
-    }()
-}
-
 extension SurfaceMarks.Row {
-    public static func hatch(angle: Float, wander: Float, width: Float, crossingFrom onset: Float, over softness: Float, ink: SIMD4<Float>) -> [Self] {
-        let first = hatch_family.lines.with { family in (family.angle, family.wander, family.marks.width) = (angle, wander, width) }
-        let second = first.with { family in (family.angle, family.marks.onset, family.marks.full) = (angle + .pi / 2, onset, onset + softness) }
+    public static func hatch(angle: Angle, wander: Float, width: Float, crossingFrom onset: Float, over softness: Float, ink: SIMD4<Float>) -> [Self] {
+        let first = hatch_family.lines.with { family in (family.angle, family.wander, family.marks.width) = (Float(angle.radians), wander, width) }
+        let second = first.with { family in (family.angle, family.marks.onset, family.marks.full) = (first.angle + .pi / 2, onset, onset + softness) }
         return [Self(first, ink: ink), Self(second, ink: ink)]
     }
 
-    public static func dots(angle: Float = 0, diameter: Float, ink: SIMD4<Float>) -> [Self] { [Self(.dots.with { family in (family.angle, family.marks.width) = (angle, diameter) }, ink: ink)] }
+    public static func dots(angle: Angle = .zero, diameter: Float, ink: SIMD4<Float>) -> [Self] { [Self(.dots.with { family in (family.angle, family.marks.width) = (Float(angle.radians), diameter) }, ink: ink)] }
 
     public static func grid(every major: Float, minor: SIMD4<Float>, heavy: SIMD4<Float>, horizontal: SIMD4<Float>, vertical: SIMD4<Float>, width: Float, heavyWidth: Float) -> [Self] {
         let alone: Float = 0x1p20

@@ -127,7 +127,7 @@ auto chained_case_of(std::uint32_t count, std::mt19937& engine) -> Values_case {
         const auto expected_max_x = std::ranges::max(std::views::zip_transform(
             [](const rhino_primitive& primitive, double x) static {
                 const rhino_sector& sector = primitive.data.sector;
-                const ON_Plane plane{ON_3dPoint{x, 0.0, 0.0}, std::bit_cast<ON_3dVector>(sector.plane.xaxis), std::bit_cast<ON_3dVector>(sector.plane.yaxis)};
+                const ON_Plane plane{ON_3dPoint{x, 0.0, 0.0}, std::bit_cast<ON_3dVector>(sector.xaxis), std::bit_cast<ON_3dVector>(sector.yaxis)};
                 const auto end_x = [&](double radius) { return ON_Arc{plane, radius, sector.to.constant}.BoundingBox().Max().x; };
                 return std::max(end_x(sector.inner.constant), end_x(sector.outer.constant));
             },

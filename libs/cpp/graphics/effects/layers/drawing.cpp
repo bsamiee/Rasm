@@ -346,14 +346,12 @@ auto planned(const effect_layer_sheet& sheet, const scheduling_request& request)
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
 extern "C" auto effect_layer_plan(const effect_layer_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::effects::planned(*drawing, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*drawing, *request); }, storage, size, refusal);
 }
 
 extern "C" auto effect_layer_sheet_plan(const effect_layer_sheet* sheet, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::effects::planned(*sheet, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*sheet, *request); }, storage, size, refusal);
+}
+
 }

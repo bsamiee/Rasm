@@ -50,18 +50,16 @@ auto planned(const scheduling_sum& sum, const scheduling_request& request) -> st
 
 }
 
-}
-
-// --- [INTERFACE]
-
 extern "C" auto scheduling_index_plan(const scheduling_index* index, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::scheduling::planned(*index, *request); }, storage, size, refusal);
+    return stated([&] { return planned(*index, *request); }, storage, size, refusal);
 }
 
 extern "C" auto scheduling_sort_plan(const scheduling_sort* sort, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::scheduling::planned(*sort, *request); }, storage, size, refusal);
+    return stated([&] { return planned(*sort, *request); }, storage, size, refusal);
 }
 
 extern "C" auto scheduling_sum_plan(const scheduling_sum* sum, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::scheduling::planned(*sum, *request); }, storage, size, refusal);
+    return stated([&] { return planned(*sum, *request); }, storage, size, refusal);
+}
+
 }

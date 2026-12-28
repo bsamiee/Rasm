@@ -146,14 +146,14 @@ auto planned(const imaging_dither& dither, const scheduling_request& request) ->
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_dither_plan(const imaging_dither* dither, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*dither, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*dither, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_noise_mask_plan(const imaging_noise_mask* mask, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*mask, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*mask, *request); }, storage, size, refusal);
+}
+
 }

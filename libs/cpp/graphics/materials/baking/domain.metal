@@ -1,5 +1,6 @@
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/imaging/relief/regions.h"
+#include "graphics/materials/composition.h"
 #include "graphics/materials/forming.h"
 #include "graphics/materials/layouts/drawn.h"
 #include "graphics/materials/layouts/unit_list.h"
@@ -20,14 +21,15 @@
     metal::texture2d<float, metal::access::read> relief [[texture(2)]],
     metal::texture2d<float, metal::access::read> distances [[texture(3)]],
     metal::texture2d<uint, metal::access::read> units [[texture(4)]],
-    metal::texture2d<float, metal::access::read> mesh [[texture(5)]],
+    metal::texture2d<uint, metal::access::read> regions [[texture(5)]],
     constant Material_region& region [[buffer(2)]],
     constant Region_stock* stock [[buffer(3)]],
     device Surface_state* after [[buffer(4)]],
     const device material_set_unit* rows [[buffer(5)]],
     const device field_tree* outlines [[buffer(6)]],
     const device Surface_location* places [[buffer(7)]],
-    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_has_points)]]) {
+    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_has_points)]],
+    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_has_supplies)]]) {
     const Bake_pixel texel{region};
     const float2 step(region.domain.texel_size);
     const auto stated = [&] { return surface_steps(positions, charts, texel.pixel); };
@@ -38,16 +40,23 @@
     const Raster_place seat = raster_place(texel.pixel % extent_of(region), place, region);
     const uint2 raster = seat.texel(region.domain, extent_of(region));
     const auto rise = [&] { return spanning_duals(relief, seat, region)[0]; };
-    const bool spans = material_has_points || metal::any(texture_extent(mesh) != extent_of(region));
-    const float3 shape = metal::is_null_texture(mesh) ? float3(0.0F, 0.0F, 1.0F) : (spans ? values_of(spanning_duals(mesh, seat, region)) : mesh.read(raster)).xyz;
-    const Surface_surroundings around{.sky = float3(0.0F, 0.0F, 1.0F), .visibility = Dual<2>(shape.z), .shapes = {{{float2(0.0F), shape.xy}}}};
+    const auto named = [&] { return regions.read(Raster_place{seat.at * float2(texture_extent(regions)) / float2(extent_of(region))}.texel(region.domain, texture_extent(regions))).x; };
+    const Surface_surroundings around{
+        .sky = float3(0.0F, 0.0F, 1.0F),
+        .visibility = Dual<2>(1.0F),
+        .region = metal::is_null_texture(regions) ? 0U : named(),
+        .rightward = !metal::is_null_texture(positions) && chart_mirrored(read_or(charts, texel.pixel, uint4(0U)).x) ? -1.0F : 1.0F
+    };
     const Pattern_period period = period_of(region);
     const auto owner = [&] {
         const Material_point own = points[texel.index];
         return Surface_object{own.object, own.instance, own.face};
     };
     const Surface_state bare = unformed(place, around, period).with<&Surface_state::object>(material_has_points ? owner() : Surface_object{region.object, region.instance, region.face});
-    const Surface_state risen = metal::is_null_texture(relief) ? bare : bare.raised(rise());
+    const auto known = supplied_over(supplies, seat, region);
+    const Surface_state risen = fold(Steps<material_supplies_most>(material_supply_count),
+        metal::is_null_texture(relief) ? bare : bare.raised(rise()),
+        [&](const uint index, const Surface_state held) { return known.opens(index) ? supplied(held, supplies[index].property, known.lanes(index)) : held; });
     const auto drawn = [&] {
         const bool pictured = outlines == nullptr;
         const Surface_location own = pictured ? Surface_location{float3(seat.at * step, 0.0F), float3(seat.steps[0] * step, 0.0F), float3(seat.steps[1] * step, 0.0F)} : place;

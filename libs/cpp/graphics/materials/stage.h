@@ -151,10 +151,10 @@ struct Marked_wear {
         return evenly + metal::min(struck * (1.0F - evenly), safe_div(marked, thickness));
     }
 
-    MEANING("Share of the area where it went through a layer") auto pierced(const Dual<2> thickness) const -> Dual<2> {
+    MEANING("Share of the area where it went through a layer") auto pierced(const Dual<2> thickness, const float blend = 0.0F) const -> Dual<2> {
         const Dual<2> left = thickness - even();
-        const Dual<2> open = shape_coverage(left);
-        return struck > 0.0F ? open + (shape_coverage(left - deep()) - open) * struck : open;
+        const Dual<2> open = shape_coverage(left, blend);
+        return struck > 0.0F ? open + (shape_coverage(left - deep(), blend) - open) * struck : open;
     }
 };
 
@@ -170,13 +170,14 @@ struct Surface_surroundings {
     Differential level MEANING("Height of the surface a stage lies on with its relief evened out, valid only while a film that flows over it runs"){};
     float spanned MEANING("Meters of relief that height evens out, 0 where nobody asked") = 0.0F;
     uint region;
+    float rightward MEANING("1 where right on the raster is the right of someone who looks at the face from outside, -1 on a mirrored chart") = 1.0F;
     MATERIAL_PROPERTIES(NOTHING, AROUND_MEMBER, NOTHING)
 
     auto wear() const -> Marked_wear { return {max(worn, 0.0F), metal::clamp(marked, 0.0F, metal::max(worn.value, 0.0F)), struck}; }
 
     auto bared(const float thickness) const -> float { return wear().bared(thickness); }
 
-    auto pierced(const Dual<2> thickness) const -> Dual<2> { return wear().pierced(thickness); }
+    auto pierced(const Dual<2> thickness, const float blend = 0.0F) const -> Dual<2> { return wear().pierced(thickness, blend); }
 
     [[gnu::always_inline]] auto worn_by(const Marked_wear later) const -> Surface_surroundings {
         return with<&Surface_surroundings::worn, &Surface_surroundings::marked, &Surface_surroundings::struck>(*this, later.depth, later.marked, later.struck);
@@ -188,7 +189,7 @@ struct Surface_surroundings {
         const float3 right = safe_normalize(across - up * metal::dot(across, up));
         const float2 turned = bearing(heading);
         const float2 tilted = bearing(lean);
-        return up * tilted.x + (right * turned.x + metal::cross(up, right) * turned.y) * tilted.y;
+        return up * tilted.x + (right * (rightward * turned.x) + metal::cross(up, right) * turned.y) * tilted.y;
     }
 
     [[gnu::always_inline]] auto settled(const Dual<2> depth, const float3 grains) const -> Surface_surroundings {

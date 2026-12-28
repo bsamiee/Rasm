@@ -178,13 +178,13 @@ auto planned(const vector_contours& contours, scheduling_request request) -> std
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto vector_contours_plan(const vector_contours* contours, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::vector::planned(*contours, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*contours, *request); }, storage, size, refusal);
+}
+
 }
 
 #pragma clang assume_nonnull end

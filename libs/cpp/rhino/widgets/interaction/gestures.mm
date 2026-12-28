@@ -755,7 +755,7 @@ auto steer(Holding& held, const rhino_motion& motion, const CRhinoViewport& view
         const auto scale = [&](std::uint32_t slot) { return (motion.axes & (1U << slot)) != 0U ? factor : 1.0; };
         ON_Plane plane = frame;
         const bool placed = rotate ? plane.Rotate(radians, axis, turns_about_origin(motion) ? place_of(pressed, motion.origin) : frame.origin)
-                                   : plane.Transform(ON_Xform::ScaleTransformation(frame_at(pressed, motion.plane, motion.origin), scale(0U), scale(1U), scale(2U)));
+                                   : plane.Transform(ON_Xform::ScaleTransformation(frame_at(pressed, motion), scale(0U), scale(1U), scale(2U)));
         return values::require(placed, values::Rhino_error::declined).and_then([&] {
             return apply(std::array{plane.origin.x, plane.origin.y, plane.origin.z, plane.xaxis.x, plane.xaxis.y, plane.xaxis.z, plane.yaxis.x, plane.yaxis.y, plane.yaxis.z});
         });

@@ -16,10 +16,6 @@
 
 enum { sheet_crushings_limit = 12 };
 
-#ifdef __METAL_VERSION__
-constexpr constant float crumpled_hurst = 0.72F;
-#endif
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(form) Sheet_stiffness {
@@ -222,7 +218,8 @@ static inline auto faceted(const Repeating_lattice lattice, const Dual_vector<2,
         const float loose = irregular_span * crushing.size;
         const Repeating_lattice coarse = triangles(loose, 0.4F);
         const auto moved = place + Dual_vector<2, 2>::made([&](const int axis) { return faceted(coarse, place, 0.0F, 0.0F, branch(crushing.seed, 1U + uint(axis))) * (irregular * loose); });
-        const float growth = metal::powr(crushing.ratio, 2.0F * (crumpled_hurst - 1.0F));
+        constexpr float hurst = 0.72F;
+        const float growth = metal::powr(crushing.ratio, 2.0F * (hurst - 1.0F));
         const float powers = 2.0F * safe_div(metal::powr(growth, float(steps.count)) - 1.0F, growth - 1.0F, float(steps.count));
 
         const Creased_sheet found = fold(steps, Creased_sheet::laid(place), [&](const uint turn, const thread Creased_sheet& held) __attribute__((always_inline)) -> Creased_sheet {

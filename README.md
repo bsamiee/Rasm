@@ -210,6 +210,7 @@ Host prerequisites:
 - Blender suites install the built ZIP in an isolated profile
 - Sandboxes and shell `blender` hold the Linux Blender, and `BLENDER_BIN` names an installed one elsewhere
 - Pass `-c headless` for windowless Rhino cases
+- Rhino suites and benchmarks on a Mac run one at a time, and wait until an open Rhino is closed
 - Use the same Rhino major and at least the build at the lower bound of `RhinoSdkLine` in [Directory.Build.props](Directory.Build.props)
 - Metal tests and benchmarks run on Apple silicon alone as `metal` host projects
 - Cases running Vision recognition run as `vision` host projects

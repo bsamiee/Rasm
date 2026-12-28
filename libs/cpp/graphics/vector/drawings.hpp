@@ -9,13 +9,18 @@
 #include "paths.h"
 
 #ifndef __METAL_VERSION__
+#include <stddef.h>
 #include <stdint.h>
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <ranges>
 #include <span>
+
+#include "data/outcomes/borrowed.hpp"
 #endif
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -61,6 +66,7 @@ struct vector_item {
     uint32_t level MEANING("Innermost level around it, vector_none for none");
     uint32_t overprint;
     uint32_t id;
+    uint32_t seed;
     vector_fill_rule fill_rule;
     vector_paint_space paint_space;
     uint32_t blend_mode;
@@ -74,11 +80,13 @@ enum __attribute__((flag_enum)) vector_level_flags : uint16_t {
     vector_level_flags_knockout MEANING("Nodes directly inside composite with what the nearest held level stands on") = 1U << 3U,
     vector_level_flags_shaped MEANING("Opacity and mask count as shape") = 1U << 4U,
     vector_level_flags_mask MEANING("Its color becomes the mask of the level around it") = 1U << 5U,
-    vector_level_flags_luminosity = 1U << 6U,
+    vector_level_flags_colored MEANING("Its colors are read, and not its opacity") = 1U << 6U,
     vector_level_flags_inverted = 1U << 7U,
     vector_level_flags_opaque MEANING("A node inside that covers a tile hides what lies below the outermost level") = 1U << 8U,
     vector_level_flags_linear MEANING("The page is linear in the color of a node inside") = 1U << 9U,
-    vector_level_flags_unseen MEANING("Part of a mask, which no result names") = 1U << 10U
+    vector_level_flags_unseen MEANING("Part of a mask, which no result names") = 1U << 10U,
+    vector_level_flags_light MEANING("Its colors are read as linear light") = 1U << 11U,
+    vector_level_flags_masked MEANING("The level after it is its mask") = 1U << 12U
 };
 
 struct vector_level {
@@ -89,8 +97,10 @@ struct vector_level {
     uint32_t first_value;
     uint32_t value_count;
     float opacity;
-    float outside MEANING("Mask where none of its artwork is drawn");
-    packed_float4 backdrop MEANING("Color the luminosity of a mask is read over");
+    float outside MEANING("Mask where none of its artwork is drawn, once the level is placed");
+    packed_float3 backdrop MEANING("Color the colors of a mask are read over");
+    packed_float3 weights MEANING("Share of each channel in the value read from them, 0 for the usual ones");
+    uint32_t id;
     uint16_t blend_mode;
     vector_level_flags flags;
 };
@@ -112,6 +122,7 @@ struct vector_batch {
     uint32_t first_placed_level MEANING("Number of the first level of the first copy, once every copy has levels of its own");
     packed_float4 bounds MEANING("Corners of the box around one repeat, in the space the copies are placed in");
     packed_float4 clip MEANING("Corners of the box in the drawing its clips leave, without end where there is none");
+    float margin MEANING("Pixels beyond the box that lines sized in pixels reach");
 };
 
 struct vector_rows {
@@ -157,6 +168,7 @@ struct vector_room {
     uint32_t row_shapes;
     uint32_t references;
     uint32_t segments;
+    uint32_t middles MEANING("Pieces of the middles of strokes, where a view traces them");
     uint32_t edges MEANING("Runs of outlines the nodes lie on one side of alone, where a view measures distances");
 };
 
@@ -170,7 +182,7 @@ struct vector_totals {
     uint32_t areas MEANING("Words of coverage for each pixel of a tile, over all crowded tiles");
     uint32_t deep MEANING("Tiles that take more steps or held levels than one dispatch has");
     uint32_t steps MEANING("Most steps of one pixel for one region");
-    uint32_t reserved[3];
+    uint32_t reserved;
 };
 
 struct vector_window {
@@ -194,10 +206,10 @@ struct vector_window {
 };
 
 struct vector_distance_part {
-    packed_float2 corner MEANING("Corner of the window in the pixels of the tree, which holds the edges of a whole view");
+    packed_float2 corner MEANING("Corner of the window in the pixels of a tree, which holds the edges or the middles of a whole view");
     float extent MEANING("Pixels along the longer side of all the tree covers");
     float reach;
-    uint32_t first MEANING("First edge of the window among those of the tree");
+    uint32_t first MEANING("First row of the window among those of the tree");
 };
 
 // --- [PLACED_SHAPES]
@@ -248,6 +260,15 @@ struct vector_segment {
     packed_float2 end;
     float crossing MEANING("Height at which it meets the left edge of the tile, NAN where it does not");
     uint32_t arc;
+};
+
+struct vector_edge {
+    packed_float2 start;
+    packed_float2 control;
+    packed_float2 end;
+    packed_float2 along MEANING("Distance along its stroke at both ends, 0 for an outline");
+    packed_float2 half_width MEANING("Of its stroke at both ends, 0 for an outline");
+    float side MEANING("1 where the left of its stroke lies on its left, -1 in a view that mirrors the stroke");
 };
 
 struct vector_crowded_tile {
@@ -303,12 +324,12 @@ struct vector_deep_request {
 
 enum vector_result_constant : uint32_t { vector_result_constant_color, vector_result_constant_coverage, vector_result_constant_identity };
 
-static_assert(sizeof(vector_item) == 92U && alignof(vector_item) == 4U);
-static_assert(sizeof(vector_level) == 52U && sizeof(vector_batch) == 124U && sizeof(vector_block) == 160U);
-static_assert(sizeof(vector_room) == 44U && sizeof(vector_totals) == 128U && sizeof(vector_window) == 172U && sizeof(vector_distance_part) == 20U);
+static_assert(sizeof(vector_item) == 96U && alignof(vector_item) == 4U);
+static_assert(sizeof(vector_level) == 64U && sizeof(vector_batch) == 128U && sizeof(vector_block) == 160U);
+static_assert(sizeof(vector_room) == 48U && sizeof(vector_totals) == 128U && sizeof(vector_window) == 176U && sizeof(vector_distance_part) == 20U);
 static_assert(sizeof(vector_tile_range) == 16U && alignof(vector_tile_range) == 8U);
 static_assert(sizeof(vector_placed) == 104U && alignof(vector_placed) == 8U && __builtin_offsetof(vector_placed, tiles) == 72U);
-static_assert(sizeof(vector_strip) == 20U && sizeof(vector_tile) == 16U && sizeof(vector_segment) == 32U && sizeof(vector_crowded_tile) == 12U);
+static_assert(sizeof(vector_strip) == 20U && sizeof(vector_tile) == 16U && sizeof(vector_segment) == 32U && sizeof(vector_edge) == 44U && sizeof(vector_crowded_tile) == 12U);
 static_assert(sizeof(vector_found) == 40U && sizeof(vector_query_part) == 28U);
 static_assert(sizeof(vector_reference) == 8U && sizeof(vector_tile_list) == 16U && sizeof(vector_row_shapes) == 8U);
 
@@ -340,6 +361,8 @@ static inline uint32_t vector_steps(const uint32_t count, const uint32_t step) {
 #endif
 
 #ifdef __METAL_VERSION__
+
+constexpr constant uint simd_lanes = vector_strip_tiles;
 
 struct Drawing_block {
     const device uchar* bytes;
@@ -374,6 +397,8 @@ static inline auto winding_filled(const int winding, const vector_fill_rule rule
 static inline auto area_words(const uint segments) -> uint { return uint(segments > vector_tile_segments) * (segments > vector_dense_window ? vector_area_words : 1U); }
 
 static inline auto window_grid(constant vector_window& window) -> uint2 { return uint2(vector_steps(window.extent[0], vector_tile_side), vector_steps(window.extent[1], vector_tile_side)); }
+
+static inline auto tile_index(constant vector_window& window, const uint2 tile) -> uint { return tile.y * window_grid(window).x + tile.x; }
 
 static inline auto window_drawn(constant vector_window& window, const uint2 pixel) -> bool {
     return metal::all(pixel - uint2(window.first[0], window.first[1]) < uint2(window.drawn[0], window.drawn[1]));
@@ -410,6 +435,44 @@ static inline auto strip_at(const device vector_placed& placed, const uint2 tile
     return {metal::all(at < tiles.extent) ? strip : uint(vector_none), tile.x % vector_strip_tiles};
 }
 
+struct Shape_tile {
+    uint row MEANING("Row of the tile where its outline crosses it, vector_none where it does not");
+    bool covered MEANING("Whether it covers the whole tile");
+
+    auto met() const -> bool { return covered || row != vector_none; }
+};
+
+static inline auto shape_tile(const device vector_placed* const placed, const device vector_strip* const strips, const uint shape, const uint2 tile) -> Shape_tile {
+    const Strip_place at = shape != vector_none ? strip_at(placed[shape], tile) : Strip_place{vector_none, 0U};
+    const auto held = [&] {
+        const vector_strip strip = strips[at.strip];
+        const bool crossed = (strip.crossed & at.bit()) != 0U && strip.first_tile != vector_none;
+        return Shape_tile{crossed ? at.row_in(strip) : uint(vector_none), (strip.covered & at.bit()) != 0U};
+    };
+    return at.strip != vector_none ? held() : Shape_tile{vector_none, false};
+}
+
+MEANING("What a mask shows of its group where its own nodes drew a premultiplied color") static inline auto mask_value(
+    const vector_level mask, const device float* const values, const shading_color_encoding encoding, const float4 drawn) -> float {
+    const bool light = (mask.flags & vector_level_flags_light) != 0;
+    const auto colored = [&] {
+        const float3 over = drawn.rgb + (1.0F - drawn.a) * float3(mask.backdrop);
+        const float3 usual = light ? luminance_weights(gamut_of(encoding)) : float3(0.3F, 0.59F, 0.11F);
+        const float3 stated(mask.weights);
+        return luminance(light ? transfer_decoded(over, encoding) : over, metal::any(stated != 0.0F) ? stated : usual);
+    };
+    const float read = (mask.flags & vector_level_flags_colored) != 0 ? colored() : drawn.a;
+    const float value = metal::saturate((mask.flags & vector_level_flags_inverted) != 0 ? 1.0F - read : read);
+    const auto curved = [&] {
+        const device float* const own = values + mask.first_value;
+        const uint last = mask.value_count - 1U;
+        const float at = value * float(last);
+        const uint below = metal::min(uint(at), last);
+        return metal::mix(own[below], own[metal::min(below + 1U, last)], at - float(below));
+    };
+    return mask.value_count > 0U ? curved() : value;
+}
+
 #else
 
 namespace graphics::vector {
@@ -439,6 +502,8 @@ struct Box {
         return std::ranges::fold_left(
             curves, Box{}, [](const Box& held, const vector_curve& curve) static { return held.with(curve.start).with(curve.start_control).with(curve.end_control).with(curve.end); });
     }
+
+    constexpr auto corners() const -> std::array<std::array<double, 2>, 4> { return {{{left, top}, {right, top}, {left, bottom}, {right, bottom}}}; }
 
     constexpr auto empty() const -> bool { return left > right || top > bottom; }
 
@@ -485,15 +550,30 @@ struct Plane {
     constexpr auto operator*(const Plane& inner) const -> Plane { return {turned(inner.across[0], inner.across[1]), turned(inner.down[0], inner.down[1]), at(inner.origin[0], inner.origin[1])}; }
 
     constexpr auto around(const Box& box) const -> Box {
-        const auto corners = std::array{at(box.left, box.top), at(box.right, box.top), at(box.left, box.bottom), at(box.right, box.bottom)};
-        return box.empty()
-                   ? box
-                   : std::ranges::fold_left(corners, Box{}, [](const Box& held, const std::array<double, 2>& corner) static { return held.joined({corner[0], corner[1], corner[0], corner[1]}); });
+        return box.empty() ? box : std::ranges::fold_left(box.corners(), Box{}, [this](const Box& held, const std::array<double, 2>& corner) {
+            const auto [x, y] = at(corner[0], corner[1]);
+            return held.joined({x, y, x, y});
+        });
     }
 
     constexpr auto packed() const -> metal_packed_float3x2 {
         const auto row = [](const std::array<double, 2>& values) static { return packed_float2{static_cast<float>(values[0]), static_cast<float>(values[1])}; };
         return {{row(across), row(down), row(origin)}};
+    }
+};
+
+struct Block {
+    std::span<const std::byte> bytes;
+
+    explicit Block(const void* first)
+        : bytes{data::outcomes::borrowed(static_cast<const std::byte*>(first), std::size_t{static_cast<const vector_block*>(first)->length} * vector_block_alignment)} {}
+
+    auto header() const -> const vector_block& { return *static_cast<const vector_block*>(__builtin_assume_aligned(bytes.data(), alignof(vector_block))); }
+
+    template <typename Row>
+    auto rows(const vector_rows& held) const -> std::span<const Row> {
+        const auto place = bytes.subspan(std::size_t{held.first} * vector_block_alignment, std::size_t{held.count} * sizeof(Row));
+        return data::outcomes::borrowed(static_cast<const Row*>(__builtin_assume_aligned(place.data(), alignof(Row))), held.count);
     }
 };
 

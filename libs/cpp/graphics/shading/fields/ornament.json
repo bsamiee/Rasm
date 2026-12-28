@@ -303,6 +303,7 @@
         "meander": {
             "title": "Greek key",
             "synonyms": ["fret", "meander"],
+            "source": "Meyer, Handbook of Ornament, plates 81 to 84, for bands as broad as the ground between them, https://archive.org/details/handbookoforname00meyeuoft",
             "design": {
                 "form": "drawn",
                 "arcs": [
@@ -317,7 +318,7 @@
                 ],
                 "along": [4.0, 0.0]
             },
-            "strap": "line",
+            "strap": { "base": "line", "width": 0.5 },
             "size": 1
         },
         "guilloche": {

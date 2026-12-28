@@ -8,7 +8,7 @@
         "sun": { "base": "softbox", "emitter": "sun", "size": 0.0092502 }
     },
     "imaging_studio_card": { "flag": { "azimuth": 0, "elevation": 0, "size": 0.6981317, "aspect": 1, "distance": 2, "color": [0, 0, 0] }, "bounce": { "base": "flag", "color": [0.9, 0.9, 0.9] } },
-    "imaging_studio_sky": { "none": { "level": 0, "horizon": 1, "temperature": 0, "gel": "neutral" }, "even": { "base": "none", "level": 1 }, "overcast": { "base": "even", "horizon": 0.3333333 } },
+    "imaging_studio_sky": { "none": { "level": 0, "horizon": 1, "temperature": 0, "gel": "neutral" }, "even": { "base": "none", "level": 1 }, "overcast": { "base": "even", "source": "Mean of 276 scanned skies. The standard overcast sky of the CIE takes a third", "horizon": 0.45 } },
     "imaging_studio_rig": {
         "three_point": {
             "title": "Three-Point",
@@ -140,7 +140,7 @@
             "cards": [{ "base": "flag", "azimuth": 3.1415926, "elevation": 0, "size": 0.8726646 }]
         }
     },
-    "imaging_studio_day": { "outdoor": { "azimuth": 0.6981317, "elevation": 0.8726646, "haze": 0 }, "sunset": { "azimuth": 1.0471976, "elevation": 0.0872665, "haze": 0 } },
+    "imaging_studio_day": { "outdoor": { "azimuth": 0.6981317, "elevation": 0.8726646, "haze": 0.084 }, "sunset": { "azimuth": 1.0471976, "elevation": 0.0872665, "haze": 0.084 } },
     "imaging_rig_match": {
         "auto": {
             "count": 3,

@@ -74,7 +74,7 @@ struct Shine {
 struct Bolt {
     std::vector<field_branch_station> rows;
     std::array<Shine, 2> shines;
-    float front;
+    float widest;
 };
 
 struct Piece {
@@ -145,8 +145,9 @@ auto grown(const effect_lightning_channel& channel, std::span<const field_branch
         station.radius = (stated ? station.radius : 0.5F * channel.width) * (1.0F + (channel.unevenness * draws.varied(static_cast<std::uint32_t>(place), Use::width)));
         station.arrival = channel.speed > 0.0F ? rows.front().arrival + ((station.distance - rows.front().distance) / channel.speed) : station.arrival;
     });
-    const auto main = static_cast<std::size_t>(std::ranges::find_if(rows, [](std::uint32_t order) static { return order > 0U; }, &field_branch_station::order) - rows.begin());
-    std::vector<Branch> branches{{.first = 0U, .count = main}};
+    const auto runs_on = [&](std::size_t place) { return place == 0U || rows[place].parent == place; };
+    const auto channel_rows = std::ranges::distance(std::views::indices(rows.size()) | std::views::take_while(runs_on));
+    std::vector<Branch> branches{{.first = 0U, .count = static_cast<std::size_t>(channel_rows)}};
     std::ranges::for_each(std::views::indices(std::min(channel.forks, std::uint32_t{effect_lightning_fork_limit})), [&](std::uint32_t number) {
         const auto parent = branches[number < channel_forks ? 0U : 1U + (number % channel_forks)];
         const auto grows = parent.count > 1U && channel.fork_length > 0.0F && draws.steady(number, Use::chance) < channel.chance;
@@ -170,7 +171,7 @@ auto bolt_of(const effect_lightning& lightning) -> Bolt {
     const Draws draws{lightning.channel.bends};
     const auto seconds = double{lightning.seconds};
     const auto shutter = double{lightning.shutter};
-    auto rows = grown(lightning.channel, data::outcomes::borrowed(lightning.way, lightning.way_count));
+    const auto rows = grown(lightning.channel, data::outcomes::borrowed(lightning.way, lightning.way_count));
     const auto struck = std::ranges::fold_left(rows, 0.0, [](double held, const field_branch_station& to) static { return to.order > 0U ? held : std::max(held, double{to.arrival}); });
     const auto kept = [&](double start, float fall) {
         const auto time = std::max(double{fall}, 1e-9);
@@ -190,10 +191,10 @@ auto bolt_of(const effect_lightning& lightning) -> Bolt {
     const auto shine = [&](const Sum& sum, double share) {
         return Shine{.flash = static_cast<float>((share * sum.flash) + leading), .afterglow = static_cast<float>(share * double{flash.afterglow} * sum.afterglow)};
     };
-    return {.rows = std::move(rows), .shines = {shine(whole, 1.0), shine(first, double{flash.forks})}, .front = static_cast<float>(std::min(seconds + shutter, struck))};
+    std::vector<field_branch_station> stood(rows.size());
+    stood.resize(field_branches_trim(rows.data(), rows.size(), static_cast<float>(std::min(seconds + shutter, struck)), nullptr, stood.data(), stood.size()));
+    return {.rows = std::move(stood), .shines = {shine(whole, 1.0), shine(first, double{flash.forks})}, .widest = std::ranges::max(rows | std::views::transform(&field_branch_station::radius))};
 }
-
-auto widest_of(std::span<const field_branch_station> rows) -> float { return std::ranges::max(rows | std::views::transform(&field_branch_station::radius)); }
 
 auto light_of(const effect_lightning& lightning, const packed_float3& hot, const Bolt& bolt) -> std::array<packed_float3, 2> {
     const auto light = [&](const Shine& shine) { return mixed(hot, lightning.light * shine.flash, lightning.gas.cooling, lightning.light * shine.afterglow); };
@@ -216,9 +217,8 @@ auto block_of(const effect_lightning& lightning) -> Record {
 
     const auto cores = light_of(lightning, lightning.gas.core, bolt);
     const auto halos = light_of(lightning, lightning.gas.halo, bolt);
-    const auto widest = widest_of(bolt.rows);
     const auto glow = lightning.air > 0.0F ? lightning.glow : 0.0F;
-    const auto source = widest * glow * std::max(greatest(halos[0]), greatest(halos[1]));
+    const auto source = bolt.widest * glow * std::max(greatest(halos[0]), greatest(halos[1]));
     const effect_lightning_drawing drawing{
         .view = lightning.view,
         .core = {cores[0], cores[1]},
@@ -226,9 +226,8 @@ auto block_of(const effect_lightning& lightning) -> Record {
         .glow = glow,
         .extinction = glow > 0.0F ? 1.0F / lightning.air : 0.0F,
         .support = source > 0.0F ? static_cast<float>(support_of(double{source}, double{lightning.air})) : std::numeric_limits<float>::epsilon(),
-        .front = bolt.front,
         .brightening = std::exp2(lightning.brightening * bolt.shines[0].flash),
-        .widest = widest,
+        .widest = bolt.widest,
         .tree_bytes = static_cast<std::uint32_t>(tree.size()),
         .source = lightning.source,
         .destination = lightning.destination
@@ -241,7 +240,6 @@ auto block_of(const effect_lightning& lightning) -> Record {
 auto lamps_of(const effect_lightning& lightning, std::size_t capacity) -> std::vector<metal_light> {
     const auto bolt = bolt_of(lightning);
     const std::span rows{bolt.rows};
-    const auto widest = widest_of(rows);
     const auto cores = light_of(lightning, lightning.gas.core, bolt);
     const auto radiance = [&](const Piece& piece) { return cores[std::min(rows[piece.last].order, 1U)]; };
     const auto sent = [&](const Piece& piece) { return piece.area * greatest(radiance(piece)); };
@@ -251,11 +249,11 @@ auto lamps_of(const effect_lightning& lightning, std::size_t capacity) -> std::v
             const auto length = to.distance - from.distance;
             const auto radius = 0.5F * (from.radius + to.radius);
             held.length += length;
-            held.area += radius * length * (to.order > 0U ? std::sqrt(radius / widest) : 1.0F);
+            held.area += radius * length * (to.order > 0U ? std::sqrt(radius / bolt.widest) : 1.0F);
             return held;
         });
     };
-    const auto grows = [&](std::size_t row) { return rows[row].parent > 0U && rows[row].arrival <= bolt.front; };
+    const auto grows = [&](std::size_t row) { return rows[row].parent > 0U; };
     const auto goes_on = [&](std::size_t before, std::size_t row) { return row == before + 1U && rows[row].parent == row && rows[row].order == rows[before].order; };
     const auto shown = std::views::indices(rows.size()) | std::views::filter(grows) | std::ranges::to<std::vector>();
     const auto paths = shown

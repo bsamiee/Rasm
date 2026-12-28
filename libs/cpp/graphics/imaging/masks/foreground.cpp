@@ -59,10 +59,8 @@ auto planned(const imaging_foreground& settings, const scheduling_request& reque
 
 }
 
+extern "C" auto imaging_foreground_plan(const imaging_foreground* foreground, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*foreground, *request); }, storage, size, refusal);
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-extern "C" auto imaging_foreground_plan(const imaging_foreground* foreground, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*foreground, *request); }, storage, size, refusal);
 }

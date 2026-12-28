@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <numeric>
 #include <ranges>
 #include <span>
 #include <vector>
@@ -64,7 +65,7 @@ constexpr metal_packed_float3x3 acescg_to_xyz{
 auto cones_of(const metal_packed_float3x3& to_xyz, double adaptation) -> Columns {
     const auto tristimulus = [](double x, double y) static { return Triple{x / y, 1.0, (1.0 - x - y) / y}; };
     const Columns cones = Columns{.c0 = tristimulus(0.8336, 0.1735), .c1 = tristimulus(2.3854, -1.4659), .c2 = tristimulus(0.087, -0.125)}.inverse();
-    const auto taken = [&](const packed_float3& primary) { return cones * Triple{primary.x, primary.y, primary.z}; };
+    const auto taken = [&](const packed_float3& primary) { return cones * Triple{double{primary.x}, double{primary.y}, double{primary.z}}; };
     const Triple red = taken(to_xyz.c0);
     const Triple green = taken(to_xyz.c1);
     const Triple blue = taken(to_xyz.c2);
@@ -182,8 +183,6 @@ auto rendered(double peak, const metal_working_gamut& limit) -> Aces_rendering {
 
 }
 
+extern "C" auto imaging_aces_rendering_for(float peak, metal_working_gamut limit) noexcept -> Aces_rendering { return rendered(double{peak}, limit); }
+
 }
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-extern "C" auto imaging_aces_rendering_for(float peak, metal_working_gamut limit) noexcept -> Aces_rendering { return graphics::imaging::rendered(peak, limit); }

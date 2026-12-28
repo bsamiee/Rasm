@@ -439,15 +439,15 @@ auto planned(const effect_volume_scene& scene, const scheduling_request& request
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" {
 
-auto effect_volume_plan(const effect_volume_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::effects::planned(*scene, *request); }, storage, size, refusal);
+extern "C" auto effect_volume_plan(const effect_volume_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
 }
 
-auto effect_volume_froxels(const effect_volume_scene* scene) noexcept -> effect_froxels { return graphics::effects::froxels_of(*scene, graphics::effects::stated_volumes(*scene)); }
+extern "C" auto effect_volume_froxels(const effect_volume_scene* scene) noexcept -> effect_froxels { return froxels_of(*scene, stated_volumes(*scene)); }
+}
+
 }

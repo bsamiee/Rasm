@@ -16,7 +16,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { relighting_most_lamps = 256, relighting_most_taps = 256 };
+enum { relighting_most_lamps = 256, relighting_most_rays = 64, relighting_most_taps = 256 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,6 +39,7 @@ typedef struct SUBJECT(light) Relighting {
     float shadow_bias PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance behind a surface where its shadow starts");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the surfaces under the new lamps");
     uint32_t lamps PARAMETER(parameter_unit_one, 0, relighting_most_lamps, "Lamps bound");
+    uint32_t rays PARAMETER(parameter_unit_one, 0, relighting_most_rays, "Rays spread over a lamp that has a size, which soften the edge of its shadow. 0 counts as 1, toward its middle") USUAL(1, 16);
 } Relighting;
 
 typedef struct SUBJECT(light) Present_light {
@@ -48,7 +49,7 @@ typedef struct SUBJECT(light) Present_light {
 } Present_light;
 
 static_assert(sizeof(Relighting_lamp) == 40U && alignof(Relighting_lamp) == 4U);
-static_assert(sizeof(Relighting) == 204U && alignof(Relighting) == 4U && __builtin_offsetof(Relighting, level) == 160U);
+static_assert(sizeof(Relighting) == 208U && alignof(Relighting) == 4U && __builtin_offsetof(Relighting, level) == 160U);
 static_assert(sizeof(Present_light) == 12U && alignof(Present_light) == 4U);
 
 #ifndef __METAL_VERSION__

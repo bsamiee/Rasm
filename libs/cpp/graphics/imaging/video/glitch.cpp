@@ -38,13 +38,13 @@ auto planned(const imaging_glitch& asked, const scheduling_request& request) -> 
     return accepted(asked).transform([&] {
         Plan plan{request, imaging_glitch_role_torn};
         const auto any = plan.picture(scheduling_format_any);
-        const auto moves = plan.wants(imaging_glitch_role_moves) ? plan.result(imaging_glitch_role_moves, plan.picture(scheduling_format_rgba32_float)) : Resource::none;
+        const auto wanted = [&](imaging_glitch_role role, const scheduling_resource& content) { return plan.wants(role) ? plan.result(role, content) : Resource::none; };
         const auto chain = chain_of(asked.fields);
         plan.add({.function = "imaging_glitch", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
-            {texture(0U, plan.result(imaging_glitch_role_torn, any), scheduling_access_written),
+            {texture(0U, wanted(imaging_glitch_role_torn, any), scheduling_access_written),
                 texture(1U, plan.required(imaging_glitch_role_picture, any)),
                 texture(2U, plan.supplied(imaging_glitch_role_motion, any_size(any))),
-                texture(3U, moves, scheduling_access_written)},
+                texture(3U, wanted(imaging_glitch_role_moves, plan.picture(scheduling_format_rgba32_float)), scheduling_access_written)},
             {.records = {Record{asked.glitch}, Record{chain.bytes}}, .constants = {chain.form}, .handles = chain.handles(plan, imaging_glitch_role_followed, 1U)});
         return plan;
     });

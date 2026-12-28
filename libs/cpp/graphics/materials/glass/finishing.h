@@ -146,7 +146,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         const Dual<2> worn = held.surroundings.worn;
         const float covered = side > 0U ? 0.0F : depth * (held.surface.thickness + worn.value);
         const Dual<2> open = screen(held);
-        const Dual<2> area = open * shape_coverage(worn - covered - thickness * micrometer);
+        const Dual<2> area = open * (1.0F - held.surroundings.pierced(covered + thickness * micrometer));
         const Layer_loss lost = loss.lost(held);
         const float gone = lost.share.value;
         const float bitten = lost.beside(halo).value;

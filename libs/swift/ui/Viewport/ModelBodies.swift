@@ -61,6 +61,8 @@ struct ModelBodies: Sendable {
 
     var isOutlined: Bool { scene.objects.contains { object in !object.isHidden && object.mesh.edgeCount > 0 } }
 
+    var edgeCount: Int { scene.objects.lazy.map { object in object.isHidden ? 0 : object.mesh.edgeCount }.reduce(0, +) }
+
     func outline(of index: Int) -> viewport_body {
         let object = scene.objects[index]
         return Self.row(of: object, as: numbering.members[index], showing: nil, cut: object.cutMaterial.flatMap(scene.number) ?? UInt32(viewport_none), from: origin)
@@ -68,7 +70,14 @@ struct ModelBodies: Sendable {
 
     // --- [CHANGES]
 
-    func updated(to scene: ModelScene, from origin: SIMD3<Double>, on device: any MTLDevice) throws(RenderingError) -> Self {
+    static func standing(_ held: Self?, for scene: ModelScene, from origin: SIMD3<Double>, on device: any MTLDevice) throws(RenderingError) -> Self {
+        switch held {
+        case let bodies?: try bodies.updated(to: scene, from: origin, on: device)
+        case nil: try Self(scene, from: origin, on: device)
+        }
+    }
+
+    private func updated(to scene: ModelScene, from origin: SIMD3<Double>, on device: any MTLDevice) throws(RenderingError) -> Self {
         switch self.scene == scene {
         case true: return self.origin == origin ? self : Self(scene, from: origin, numbering: numbering, colors: colors)
         case false:

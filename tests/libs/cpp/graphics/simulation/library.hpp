@@ -67,6 +67,7 @@ struct Library {
         };
 
         constexpr std::array layouts{
+            Layout{.format = MTLPixelFormatR16Uint, .lanes = 1UZ, .whole = false},
             Layout{.format = MTLPixelFormatR16Float, .lanes = 1UZ, .whole = false},
             Layout{.format = MTLPixelFormatRG16Float, .lanes = 2UZ, .whole = false},
             Layout{.format = MTLPixelFormatRGBA16Float, .lanes = 4UZ, .whole = false},
@@ -95,8 +96,10 @@ struct Library {
         REQUIRE(commands.error == nil);
         const auto singles = metal::buffer_span<const float>(buffer);
         const auto halves = metal::buffer_span<const _Float16>(buffer);
+        const auto counts = metal::buffer_span<const std::uint16_t>(buffer);
+        const auto small = [&](std::size_t at) { return layout->format == MTLPixelFormatR16Uint ? static_cast<float>(counts[at]) : static_cast<float>(halves[at]); };
         return std::views::indices(size.width * size.height * size.depth) | std::views::transform([&](std::size_t cell) {
-            const auto lane = [&](std::size_t at) { return at >= lanes ? 0.0F : layout->whole ? singles[cell * lanes + at] : static_cast<float>(halves[cell * lanes + at]); };
+            const auto lane = [&](std::size_t at) { return at >= lanes ? 0.0F : layout->whole ? singles[cell * lanes + at] : small(cell * lanes + at); };
             return std::array{lane(0U), lane(1U), lane(2U), lane(3U)};
         }) | std::ranges::to<std::vector>();
     }

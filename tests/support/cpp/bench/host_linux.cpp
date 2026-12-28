@@ -2,12 +2,11 @@
 #include <sys/resource.h>
 
 #include <cstdio>
-#include <fstream>
-#include <ios>
-#include <ostream>
+#include <memory>
 #include <print>
 #include <ranges>
 #include <string_view>
+#include <utility>
 
 #include "counters.hpp"
 #include "host.hpp"
@@ -21,7 +20,10 @@ auto footprint_bytes() noexcept -> double {
     return getrusage(RUSAGE_SELF, &usage) == 0 ? 1024.0 * static_cast<double>(usage.ru_maxrss) : uncounted;
 }
 
-auto reset_footprint() noexcept -> bool { return static_cast<bool>(std::ofstream{"/proc/self/clear_refs"} << '5' << std::flush); }
+auto reset_footprint() noexcept -> bool {
+    std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>> file{std::fopen("/proc/self/clear_refs", "w")};
+    return file != nullptr && std::fputc('5', file.get()) != EOF && std::fclose(file.release()) == 0;
+}
 
 }
 

@@ -162,53 +162,9 @@ static inline auto stroke_coverage(const Stroke_marks marks, const Ruled_place p
 
 // --- [HATCHES]
 
-static inline auto hatch_repeat(const hatch_family family) -> float {
-    const auto run = [&] { return fold(Steps<hatch_most_dashes>(family.dashes), 0.0F, [&](const uint index, const float sum) { return sum + metal::abs(family.lengths[index]); }) / family.spacing; };
-    return family.dashes > 0U ? run() : hatch_pitch(family.marks);
-}
-
 static inline auto hatch_grown(const hatch_start start, const float grown, const uint parts) -> hatch_start {
     const auto counted = [parts](const int count) { return as_type<int>(as_type<uint>(count) * parts); };
     return {float2(start.offset) / grown, counted(start.line), counted(start.repeat), as_type<int>(as_type<uint>(start.wave) * parts + metal::mulhi(start.share, parts)), start.share * parts};
-}
-
-[[gnu::always_inline]] static inline auto hatch_dashes(const hatch_family family, const Ruled_place place, const float width, const float round) -> float {
-    struct Drawn {
-        float start;
-        float lines;
-        float dots;
-    };
-
-    const float inverse = 1.0F / family.spacing;
-    const float skew = family.shift * inverse;
-    const float2 reach(metal::abs(place.along.x) + metal::abs(place.along.y), metal::abs(place.across.x) + metal::abs(place.across.y));
-    const float period = hatch_repeat(family);
-    const float crowded = metal::smoothstep(0.5F, 1.0F, metal::max(reach.x / metal::max(period, FLT_MIN), reach.y));
-    const auto row = [&](const float line, const float spread) {
-        const float along = place.cell.x - skew * line;
-        const float beside = place.cell.y - line;
-        const auto dot = [&](const float start) {
-            const auto resolved = [&] {
-                const float2 offset(period * (metal::fract((along - start) / period + 0.5F) - 0.5F), beside);
-                const float scale = 2.0F / round;
-                return disc_moments(scale * offset, scale * float2(place.along.x, place.across.x), scale * float2(place.along.y, place.across.y)).covered().value;
-            };
-            return crowded < 1.0F && round > 0.0F ? resolved() : 0.0F;
-        };
-        return fold(Steps<hatch_most_dashes>(family.dashes), Drawn{0.0F, 0.0F, 0.0F}, [&](const uint index, const Drawn held) {
-            const float length = inverse * family.lengths[index];
-            const float inked = length > 0.0F ? periodic_area(held.start / period, length / period, along / period, spread / period) : 0.0F;
-            return Drawn{held.start + metal::abs(length), held.lines + inked, held.dots + (length == 0.0F ? dot(held.start) : 0.0F)};
-        });
-    };
-    const auto ruled = [&](const float line, const Drawn drawn) { return outline_coverage(place.cell.y - line, width, reach.y) * drawn.lines + drawn.dots; };
-    const float lower = metal::floor(place.cell.y);
-    const auto resolved = [&] { return ruled(lower, row(lower, reach.x)) + ruled(lower + 1.0F, row(lower + 1.0F, reach.x)); };
-    const auto averaged = [&] {
-        const float dots = fold(Steps<hatch_most_dashes>(family.dashes), 0.0F, [&](const uint index, const float sum) { return sum + float(family.lengths[index] == 0.0F); });
-        return strip_coverage(place.cell.y, reach.y, width) * row(place.cell.y, reach.x + metal::abs(skew) * reach.y).lines + dots * disc_coverage(round, period);
-    };
-    return metal::saturate(crowded <= 0.0F ? resolved() : crowded >= 1.0F ? averaged() : metal::mix(resolved(), averaged(), crowded));
 }
 
 [[gnu::always_inline]] static inline auto hatch_coverage(
@@ -220,7 +176,8 @@ static inline auto hatch_grown(const hatch_start start, const float grown, const
     const float2 right = along(step[0]);
     const float2 down = along(step[1]);
     const float2 across(right.y, down.y);
-    const float repeat = hatch_repeat(family);
+    const auto run = [&] { return fold(Steps<hatch_most_dashes>(family.dashes), 0.0F, [&](const uint index, const float sum) { return sum + metal::abs(family.lengths[index]); }) / family.spacing; };
+    const float repeat = family.dashes > 0U ? run() : hatch_pitch(family.marks);
     const float skew = family.shift / family.spacing;
     const auto wandered = [&] {
         const float wave = metal::max(family.wave, FLT_EPSILON);
@@ -231,7 +188,45 @@ static inline auto hatch_grown(const hatch_start start, const float grown, const
     const float2 drawn(at.x, at.y + strayed);
     const Stroke_marks marks = family.pen > 0.0F ? with<&Stroke_marks::width>(family.marks, metal::min(family.pen * metal::length(across), 1.0F)) : family.marks;
     const float width = stroke_width(marks, darkness);
-    const auto dashed = [&] { return hatch_dashes(family, {drawn, float2(right.x, down.x), across}, width, metal::sqrt(width * marks.width)); };
+    const auto dashed = [&]() __attribute__((always_inline)) {
+        const Ruled_place place{drawn, float2(right.x, down.x), across};
+        const float round = metal::sqrt(width * marks.width);
+
+        struct Drawn {
+            float start;
+            float lines;
+            float dots;
+        };
+
+        const float inverse = 1.0F / family.spacing;
+        const float2 reach(metal::abs(place.along.x) + metal::abs(place.along.y), metal::abs(place.across.x) + metal::abs(place.across.y));
+        const float crowded = metal::smoothstep(0.5F, 1.0F, metal::max(reach.x / metal::max(repeat, FLT_MIN), reach.y));
+        const auto row = [&](const float line, const float spread) {
+            const float along = place.cell.x - skew * line;
+            const float beside = place.cell.y - line;
+            const auto dot = [&](const float start) {
+                const auto resolved = [&] {
+                    const float2 offset(repeat * (metal::fract((along - start) / repeat + 0.5F) - 0.5F), beside);
+                    const float scale = 2.0F / round;
+                    return disc_moments(scale * offset, scale * float2(place.along.x, place.across.x), scale * float2(place.along.y, place.across.y)).covered().value;
+                };
+                return crowded < 1.0F && round > 0.0F ? resolved() : 0.0F;
+            };
+            return fold(Steps<hatch_most_dashes>(family.dashes), Drawn{0.0F, 0.0F, 0.0F}, [&](const uint index, const Drawn held) {
+                const float length = inverse * family.lengths[index];
+                const float inked = length > 0.0F ? periodic_area(held.start / repeat, length / repeat, along / repeat, spread / repeat) : 0.0F;
+                return Drawn{held.start + metal::abs(length), held.lines + inked, held.dots + (length == 0.0F ? dot(held.start) : 0.0F)};
+            });
+        };
+        const auto ruled = [&](const float line, const Drawn drawn) { return outline_coverage(place.cell.y - line, width, reach.y) * drawn.lines + drawn.dots; };
+        const float lower = metal::floor(place.cell.y);
+        const auto resolved = [&] { return ruled(lower, row(lower, reach.x)) + ruled(lower + 1.0F, row(lower + 1.0F, reach.x)); };
+        const auto averaged = [&] {
+            const float dots = fold(Steps<hatch_most_dashes>(family.dashes), 0.0F, [&](const uint index, const float sum) { return sum + float(family.lengths[index] == 0.0F); });
+            return strip_coverage(place.cell.y, reach.y, width) * row(place.cell.y, reach.x + metal::abs(skew) * reach.y).lines + dots * disc_coverage(round, repeat);
+        };
+        return metal::saturate(crowded <= 0.0F ? resolved() : crowded >= 1.0F ? averaged() : metal::mix(resolved(), averaged(), crowded));
+    };
     const auto stroked = [&] {
         const Ruled_place place{float2((drawn.x - skew * drawn.y) / repeat, drawn.y), (float2(right.x, down.x) - skew * across) / repeat, across};
         return stroke_coverage(marks, place, darkness, field, Stroke_numbers{int2(start.repeat, start.line)});

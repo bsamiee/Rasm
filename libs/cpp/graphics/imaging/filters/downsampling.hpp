@@ -27,11 +27,8 @@ constexpr auto level_of(scheduling_resource content, std::uint32_t level) -> sch
 constexpr auto most_levels(const scheduling_resource& content) -> std::uint32_t { return static_cast<std::uint32_t>(std::bit_width(std::max(content.extent[0], content.extent[1]))); }
 
 inline auto halvings(const scheduling_resource& picture) -> std::vector<scheduling_resource> {
-    const auto count = static_cast<std::uint32_t>(std::bit_width(std::max(picture.extent[0], picture.extent[1]) - 1U));
-    return std::ranges::fold_left(std::views::indices(count), std::vector{picture}, [](std::vector<scheduling_resource> held, std::uint32_t) static {
-        held.push_back(scheduling::halved(held.back()));
-        return held;
-    });
+    const auto count = static_cast<std::uint32_t>(std::bit_width(std::max(picture.extent[0], picture.extent[1]) - 1U)) + 1U;
+    return std::views::indices(count) | std::views::transform([&](std::uint32_t times) { return scheduling::halved(picture, times); }) | std::ranges::to<std::vector>();
 }
 
 inline auto downsampled(

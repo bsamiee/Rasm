@@ -222,7 +222,7 @@ struct Placed_lamp {
         const auto mirror = [&](const float cosine) {
             return metal::mix(float3(dielectric_fresnel(cosine, binder)), color + (1.0F - color) * metal::powr(1.0F - metal::saturate(cosine), 5.0F), metallic);
         };
-        return light * ((1.0F - metallic) * lamp.shade(slope) * color + lamp.highlight(slope, roughness, mirror));
+        return light * (lamp.shade(slope, 1.0F - metallic) * color + lamp.highlight(slope, roughness, mirror));
     }
 };
 

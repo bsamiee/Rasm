@@ -331,14 +331,6 @@ public struct Pass: Sendable {
             })
     }
 
-    var follows: Bool {
-        switch operation {
-        case .plan(let plan): plan.stream != nil
-        case .transient: true
-        case .compute, .render, .transfer, .recorded, .model, .awaited: false
-        }
-    }
-
     static func placing(_ passes: [Self], in pool: inout TransientPool, changing plans: inout PlanChanges, history: FrameHistory) throws(RenderingError) -> [Self] {
         try passes.map { pass throws(RenderingError) -> [Self] in
             switch pass.operation {

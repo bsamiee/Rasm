@@ -145,9 +145,9 @@ typedef struct SUBJECT(light) effect_volume_view {
 } effect_volume_view;
 
 static_assert(sizeof(effect_volume_role) == 4U && sizeof(effect_volume_form) == 4U && +effect_volume_role_shade + +effect_volume_most_shades <= 64);
-static_assert(sizeof(effect_volume) == 1064U && alignof(effect_volume) == 8U);
-static_assert(__builtin_offsetof(effect_volume, form) == 512U && __builtin_offsetof(effect_volume, noise) == 576U && __builtin_offsetof(effect_volume, medium) == 816U
-              && __builtin_offsetof(effect_volume, flame) == 956U);
+static_assert(sizeof(effect_volume) == sizeof(field_noise) + 884U && alignof(effect_volume) == 8U);
+static_assert(__builtin_offsetof(effect_volume, form) == 512U && __builtin_offsetof(effect_volume, noise) == 576U && __builtin_offsetof(effect_volume, medium) == sizeof(field_noise) + 636U
+              && __builtin_offsetof(effect_volume, flame) == sizeof(field_noise) + 776U);
 static_assert(sizeof(effect_volume_shade) == 168U && alignof(effect_volume_shade) == 4U);
 static_assert(
     sizeof(effect_volume_view) == 308U && alignof(effect_volume_view) == 4U && __builtin_offsetof(effect_volume_view, contact) == 212U && __builtin_offsetof(effect_volume_view, seed) == 292U);

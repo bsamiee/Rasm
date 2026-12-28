@@ -80,7 +80,8 @@ struct Cloud_frame {
     float ground;
 };
 
-static_assert(sizeof(Cloud_row) == 856U && alignof(Cloud_row) == 8U && __builtin_offsetof(Cloud_row, places) == 768U && __builtin_offsetof(Cloud_row, scale) == 816U);
+static_assert(sizeof(Cloud_row) == sizeof(effect_cloud_deck) + 96U && alignof(Cloud_row) == 8U && __builtin_offsetof(Cloud_row, places) == sizeof(effect_cloud_deck) + 8U
+              && __builtin_offsetof(Cloud_row, scale) == sizeof(effect_cloud_deck) + 56U);
 static_assert(sizeof(Cloud_march) == 28U && sizeof(Cloud_shade) == 64U && sizeof(Cloud_frame) == sizeof(effect_sky_lens) + 104U);
 
 #ifdef __METAL_VERSION__

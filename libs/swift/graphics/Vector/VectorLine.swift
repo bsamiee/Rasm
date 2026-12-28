@@ -3,7 +3,7 @@ internal import CoreGraphics
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShadingLayout
+public import ShadingLayout
 public import VectorLayout
 internal import simd
 
@@ -56,6 +56,14 @@ extension VectorLine {
         let lengths = places.adjacentPairs().map { one, other in simd_distance(one, other) }.reductions(0, +)
         let whole = max(lengths.last ?? 0, .leastNormalMagnitude)
         return zip(places, lengths).map { place, length in Point(place, width: max(0, first + (last - first) * length / whole)) }
+    }
+
+    public static func paths(along stations: [field_branch_station]) -> [[Point]] {
+        func point(_ station: field_branch_station) -> Point { Point(SIMD2(station.position.x, station.position.y), width: 2 * station.radius) }
+        return stations.indices.chunked { row, next in Int(stations[next].parent) == row + 1 }.map { path in
+            let fork = Int(stations[path.lowerBound].parent)
+            return (fork > 0 ? [stations[fork - 1]] : []).map(point) + stations[path].map(point)
+        }.filter { path in path.count > 1 }
     }
 
     var stations: [(point: Point, distance: Float)] {

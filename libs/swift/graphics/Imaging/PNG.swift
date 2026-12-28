@@ -94,8 +94,7 @@ public actor PNGWriter {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PNG {
-    public static func text(contentsOf url: URL) throws(RenderingError) -> [String: String] {
-        let data = try RenderingError.bridging(as: { _ in .unreadable(url) }) { try Data(contentsOf: url, options: .mappedIfSafe) }
+    public static func text(in data: Data) -> [String: String] {
         let chunks = sequence(state: data.starts(with: signature) ? signature.count : data.count) { place -> (type: Data, content: Data)? in
             let length = data.count - place < 12 ? nil : Int(data.number(at: place))
             return length.flatMap { length in

@@ -296,10 +296,10 @@ auto planned(const effect_transition& transition, const scheduling_request& requ
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto effect_transition_plan(const effect_transition* transition, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::effects::planned(*transition, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*transition, *request); }, storage, size, refusal);
+}
+
 }

@@ -38,11 +38,9 @@ internal import simd
         public var sketch: vector_sketch? = nil
         public var halo: Halo? = nil
 
-        fileprivate func reach(across pixel: Float) -> Float {
-            let own =
-                width / 2 + (halo?.width ?? 0) + abs(style.offset) + [style.start, style.end].map { end in end.reach + 2 * end.arrow.sum() }.reduce(0, max)
+        fileprivate var reach: Float {
+            width / 2 + (halo?.width ?? 0) + abs(style.offset) + [style.start, style.end].map { end in end.reach + 2 * end.arrow.sum() }.reduce(0, max)
                 + (sketch.map { sketch in sketch.overshoot + 4 * sketch.wobble } ?? 0)
-            return style.space == .pixels ? own / pixel : 0
         }
     }
 
@@ -78,33 +76,28 @@ public enum ModelLevel: Equatable, Sendable {
 
 // --- [RECORDS] -------------------------------------------------------------------------
 
-extension viewport_level {
+extension viewport_level: Editable {
     fileprivate init(_ field: viewport_field, _ kind: viewport_line_flags, first: Float = 0, every interval: Float = .infinity, count: UInt32 = 1) {
         self.init(plane: viewport_plane(), light: packed_float4(), field: field, kind: kind, first: first, interval: interval, count: count, cut: 0)
     }
 
-    fileprivate init(_ field: viewport_field, in range: ClosedRange<Float>, every interval: Float) {
+    fileprivate init(_ field: viewport_field, in range: ClosedRange<Float>, every interval: Float, alone value: Float) throws(RenderingError) {
         let isRepeated = interval.isFinite && interval > 0
-        let first = isRepeated ? (range.lowerBound / interval).rounded(.up) * interval : 0
-        let count = isRepeated ? min(max(((range.upperBound - first) / interval).rounded(.down) + 1, 0), Float(viewport_most_steps)) : 1
+        let first = isRepeated ? (range.lowerBound / interval).rounded(.up) * interval : value
+        let (count, limit) = (isRepeated ? Int(exactly: max(((range.upperBound - first) / interval).rounded(.down) + 1, 0)) ?? .max : 1, Int(viewport_most_steps))
+        try RenderingError.require(count <= limit, .capacity(count, limit: limit))
         self.init(field, .level, first: first, every: isRepeated ? interval : .infinity, count: UInt32(count))
-    }
-
-    fileprivate func with(_ change: (inout Self) -> Void) -> Self {
-        var changed = self
-        change(&changed)
-        return changed
     }
 }
 
 extension ModelLevel {
-    fileprivate func record(over bounds: BoundingBox, from camera: Camera) -> viewport_level {
+    fileprivate func record(over bounds: BoundingBox, from camera: Camera) throws(RenderingError) -> viewport_level {
         switch self {
         case .height(let plane, let interval):
             let (span, start) = (bounds.span(along: plane.normal), simd_dot(plane.origin, plane.normal))
             let range = bounds.isEmpty ? 0...0 : Float(span.least - start)...Float(span.most - start)
-            return viewport_level(.distance, in: range, every: interval).with { level in level.plane = plane.record(in: camera) }
-        case .value(let range, let interval): return viewport_level(.attribute, in: range, every: interval)
+            return try viewport_level(.distance, in: range, every: interval, alone: 0).with { level in level.plane = plane.record(from: camera.origin) }
+        case .value(let range, let interval): return try viewport_level(.attribute, in: range, every: interval, alone: range.lowerBound)
         case .shade(.toward(let direction)): return viewport_level(.light, .shade).with { level in level.light = packed_float4(SIMD4(SIMD3<Float>(simd_normalize(direction)), 0)) }
         case .shade(.at(let place)): return viewport_level(.light, .shade).with { level in level.light = packed_float4(SIMD4(camera.scene(place), 1)) }
         }
@@ -114,15 +107,17 @@ extension ModelLevel {
 extension ModelLines {
     private var kinds: viewport_line_flags { pens.reduce(into: []) { held, pen in held.formUnion(pen.kinds) } }
 
-    fileprivate func levels(of scene: ModelScene, cut section: ModelSection, from camera: Camera) -> [viewport_level] {
+    fileprivate func levels(of scene: ModelScene, cut section: ModelSection, from camera: Camera) throws(RenderingError) -> [viewport_level] {
         let cuts = kinds.contains(.cut) ? section.planes.indices.map { plane in viewport_level(.distance, .cut).with { level in level.cut = UInt32(plane + 1) } } : []
         let contours = kinds.contains(.contour) ? [viewport_level(.facing, .contour)] : []
-        return cuts + contours + levels.map { level in level.record(over: scene.bounds, from: camera) }
+        return try cuts + contours + levels.map { level throws(RenderingError) in try level.record(over: scene.bounds, from: camera) }
     }
 
     var drawsLoose: Bool { pens.contains { pen in pen.visible != nil && !pen.kinds.isDisjoint(with: [.boundary, .mark]) } }
 
-    func reach(across pixel: Float) -> Float { pens.flatMap(\.strokes).compactMap { stroke in stroke?.reach(across: pixel) }.reduce(0, max) + 2 }
+    fileprivate func reach(in space: vector_width_space) -> Float { pens.flatMap(\.strokes).compactMap(\.self).filter { stroke in stroke.style.space == space }.map(\.reach).reduce(0, max) }
+
+    func reach(across pixel: Float) -> Float { reach(in: .pixels) / pixel + 2 }
 
     fileprivate var stations: UInt32 { pens.flatMap(\.strokes).contains { stroke in (stroke?.sketch?.fading ?? 0) > 0 } ? 8 : 0 }
 }
@@ -196,13 +191,22 @@ private struct ModelOutline: Sendable {
 // --- [ROOM] ----------------------------------------------------------------------------
 
 private struct LineRoom: Equatable, Sendable {
-    var segments = 1 << 15
-    var samples = 1 << 18
-    var joints = 1 << 16
-    var ribbons = 1 << 15
+    let segments: Int
+    let samples: Int
+    let joints: Int
+    let ribbons: Int
+
+    static func starting(edges: Int) -> Self {
+        let segments = min(max(edges / 2, 1 << 15), 1 << 18)
+        return Self(segments: segments, samples: 8 * segments, joints: 2 * segments, ribbons: segments)
+    }
 
     func holding(_ counts: viewport_line_counts) -> Self {
-        func room(_ held: Int, for needed: UInt32) -> Int { Int(needed) > held / 4 * 3 ? min(2 * Int(needed), 1 << 30) : held }
+        let growth = [(segments, counts.segments), (samples, counts.samples), (joints, counts.joints), (ribbons, counts.ribbons)].map { held, needed in (Int(needed) + held - 1) / held }.reduce(1, max)
+        func room(_ held: Int, for needed: UInt32) -> Int {
+            let wanted = needed == 0 && growth > 1 ? held * growth : Int(needed)
+            return wanted > held / 4 * 3 ? min(2 * wanted, 1 << 30) : held
+        }
         return Self(segments: room(segments, for: counts.segments), samples: room(samples, for: counts.samples), joints: room(joints, for: counts.joints), ribbons: room(ribbons, for: counts.ribbons))
     }
 }
@@ -274,11 +278,7 @@ final class ModelInk: Sendable {
 
     func bodies(of scene: ModelScene, from origin: SIMD3<Double>, on device: any MTLDevice) throws(RenderingError) -> ModelBodies {
         try state.withLock { held throws(RenderingError) in
-            let bodies =
-                switch held.bodies {
-                case let bodies?: try bodies.updated(to: scene, from: origin, on: device)
-                case nil: try ModelBodies(scene, from: origin, on: device)
-                }
+            let bodies = try ModelBodies.standing(held.bodies, for: scene, from: origin, on: device)
             held.bodies = bodies
             return bodies
         }
@@ -305,7 +305,7 @@ final class ModelInk: Sendable {
         _ lines: ModelLines, of bodies: ModelBodies, over surface: SurfacePicture, cut section: ModelSection, as drawing: Drawing?, into picture: any MTLTexture, graph: inout PassGraph
     ) throws(RenderingError) -> Bool {
         let held = state.withLock(\.self)
-        let room = held.rows?.needed ?? LineRoom()
+        let room = held.rows?.needed ?? LineRoom.starting(edges: bodies.edgeCount)
         let known = held.rows.flatMap { rows in rows.room == room ? rows : nil }
         let isKnown = known != nil && drawing != nil && drawing == held.drawing
         let stated = PenRows(lines, materials: bodies.scene.materials.map(\.color), pixel: surface.pixel)
@@ -331,13 +331,12 @@ final class ModelInk: Sendable {
         _ lines: ModelLines, as pens: [viewport_pen], of bodies: ModelBodies, over surface: SurfacePicture, cut section: ModelSection, into rows: LineRows, size: SIMD2<Int>
     ) throws(RenderingError) -> Pass.Plan {
         let outlined = try outline(of: bodies, on: rows.joints.device)
-        let levels = lines.levels(of: bodies.scene, cut: section, from: surface.camera)
-        let reach = lines.reach(across: surface.pixel)
+        let levels = try lines.levels(of: bodies.scene, cut: section, from: surface.camera)
         let settings = viewport_lines(
             bodies: UInt32(outlined.rows.count), edges: UInt32(clamping: outlined.totals.x), triangles: UInt32(clamping: outlined.totals.y), vertices: UInt32(clamping: outlined.totals.z),
             pens: UInt32(pens.count), levels: UInt32(levels.count), segments: UInt32(rows.room.segments), samples: UInt32(rows.room.samples), joints: UInt32(rows.room.joints),
-            ribbons: UInt32(rows.room.ribbons), crease: lines.crease, spacing: max(lines.spacing / surface.pixel, 0.125), margin: reach, bias: lines.bias, steadied: UInt32(max(0, lines.steadied)),
-            stations: lines.stations)
+            ribbons: UInt32(rows.room.ribbons), crease: lines.crease, spacing: max(lines.spacing / surface.pixel, 0.125), margin: lines.reach(across: surface.pixel), bias: lines.bias,
+            steadied: UInt32(max(0, lines.steadied)), stations: lines.stations, reach: lines.reach(in: .path))
         let record = try section.record(in: surface.camera, width: size.x, height: size.y)
         let reached = bodies.numbering.materials.map { materials in [PassResourceUsage(resource: materials, access: .read(stages: [.dispatch]))] } ?? []
         let seen: [SurfaceRole: Pass.Plan.Resource?] = [
@@ -364,11 +363,9 @@ final class ModelInk: Sendable {
 
     private func ribbons(_ rows: LineRows, drawn stated: PenRows, page: vector_page, from camera: Camera, into picture: any MTLTexture, graph: inout PassGraph) throws(RenderingError) -> Pass {
         let clip = try camera.matrix.columns
-        let (rise, away) = (SIMD3(clip.0.y, clip.1.y, clip.2.y), SIMD3(clip.0.w, clip.1.w, clip.2.w))
         let extent = SIMD2(Float(picture.width), Float(picture.height))
-        let view = vector_ribbon_view(
-            transform: metal_packed_float4x4(rows: (clip.0, clip.1, clip.2, clip.3)), extent: extent, scale: 0.5 * extent.y * simd_length(rise) / (away == .zero ? clip.3.w : simd_length(away)),
-            nearest: 0x1p-20, moving: 1)
+        let view = try vector_ribbon_view(
+            transform: metal_packed_float4x4(rows: (clip.0, clip.1, clip.2, clip.3)), extent: extent, scale: extent.y / camera.view(of: picture).camera.lens.size.y, nearest: 0x1p-20, moving: 1)
         return try VectorRibbons(
             strokes: stated.strokes, paints: stated.paints, joined: VectorRibbons.Joined(paths: .buffer(rows.paths), joints: .buffer(rows.joints), distances: .buffer(rows.distances)), view: view,
             page: page, gathers: stated.gathers

@@ -76,6 +76,13 @@ TEST_CASE("a splat takes its color from the side it is seen from, and none is dr
         REQUIRE(even > 0.0);
         CHECK_THAT(turned / even, WithinAbs((0.5 - 0.5 * std::sqrt(0.75 / std::numbers::pi)) / 0.5, 0.01));
         CHECK(light_of(splat, harmonics, drawing) == 0.0);
+        drawing.upper = effect_splats_whole.upper;
+        drawing.cut.count = 2U;
+        drawing.cut.planes[0] = {.origin = {-1.0F, 0.0F, 0.0F}, .across = {0.0F, 1.0F, 0.0F}, .up = {0.0F, 0.0F, 1.0F}};
+        drawing.cut.planes[1] = {.origin = {1.0F, 0.0F, 0.0F}, .across = {0.0F, 1.0F, 0.0F}, .up = {0.0F, 0.0F, 1.0F}};
+        CHECK(light_of(splat, harmonics, drawing) == 0.0);
+        drawing.cut.notched = 1U;
+        CHECK_THAT(light_of(splat, harmonics, drawing), WithinRel(turned, 1e-6));
     }
 }
 

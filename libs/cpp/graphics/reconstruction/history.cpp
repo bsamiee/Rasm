@@ -204,10 +204,8 @@ auto planned(const Frame_history& history, const scheduling_request& request) ->
 
 }
 
+extern "C" auto reconstruction_history_plan(const Frame_history* history, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*history, *request); }, storage, size, refusal);
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-extern "C" auto reconstruction_history_plan(const Frame_history* history, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::reconstruction::planned(*history, *request); }, storage, size, refusal);
 }

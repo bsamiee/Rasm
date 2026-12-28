@@ -1,5 +1,6 @@
 internal import Effects
 public import EffectsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
@@ -55,27 +56,44 @@ public struct SplatCloud: Sendable {
     }
 }
 
+extension effect_sprites: NativeRecord {}
+
+extension SplatCloud: Equatable {
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.splats === rhs.splats && lhs.harmonics === rhs.harmonics && (lhs.count, lhs.degree, lhs.origin) == (rhs.count, rhs.degree, rhs.origin)
+    }
+}
+
+@MemberwiseInit(.public) public struct ModelCloud: Equatable, Sendable {
+    @Init(label: "_") public var cloud: SplatCloud
+    public var box: BoundingBox? = nil
+    public var variance: Float = effect_splats.whole.variance
+    public var sprites: effect_sprites = .standard
+    public var isHidden: Bool = false
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfacePicture {
     public func splatted(
-        _ cloud: SplatCloud, within box: BoundingBox? = nil, variance: Float = effect_splats.whole.variance, as drawing: effect_sprites = .standard, over scene: (any MTLTexture)? = nil,
-        into picture: any MTLTexture, writing results: [effect_sprites_role: any MTLTexture] = [:], graph: inout PassGraph
+        _ placed: ModelCloud, cut section: ModelSection = ModelSection(), over scene: (any MTLTexture)? = nil, into picture: any MTLTexture,
+        writing results: [effect_sprites_role: any MTLTexture] = [:], graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
+        let cloud = placed.cloud
         let (depth, read) = try depths(graph: &graph)
         let sprites = try graph.buffer(of: effect_sprite.self, count: cloud.count, label: "Viewport.SplatSprites")
-        var (splats, drawn) = (effect_splats.whole, drawing)
-        (splats.capacity, splats.degree, splats.variance) = (UInt32(clamping: cloud.count), cloud.degree.rawValue, max(0, variance))
+        var (splats, drawn) = (effect_splats.whole, placed.sprites)
+        (splats.capacity, splats.degree, splats.variance, splats.cut) = (UInt32(clamping: cloud.count), cloud.degree.rawValue, max(0, placed.variance), try section.cut(from: cloud.origin))
         (splats.lower, splats.upper) =
-            box.map { box in (packed_float3(SIMD3<Float>(box.minimum - cloud.origin)), packed_float3(SIMD3<Float>(box.maximum - cloud.origin))) } ?? (splats.lower, splats.upper)
+            placed.box.map { box in (packed_float3(SIMD3<Float>(box.minimum - cloud.origin)), packed_float3(SIMD3<Float>(box.maximum - cloud.origin))) } ?? (splats.lower, splats.upper)
         splats.view = try camera.measured(from: cloud.origin).view(of: picture)
         (drawn.capacity, drawn.view) = (splats.capacity, splats.view)
-        let placed = Pass.Plan(
+        let seen = Pass.Plan(
             effect_splat_sprites_plan, splats, size: SIMD2(picture.width, picture.height), reading: [effect_splats_role.splats: .buffer(cloud.splats), .harmonics: .buffer(cloud.harmonics)],
             writing: [.sprites: .buffer(sprites)], library: Self.library)
         let painted = Pass.Plan(
             effect_sprites_plan, drawn, reading: [effect_sprites_role.sprites: .buffer(sprites), .scene: scene.map { scene in .texture(scene) }, .depth: .texture(depth)],
             writing: results.merging([.picture: picture]) { _, picture in picture }.mapValues { texture in .texture(texture) }, library: Self.library)
-        return [read, .plan(placed), .plan(painted)].compactMap(\.self)
+        return [read, .plan(seen), .plan(painted)].compactMap(\.self)
     }
 }

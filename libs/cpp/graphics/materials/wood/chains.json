@@ -218,19 +218,29 @@
             "synonyms": ["larch wall under an eave", "silvered larch beside a downpipe"],
             "source": "Brown under the eave and behind a downpipe that keeps the rain off, silver below and black where the ground splashes, as old as its place says. Pipe and splash are assumed",
             "width": 2.4,
-            "fields": {
-                "pipe": { "stage": "field_ramp", "past": "mirrored", "start": [0.9, 0.0, 0.0], "end": [1.9, 0.0, 0.0] },
-                "open": { "stage": "field_combination", "operation": "above", "first": "pipe", "other": 0.055, "softness": 0.03, "share": 1.0 },
-                "driven": { "stage": "field_combination", "operation": "product", "first": { "stage": "material_setting", "base": "rain" }, "second": "open", "share": 1.0 },
-                "ground": { "stage": "field_ramp", "start": [0.0, 2.4, 0.0], "end": [0.0, 1.4, 0.0] }
-            },
+            "fields": { "pipe": { "stage": "field_ramp", "past": "mirrored", "start": [0.9, 0.0, 0.0], "end": [1.9, 0.0, 0.0] }, "ground": { "stage": "field_ramp", "start": [0.0, 2.4, 0.0], "end": [0.0, 1.4, 0.0] } },
             "stages": [
                 { "chain": "sawn_larch_cladding" },
                 { "stage": "material_eaves", "base": "house", "overhang": 0.4, "height": 0.02 },
                 {
                     "stage": "material_adjustment",
-                    "base": "damp",
-                    "value": [0.7, 0.0, 0.0, 0.0],
+                    "name": "downpipe",
+                    "property": "rain",
+                    "operation": "product",
+                    "share": {
+                        "field": "pipe",
+                        "knots": [
+                            [0.04, 1.0],
+                            [0.07, 0.0]
+                        ]
+                    }
+                },
+                {
+                    "stage": "material_adjustment",
+                    "name": "splash",
+                    "property": "splash",
+                    "operation": "greatest",
+                    "value": [1.0, 0.0, 0.0, 0.0],
                     "share": {
                         "field": "ground",
                         "knots": [
@@ -240,7 +250,7 @@
                         ]
                     }
                 },
-                { "stage": "material_greying", "base": "of_its_place", "rain": { "field": "driven" } },
+                { "stage": "material_greying", "base": "of_its_place" },
                 { "stage": "material_pointing", "base": "cladding_dirt" }
             ]
         },
@@ -433,8 +443,8 @@
             "width": 1.0,
             "stages": [{ "chain": "larch_siding" }, { "stage": "material_tooling", "base": "planed" }, { "stage": "material_greying", "base": "seasoned" }, { "stage": "material_oiling", "base": "ebonized" }, { "stage": "material_pointing", "base": "cladding_dirt" }]
         },
-        "laminated_spruce": {
-            "synonyms": ["glulam", "cross-laminated timber"],
+        "strip_glued_spruce": {
+            "synonyms": ["strip-glued panel", "spruce lamella board"],
             "width": 1.0,
             "stages": [
                 { "stage": "material_units", "base": "lamellae" },
@@ -442,6 +452,17 @@
                 { "stage": "material_log", "base": "spruce", "drying": 0.04 },
                 { "stage": "material_tooling", "base": "sanded" },
                 { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "laminated_spruce": {
+            "synonyms": ["glulam", "glued laminated timber", "laminated beam"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "glulam" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "spruce", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_pointing", "base": "glue_line" }
             ]
         },
         "pine_log_end": { "synonyms": ["tree end", "log cross section"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "round" }, { "stage": "material_log", "base": "pine_in_bark", "stem": "pole" }, { "chain": "seasoned_sawn_end" }] },

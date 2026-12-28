@@ -15,6 +15,7 @@ public struct MaterialXNode: Equatable, Sendable {
         case color(SIMD3<Float>)
         case vector(SIMD3<Float>)
         case pair(SIMD2<Float>)
+        case lanes(SIMD4<Float>)
         case length(Float)
         case size(SIMD2<Float>)
         case text(String)
@@ -29,6 +30,7 @@ public struct MaterialXNode: Equatable, Sendable {
             case .color: "color3"
             case .vector: "vector3"
             case .pair, .size: "vector2"
+            case .lanes: "vector4"
             case .text: "string"
             case .file: "filename"
             case .node(let node): node.type
@@ -172,7 +174,7 @@ extension MaterialXNode.Value {
     var source: MaterialXNode? {
         switch self {
         case .node(let node): node
-        case .number, .integer, .flag, .color, .vector, .pair, .length, .size, .text, .file: nil
+        case .number, .integer, .flag, .color, .vector, .pair, .lanes, .length, .size, .text, .file: nil
         }
     }
 
@@ -184,6 +186,7 @@ extension MaterialXNode.Value {
         case .flag(let value): [("value", "\(value)")]
         case .color(let value), .vector(let value): [("value", "\(value.x), \(value.y), \(value.z)")]
         case .pair(let value): [("value", "\(value.x), \(value.y)")]
+        case .lanes(let value): [("value", "\(value.x), \(value.y), \(value.z), \(value.w)")]
         case .length(let value): [("value", "\(value)")] + meters
         case .size(let value): [("value", "\(value.x), \(value.y)")] + meters
         case .text(let value): [("value", value)]
@@ -198,6 +201,90 @@ extension OrderedDictionary<String, String> {
         func quoted(_ text: String) -> String { "\"\(text.replacing("\\", with: "\\\\").replacing("\"", with: "\\\""))\"" }
         return "{\(sorted { one, other in one.key < other.key }.map { key, value in "\(quoted(key)):\(quoted(value))" }.joined(separator: ","))}"
     }
+}
+
+// --- [READING] -------------------------------------------------------------------------
+
+extension MaterialXDocument {
+    private static let meters: [String: Float] = [
+        "nanometer": 1e-9, "micron": 1e-6, "micrometer": 1e-6, "millimeter": 0.001, "centimeter": 0.01, "meter": 1, "kilometer": 1000, "inch": 0.0254, "foot": 0.3048, "yard": 0.9144
+    ]
+
+    static func surfaces(of text: Data) throws(any Error) -> [PictureSurface] {
+        let root = try XMLDocument(data: text).rootElement()
+        let nodes = root?.children?.compactMap { child in child as? XMLElement } ?? []
+        let materials = nodes.filter { node in node.name == "surfacematerial" }.compactMap { material in
+            port("surfaceshader", of: material).flatMap(value).flatMap(\.source).map { shader in
+                let stated = material.text("statement").map { text in try? JSONDecoder().decode([String: String].self, from: Data(text.utf8)) } ?? nil
+                return PictureSurface(name: material.text("name") ?? shader.name, shader: shader, displacement: port("displacementshader", of: material).flatMap(value), statement: stated ?? [:])
+            }
+        }
+        let shaders = nodes.filter { node in node.text("type") == "surfaceshader" && node.name != "nodegraph" }.map(node).map { shader in PictureSurface(name: shader.name, shader: shader) }
+        return materials.isEmpty ? shaders : materials
+    }
+
+    private static func port(_ name: String, of node: XMLElement) -> XMLElement? { node.elements(forName: "input").first { input in input.text("name") == name } }
+
+    private static func node(_ element: XMLElement) -> MaterialXNode {
+        let inputs = element.elements(forName: "input").compactMap { input in value(input).map { value in (input.text("name") ?? "", value) } }
+        return MaterialXNode(element.path, element.name ?? "", element.text("type") ?? "", OrderedDictionary(inputs) { first, _ in first })
+    }
+
+    private static func value(_ input: XMLElement) -> MaterialXNode.Value? {
+        let graph = input.ancestors.first { parent in parent.name == "nodegraph" }
+        func sibling(_ name: String) -> XMLElement? {
+            (graph ?? input.ancestors.last)?.children?.lazy.compactMap { child in child as? XMLElement }.first { child in !["input", "output"].contains(child.name ?? "") && child.text("name") == name }
+        }
+        let outlet = input.text("output")
+        switch (input.text("interfacename"), input.text("nodename"), input.text("nodegraph")) {
+        case (let name?, _, _): return graph.flatMap { graph in port(name, of: graph) }.flatMap(value)
+        case (nil, let name?, _): return sibling(name).map { found in found.name == "nodegraph" ? value(of: found, outlet) : node(found).value(outlet) } ?? nil
+        case (nil, nil, let name?):
+            let found = input.ancestors.last?.elements(forName: "nodegraph").first { found in found.text("name") == name }
+            return found.flatMap { found in value(of: found, outlet) }
+        case (nil, nil, nil): return literal(input)
+        }
+    }
+
+    private static func value(of graph: XMLElement, _ outlet: String?) -> MaterialXNode.Value? {
+        let outputs = graph.elements(forName: "output")
+        return (outputs.first { output in output.text("name") == outlet } ?? outputs.first).flatMap(value)
+    }
+
+    private static func literal(_ input: XMLElement) -> MaterialXNode.Value? {
+        let numbers = input.text("value")?.split(separator: ",").compactMap { part in Float(part.trimmingCharacters(in: .whitespaces)) } ?? []
+        let scale = input.text("unit").flatMap { unit in meters[unit] }
+        let lanes = SIMD4<Float>((0..<4).map { lane in lane < numbers.count ? numbers[lane] : lane == 3 ? 1 : 0 })
+        return switch (input.text("type"), numbers.count) {
+        case ("filename", _):
+            input.text("value").map { name in
+                .file(input.ancestors.reversed().compactMap { parent in parent.text("fileprefix") }.joined() + name, colorSpace: ([input] + input.ancestors).lazy.compactMap { held in held.text("colorspace") }.first)
+            }
+        case ("string", _): input.text("value").map(MaterialXNode.Value.text)
+        case ("boolean", _): input.text("value").map { text in .flag(text == "true") }
+        case ("integer", 1): .integer(Int(numbers[0]))
+        case ("float", 1): scale.map { scale in .length(numbers[0] * scale) } ?? .number(numbers[0])
+        case ("color3", 3), ("color4", 4): .color(SIMD3(lanes.x, lanes.y, lanes.z))
+        case ("vector2", 2): scale.map { scale in .size(SIMD2(lanes.x, lanes.y) * scale) } ?? .pair(SIMD2(lanes.x, lanes.y))
+        case ("vector3", 3): .vector(SIMD3(lanes.x, lanes.y, lanes.z))
+        case ("vector4", 4): .lanes(lanes)
+        case (_, _): nil
+        }
+    }
+}
+
+extension MaterialXNode {
+    func value(_ outlet: String?) -> Value {
+        let lane = ["outx": 0, "outr": 0, "r": 0, "outy": 1, "outg": 1, "g": 1, "outz": 2, "outb": 2, "b": 2, "outw": 3, "outa": 3, "a": 3][outlet ?? ""]
+        return .node(lane.map { lane in MaterialXNode("\(name)_\(lane)", "extract", "float", ["in": .node(self), "index": .integer(lane)]) } ?? self)
+    }
+}
+
+extension XMLElement {
+    fileprivate var ancestors: [XMLElement] { Array(sequence(first: self) { held in held.parent as? XMLElement }.dropFirst()) }
+    fileprivate var path: String { ([self] + ancestors).reversed().compactMap { held in held.text("name") }.joined(separator: "_") }
+
+    fileprivate func text(_ name: String) -> String? { attribute(forName: name)?.stringValue }
 }
 
 // --- [OPEN_PBR] ------------------------------------------------------------------------

@@ -33,16 +33,23 @@ private let scaledColors = [
 
 private let spectrogramBins = 512
 
+private let linear = EffectContext(destination: .extendedLinearSRGB)
+
 private let unitFrame = ChartFrame(across: ChartAxis(from: 0, to: 1), up: ChartAxis(from: 0, to: 1))
+
+private func treemapColor(_ leaf: Int) -> SIMD4<Float> {
+    let hue = Float(leaf % 17) / 17
+    return SIMD4(0.2 + 0.7 * hue, 0.4 + 0.5 * (1 - hue), 0.75 - 0.5 * hue, 1)
+}
 
 private func treemapTiles(_ leaves: Int) -> [TreemapTile] {
     let side = max(1, Int(Double(leaves).squareRoot().rounded(.up)))
     let step = 1 / Float(side)
     let children = (0..<leaves).map { index in
-        let (across, up, hue) = (Float(index % side) * step, Float(index / side) * step, Float(index % 17) / 17)
-        return TreemapTile(across: across...(across + step), up: up...(up + step), color: SIMD4(0.2 + 0.7 * hue, 0.4 + 0.5 * (1 - hue), 0.75 - 0.5 * hue, 1))
+        let (across, up) = (Float(index % side) * step, Float(index / side) * step)
+        return TreemapTile(across: across...(across + step), up: up...(up + step), color: .light(treemapColor(index)))
     }
-    return [TreemapTile(across: 0...1, up: 0...1, color: SIMD4(0.15, 0.2, 0.28, 1), children: children)]
+    return [TreemapTile(across: 0...1, up: 0...1, color: .light(SIMD4(0.15, 0.2, 0.28, 1)), children: children)]
 }
 
 private func places(_ count: Int, salt: UInt32) -> (across: [Float], up: [Float]) {
@@ -61,7 +68,7 @@ private func registerLayers(
         let session = ComputeEffectSession(device: output.device)
         let size = CGSize(width: output.width, height: output.height)
         return Workload(into: output) { step, graph throws(RenderingError) in
-            try frame.encode([layers[cycling: step]], into: output, size: size, in: .extendedLinearSRGB, session: session.instance(step % layers.count), graph: &graph)
+            try frame.encode([layers[cycling: step]], into: output, size: size, in: linear, session: session.instance(step % layers.count), graph: &graph)
         } answer: { step, picture in
             answer(step, SIMD2(Float(resolution.width), Float(resolution.height)), picture)
         }
@@ -87,7 +94,7 @@ private func registerSeries() {
             registerLayers("SeriesLayer.passes", tags: ["samples": "\(count)", "lines": "\(lines)"], in: frame) { device throws(RenderingError) in
                 let bands = [SeriesLayer.Band(upper: 0, colors: ColorScale(-1...1, colors: visualizationColors))]
                 return try [0, 1].map { step throws(RenderingError) in
-                    let drawn = try (0..<lines).map { line throws(RenderingError) in SeriesLayer.Line(try ChartColumn(samples(step, line), on: device), width: 2.5, color: SIMD4(0.2, 0.78, 1, 1)) }
+                    let drawn = try (0..<lines).map { line throws(RenderingError) in SeriesLayer.Line(try ChartColumn(samples(step, line), on: device), width: 2.5, color: .light(SIMD4(0.2, 0.78, 1, 1))) }
                     return SeriesLayer(drawn, bands: bands)
                 }
             } answer: { step, size, picture in
@@ -107,7 +114,7 @@ private func registerSeries() {
                 try zip([Float(0.015), 0.018], playheads).map { rate, playhead throws(RenderingError) in
                     let samples = (0..<count).map { index in sin(Float(index) * rate) * (0.4 + 0.5 * abs(cos(Float(index) * 0.002))) }
                     return WaveformLayer(
-                        try ChartColumn(samples, on: device), bar: form.bar, gap: form.gap, playhead: playhead, played: SIMD4(0.25, 0.85, 0.55, 1), remaining: SIMD4(0.45, 0.48, 0.54, 0.7))
+                        try ChartColumn(samples, on: device), bar: form.bar, gap: form.gap, playhead: playhead, played: .light(SIMD4(0.25, 0.85, 0.55, 1)), remaining: .light(SIMD4(0.45, 0.48, 0.54, 0.7)))
                 }
             } answer: { step, size, picture in
                 let playhead = Int(playheads[cycling: step] * size.x)
@@ -125,7 +132,7 @@ private func registerSeries() {
         let (device, count, lines) = (output.device, 131_072, 40)
         let still = try (1..<lines).map { line throws(RenderingError) in
             let level = 2 * Float(line) / Float(lines) - 1
-            return SeriesLayer.Line(try ChartColumn((0..<2 * count).map { index in level + 0.02 * sin(Float(index) * 0.003) }, on: device), width: 3, medium: .chalk, color: SIMD4(0.9, 0.9, 0.85, 1))
+            return SeriesLayer.Line(try ChartColumn((0..<2 * count).map { index in level + 0.02 * sin(Float(index) * 0.003) }, on: device), width: 3, medium: .chalk, color: .light(SIMD4(0.9, 0.9, 0.85, 1)))
         }
         let signal = try ChartSignal<Float>(keeping: count, on: device)
         try signal.append((0..<count).map { index in -1 + 0.02 * sin(Float(index) * 0.003) })
@@ -134,9 +141,9 @@ private func registerSeries() {
         let step = 512
         return Workload(into: output) { frame, graph throws(RenderingError) in
             let start = Double((frame + 1) * step % count)
-            let live = SeriesLayer.Line(try signal.append([Float](repeating: -1, count: step)), width: 3, medium: .chalk, color: SIMD4(1, 0.8, 0.3, 1))
+            let live = SeriesLayer.Line(try signal.append([Float](repeating: -1, count: step)), width: 3, medium: .chalk, color: .light(SIMD4(1, 0.8, 0.3, 1)))
             let shown = ChartFrame(across: ChartAxis(from: start, to: start + Double(count)), up: ChartAxis(from: -1.1, to: 1.1))
-            try shown.encode([SeriesLayer([live] + still)], into: output, size: size, in: .extendedLinearSRGB, session: session, graph: &graph)
+            try shown.encode([SeriesLayer([live] + still)], into: output, size: size, in: linear, session: session, graph: &graph)
         } answer: { _, picture in
             [Claim("light", picture.light, in: 0.001...1), Claim("detail", picture.detail, in: 1e-5...0.5)]
         }
@@ -165,7 +172,7 @@ private func registerSeries() {
             let appended = try (last ?? full).appending(columns[step % period == 0 ? 1 : 0])
             try graph.encode(appended.pass)
             let layer = PictureLayer(ChartPicture(appended.next.texture, across: 0...256, up: -0.5...(bins - 0.5), columns: appended.next.columns), colors: colors)
-            try frame.encode([layer], into: output, size: size, in: .extendedLinearSRGB, session: session, graph: &graph)
+            try frame.encode([layer], into: output, size: size, in: linear, session: session, graph: &graph)
             return appended.next
         } answer: { step, ring, read in
             let picture = try await read(output)
@@ -196,7 +203,7 @@ private func registerMarks() {
     [1_024, 16_384].forEach { count in
         let radius: Float = 4
         registerLayers("MarkLayer.passes", tags: ["marks": "\(count)"]) { device throws(RenderingError) in
-            let inks = visualizationColors
+            let inks = visualizationColors.map(LayerColor.light)
             return try [UInt32(0x9200), 0x9201].map { salt throws(RenderingError) in
                 let (across, up) = places(count, salt: salt)
                 let categories = try ChartColumn((0..<count).map { index in UInt8(index % 4) }, on: device)
@@ -218,13 +225,13 @@ private func registerMarks() {
         registerMetalWorkload("MarkLayer.zoom", tags: ["points": "\(crowd)", "shows": name]) { resolution async throws(RenderingError) in
             let output = try resolution.output()
             let (across, up) = places(crowd, salt: 0x9300)
-            let rows = MarkLayer.Rows(across: try ChartColumn(across, on: output.device), up: try ChartColumn(up, on: output.device), radius: .number(2), color: .color(SIMD4(0.2, 0.78, 1, 1)))
+            let rows = MarkLayer.Rows(across: try ChartColumn(across, on: output.device), up: try ChartColumn(up, on: output.device), radius: .number(2), color: .color(.light(SIMD4(0.2, 0.78, 1, 1))))
             let colors = ColorScale(0...4_000, colors: visualizationColors)
             let layer = MarkLayer(rows, crowding: MarkLayer.Crowding(.init(handover: SIMD2(8, 64), thinning: 0), colors: colors))
             let session = ComputeEffectSession(device: output.device)
             let size = CGSize(width: output.width, height: output.height)
             return Workload(into: output) { step, graph throws(RenderingError) in
-                try frames[cycling: step].encode([layer], into: output, size: size, in: .extendedLinearSRGB, session: session, graph: &graph)
+                try frames[cycling: step].encode([layer], into: output, size: size, in: linear, session: session, graph: &graph)
             } answer: { _, picture in
                 [Claim("light", picture.light, in: 1e-4...1), Claim("detail", picture.detail, in: 1e-5...0.5)]
             }
@@ -243,8 +250,8 @@ private func registerMarks() {
             [0, leaves / 3, leaves - 1].map { leaf in
                 let tile = tiles[0].children[leaf]
                 let middle = SIMD2(tile.across.lowerBound + tile.across.upperBound, 2 - tile.up.lowerBound - tile.up.upperBound) / 2 * size
-                let texel = picture[Int(middle.x), Int(middle.y)]
-                return Claim("red over green in leaf \(leaf) against its own", texel.x / texel.y / (tile.color.x / tile.color.y), in: 0.97...1.03)
+                let (texel, own) = (picture[Int(middle.x), Int(middle.y)], treemapColor(leaf))
+                return Claim("red over green in leaf \(leaf) against its own", texel.x / texel.y / (own.x / own.y), in: 0.97...1.03)
             }
         }
     }
@@ -255,7 +262,7 @@ private func registerRasters() {
 
     let gauges = [0.35, 1.6].map { value in
         RadialGauge(
-            value, width: 0.12, ramp: [SIMD4(0, 1, 1, 1), SIMD4(0, 0, 1, 1), SIMD4(0.2, 0, 0.2, 1)], track: SIMD4(0.2, 0.2, 0.2, 0.3), ticks: .init(count: 24, length: 0.05, color: .one),
+            value, width: 0.12, ramp: [.light(SIMD4(0, 1, 1, 1)), .light(SIMD4(0, 0, 1, 1)), .light(SIMD4(0.2, 0, 0.2, 1))], track: .light(SIMD4(0.2, 0.2, 0.2, 0.3)), ticks: .init(count: 24, length: 0.05, color: .light(.one)),
             glow: .init(radius: 24, strength: 0.5), margin: 0.05)
     }
     registerMetalWorkload("RadialGauge.layers", tags: [:]) { resolution async throws(RenderingError) in
@@ -264,7 +271,7 @@ private func registerRasters() {
         let size = CGSize(width: output.width, height: output.height)
         return Workload(into: output) { step, graph throws(RenderingError) in
             let gauge = gauges[cycling: step]
-            try gauge.frame.encode(gauge.layers, into: output, size: size, in: .extendedLinearSRGB, session: session, graph: &graph)
+            try gauge.frame.encode(gauge.layers, into: output, size: size, in: linear, session: session, graph: &graph)
         } answer: { step, picture in
             let (side, value) = (Double(min(size.width, size.height)) / 2, step.isMultiple(of: 2) ? 0.35 : 1)
             let ring = value * .pi * (0.9 * 0.9 - 0.78 * 0.78) * side * side / Double(size.width * size.height)

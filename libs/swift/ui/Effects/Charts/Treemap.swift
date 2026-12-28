@@ -8,7 +8,7 @@ public import Rendering
 @MemberwiseInit(.public) public struct TreemapTile: Equatable, Sendable {
     public var across: ClosedRange<Float>
     public var up: ClosedRange<Float>
-    public var color: SIMD4<Float>
+    public var color: LayerColor
     public var children: [Self] = []
 }
 

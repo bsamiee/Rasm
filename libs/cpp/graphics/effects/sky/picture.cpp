@@ -506,14 +506,14 @@ auto lamps_of(const effect_sky_scene& scene, metal_light* lights) -> std::uint32
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto effect_sky_plan(const effect_sky_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::effects::planned(*scene, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
 }
 
-extern "C" auto effect_sky_lights_read(const effect_sky_scene* scene, metal_light* lights) noexcept -> std::uint32_t { return graphics::effects::lamps_of(*scene, lights); }
+extern "C" auto effect_sky_lights_read(const effect_sky_scene* scene, metal_light* lights) noexcept -> std::uint32_t { return lamps_of(*scene, lights); }
 
-extern "C" auto effect_sky_scene_read(const effect_sky_place* place, effect_sky_night* night) noexcept -> effect_sky_scene { return graphics::effects::scene_over(*place, night); }
+extern "C" auto effect_sky_scene_read(const effect_sky_place* place, effect_sky_night* night) noexcept -> effect_sky_scene { return scene_over(*place, night); }
+
+}

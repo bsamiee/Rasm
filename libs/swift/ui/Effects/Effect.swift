@@ -67,6 +67,12 @@ public enum EffectPass: Sendable {
         within: EffectLimit? = nil, encode: @MainActor @Sendable (EffectTextures, EffectFrame, inout PassGraph) throws(RenderingError) -> Void)
 }
 
+extension EffectPass {
+    internal static func drawn(by effect: some ComputeEffect) -> Self {
+        .surface(.overlay, configuration: .init(drawableAccess: .shaderReadWrite)) { textures, frame, graph throws(RenderingError) in try effect.encode(textures, in: frame, into: &graph) }
+    }
+}
+
 internal struct ResolvedEffectPass: Identifiable, Sendable {
     struct EffectKey: Hashable, Sendable {
         let type: ObjectIdentifier

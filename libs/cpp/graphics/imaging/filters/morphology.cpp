@@ -65,6 +65,16 @@ auto lines_of(const imaging_extremum& extremum) -> std::vector<Extremum> {
     __builtin_verbose_trap("imaging", "An extremum has one of four shapes");
 }
 
+auto padded(scheduling_resource content, const std::vector<Extremum>& lines) -> scheduling_resource {
+    auto slants = lines
+                  | std::views::filter([](const Extremum& line) static { return line.across * line.down != 0; })
+                  | std::views::transform([](const Extremum& line) static { return static_cast<std::uint32_t>(std::abs(line.radius)); });
+    const auto margin = std::ranges::fold_left(slants, 0U, [](std::uint32_t held, std::uint32_t slant) static { return std::max(held, slant); });
+    content.extent[0] = std::min<std::uint32_t>(content.extent[0] + 2U * margin, extremum_longest_side);
+    content.extent[1] = std::min<std::uint32_t>(content.extent[1] + 2U * margin, extremum_longest_side);
+    return content;
+}
+
 auto planned(const imaging_extremum& extremum, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto longest = std::max(request.width, request.height);
     return within("radius", std::abs(extremum.radius), 0.0, longest).transform([&] {
@@ -73,7 +83,7 @@ auto planned(const imaging_extremum& extremum, const scheduling_request& request
         const auto picture = plan.required(imaging_extremum_role_picture, any);
         const auto lines = lines_of(extremum);
         const auto reaching = lines | std::views::filter(reaches) | std::ranges::to<std::vector>();
-        swept(plan, picture, plan.picture(scheduling_format_rgba32_float), reaching.empty() ? std::vector{lines.front()} : reaching, as_role(imaging_extremum_role_extreme, any));
+        swept(plan, picture, padded(plan.picture(scheduling_format_rgba32_float), lines), reaching.empty() ? std::vector{lines.front()} : reaching, as_role(imaging_extremum_role_extreme, any));
         return plan;
     });
 }

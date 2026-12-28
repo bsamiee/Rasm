@@ -1,7 +1,8 @@
 {
     "material_tool_marks": {
         "sandpaper": { "grit": { "grooves": { "length": 0.012, "length_spread": 1.0, "width_spread": 0.8, "depth_spread": 0.8, "orientation_spread": 0.06, "density": 0.5, "taper": 0.8, "displaced": 0.3, "seed": 21 }, "mesh": 180.0, "abundance": 1.0, "grades": 2, "bite": [0.8, 0.034] }, "share": 1.0, "removal": 2e-5 },
-        "random_orbit": { "base": "sandpaper", "grit": { "grooves": { "length": 0.006, "orientation_spread": 3.1416, "density": 0.35, "seed": 23, "curvature": 400.0, "curvature_spread": 100.0 } } }
+        "random_orbit": { "base": "sandpaper", "grit": { "grooves": { "length": 0.006, "orientation_spread": 3.1416, "density": 0.35, "seed": 23, "curvature": 400.0, "curvature_spread": 100.0 } } },
+        "wire": { "grit": { "unevenness": 0.25, "pad": 0.02 }, "share": 1.0, "removal": 0.0006, "reference": 0.16, "selectivity": 2.0 }
     },
     "material_tooling": {
         "planed": {
@@ -24,15 +25,7 @@
         "bandsawn": { "tools": [{ "cut": { "flank": 1.0, "feed": 0.0022, "nose": 0.0038, "runout": 8e-5, "proud": 0.0001, "interval": 14 }, "lay": { "direction": 1.53 }, "share": 1.0, "removal": 0.00034, "bridging": 0.2 }], "proud": 4e-5, "fuzz": 0.35, "seed": 34 },
         "circular_sawn": { "tools": [{ "cut": { "flank": 1.0, "feed": 0.0045, "nose": 0.0072, "runout": 0.0001, "proud": 0.00015, "interval": 9 }, "lay": { "sweep": 0.45 }, "share": 1.0, "removal": 0.0006, "bridging": 0.2 }], "proud": 5e-5, "fuzz": 0.35, "seed": 35 },
         "brushed": {
-            "tools": [
-                {
-                    "grit": { "grooves": { "length": 0.05, "length_spread": 1.0, "width": 0.0003, "width_spread": 1.0, "depth": -2e-5, "depth_spread": 1.0, "orientation_spread": 0.02, "density": 0.4, "taper": 0.8, "displaced": 0.2, "seed": 22 }, "grades": 1 },
-                    "share": 1.0,
-                    "removal": 0.00012,
-                    "reference": 0.16,
-                    "selectivity": 2.0
-                }
-            ],
+            "tools": [{ "base": "wire", "grit": { "grooves": { "length": 0.05, "length_spread": 1.0, "width": 0.0003, "width_spread": 1.0, "depth": -2e-5, "depth_spread": 1.0, "orientation_spread": 0.02, "density": 0.4, "taper": 0.8, "displaced": 0.2, "seed": 22 }, "grades": 1 }, "removal": 0.00012 }],
             "fuzz": 0.05,
             "seed": 36
         },
@@ -124,7 +117,7 @@
         "north": { "synonyms": ["shaded side"], "base": "south", "brightness": 0.48, "rain": 0.07, "mildew_share": 0.36 },
         "sheltered": { "synonyms": ["under an eave"], "base": "silver", "years": 10.0, "brightness": 0.32, "rain": 0.0 },
         "of_its_place": {
-            "source": "Mildew by how fast a side dries, from the walls in Portugal and the rack in Prague. Checks open with every wetting that dries: Ratu and Evans, CWPA Proceedings 2008. How far is assumed",
+            "source": "Mildew by how fast a side dries, from the walls in Portugal and the rack in Prague. Checks open with every wetting that dries, 0.1 mm wide after half a year near Vancouver: JMMP 2(4) 67 2018. Those of old faces are assumed",
             "base": "silver",
             "checks": {
                 "width": {
@@ -132,7 +125,7 @@
                     "lane": "z",
                     "knots": [
                         [0.0, 0.0],
-                        [28.0, 0.0005],
+                        [84.0, 0.0001],
                         [900.0, 0.0009]
                     ]
                 }
@@ -150,7 +143,17 @@
             "rain": { "field": { "stage": "material_setting", "base": "rain" } },
             "wet": { "field": { "stage": "material_setting", "base": "air" }, "lane": "z" }
         },
-        "fresh": { "source": "Some months on resinous wood, which reddens before the rain bleaches it. Time estimated", "base": "silver", "checks": { "pitch": 0.1, "height": 0.018, "width": 0.0005, "spread": 1.0 }, "roughness": 0.7, "patch": 0.12, "unevenness": 0.4, "years": 0.25, "lifetime": 0.8, "washing": 0.11 },
+        "fresh": {
+            "source": "Months on resinous wood, which reddens before rain bleaches it, their number estimated. Checks after six near Vancouver: JMMP 2(4) 67 2018",
+            "base": "silver",
+            "checks": { "pitch": 0.04, "height": 0.02, "width": 0.0001 },
+            "roughness": 0.7,
+            "patch": 0.12,
+            "unevenness": 0.4,
+            "years": 0.25,
+            "lifetime": 0.8,
+            "washing": 0.11
+        },
         "seasoned": { "source": "Fresh color, split along the rays by drying", "checks": { "pitch": 0.045, "height": 0.16, "width": 0.0011, "spread": 1.4 }, "mildew": [0.05, 0.035, 0.025], "opening": 6.0 }
     },
     "material_nailing": {
@@ -174,14 +177,8 @@
         "sheathing_screws": { "base": "stainless", "source": "Countersunk zinc screws 150 mm apart on studs 0.625 m apart", "fixings": { "spacing": [0.15, 0.625], "margin": [0.012, 0.012] }, "rise": -0.0008, "radius": 0.0045 }
     },
     "material_abrasive": {
-        "wire_on_wood": { "tool": { "grit": { "unevenness": 0.25, "pad": 0.02 }, "share": 1.0, "removal": 0.0006, "reference": 0.16, "selectivity": 2.0 }, "roughness": 0.75 },
-        "sanding_block": {
-            "base": "hand_stone",
-            "tool": { "grit": { "grooves": { "length": 0.05, "density": 0.6, "curvature": 0.0, "curvature_spread": 0.0, "orientation_spread": 0.1 }, "mesh": 150.0, "bite": [0.44721, 0.05], "unevenness": 0.15, "pad": 0.07 }, "removal": 8e-5, "reference": 0.16, "bridging": 0.03 },
-            "tearing": 0.0,
-            "roughness": 0.55,
-            "whitening": 0.0
-        },
+        "wire_on_wood": { "tool": "wire", "roughness": 0.75 },
+        "sanding_block": { "tool": { "base": "sandpaper", "grit": { "unevenness": 0.15, "pad": 0.07, "lap": 1.0 }, "removal": 8e-5, "reference": 0.16, "selectivity": 1.7, "bridging": 0.03 }, "roughness": 0.55 },
         "orbital_sander": { "base": "sanding_block", "tool": { "grit": { "grooves": { "length": 0.006, "curvature": 400.0, "curvature_spread": 100.0, "orientation_spread": 3.1416 }, "pad": 0.125 }, "bridging": 0.02 } }
     },
     "material_abrasion": { "wire_brushed": { "passes": ["wire_on_wood"], "load": 1.0, "seed": 1 }, "block_sanded": { "passes": ["sanding_block"], "load": 1.0, "seed": 2 }, "orbital_sanded": { "passes": ["orbital_sander"], "load": 1.0, "seed": 3 } },

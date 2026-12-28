@@ -9,7 +9,7 @@ internal import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public final class Renderer: Sendable {
-    package enum FrameAttempt: Sendable {
+    public enum FrameAttempt: Sendable {
         case submitted(GPUSubmission)
         case skipped
         case mustWait
@@ -122,17 +122,8 @@ public final class Renderer: Sendable {
 
     public func submit(
         _ passes: [Pass], on ring: FrameRing? = nil, bundle: ShaderBundle? = nil, drawable: (any CAMetalDrawable)? = nil, presentation: DrawablePresentation = .immediate, label: String? = nil,
-        after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [], measurePasses: Bool = false, pace: scheduling_pace = scheduling_pace_frame
-    ) async throws(RenderingError) -> GPUSubmission {
-        try await submit(
-            passes, on: ring, bundle: bundle, drawable: drawable, presentation: presentation, label: label, after: producers, waitingFor: waitingFor, signaling: signaling,
-            measurePasses: measurePasses, pace: pace, validate: {})
-    }
-
-    package func submit(
-        _ passes: [Pass], on ring: FrameRing? = nil, bundle: ShaderBundle? = nil, drawable: (any CAMetalDrawable)? = nil, presentation: DrawablePresentation = .immediate, label: String? = nil,
         after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [], measurePasses: Bool = false, pace stated: scheduling_pace = scheduling_pace_frame,
-        validate: @Sendable () throws(RenderingError) -> Void
+        validate: @Sendable () throws(RenderingError) -> Void = {}
     ) async throws(RenderingError) -> GPUSubmission {
         let ring = ring ?? offscreen
         let pace = scheduling_pace_resolve(stated)
@@ -141,10 +132,9 @@ public final class Renderer: Sendable {
         try validate()
         let passes = try await arrived(passes, on: ring)
         let early = try await program(passes, on: ring, bundle: bundle)
-        let isCurrent = !passes.contains(where: \.follows)
         try await ring.waitForEvents(waitingFor)
         return try await ring.inTurn { () async throws(RenderingError) in
-            let (passes, transients) = isCurrent ? early : try await program(passes, on: ring, bundle: bundle)
+            let (passes, transients) = early.transients.plans.follows ? try await program(passes, on: ring, bundle: bundle) : early
             func send(_ passes: [PreparedPass], _ request: SubmissionRequest, keeping plans: PlanChanges = PlanChanges()) async throws(RenderingError) -> GPUSubmission {
                 let request = measured(request, works: passes.map(\.work))
                 return try await SubmissionWaits.retrying { compiling async throws(RenderingError) in
@@ -174,18 +164,19 @@ public final class Renderer: Sendable {
         }
     }
 
-    package func trySubmit(
-        _ passes: [Pass], on ring: FrameRing, bundle: ShaderBundle? = nil, drawable: any CAMetalDrawable, label: String? = nil, validate: () throws(RenderingError) -> Void
+    public func trySubmit(
+        _ passes: [Pass], on ring: FrameRing, bundle: ShaderBundle? = nil, drawable: (any CAMetalDrawable)? = nil, presentation: DrawablePresentation = .immediate, label: String? = nil,
+        validate: () throws(RenderingError) -> Void = {}
     ) throws(RenderingError) -> FrameAttempt {
         try RenderingError.require(ring.device === device, .sameDevice)
         let transients = ring.transients.lease()
-        let ready = try prepare(transients.place(passes, in: ring.history), history: ring.history, bundle: bundle)
+        let ready = try prepare(transients.place(passes, in: ring.history), bundle: bundle)
         let passes = ready.compactMap(\.self)
-        let works = passes.map(\.work)
+        let request = measured(SubmissionRequest(presentation: presentation, label: label), works: passes.map(\.work))
         return switch passes.count == ready.count && pacer.next(of: passes, within: TimeInterval(scheduling_pace_frame.command)).rest.isEmpty {
         case false: .mustWait
         case true:
-            try ring.trySubmit(measured(SubmissionRequest(presentation: .manual, label: label), works: works), drawable: { drawable }) { graph throws(RenderingError) in
+            try ring.trySubmit(request, drawable: drawable.map { drawable in { drawable } }) { graph throws(RenderingError) in
                 try validate()
                 graph.retain(object: transients)
                 graph.plans = transients.plans
@@ -235,15 +226,15 @@ public final class Renderer: Sendable {
         return (try await prepared(passes, on: ring, bundle: bundle, transients: transients), transients)
     }
 
-    private func prepare(_ passes: [Pass], history: FrameHistory, bundle: ShaderBundle?) throws(RenderingError) -> [PreparedPass?] {
-        try passes.prepared(on: device, history: history) { source throws(RenderingError) in try pipelineLibrary(for: source, bundle: bundle) }
+    private func prepare(_ passes: [Pass], bundle: ShaderBundle?) throws(RenderingError) -> [PreparedPass?] {
+        try passes.prepared(on: device) { source throws(RenderingError) in try pipelineLibrary(for: source, bundle: bundle) }
     }
 
     private func prepared(_ passes: [Pass], on ring: FrameRing, bundle: ShaderBundle?, transients: TransientLease) async throws(RenderingError) -> [PreparedPass] {
         let passes = try transients.place(passes, in: ring.history)
         let ready = try await SubmissionWaits.retrying { compiling async throws(RenderingError) in
             try RenderingError.checkCancellation()
-            return try compiling.collecting { () throws(RenderingError) in try prepare(passes, history: ring.history, bundle: bundle) }
+            return try compiling.collecting { () throws(RenderingError) in try prepare(passes, bundle: bundle) }
         }
         let immediate = ready.compactMap(\.self)
         return switch immediate.count {
@@ -293,8 +284,8 @@ public final class Renderer: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension [Pass] {
-    fileprivate func prepared(on device: any MTLDevice, history: FrameHistory, load: (Pass.Library?) throws(RenderingError) -> PipelineLibrary) throws(RenderingError) -> [PreparedPass?] {
-        let attempts = map { pass in Result { () throws(RenderingError) in try PreparedPass(pass, device: device, history: history, load: load) } }
+    fileprivate func prepared(on device: any MTLDevice, load: (Pass.Library?) throws(RenderingError) -> PipelineLibrary) throws(RenderingError) -> [PreparedPass?] {
+        let attempts = map { pass in Result { () throws(RenderingError) in try PreparedPass(pass, device: device, load: load) } }
         return try attempts.map { attempt throws(RenderingError) in try attempt.get() }
     }
 }
@@ -307,7 +298,7 @@ extension PassGraph {
     public mutating func encode(_ passes: [Pass], using library: PipelineLibrary? = nil, bundle: ShaderBundle? = nil, label: String? = nil) throws(RenderingError) {
         let device = commandQueue.device
         let placed = try Pass.placing(passes, in: &slot.transients, changing: &plans, history: history)
-        let prepared = try placed.prepared(on: device, history: history) { source throws(RenderingError) in
+        let prepared = try placed.prepared(on: device) { source throws(RenderingError) in
             switch source ?? library.map(Pass.Library.pipeline) {
             case .pipeline(let library)?: library
             case let source: try Renderer.shared(for: device).pipelineLibrary(for: source, bundle: bundle)

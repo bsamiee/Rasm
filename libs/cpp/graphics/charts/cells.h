@@ -144,9 +144,6 @@ static_assert(sizeof(chart_crowding) == 12U && alignof(chart_crowding) == 4U);
 
 // --- [CELLS]
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
 MEANING("Column and row of the cell nearest a place, where a cell is 1 across and 1 up") static inline packed_float2 chart_lattice_cell(
     const chart_lattice lattice, const float across, const float up) {
     const float squeezed = 0.75F;
@@ -167,12 +164,12 @@ MEANING("Column and row of the cell nearest a place, where a cell is 1 across an
 
 MEANING("Number of the cell a pair of values falls into, counted row after row. 0xFFFFFFFF beside all cells") static inline uint32_t chart_lattice_index(
     const chart_lattice lattice, const float across, const float up) {
-    const float columns = (float)lattice.columns;
-    const float rows = (float)lattice.rows;
+    const float columns = STATIC_CAST(float, lattice.columns);
+    const float rows = STATIC_CAST(float, lattice.rows);
     const packed_float2 cell = chart_lattice_cell(lattice, columns * value_scale_share(lattice.across, across), rows * value_scale_share(lattice.up, up));
     const bool inside = cell.x >= 0.0F && cell.x < columns && cell.y >= 0.0F && cell.y < rows;
-    const uint32_t column = inside ? (uint32_t)cell.x : 0U;
-    const uint32_t row = inside ? (uint32_t)cell.y : 0U;
+    const uint32_t column = inside ? STATIC_CAST(uint32_t, cell.x) : 0U;
+    const uint32_t row = inside ? STATIC_CAST(uint32_t, cell.y) : 0U;
     return inside ? row * lattice.columns + column : 0xFFFFFFFFU;
 }
 
@@ -183,17 +180,12 @@ MEANING("Share by which a cell of so many rows stands in for its marks") static 
     return crowding.handover.y > 0.0F ? share * share * (3.0F - 2.0F * share) : 0.0F;
 }
 
-#pragma clang diagnostic pop
-
 #ifndef __METAL_VERSION__
 
 // --- [LATTICES]
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
 MEANING("Bytes the bins of all cells take, with their categories") static inline size_t chart_bins_size(const chart_binning binning) {
-    const size_t cells = binning.lattice.columns * (size_t)binning.lattice.rows;
+    const size_t cells = binning.lattice.columns * STATIC_CAST(size_t, binning.lattice.rows);
     return cells * (sizeof(chart_bin) + binning.categories * sizeof(uint32_t));
 }
 
@@ -206,8 +198,8 @@ typedef struct chart_run {
 
 MEANING("A picture stretched over a page, its first row at the top, colored without lines, gaps or relief") static inline chart_scaled chart_scaled_over(
     const value_scale scale, const uint32_t columns, const uint32_t rows, const float width, const float height) {
-    const value_scale across = value_scale_between(0.0F, (float)columns);
-    const value_scale up = value_scale_between(0.0F, (float)rows);
+    const value_scale across = value_scale_between(0.0F, STATIC_CAST(float, columns));
+    const value_scale up = value_scale_between(0.0F, STATIC_CAST(float, rows));
     const chart_scaled scaled = {
         .frame = {.across = across, .up = up, .origin = {0.0F, 0.0F}, .extent = {width, height}, .sweep = 1.0F},
         .lattice = {.across = across, .up = up, .columns = columns, .rows = rows},
@@ -237,7 +229,7 @@ chart_run_over(const value_scale scale, const float length, const float size, co
     const float end = value_scale_at_coordinate(scale, (low < high ? last : first) * pair);
     const chart_run run = {
         .scale = {start, end, start, 0.0F, scale.strength, start, 0.0F, 0.0F, scale.transfer},
-        .count = 2U * (uint32_t)(last - first),
+        .count = 2U * STATIC_CAST(uint32_t, last - first),
         .merged = square ? joined * joined * (3.0F - 2.0F * joined) : 0.0F,
         .share = __builtin_exp2f(-risen)
     };
@@ -266,8 +258,6 @@ MEANING("The cells a person sees between two sizes, each pair that is more one t
     };
     return seen;
 }
-
-#pragma clang diagnostic pop
 
 // --- [PLANS]
 

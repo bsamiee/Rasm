@@ -83,11 +83,11 @@ extension SimulationSpace.Grid {
         return share < 1 ? field(pair.before, lanes: lanes, unit: unit, scale: scale, offset: offset).combined(.over, with: after, share: Float(share)) : after
     }
 
-    private func descriptor(_ format: MTLPixelFormat) -> MTLTextureDescriptor {
+    internal func descriptor(_ format: MTLPixelFormat, storage: MTLStorageMode = .private) -> MTLTextureDescriptor {
         let descriptor = MTLTextureDescriptor()
         (descriptor.textureType, descriptor.pixelFormat) = (.type3D, format)
         (descriptor.width, descriptor.height, descriptor.depth) = (cells.x, cells.y, cells.z)
-        (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite], .private)
+        (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite], storage)
         return descriptor
     }
 }

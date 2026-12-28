@@ -279,9 +279,8 @@ template <typename Show>
     const auto drawn = [&](const float finer, const uint stream) { return gradient_noise(finer * at / burn.lamp.unevenness_size, branch(field, stream)); };
     const float strays = (drawn(1.0F, 0U) + 0.5F * drawn(2.3F, 1U)) / metal::sqrt(1.25F);
     const float uneven = metal::max(1.0F + burn.lamp.unevenness * strays, 0.0F);
-    const float2 apart = (at - float2(burn.lamp.center)) / burn.lamp.beam;
     const float film = metal::saturate(0.5F + before.edge);
-    const float taken = burn.lamp.heating * metal::exp(-0.5F * metal::length_squared(apart)) * (1.0F - burn.lamp.absorption * passed) * uneven * film;
+    const float taken = burn.lamp.heating * gaussian_weight(metal::length_squared(at - float2(burn.lamp.center)), burn.lamp.beam) * (1.0F - burn.lamp.absorption * passed) * uneven * film;
 
     const float lost = burn.lamp.cooling * pass.duration;
     const float heat = conducted * metal::exp(-lost) + taken * pass.duration * exprel(-lost);

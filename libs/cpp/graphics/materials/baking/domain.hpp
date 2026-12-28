@@ -11,12 +11,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/relief/erosion.h"
 #include "graphics/imaging/relief/measurement.h"
 #include "graphics/materials/bake.h"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "region.h"
 
@@ -24,6 +25,7 @@
 
 namespace graphics::materials {
 
+struct Library;
 struct Recorder;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -126,28 +128,33 @@ struct Domain {
 // --- [START]
 
 struct Environment {
-    explicit Environment(const material_environment& stated)
-        : given{stated.given},
-          relaxation{data::outcomes::borrowed(stated.passes.relaxation)},
-          exposure{data::outcomes::borrowed(stated.passes.exposure)},
-          weathering{data::outcomes::borrowed(stated.passes.weathering)},
-          wash{data::outcomes::borrowed(stated.passes.wash)},
-          grouping{data::outcomes::borrowed(stated.passes.grouping)},
-          outline{data::outcomes::borrowed(stated.passes.outline)},
-          finest{stated.passes.finest} {}
+    explicit Environment(const material_environment& stated);
 
-    material_given given;
+    std::vector<material_supply> supplies;
     std::optional<Relief_relaxation> relaxation;
     std::optional<Relief_sky_view> exposure;
     std::optional<Relief_erosion> weathering;
     std::optional<material_wash> wash;
     std::optional<material_grouping> grouping;
     std::optional<material_outline> outline;
+    id<MTLTexture> _Nullable ground;
+    id<MTLTexture> _Nullable runoff;
+    id<MTLTexture> _Nullable rainfall;
+    id<MTLTexture> _Nullable hardness;
     float finest;
+    id<MTLTexture> _Nullable raised{};
     id<MTLBuffer> _Nullable outlines{};
     id<MTLBuffer> _Nullable units{};
 
-    auto samples() const -> std::array<id<MTLTexture> _Nullable, 9U>;
+    auto supplied(material_property property) const -> id<MTLTexture> _Nullable;
+
+    auto finishes(material_property property) const -> bool;
+
+    auto normals() const -> id<MTLTexture> _Nullable { return raised == nil && supplied(material_property_height) == nil ? supplied(material_property_geometry_normal) : nil; }
+
+    auto maps() const -> std::vector<id<MTLTexture>>;
+
+    auto supply(scheduling::Pass pass) const -> scheduling::Pass;
 
     auto hold(scheduling::Storing& storing) -> void;
 };
@@ -172,6 +179,12 @@ auto tiles_in(const Window& window, Texels extent, std::int64_t step) -> std::ve
 auto parts_of(const Window& window, Texels side) -> std::vector<Window>;
 
 // --- [START]
+
+auto lanes_of(std::span<const material_lane> lanes, std::uint32_t count, std::uint32_t whole) -> std::vector<material_lane>;
+
+auto states_lane(const Library& library, const material_lane& lane) -> bool;
+
+auto states_supply(const Library& library, const material_supply& supply) -> bool;
 
 auto place(Recorder& recorder, const Environment& environment) -> Placement_maps;
 

@@ -36,8 +36,6 @@ static_assert(sizeof(Warp_corners) == 32U && sizeof(Warp_pinned) == 68U && align
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
 
 // --- [SHAKE]
 
@@ -89,7 +87,8 @@ typedef struct Warp_outline {
 } Warp_outline;
 
 static inline double warp_corner_turn(const packed_float2 before, const packed_float2 at, const packed_float2 after) {
-    return ((double)at.x - (double)before.x) * ((double)after.y - (double)at.y) - ((double)at.y - (double)before.y) * ((double)after.x - (double)at.x);
+    return (STATIC_CAST(double, at.x) - STATIC_CAST(double, before.x)) * (STATIC_CAST(double, after.y) - STATIC_CAST(double, at.y))
+           - (STATIC_CAST(double, at.y) - STATIC_CAST(double, before.y)) * (STATIC_CAST(double, after.x) - STATIC_CAST(double, at.x));
 }
 
 static inline Warp_outline warp_outline(const Warp_corners corners) {
@@ -106,7 +105,11 @@ static inline bool warp_convex(const Warp_outline outline) {
 }
 
 static inline Warp_row warp_edge_line(const packed_float2 from, const packed_float2 to, const double weight) {
-    const Warp_row line = {weight * ((double)from.y - (double)to.y), weight * ((double)to.x - (double)from.x), weight * ((double)from.x * (double)to.y - (double)from.y * (double)to.x)};
+    const Warp_row line = {
+        weight * (STATIC_CAST(double, from.y) - STATIC_CAST(double, to.y)),
+        weight * (STATIC_CAST(double, to.x) - STATIC_CAST(double, from.x)),
+        weight * (STATIC_CAST(double, from.x) * STATIC_CAST(double, to.y) - STATIC_CAST(double, from.y) * STATIC_CAST(double, to.x))
+    };
     return line;
 }
 
@@ -115,7 +118,10 @@ static inline packed_float4 warp_corner_sum(const double first, const double sec
     const packed_float2 b = to.places[1];
     const packed_float2 c = to.places[2];
     const packed_float4 sum = {
-        (float)(first * (double)a.x + second * (double)b.x + third * (double)c.x), (float)(first * (double)a.y + second * (double)b.y + third * (double)c.y), 0.0F, (float)(first + second + third)
+        STATIC_CAST(float, first* STATIC_CAST(double, a.x) + second * STATIC_CAST(double, b.x) + third * STATIC_CAST(double, c.x)),
+        STATIC_CAST(float, first* STATIC_CAST(double, a.y) + second * STATIC_CAST(double, b.y) + third * STATIC_CAST(double, c.y)),
+        0.0F,
+        STATIC_CAST(float, first + second + third)
     };
     return sum;
 }
@@ -130,12 +136,14 @@ static inline Warp_pinned warp_pinned(const Warp_corners from, const Warp_corner
     const Warp_row a = warp_edge_line(second, third, 1.0 / held.second);
     const Warp_row b = warp_edge_line(third, first, nearest * shown.fourth / held.fourth);
     const Warp_row c = warp_edge_line(first, second, nearest * shown.first / held.first);
+    const packed_float4 across = warp_corner_sum(a.x, b.x, c.x, to);
+    const packed_float4 down = warp_corner_sum(a.y, b.y, c.y, to);
+    const packed_float4 origin = warp_corner_sum(a.w, b.w, c.w, to);
     const Warp_pinned pinned = {
-        .matrix = {.rows = {warp_corner_sum(a.x, b.x, c.x, to), warp_corner_sum(a.y, b.y, c.y, to), {0.0F, 0.0F, 1.0F, 0.0F}, warp_corner_sum(a.w, b.w, c.w, to)}},
+        .matrix = {.rows = {{across.x, across.y, 0.0F, across.w}, {down.x, down.y, 0.0F, down.w}, {0.0F, 0.0F, 1.0F, 0.0F}, {origin.x, origin.y, 0.0F, origin.w}}},
         .fits = warp_convex(held) && warp_convex(shown) ? 1U : 0U
     };
     return pinned;
 }
 
-#pragma clang diagnostic pop
 #endif

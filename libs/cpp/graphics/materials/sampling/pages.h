@@ -219,10 +219,4 @@ static inline auto place_of(const Material_point point) -> Surface_location {
     return {float3(point.at), float3(steps.x, 0.0F, 0.0F), float3(steps.yz, 0.0F)};
 }
 
-// --- [SPANNING_MAPS]
-
-static inline auto spanning_value(const metal::texture2d<float, metal::access::sample> map, constant Material_pages& table, const float2 at) -> float4 {
-    return domain_sample(map, Relief_domain{packed_float2(1.0F), table.across, table.down}, at / float2(table.size) * float2(texture_extent(map)), 0.0F);
-}
-
 #endif

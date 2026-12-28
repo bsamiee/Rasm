@@ -4,6 +4,7 @@ internal import Foundation
 internal import MemberwiseInit
 internal import Rendering
 public import ShadingLayout
+public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,7 +19,7 @@ public import ShadingLayout
 @MemberwiseInit(.public) public struct ChartFrame: Equatable, Sendable {
     public enum Layout: Equatable, Sendable {
         case rectangular
-        case round(inner: Double, outer: Double, start: Double, sweep: Double)
+        case round(inner: Double, outer: Double, start: Angle, sweep: Angle)
     }
 
     public var across: ChartAxis
@@ -62,8 +63,8 @@ extension ChartFrame {
                 across: across.scale, up: up.scale, origin: SIMD2(Float(area.minX), Float(area.maxY)), extent: SIMD2(Float(area.width), -Float(area.height)), start: 0, sweep: 1, layout: .rectangular)
         case .round(let inner, let outer, let start, let sweep):
             chart_frame(
-                across: across.scale, up: up.scale, origin: SIMD2(Float(area.midX), Float(area.midY)), extent: SIMD2(Float(inner * radius), Float(outer * radius)), start: Float(start),
-                sweep: Float(sweep), layout: .round)
+                across: across.scale, up: up.scale, origin: SIMD2(Float(area.midX), Float(area.midY)), extent: SIMD2(Float(inner * radius), Float(outer * radius)), start: Float(start.radians),
+                sweep: Float(sweep.radians), layout: .round)
         }
     }
 }

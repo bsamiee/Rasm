@@ -227,18 +227,15 @@ static_assert(sizeof(imaging_display) == 1044U && alignof(imaging_display) == 4U
 
 #ifndef __METAL_VERSION__
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
 static inline uint32_t display_pictures_shown(const double pictures) {
     const double counted = pictures + 0x1p-8;
-    return counted < 1.0 ? 0U : counted < 4294967295.0 ? (uint32_t)counted : 0xFFFFFFFFU;
+    return counted < 1.0 ? 0U : counted < 4294967295.0 ? STATIC_CAST(uint32_t, counted) : 0xFFFFFFFFU;
 }
 
 static inline Display_view display_view_shown(Display_view view, const float rate, const double seconds) {
-    const double pictures = (seconds + (double)view.opening) * (double)rate;
+    const double pictures = (seconds + STATIC_CAST(double, view.opening)) * STATIC_CAST(double, rate);
     const uint32_t whole = display_pictures_shown(pictures);
-    view.opening = rate > 0.0F ? (float)((pictures - (double)whole) / (double)rate) : view.opening;
+    view.opening = rate > 0.0F ? STATIC_CAST(float, (pictures - STATIC_CAST(double, whole)) / STATIC_CAST(double, rate)) : view.opening;
     view.refresh += whole;
     return view;
 }
@@ -263,8 +260,6 @@ static inline Display_view imaging_display_view(const imaging_display display) {
     };
     return view;
 }
-
-#pragma clang diagnostic pop
 
 #else
 

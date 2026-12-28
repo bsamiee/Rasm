@@ -2,7 +2,6 @@
 
 #include "anatomy.h"
 #include "creases.h"
-#include "graphics/materials/coatings/dye.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/nap.h"
@@ -12,7 +11,6 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
@@ -116,16 +114,6 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(light) material_buffing {
     float sanding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the grain ground away before the fibers rise, all of it on a split");
     STAGE
 } material_buffing;
-
-typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_leather_wear {
-    float bending PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the dye that opened creases lost, which pales them") USUAL(0.0F, 0.8F);
-    float rubbing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the dye hands and cloth wore from high domes") USUAL(0.0F, 0.7F);
-    float abrasion PARAMETER(parameter_unit_meter, 0.0F, 0.0005F, "Thickness of the finish worn from both") USUAL(0.0F, 0.00005F);
-#ifdef __METAL_VERSION__
-    auto dome(const Surface_state held) const -> Dual<2> { return squared(1.0F - held.pores.without_unresolved_variance()); }
-#endif
-    WEAR
-} material_leather_wear;
 
 #ifdef __METAL_VERSION__
 
@@ -368,15 +356,6 @@ inline auto material_buffing::operator()(const Surface_state held) const -> Surf
         return napped.raised(found.height).with<&Surface_state::local_visibility>(napped.local_visibility * lit);
     };
     return fibers.density > 0.0F ? raised() : napped;
-}
-
-// --- [WEAR]
-
-inline auto material_leather_wear::lost(const Surface_state held) const -> Dual<2> { return abrasion > 0.0F ? min(held.wear + dome(held), 1.0F) * abrasion : Dual<2>(); }
-
-inline auto material_leather_wear::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
-    const float gone = metal::min(bending * held.wear + rubbing * dome(held).value, 1.0F);
-    return gone > 0.0F ? redyed(held, [&](const Band_spectrum dye) { return dye * (1.0F - gone); }) : held;
 }
 
 #endif

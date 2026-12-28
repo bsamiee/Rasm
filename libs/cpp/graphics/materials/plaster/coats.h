@@ -146,7 +146,8 @@ struct Plaster_sample {
         const Dual<2> crazed = detachment.crazed(loss);
         const Surface_state set = checked && crazed.value < 1.0F ? blended(whole, cracked, crazed) : cracked;
         const Dual<2> dry = (set.height + fill) * (1.0F - shrunk * drying.loss);
-        const Dual<2> film = dry - ground.surroundings.worn;
+        const Marked_wear later = ground.surroundings.wear();
+        const Dual<2> film = dry - later.even();
         const Strand_guide lie = straight_guide(crack.stock, tool.direction, ground.period);
         const Surface_state shown = fibers.bared(set.with<&Surface_state::height, &Surface_state::coat>(film, film), lie, ground.surroundings.worn);
         const auto broken = [&] {
@@ -162,7 +163,7 @@ struct Plaster_sample {
         const Dual<2> left = mending && metal::isfinite(torn.inside.value) ? patched(kept) : kept;
         const Dual<2> share = positive_share(left);
         const Dual<2> depth = safe_div(positive_part(left), share);
-        const Dual<2> area = share * face.cover;
+        const Dual<2> area = share * face.cover * (1.0F - later.struck * shape_coverage(left - later.deep()));
 
         // --- [LAYER]
 

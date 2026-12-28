@@ -13,6 +13,7 @@
 #include <functional>
 #include <numbers>
 #include <ranges>
+#include <span>
 #include <vector>
 
 #include "../library.hpp"
@@ -53,6 +54,14 @@ TEST_CASE("the slowest ripple of clean water runs at 0.23 m/s and is 17 mm long"
     CHECK(speed(0.025) > speed(0.017));
 }
 
+TEST_CASE("every band of a sea laid on a tile repeats a whole number of times over it", "[simulation]") {
+    auto sea = blown(8.0F);
+    sea.tile = 12.0F;
+    const auto bands = simulation_ocean_bands(&sea, side);
+    REQUIRE(bands.count > 1U);
+    CHECK(std::ranges::all_of(std::span{bands.sizes}.first(bands.count), [&](float size) { return std::abs(std::remainder(sea.tile / size, 1.0F)) < 1e-4F; }));
+}
+
 TEST_CASE_METHOD(Library, "a wind that has blown long enough raises the sea measured under it", "[native][gpu][simulation]") {
     constexpr auto draws = 6U;
     const auto variances = std::views::indices(draws) | std::views::transform([&](std::uint32_t seed) {
@@ -73,26 +82,41 @@ TEST_CASE_METHOD(Library, "a wind that has blown long enough raises the sea meas
     CHECK_THAT(highest_third, WithinAbs(0.6, 0.1));
 }
 
-TEST_CASE_METHOD(Library, "foam is the same at a time reached from before and from after, and halves in its half life once the sea is still", "[native][gpu][simulation]") {
+TEST_CASE_METHOD(Library, "foam that drifts is the same played to and returned to, across a cut of its half life, and halves in it once the sea is still", "[native][gpu][simulation]") {
     const World world{*this, {.frame = 1.0 / 60.0, .history = 0U}};
     auto sea = blown(12.0F);
     const auto ocean = made(simulation_ocean_create, simulation_ocean_destroy, world.held.get(), &sea, side);
-    const simulation_foam_scene scene{.ocean = ocean.get(), .foam = {.window = {.size = 60.0F, .rings = 1U}, .breaking = {0.05F, 0.4F}, .half_life = 0.25F}};
+    simulation_foam_scene scene{.ocean = ocean.get(), .foam = {.window = {.size = 60.0F, .rings = 2U}, .breaking = {0.05F, 0.4F}, .drift = {0.7F, -0.3F}, .half_life = 0.25F}};
     const auto foams = made(simulation_foams_create, simulation_foams_destroy, world.held.get(), &scene, 64U);
-    const auto cover_at = [&](double time) {
+    const auto age_at = [&](double time) {
         world.reach(time);
         const auto frame = world.frame();
         simulation_foam_planes planes{};
         done(simulation_foams_planes_read, foams.get(), frame.get(), &planes);
-        return read(planes.cover);
+        return read(planes.age);
     };
-    const auto first = cover_at(4.0);
-    REQUIRE(summed(first, 0UZ) > 1.0);
-    CHECK(cover_at(6.0) != first);
-    CHECK(cover_at(4.0) == first);
+    const auto covered = [](const std::vector<std::array<float, 4>>& ages) static {
+        const auto share = [](const auto& age) static { return double{effect_water_foam_share(static_cast<std::uint32_t>(age[0]))}; };
+        return std::ranges::fold_left(ages | std::views::transform(share), 0.0, std::plus{});
+    };
+    std::ranges::for_each(std::views::indices(24U), [&](std::uint32_t hop) { world.reach(hop / 6.0); });
+    const auto played = age_at(4.0);
+    REQUIRE(covered(played) > 1.0);
+    CHECK(age_at(6.0) != played);
+    CHECK(age_at(4.0) == played);
+
+    scene.foam.half_life = 0.05F;
+    done(simulation_foams_edit, foams.get(), &scene);
+    const auto cut = age_at(4.05);
+    CHECK(age_at(6.0) != cut);
+    CHECK(age_at(4.05) == cut);
+
+    scene.foam.drift = {};
     sea.wind.velocity = {};
+    done(simulation_foams_edit, foams.get(), &scene);
     done(simulation_ocean_edit, ocean.get(), &sea);
-    CHECK_THAT(summed(cover_at(4.25), 0UZ), WithinRel(0.5 * summed(first, 0UZ), 0.02));
+    const auto still = covered(age_at(4.1));
+    CHECK_THAT(covered(age_at(4.15)), WithinRel(0.5 * still, 0.02));
 }
 
 }

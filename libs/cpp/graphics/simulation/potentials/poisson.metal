@@ -225,7 +225,7 @@ struct Row_bundle {
         return {held(0U), held(1U), held(2U), held(3U)};
     }
 
-    auto write(const Grid_output output, const uint at, const float4 value) const -> void {
+    auto write(const metal::texture3d<float, metal::access::write> output, const uint at, const float4 value) const -> void {
         each(Steps<4U>(), [&](const uint row) { metal::all(place(at, row) < cells) ? output.write(float4(value[row]), place(at, row)) : void(); });
     }
 };
@@ -387,8 +387,8 @@ static inline auto add_sum(device metal::atomic_float* const sums, const pressur
 
 // --- [TRANSFORMS]
 
-[[kernel]] void pressure_transform(Grid_output output [[texture(0)]],
-    const Grid_cells input [[texture(1)]],
+[[kernel]] void pressure_transform(metal::texture3d<float, metal::access::write> output [[texture(0)]],
+    const metal::texture3d<float, metal::access::read> input [[texture(1)]],
     constant simulation_domain& domain [[buffer(0)]],
     threadgroup float4* const scratch [[threadgroup(0)]],
     const uint2 local [[thread_position_in_threadgroup]],

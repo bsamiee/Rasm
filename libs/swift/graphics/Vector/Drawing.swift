@@ -4,6 +4,7 @@ internal import MemberwiseInit
 public import Rendering
 internal import SchedulingLayout
 public import ShadingLayout
+internal import Synchronization
 public import VectorLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -38,6 +39,7 @@ public import VectorLayout
         public var isInverted: Bool = false
         public var curve: [Float] = []
         public var backdrop: SIMD4<Float> = SIMD4(0, 0, 0, 1)
+        public var weights: SIMD3<Float> = .zero
     }
 
     public var clip: VectorPath? = nil
@@ -69,10 +71,12 @@ extension VectorNode {
 }
 
 public final class VectorDrawing: Sendable {
-    public let changed: SIMD4<Float>
+    public let changed: vector_change
     let block: [SIMD4<UInt32>]
     let images: [any MTLTexture]
+    let counts: Mutex<[UInt32]>
     private let nodes: [vector_node]
+    private let uploaded = Mutex<(any MTLBuffer)?>(nil)
 
     public var nodeCount: Int { nodes.count }
 
@@ -80,7 +84,20 @@ public final class VectorDrawing: Sendable {
         let rows = nodes.reduce(into: VectorRows()) { rows, node in rows.append(node) }
         self.nodes = rows.nodes
         images = Array(rows.images.uniqued(on: ObjectIdentifier.init))
+        counts = Mutex(previous?.counts.withLock { counts in counts } ?? [])
         (block, changed) = try rows.written(in: encoding, after: previous?.block ?? [])
+    }
+
+    func buffer(on device: any MTLDevice) throws(RenderingError) -> any MTLBuffer {
+        try uploaded.withLock { held throws(RenderingError) in
+            switch held {
+            case let buffer? where buffer.device === device: return buffer
+            default:
+                let buffer = try device.buffer(copying: block.span, label: "VectorDrawing")
+                held = buffer
+                return buffer
+            }
+        }
     }
 
     public func nodes(identifiedBy id: UInt32) -> Range<Int>? { nodes.firstIndex { node in node.id == id }.map { first in first..<(first + 1 + Int(nodes[first].count)) } }
@@ -145,7 +162,7 @@ struct VectorRows {
         (record.clip_rule, record.knockout) = (group.clipRule, group.knockout)
         (record.isolated, record.opacity_is_shape) = (group.isIsolated ? 1 : 0, group.opacityIsShape ? 1 : 0)
         (record.mask_source, record.mask_count, record.mask_backdrop) = (mask.source, masking, mask.backdrop)
-        record.mask_inverted = mask.isInverted ? 1 : 0
+        (record.mask_inverted, record.mask_weights) = (mask.isInverted ? 1 : 0, packed_float3(mask.weights))
         (record.first_level, record.level_count) = (UInt32(levels.count), UInt32(mask.curve.count))
         levels += mask.curve
         return Self.push(record, onto: &groups)
@@ -182,7 +199,7 @@ struct VectorRows {
 
     // --- [BLOCK]
 
-    func written(in encoding: shading_color_encoding, after previous: [SIMD4<UInt32>]) throws(RenderingError) -> (block: [SIMD4<UInt32>], changed: SIMD4<Float>) {
+    func written(in encoding: shading_color_encoding, after previous: [SIMD4<UInt32>]) throws(RenderingError) -> (block: [SIMD4<UInt32>], changed: vector_change) {
         let arena = RecordArena()
         defer { withExtendedLifetime(arena) {} }
         let outlines = unsafe vector_paths(
@@ -194,7 +211,7 @@ struct VectorRows {
             stroke_count: strokes.count, dashes: arena.list(dashes), dash_count: dashes.count, widths: arena.list(widths), width_count: widths.count, paints: arena.list(paints),
             paint_count: paints.count, stops: arena.list(tables.stops), stop_count: tables.stops.count, mesh_points: arena.list(tables.meshPoints), mesh_point_count: tables.meshPoints.count,
             levels: arena.list(levels), level_count: levels.count, images: nil, image_count: 0, encoding: encoding)
-        var changed = SIMD4<Float>.zero
+        var changed = vector_change()
         var refusal = unsafe scheduling_refusal()
         func write(into room: UnsafeMutableRawBufferPointer?) -> Int {
             previous.withUnsafeBytes { held in
@@ -203,15 +220,31 @@ struct VectorRows {
                 }
             }
         }
-        var block = [SIMD4<UInt32>](repeating: .zero, count: unsafe write(into: nil) / MemoryLayout<SIMD4<UInt32>>.stride)
-        switch block.withUnsafeMutableBytes({ room in unsafe write(into: room) }) {
-        case 0: throw unsafe RenderingError(refusal)
-        default: return (block, changed)
+        func filled(_ count: Int) throws(RenderingError) -> [SIMD4<UInt32>] {
+            var block = [SIMD4<UInt32>](repeating: .zero, count: count)
+            let needed = block.withUnsafeMutableBytes { room in unsafe write(into: room) } / MemoryLayout<SIMD4<UInt32>>.stride
+            switch needed {
+            case 0: throw unsafe RenderingError(refusal)
+            case count: return block
+            default: return try filled(needed)
+            }
         }
+        return (block: try filled(previous.count), changed: changed)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension vector_change {
+    public static let none = Self(bounds: SIMD4(.infinity, .infinity, -.infinity, -.infinity), margin: 0)
+
+    public var isEmpty: Bool { bounds.x > bounds.z || bounds.y > bounds.w }
+
+    public func union(_ other: Self) -> Self {
+        Self(
+            bounds: SIMD4(lowHalf: pointwiseMin(bounds.lowHalf, other.bounds.lowHalf), highHalf: pointwiseMax(bounds.highHalf, other.bounds.highHalf)), margin: max(margin, other.margin))
+    }
+}
 
 extension VectorPath { var record: vector_path { vector_path(verb_count: UInt32(verbs.count), sample_count: 0, seed: seed, revision: 0) } }
 

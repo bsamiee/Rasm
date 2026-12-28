@@ -15,7 +15,6 @@
 #include "rhino/arguments.hpp"
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
-#include "rhino/geometry.hpp"
 #include "rhino/registrations.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
@@ -63,7 +62,7 @@ struct Placed_primitive {
             return {.x = {.constant = point.x, .program = {}}, .y = {.constant = point.y, .program = {}}, .z = {.constant = point.z, .program = {}}};
         };
         rhino_part posed{};
-        posed.frame = rhino::values::plane_record(ON_Plane::World_xy);
+        posed.xaxis.x = posed.yaxis.y = 1.0;
         posed.origin = place(origin);
         posed.repeat_offset = place(offset);
         posed.shown.constant = static_cast<double>(visible);

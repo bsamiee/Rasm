@@ -37,6 +37,7 @@ using shading::Environment;
 using shading::Fiber;
 using shading::Flakes;
 using shading::Glints;
+using shading::Interior;
 using shading::Lamps;
 using shading::Light_sample;
 using shading::Lit_surface;
@@ -75,6 +76,8 @@ constexpr constant float shortest_step = 0x1p-18F;
 constexpr constant uint map_taps = 4U;
 constexpr constant float map_reach = 2.0F;
 
+enum : uint { guide_normals, guide_diffuse, guide_specular, guide_depths, guide_motions, guide_roughness, guide_reflections, guide_changes, guide_planes };
+
 auto has_state(const material_path& path, const material_path_state state) -> bool { return (path.state & state) != 0U; }
 
 }
@@ -106,11 +109,6 @@ struct Patch {
     float2 place;
     float extent;
     float radius = 0.0F;
-};
-
-struct Seen_texel {
-    material_texel texel;
-    float2 place;
 };
 
 struct Formed_rows {
@@ -151,18 +149,11 @@ struct Shading_point {
     }
 
     auto surrounded(const material_path path, const float3 direction, const bool enters = false) const -> material_path {
-        const bool passes = is_back_side(direction) && !texel.is_pane();
-        const bool open = !enters && (has_state(path, material_path_state_buried) || (passes && !texel.front));
-        const auto crossed = [&] {
-            const Base base{texel.surface, texel.frame};
-            return enters ? base.flesh() : base.glass();
+        const bool passes = !is_strand() && texel.crosses(direction);
+        const auto entered = [&](const Interior inside) {
+            return with<&material_path::absorption, &material_path::scattering, &material_path::asymmetry>(path, inside.medium.absorption, inside.medium.scattering, inside.asymmetry);
         };
-        const auto within = [&] {
-            const Medium medium = open ? Medium<>{} : crossed();
-            const float asymmetry = open ? 0.0F : enters ? texel.surface.subsurface_radius.a : texel.surface.scattering.a;
-            return with<&material_path::absorption, &material_path::scattering, &material_path::asymmetry>(path, medium.absorption, medium.scattering, asymmetry);
-        };
-        return open || enters || passes ? within() : path;
+        return !enters && has_state(path, material_path_state_buried) ? entered(Interior{}) : enters || passes ? entered(texel.interior(enters)) : path;
     }
 };
 
@@ -186,18 +177,12 @@ struct Exciting_light {
 struct Shown_surface {
     Shading_point at;
     Hit hit;
-    Hit touched;
     float3 passed;
 };
 
 struct Path_segment {
     material_path path;
     Hit hit;
-};
-
-struct Seen_patch {
-    Hit hit;
-    Patch patch;
 };
 
 template <typename Response>
@@ -229,10 +214,6 @@ auto pixel_footprint(const shading_camera_pose camera, const float2 pixel, const
     };
     const float3 middle = met(float2(0.0F));
     return metal::float2x2((met(float2(1.0F, 0.0F)) - middle) * axes, (met(float2(0.0F, 1.0F)) - middle) * axes);
-}
-
-auto stored_depth(const shading_camera_depth coding, const float meters) -> float {
-    return safe_div((coding.reciprocal != 0U ? safe_div(1.0F, meters) : meters) - coding.offset, coding.scale, coding.empty);
 }
 
 // --- [TRIANGLES]
@@ -293,17 +274,23 @@ auto strand_patch(const device material_shape_instance& shape, const device mate
 
 // --- [PLANES]
 
-auto plane_seen(const device material_shape_instance& shape, const material_relief relief, const Ray ray) -> Seen_patch {
+auto plane_met(const device material_shape_instance& shape, const material_relief relief, const Ray ray, const float most) -> Hit {
     const metal::float3x3 axes = transform(shape.frame.axes);
     const float3 origin(shape.frame.origin);
     const float reach = shading::plane_hit(origin, axes[0], axes[1], ray);
-    const float3 point = ray.origin + reach * ray.direction;
-    const float3 local = (point - origin) * axes;
-    const float2 place = float2(local.x, -local.y) + 0.5F * float2(relief.size);
-    const bool met = reach > 0.0F && metal::all(place >= 0.0F && place <= float2(relief.size));
+    const float2 place = shading::plane_uv(origin, axes[0], -axes[1], ray.origin + reach * ray.direction) + 0.5F * float2(relief.size);
+    const bool met = reach > 0.0F && reach <= most && metal::all(place >= 0.0F && place <= float2(relief.size));
+    return met ? Hit{.distance = reach, .part = shape.first, .share = place} : Hit{};
+}
+
+auto plane_patch(const device material_shape_instance& shape, const material_relief relief, const Hit hit, const float3 point) -> Patch {
+    const metal::float3x3 axes = transform(shape.frame.axes);
     return {
-        met ? Hit{.distance = reach, .part = shape.first} : Hit{},
-        {.plane = {axes[0], -axes[1], axes[2]}, .point = point, .local = local, .place = float2(relief.origin) + place, .extent = metal::length(point)},
+        .plane = {axes[0], -axes[1], axes[2]},
+        .point = point,
+        .local = (point - float3(shape.frame.origin)) * axes,
+        .place = float2(relief.origin) + hit.share,
+        .extent = metal::length(point),
     };
 }
 
@@ -378,31 +365,24 @@ auto texel_at(const device material_part& part, const float2 body, const float2 
     return covered > 0.0F && shown() ? refracted() : place;
 }
 
-template <uint... Row>
-[[gnu::always_inline]] auto texel_seen(const device material_part& part, const Tangent_plane plane, const float3 toward, const float2 place, const metal::integer_sequence<uint, Row...> rows)
-    -> Seen_texel {
-    const float2 body = body_place(part, plane, toward, place);
-    const material_texel seen = texel_at(part, body, place, rows);
+// --- [SURFACES]
+
+template <uint Rows = shaded_rows>
+auto make_shading_point(const device material_part& part, const Patch patch, const float3 toward, const bool traced = true) -> Shading_point {
+    const float2 body = body_place(part, patch.plane, toward, patch.place);
+    const material_texel texel = texel_at(part, body, patch.place, metal::make_integer_sequence<uint, Rows>{});
     const auto parted = [&] {
-        const float4 met = row_at(part, place, material_property_wall / 4U);
-        const float4 reach = row_at(part, place, material_property_wall_depth / 4U);
-        return with<&material_texel::wall, &material_texel::wall_lean, &material_texel::wall_roughness, &material_texel::wall_depth, &material_texel::wall_share>(seen,
+        const float4 met = row_at(part, patch.place, material_property_wall / 4U);
+        const float4 reach = row_at(part, patch.place, material_property_wall_depth / 4U);
+        return with<&material_texel::wall, &material_texel::wall_lean, &material_texel::wall_roughness, &material_texel::wall_depth, &material_texel::wall_share>(texel,
             packed_float2(met.xy),
             met[material_property_wall_lean % 4U],
             met[material_property_wall_roughness % 4U],
             reach[material_property_wall_depth % 4U],
             reach[material_property_wall_share % 4U]);
     };
-    return {seen.surface.transmission.a > 0.0F ? parted() : seen, body};
-}
-
-// --- [SURFACES]
-
-template <uint Rows = shaded_rows>
-auto make_shading_point(const device material_part& part, const Patch patch, const float3 toward, const bool traced = true) -> Shading_point {
-    const Seen_texel seen = texel_seen(part, patch.plane, toward, patch.place, metal::make_integer_sequence<uint, Rows>{});
-    const bool walks = traced && (part.sheet == 0U || seen.texel.surface.thickness <= 0.0F);
-    return {lit_surface(seen.texel, patch.plane, toward, {}, walks), with<&Patch::place>(patch, seen.place)};
+    const bool walks = traced && (part.sheet == 0U || texel.surface.thickness <= 0.0F);
+    return {lit_surface(texel.surface.transmission.a > 0.0F ? parted() : texel, patch.plane, toward, {}, walks), with<&Patch::place>(patch, body)};
 }
 
 auto pane_tint(const thread Lit_surface& at, const float3 direction, const float exterior_ior) -> float3 {
@@ -471,12 +451,14 @@ auto camera_ray(constant material_path_view& view, const uint2 pixel) -> Ray {
     return world_ray(view.view, sample_position(pixel) + spread);
 }
 
+template <bool Traces>
 struct Scene {
     constant material_path_view* view;
     const device material_tables* tables;
     constant metal_light* lights;
     metal::raytracing::instance_acceleration_structure shapes;
-    metal::raytracing::intersection_function_buffer_arguments openings;
+    constant metal::raytracing::intersection_function_buffer_arguments* openings;
+    constant material_relief* plane;
 
     // --- [RAYS]
 
@@ -491,7 +473,7 @@ struct Scene {
         tracer.accept_any_intersection(Kind == material_ray_shadow);
         tracer.set_geometry_multiplier(material_ray_kinds);
         tracer.set_base_id(Kind);
-        const auto met = tracer.intersect({origin, direction, 0.0F, reach}, shapes, openings, tables, payload);
+        const auto met = tracer.intersect({origin, direction, 0.0F, reach}, shapes, *openings, tables, payload);
         const bool strand = met.type == metal::raytracing::intersection_type::curve;
         const auto found = [&] {
             return Hit{
@@ -507,8 +489,12 @@ struct Scene {
     }
 
     auto met(const float3 origin, const float3 direction, const float reach, const uint key) const -> Hit {
-        uint draw = key;
-        return intersected<material_ray_path>(origin, direction, reach, draw);
+        if constexpr (Traces) {
+            uint draw = key;
+            return intersected<material_ray_path>(origin, direction, reach, draw);
+        } else {
+            return plane_met(*tables->instances, *plane, {origin, direction}, reach);
+        }
     }
 
     auto visible(const float3 origin, const float3 direction, const float reach) const -> float3 {
@@ -524,8 +510,13 @@ struct Scene {
 
     auto patch(const Hit hit, const float3 origin, const float3 direction) const -> Patch {
         const device material_shape_instance& shape = tables->instances[hit.instance];
-        const device material_part& part = tables->parts[hit.part];
-        return hit.strand ? strand_patch(shape, part, hit.primitive, hit.share.x, origin + hit.distance * direction) : triangle_patch(shape, part, hit.primitive, hit.share);
+        const float3 point = origin + hit.distance * direction;
+        if constexpr (Traces) {
+            const device material_part& part = tables->parts[hit.part];
+            return hit.strand ? strand_patch(shape, part, hit.primitive, hit.share.x, point) : triangle_patch(shape, part, hit.primitive, hit.share);
+        } else {
+            return plane_patch(shape, *plane, hit, point);
+        }
     }
 
     template <uint Rows = shaded_rows>
@@ -533,19 +524,19 @@ struct Scene {
         return make_shading_point<Rows>(tables->parts[hit.part], patch(hit, origin, direction), toward);
     }
 
-    auto shown(const Ray ray, const uint key) const -> Shown_surface {
-        const auto met_from = [&](const float3 origin) { return met(origin, ray.direction, INFINITY, key); };
-        const auto seen = [&](const Hit hit, const float3 origin) { return hit.missed() ? Shading_point{} : surface<covariance_row>(hit, origin, ray.direction, -ray.direction); };
-        const Hit first = met_from(ray.origin);
+    auto seen(const Hit hit, const float3 origin, const float3 direction) const -> Shading_point {
+        return hit.missed() ? Shading_point{} : surface<covariance_row>(hit, origin, direction, -direction);
+    }
+
+    auto shown(const Ray ray, const Hit first, const thread Shading_point& front, const uint key) const -> Shown_surface {
         const auto beyond = [&](const uint, const thread Shown_surface& pane) {
             const float3 origin = pane.at.lifted(ray.direction);
-            const Hit next = met_from(origin);
-            const float reached = pane.hit.distance + next.distance;
-            return Shown_surface{seen(next, origin), with<&Hit::distance>(next, reached), pane.touched, pane.passed * pane_tint(pane.at.texel, ray.direction, view->exterior_ior)};
+            const Hit next = met(origin, ray.direction, INFINITY, key);
+            return Shown_surface{
+                seen(next, origin, ray.direction), with<&Hit::distance>(next, pane.hit.distance + next.distance), pane.passed * pane_tint(pane.at.texel, ray.direction, view->exterior_ior)
+            };
         };
-        return fold(Steps<clear_panes>(), Shown_surface{seen(first, ray.origin), first, first, float3(1.0F)}, beyond, [](const thread Shown_surface& held) {
-            return !held.hit.missed() && held.at.texel.is_clear_pane();
-        });
+        return fold(Steps<clear_panes>(), Shown_surface{front, first, float3(1.0F)}, beyond, [](const thread Shown_surface& held) { return !held.hit.missed() && held.at.texel.is_clear_pane(); });
     }
 
     // --- [LIGHTS]
@@ -560,6 +551,24 @@ struct Scene {
         const float high = peak(light.radiance);
         const Seen_light kept = path.bounce > 0U && high > view->brightest ? light * float3(view->brightest / high) : light;
         return with<&material_path::radiance, &material_path::reflected>(path, float3(path.radiance) + kept.radiance, float3(path.reflected) + kept.mirrored);
+    }
+
+    auto lit(const Ray ray, const thread Shading_point& at, const float opacity) const -> Seen_light {
+        const bool opens = view->round == 0U;
+        const auto shone = [&] {
+            const uint before = view->round * material_shaded_lamps;
+            const Environment sky{opens ? view->environment : with<&metal_environment::gain>(view->environment, float3(0.0F))};
+            const Masked_room room{sky, Masks{view->masks, opens ? view->mask_count : 0U}, at.patch.point};
+            const Surroundings around{room, Lamps<material_shaded_lamps>{lights + before, metal::subsat(view->light_count, before)}, at.patch.point};
+            const Lit_surface surface = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&metal_surface_properties::emission>(at.texel.surface, float4(0.0F)));
+            return surface.lit(around, -ray.direction, view->exterior_ior, view->white_luminance) * float3(opacity);
+        };
+        const auto beyond = [&] {
+            const float3 glare = lamps().balanced(ray.origin, ray.direction, float2(0.0F, INFINITY), INFINITY, 0.0F, true, [](const float) { return float3(1.0F); });
+            return Environment{view->environment}.radiance(ray.direction) + glare;
+        };
+        const Seen_light behind{(1.0F - opacity) * (opens && opacity < 1.0F ? beyond() : float3(0.0F)), float3(0.0F)};
+        return opacity > 0.0F ? behind + shone() : behind;
     }
 
     template <typename Response, typename... Source>
@@ -606,31 +615,17 @@ struct Scene {
     // --- [BODIES]
 
     auto trace_segment(const material_path path, const uint key) const -> Path_segment {
-        const Medium medium = path_medium(path);
-        const float3 extinction = medium.extinction();
-        const bool scatters = metal::any(medium.scattering > 0.0F);
         const float4 random = unit_draws(key);
-        const float3 weight = metal::abs(float3(path.throughput));
-        const float3 share = safe_div(weight, float3(weight.x + weight.y + weight.z), float3(1.0F / 3.0F));
-        const float chosen = extinction[uint(random.x >= share.x) + uint(random.x >= share.x + share.y)];
-        const float free = scatters && chosen > 0.0F ? -metal::log(random.y) / chosen : INFINITY;
-        const Hit hit = met(path.origin, path.direction, free, key);
-        const bool scattered = hit.missed() && free < INFINITY;
-        const float distance = hit.missed() ? free : hit.distance;
-        const auto through = [&](const float reach) {
-            const float3 kept = medium.transmission(reach);
-            return scatters ? safe_div(kept, float3(metal::dot(share, kept))) : kept;
-        };
-        const auto collision = [&] {
-            const float3 kept = medium.transmission(distance);
-            return safe_div(medium.scattering * kept, float3(metal::dot(share, extinction * kept)));
-        };
+        const auto flight = path_medium(path).free_path(float3(path.throughput), random.xy);
+        const Hit hit = met(path.origin, path.direction, flight.distance, key);
+        const bool scattered = hit.missed() && flight.distance < INFINITY;
+        const float distance = hit.missed() ? flight.distance : hit.distance;
         const auto lighted = [&] {
-            const float3 arrived = arriving(path, distance, [&](const float reach) { return float3(path.throughput) * through(reach); });
+            const float3 arrived = arriving(path, distance, [&](const float reach) { return float3(path.throughput) * flight.passed(reach); });
             return gained(path, {arrived, float3(path.mirrored) * arrived});
         };
         const material_path lit = has_state(path, material_path_state_buried) ? path : lighted();
-        const material_path reached = with<&material_path::throughput>(lit, float3(path.throughput) * (scattered ? collision() : through(distance)));
+        const material_path reached = with<&material_path::throughput>(lit, float3(path.throughput) * (scattered ? flight.scattered() : flight.passed(distance)));
         const auto turned = [&] {
             const metal_phase_lobe phase{path.asymmetry, 0.0F};
             const float cosine = shading::drawn_cosine(phase, random.z);
@@ -646,7 +641,7 @@ struct Scene {
                 &material_path::throughput,
                 &material_path::walked,
                 &material_path::state>(reached,
-                float3(path.origin) + free * float3(path.direction),
+                float3(path.origin) + flight.distance * float3(path.direction),
                 direction,
                 shading::draine(cosine, phase),
                 0.0F,
@@ -785,73 +780,52 @@ struct Scene {
         };
         return fold(Steps<material_path_steps>(), start, step, [](const material_path path) { return has_state(path, material_path_state_alive); });
     }
+
+    // --- [GUIDES]
+
+    auto guide(const metal::array<metal::texture2d<float, metal::access::write>, guide_planes> planes,
+        const metal::texture2d<uint, metal::access::write> identities,
+        const uint2 target,
+        const Ray ray,
+        const Hit touched,
+        const thread Shading_point& front,
+        const thread Shown_surface& shown,
+        const uint key) const -> void {
+        const thread Shading_point& at = shown.at;
+        const device material_shape_instance& shape = tables->instances[shown.hit.instance];
+        const shading_camera_view camera = view->view;
+        const bool found = !shown.hit.missed();
+        const bool changed = found && shape.changed > view->seen;
+        const auto put = [&](const auto plane, const auto value) { metal::is_null_texture(plane) ? void() : plane.write(value(), target); };
+        const auto projected = [&](const shading_camera_pose from, const float3 point) { return camera_pixel(from, found ? float4(point, 1.0F) : float4(ray.direction, 0.0F)); };
+        const Projected now = projected(camera.camera, at.patch.point);
+        const auto moved = [&] {
+            const float3 offset = at.patch.point - shape.frame.placed(at.patch.local);
+            const Projected before = projected(view->previous, shape.moved > view->seen ? shape.previous.placed(at.patch.local) + offset : at.patch.point);
+            const float4 motion(before.point - now.point, float(!changed), before.depth - now.depth);
+            return metal::select(float4(0.0F, 0.0F, float(!changed), 0.0F), motion, metal::isfinite(motion));
+        };
+        const auto reflection = [&] { return touched.distance + mirrored(front, ray.direction, key) - shown.hit.distance; };
+        const auto identity = [&] {
+            const device material_shape_instance& named = tables->instances[touched.instance];
+            const device material_part& part = tables->parts[touched.part];
+            const uint piece = part.objects != nullptr ? part.objects[touched.primitive] : 0U;
+            return touched.missed() ? uint4(0U) : uint4(viewport_identity_packed({named.object + piece, part.material, named.cut}), 0U, 0U);
+        };
+        const auto reflectance = [&](const int part) { return float4(found ? shown.passed * at.texel.reflectances()[part] : float3(0.0F), 1.0F); };
+        put(planes[guide_normals], [&] { return float4(at.texel.frame[2], 0.0F); });
+        put(planes[guide_diffuse], [&] { return reflectance(0); });
+        put(planes[guide_specular], [&] { return reflectance(1); });
+        put(planes[guide_depths], [&] { return float4(found ? camera.depth.stored(now.depth) : camera.depth.empty); });
+        put(planes[guide_motions], moved);
+        put(planes[guide_roughness], [&] { return float4(metal::sqrt(metal::sqrt(at.texel.variance()))); });
+        put(planes[guide_reflections], [&] { return float4(found ? metal::min(reflection(), float(HALF_MAX)) : 0.0F); });
+        put(planes[guide_changes], [&] { return float4(float(changed)); });
+        put(identities, identity);
+    }
 };
 
 // --- [PICTURES]
-
-enum : uint { guide_normals, guide_diffuse, guide_specular, guide_depths, guide_motions, guide_roughness, guide_reflections, guide_changes, guide_planes };
-
-template <typename Mirrored>
-auto record_guides(const metal::array<metal::texture2d<float, metal::access::write>, guide_planes> guides,
-    const metal::texture2d<uint, metal::access::write> identities,
-    constant material_path_view& view,
-    const device material_tables& tables,
-    const uint2 target,
-    const thread Shown_surface& shown,
-    const float3 toward,
-    const Mirrored mirrored) -> void {
-    const thread Shading_point& at = shown.at;
-    const Hit hit = shown.hit;
-    const device material_shape_instance& shape = tables.instances[hit.instance];
-    const shading_camera_pose camera = view.view.camera;
-    const bool found = !hit.missed();
-    const auto put = [&](const auto plane, const auto value) { metal::is_null_texture(plane) ? void() : plane.write(value(), target); };
-    const auto seen = [&](const shading_camera_pose from, const float3 point) { return found ? camera_pixel(from, float4(point, 1.0F)) : camera_pixel(from, float4(toward, 0.0F)); };
-    const bool changed = found && shape.changed > view.seen;
-    const auto moved = [&] {
-        const float3 offset = at.patch.point - shape.frame.placed(at.patch.local);
-        const float3 stood = shape.moved > view.seen ? shape.previous.placed(at.patch.local) + offset : at.patch.point;
-        const Projected before = seen(view.previous, stood);
-        const Projected now = seen(camera, at.patch.point);
-        const float4 motion(before.point - now.point, float(!changed), before.depth - now.depth);
-        return metal::select(float4(0.0F, 0.0F, float(!changed), 0.0F), motion, metal::isfinite(motion));
-    };
-    const auto identity = [&] {
-        const device material_shape_instance& touched = tables.instances[shown.touched.instance];
-        const device material_part& part = tables.parts[shown.touched.part];
-        const viewport_identity named{touched.object + (part.objects != nullptr ? part.objects[shown.touched.primitive] : 0U), part.material, touched.cut};
-        return shown.touched.missed() ? uint4(0U) : uint4(viewport_identity_packed(named), 0U, 0U);
-    };
-    const auto reflectance = [&](const int part) { return float4(found ? shown.passed * at.texel.reflectances()[part] : float3(0.0F), 1.0F); };
-    put(guides[guide_normals], [&] { return float4(at.texel.frame[2], 0.0F); });
-    put(guides[guide_diffuse], [&] { return reflectance(0); });
-    put(guides[guide_specular], [&] { return reflectance(1); });
-    put(guides[guide_depths], [&] { return float4(found ? stored_depth(view.view.depth, camera_pixel(camera, float4(at.patch.point, 1.0F)).depth) : view.view.depth.empty); });
-    put(guides[guide_motions], moved);
-    put(guides[guide_roughness], [&] { return float4(metal::sqrt(metal::sqrt(at.texel.variance()))); });
-    put(guides[guide_reflections], [&] { return float4(found ? metal::min(mirrored(), float(HALF_MAX)) : 0.0F); });
-    put(guides[guide_changes], [&] { return float4(float(changed)); });
-    put(identities, identity);
-}
-
-auto first_light(constant material_path_view& view, constant metal_light* lights, const Ray ray, const thread Shading_point& at, const float opacity) -> Seen_light {
-    const bool opens = view.round == 0U;
-    const auto lit = [&] {
-        const uint before = view.round * material_shaded_lamps;
-        const Environment sky{opens ? view.environment : with<&metal_environment::gain>(view.environment, float3(0.0F))};
-        const Masked_room room{sky, Masks{view.masks, opens ? view.mask_count : 0U}, at.patch.point};
-        const Surroundings around{room, Lamps<material_shaded_lamps>{lights + before, metal::subsat(view.light_count, before)}, at.patch.point};
-        const Lit_surface seen = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&metal_surface_properties::emission>(at.texel.surface, float4(0.0F)));
-        return seen.lit(around, -ray.direction, view.exterior_ior, view.white_luminance) * float3(opacity);
-    };
-    const auto beyond = [&] {
-        const float3 shone = Lamps<>{lights, view.light_count}.balanced(ray.origin, ray.direction, float2(0.0F, INFINITY), INFINITY, 0.0F, true, [](const float) { return float3(1.0F); });
-        return Environment{view.environment}.radiance(ray.direction) + shone;
-    };
-    const float3 behind = opens && opacity < 1.0F ? beyond() : float3(0.0F);
-    const Seen_light open{(1.0F - opacity) * behind, float3(0.0F)};
-    return opacity > 0.0F ? open + lit() : open;
-}
 
 struct Gathered_light {
     metal::texture2d<float, metal::access::read_write> picture;
@@ -981,7 +955,7 @@ auto integrate_environment_texel(const uint2 texel, const float2 size, const Rad
 
 // --- [FORMS]
 
-[[kernel]] void material_relief_mesh(const metal_layered_texture rows [[texture(0)]],
+[[kernel]] void material_relief_mesh(const metal::texture2d_array<float, metal::access::sample> rows [[texture(0)]],
     const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
     device material_vertex* vertices [[buffer(0)]],
     device uint* indices [[buffer(1)]],
@@ -1194,7 +1168,7 @@ OPENING auto material_shadow_pane(const uint instance [[instance_id]],
     const uint2 target = pixel + uint2(view.corner.x, view.corner.y);
     const uint slot = view.rounds > 1U ? (pixel.y - view.row) * view.view.camera.lens.width + pixel.x : 0U;
     const bool lasts = view.round + 1U < view.rounds;
-    const Scene scene{&view, &tables, lights, shapes, openings};
+    const Scene<true> scene{&view, &tables, lights, shapes, &openings, nullptr};
     const auto advanced = [&](const material_path start) {
         const material_path path = scene.traced(pixel, start);
         const bool ended = !lasts || !has_state(path, material_path_state_alive);
@@ -1227,18 +1201,11 @@ template <bool Traces>
     const Ray ray = camera_ray(view, pixel);
     const uint key = pixel_key(view, pixel);
     const Formed_rows formed{formed_rows, formed_parts, view.formed};
-    const auto met = [&]() -> Seen_patch {
-        if constexpr (Traces) {
-            const Scene scene{&view, &tables, lights, shapes, openings};
-            const Hit hit = scene.met(ray.origin, ray.direction, INFINITY, key);
-            return {hit, hit.missed() ? Patch{} : scene.patch(hit, ray.origin, ray.direction)};
-        } else {
-            return plane_seen(tables.instances[0], relief, ray);
-        }
-    };
-    const auto shown_at = [&](const Seen_patch seen) { return seen.hit.missed() ? Shading_point{} : shown_point(formed, tables, seen.hit.part, view.view.camera, pixel, seen.patch, -ray.direction); };
+    const Scene<Traces> scene{&view, &tables, lights, shapes, &openings, &relief};
+    const Hit hit = scene.met(ray.origin, ray.direction, INFINITY, key);
+    const Patch patch = hit.missed() ? Patch{} : scene.patch(hit, ray.origin, ray.direction);
+    const auto shown = [&] { return hit.missed() ? Shading_point{} : shown_point(formed, tables, hit.part, view.view.camera, pixel, patch, -ray.direction); };
     const auto pointed = [&] {
-        const auto [hit, patch] = met();
         const float3 corner = hit.missed() ? float3(0.0F) : float3(corners[hit.part]);
         const metal::float2x2 footprint = pixel_footprint(view.view.camera, sample_position(pixel), patch);
         const float4 step(footprint[0], footprint[1]);
@@ -1247,38 +1214,19 @@ template <bool Traces>
         steps.write(step, pixel);
         parts.write(seen ? hit.part : ~0U, pixel);
     };
-    const auto guided = [&]() -> Shown_surface {
-        if constexpr (Traces) {
-            const Scene scene{&view, &tables, lights, shapes, openings};
-            const Shown_surface mapped = scene.shown(ray, key);
-            const bool direct = mapped.hit.distance == mapped.touched.distance && formed.shows(pixel, mapped.hit.part);
-            return direct ? with<&Shown_surface::at>(mapped, shown_at({mapped.hit, scene.patch(mapped.hit, ray.origin, ray.direction)})) : mapped;
-        } else {
-            const Seen_patch seen = met();
-            return {shown_at(seen), seen.hit, seen.hit, float3(1.0F)};
-        }
-    };
-    const auto mirrored = [&](const thread Shown_surface& shown) -> float {
-        if constexpr (Traces) {
-            const Scene scene{&view, &tables, lights, shapes, openings};
-            const Hit touched = shown.touched;
-            return touched.distance + scene.mirrored(scene.surface(touched, ray.origin, ray.direction, -ray.direction), ray.direction, key) - shown.hit.distance;
-        } else {
-            return INFINITY;
-        }
-    };
-    const auto recorded = [&] {
-        const Shown_surface shown = guided();
-        record_guides(guides, identities, view, tables, target, shown, ray.direction, [&] { return mirrored(shown); });
+    const auto guided = [&] {
+        const Shading_point front = scene.seen(hit, ray.origin, ray.direction);
+        const Shown_surface mapped = scene.shown(ray, hit, front, key);
+        const bool direct = mapped.hit.distance == hit.distance && formed.shows(pixel, hit.part);
+        scene.guide(guides, identities, target, ray, hit, front, direct ? with<&Shown_surface::at>(mapped, shown()) : mapped, key);
     };
     const auto lit = [&] {
-        const Seen_patch seen = met();
-        const Shading_point at = shown_at(seen);
-        const float covered = seen.hit.missed() ? 0.0F : Traces ? 1.0F : at.texel.surface.opacity;
+        const Shading_point at = shown();
+        const float covered = hit.missed() ? 0.0F : Traces ? 1.0F : at.texel.surface.opacity;
         const bool opens = view.round == 0U;
-        Gathered_light{picture, reflected}.gather(view.frame, opens, target, first_light(view, lights, ray, at, covered), covered * float(opens));
+        Gathered_light{picture, reflected}.gather(view.frame, opens, target, scene.lit(ray, at, covered), covered * float(opens));
     };
-    !metal::is_null_texture(places) ? pointed() : metal::is_null_texture(picture) ? recorded() : lit();
+    !metal::is_null_texture(places) ? pointed() : metal::is_null_texture(picture) ? guided() : lit();
 }
 
 INSTANTIATE("material_shaded", kernel, shaded, true);

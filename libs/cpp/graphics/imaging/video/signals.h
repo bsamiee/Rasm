@@ -4,6 +4,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
@@ -247,7 +248,6 @@ constexpr constant float carrier_depth = 0.625F;
 constexpr constant float burst_level = 0.2F;
 constexpr constant float2 burst_span(5.3e-6F, 7.8e-6F);
 constexpr constant float2 color_scale(0.492F, 0.877F);
-constexpr constant float3 luma_weights(0.299F, 0.587F, 0.114F);
 constexpr constant float2 secam_rest(4.25e6F, 4.40625e6F);
 constexpr constant float2 secam_deviation(2.3e5F * 1.505F / 0.492F, 2.8e5F * -1.902F / 0.877F);
 constexpr constant float secam_level = 0.115F;
@@ -519,13 +519,13 @@ struct Signal_line {
 // --- [LEVELS]
 
 static inline auto component_of(const float3 rgb) -> float3 {
-    const float luma = metal::dot(luma_weights, rgb);
+    const float luma = metal::dot(rec601_luma_weights, rgb);
     return float3(luma, color_scale * (rgb.br - luma));
 }
 
 static inline auto rgb_of(const float3 component) -> float3 {
     const float2 chroma = component.yz / color_scale;
-    return component.x + float3(chroma.y, -metal::dot(luma_weights.zx, chroma) / luma_weights.y, chroma.x);
+    return component.x + float3(chroma.y, -metal::dot(rec601_luma_weights.zx, chroma) / rec601_luma_weights.y, chroma.x);
 }
 
 static inline auto folded_level(const float level, const float limit) -> float {

@@ -178,7 +178,7 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
         const Strip_edge border = strip.met(own, scrim, branch(seed, 1U));
         const Dual<2> edge = border.distance;
         const Dual<2> left = max(thickness - held.surroundings.worn, 0.0F);
-        const Dual<2> unworn = shape_coverage(held.surroundings.worn - thickness);
+        const Dual<2> unworn = 1.0F - held.surroundings.pierced(thickness);
         const Dual<2> cover = shape_coverage(edge) * unworn;
         const Dual<2> woven = scrim(own, tile).height;
         const float mass = left.value * wound.layers.value + woven.value;

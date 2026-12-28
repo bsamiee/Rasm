@@ -53,6 +53,17 @@ template <uint Most, typename Body>
     return fold_share<Most>(count, worker, 0U, [&](const uint index, const uint) { return (body(index), index + 1U); });
 }
 
+template <uint Capacity, typename Stored, typename Seen, typename Use>
+[[gnu::always_inline]] static inline auto windowed(threadgroup Stored (&tile)[Capacity], const uint2 span, const uint2 position, const uint2 local, const uint2 size, const Seen seen, const Use use) {
+    const auto shared = [&]() __attribute__((always_inline)) {
+        const auto read = seen(position - local);
+        each_share<Capacity>(span.x * span.y, {local.y * size.x + local.x, size.x * size.y}, [&](const uint index) { tile[index] = Stored(read(uint2(index % span.x, index / span.x))); });
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+        return use([&](const uint2 tap) { return decltype(read(tap))(tile[(local.y + tap.y) * span.x + local.x + tap.x]); });
+    };
+    return ulong(span.x) * span.y <= Capacity ? shared() : use(seen(position));
+}
+
 // --- [REDUCTIONS]
 
 template <typename T, typename Reduce, typename Combine>

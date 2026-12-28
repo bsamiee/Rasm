@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "graphics/vector/drawing.hpp"
@@ -71,6 +72,21 @@ struct Bounded {
     std::string_view name;
     std::function<void(Drawing&)> draw;
     std::function<double(simd_double2)> depth;
+};
+
+struct Changed {
+    std::string_view name;
+    void (*change)(Drawing&);
+    simd_float4 bounds;
+    float margin{};
+};
+
+struct Followed {
+    std::string_view name;
+    Outline outline;
+    double whole;
+    metal_packed_float3x3 scene;
+    std::function<simd_double4(simd_double2)> place;
 };
 
 struct Hit {
@@ -239,6 +255,59 @@ auto bounded_drawings() -> std::vector<Bounded> {
              const double along = simd_reduce_max(from);
              const double aside = simd_reduce_min(from);
              return along < half_width ? -std::hypot(half_width - along, half_width - aside) : std::hypot(std::max(along - reach, 0.0), aside) - half_width;
+         }}
+    };
+}
+
+auto map() -> Drawing {
+    Drawing drawing{96U, 64U};
+    const auto box = drawing.path(Outline::rectangle(0, 0, 8, 8));
+    drawing.draw(box, drawing.solid(1, 0, 0));
+    drawing.nodes.back().transform.rows[2] = {4, 4};
+    drawing.draw(box, drawing.solid(0, 1, 0));
+    drawing.nodes.back().transform.rows[2] = {20, 4};
+    drawing.draw(drawing.path(Outline::line(std::array{simd_double2{4, 30}, simd_double2{40, 30}})), drawing.solid()).stroke =
+        drawing.stroke({.width = 3, .miter_limit = 1, .space = vector_width_space_pixels});
+    drawing.group({.clip = drawing.path(Outline::rectangle(0, 0, 60, 64))}, [&] { drawing.draw(drawing.path(Outline::rectangle(30, 40, 50, 10)), drawing.solid(0, 0, 1, 0.5F)); });
+    drawing.placements = {{.transform = {.rows = {{1, 0}, {0, 1}, {60, 2}}}, .tint = {1, 1, 1, 1}}, {.transform = {.rows = {{1, 0}, {0, 1}, {72, 2}}}, .tint = {1, 1, 1, 1}}};
+    drawing.copies({.placement_count = 2U}, [&] { drawing.draw(box, 3U); });
+    return drawing;
+}
+
+auto changes() -> std::vector<Changed> {
+    constexpr auto none = std::numeric_limits<float>::infinity();
+    return {
+        {"nothing", [](Drawing&) static {}, {none, none, -none, -none}},
+        {"a row nobody draws", [](Drawing& drawing) static { drawing.solid(0.5F); }, {none, none, -none, -none}},
+        {"a color", [](Drawing& drawing) static { drawing.paints[1].tint = {0, 1, 1, 1}; }, {20, 4, 28, 12}},
+        {"a place", [](Drawing& drawing) static { drawing.nodes[0].transform.rows[2] = {6, 7}; }, {4, 4, 14, 15}},
+        {"the order of painting", [](Drawing& drawing) static { std::ranges::rotate(drawing.nodes.begin(), drawing.nodes.begin() + 1, drawing.nodes.begin() + 3); }, {4, 4, 12, 12}},
+        {"a node below all others",
+            [](Drawing& drawing) static {
+                drawing.draw(drawing.path(Outline::rectangle(50, 2, 4, 4)), 0U);
+                std::ranges::rotate(drawing.nodes, std::prev(drawing.nodes.end()));
+            },
+            {50, 2, 54, 6}},
+        {"a node gone", [](Drawing& drawing) static { drawing.nodes.erase(drawing.nodes.begin() + 1); }, {20, 4, 28, 12}},
+        {"a line sized in pixels", [](Drawing& drawing) static { drawing.strokes[0].width = 4; }, {4, 30, 40, 30}, 2 * std::numbers::sqrt2_v<float>},
+        {"a node within its clip", [](Drawing& drawing) static { drawing.nodes[4].transform.rows[2] = {4, 0}; }, {30, 40, 60, 50}},
+        {"one of its copies", [](Drawing& drawing) static { drawing.placements[1].transform.rows[2] = {74, 5}; }, {72, 2, 82, 13}}
+    };
+}
+
+auto followed_strokes() -> std::vector<Followed> {
+    constexpr simd_double2 center{24, 23};
+    constexpr double radius = 15;
+    constexpr metal_packed_float3x3 plain{.c0 = {.x = 1, .y = 0, .z = 0}, .c1 = {.x = 0, .y = 1, .z = 0}, .c2 = {.x = 0, .y = 0, .z = 1}};
+    constexpr metal_packed_float3x3 mirrored{.c0 = {.x = -1, .y = 0, .z = 0}, .c1 = {.x = 0, .y = 1, .z = 0}, .c2 = {.x = 48, .y = 0, .z = 1}};
+    const auto line = Outline::line(std::array{simd_double2{6, 20}, simd_double2{42, 20}});
+    return {
+        {"line", line, 36, plain, [](simd_double2 at) static { return simd_double4{at.x - 6, 20 - at.y, 1, 0}; }},
+        {"line in a view that mirrors it", line, 36, mirrored, [](simd_double2 at) static { return simd_double4{42 - at.x, 20 - at.y, -1, 0}; }},
+        {"circle", Outline::circle(center, radius), 2 * std::numbers::pi * radius, plain, [=](simd_double2 at) {
+             const simd_double2 from = at - center;
+             const double turn = std::atan2(from.y, from.x);
+             return simd_double4{radius * (turn < 0 ? turn + 2 * std::numbers::pi : turn), simd_length(from) - radius, -std::sin(turn), std::cos(turn)};
          }}
     };
 }
@@ -459,6 +528,33 @@ TEST_CASE("A luminosity mask takes the value of its backdrop where it has no art
     });
 }
 
+TEST_CASE("A mask of colors weighs them as PDF, as CSS or as its group says", "[gpu][vector]") {
+    struct Weighed {
+        vector_mask_source source;
+        packed_float3 weights;
+        simd_double3 share;
+        bool light;
+    };
+
+    const auto [source, weights, share, light] = GENERATE(values<Weighed>(
+        {{vector_mask_source_luminosity, {.x = 0, .y = 0, .z = 0}, {0.3, 0.59, 0.11}, false},
+            {vector_mask_source_luminance, {.x = 0, .y = 0, .z = 0}, {0.2126, 0.7152, 0.0722}, true},
+            {vector_mask_source_luminosity, {.x = 1, .y = 0, .z = 0}, {1, 0, 0}, false},
+            {vector_mask_source_luminance, {.x = 0, .y = 0.5F, .z = 0.5F}, {0, 0.5, 0.5}, true}}));
+    CAPTURE(source, weights.x, weights.y);
+    constexpr simd_double3 color{0.2, 0.6, 0.9};
+    const auto linear = [](double encoded) static { return encoded > 0.04045 ? std::pow((encoded + 0.055) / 1.055, 2.4) : encoded / 12.92; };
+    const auto expected = static_cast<float>(simd_dot(share, light ? simd_double3{linear(color.x), linear(color.y), linear(color.z)} : color));
+    Drawing drawing{16U, 16U};
+    drawing.encoding = {.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_srgb};
+    const auto sheet = drawing.path(Outline::rectangle(0, 0, 16, 16));
+    drawing.group({.clip = vector_none, .mask_source = source, .mask_count = 1U, .mask_weights = weights}, [&] {
+        drawing.draw(sheet, drawing.solid(static_cast<float>(color.x), static_cast<float>(color.y), static_cast<float>(color.z)));
+        drawing.draw(sheet, drawing.solid());
+    });
+    check_colors(drawing, [=](float, float) { return std::array{expected, expected, expected, expected}; }, Tolerance{.absolute = 1e-4});
+}
+
 TEST_CASE("Masks inside masks multiply their opacity over the area all shapes share", "[gpu][vector]") {
     Drawing drawing{12U, 8U, simd_float4{0, 0, 1, 0.25F}};
     drawing.group({.clip = vector_none, .mask_count = 3U}, [&] {
@@ -567,6 +663,9 @@ TEST_CASE("Copies made by a step turn and shrink with their stroke", "[gpu][vect
     const auto step = simd_float(shrink * simd_double2{std::cos(turn), std::sin(turn)});
     const auto line = drawing.path(Outline::line(std::array{simd_double2{8, 0}, simd_double2{28, 0}}));
     const vector_instances stated{.step = {.rows = {{step.x, step.y}, {-step.y, step.x}, {0, 0}}}, .step_count = copies};
+    drawing.view.first_node = GENERATE(0U, 1U);
+    drawing.view.node_count = drawing.view.first_node;
+    CAPTURE(drawing.view.first_node);
     drawing.copies(stated, [&] { drawing.draw(line, drawing.solid()).stroke = drawing.stroke({.width = 1.5F}); }).transform.rows[2] = {32, 32};
     check_alpha(
         drawing,
@@ -791,6 +890,74 @@ TEST_CASE("A hundred thousand filled and stroked shapes draw", "[gpu][vector]") 
     CHECK_THAT(cells, RangeEquals(std::vector(across * down, 0.5625F), Tolerance{.absolute = 0.005}));
 }
 
+// --- [CHANGES]
+
+TEST_CASE("A change covers all that looks different and nothing else", "[vector]") {
+    const auto [name, change, bounds, margin] = GENERATE(from_range(changes()));
+    CAPTURE(name);
+    const auto written = [](const Drawing& drawing, const void* previous, vector_change* changed) static {
+        const auto stated = drawing.stated();
+        std::vector<std::byte> block(vector_drawing_write(&stated, nullptr, nullptr, nullptr, 0U, nullptr));
+        REQUIRE(vector_drawing_write(&stated, previous, changed, block.data(), block.size(), nullptr) == block.size());
+        return block;
+    };
+    auto drawing = map();
+    const auto before = written(drawing, nullptr, nullptr);
+    change(drawing);
+    vector_change found{};
+    written(drawing, before.data(), &found);
+    CAPTURE(found.bounds.x, found.bounds.y, found.bounds.z, found.bounds.w);
+    CHECK(simd_equal(simd_float4(found.bounds), bounds));
+    CHECK(Tolerance{.absolute = 1e-5}(found.margin, margin));
+}
+
+TEST_CASE("After a change, drawing the part of the view that shows it leaves the whole picture right", "[gpu][vector]") {
+    const auto [name, change, bounds, margin] = GENERATE(from_range(changes()));
+    CAPTURE(name);
+    @autoreleasepool {
+        auto drawing = map();
+        drawing.view.transform = {.c0 = {.x = 1.5F, .y = 0.2F, .z = 0.001F}, .c1 = {.x = -0.1F, .y = 1.25F, .z = 0}, .c2 = {.x = -9.25F, .y = -3.5F, .z = 1}};
+        drawing.view.background = {0.2F, 0.3F, 0.4F, 1};
+        const Canvas canvas{drawing.view.extent[0], drawing.view.extent[1]};
+        const auto picture = canvas.picture(drawing);
+        const auto target = canvas.target();
+        Canvas::prepare(*picture, std::span{&drawing.view, 1UZ});
+        Canvas::draw(*picture, {.color = target});
+        change(drawing);
+        const auto stated = drawing.stated();
+        vector_change changed{};
+        test::vector::done([&](void** error) { return vector_picture_update(picture.get(), &stated, &changed, error); });
+        const auto part = vector_view_changed(drawing.view, changed);
+        const auto pixels = part.extent[0] * part.extent[1];
+        CHECK(pixels < drawing.view.extent[0] * drawing.view.extent[1] / 2U);
+        std::ranges::for_each(std::views::repeat(part, pixels > 0U ? 1 : 0), [&](const vector_view& shown) {
+            Canvas::prepare(*picture, std::span{&shown, 1UZ});
+            Canvas::draw(*picture, {.color = target});
+        });
+        CHECK_THAT(Canvas::texels(target) | std::views::join, RangeEquals(rendered(drawing) | std::views::join, Tolerance{.absolute = 0.002}));
+    }
+}
+
+TEST_CASE("Bristles stay as drawn when a path is added below", "[gpu][vector]") {
+    Drawing drawing{48U, 32U};
+    const auto painted = [&] {
+        const auto pixels = rendered(drawing);
+        return pixels | std::views::drop(8 * 48) | std::ranges::to<std::vector>();
+    };
+    drawing.draw(drawing.path(Outline::line(std::array{simd_double2{8, 20}, simd_double2{28, 20}})), drawing.solid()).stroke =
+        drawing.stroke({.width = 12, .end = {.cap = vector_cap_brushed}, .bristle_width = 0.75F, .bristle_length = 12});
+    const auto alone = painted();
+    drawing.draw(drawing.path(Outline::rectangle(0, 0, 8, 6)), drawing.solid());
+    drawing.nodes.back().id = 9U;
+    std::ranges::rotate(drawing.nodes, std::prev(drawing.nodes.end()));
+    std::ranges::rotate(drawing.paths, std::prev(drawing.paths.end()));
+    std::ranges::rotate(drawing.verbs, drawing.verbs.begin() + 2);
+    std::ranges::rotate(drawing.points, drawing.points.begin() + 2);
+    drawing.shapes[0].path = 1U;
+    drawing.shapes[1].path = 0U;
+    CHECK_THAT(painted() | std::views::join, RangeEquals(alone | std::views::join, exact));
+}
+
 // --- [RESULTS]
 
 TEST_CASE("One draw fills color, coverage whatever the opacity, and the names of nodes", "[gpu][vector]") {
@@ -818,7 +985,7 @@ TEST_CASE("One draw fills color, coverage whatever the opacity, and the names of
             CHECK(Tolerance{.absolute = 0.012}(share[0], overlap(x, 2.5F, 11.25F)));
         });
         const auto named = std::array{0UZ, 4UZ, 6UZ, 10UZ, 12UZ} | std::views::transform([&](std::size_t column) { return names[4UZ * 16UZ + column]; });
-        CHECK_THAT(named, RangeEquals(std::array<std::uint32_t, 5>{vector_none, 1U, 2U, 2U, vector_none}));
+        CHECK_THAT(named, RangeEquals(std::array<std::uint32_t, 5>{0U, 1U, 2U, 2U, 0U}));
     }
 }
 
@@ -856,6 +1023,35 @@ TEST_CASE("Distance, direction and coverage are those of the outline all nodes l
             CHECK(std::abs(found.x - std::clamp(expected, -reach, reach)) < 0.02);
             CHECK(std::abs(found.w - share_of(corner, [&](simd_double2 at) { return depth(at) < 0; })) < 0.04);
             CHECK((std::abs(expected) > reach - 0.1 || std::abs(depth(corner + 0.5 - found.x * found.yz)) < 0.03));
+        });
+    }
+}
+
+TEST_CASE("A stroke answers with the way along it, the way off its middle, its half width and its heading", "[gpu][vector]") {
+    constexpr std::uint32_t side = 48;
+    constexpr double half_width = 3;
+    const auto [name, outline, whole, scene, place] = GENERATE(from_range(followed_strokes()));
+    CAPTURE(name);
+    @autoreleasepool {
+        Drawing drawing{side, side};
+        drawing.draw(drawing.path(outline), drawing.solid()).stroke = drawing.stroke({.width = 2 * static_cast<float>(half_width)});
+        drawing.view.transform = scene;
+        drawing.view.strokes = 1U;
+        const Canvas canvas{side, side};
+        const auto picture = canvas.picture(drawing);
+        const auto target = canvas.target();
+        Canvas::prepare(*picture, std::span{&drawing.view, 1UZ});
+        Canvas::draw(*picture, {.stroke = target});
+        const auto texels = Canvas::texels(target);
+        std::ranges::for_each(std::views::indices(side * side), [&](std::uint32_t pixel) {
+            const auto expected = place(simd_double2{pixel % side + 0.5, pixel / side + 0.5});
+            const auto [along, away, half, heading] = texels[pixel];
+            const bool inside = std::abs(expected.y) < half_width - 0.01 && expected.x > 0.5 && expected.x < whole - 0.5;
+            const bool beyond = std::abs(expected.y) > half_width + 0.01 || expected.x < -half_width - 0.01 || expected.x > whole + half_width + 0.01;
+            CAPTURE(pixel % side, pixel / side, along, away, half, heading, expected.x, expected.y);
+            CHECK((!inside || (std::abs(along - expected.x) < 0.02 && std::abs(away - expected.y) < 0.02 && std::abs(half - half_width) < 0.001)));
+            CHECK((!inside || (std::abs(std::cos(heading) - expected.z) < 0.01 && std::abs(std::sin(heading) - expected.w) < 0.01)));
+            CHECK((!beyond || (along == 0 && away == 0 && half == 0 && heading == 0)));
         });
     }
 }

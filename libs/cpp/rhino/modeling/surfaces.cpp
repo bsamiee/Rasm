@@ -223,7 +223,7 @@ auto arguments_of(const rhino_loft& loft) -> std::expected<CArgsRhinoLoftEx, val
 auto make_loft(std::span<const rhino_loft_section> sections, CArgsRhinoLoftEx arguments, std::int32_t& refused) -> std::expected<std::vector<std::unique_ptr<ON_Geometry>>, values::Rhino_error> {
     Geometry_output<ON_Geometry> made;
     return values::require(sections.size() >= 2U, values::Rhino_error::out_of_range)
-        .and_then([&] { return traverse(sections, values::naming(refused, loft_curve_of)); })
+        .and_then([&] { return traverse(sections, loft_curve_of, values::naming(refused)); })
         .and_then([&](const std::vector<std::unique_ptr<const CRhinoLoftCurve>>& curves) {
             const bool start_edge = curves.front()->m_trim != nullptr;
             const bool end_edge = curves.back()->m_trim != nullptr;
@@ -383,7 +383,7 @@ auto unroll_marks(std::span<const ON_Geometry* const> marked, std::int32_t& refu
                 });
         });
     };
-    return values::bounded_count<int>(marked.size()).and_then([&](int count) { return each(std::views::indices(count), values::naming(refused, append)); }).transform([&] { return std::move(marks); });
+    return values::bounded_count<int>(marked.size()).and_then([&](int count) { return each(std::views::indices(count), append, values::naming(refused)); }).transform([&] { return std::move(marks); });
 }
 
 auto unroll(const ON_Geometry& source, double absolute, double relative, const Unroll_marks& marks, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {

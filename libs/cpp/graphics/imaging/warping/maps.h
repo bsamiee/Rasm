@@ -187,7 +187,7 @@ typedef struct Warp_face {
 
 static_assert(sizeof(Warp_map) == 20U && alignof(Warp_map) == 4U && sizeof(Warp_rows) == 24U);
 static_assert(sizeof(Warp_homography) == 84U && sizeof(Warp_lens) == 180U && sizeof(Warp_picture) == 120U && sizeof(Warp_motion) == 72U && sizeof(Warp_polar) == 88U);
-static_assert(sizeof(Warp_waves) == 96U && sizeof(Warp_turbulence) == 208U && sizeof(Warp_edges) == 32U);
+static_assert(sizeof(Warp_waves) == 96U && sizeof(Warp_turbulence) == sizeof(field_noise) + 28U && sizeof(Warp_edges) == 32U);
 static_assert(sizeof(Warp_ripple) == 32U && sizeof(Warp_pole) == 24U && sizeof(Warp_face) == 128U);
 static_assert(__builtin_offsetof(Warp_picture, plane) == 24U && __builtin_offsetof(Warp_picture, farthest) == 96U && __builtin_offsetof(Warp_motion, field) == 32U);
 
@@ -260,16 +260,17 @@ static inline auto shared_move(const float2 still, const Warp_point moved, const
     return {!seen ? still : share == 1.0F ? moved.at : partial, metal::mix(1.0F, seen ? moved.coverage : 0.0F, metal::min(metal::abs(share), 1.0F)), seen ? share * moved.delay : 0.0F};
 }
 
-static inline auto warp_edged(const Warp_map map, const Warp_point reached, const float2 middle, const float2 extent) -> Warp_point {
+static inline auto warp_edged(const Warp_map map, const Warp_point reached, const float2 middle, const float2 reach, const float2 extent) -> Warp_point {
     const auto along = [&](const warp_edge edge, const int axis) -> float2 {
         const float size = extent[axis];
         const float at = reached.at[axis];
         const float turn = at - 2.0F * size * metal::floor(at / (2.0F * size));
+        const float held = metal::min(middle[axis] + reach[axis], size) - metal::max(middle[axis] - reach[axis], 0.0F);
         switch (edge) {
         case warp_edge_open:
             return float2(at, 1.0F);
         case warp_edge_black:
-            return float2(at, metal::saturate(0.5F + metal::min(at, size - at)));
+            return float2(metal::clamp(at, -0.5F, size + 0.5F), metal::saturate(held / (2.0F * reach[axis])));
         case warp_edge_clamp:
             return float2(metal::clamp(at, 0.0F, size), 1.0F);
         case warp_edge_periodic:
@@ -505,7 +506,7 @@ static inline auto warp_moved(const Warp_waves waves, const Warp_site site) -> W
 }
 
 [[gnu::always_inline]] static inline auto warp_moved(const Warp_turbulence turbulence, const Warp_site site) -> Warp_point {
-    const float2 offset = site.offset_from(0.5F);
+    const float2 offset = site.offset_from(float2(0.5F));
     const field_noise noise = turbulence.noise;
     const Field_site place(Surface_location{float3(offset.x, -offset.y, 0.0F), float3(0.0F), float3(0.0F)});
     const auto pair = [&](const uint draw) { return lanes_of<2, float>([&](const int axis) { return with<&field_noise::seed>(noise, branch(noise.seed, draw + uint(axis))).share(place).value; }); };
@@ -517,7 +518,7 @@ static inline auto warp_moved(const Warp_waves waves, const Warp_site site) -> W
 static inline auto warp_moved(const Warp_edges edges, const Warp_site site) -> Warp_point {
     const float down = site.at.y / site.extent.y;
     const float2 rolled = 1.0F - metal::smoothstep(0.0F, metal::max(edges.band, FLT_EPSILON), float2(down, 1.0F - down));
-    return site.moved(float2(site.offset_from(0.5F).x * edges.pinch * (rolled.x + rolled.y), edges.curl * (rolled.x - rolled.y)));
+    return site.moved(float2(site.offset_from(float2(0.5F)).x * edges.pinch * (rolled.x + rolled.y), edges.curl * (rolled.x - rolled.y)));
 }
 
 // --- [LISTED_MAPS]
@@ -645,12 +646,20 @@ struct Warp_chain {
             sites[index] = {next.at, still.coverage * next.coverage, still.delay + next.delay};
             return sites;
         });
-        const auto kept = fold(Steps<uint(Sites)>(map.across != warp_edge_open || map.down != warp_edge_open ? uint(Sites) : 0U),
-            reached,
-            [&](const uint index, metal::array<Warp_point, Sites> sites) __attribute__((always_inline)) {
-                sites[index] = warp_edged(map, reached[index], reached[0].at, extent);
-                return sites;
-            });
+        const auto covered = [&]() __attribute__((always_inline)) {
+            if constexpr (Sites == 5U) {
+                const Warp_place place = warp_place(reached, period);
+                return float4(place.at, metal::max(0.5F * (metal::abs(place.stretch[0]) + metal::abs(place.stretch[1])), 0x1p-10F));
+            } else {
+                return float4(reached[0].at, float2(0.5F));
+            }
+        };
+        const bool ends = map.across != warp_edge_open || map.down != warp_edge_open;
+        const float4 pixel = ends ? covered() : float4(0.0F);
+        const auto kept = fold(Steps<uint(Sites)>(ends ? uint(Sites) : 0U), reached, [&](const uint index, metal::array<Warp_point, Sites> sites) __attribute__((always_inline)) {
+            sites[index] = warp_edged(map, reached[index], pixel.xy, pixel.zw, extent);
+            return sites;
+        });
         if constexpr (Sites == 5U) {
             const bool turns = posed && map.kind == warp_map_code_lens && map.share == 1.0F && map.fields == 0U;
             const auto seen = [&]() __attribute__((always_inline)) {

@@ -270,11 +270,11 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto effect_precipitation_plan(const effect_precipitation_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::effects::planned(*scene, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
+}
+
 }

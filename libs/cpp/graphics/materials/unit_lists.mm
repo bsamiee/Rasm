@@ -1003,34 +1003,33 @@ auto prepared(const material_design& design, std::optional<const material_instan
 }
 
 }
-}
 
 // --- [INTERFACE]
 
-auto material_design_units_read(const material_design* design,
+extern "C" auto material_design_units_read(const material_design* design,
     const material_instance* _Nullable instance,
     const material_unit_request* request,
     material_unit_list* list,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return graphics::materials::answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
+    return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         const auto stated = data::outcomes::borrowed(instance);
-        return graphics::materials::prepared(*design, stated, *request).and_then([&](const auto& held) {
+        return prepared(*design, stated, *request).and_then([&](const auto& held) {
             const auto& [library, record] = held;
-            return graphics::materials::set_out(library, record, *request, stated ? stated->object : 0U).transform([&](const graphics::materials::Set_units& found) {
-                graphics::materials::write(record, found, graphics::materials::counted(found.units, found.corners, request->saw), *list);
+            return set_out(library, record, *request, stated ? stated->object : 0U).transform([&](const Set_units& found) {
+                write(record, found, counted(found.units, found.corners, request->saw), *list);
             });
         });
     }));
 }
 
-auto material_design_starts_read(const material_design* design,
+extern "C" auto material_design_starts_read(const material_design* design,
     const material_instance* _Nullable instance,
     const material_unit_request* request,
     material_unit_start* _Nullable starts,
     size_t capacity,
     size_t* count,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return graphics::materials::answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
+    return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         constexpr std::array landings{material_landing_ends, material_landing_joint, material_landing_middle};
         const auto stated = data::outcomes::borrowed(instance);
         const auto measured = [&](const auto& held) {
@@ -1038,10 +1037,9 @@ auto material_design_starts_read(const material_design* design,
             const auto beside = [&](material_landing up) { return landings | std::views::transform([up](material_landing along) { return std::pair{up, along}; }); };
             return data::outcomes::traverse(landings | std::views::transform(beside) | std::views::join, [&](const auto& landing) {
                 const auto [up, along] = landing;
-                return graphics::materials::set_out(library, graphics::materials::landed(record, along, up), *request, stated ? stated->object : 0U)
-                    .transform([&](const graphics::materials::Set_units& found) {
-                        return graphics::materials::start_of(found, graphics::materials::counted(found.units, found.corners, request->saw), along, up);
-                    });
+                return set_out(library, landed(record, along, up), *request, stated ? stated->object : 0U).transform([&](const Set_units& found) {
+                    return start_of(found, counted(found.units, found.corners, request->saw), along, up);
+                });
             });
         };
         const auto walled = [&](const auto& held) {
@@ -1051,8 +1049,10 @@ auto material_design_starts_read(const material_design* design,
             std::ranges::copy(found | std::views::take(starts != nullptr ? capacity : 0UZ), viewed(starts, capacity).begin());
             *count = found.size();
         };
-        return graphics::materials::prepared(*design, stated, *request).and_then(walled).transform(give);
+        return prepared(*design, stated, *request).and_then(walled).transform(give);
     }));
+}
+
 }
 
 #pragma clang assume_nonnull end

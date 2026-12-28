@@ -6,6 +6,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "domain.hpp"
+#include "graphics/scheduling/outcome.hpp"
 #include "world.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -83,10 +84,12 @@ using graphics::simulation::Waves;
 
 namespace graphics::simulation {
 
-// --- [SCENE] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SCENE]
 
 auto Waves::open(const simulation_domain& domain, float cell) -> std::expected<Waves, Failure> {
-    return valid({bounded(domain), {.holds = cell > 0.0F, .reason = "a cell is above zero"}}).and_then([&] { return allocatable(resolved(domain, cell)); }).transform([&](MTLSize cells) {
+    return scheduling::valid({bounded(domain), {.holds = cell > 0.0F, .reason = "a cell is above zero"}}).and_then([&] { return allocatable(resolved(domain, cell)); }).transform([&](MTLSize cells) {
         return Waves{domain, cells};
     });
 }
@@ -121,7 +124,7 @@ auto Waves::joined(const Scene& held, const Scene& next) const -> Scene {
     return both;
 }
 
-// --- [STEPS] ---------------------------------------------------------------------------
+// --- [STEPS]
 
 auto Waves::called(const Scene& scene, double interval) const -> Call {
     Call call{
@@ -154,7 +157,7 @@ auto Waves::solved(Step& step, const Scene& scene, const State& before, double i
     });
 }
 
-// --- [FIELDS] --------------------------------------------------------------------------
+// --- [FIELDS]
 
 auto Waves::field(const State& state, simulation_wave_quantity quantity, double time, std::uint32_t slot) const -> std::expected<field_picture, Failure> {
     struct Row {
@@ -181,24 +184,25 @@ auto Waves::field(const State& state, simulation_wave_quantity quantity, double 
             return volume;
         });
     };
-    return valid({{.holds = quantity < simulation_wave_quantities, .reason = "a quantity is one simulation_wave_quantity lists"}}).and_then(read);
+    return scheduling::valid({{.holds = quantity < simulation_wave_quantities, .reason = "a quantity is one simulation_wave_quantity lists"}}).and_then(read);
 }
 
-}
+// --- [INTERFACE]
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-auto simulation_waves_create(simulation_world* world, const simulation_domain* domain, float cell, const simulation_wave_scene* scene, simulation_waves** waves, void** error) noexcept
+extern "C" auto simulation_waves_create(simulation_world* world, const simulation_domain* domain, float cell, const simulation_wave_scene* scene, simulation_waves** waves, void** error) noexcept
     -> scheduling_status {
     return reported(error, [&] { return Waves::open(*domain, cell).and_then([&](Waves solver) { return created(*world, std::move(solver), *scene, waves); }); });
 }
 
-auto simulation_waves_edit(simulation_waves* waves, const simulation_wave_scene* scene, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_waves_edit(simulation_waves* waves, const simulation_wave_scene* scene, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return waves->held.edit(*scene); });
 }
 
-auto simulation_waves_field_read(const simulation_waves* waves, const simulation_frame* frame, simulation_wave_quantity quantity, field_picture* volume, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_waves_field_read(const simulation_waves* waves, const simulation_frame* frame, simulation_wave_quantity quantity, field_picture* volume, void** error) noexcept
+    -> scheduling_status {
     return reported(error, [&] { return waves->held.read(*frame, quantity, *volume); });
 }
 
-auto simulation_waves_destroy(simulation_waves* _Nullable waves) noexcept -> void { std::default_delete<simulation_waves>{}(waves); }
+extern "C" auto simulation_waves_destroy(simulation_waves* _Nullable waves) noexcept -> void { std::default_delete<simulation_waves>{}(waves); }
+
+}

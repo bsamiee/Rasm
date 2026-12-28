@@ -7,9 +7,12 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private final class BurningFilm: Sendable {
+private final class RunningFilm: Sendable {
     let stream = Pass.Plan.Stream()
-    let shown = Mutex<(process: Film_process, seconds: Double)?>(nil)
+    let scene: any MTLTexture
+    let shown = Mutex<(process: Film_process, seconds: Double, scene: Double)?>(nil)
+
+    init(scene: any MTLTexture) { self.scene = scene }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -26,18 +29,22 @@ extension FilmPhotograph: ComputeEffect {
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let (scene, encoding) = try textures.working(.linear, in: frame, into: &graph)
-        let burning = try textures.session.resources(of: Self.self, for: scene.pixelFormat, in: graph) { _ in BurningFilm() }
-        let picture = try graph.effectTexture(like: scene, format: .rgba16Float, label: "Effects.Film")
+        let (light, encoding) = try textures.working(.linear, in: frame, into: &graph)
+        let film = try textures.session.resources(of: Self.self, for: (light.width, light.height), in: graph) { allocator throws(RenderingError) in
+            RunningFilm(scene: try allocator.texture(width: light.width, height: light.height, pixelFormat: .rgba16Float, label: "Effects.Film.Scene"))
+        }
+        let picture = try graph.effectTexture(like: light, format: .rgba16Float, label: "Effects.Film")
         let photograph = with { film in
             film.seconds += frame.context.time
             film.process.working = encoding.encoding.gamut
         }
-        let (process, seconds) = (photograph.process, photograph.seconds)
-        let last = graph.isPrepared(burning) ? nil : burning.shown.withLock(\.self)
+        let (process, seconds, scene) = (photograph.process, photograph.seconds, sceneTime(at: frame.context.time))
+        let last = graph.isPrepared(film) ? nil : film.shown.withLock(\.self)
+        let isHeld = last.map { last in last.scene == scene && ((stop?.stood(at: seconds) ?? 0) > 0 || gauge.rate != 0 && last.seconds != seconds) } ?? false
         let before = last.flatMap { last in identical(last.process, process) ? last.seconds : nil } ?? .infinity
-        try graph.encode(photograph.plan(reading: [.scene: .texture(scene)], writing: [.picture: .texture(picture)], stream: burning.stream, after: before))
-        graph.onSubmission(of: burning) { burning.shown.withLock { shown in shown = (process, seconds) } }
+        try graph.encode(isHeld ? [] : ImagePresentation.copy(light, into: film.scene))
+        try graph.encode(photograph.plan(reading: [.scene: .texture(film.scene)], writing: [.picture: .texture(picture)], stream: film.stream, after: before))
+        graph.onSubmission(of: film) { film.shown.withLock { shown in shown = (process, seconds, scene) } }
         try textures.present(picture, as: encoding, in: frame, into: &graph)
     }
 }

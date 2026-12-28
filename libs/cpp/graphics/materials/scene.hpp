@@ -15,14 +15,6 @@ enum { material_path_steps = 16, material_stored_paths = 1U << 19U, material_sha
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
-using metal_layered_texture = metal::texture2d_array<float, metal::access::sample>;
-#else
-struct metal_layered_texture {
-    uint64_t handle;
-};
-#endif
-
 // --- [SURROUNDINGS]
 
 struct material_sky_cell {
@@ -69,7 +61,11 @@ struct material_vertex {
 
 struct material_part {
     material_texel uniform_texel MEANING("Rows every texel shares");
-    metal_layered_texture rows MEANING("Rows that vary, one slice each");
+#ifdef __METAL_VERSION__
+    metal::texture2d_array<float, metal::access::sample> rows MEANING("Rows that vary, one slice each");
+#else
+    uint64_t rows;
+#endif
     uint64_t varying MEANING("Bit of every row of the texel the maps hold, in the order of their slices");
     DEVICE_POINTER(material_vertex) vertices;
     DEVICE_POINTER(material_strand_point) points MEANING("Control points of Catmull-Rom strands");

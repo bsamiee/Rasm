@@ -369,17 +369,17 @@ auto slots_of(const Rows& rows) -> std::vector<field_picture_slot> { return rows
 
 auto pictures(const simulation_particle_step& step) -> std::expected<std::vector<field_picture_slot>, scheduling_refusal> { return lowered(step).transform(pictures_of); }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto simulation_particles_plan(const simulation_particle_step* step, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::simulation::planned(*step, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*step, *request); }, storage, size, refusal);
 }
 
 extern "C" auto simulation_particles_pictures_read(const simulation_particle_step* step, field_picture_slot* slots, std::size_t count) noexcept -> std::size_t {
-    return graphics::simulation::named([&] { return graphics::simulation::pictures(*step); }, slots, count);
+    return named([&] { return pictures(*step); }, slots, count);
 }
 
-extern "C" auto simulation_particle_reading_type() noexcept -> const field_type* { return graphics::simulation::particle_fields.data(); }
+extern "C" auto simulation_particle_reading_type() noexcept -> const field_type* { return particle_fields.data(); }
+
+}

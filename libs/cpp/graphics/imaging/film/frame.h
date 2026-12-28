@@ -64,7 +64,7 @@ typedef struct SUBJECT(form) Film_frame {
 
 typedef struct SUBJECT(form) Film_span {
     int32_t first MEANING("Frame it begins at");
-    uint32_t count MEANING("Frames it lasts, 0 to the end of the reel");
+    uint32_t count MEANING("Frames it lasts, 0 to the end of the reel. A span of zeros holds for the whole reel, the frames before its first one included");
     float fade PARAMETER(parameter_unit_one, 0.0F, 1.0e+5F, "Frames over which it comes in, and over which it goes") USUAL(0.0F, 48.0F);
 
 #ifdef __METAL_VERSION__
@@ -86,10 +86,9 @@ static_assert(sizeof(Film_span) == 12U && alignof(Film_span) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
-static inline uint32_t imaging_film_draws(const Film_frame frame, const uint32_t stream) { return mixed_word(mixed_word(mixed_word(frame.reel ^ 0x9E3779B9U) ^ (uint32_t)frame.stage) ^ stream); }
+static inline uint32_t imaging_film_draws(const Film_frame frame, const uint32_t stream) {
+    return mixed_word(mixed_word(mixed_word(frame.reel ^ 0x9E3779B9U) ^ STATIC_CAST(uint32_t, frame.stage)) ^ stream);
+}
 
 static inline float imaging_film_drift(const Film_frame frame, const uint32_t stream, const float pace) { return drift_at(imaging_film_draws(frame, stream), frame.index, frame.gauge.rate, pace); }
 
@@ -97,20 +96,20 @@ static inline float imaging_film_drift(const Film_frame frame, const uint32_t st
 
 static inline int32_t film_frame_index(const Film_gauge gauge, const double seconds) {
     const double farthest = 2147483647.0;
-    const double frames = seconds * (double)(gauge.rate < 0.0F ? -gauge.rate : gauge.rate) + 0.00390625;
+    const double frames = seconds * STATIC_CAST(double, gauge.rate < 0.0F ? -gauge.rate : gauge.rate) + 0.00390625;
     const double held = frames < -farthest ? -farthest : frames < farthest ? frames : farthest;
-    const int32_t whole = (int32_t)held;
-    const int32_t index = held < (double)whole ? whole - 1 : whole;
+    const int32_t whole = STATIC_CAST(int32_t, held);
+    const int32_t index = held < STATIC_CAST(double, whole) ? whole - 1 : whole;
     return gauge.rate < 0.0F ? -index : index;
 }
 
 static inline double imaging_film_stood(const imaging_film_stop stop, const double seconds) {
-    const double since = seconds > (double)stop.start ? seconds - (double)stop.start : 0.0;
-    return stop.length > 0.0F && since > (double)stop.length ? (double)stop.length : since;
+    const double since = seconds > STATIC_CAST(double, stop.start) ? seconds - STATIC_CAST(double, stop.start) : 0.0;
+    return stop.length > 0.0F && since > STATIC_CAST(double, stop.length) ? STATIC_CAST(double, stop.length) : since;
 }
 
 static inline float imaging_film_crawled(const imaging_film_stop stop, const double seconds) {
-    return stop.settling > 0.0F ? -stop.crawl * stop.settling * __builtin_expm1f(-(float)imaging_film_stood(stop, seconds) / stop.settling) : 0.0F;
+    return stop.settling > 0.0F ? -stop.crawl * stop.settling * __builtin_expm1f(-STATIC_CAST(float, imaging_film_stood(stop, seconds)) / stop.settling) : 0.0F;
 }
 
 static inline Film_gauge imaging_film_gauge_covering(const Film_gauge gauge, const packed_float2 picture) {
@@ -122,8 +121,8 @@ static inline Film_gauge imaging_film_gauge_covering(const Film_gauge gauge, con
 }
 
 static inline Film_frame film_frame_shown(const Film_gauge gauge, const uint32_t width, const uint32_t height, const double seconds) {
-    const float pixel = gauge.picture.x / (float)width;
-    const packed_float2 picture = {gauge.picture.x, pixel * (float)height};
+    const float pixel = gauge.picture.x / STATIC_CAST(float, width);
+    const packed_float2 picture = {gauge.picture.x, pixel * STATIC_CAST(float, height)};
     const Film_frame shown = {
         .gauge = imaging_film_gauge_covering(gauge, picture),
         .stage = film_stage_code_print,
@@ -153,7 +152,6 @@ static inline Film_frame imaging_film_frame_printed(const Film_frame negative, c
 }
 
 #endif
-#pragma clang diagnostic pop
 
 #ifdef __METAL_VERSION__
 
@@ -214,7 +212,8 @@ inline auto Film_frame::shown(const float4 color, const float3 held, const float
 inline auto Film_span::level(const float frames) const -> float {
     const float since = frames - float(first) + 0.5F;
     const float inside = count > 0U ? metal::min(since, float(count) - since) : since;
-    return fade > 0.0F ? metal::saturate(inside / fade) : float(inside >= 0.0F);
+    const bool endless = first == 0 && count == 0U && fade == 0.0F;
+    return fade > 0.0F ? metal::saturate(inside / fade) : float(endless || inside >= 0.0F);
 }
 
 #endif

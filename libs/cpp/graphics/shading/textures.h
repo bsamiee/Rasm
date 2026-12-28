@@ -219,9 +219,10 @@ static inline auto clamped_window(const metal::texture2d<T, metal::access::read>
 
 static inline auto sampled_normal(const metal::texture2d<float, metal::access::read> normals, const uint2 at) -> float3 { return safe_normalize(read_or(normals, at, float4(0.0F)).xyz, 1e-6F); }
 
-static inline auto same_chart(const metal::texture2d<uint, metal::access::read> charts, const uint2 pixel) {
+template <typename T>
+static inline auto same_chart(const metal::texture2d<T, metal::access::read> charts, const uint2 pixel) {
     const bool mapped = !metal::is_null_texture(charts);
-    const uint chart = mapped ? charts.read(pixel).x : 0U;
+    const T chart = mapped ? charts.read(pixel).x : T(0);
     return [=](const uint2 neighbor) { return !mapped || chart == charts.read(neighbor).x; };
 }
 

@@ -90,7 +90,7 @@ typedef struct SUBJECT(form) material_yarn {
     float core_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a crest wear laid bare down to them");
     float dye_depth PARAMETER(parameter_unit_meter, 0.0F, 0.025F, "Depth of the dye ring, 0 where fiber color is uniform through its depth");
     float dye_fade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the dye thins toward the bottom of its ring, an even ring at 0") USUAL(0.0F, 1.0F);
-    float abrasion PARAMETER(parameter_unit_meter, 0.0F, 0.025F, "Depth worn from the exposed crest of a yarn") USUAL(0.0F, 0.0001F);
+    float abrasion PARAMETER(parameter_unit_meter, 0.0F, 0.025F, "Depth worn from the exposed crest of a yarn, which parts once its whole thickness is gone") USUAL(0.0F, 0.0001F);
     material_fiber fiber;
     float diameter PARAMETER(parameter_unit_meter, 0.00001F, 0.05F, "Mean diameter of the round, unpressed yarn") USUAL(0.0001F, 0.003F);
     uint32_t plies PARAMETER(parameter_unit_one, 0, material_yarn_plies, "Strands twisted into the yarn, a single one below 2");
@@ -109,6 +109,10 @@ typedef struct SUBJECT(form) material_yarn {
     auto swayed(uint key, float length, float round = 0.0F) const -> Strand_sway;
 
     auto girth(const Strand_sway sway, const Dual<2> distance) const -> Dual<2> { return Unevenness<Dual<2>>{sway.at(distance, 0U)}(unevenness); }
+
+    MEANING("Share of its width that wear leaves, whole until half the thickness is gone") auto left(const Dual<2> crest, const Dual<2> thickness) const -> Dual<2> {
+        return abrasion > 0.0F ? 1.0F - smoothstep(0.5F, 1.0F, abrasion * crest / max(thickness, FLT_MIN)) : Dual<2>(1.0F);
+    }
 
     auto displacement(const Strand_sway sway, const float pitch, const Dual<2> distance) const -> Dual<2> {
         const Dual<2> shift = wander * diameter * sway.at(distance, 1U);
@@ -436,7 +440,7 @@ static inline auto yarn_section(const material_yarn yarn, const Yarn_path path, 
     const Yarn_slub slub = yarn_slub(yarn, path.key, distance, round);
     const Dual<2> thickness = yarn.girth(changes, distance) * (1.0F + slub.swell);
     const Dual<2> pressed = sqrt(path.flatness);
-    const Dual<2> radius = path.radius * thickness / pressed;
+    const Dual<2> radius = path.radius * thickness / pressed * yarn.left(path.crest, 2.0F * path.radius * pressed);
     const Dual<2> across = path.across - yarn.displacement(changes, path.pitch, distance);
     const Dual<2> reached = length(path.forward, across);
     const Dual<2> pixel = path.projected_width.value > 0.0F ? path.projected_width : strand_width(reached.value > 0.0F ? reached : across, footprint);

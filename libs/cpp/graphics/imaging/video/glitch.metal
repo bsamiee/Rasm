@@ -35,6 +35,6 @@
     const auto drag = [&](const float2 at) { return field(at + 0.5F * extent, 1.0F); };
     const auto tap = [&](const float2 at) { return bilinear(codes, at + 0.5F * extent, record.wrap, record.wrap); };
     const Glitch_place moved = record.place(point, extent, read, drag);
-    output.write(record.shown(point, extent, moved, tap), position);
+    metal::is_null_texture(output) ? void() : output.write(record.shown(point, extent, moved, tap), position);
     write_bound(moves, float4(-record.stepped(moved.block + moved.line, metal::min(extent.x, extent.y)), 1.0F, 0.0F), position);
 }

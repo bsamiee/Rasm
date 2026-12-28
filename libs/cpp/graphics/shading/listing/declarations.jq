@@ -120,7 +120,7 @@ def member($book; $fields; $held): ($held and ($fields | bare)) as $operands | .
 
 def paths: split("\n") - [""];
 
-def places($places): reduce ($places / "\n" | .[] | capture("^(?<path>[^:]*):(?<line>\\d+):(?:.*\\} (?<type>\\w+);|(?<indent> +)\"(?<key>[^\"]+)\".*)$")) as $place ({homes: {}, lines: {}};
+def places($places): reduce ($places / "\n" | .[] | capture("^(?<path>.*?):(?<line>\\d+):(?:.*\\} (?<type>\\w+);|(?<indent> +)\"(?<key>[^\"]+)\".*)$")) as $place ({homes: {}, lines: {}};
     if $place.type != null then .homes[$place.type] = $place.path
     else (if $place.indent | length == 4 then .key = $place.key else . end) | .lines[$place.path][if $place.indent | length == 4 then .key else "\(.key).\($place.key)" end] = $place.line end);
 
@@ -171,7 +171,7 @@ def interface($book; $prefixes; $roots; $named): functions($prefixes) as $functi
         digest: $book.digest,
         functions: ($functions | with_entries(.key as $name | .value += ("\($name | rtrimstr("_plan"))_role" as $role | if ($name | endswith("_plan")) and $book.enumerations[$role] != null then {roles: $role} else {} end))),
         records: ($reached | map(select(vector) | {key: ., value: lanes}) + map(select(in($book.records)) | {key: ., value: layout}) | from_entries),
-        scalars: (($reached | map(select(vector | not))) + ($reached | map(select(vector) | $book.scalars[.].lane)) | unique - ($book.records | keys) - ["void", "char", "bool", "size_t"] | map({key: ., value: {measured: "SCALAR(\(.))"}}) | from_entries),
+        scalars: (($reached | map(select(vector | not))) + ($reached | map(select(vector) | $book.scalars[.].lane)) | unique - ($book.records | keys) - ["void", "char", "bool", "size_t"] | map({key: ., value: {measured: "SCALAR_TYPE(\(.))"}}) | from_entries),
         cases: ($reached + $named + [$functions | keys[] | "\(rtrimstr("_plan"))_role"] | unique | map(select(in($book.enumerations)) | . as $enum | {
             key: $enum, value: ($book.enumerations[$enum].cases | map({key: (.notes.ucum[0] // .name), value}) | from_entries)}) | from_entries)
     }} end;

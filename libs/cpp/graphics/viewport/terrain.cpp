@@ -120,10 +120,8 @@ auto planned(const viewport_terrain_view& view, const scheduling_request& reques
 
 }
 
+extern "C" auto viewport_terrain_plan(const viewport_terrain_view* view, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*view, *request); }, storage, size, refusal);
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-extern "C" auto viewport_terrain_plan(const viewport_terrain_view* view, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::viewport::planned(*view, *request); }, storage, size, refusal);
 }

@@ -140,31 +140,24 @@ extension ImagePrint.Sheet {
 // --- [CAPTURES]
 
 extension Imaging_scan {
-    public func plan(of sheet: any MTLTexture, relief: (any MTLTexture)? = nil, moved keys: [Scan_key] = [], into picture: any MTLTexture) -> Pass.Plan {
-        Pass.Plan(reading: captured(sheet, relief), writing: [.imaging_scan_role_picture: .texture(picture)], library: .imaging) { request, storage, size, refusal in
-            unsafe keys.withUnsafeBufferPointer { keys in
-                let scanned = unsafe Scanned_picture(
-                    scan: self, keys: .init(first: keys.baseAddress, count: UInt32(clamping: keys.count), offset: 0), columns: UInt32(clamping: sheet.width), rows: UInt32(clamping: sheet.height))
-                return unsafe withUnsafePointer(to: scanned) { scanned in unsafe imaging_scan_plan(scanned, request, storage, size, refusal) }
-            }
+    public func plan(
+        of sheet: any MTLTexture, relief: (any MTLTexture)? = nil, moved keys: [Scan_key] = [], printing copier: Photocopier? = nil, copies: Int = 1, into picture: any MTLTexture
+    ) -> Pass.Plan {
+        let reading: [Imaging_scan_role: Pass.Plan.Resource?] = [.imaging_scan_role_reflectance: .texture(sheet), .imaging_scan_role_relief: relief.map { .texture($0) }]
+        return Pass.Plan(reading: reading, writing: [.imaging_scan_role_picture: .texture(picture)], library: .imaging) { request, storage, size, refusal in
+            let arena = RecordArena()
+            let scanned = unsafe Scanned_picture(
+                scan: self, keys: .init(first: arena.list(keys), count: UInt32(clamping: keys.count), offset: 0), copier: arena.list([copier].compactMap(\.self)),
+                copies: copier == nil ? 0 : UInt32(clamping: copies), columns: UInt32(clamping: sheet.width), rows: UInt32(clamping: sheet.height))
+            return unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: scanned) { scanned in unsafe imaging_scan_plan(scanned, request, storage, size, refusal) } }
         }
     }
 }
 
 extension Imaging_page_photograph {
-    public func plan(of page: any MTLTexture, relief: (any MTLTexture)? = nil, into picture: any MTLTexture) -> Pass.Plan {
+    public func plan(of page: any MTLTexture, planes: [Imaging_scan_role: any MTLTexture] = [:], into picture: any MTLTexture) -> Pass.Plan {
         let photographed = Photographed_page(photograph: self, columns: UInt32(clamping: page.width), rows: UInt32(clamping: page.height))
-        return Pass.Plan(imaging_page_photograph_plan, photographed, reading: captured(page, relief), writing: [.imaging_scan_role_picture: .texture(picture)], library: .imaging)
+        let reading = planes.merging([.imaging_scan_role_reflectance: page]) { _, page in page }
+        return Pass.Plan(imaging_page_photograph_plan, photographed, reading: reading.mapValues { .texture($0) }, writing: [.imaging_scan_role_picture: .texture(picture)], library: .imaging)
     }
-}
-
-extension Photocopier {
-    public func plan(of original: any MTLTexture, copies: Int = 1, into picture: any MTLTexture) -> Pass.Plan {
-        let run = Imaging_copy_run(machine: self, copies: UInt32(clamping: copies), columns: UInt32(clamping: original.width), rows: UInt32(clamping: original.height))
-        return Pass.Plan(imaging_copy_plan, run, reading: [.imaging_copy_role_original: .texture(original)], writing: [.imaging_copy_role_picture: .texture(picture)], library: .imaging)
-    }
-}
-
-private func captured(_ sheet: any MTLTexture, _ relief: (any MTLTexture)?) -> [Imaging_scan_role: Pass.Plan.Resource?] {
-    [.imaging_scan_role_reflectance: .texture(sheet), .imaging_scan_role_relief: relief.map { .texture($0) }]
 }

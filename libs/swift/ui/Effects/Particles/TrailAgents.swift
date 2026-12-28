@@ -1,46 +1,85 @@
 internal import CoreGraphics
+internal import Darwin
 internal import EffectsLayout
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
-internal import simd
+internal import ShadingLayout
+public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct TrailAgents: Equatable, Sendable {
+@MemberwiseInit(.public) public struct TrailAgents: SurfaceEffect, ComputeEffect, FieldSource {
+    public enum Reading: Hashable, Sendable { case density }
+
     private struct State: Sendable {
         let agents: any MTLBuffer
         let deposits: any MTLBuffer
         let trails: [any MTLTexture]
     }
 
-    public var count: Int
-    public var seed: UInt32 = 0
-    public var sensorDistance: Float = 8.0 / 1080
-    public var sensorAngle: Float = .pi / 4
-    public var turnRate: Float = 12
-    public var speed: Float = 48.0 / 1080
-    public var foodWeight: Float = 1
-    public var depositRate: Float = 10
-    public var decay: Float = 0.6
-    public var diffusion: Float = 7
-    public var diffusionRadius: Float = 1.0 / 1080
-    public var starts: Scatter? = Scatter(spacing: 0.24, size: 0.018, density: 0.6, evenness: 0.2, levels: 2, growth: 0.65)
-    public var angularDiffusion: Float = 0
-    public var clock: SimulationClock = .init()
+    private struct Trod {
+        let grid: SimulationSpace.Grid
+        let trails: (before: any MTLTexture, after: any MTLTexture)
+        let share: Double
+    }
 
-    public func encode(
-        food: any MTLTexture, destination: any MTLTexture, ink: SIMD4<Float>, session: ComputeEffectSession, in frame: EffectFrame, into graph: inout PassGraph
-    ) throws(RenderingError) {
-        let width = destination.width
-        let height = destination.height
-        let device = graph.commandQueue.device
-        try destination.requireExtent(of: [food])
-        let scalar = [sensorDistance, sensorAngle, turnRate, angularDiffusion, speed, foodWeight, depositRate, decay, diffusion, diffusionRadius]
-        try RenderingError.require(
-            1...min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && width * height <= Int(UInt32.max)
-                && scalar.allSatisfy { value in value.isFinite && value >= 0 }, .parameters)
-        let (state, last, share) = try session.evolve(
+    public var count: Int = 1 << 16
+    public var food: Field? = nil
+    public var color: Color? = nil
+    public var sensorDistance: EffectLength = .share(8.0 / 1080)
+    public var sensorAngle: Angle = .degrees(45)
+    public var turnPerSecond: Angle = .radians(12)
+    public var distancePerSecond: EffectLength = .share(48.0 / 1080)
+    public var foodWeight: Double = 1
+    public var depositsPerSecond: Double = 10
+    public var decayPerSecond: Double = 0.6
+    public var diffusionPerSecond: Double = 7
+    public var diffusionRadius: EffectLength = .share(1.0 / 1080)
+    public var angularDiffusion: Double = 0
+    public var starts: Scatter? = Scatter(spacing: 0.24, size: 0.018, density: 0.6, evenness: 0.2, levels: 2, growth: 0.65)
+    public var cells: Int = 1080
+    public var clock: SimulationClock = .init()
+    public var seed: UInt32 = 0
+    public var id: Int = 0
+
+    public var drivers: EffectDriver { EffectDriver([food?.drivers, starts?.drivers].compactMap(\.self)).union(.clock) }
+    public var authoredColors: Set<Color> { .stated(color) }
+
+    public func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] { [.drawn(by: self)] }
+
+    // --- [READING]
+
+    public func field(_: Reading, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
+        let trod = try trod(from: textures, in: frame, into: &graph)
+        return trod.grid.field(of: trod.trails, share: trod.share, lanes: 0..<1, unit: parameter_unit_one)
+    }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let space = frame.context.working(for: textures.destination)
+        let light = try textures.source.map { _ throws(RenderingError) in try textures.working(in: space.displayEncoding, of: frame, into: &graph).picture }
+        let trod = try trod(from: textures, in: frame, into: &graph)
+        let picture = try graph.effectTexture(like: textures.destination, format: .rgba16Float, label: "Effects.TrailAgents")
+        let ink = EffectContext.convertLinearDisplayP3(frame.context.resolveColor(color, fallback: \.accent), to: space)
+        let drawn = EffectLibrary.pass("trail_agents_ink", textures: [picture, trod.trails.before, trod.trails.after, light], buffers: [.value(Float(trod.share)), .value(ink)])
+        try EffectLibrary.encode([drawn], into: &graph, label: "Effects.TrailAgents")
+        try textures.present(picture, as: metal_pixel_encoding(encoding: space.displayEncoding, alpha: .premultiplied), in: frame, into: &graph)
+    }
+
+    // --- [STEPS]
+
+    private func trod(from textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Trod {
+        let grid = try SimulationSpace(cells: cells, across: .periodic, down: .periodic).grid(in: frame)
+        let (width, height, device) = (grid.cells.x, grid.cells.y, graph.commandQueue.device)
+        let numbers = [
+            frame.points(sensorDistance), sensorAngle.radians, turnPerSecond.radians, frame.points(distancePerSecond), foodWeight, depositsPerSecond, decayPerSecond, diffusionPerSecond,
+            frame.points(diffusionRadius), angularDiffusion
+        ]
+        try RenderingError.require(numbers.allSatisfy { number in number.isFinite && number >= 0 }, .parameters)
+        let limit = min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride)
+        try RenderingError.require((1...limit).contains(count), .capacity(count, limit: limit))
+        let content = try textures.content(for: [food] + (starts?.followed ?? []), in: frame, into: &graph)
+        let (state, last, share) = try textures.session.shared.instance(id).evolve(
             Self.self, for: (count, seed, starts), over: [width, height], clock: clock, to: frame.context.time, into: &graph,
             make: { allocator throws(RenderingError) in
                 State(
@@ -49,37 +88,44 @@ internal import simd
                     trails: try (0..<2).map { _ throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.History") })
             },
             step: { state, step, graph throws(RenderingError) in
-                try EffectLibrary.encode(passes(of: step, on: state, food: food, over: frame.bounds.size.extent), into: &graph, label: "Effects.TrailAgents")
+                func standing(for made: any PictureSource) throws(RenderingError) -> any MTLTexture { try graph.standing(for: made, in: textures, of: frame.at(step.time)) }
+                let trails = step.states(in: state.trails)
+                let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
+                let passes: [Pass]
+                switch step.index {
+                case 0:
+                    let births = try starts.arguments(at: step.time, over: frame.bounds.size.extent, reading: content, stream: "trail-agents", on: device, made: standing)
+                    let placed = EffectLibrary.pass("trail_agents_seed", textures: [trails.after], buffers: [.buffer(state.agents), .value(seed)] + births, grid: points)
+                    passes = [placed] + (try Pass.fields([FieldTarget(.value(0), into: trails.after)], over: FieldBox(SIMD2(1, 1))).passes)
+                default:
+                    let fed = try food.map { food throws(RenderingError) in
+                        let fed = try graph.effectTexture(like: trails.after, format: .r16Float, label: "Trails.Food")
+                        let laid = try Pass.fields([FieldTarget(food, into: fed)], over: FieldBox(frame.bounds.size.extent), time: step.time, shutter: step.seconds, content: content, made: standing)
+                        try graph.encode(laid.passes)
+                        return fed
+                    }
+                    passes = moved(state, along: trails, toward: fed, over: step, cell: Double(min(width, height)) / Double(frame.bounds.size.extent.min()), in: frame, on: points)
+                }
+                try EffectLibrary.encode(passes, into: &graph, label: "Effects.TrailAgents")
             })
-        let (before, after) = last.states(in: state.trails)
-        try EffectLibrary.encode(
-            [EffectLibrary.pass("trail_agents_ink", textures: [destination, before, after], buffers: [.value(Float(share)), .value(ink)])], into: &graph, label: "Effects.TrailAgents")
+        return Trod(grid: grid, trails: last.states(in: state.trails), share: share)
     }
 
-    private func passes(of step: SimulationStep, on state: State, food: any MTLTexture, over extent: SIMD2<Float>) throws(RenderingError) -> [Pass] {
-        let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
-        let (before, after) = step.states(in: state.trails)
-        switch step.index {
-        case 0:
-            return [
-                EffectLibrary.pass(
-                    "trail_agents_seed", textures: [food], buffers: [.buffer(state.agents), .value(seed)] + (try starts.arguments(at: step.time, over: extent, stream: "trail-agents", on: food.device)), grid: points)
-            ] + (try Pass.fields([FieldTarget(.value(0), into: after)], over: FieldBox(SIMD2(1, 1))).passes)
-        default:
-            let side = Double(min(food.width, food.height))
-            let sensing = SIMD4(Float(Double(sensorDistance) * side), sensorAngle, Float(Double(turnRate) * step.seconds), foodWeight)
-            let maximumDeposit = Float(min(Int(UInt32.max) / count, 1 << (Float.significandBitCount + 1)))
-            let angularStep = Float((6 * Double(angularDiffusion) * step.seconds).squareRoot())
-            let motion = SIMD4(Float(Double(speed) * side * step.seconds), Float(min(Double(depositRate) * step.seconds, Double(maximumDeposit))), maximumDeposit, angularStep)
-            let relaxation = SIMD3(Float(exp(-Double(decay) * step.seconds)), Float(-expm1(-Double(diffusion) * step.seconds)), Float(Double(diffusionRadius) * side))
-            try RenderingError.require(sensing.x.isFinite && sensing.z.isFinite && motion.x.isFinite && angularStep.isFinite && relaxation.z.isFinite, .parameters)
-            let key = SIMD2(seed, UInt32(truncatingIfNeeded: step.index))
-            return [
-                Pass.fill(state.deposits, range: 0..<state.deposits.length, value: 0),
-                EffectLibrary.pass(
-                    "trail_agents", textures: [before, food], buffers: [.buffer(state.agents), .buffer(state.deposits), .value(sensing), .value(motion), .value(key)], grid: points),
-                EffectLibrary.pass("trail_agents_diffuse", textures: [after, before], buffers: [.buffer(state.deposits), .value(relaxation)])
-            ]
-        }
+    private func moved(
+        _ state: State, along trails: (before: any MTLTexture, after: any MTLTexture), toward food: (any MTLTexture)?, over step: SimulationStep, cell: Double, in frame: EffectFrame, on points: Pass.Grid
+    ) -> [Pass] {
+        let sensing = SIMD4(
+            Float(frame.points(sensorDistance) * cell), Float(sensorAngle.radians), Float(turnPerSecond.radians * step.seconds), food == nil ? 0 : Float(foodWeight))
+        let most = Float(min(Int(UInt32.max) / count, 1 << (Float.significandBitCount + 1)))
+        let motion = SIMD4(
+            Float(frame.points(distancePerSecond) * cell * step.seconds), Float(min(depositsPerSecond * step.seconds, Double(most))), most, Float((6 * angularDiffusion * step.seconds).squareRoot()))
+        let relaxation = SIMD3(Float(exp(-decayPerSecond * step.seconds)), Float(-expm1(-diffusionPerSecond * step.seconds)), Float(frame.points(diffusionRadius) * cell))
+        return [
+            Pass.fill(state.deposits, range: 0..<state.deposits.length, value: 0),
+            EffectLibrary.pass(
+                "trail_agents", textures: [trails.before, food],
+                buffers: [.buffer(state.agents), .buffer(state.deposits), .value(sensing), .value(motion), .value(SIMD2(seed, UInt32(truncatingIfNeeded: step.index)))], grid: points),
+            EffectLibrary.pass("trail_agents_diffuse", textures: [trails.after, trails.before], buffers: [.buffer(state.deposits), .value(relaxation)])
+        ]
     }
 }

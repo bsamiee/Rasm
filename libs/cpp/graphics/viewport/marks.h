@@ -63,6 +63,54 @@ typedef struct SUBJECT(form) viewport_marks {
     uint32_t seed;
 } viewport_marks;
 
+// --- [PRESETS]
+
+PRESET viewport_marks viewport_marks_drawn = {
+    .frame = {.across = {1.0F, 0.0F, 0.0F}, .up = {0.0F, 1.0F, 0.0F}},
+    .paper = viewport_paper_model,
+    .pixel = 1.0F,
+    .unit = 1e-6F,
+    .least = 6.0F,
+    .growth = 2.0F,
+    .steps = INFINITY,
+    .aspect = 0.2F,
+    .weights = {0.2126F, 0.7152F, 0.0722F},
+    .tone = {1.0F, 0.0F},
+    .gamma = 1.0F,
+    .ground = {0.96F, 0.94F, 0.9F, 1.0F},
+    .reach = INFINITY
+};
+
+PRESET viewport_marks viewport_marks_hidden = {
+    .frame = {.across = {1.0F, 0.0F, 0.0F}, .up = {0.0F, 1.0F, 0.0F}},
+    .paper = viewport_paper_model,
+    .pixel = 1.0F,
+    .unit = 1e-6F,
+    .least = 6.0F,
+    .growth = 2.0F,
+    .steps = INFINITY,
+    .aspect = 0.2F,
+    .weights = {0.2126F, 0.7152F, 0.0722F},
+    .gamma = 1.0F,
+    .outline_width = 2.0F,
+    .reach = INFINITY
+};
+
+PRESET viewport_marks viewport_marks_grid = {
+    .frame = {.across = {1.0F, 0.0F, 0.0F}, .up = {0.0F, 1.0F, 0.0F}},
+    .paper = viewport_paper_ground,
+    .pixel = 1.0F,
+    .unit = 1.0F,
+    .least = 4.0F,
+    .growth = 10.0F,
+    .steps = INFINITY,
+    .aspect = 0.2F,
+    .weights = {0.2126F, 0.7152F, 0.0722F},
+    .tone = {1.0F, 0.0F},
+    .gamma = 1.0F,
+    .reach = 100.0F
+};
+
 #ifndef __METAL_VERSION__
 typedef struct viewport_sheet {
     double origin MEANING("Place in the world the patterns on it start at, however far that lies from the view")[3];

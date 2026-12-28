@@ -184,7 +184,7 @@ private struct UsdScene {
             shader("ND_multiply_float", at: path, [("in1", .output(Self.output(of: source, in: graph), .float)), ("in2", .number(Self.centimeters))], outputs: [("out", .float)])
             return .output(path.appending(property: "outputs:out"), .float)
         case .length(let meters), .number(let meters): return .number(meters * Self.centimeters)
-        case .integer, .flag, .color, .vector, .pair, .size, .text, .file: return Self.input(value, in: graph)
+        case .integer, .flag, .color, .vector, .pair, .lanes, .size, .text, .file: return Self.input(value, in: graph)
         }
     }
 
@@ -196,6 +196,7 @@ private struct UsdScene {
         case .color(let value): .color(value)
         case .vector(let value): .vector(value)
         case .pair(let value), .size(let value): .pair(value)
+        case .lanes(let value): .lanes(value)
         case .text(let value): .text(value)
         case .file(let name, _): .file(name)
         case .node(let node): .output(output(of: node, in: graph), kind(node.type))
@@ -208,6 +209,7 @@ private struct UsdScene {
         case "color3": .color3f
         case "vector2": .float2
         case "vector3": .float3
+        case "vector4": .float4
         default: .token
         }
     }
@@ -253,6 +255,70 @@ extension metal_wrap_mode_code {
         case .transparentBlack: "black"
         }
     }
+}
+
+// --- [READING] -------------------------------------------------------------------------
+
+struct UsdSource {
+    private static let known = ["open_pbr_surface", "standard_surface", "gltf_pbr", "tiledimage", "image", "gltf_image", "gltf_colorimage", "gltf_normalmap", "normalmap", "constant", "multiply", "add"]
+        + ["subtract", "divide", "power", "min", "max", "invert", "clamp", "mix", "remap", "range", "extract", "luminance", "convert", "dot", "displacement", "ifgreatereq", "ifgreater", "normal"]
+
+    let stage: USDStage
+
+    init(contentsOf url: URL) throws(any Error) { stage = try USDStage.open(url) }
+
+    var surfaces: [PictureSurface] {
+        stage.descendants.filter { prim in prim.isSchema("Material") }.compactMap { material in
+            let stated = (material.customDataByKey("material")?.value(as: String.self)).flatMap { text in try? JSONDecoder().decode([String: String].self, from: Data(text.utf8)) }
+            let shader = ["outputs:mtlx:surface", "outputs:surface"].lazy.compactMap { output in linked(material.attribute(named: USDToken(output)))?.source }.first
+            return shader.map { shader in
+                PictureSurface(name: material.path.name.string, shader: shader, displacement: linked(material.attribute(named: "outputs:mtlx:displacement")), statement: stated ?? [:])
+            }
+        }
+    }
+
+    private func linked(_ attribute: USDPrim.Attribute) -> MaterialXNode.Value? {
+        (attribute.isValid ? attribute.connections.first : nil).flatMap { source in
+            let prim = stage.prim(at: source.primPath)
+            return prim.isValid && prim.isSchema("Shader") ? node(prim, feeding: attribute.name.string).value(source.name.strippingLeadingNamespace().string) : value(stage.attribute(at: source), nil)
+        }
+    }
+
+    private func node(_ prim: USDPrim, feeding input: String) -> MaterialXNode {
+        let id = prim.attribute(named: "info:id").value().map { (id: USDToken) in id.string } ?? ""
+        let category = id.hasPrefix("ND_") ? Self.known.filter { name in id.hasPrefix("ND_\(name)") }.max { one, other in one.count < other.count } ?? id : id
+        let space = prim.attribute(named: "inputs:sourceColorSpace").value().map { (space: USDToken) in space.string } ?? "auto"
+        let isColor = space == "sRGB" || space == "auto" && input.hasSuffix("Color")
+        let inputs = prim.authoredAttributes.filter { attribute in attribute.name.string.hasPrefix("inputs:") }.compactMap { attribute -> (String, MaterialXNode.Value)? in
+            let name = attribute.name.strippingLeadingNamespace().string
+            let isCentimeters = category == "open_pbr_surface" && ["transmission_depth", "subsurface_radius"].contains(name)
+            let found = linked(attribute) ?? value(attribute, category == "UsdUVTexture" ? (isColor ? "sRGB" : "raw") : nil)
+            return found.map { found in (name, isCentimeters || category == "UsdPreviewSurface" && name == "displacement" ? scaled(found, by: isCentimeters ? 0.01 : Float(stage.metersPerUnit)) : found) }
+        }
+        let kind = prim.authoredAttributes.first { attribute in attribute.name.string.hasPrefix("outputs:") }?.typeName == .float ? "float" : "vector4"
+        let name = ([prim.path] + prim.path.ancestors).reversed().map(\.name.string).filter { part in !part.isEmpty }.joined(separator: "_") + (category == "UsdUVTexture" && isColor ? "_color" : "")
+        return MaterialXNode(name, category, category == "UsdUVTexture" ? "vector4" : kind, OrderedDictionary(inputs) { first, _ in first })
+    }
+
+    private func scaled(_ value: MaterialXNode.Value, by scale: Float) -> MaterialXNode.Value {
+        switch value {
+        case .number(let number), .length(let number): .length(number * scale)
+        case .node(let source): .node(MaterialXNode("\(source.name)_meters", "multiply", "float", ["in1": value, "in2": .number(scale)]))
+        case .integer, .flag, .color, .vector, .pair, .lanes, .size, .text, .file: value
+        }
+    }
+
+    private func value(_ attribute: USDPrim.Attribute, _ space: String?) -> MaterialXNode.Value? {
+        let stated = attribute.isValid ? (attribute.metadata("colorSpace") as USDToken?)?.string : nil
+        func read<Held: USDPrim.Attribute.Value>(_ make: (Held) -> MaterialXNode.Value) -> MaterialXNode.Value? { attribute.value().map(make) }
+        let numbers = read { (held: Float) in .number(held) } ?? read { (held: Int32) in .integer(Int(held)) } ?? read { (held: Bool) in .flag(held) }
+        let rows = read { (held: USDValue.Vec2f) in .pair(held.simd) } ?? read { (held: USDValue.Vec3f) in .color(held.simd) } ?? read { (held: USDValue.Vec4f) in .lanes(held.simd) }
+        let texts = read { (held: USDToken) in .text(held.string) } ?? read { (held: String) in .text(held) }
+        let file = read { (held: USDLayer.AssetPath) in .file(Self.entry(held.resolvedPath ?? held.authoredPath), colorSpace: stated ?? space) }
+        return linked(attribute) ?? numbers ?? rows ?? texts ?? file
+    }
+
+    private static func entry(_ path: String) -> String { path.hasSuffix("]") ? path.split(separator: "[").last.map { name in String(name.dropLast()) } ?? path : path }
 }
 
 // --- [PICTURES] ------------------------------------------------------------------------

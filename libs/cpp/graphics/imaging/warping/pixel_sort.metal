@@ -156,7 +156,7 @@ static inline auto pixel_moved(const metal::texture2d<float, metal::access::writ
         const float2 way = headings.sample(smooth, at / float2(extent)).xy;
         return shading::Motion{way, metal::length(way), 0.0F};
     };
-    pixel_moved(moves, output, scene, shares, parameters.share, position, spans.walked(shading::sample_position(position), sort_walk_taps, ordered, heading));
+    pixel_moved(moves, output, scene, shares, parameters.share, position, spans.walked(shading::sample_position(position), ordered, heading));
 }
 
 // --- [MOVES]

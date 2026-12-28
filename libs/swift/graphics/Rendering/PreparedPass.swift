@@ -153,7 +153,7 @@ struct PreparedPass: Sendable {
 
     // --- [PREPARATION]
 
-    init?(_ pass: Pass, device: any MTLDevice, history: FrameHistory, load: (Pass.Library?) throws(RenderingError) -> PipelineLibrary) throws(RenderingError) {
+    init?(_ pass: Pass, device: any MTLDevice, load: (Pass.Library?) throws(RenderingError) -> PipelineLibrary) throws(RenderingError) {
         switch pass.operation {
         case .compute(let shader, let arguments, let grid):
             let (pipeline, name): (any MTLComputePipelineState, String) =

@@ -24,7 +24,8 @@ public import SwiftUI
 @MemberwiseInit(.public) public struct Noise: Equatable, Sendable {
     public enum Basis: Equatable, Sendable {
         case perlin(fractal: metal_fractal_code = .fbm, offset: Float = 0, gain: Float = 1)
-        case voronoi(feature: metal_voronoi_feature_code = .f1, exponent: Float = 2, randomness: Float = 1, smoothness: Float = 0)
+        case voronoi(feature: metal_voronoi_feature_code = .f1, exponent: Float = 2, randomness: Float = 1, smoothness: Float = 0, sizes: Float = 0)
+        case cells(wall: Float = 0.1, spread: Float = 0, corner: Float = 0, sizes: Float = 0, randomness: Float = 1)
         case gabor(frequency: Float = 1, anisotropy: Float = 0, orientation: Angle = .zero)
         case magic(depth: UInt32 = 2)
         case wave(kind: metal_wave_type_code = .bands, profile: metal_wave_profile_code = .sine, phase: Float = 0, detailScale: Float = 1)
@@ -34,7 +35,7 @@ public import SwiftUI
         fileprivate var unit: Float {
             switch self {
             case .magic: 2 * .pi / 5
-            case .perlin, .voronoi, .gabor, .wave, .shard, .white: 1
+            case .perlin, .voronoi, .cells, .gabor, .wave, .shard, .white: 1
             }
         }
 
@@ -42,7 +43,7 @@ public import SwiftUI
             switch self {
             case .magic: 2 * .pi
             case .wave: 1
-            case .perlin, .voronoi, .gabor, .shard, .white: nil
+            case .perlin, .voronoi, .cells, .gabor, .shard, .white: nil
             }
         }
     }
@@ -75,9 +76,15 @@ public import SwiftUI
         case .perlin(let fractal, let offset, let gain):
             source.basis = .perlin
             source.perlin = metal_perlin_parameters(fractal: fractal, offset: offset, gain: gain)
-        case .voronoi(let feature, let exponent, let randomness, let smoothness):
+        case .voronoi(let feature, let exponent, let randomness, let smoothness, let sizes):
             source.basis = .voronoi
-            source.voronoi = metal_voronoi_parameters(feature: feature, exponent: max(0.01, exponent), randomness: min(max(0, randomness), 1), smoothness: min(max(0, smoothness), 1))
+            source.voronoi = metal_voronoi_parameters(feature: feature, exponent: max(0.01, exponent), randomness: min(max(0, randomness), 1), smoothness: min(max(0, smoothness), 1),
+                sizes: min(max(0, sizes), 1), wall: 0, wall_spread: 0, corner: 0)
+        case .cells(let wall, let spread, let corner, let sizes, let randomness):
+            source.basis = .voronoi
+            source.voronoi = metal_voronoi_parameters(
+                feature: .walls, exponent: 2, randomness: min(max(0, randomness), 1), smoothness: 0, sizes: min(max(0, sizes), 1), wall: min(max(0, wall), 1), wall_spread: min(max(0, spread), 2),
+                corner: min(max(0, corner), 0.6))
         case .gabor(let frequency, let anisotropy, let orientation):
             source.basis = .gabor
             source.gabor = metal_gabor_parameters(frequency: max(0.01, frequency), anisotropy: min(max(0, anisotropy), 1), orientation: Float(orientation.radians))

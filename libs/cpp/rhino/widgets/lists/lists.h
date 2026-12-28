@@ -505,7 +505,8 @@ typedef struct rhino_geometry_primitive {
 } rhino_geometry_primitive;
 
 typedef struct rhino_sector {
-    rhino_plane plane;
+    rhino_vector xaxis;
+    rhino_vector yaxis;
     rhino_place origin;
     rhino_scalar inner;
     rhino_scalar outer;
@@ -668,7 +669,6 @@ typedef struct rhino_picture {
     rhino_interval across;
     rhino_interval up;
     double depth;
-    double meters_per_unit;
     rhino_interval crop_across;
     rhino_interval crop_down;
     rhino_vector2d edge_from;
@@ -740,7 +740,8 @@ typedef enum __attribute__((flag_enum)) rhino_part_flags : uint32_t {
 } rhino_part_flags;
 
 typedef struct rhino_part {
-    rhino_plane frame;
+    rhino_vector xaxis;
+    rhino_vector yaxis;
     rhino_place origin;
     rhino_place repeat_offset;
     rhino_scalar shown;

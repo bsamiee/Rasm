@@ -34,8 +34,10 @@ typedef struct vector_results {
     METAL_OBJECT(MTLTexture) _Nullable coverage MEANING("Share of each pixel the nodes cover, whatever their opacity");
     METAL_OBJECT(MTLTexture) _Nullable distance MEANING("Pixels to the nearest edge, negative inside, then the unit direction out of the shape, then coverage");
     METAL_OBJECT(MTLTexture) _Nullable multichannel_distance MEANING("Distance in three channels, for a map read larger than it was drawn");
-    METAL_OBJECT(MTLTexture) _Nullable stroke MEANING("Distance along the path, half width, pressure, side");
-    METAL_OBJECT(MTLTexture) _Nullable identity MEANING("Name of the node on top over most of a pixel, vector_none where none is, in a format of 32-bit unsigned integers");
+    METAL_OBJECT(MTLTexture)
+    _Nullable stroke MEANING("Distance along the path, pixels from the middle with the left negative, half width in pixels, heading in radians, as vector_picture_role_stroke "
+                             "says. Distances along a long path need 32-bit floats");
+    METAL_OBJECT(MTLTexture) _Nullable identity MEANING("Name of the node on top over most of a pixel, 0 for empty ground, in a format of 32-bit unsigned integers");
 } vector_results;
 
 static_assert(sizeof(vector_preparation) == 40U && sizeof(vector_results) == (vector_picture_role_identity + 1U) * sizeof(void*));
@@ -46,9 +48,9 @@ static_assert(__builtin_offsetof(vector_results, coverage) == vector_picture_rol
 [[gnu::nothrow]] MEANING("Copies the drawing and holds on to the images its paints name. The picture outlives the session. One thread at a time uses a picture") scheduling_status
 vector_picture_create(graphics_session* session, const vector_drawing* drawing, vector_picture* _Nullable* _Nonnull picture, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Exchanges the drawing. changed receives the least and the greatest corner, in the drawing, of what looks different, all 0 where nothing does. The views are prepared "
-                         "again unless nothing does. A refused drawing leaves the picture as it was") scheduling_status
-vector_picture_update(vector_picture* picture, const vector_drawing* drawing, packed_float4* _Nullable changed, void* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Exchanges the drawing. changed receives what looks different, which vector_view_changed cuts a view to, so that alone is drawn again. The views are prepared again unless "
+                         "the drawing is the same. A refused drawing leaves the picture as it was") scheduling_status
+vector_picture_update(vector_picture* picture, const vector_drawing* drawing, vector_change* _Nullable changed, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Traces and sorts pictures of one session for their views, and waits for all of them at once. A picture is named once, with every view it is to be drawn in, and one "
                          "prepared for the same views takes no time. No image of a paint is read, so an image may be filled later") scheduling_status

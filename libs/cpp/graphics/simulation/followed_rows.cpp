@@ -50,7 +50,7 @@ auto reason_of(field_refusal refusal) -> std::string_view {
 
 }
 
-// --- [FIELDS] --------------------------------------------------------------------------
+// --- [FIELDS]
 
 Kept_fields::Kept_fields(const simulation_fields& stated)
     : nodes_{held_.fields(borrowed(stated.fields, stated.field_count))} {
@@ -95,7 +95,7 @@ auto Kept_fields::graph(std::span<const field_control> controls, double time, do
     };
 }
 
-// --- [ROWS] ----------------------------------------------------------------------------
+// --- [ROWS]
 
 auto Rows::add(const field_graph& graph, std::span<const std::byte> record, std::uint32_t type) -> std::expected<std::size_t, field_lowered> {
     const field_storage unread{};
@@ -126,7 +126,7 @@ auto Rows::add(const field_graph& graph, std::span<const std::byte> record, std:
     return asked.refusal == field_refusal_none ? std::expected<std::size_t, field_lowered>{write()} : std::unexpected{asked};
 }
 
-// --- [REFUSALS] ------------------------------------------------------------------------
+// --- [REFUSALS]
 
 auto refusal_of(const field_lowered& lowered) -> Failure {
     return {

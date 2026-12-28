@@ -12,6 +12,7 @@
 
 #include "graphics/imaging/camera/motion_blur.h"
 #include "graphics/imaging/camera/motion_blur.hpp"
+#include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/motion.h"
@@ -82,15 +83,9 @@ auto levels_of(const Imaging_flow& flow, const scheduling_request& request) -> L
     return {.finest = finest, .coarsest = std::clamp(wanted, finest, most)};
 }
 
-auto level_plane(scheduling_format format, const scheduling_request& request, std::uint32_t halvings) -> scheduling_resource {
-    auto content = plane(format, pyramid_level_side(request.width, halvings), pyramid_level_side(request.height, halvings));
-    content.step = 1U << halvings;
-    return content;
-}
-
-auto pyramid_of(Plan& plan, Resource picture, Levels levels, const scheduling_request& request) -> Leveled {
+auto pyramid_of(Plan& plan, Resource picture, Levels levels) -> Leveled {
     const auto first = std::max(levels.finest, 1U);
-    auto content = level_plane(scheduling_format_rgba16_float, request, first);
+    auto content = level_of(plan.picture(scheduling_format_rgba16_float), first);
     content.levels = levels.coarsest - first + 1U;
     const auto smaller = plan.scratch(content);
     const auto targets =
@@ -105,10 +100,10 @@ auto level_read(std::uint32_t slot, const Leveled& picture, std::uint32_t halvin
 
 // --- [FLOW]
 
-auto descended(Plan& plan, const Imaging_flow& flow, Levels levels, const Leveled& reference, const Leveled& target, const scheduling_request& request) -> Resource {
+auto descended(Plan& plan, const Imaging_flow& flow, Levels levels, const Leveled& reference, const Leveled& target) -> Resource {
     const auto matched = [&](Resource coarse, std::uint32_t sweep) {
         const auto halvings = levels.coarsest - (sweep / 2U);
-        const auto content = level_plane(scheduling_format_rgba32_float, request, halvings);
+        const auto content = level_of(plan.picture(scheduling_format_rgba32_float), halvings);
         const auto output = plan.scratch(content);
         plan.add({.function = "imaging_flow_match", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all, .weight = 166.0F + (25.0F * static_cast<float>(flow.steps))},
             {texture(0U, output, scheduling_access_written), level_read(1U, reference, halvings), level_read(2U, target, halvings), texture(3U, coarse)},
@@ -120,9 +115,9 @@ auto descended(Plan& plan, const Imaging_flow& flow, Levels levels, const Levele
 
 auto found(Plan& plan, const Imaging_flow& flow, const std::array<Resource, 2>& pictures, const scheduling_request& request) -> Directions {
     const auto levels = levels_of(flow, request);
-    const auto first = pyramid_of(plan, pictures[0], levels, request);
-    const auto second = pyramid_of(plan, pictures[1], levels, request);
-    const auto raw = Directions{.forward = descended(plan, flow, levels, first, second, request), .backward = descended(plan, flow, levels, second, first, request)};
+    const auto first = pyramid_of(plan, pictures[0], levels);
+    const auto second = pyramid_of(plan, pictures[1], levels);
+    const auto raw = Directions{.forward = descended(plan, flow, levels, first, second), .backward = descended(plan, flow, levels, second, first)};
     const auto compared = [&] {
         const auto shots = plan.scratch(plane(scheduling_format_r32_float, 1U, 1U));
         plan.add({.function = "imaging_flow_cut", .grid = {1U, 1U, 1U}, .unit = scheduling_unit_simdgroups},
@@ -133,7 +128,7 @@ auto found(Plan& plan, const Imaging_flow& flow, const std::array<Resource, 2>& 
     const auto cut = flow.cut > 0.0F ? compared() : Resource::none;
     const auto agreed = [&](imaging_flow_role role, Resource there, Resource back) {
         return plan.run(
-            {.function = "imaging_flow_agreement"}, as_role(role, level_plane(scheduling_format_rgba32_float, request, levels.finest)), {.resources = {there, back, cut}, .records = {Record{flow}}});
+            {.function = "imaging_flow_agreement"}, as_role(role, level_of(plan.picture(scheduling_format_rgba32_float), levels.finest)), {.resources = {there, back, cut}, .records = {Record{flow}}});
     };
     return {.forward = agreed(imaging_flow_role_forward, raw.forward, raw.backward), .backward = agreed(imaging_flow_role_backward, raw.backward, raw.forward)};
 }
@@ -185,15 +180,15 @@ auto planned(const Imaging_frame_between& between, const scheduling_request& req
 
 }
 
-}
-
-// --- [PLANS]
+// --- [INTERFACE]
 
 extern "C" auto imaging_flow_plan(const Imaging_flow* flow, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*flow, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*flow, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_frame_between_plan(const Imaging_frame_between* between, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*between, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*between, *request); }, storage, size, refusal);
+}
+
 }

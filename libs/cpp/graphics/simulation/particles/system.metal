@@ -117,7 +117,9 @@ struct Cradle {
     return next;
 }
 
-inline auto surroundings(constant simulation_particle_frame& frame, const Company_buffers beside, const Grid_field velocity, const Grid_field faces, const Grid_field walls) -> Particle_surroundings {
+inline auto surroundings(
+    constant simulation_particle_frame& frame, const Company_buffers beside, const metal::texture3d<float> velocity, const metal::texture3d<float> faces, const metal::texture3d<float> walls)
+    -> Particle_surroundings {
     const Grid sides = Grid::of(frame.domain, int3(2));
     const Grid grid = metal::is_null_texture(faces) ? sides : Grid::of(frame.domain, faces);
     return {
@@ -232,9 +234,9 @@ inline auto glowing(const float temperature) -> float3 {
     constant uint& living [[buffer(8)]],
     const device uchar* const rows [[buffer(9)]],
     constant simulation_particle_frame& frame [[buffer(10)]],
-    const Grid_field velocity [[texture(0)]],
-    const Grid_field faces [[texture(1)]],
-    const Grid_field walls [[texture(2)]],
+    const metal::texture3d<float> velocity [[texture(0)]],
+    const metal::texture3d<float> faces [[texture(1)]],
+    const metal::texture3d<float> walls [[texture(2)]],
     const uint index [[thread_position_in_grid]]) {
     const auto stepped = [&] {
         const Particle_surroundings around = surroundings(frame, {starts, placed, particles}, velocity, faces, walls);
@@ -302,9 +304,9 @@ inline auto glowing(const float temperature) -> float3 {
     constant uint& count [[buffer(10)]],
     const device uchar* const rows [[buffer(11)]],
     constant simulation_particle_frame& frame [[buffer(12)]],
-    const Grid_field velocity [[texture(0)]],
-    const Grid_field faces [[texture(1)]],
-    const Grid_field walls [[texture(2)]],
+    const metal::texture3d<float> velocity [[texture(0)]],
+    const metal::texture3d<float> faces [[texture(1)]],
+    const metal::texture3d<float> walls [[texture(2)]],
     const uint index [[thread_position_in_grid]]) {
     const auto borne = [&] {
         const Particle_surroundings around = surroundings(frame, {starts, placed, particles}, velocity, faces, walls);

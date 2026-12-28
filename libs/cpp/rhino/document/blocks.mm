@@ -126,7 +126,7 @@ auto linked_layers(const CRhinoDoc& doc, std::span<const rhino_uuid> path, rhino
         const auto root = borrowed(definition.LinkedIdefReferenceComponentSettings());
         return !root && path.empty() ? std::expected<std::vector<rhino_linked_layer>, values::Rhino_error>{std::in_place}
                                      : values::present(root, values::Rhino_error::missing)
-                                           .and_then([&](const ON_ReferencedComponentSettings& held) { return fold(path, std::cref(held), values::naming(refused, nested)); })
+                                           .and_then([&](const ON_ReferencedComponentSettings& held) { return fold(path, std::cref(held), nested, values::naming(refused)); })
                                            .and_then(read);
     });
 }

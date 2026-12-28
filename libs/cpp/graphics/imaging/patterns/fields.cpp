@@ -95,13 +95,11 @@ auto planned(const imaging_field_picture& picture, const scheduling_request& req
 
 }
 
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extern "C" auto imaging_field_plan(const imaging_field_picture* picture, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*picture, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*picture, *request); }, storage, size, refusal);
+}
+
 }
 
 #pragma clang assume_nonnull end

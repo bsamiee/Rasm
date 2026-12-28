@@ -76,7 +76,7 @@ internal import SwiftUI
         hasher.combine(seed)
     }
 
-    private var followed: [Field] { [density, size, brightness].compactMap { number in number.follows?.field } + [attractor?.field].compactMap(\.self) }
+    internal var followed: [Field] { [density, size, brightness].compactMap { number in number.follows?.field } + [attractor?.field].compactMap(\.self) }
 
     public var drivers: EffectDriver { EffectDriver(followed.map(\.drivers)).union(life > 0 || motion.wander > 0 || attitude.rate != .zero ? .clock : []) }
 
@@ -147,12 +147,14 @@ internal import SwiftUI
 }
 
 extension Scatter? {
-    internal func arguments(at time: Double, over extent: SIMD2<Float>, reading content: (any MTLTexture)? = nil, stream: String, on device: any MTLDevice) throws(RenderingError) -> [Pass.Argument] {
+    internal func arguments(at time: Double, over extent: SIMD2<Float>, reading content: FieldPicture? = nil, stream: String, on device: any MTLDevice,
+        made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
+    ) throws(RenderingError) -> [Pass.Argument] {
         let stated = AuthoredRecord(map { starts in starts.record(at: time, stream: stream) } ?? metal_scatter_parameters(), map { starts in starts.members(at: \.self) } ?? [])
-        let conditions = FieldConditions(extent: extent, time: time, content: content.map { content in .texture(content) })
+        let conditions = FieldConditions(extent: extent, time: time, content: content)
         let lowered = try Result { () throws(FieldRefusal) in try stated.lowered(under: conditions) }.mapError { refusal in RenderingError(refusal) }.get()
         try RenderingError.require(!lowered.readsContent, .requiredInput)
-        let pictures = try lowered.pictures.map { picture throws(RenderingError) in try picture.texture(on: device) { _ throws(RenderingError) in throw .unmet(.requiredInput) } }
+        let pictures = try lowered.pictures.map { picture throws(RenderingError) in try picture.texture(on: device, made: made) }
         let chain = lowered.chain.isEmpty ? Data(count: RecordArena.alignment) : lowered.chain
         let usages = pictures.map { picture in PassResourceUsage(resource: picture, access: .read(stages: .dispatch)) }
         return [.bytes(Array(lowered.bytes)), .bytes(Array(chain + Data(elements: pictures.map(\.gpuResourceID))), accesses: usages), .value(extent)]

@@ -133,9 +133,10 @@ def written($book; $record; $path; $around): . as $look | ($around + [.held]) as
           elif .lanes != null then (.lanes | map(if type == "object" then .follows.value // 0 else . end) | group("values"; $at)),
               (.lanes | to_entries[] | .key as $lane | .value | objects | .follows | .field |= fielded | group("follows"; "\($at)[\($lane)]"))
           elif .constant != null then constant_lanes($book; $member.type; .constant; $at)
-          elif .entry != null then [if $member.kind == "word" then .entry | word
-              else first($around | reverse[] | getpath([($member.part // $member.kind) / "." | .[] | ., "held"][:-1])? | arrays | map(.name)) as $names | ($names // [] | index([$value.entry])) as $index
-                  | if $index == null then refused("\($book.place).\($at)"; "names \($value.entry), no entry of \($member.part // $member.kind)") else $index + 1 end end] | group("values"; $at)
+          elif .entry != null and $member.kind == "word" then [.entry | word] | group("values"; $at)
+          elif .entry != null then ($member.part // $member.kind) as $list | (first($around | reverse[] | getpath([$list / "." | .[] | ., "held"][:-1])? | arrays | map(.name)) // null) as $names | ($names // [] | index([$value.entry])) as $index
+              | if $index != null then [$index + 1] | group("values"; $at) elif $names == null and any($book.fields[]; has($list | split(".")[0])) then .entry | group("names"; $at)
+                else refused("\($book.place).\($at)"; "names \($value.entry), no entry of \($list)") end
           elif .follows != null then .follows | .field |= fielded | group("follows"; $at)
           elif .response != null then .response | group("responses"; $at)
           else .picture | group("pictures"; $at) end end;

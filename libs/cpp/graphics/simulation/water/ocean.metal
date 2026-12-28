@@ -1,3 +1,4 @@
+#include "graphics/effects/water/surface.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/fourier.h"
@@ -6,6 +7,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "ocean.h"
+#include "ocean.hpp"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -84,7 +86,7 @@ struct Sea_waves {
     const float length = metal::length(wave);
     const auto drawn = [&] {
         const simulation_ocean_pulse pulse = simulation_ocean_pulse_of(length, sea.depth, sea.tension);
-        const float share = simulation_ocean_resolved(size, side, length) - (index.z > 0U ? simulation_ocean_resolved(sea.sizes[index.z - 1U], side, length) : 0.0F);
+        const float share = simulation_ocean_shared(size, index.z > 0U ? sea.sizes[index.z - 1U] : 0.0F, side, length);
         const float gain = gain_at(sea, math_tau / length);
         const float density = fold(Steps<1U + simulation_ocean_most_swells>(sea.count), 0.0F, [&](const uint at, const float held) {
             const simulation_ocean_system system = sea.systems[at];
@@ -92,7 +94,7 @@ struct Sea_waves {
             const float angle = metal::precise::atan2(wedge(heading, wave), metal::dot(heading, wave));
             return held + simulation_ocean_density(system, length, pulse) * simulation_ocean_directed(simulation_ocean_narrowing(system, pulse.omega), system.opposing, angle);
         });
-        const float deviation = gain * M_PI_F / size * metal::sqrt(metal::max(share, 0.0F) * density);
+        const float deviation = gain * M_PI_F / size * metal::sqrt(share * density);
         const float omega = sea.repeat > 0.0F ? metal::max(metal::rint(pulse.omega / sea.repeat), 1.0F) * sea.repeat : pulse.omega;
         return float4(normal_draws(int4(int2(index.xy), as_type<int>(size), 0), sea.seed).xy * deviation, omega, 1.0F / metal::max(pulse.shallow, shallowest));
     };
@@ -122,16 +124,23 @@ struct Sea_waves {
         local.y, [&](const uint row) { return maps.read(uint2(index.y, row), index.z); }, [&](const uint row, const float4 value) { maps.write(value / sea_gain(), uint2(index.y, row), index.z); });
 }
 
-[[kernel]] void simulation_foam_advance(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d_array<float> before [[texture(1)]],
+[[kernel]] void simulation_foam_advance(metal::texture2d_array<uint, metal::access::write> output [[texture(0)]],
+    const metal::texture2d_array<uint, metal::access::read> before [[texture(1)]],
     const metal::texture2d_array<float> waves [[texture(2)]],
-    constant simulation_foam_frame& frame [[buffer(0)]]) {
+    constant simulation_foam_step& step [[buffer(0)]]) {
+    constexpr uint gone = effect_water_foam_gone;
     const uint3 index = grid_index();
-    const simulation_foam foam = frame.foam;
-    const Water_window window{foam.window};
-    const float2 place = window.place((float2(index.xy) + 0.5F) / float(frame.side), index.z);
-    const Water_relief relief = Water_surface{waves, frame.bands}.relief(place, window.size(index.z) / float(frame.side));
-    const float fresh = metal::smoothstep(foam.breaking.x, foam.breaking.y, relief.squeeze());
-    const auto kept = [&] { return metal::exp2(-frame.interval / foam.half_life) * Water_window{frame.before}.read(before, place - frame.interval * float2(foam.drift)).r; };
-    output.write(float4(metal::max(fresh, foam.half_life > 0.0F ? kept() : 0.0F)), index.xy, index.z);
+    const uint side = output.get_width();
+    const effect_water_bands bands = step.bands;
+    const Water_window window{step.window, bands.tile};
+    const float2 place = window.place(index.xy, index.z, side);
+    const float squeeze = Water_surface{waves, bands}.relief(place, window.size(index.z) / float(side)).squeeze();
+    const auto kept = [&] {
+        const Water_window earlier{step.before, bands.tile};
+        const float2 left = earlier.folded(place - float2(step.drifted));
+        const uint ring = metal::max(index.z, earlier.ring(left));
+        return ring < earlier.held.rings ? earlier.age(before, int2(metal::rint(earlier.cell(left, ring, before.get_width()))), ring) + step.aged : gone;
+    };
+    const uint old = metal::is_null_texture(before) ? gone : kept();
+    output.write(uint4(metal::min3(effect_water_foam_age(metal::smoothstep(step.breaking.x, step.breaking.y, squeeze)), old, gone)), index.xy, index.z);
 }

@@ -27,9 +27,8 @@
         "width": 0.3,
         "formed": [
             { "stage": "material_hide", "base": "calf" },
-            { "stage": "material_dye", "base": "cognac", "color": [0.364, 0.063, 0.0281], "depth": 1.0, "penetration": 4e-5, "absorption": 0.25, "mottling": 0.35, "reach": 0.03 },
+            { "stage": "material_dye", "base": "cognac", "color": [0.364, 0.063, 0.0281], "depth": 1.0, "penetration": 4e-5, "flexing": 0.7, "absorption": 0.25, "mottling": 0.35, "reach": 0.03 },
             { "stage": "material_oiling", "base": "currying_oil" },
-            { "stage": "material_leather_wear", "base": "strap" },
             { "stage": "material_abrasion", "base": "worn_folds", "name": "folds" },
             { "stage": "material_abrasion", "base": "scuffed", "name": "scuffs" }
         ]
@@ -82,9 +81,9 @@
         "width": 0.3,
         "formed": [
             { "stage": "material_hide", "base": "calf" },
-            { "stage": "material_dye", "base": "walnut", "color": [0.24, 0.0376, 0.0161], "depth": 1.0, "absorption": 0.25, "mottling": 0.45, "reach": 0.04 },
+            { "stage": "material_dye", "base": "walnut", "color": [0.24, 0.0376, 0.0161], "depth": 1.0, "penetration": 4e-5, "flexing": 0.6, "absorption": 0.25, "mottling": 0.45, "reach": 0.04 },
             { "stage": "material_oiling", "base": "currying_wax", "uptake": 1.125, "burnish": 0.3, "haze": 0.2 },
-            { "stage": "material_leather_wear", "bending": 0.6, "rubbing": 0.6 }
+            { "stage": "material_abrasion", "base": "worn_strap" }
         ]
     },
     {

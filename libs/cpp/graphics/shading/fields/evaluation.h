@@ -2,15 +2,15 @@
 
 #include "control.h"
 #include "field.h"
+#include "graphics/shading/fields/ornament.h"
 #include "graphics/shading/fields/paths.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "noise.h"
-#include "ornament.h"
 #include "pictures.h"
 #include "scatter.h"
 #include "section.h"
-#include "shapes.h"
 #include "values.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

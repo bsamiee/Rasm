@@ -39,7 +39,7 @@ extension SurfaceTerrain {
         let seen = try camera ?? overhead()
         let view = try seen.view(of: target)
         let ground = viewport_terrain(
-            camera: view, plane: plane.record(in: seen), cell: SIMD2<Float>(cell), rise: rise, steps: UInt32(clamping: steps), identity: viewport_identity(object: object, material: material, cut: 0))
+            camera: view, plane: plane.record(from: seen.origin), cell: SIMD2<Float>(cell), rise: rise, steps: UInt32(clamping: steps), identity: viewport_identity(object: object, material: material, cut: 0))
         let (light, suns) = try exposure.map { exposure throws(RenderingError) in try exposure.turn(turn, from: view) } ?? (.standard, [])
         let (columns, rows, mapped) = (UInt32(heights.width), UInt32(heights.height), UInt32(camera == nil ? 1 : 0))
         let stored: [viewport_terrain_role: Pass.Plan.Resource?] = [.heights: .texture(heights, version: version)]
