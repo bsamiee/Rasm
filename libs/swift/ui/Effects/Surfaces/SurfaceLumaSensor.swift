@@ -1,8 +1,8 @@
 internal import Accelerate
 internal import Color
 public import CoreGraphics
-internal import EffectsLayout
 public import Imaging
+internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
@@ -40,17 +40,15 @@ public struct SurfaceLumaSensor: Sendable {
     }
 
     public let maxAnalysisDimension: Int
-    private let threadsPerThreadgroup: MTLSize?
     private let renderer: Renderer
 
-    public init(device: (any MTLDevice)? = MTLCreateSystemDefaultDevice(), maxAnalysisDimension: Int = 256, threadsPerThreadgroup: MTLSize? = nil) throws(RenderingError) {
+    public init(device: (any MTLDevice)? = MTLCreateSystemDefaultDevice(), maxAnalysisDimension: Int = 256) throws(RenderingError) {
         renderer =
             switch device {
             case let device?: try Renderer.shared(for: device)
             case nil: throw .metal4Unsupported
             }
         self.maxAnalysisDimension = max(1, maxAnalysisDimension)
-        self.threadsPerThreadgroup = threadsPerThreadgroup
     }
 
     @concurrent public func polarity(
@@ -103,13 +101,13 @@ public struct SurfaceLumaSensor: Sendable {
 
     private func reduce(_ texture: any MTLTexture, pixels: metal_pixel_encoding, sampling: Sampling) async throws(RenderingError) -> Double? {
         let grid = try sampling == .bounded ? CGSize(width: texture.width, height: texture.height).fittedPixels(longestSide: maxAnalysisDimension) : (width: texture.width, height: texture.height)
-        let record = effect_luminance_sampling(grid: SIMD2(UInt32(grid.width), UInt32(grid.height)), pixels: pixels.stored(in: texture.pixelFormat))
-        let result = try renderer.device.buffer(copying: effect_luminance_sum())
-        let pass = EffectLibrary.pass(
-            "effect_luminance_reduce", textures: [texture], buffers: [.buffer(result), .value(record)],
-            grid: .threads(MTLSize(width: grid.width, height: grid.height, depth: 1), threadsPerThreadgroup: threadsPerThreadgroup))
-        _ = try await renderer.run([pass], bundle: EffectLibrary.bundle)
-        let reduced = unsafe UnsafeRawPointer(result.contents()).load(as: effect_luminance_sum.self)
-        return reduced.weight > 0 ? Double(reduced.light) / Double(reduced.weight) : nil
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: grid.width, height: grid.height, mipmapped: false)
+        (descriptor.storageMode, descriptor.usage) = (.private, [.shaderRead, .renderTarget])
+        let light = try renderer.device.texture(descriptor)
+        _ = try await renderer.run(ImagePresentation(blend: .disabled).passes(texture, into: light, color: .init(from: pixels, to: .init(space: .extendedLinearSRGB))))
+        var levels = Imaging_measured(.levels)
+        levels.coverage = 1
+        let reading = try await PictureMeasurement(rows: [levels]).answers(of: light, using: renderer).readings.first
+        return reading.flatMap { reading in reading.weight > 0 ? Double(max(reading.mean.x, 0)) : nil }
     }
 }
