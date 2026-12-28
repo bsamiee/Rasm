@@ -335,6 +335,7 @@ def test_a_refused_edit_changes_nothing_and_a_value_that_no_longer_fits_is_named
     refused(edit.apply(scene, ((scene, Snapshot.of(bpy.types.Scene, {"frame_start": 5, "render.engine": "ABSENT"})),)), BlenderReason.REFUSED)
     assert (scene.frame_start, settled(edit.pending(scene)), len(bpy.data.collections)) == (1, False, 0)
 
+    image.color_depth = "16"
     settled(edit.apply(scene, ((scene, Snapshot.of(bpy.types.Scene, {"render.image_settings.file_format": "OPEN_EXR", 'view_layers["Gone"].samples': 8})),)))
     image.color_depth = "32"
     scene.view_layers.remove(layer)
