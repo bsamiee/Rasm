@@ -28,6 +28,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build]
 dev-mode-dirs              = ["../../../../../.config/python/rasm-lighting-design"]
-exclude                    = ["*", "!*.py", "!lighting.json", "!py.typed"]
+exclude                    = ["*", "!*.py", "!light_rigs.json", "!lighting.json", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/lighting_design" }
