@@ -156,8 +156,8 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_spots {
 #ifdef __METAL_VERSION__
 
 struct Impression {
-    Dual<2> rise MEANING("Height over the untouched face, averaged over the pressed part and the rest");
-    Dual<2> pressed MEANING("Share of the area pressed");
+    Dual<2> rise MEANING("Height over the untouched face, averaged over the pressed part and the rest") = 0.0F;
+    Dual<2> pressed MEANING("Share of the area pressed") = 0.0F;
     Dual<2> wall MEANING("Meters to the wall of the nearest mark, below 0 inside it") = INFINITY;
     float depth MEANING("Meters the wall around this place reaches down") = 0.0F;
     uint name MEANING("Draw of the mark this place lies in, 0 outside all of them") = 0U;
@@ -249,8 +249,8 @@ template <typename Rich>
         auto bend(const float x) const -> float { return x > 0.0F ? easing * (easing - 1.0F) * metal::powr(x, easing) / (x * x) : 0.0F; }
     };
 
-    constexpr float4 levels(0.00482078F, 0.10890626F, 0.44888730F, 0.86555609F);
-    constexpr float4 weights(0.02415214F, 0.21521376F, 0.43693869F, 0.32369541F);
+    constexpr float4 levels(0.00482078F, 0.10890626F, 0.44888730F, 0.86595709F);
+    constexpr float4 weights(0.02415220F, 0.21521408F, 0.43693107F, 0.32370264F);
     constexpr float faintest = 1.0e-6F;
     constexpr float window = 0.75F;
     constexpr float narrowest = 0.05F;
@@ -387,9 +387,17 @@ template <typename Rich>
 
 [[gnu::always_inline]] inline auto material_marks::operator()(const Surface_state held) const -> Surface_state {
     const float thickness = held.surface.thickness;
-    const bool deep = depth * size > thickness;
-    const Impression marks = landed(held.site, 0.0F, Even_content{}, 1.0F, deep ? thickness : INFINITY, 0.5F * size * float(deep && thickness > 0.0F));
-    return pierced(held, marks).raised(thickness > 0.0F ? max(marks.rise, -thickness) : marks.rise);
+    const bool deeper = thickness > 0.0F && depth * size > thickness;
+    const Impression marks = landed(held.site, 0.0F, Even_content{}, 1.0F, deeper ? thickness : INFINITY, deeper ? 0.5F * size : 0.0F);
+    const Dual<2> rise = thickness > 0.0F ? max(marks.rise, -thickness) : marks.rise;
+    const Dual<2> sunk = min(rise, 0.0F);
+    const float2 extent = metal::exp2(-stretch) * size * float2(metal::max(depth, 0.0F), 1.0F);
+    const Dual<2> loose = held.surroundings.loose;
+    return pierced(held, marks)
+        .with<&Surface_state::recess, &Surface_state::recess_extent, &Surface_state::surroundings>(held.recess - sunk,
+            extent.x > held.recess_extent.x ? extent : held.recess_extent,
+            with<&Surface_surroundings::loose>(held.surroundings, extent.x > 0.0F && loose.value > extent.x ? max(loose + sunk, 0.0F) : loose))
+        .raised(rise);
 }
 
 [[gnu::always_inline]] static inline auto landed(const material_marks_rows causes, const Surface_location at, const float lay = 0.0F) -> Impression {
@@ -417,7 +425,9 @@ MEANING("Opened to liquids over a share of the solid face, by pits as deep as th
         const float3 tint = metal::mix(float3(dark), float3(color), safe_div(found.tone, found.pressed.value));
         const auto spot = with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(
             held.surface, float4(tint, 1.0F), float4(tint, metalness), float3(1.0F), roughness);
-        return hollowed(held, area * opening, max(-rise, 0.0F) * opening).with<&Surface_state::surface>(hidden > 0.0F ? phase_mixed(held.surface, spot, hidden) : held.surface).raised(rise);
+        return hollowed(held, area * opening, max(-rise, 0.0F) * opening)
+            .with<&Surface_state::surface, &Surface_state::recess>(hidden > 0.0F ? phase_mixed(held.surface, spot, hidden) : held.surface, held.recess - min(rise, 0.0F))
+            .raised(rise);
     };
     return marks.active() && retained.value > 0.0F ? spotted() : held;
 }
