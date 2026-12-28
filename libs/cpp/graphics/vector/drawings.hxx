@@ -33,7 +33,7 @@ enum : uint32_t {
     vector_ramp_window MEANING("Stops of a ramp one dispatch mixes") = 1U << 12U
 };
 
-PRESET uint32_t vector_tile_side = 1U << 4U;
+CONSTANT uint32_t vector_tile_side = 1U << 4U;
 
 enum : uint32_t {
     vector_tile_pixels = vector_tile_side * vector_tile_side,
