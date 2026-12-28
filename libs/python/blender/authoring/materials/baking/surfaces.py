@@ -121,7 +121,7 @@ class BakeSettings(msgspec.Struct, frozen=True, kw_only=True):
                     raster = edited(program)
                 case _:
                     raster = program.raster(atlas, **chosen)
-            for made in raster.to_list():
+            for made in raster.to_option().to_list():
                 domain.formed[slots] = atlas, lying, made
             return raster
 

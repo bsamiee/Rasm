@@ -3,7 +3,7 @@
 from functools import partial
 
 import bpy
-from expression import NOTHING, Ok, option, try_downcast
+from expression import Ok, option, try_downcast
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -43,7 +43,7 @@ def document(stack: PlacedStack, config: PyOpenColorIO.Config, view: DisplayView
         nodes = KeyedTree.of(tree, namespace).nodes
         inside: dict[bpy.types.Node | None, PlacedStack[bpy.types.CompositorNodeGroup]] = {held.owner: held for held in nested}
         writer = next((node for node in nodes.values() if isinstance(node, bpy.types.CompositorNodeOutputFile)), None)
-        path = present(tree.nodes, bpy.types.CompositorNodeOutputFile, writer).bind(lambda node: file_output_path(scene, node, at, animation=NOTHING))
+        path = present(tree.nodes, bpy.types.CompositorNodeOutputFile, writer).bind(lambda node: file_output_path(scene, node, at, animation=None))
 
         def planes(file: Multilayer) -> Outcome[tuple[DocumentLayers, NDArray[numpy.float32]]]:
             layers_by_name = {layer.name: layer for layer in reversed(file.layers)}

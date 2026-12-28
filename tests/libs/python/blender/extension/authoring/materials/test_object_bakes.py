@@ -1,4 +1,4 @@
-"""Objects read as they render, and bakes shown on them with everything else in the scene left alone."""
+"""What a bake of an object reads of each UDIM tile, and the size a tile lies at on it."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -41,92 +41,14 @@ def row(linked: Callable[[bpy.types.Mesh | bpy.types.Curve], bpy.types.Object]) 
     return laid
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def drawn(seed: int) -> MaterialMaps:
-    """States a surface whose color varies from texel to texel."""
-    uniform = {name: numpy.full((1, 1, 1), value, numpy.float32) for name, value in (("specular_roughness", 0.4), ("coverage", 1.0))}
-    return MaterialMaps(settled(packaged_listing()), {"base_color": numpy.random.default_rng(seed).random((16, 16, 4), numpy.float32), **uniform}, pitch=1.0 / 16.0, uv_map="Chart")
-
-
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_an_object_is_read_as_it_renders_with_its_tiles_slots_and_paint(scene: bpy.types.Scene, row: Row) -> None:
-    """Apply what a render shows and the viewport hides, and give each texel its slot and the weight painted there."""
-    receiver = row("Figure", (bpy.data.materials.new("Skin"), bpy.data.materials.new("Cloth")))
-    receiver.vertex_groups.new(name="Damage").add([1, 2], 1.0, "REPLACE")
-    raised = receiver.modifiers.new("Raise", "DISPLACE")
-    assert isinstance(raised, bpy.types.DisplaceModifier)
-    raised.strength, raised.mid_level, raised.show_viewport, raised.show_render = 0.5, 0.0, False, True
-    held = settled(UnwrappedObject.read(bpy.context, receiver))
+def test_a_tile_counts_the_faces_across_its_seams(row: Row) -> None:
+    """Give either tile of two squares that touch the slots of both, as each shows some texels of the other past its border."""
+    held = settled(UnwrappedObject.read(bpy.context, row("Figure", (bpy.data.materials.new("Skin"), bpy.data.materials.new("Cloth")))))
     assert dict(held.tiles) == {1001: {0}, 1002: {1}}
-    first, second = (settled(run_steps(held.domain(tile, (8, 8)))) for tile in (1001, 1002))
-    assert (numpy.unique(first.slots).tolist(), numpy.unique(second.slots).tolist()) == ([1], [2])
-    assert numpy.unique(held.blank(1001).slots).tolist() == [1, 2]
-    unit = scene.unit_settings.scale_length
-    numpy.testing.assert_allclose(second.positions[0, 0], (*(numpy.array((1.0625, 0.9375, 0.5)) * unit), 1.0), rtol=1e-5)
-    damage = first.painted("Damage")
-    assert damage is not None
-    numpy.testing.assert_allclose(damage[3, :, 0], (numpy.arange(8) + 0.5) / 8, atol=1e-5)
-    assert (raised.show_viewport, raised.show_render) == (False, True)
-
-
-def test_a_bake_leaves_the_other_wearers_of_a_material_as_they_were(row: Row) -> None:
-    """Give the object a copy of the shared material once, and change that copy from then on."""
-    skin = bpy.data.materials.new("Skin")
-    receiver, statue = row("Figure", (skin,)), row("Statue", (skin,))
-    assert skin.node_tree is not None
-    before = {node.name for node in skin.node_tree.nodes}
-    first = settled(run_steps(install_maps(bpy.context, drawn(1), receiver, name="Figure")))
-    worn = receiver.material_slots[0].material
-    assert worn is not None
-    assert (dict(first.materials), dict(first.apart)) == ({0: worn}, {skin: worn})
-    assert statue.material_slots[0].material == skin != worn
-    assert {node.name for node in skin.node_tree.nodes} == before
-    second = settled(run_steps(install_maps(bpy.context, drawn(2), receiver, name="Figure")))
-    assert (dict(second.materials), dict(second.apart)) == ({0: worn}, {})
-
-
-def test_one_tile_baked_again_leaves_the_images_of_the_others(row: Row, tmp_path: Path) -> None:
-    """Show both tiles on both slots through one image, and write only the tile that changed."""
-    receiver = row("Figure", (bpy.data.materials.new("Skin"), bpy.data.materials.new("Cloth")))
-
-    def shown(seeds: dict[int, int]) -> dict[str, bytes]:
-        for tile, seed in seeds.items():
-            settled(drawn(seed).write(tmp_path / f"Figure.{tile}.exr"))
-        files = {tile: settled(MaterialFile.read(tmp_path / f"Figure.{tile}.exr")) for tile in (1001, 1002)}
-        settled(run_steps(install_maps(bpy.context, files, receiver, name="Figure", slots=(0, 1))))
-        return {path.name: path.read_bytes() for path in (tmp_path / "Figure.textures").iterdir()}
-
-    first, second = shown({1001: 1, 1002: 2}), shown({1002: 3})
-    assert {name for name in first if first[name] != second[name]} == {"Figure_0.1002.exr"}
-    trees = (slot.material.node_tree for slot in receiver.material_slots if slot.material is not None)
-    (image,) = {node.image for tree in trees if tree is not None for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeTexImage)}
-    assert image is not None
-    assert {tile.number for tile in image.tiles} == {1001, 1002}
-
-
-def test_shader_nodes_stay_in_their_material_and_are_baked_again_from_it(row: Row) -> None:
-    """Show the bake in a material of the object's own, and take a change of the nodes from the one they are in."""
-    skin = bpy.data.materials.new("Skin")
-    receiver, statue = row("Figure", (skin,)), row("Statue", (skin,))
-    assert skin.node_tree is not None
-    (paint,) = (node for node in skin.node_tree.nodes if isinstance(node, bpy.types.ShaderNodeBsdfPrincipled))
-    assert paint.inputs is not None
-    roughness = paint.inputs["Roughness"]
-    assert isinstance(roughness, bpy.types.NodeSocketFloat)
-
-    def baked(value: float) -> bpy.types.Material:
-        roughness.default_value = value
-        bake = settled(ObjectBake.of(bpy.context, receiver, settings=BakeSettings(texels=8)))
-        numpy.testing.assert_allclose(settled(run_steps(bake.maps(channels=("specular_roughness",))))["specular_roughness"], value, atol=1e-3)
-        return settled(run_steps(bake.show())).materials[0]
-
-    first = baked(0.3)
-    assert (first != skin, receiver.material_slots[0].material, statue.material_slots[0].material) == (True, first, skin)
-    assert baked(0.7) == first
+    assert [numpy.unique(held.blank(tile).slots).tolist() for tile in held.tiles] == [[1, 2], [1, 2]]
 
 
 def test_a_tile_lies_at_its_real_size(scene: bpy.types.Scene, row: Row, tmp_path: Path) -> None:

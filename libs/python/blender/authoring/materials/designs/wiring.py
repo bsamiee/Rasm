@@ -10,12 +10,12 @@ from typing import Final, Self
 from expression.extra.result import catch
 import msgspec
 
-from rasm.materials.designs.controls import list_lengths, outline, plain, stated
+from rasm.materials.designs.controls import list_lengths, outline, plain
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.iterables import reachable
 from rasm.records.names import words
 from rasm.textures.materials.designs import Design, Step
-from rasm.textures.materials.listing import joined, Listing, Role, SlotKind, Value
+from rasm.textures.materials.listing import joined, Listing, Role, SlotKind, stated, Value
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

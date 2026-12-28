@@ -264,7 +264,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case Baseline.VIEW_LAYER, _:
                     return Error(Fault.of(Reason.ABSENT, context.space_data, member="a render or image file"))
                 case Baseline.REFERENCE, _:
-                    stated = Ok(browser.reference).filter_with(bool, lambda _: Fault.of(Reason.ABSENT, "Comparison", member="reference file"))
+                    stated = present("Comparison", "reference file", browser.reference or None)
                     return stated.bind(lambda path: PictureFile.of(Path(bpy.path.abspath(path)))).bind(viewed)
                 case _:
                     return self.chosen(addon, context).bind(lambda render: viewed(render.key))
@@ -362,8 +362,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self._on_screen(addon, context).bind(paired).map(reported)
 
     def _on_screen(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[tuple[FrameSource, Frame]]:
-        missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="a render or image file")
-        found = self.frames.source(addon, context).bind(lambda held: held.to_result_with(missing))
+        found = self.frames.source(addon, context).bind(lambda held: present(context.space_data, "a render or image file", held))
         return found.bind(lambda held: self.frames.read(addon, held[1]).map(lambda frame: (held[1], frame)))
 
     # --- [VERSIONS]
@@ -372,7 +371,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Names every picture to compare: the renders the scene's camera made of its frame, in the history or a slot alone, then the files."""
         files = self.browsing.read(addon, context).bind(lambda browser: _files(browser.files))
         found = combined(context_member(context, bpy.types.Scene).map(HISTORY[addon].versions), files).map(lambda renders, held: (*renders, *held))
-        return found.filter_with(bool, lambda _: Fault.of(Reason.ABSENT, "Comparison", member="render of this frame or file to compare"))
+        return found.bind(lambda named: present("Comparison", "render of this frame or file to compare", named or None))
 
     def compare_versions(self, call: Call) -> Generator[float, None, Outcome[OperatorResult]]:
         """Measure every render of this frame and every listed file against the before frame."""
@@ -422,7 +421,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             paths.append(atomic_write(folder / "differences.csv", _table(names, versions)))
             return Finished.of(paths, reports=(("INFO", f"Wrote {sum(path.is_ok() for path in paths)} files to {folder}"),))
 
-        ready = Ok(self.ranked(addon)).filter_with(bool, lambda _: Fault.of(Reason.ABSENT, "Comparison", member="compared version"))
+        ready = present("Comparison", "compared version", self.ranked(addon) or None)
         return (yield from continued(combined(scene, ready).outcome, written))
 
     @staticmethod
@@ -666,8 +665,8 @@ def _compared[T](
         return combined(encoded(old, space), encoded(new, space)).bind(lambda reference, test: measure(reference, test, config, space))
 
     display = view.display_colorspace(config).or_else_with(lambda: view.colorspace(config).filter(lambda space: not space.isData()))
-    missing = partial(Fault.of, Reason.ABSENT, config.getName() or config, member=f"{view.display}/{view.view}")
-    return combined(first.sized(size).bind(earlier.formed), second.sized(size).bind(later.formed), display.to_result_with(missing)).bind(matched)
+    named = present(config.getName() or config, f"{view.display}/{view.view}", display)
+    return combined(first.sized(size).bind(earlier.formed), second.sized(size).bind(later.formed), named).bind(matched)
 
 
 def _layered(

@@ -333,7 +333,7 @@ def _materials_of(addon: Addon, library: MaterialLibrary, source: _Source, /) ->
                 held = names.bind(lambda offered: file.link({bpy.types.Material: offered}, data=data, assets_only=True) if offered else Ok(()))
                 return tuple(OwnMaterial.of(library, material, file, shelf) for material in addon.log.to_option(held).default_value(()))
         case (reference, *_):
-            return tuple(OwnMaterial.of(library, material) for material in reference.resolve().to_list())
+            return tuple(OwnMaterial.of(library, material) for material in reference.resolve().to_option().to_list())
 
 
 def _seen(library: MaterialLibrary, preview: bpy.types.ImagePreview, width: float, /) -> Look | None:
@@ -401,7 +401,7 @@ def keep_material(material: bpy.types.Material, folder: Path, metadata: AssetMet
 
     def published(live: bpy.types.Material, /) -> Generator[float, None, Outcome[Path]]:
         preview = live.preview_ensure()
-        for plane in picture.to_list() if preview is not None else ():
+        for plane in picture.to_option().to_list() if preview is not None else ():
             preview.image_size = plane.shape[1], plane.shape[0]
             preview.image_pixels_float.foreach_set(numpy.ascontiguousarray(plane[::-1]).ravel())
         return (yield from publish_assets(folder, name, {live: metadata}, namespace=namespace))
@@ -409,7 +409,7 @@ def keep_material(material: bpy.types.Material, folder: Path, metadata: AssetMet
     try:
         return (yield from portion(continued(held.resolve(), published), start=0.5, share=0.5))
     finally:
-        seq.iter(_previewed)(held.resolve().to_list() if picture.is_ok() else ())
+        seq.iter(_previewed)(held.resolve().to_option().to_list() if picture.is_ok() else ())
 
 
 # --- [COMMANDS]
@@ -429,7 +429,7 @@ def place_found_material(call: Call[PictureChoice]) -> Outcome[OperatorResult]:
         source = match.entry.load() if isinstance(match.entry, OwnMaterial) else match.design()
         first = source.bind(lambda held: place_material(context, item, held, name=_title(match)))
         placed = first.bind(lambda material: Finished.of((first, *(place_material(context, other, material) for other in others))))
-        for _ in placed.to_list():
+        for _ in placed.to_option().to_list():
             LIVE[call.addon].form((item, *others))
         return placed
 

@@ -48,18 +48,19 @@ from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.jobs import prepared
 from rasm.render.queues.plans import Dispatch, JobScope, Plan, PLAN_DECODER, ranged, scene_of, usual_frames
 from rasm.render.queues.preferences import QueuePreferences
-from rasm.render.queues.progress import no_trailing, PlanFile, PrepareArguments, QUEUES, RunCommand, SentQueue
+from rasm.render.queues.progress import PlanFile, PrepareArguments, QUEUES, RunCommand, SentQueue
 from rasm.render.queues.queue import Dispatcher
 from rasm.render.queues.temporal import FollowUp
 from rasm.render.queues.worker import commanded, RenderFrames, worked
 from rasm.render.resolution.controls import FrameSize
 from rasm.render.sets.controls import RenderSet
 from rasm.render.view_layers.selection import layer_of
+from rasm.render_jobs.queues.files import QueueFile, Watched
 from rasm.render_jobs.queues.jobs import RenderQueue
 from rasm.render_jobs.queues.notices import due_notice, Failed, Notice, Test
 from rasm.render_jobs.queues.progress import Progress, Status
 from rasm.render_jobs.workers.supervision import PowerOff, Run, supervise
-from rasm.render_jobs.workers.targets import JobFile, MachinePool, Renderon, Target
+from rasm.render_jobs.workers.targets import JobFile, MachinePool, Renderon, Submission, Target
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -374,12 +375,13 @@ def resume(dispatcher: Dispatcher, call: Call[QueueChoice]) -> Outcome[Finished]
     """Renders what is left of a queue on its machines, starting those that have left it."""
 
     def resumed(held: SentQueue) -> Outcome[Finished]:
-        sent, file = held.sent, held.file
-        if sent is None or file is None or held.run is None or not held.run.progress.remaining(held.run.queue):
-            return Error(Fault.of(Reason.ABSENT, held.plan.title, member="frames left to render"))
-        started = sent.target.resume(file, dispatcher.state.host) if isinstance(sent.target, MachinePool) else file.resume().map(lambda _: sent)
-        done = started.map(lambda submission: Finished(reports=(("INFO", submission.file), *(("WARNING", message) for message in submission.away))))
-        return done.bind(lambda finished: dispatcher.followed(again=held.key).map(lambda _: finished))
+        match held.sent, held.file, held.run:
+            case Submission(target=target) as sent, QueueFile() as file, Watched(queue=queue, progress=progress) if progress.remaining(queue):
+                started = target.resume(file, dispatcher.state.host) if isinstance(target, MachinePool) else file.resume().map(lambda _: sent)
+                done = started.map(lambda submission: Finished(reports=(("INFO", submission.file), *(("WARNING", message) for message in submission.away))))
+                return done.bind(lambda finished: dispatcher.followed(again=held.key).map(lambda _: finished))
+            case _:
+                return Error(Fault.of(Reason.ABSENT, held.plan.title, member="frames left to render"))
 
     return dispatcher.chosen(call.properties.queue, lambda held: held.resumable(dispatcher.state.timeout)).bind(resumed)
 
@@ -388,16 +390,17 @@ def stop(dispatcher: Dispatcher, call: Call[QueueChoice]) -> Outcome[Finished]:
     """Stops a queue on every machine that renders it, or its preparation while that runs."""
     state = dispatcher.state
 
-    def stopped(held: SentQueue) -> Outcome[Finished]:
-        if held.file is not None:
-            asked = held.file.stop().map(lambda _: f"Stop requested for {held.plan.title}")
-        elif held.key in state.preparing:
-            asked = state.cancel(held.key).map(lambda _: f"{held.plan.title} is not sent")
-        else:
-            asked = Error(Fault.of(Reason.ABSENT, held.plan.title, member="run or preparation of this session"))
-        return asked.bind(lambda text: dispatcher.followed().map(lambda _: Finished(reports=(("INFO", text),))))
+    def stopped(held: SentQueue) -> Outcome[str]:
+        match held.file, held.key in state.preparing:
+            case QueueFile() as file, _:
+                return file.stop().map(lambda _: f"Stop requested for {held.plan.title}")
+            case _, True:
+                return state.cancel(held.key).map(lambda _: f"{held.plan.title} is not sent")
+            case _:
+                return Error(Fault.of(Reason.ABSENT, held.plan.title, member="run or preparation of this session"))
 
-    return dispatcher.chosen(call.properties.queue, lambda held: held.pending(state.timeout)).bind(stopped)
+    asked = dispatcher.chosen(call.properties.queue, lambda held: held.pending(state.timeout)).bind(stopped)
+    return asked.bind(lambda text: dispatcher.followed().map(lambda _: Finished(reports=(("INFO", text),))))
 
 
 def open_log(dispatcher: Dispatcher, call: Call[QueueChoice]) -> Outcome[Finished]:
@@ -437,7 +440,7 @@ def post_test_notice(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
 # --- [SUPERVISION]
 
 
-def supervised(dispatcher: Dispatcher, run: Run, trailing: tuple[str, ...]) -> Outcome[int]:
+def supervised(dispatcher: Dispatcher, run: Run) -> Outcome[int]:
     """Renders a saved queue on this machine, sleep held off while the preferences keep it awake, posting the notices its own work calls for."""
     addon, host = dispatcher.addon, dispatcher.state.host
 
@@ -456,7 +459,7 @@ def supervised(dispatcher: Dispatcher, run: Run, trailing: tuple[str, ...]) -> O
         ended = supervise(run, host, changed=changed, awake=preferences.awake, power_off=PowerOff() if preferences.shutdown else None)
         return ended.or_else_with(refused).map(lambda progress: int(progress.ending is Status.FAILED))
 
-    return no_trailing(RunCommand.SUPERVISE, trailing).bind(lambda _: dispatcher.preference.read(addon)).bind(rendered)
+    return dispatcher.preference.read(addon).bind(rendered)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

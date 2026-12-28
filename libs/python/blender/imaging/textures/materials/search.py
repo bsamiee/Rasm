@@ -62,7 +62,7 @@ class Look(msgspec.Struct, frozen=True, eq=False):
         return (yield from continued(raster, lambda held: held.reading("base_color"))).bind(measured)
 
     def square(self, width: float, pixels: int, /) -> Outcome[Plane]:
-        """Shows a square of the material so many meters wide in at most so many pixels a side, repeated where its picture spans less. A picture nobody knows the size of is shown whole."""
+        """Shows a square of the material so many meters wide in about so many pixels a side, fewer where its picture holds no more, repeated where that spans less. A picture nobody knows the size of is shown whole."""
 
         def cut(picture: Plane, /) -> Outcome[Plane]:
             rows, columns, _ = picture.shape

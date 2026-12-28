@@ -6,9 +6,10 @@ from functools import cached_property
 import math
 from queue import Empty, SimpleQueue
 from types import MappingProxyType
-from typing import Final, Literal, Self, Unpack
+from typing import Final, Literal, override, Self, Unpack
 
-from expression import Error, Ok
+from expression import Error, Ok, Result
+from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -56,6 +57,11 @@ class Domain(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True, wea
     """Texels a surface is formed on, with what is `given` of it, whose arrays stay as they are while it is in use."""
 
     given: tuple[Supply, ...] = ()
+
+    @property
+    def planes(self) -> Mapping[str, NDArray[numpy.float32 | numpy.uint32]]:
+        """What says where its texels lie, by the names the library gives them, nothing for a plane."""
+        return {}
 
     def _supplied(self, shape: tuple[int, int], picked: tuple[NDArray[numpy.intp], ...], /) -> tuple[Supply, ...]:
         """What is given at some of its texels, a plane of another size left as it is."""
@@ -145,6 +151,12 @@ class Atlas(Domain, frozen=True, eq=False, dict=True, weakref=True):
     def repeats(self) -> tuple[bool, bool]:
         """Whether its rows, and its columns, go on at the opposite side, which those of an object never do."""
         return False, False
+
+    @property
+    @override
+    def planes(self) -> Mapping[str, NDArray[numpy.float32 | numpy.uint32]]:
+        """Its positions, charts and slots, those it has."""
+        return {name: plane for name, plane in (("positions", self.positions), ("charts", self.charts), ("slots", self.slots)) if plane is not None}
 
     @property
     def covered(self) -> NDArray[numpy.bool_]:
@@ -411,75 +423,62 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def _over(self, domain: Tile | Atlas, options: RasterOptions, idle: SimpleQueue[_Bake], /) -> Outcome[Raster]:
         """Lays the design over a domain, going on with an idle bake that lies on it the same way."""
-        native, (rows, columns) = self.library.native, domain.shape
-        match domain:
-            case Tile():
-                supplied: Mapping[str, NDArray[numpy.float32 | numpy.uint32]] = {}
-                usual = native.read("material_program_domain_read", self.handle, domain.span or 0.0, columns, rows)
-                overlap, feather = (held if stated is None else stated for held, stated in ((usual.overlap, domain.overlap), (usual.feather, domain.feather)))
-                texel, edges = usual.placement.texel, {"across": domain.across, "down": domain.down, "overlap": overlap, "feather": feather, "stretch": domain.stretch}
-            case Atlas():
-                supplied = {name: plane for name, plane in (("positions", domain.positions), ("charts", domain.charts), ("slots", domain.slots)) if plane is not None}
-                texel, edges = domain.texel, {"across": "clamp", "down": "clamp", "padding": domain.padding}
+        native, (rows, columns), pictures = self.library.native, domain.shape, options.get("pictures", {})
 
-        def laid(planes: Mapping[str, Texture], pictures: Mapping[str, Texture], passes: object, lanes: tuple[tuple[Channel, ...], ...], /) -> Outcome[Raster]:
+        def laid(planes: Mapping[str, Texture], shown: Mapping[str, Texture], passes: object, lanes: tuple[tuple[Channel, ...], ...], /) -> Outcome[Raster]:
+            match domain:
+                case Tile():
+                    usual = native.read("material_program_domain_read", self.handle, domain.span or 0.0, columns, rows)
+                    overlap, feather = (held if stated is None else stated for held, stated in ((usual.overlap, domain.overlap), (usual.feather, domain.feather)))
+                    texel, edges = usual.placement.texel, {"across": domain.across, "down": domain.down, "overlap": overlap, "feather": feather, "stretch": domain.stretch}
+                case Atlas():
+                    texel, edges = domain.texel, {"across": "clamp", "down": "clamp", "padding": domain.padding}
             record = native.records.record
-            shown = (ctypes.c_void_p * len(self.places))(*(pictures[place].native if place in pictures else None for place in self.places))
             placement = {"origin": options.get("origin", (0.0, 0.0)), "texel": texel, "turn": options.get("turn", (0.0, 0.0, 0.0, 1.0))}
             lying = {"placement": placement, "width": columns, "height": rows, **edges, "slot": options.get("slot", 0)}
-            texels = {name: planes[name] for name in supplied if name != "slots" or "slot" in options}
-            worn = {"textures": shown, "texture_count": len(shown), **{name: number for name, number in options.items() if name in {"object", "instance", "face"}}}
-            supplies = [
-                {
-                    "texture": planes[f"given[{index}]"],
-                    "lanes": (stated := [{"property": channel.property, "lane": lane} for channel in channels for lane in range(channel.lanes)]),
-                    "lane_count": len(stated),
-                    "radius": held.radius,
-                    "basis": held.basis,
-                }
-                for index, (held, channels) in enumerate(zip(domain.given, lanes, strict=True))
-            ]
-            records = combined(
-                record("material_instance", worn),
-                record("material_domain", {**lying, **texels}),
-                record("material_environment", {"supplies": supplies, "passes": passes}),
-                record("scheduling_pace", options.get("pace", {}), "pace"),
+            texels = {name: planes[name] for name in domain.planes if name != "slots" or "slot" in options}
+            worn = {"textures": tuple(map(shown.get, self.places)), **{name: number for name, number in options.items() if name in {"object", "instance", "face"}}}
+            stated = (tuple({"property": channel.property, "lane": lane} for channel in channels for lane in range(channel.lanes)) for channels in lanes)
+            supplies = tuple(
+                {"texture": planes[f"given[{index}]"], "lanes": held, "radius": supply.radius, "basis": supply.basis} for index, (supply, held) in enumerate(zip(domain.given, stated, strict=True))
             )
 
             def baked(instance: ctypes.Structure, area: ctypes.Structure, around: ctypes.Structure, pace: ctypes.Structure, /) -> Outcome[Raster]:
                 def created() -> Outcome[_Bake]:
-                    stated = (*map(ctypes.byref, (instance, area, around)), options.get("memory", 0.0), pace)
-                    made = native.create("material_bake_create", self.name, self.handle, *stated)
-                    return made.map(lambda handle: _Bake(handle, lying, (planes, passes), pictures))
-
-                def continued(held: _Bake, /) -> Outcome[_Bake]:
-                    changed = native.call("material_bake_edit", self.name, held.handle, self.handle, ctypes.byref(instance))
-                    return changed.map(lambda _: _Bake(held.handle, lying, held.planes, pictures))
+                    made = native.create("material_bake_create", self.name, self.handle, *map(ctypes.byref, (instance, area, around)), options.get("memory", 0.0), pace)
+                    return made.map(lambda handle: _Bake(handle, lying, (planes, passes), shown))
 
                 match _taken(idle):
-                    case None:
-                        first = created()
-                    case held if held.lying == lying:
-                        first = continued(held)
-                    case held:
+                    case Ok(held) if held.lying == lying:
+                        changed = native.call("material_bake_edit", self.name, held.handle, self.handle, ctypes.byref(instance))
+                        first = changed.map(lambda _: msgspec.structs.replace(held, pictures=shown))
+                    case Ok(held):
                         idle.put(held)
+                        first = created()
+                    case _:
                         first = created()
                 return first.map(lambda bake: self._laid(domain, options, texel, bake, created))
 
-            return records.bind(baked)
-
-        planes, pictures = {**supplied, **{f"given[{index}]": held.plane for index, held in enumerate(domain.given)}}, options.get("pictures", {})
-        strays = ((name, plane.shape[:2]) for name, plane in supplied.items() if plane.shape[:2] != domain.shape)
-        refused = (Error(Fault.of(Reason.OUTSIDE, name, size, member=f"planes of {rows} rows and {columns} columns")) for name, size in strays)
-        known = (named(RasterOptions.__annotations__, name, "raster") for name in options)
-        placed = (named(dict.fromkeys(self.places), place, "design") for place in pictures)
+            return combined(
+                record("material_instance", worn),
+                record("material_domain", {**lying, **texels}),
+                record("material_environment", {"supplies": supplies, "passes": passes}),
+                record("scheduling_pace", options.get("pace", {}), "pace"),
+            ).bind(baked)
 
         def uploaded() -> Outcome[Raster]:
+            planes = {**domain.planes, **{f"given[{index}]": held.plane for index, held in enumerate(domain.given)}}
             shown = keyed((place, self.library.uploaded(plane)) for place, plane in pictures.items())
             lanes = accumulated(accumulated(map(self.library.listing.channel, held.properties)) for held in domain.given)
             return combined(self.library.held(domain, planes), shown, self._drawn(options.get("passes", {})), lanes).bind(laid)
 
-        return accumulated((*known, *refused, *placed)).bind(lambda _: uploaded())
+        strays = ((name, plane.shape[:2]) for name, plane in domain.planes.items() if plane.shape[:2] != domain.shape)
+        known = (
+            *(named(RasterOptions.__annotations__, name, "raster") for name in options),
+            *(Error(Fault.of(Reason.OUTSIDE, name, size, member=f"planes of {rows} rows and {columns} columns")) for name, size in strays),
+            *(named(dict.fromkeys(self.places), place, "design") for place in pictures),
+        )
+        return accumulated(known).bind(lambda _: uploaded())
 
     def _drawn(self, held: object, /) -> Outcome[object]:
         """Uploads every picture among the members of the passes."""
@@ -498,8 +497,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def read(properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
             texels = 4 * sum(4 if channel.lanes == 3 else channel.lanes for channel in properties.values()) * (window.width // reduction)
-            free = _taken(idle)
-            match created() if free is None else Ok(free):
+            match _taken(idle).or_else_with(lambda _: created()):
                 case Error(faults):
                     return Error(faults)
                 case Ok(held):
@@ -520,12 +518,12 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def _formed(self, bake: _Bake, properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
         native, shape = self.library.native, (window.height // reduction, window.width // reduction)
 
-        def stated(outputs: Mapping[str, Texture], /) -> Outcome[tuple[Mapping[str, Texture], ctypes.Structure]]:
+        def stated(outputs: Mapping[str, Texture], /) -> Outcome[ctypes.Structure]:
             planes = tuple({"texture": texture, "lanes": ({"property": properties[name].property},), "lane_count": 0} for name, texture in outputs.items())
-            record = native.records.record("material_window", {"planes": planes, "first": {"x": window.left, "y": window.top}, "reduction": reduction})
-            return record.map(lambda held: (outputs, held))
+            return native.records.record("material_window", {"planes": planes, "first": {"x": window.left, "y": window.top}, "reduction": reduction})
 
-        match keyed((name, self.library.create((*shape, channel.lanes))) for name, channel in properties.items()).bind(stated):
+        made = keyed((name, self.library.create((*shape, channel.lanes))) for name, channel in properties.items())
+        match combined(made, made.bind(stated)).outcome:
             case Error(faults):
                 return Error(faults)
             case Ok((outputs, record)):
@@ -645,27 +643,22 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Returns:
             `(count, lanes)` values, or a fault naming what was refused.
         """
-        library = self.library
-        places = numpy.ascontiguousarray(points, numpy.float32)
+        places, values = numpy.ascontiguousarray(points, numpy.float32), numpy.empty((len(points), 4), numpy.float32)
         if places.ndim != 2 or places.shape[1] != 3:
             return Error(Fault.of(Reason.OUTSIDE, "points", places.shape, member="rows of x, y and z in meters"))
 
-        def sampled(listed: Channel, /) -> Outcome[Plane]:
-            values = numpy.empty((len(places), 4), numpy.float32)
-            positions, output = (array.ctypes.data_as(ctypes.POINTER(library.native.records.types.structure(kind))) for array, kind in ((places, "packed_float3"), (values, "packed_float4")))
-            return library.native.call("material_program_sample", self.name, self.handle, positions, len(places), footprint, listed.property, output).map(lambda _: values[:, : listed.lanes])
+        def sampled(held: Channel, /) -> Outcome[Plane]:
+            stated = {"points": places, "count": len(places), "footprint": footprint, "property": held.property, "values": values}
+            return self.library.native.call("material_program_sample", self.name, self.handle, **stated).map(lambda _: values[:, : held.lanes])
 
-        return library.listing.channel(channel).bind(sampled)
+        return self.library.listing.channel(channel).bind(sampled)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _taken(idle: SimpleQueue[_Bake], /) -> _Bake | None:
-    try:
-        return idle.get_nowait()
-    except Empty:
-        return None
+def _taken(idle: SimpleQueue[_Bake], /) -> Result[_Bake, Empty]:
+    return catch(idle.get_nowait, exception=Empty)()
 
 
 def _covered(positions: Plane, /) -> NDArray[numpy.bool_]:
@@ -683,28 +676,23 @@ def stepped(form: Callable[[Window], Generator[float, None, Outcome[Mapping[str,
     """
     height, width = window.height // reduction, window.width // reduction
 
-    def laid(held: tuple[dict[str, Plane], dict[str, Plane]], band: Window, /) -> Generator[float, None, Outcome[tuple[dict[str, Plane], dict[str, Plane]]]]:
-        formed = yield from form(Window(window.left, window.top + band.top * reduction, window.width, band.height * reduction))
-        first, planes = held
-
+    def laid(held: dict[str, Plane], band: Window, /) -> Generator[float, None, Outcome[dict[str, Plane]]]:
         def placed(name: str, plane: Plane, /) -> None:
-            even = first.setdefault(name, plane[:1, :1].copy())
-            if name not in planes and (plane != even).any():
-                planes[name] = plane if band.height == height else numpy.empty((height, width, plane.shape[-1]), numpy.float32)
-                planes[name][: band.top] = even
-            if name in planes and planes[name] is not plane:
-                planes[name][band.top :][: band.height] = plane
+            whole = held.setdefault(name, plane[:1, :1].copy())
+            if whole.shape[:2] == (1, 1) and (plane != whole).any():
+                held[name] = plane if band.height == height else numpy.empty((height, width, plane.shape[-1]), numpy.float32)
+                held[name][: band.top] = whole
+            if held[name].shape[:2] != (1, 1) and held[name] is not plane:
+                held[name][band.top :][: band.height] = plane
 
-        def filled(found: Mapping[str, Plane], /) -> tuple[dict[str, Plane], dict[str, Plane]]:
-            for name, plane in found.items():
+        def filled(formed: Mapping[str, Plane], /) -> dict[str, Plane]:
+            for name, plane in formed.items():
                 placed(name, plane)
             return held
 
-        return formed.map(filled)
+        return (yield from form(Window(window.left, window.top + band.top * reduction, window.width, band.height * reduction))).map(filled)
 
-    start: Outcome[tuple[dict[str, Plane], dict[str, Plane]]] = Ok(({}, {}))
-    whole = yield from in_bands((height, width), start, laid, texels=max(1, rows) * width)
-    return whole.map(lambda held: {**held[0], **held[1]})
+    return (yield from in_bands((height, width), Ok(dict[str, Plane]()), laid, texels=max(1, rows) * width))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

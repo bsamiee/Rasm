@@ -164,16 +164,6 @@ def _disney(node: ReadNode, /) -> Terms:
 # --- [LOBES]
 
 
-def _diffuse(node: ReadNode, /) -> Terms:
-    """Reads light a surface scatters where it falls."""
-    return {**node.named(base_color="color", base_diffuse_roughness="roughness", geometry_normal="normal"), "specular_weight": 0.0}
-
-
-def _translucent(node: ReadNode, /) -> Terms:
-    """Reads light a sheet scatters on its other side."""
-    return {**node.named(subsurface_color="color", geometry_normal="normal"), "specular_weight": 0.0, "subsurface_weight": 1.0, "geometry_thin_walled": 1.0}
-
-
 def _subsurface(node: ReadNode, /) -> Terms:
     """Reads light that enters and leaves elsewhere."""
     return {
@@ -190,11 +180,6 @@ def _sheen(node: ReadNode, /) -> Terms:
     if node.terms["mode"] != "zeltner":
         node.told("its look", _FIBERS)
     return {**node.named(fuzz_color="color", fuzz_roughness="roughness", geometry_normal="normal"), "base_weight": 0.0, "specular_weight": 0.0, "fuzz_weight": 1.0}
-
-
-def _dielectric(node: ReadNode, /) -> Terms:
-    """Reads what a clear surface reflects, what it lets through, or both."""
-    return _clear(node, node.terms["tint"], node.terms["ior"])
 
 
 def _conductor(node: ReadNode, /) -> Terms:
@@ -308,17 +293,18 @@ def _toward(node: ReadNode, share: str, /) -> Input:
 MODELS: Final[Mapping[str, Callable[[ReadNode], Terms]]] = MappingProxyType({
     OPENPBR: _open_pbr,
     "UsdPreviewSurface": _preview,
-    "burley_diffuse_bsdf": _diffuse,
+    **dict.fromkeys(
+        ("burley_diffuse_bsdf", "oren_nayar_diffuse_bsdf"), lambda node: node.named(base_color="color", base_diffuse_roughness="roughness", geometry_normal="normal") | {"specular_weight": 0.0}
+    ),
     "conductor_bsdf": _conductor,
-    "dielectric_bsdf": _dielectric,
+    "dielectric_bsdf": lambda node: _clear(node, node.terms["tint"], node.terms["ior"]),
     "disney_principled": _disney,
     "generalized_schlick_bsdf": _schlick,
     "gltf_pbr": _gltf,
-    "oren_nayar_diffuse_bsdf": _diffuse,
     "sheen_bsdf": _sheen,
     "standard_surface": _standard,
     "subsurface_bsdf": _subsurface,
-    "translucent_bsdf": _translucent,
+    "translucent_bsdf": lambda node: node.named(subsurface_color="color", geometry_normal="normal") | {"specular_weight": 0.0, "subsurface_weight": 1.0, "geometry_thin_walled": 1.0},
 })
 """Readers by MaterialX category, each answering lengths in Blender units, films in micrometers and light by the scene's white."""
 

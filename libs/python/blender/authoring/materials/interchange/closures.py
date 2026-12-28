@@ -182,7 +182,7 @@ def shader_writer(
                 (medium, glow), (more, lit) = filled(first), filled(second)
                 return (node("add", VDF_TYPE_STRING, label, in1=medium, in2=more) if medium or more else None, node("add", EDF_TYPE_STRING, label, in1=glow, in2=lit) if glow or lit else None)
             case kind, _ if (rates := _volume_rates(kind, native)) is not None:
-                (absorption, scattering), light = rates
+                absorption, scattering, light = rates
                 if (phase := str(expr.members.get("phase", "HENYEY_GREENSTEIN"))) != "HENYEY_GREENSTEIN":
                     told(expr, "how it sends light on", f"MaterialX scatters by Henyey and Greenstein, not {phase.replace('_', ' ').title()}")
                 if native.get("Blackbody Intensity", 0.0) != 0.0:
@@ -274,14 +274,11 @@ def _light(term: Input, /) -> Light | None:
 def _merged(term: Input, cover: Input, lights: tuple[Light, ...], /) -> tuple[Input, Input, tuple[Light, ...]]:
     """Finds the shader behind transparency mixed with it and emission added to it, with the share it covers and that light."""
     match term:
-        case Expr(kind=bpy.types.ShaderNodeMixShader, inputs=((_, factor), (_, clear), (_, held))) if _is_clear(clear) and not lights:
-            return _merged(held, product(cover, _share(factor)), lights)
-        case Expr(kind=bpy.types.ShaderNodeMixShader, inputs=((_, factor), (_, held), (_, clear))) if _is_clear(clear) and not lights:
-            return _merged(held, product(cover, arithmetic("SUBTRACT", 1.0, _share(factor))), lights)
-        case Expr(kind=bpy.types.ShaderNodeAddShader, inputs=((_, held), (_, other))) if (light := _light(other)) is not None:
-            return _merged(held, cover, (*lights, light))
-        case Expr(kind=bpy.types.ShaderNodeAddShader, inputs=((_, other), (_, held))) if (light := _light(other)) is not None:
-            return _merged(held, cover, (*lights, light))
+        case Expr(kind=bpy.types.ShaderNodeMixShader, inputs=((_, factor), (_, below), (_, above))) if not lights and (_is_clear(below) or _is_clear(above)):
+            held, share = (above, _share(factor)) if _is_clear(below) else (below, arithmetic("SUBTRACT", 1.0, _share(factor)))
+            return _merged(held, product(cover, share), lights)
+        case Expr(kind=bpy.types.ShaderNodeAddShader, inputs=((_, first), (_, second))) if (light := _light(second) or _light(first)) is not None:
+            return _merged(second if _light(second) is None else first, cover, (*lights, light))
         case _:
             return term, cover, lights
 
@@ -328,27 +325,27 @@ def _turned(tangent: Input, turns: Input, normal: Input, /) -> Input:
     return along if turns == 0.0 else vector_rotate(along, product(turns, tau), geometry_normal() if normal is None else normal)
 
 
-def _volume_rates(kind: type[bpy.types.Node], native: Mapping[str, Input], /) -> tuple[tuple[Input, Input], Input] | None:
-    """States what a volume shader absorbs and scatters, and gives off, along one Blender unit. Nothing for a shader without such rates."""
+def _volume_rates(kind: type[bpy.types.Node], native: Mapping[str, Input], /) -> tuple[Input, Input, Input] | None:
+    """States what a volume shader absorbs, scatters and gives off along one Blender unit. Nothing for a shader without such rates."""
     color, density = native.get("Color"), native.get("Density", 1.0)
 
     def missing(held: Input, /) -> Input:
-        return simplified(vector_math("SUBTRACT", (1.0, 1.0, 1.0), held))
+        return simplified(vector_math("SUBTRACT", 1.0, held))
 
     match kind:
         case bpy.types.ShaderNodeVolumeAbsorption:
-            return (_scaled(missing(color), density), _NONE), _NONE
+            return _scaled(missing(color), density), _NONE, _NONE
         case bpy.types.ShaderNodeVolumeScatter:
-            return (_NONE, _scaled(color, density)), _NONE
+            return _NONE, _scaled(color, density), _NONE
         case bpy.types.ShaderNodeVolumeCoefficients:
             absorption, scattering, light = (native.get(f"{name} Coefficients", _NONE) for name in ("Absorption", "Scatter", "Emission"))
-            return (absorption, scattering), _NONE if light == _NONE else light
+            return absorption, scattering, _NONE if light == _NONE else light
         case bpy.types.ShaderNodeVolumePrincipled:
-            passed = simplified(vector_math("POWER", native["Absorption Color"], (0.5, 0.5, 0.5)))
+            passed = simplified(vector_math("POWER", native["Absorption Color"], 0.5))
             absorption = _scaled(simplified(vector_math("MULTIPLY", missing(color), missing(passed))), density)
-            return (absorption, _scaled(color, density)), _NONE if native.get("Emission Strength", 0.0) == 0.0 else _scaled(native["Emission Color"], native["Emission Strength"])
+            return absorption, _scaled(color, density), _NONE if native.get("Emission Strength", 0.0) == 0.0 else _scaled(native["Emission Color"], native["Emission Strength"])
         case bpy.types.ShaderNodeEmission:
-            return (_NONE, _NONE), _scaled(color, native["Strength"])
+            return _NONE, _NONE, _scaled(color, native["Strength"])
         case _:
             return None
 

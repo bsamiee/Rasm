@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Literal
 
 import bpy
-from expression import NOTHING
 from msgspec.structs import replace
 import numpy
 from numpy.typing import ArrayLike, NDArray
@@ -442,7 +441,7 @@ def test_diffused_dither_writes_an_eight_bit_copy_beside_a_float_frame(registere
     assign(camera_scene.view_settings, view_transform="Standard")
     plane = numpy.full((16, 16, 4), (*color, 1.0), dtype=numpy.float32)
     settled(ImageFile(pixels=plane, colorspace=LINEAR).written(frame, Storage(), {}, ocio_config))
-    (written,) = Written.scene(camera_scene, ((frame, NOTHING),))
+    (written,) = Written.scene(camera_scene, ((frame, None),))
     placed = settled(SceneEffects(camera_scene, CATALOG, addon.manifest.id).place(Entry(Dither())))
     settled(diffuse.run(camera_scene, written, addon))
     assert list(tmp_path.glob("*.png")) == []

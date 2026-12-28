@@ -37,7 +37,7 @@ from rasm.image_data.settings import ImageSettings
 from rasm.materials.interchange.nodes import COMPOSITES, fractal, Operation, OPERATIONS
 from rasm.materials.interchange.trees import changes, float_values, Link, LiveTree, OUTPUT_VALUE, Record, recorded, remember, remembered, restored, SOCKET_KINDS, SOCKET_TYPES, Term, typed_value
 from rasm.materials.surfaces.fields import REFERENCE_WHITE
-from rasm.materials.surfaces.inputs import arithmetic, product, value_or
+from rasm.materials.surfaces.inputs import arithmetic, lanes, product, value_or
 from rasm.materials.surfaces.normals import bump, geometry_normal, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES, IMAGE_INTERPOLATION, image_texture, MATERIALX_ADDRESS
 from rasm.nodes.expressions.simplification import simplified
@@ -59,7 +59,6 @@ SLOPE_GAIN: Final = 16.0
 CLOSURES: Final = frozenset((BSDF_TYPE_STRING, EDF_TYPE_STRING, VDF_TYPE_STRING, SURFACE_SHADER_TYPE_STRING, VOLUME_SHADER_TYPE_STRING, DISPLACEMENT_SHADER_TYPE_STRING))
 """MaterialX types that hold shading in place of a value."""
 _CHANNELS: Final[tuple[Component, ...]] = ("Red", "Green", "Blue")
-_AXES: Final[tuple[Component, ...]] = ("X", "Y", "Z")
 _SPACES: Final[Mapping[str, str]] = MappingProxyType({
     "srgb_rec709_scene": "srgb_texture",
     REC709_SCENE: "lin_rec709",
@@ -212,8 +211,8 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
                 case bpy.types.ShaderNodeSeparateColor if settings["mode"] == "HSV":
                     return node("extract", "float", label, **{"in": node("rgbtohsv", "color3", label, **{"in": value(row[0], "color3")})}, index=_CHANNELS.index(str(expr.socket)))
                 case bpy.types.ShaderNodeCombineColor if settings["mode"] == "HSV":
-                    lanes = {f"in{index}": value(term, "float") for index, term in enumerate(row[:3], 1)}
-                    return node("hsvtorgb", "color3", label, **{"in": node("combine3", "color3", label, **lanes)})
+                    given = {f"in{index}": value(term, "float") for index, term in enumerate(row[:3], 1)}
+                    return node("hsvtorgb", "color3", label, **{"in": node("combine3", "color3", label, **given)})
                 case bpy.types.ShaderNodeRGBToBW:
                     return value(row[0], "float")
                 case bpy.types.ShaderNodeNewGeometry if socket == "Incoming":
@@ -246,8 +245,8 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
                     return node("rotate3d", "vector3", label, **{"in": value(terms["Vector"], "vector3")}, amount=value(product(terms["Angle"], -180.0 / pi), "float"), axis=axis)
                 case bpy.types.ShaderNodeTexNoise if (octaves := _octaves(expr)) is not None:
                     point, scale, _, roughness, lacunarity, _ = row
-                    category, where, lanes = ("fractal2d", "texcoord", "vector2") if settings["noise_dimensions"] == "2D" else ("fractal3d", "position", "vector3")
-                    at = value(vector_math("SCALE", _GENERATED if point is None else point, scale), lanes)
+                    category, where, shaped = ("fractal2d", "texcoord", "vector2") if settings["noise_dimensions"] == "2D" else ("fractal3d", "position", "vector3")
+                    at = value(vector_math("SCALE", _GENERATED if point is None else point, scale), shaped)
                     return node(category, "float", label, octaves=octaves, lacunarity=value(lacunarity, "float"), diminish=value(roughness, "float"), **{where: at})
                 case bpy.types.ShaderNodeNormalMap if settings["space"] == "TANGENT" and settings["convention"] == "OPENGL" and row[0] == 1.0:
                     return kept(node("normalmap", "vector3", label, **{"in": value(row[1], "vector3")}, **normal_frame(expr, label)), recorded(expr, named))
@@ -487,14 +486,12 @@ class PortValue(Struct, frozen=True):
         match self.term, self.numbers:
             case _ if index < len(self.components):
                 return self.components[index]
-            case Expr(socket_type=bpy.types.NodeSocketColor) as term, _ if index < 3:
-                return term[_CHANNELS[index]]
-            case Expr(socket_type=bpy.types.NodeSocketVector) as term, _ if index < 3:
-                return term[_AXES[index]]
+            case Expr(socket_type=bpy.types.NodeSocketColor | bpy.types.NodeSocketVector) as term, _ if index < 3:
+                return lanes(term)[index]
             case Expr() as term, _ if index == 0:
                 return term
-            case _, numpy.ndarray() as lanes if index < lanes.size:
-                return float(lanes[index])
+            case _, numpy.ndarray() as numbers if index < numbers.size:
+                return float(numbers[index])
             case _:
                 raise MaterialXError("missing MaterialX component", index)
 
@@ -874,8 +871,8 @@ def calculated(node: ReadNode, /) -> PortValue:
             operands = (term[:3] if isinstance(term, tuple) and returns == "vector3" else term for term in given)
             return PortValue(Expr.of(row.kind, *operands, *row.constants, members=row.members, socket=row.socket or 0, socket_type=SOCKET_TYPES[returns]))
     if size > 1:
-        lanes = ({name: PortValue(held.channel(index) if node.width(name) > 1 else held.term) for name, held in inputs.items()} for index in range(size))
-        return packed(tuple(calculated(replace(node, kind="float", inputs=lane, kinds=dict.fromkeys(lane, "float"))).channel(0) for lane in lanes), color=node.is_colored)
+        rows = ({name: PortValue(held.channel(index) if node.width(name) > 1 else held.term) for name, held in inputs.items()} for index in range(size))
+        return packed(tuple(calculated(replace(node, kind="float", inputs=row, kinds=dict.fromkeys(row, "float"))).channel(0) for row in rows), color=node.is_colored)
     match category, tuple(terms.values()):
         case "invert", (value, amount):
             return PortValue(arithmetic("SUBTRACT", amount, value))

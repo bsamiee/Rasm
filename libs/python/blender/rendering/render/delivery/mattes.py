@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Final
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import mathutils
 import numpy
@@ -60,7 +60,9 @@ def exported(scene: bpy.types.Scene, file: Written, addon: Addon) -> Outcome[Non
             storage = Storage(depth=Depth.HALF, compression=Deflate())
             return Multilayer.written(target, layers, storage, (spec.width, spec.height), addon.manifest.stamp, plane) if layers else Ok(target)
 
-        suffix = matte.view.or_else(file.view).map(lambda name: present(scene.render.views, name, scene.render.views.get(name)).map(lambda view: view.file_suffix)).default_value(Ok(""))
+        suffix = (
+            matte.view.or_else(option.of_optional(file.view)).map(lambda name: present(scene.render.views, name, scene.render.views.get(name)).map(lambda view: view.file_suffix)).default_value(Ok(""))
+        )
         target = (
             suffix
             .bind(lambda ending: path.file(layer.name, Output.MATTE, scene.frame_current, item=entity.pass_name, suffix=f"{ending}.exr"))

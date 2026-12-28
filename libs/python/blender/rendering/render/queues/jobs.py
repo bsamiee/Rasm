@@ -38,7 +38,7 @@ from rasm.render.paths.images import frame_file, written_out
 from rasm.render.paths.templates import OutputPath, relative_text, ScenePaths
 from rasm.render.queues.plans import JobScope, Plan, PLAN_DECODER, ranged, reserved, scene_of
 from rasm.render.queues.preferences import QueuePreferences
-from rasm.render.queues.progress import no_trailing, PlanFile, PrepareArguments, Refused, RunCommand, SentQueue, submission_record
+from rasm.render.queues.progress import PlanFile, PrepareArguments, Refused, SentQueue, submission_record
 from rasm.render.queues.queue import Dispatcher
 from rasm.render.resolution.framing import Framing
 from rasm.render.view_layers.passes import PassFlags
@@ -223,7 +223,7 @@ def _digest(path: Path, /) -> bytes:
         return file_digest(stream, "sha256").digest()
 
 
-def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tuple[str, ...]) -> Outcome[int]:
+def prepared(dispatcher: Dispatcher, arguments: PrepareArguments) -> Outcome[int]:
     """Writes each scope's job file and records its submission or refusal."""
     capture = arguments.capture.default_with(lambda: Path(bpy.data.filepath))
     source = Path(arguments.source or bpy.data.filepath).absolute()
@@ -287,8 +287,7 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
         with ExitStack() as cleanup:
             cleanup.callback(log.logging_faults(arguments.released))
             return (
-                no_trailing(RunCommand.PREPARE, trailing)
-                .bind(lambda _: configure())
+                configure()
                 .bind(lambda _: RecordFile(path=host.files.folder / arguments.plan / PlanFile.PLAN, decoder=PLAN_DECODER).read())
                 .bind(lambda plan: planned(plan).bind(partial(sent, plan)))
                 .map(lambda _: log.faults(combined(dispatcher.preference.read(dispatcher.addon), dispatcher.state.listed(str(source))).bind(pruned)))

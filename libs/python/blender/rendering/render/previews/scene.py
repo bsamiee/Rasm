@@ -57,12 +57,13 @@ class Readback(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     plane: NDArray[numpy.float32]
     colorspace: str
-    values: Option[NDArray[numpy.float32]] = NOTHING
+    values: NDArray[numpy.float32] | None = None
 
     @property
     def uniform(self) -> Option[float]:
         """Mean of the samples where their range is within a thousandth of their magnitude."""
-        return self.values.filter(lambda held: held.size > 0 and float(numpy.ptp(held)) <= 1e-3 * max(1.0, float(numpy.abs(held).max()))).map(lambda held: float(held.mean()))
+        held = self.values
+        return Some(float(held.mean())) if held is not None and held.size > 0 and float(numpy.ptp(held)) <= 1e-3 * max(1.0, float(numpy.abs(held).max())) else NOTHING
 
     def formed(self, view: DisplayView, config: PyOpenColorIO.Config) -> Outcome[Self]:
         """Applies a display view to the captured pixels."""
@@ -195,7 +196,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                     return Multilayer.read(Path(directory, f"{item}.exr")).bind(lambda file: file.picked(("",), channels))
 
                 def readback(_: object) -> Outcome[Readback]:
-                    samples = combined(read("value", "R"), read("coverage", "R")).map(_covered) if staging.value else Ok(NOTHING)
+                    samples = combined(read("value", "R"), read("coverage", "R")).map(_covered) if staging.value else Ok(None)
                     return combined(read("image", "R", "G", "B", "A"), samples).map(lambda plane, values: Readback(plane=plane, colorspace=colorspace, values=values))
 
                 added = remove_on_exit(release, aovs.remove, bpy_call(scene, aovs.add)).map(measured) if staging.value else Ok(dict[str, Expr]())
@@ -281,10 +282,10 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _covered(samples: NDArray[numpy.float32], coverage: NDArray[numpy.float32], /) -> Option[NDArray[numpy.float32]]:
+def _covered(samples: NDArray[numpy.float32], coverage: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
     alpha = coverage[..., 0]
     mask = alpha > 0.5
-    return Some(samples[..., 0][mask] / alpha[mask])
+    return samples[..., 0][mask] / alpha[mask]
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

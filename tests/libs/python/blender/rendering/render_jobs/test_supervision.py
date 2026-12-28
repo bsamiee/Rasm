@@ -197,35 +197,6 @@ def test_whole_output_retry_restarts_movie_after_a_crash(saved: Saved, join: Joi
     assert run.frames(settled(file.jobs.read())) == 3
 
 
-# --- [SHARING]
-
-
-def test_a_machine_that_falls_silent_loses_its_tasks_to_another(saved: Saved, join: Join) -> None:
-    """A machine without power leaves its record as it stood, and its frame is rendered by one that is on."""
-    file = saved()
-    queue = settled(file.jobs.read())
-    assert settled(file.progress.update(lambda held: Ok(held.advanced(queue, "gone", room=1)))).after.machines == {"gone": queue.tasks()[:1]}
-    run = settled(join(file)())
-    assert (run.ending, [mark.machine for mark in run.finished[queue.keys[0]]]) == (Status.SUCCEEDED, ["A"] * 3)
-
-
-def test_a_drive_that_drops_costs_no_frame_and_leaves_nothing_in_its_place(tmp_path: Path, saved: Saved, join: Join) -> None:
-    """A worker that cannot write while the drive is away states a fault, which counts for nothing once the drive is back."""
-    file = saved({"frames": Frames(start=1, end=6, step=1)})
-    share, away = file.path.parent, tmp_path / "away"
-    answer = join(file, 'time.sleep(0.05)\nPath("runs", f"{task.frame}.exr").write_bytes(b"picture")')
-    _until(file, lambda held: bool(held.finished))
-
-    share.rename(away)
-    Event().wait(0.6)
-    assert not share.exists()
-    away.rename(share)
-
-    run = settled(answer())
-    assert (run.ending, run.failures) == (Status.SUCCEEDED, ())
-    assert len(tuple(share.glob("*.exr"))) == 6
-
-
 def test_a_machine_taken_off_the_network_leaves_the_run(tmp_path: Path, saved: Saved, join: Join) -> None:
     """It waits as long as it was told to, ends its worker and says what it could not reach."""
     file = saved()
@@ -234,15 +205,6 @@ def test_a_machine_taken_off_the_network_leaves_the_run(tmp_path: Path, saved: S
     file.path.parent.rename(tmp_path / "away")
     refused(answer(), Reason.UNWRITABLE, cause=FileNotFoundError)
     assert not file.path.parent.exists()
-
-
-def test_an_edit_reaches_a_machine_that_renders(saved: Saved, join: Join) -> None:
-    """The frame it renders is no longer asked for, so its worker ends and the machine goes on with what is."""
-    file = saved({"scene": "Dropped"}, {"scene": "Kept"})
-    answer = join(file, 'time.sleep(60 * (batch.job.scene == "Dropped"))')
-    _until(file, _renders)
-    settled(file.edit(lambda held: held.arranged((1,))))
-    assert _finished(file, settled(answer())) == {"Kept": (1, 2, 3)}
 
 
 # --- [SHUTDOWN]

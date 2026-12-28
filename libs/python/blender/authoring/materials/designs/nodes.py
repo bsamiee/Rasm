@@ -14,7 +14,7 @@ import msgspec
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.structs import PropertyCollection
-from rasm.materials.designs.controls import control_value, hold, is_usual, list_lengths, Outline, outline, plain, plain_value, stated
+from rasm.materials.designs.controls import control_value, hold, is_usual, list_lengths, Outline, outline, plain, plain_value
 from rasm.materials.designs.sources import DRAWN, WAYPOINT
 from rasm.materials.designs.wiring import CONSTANT, distinct_names, followers, name_key, Text
 from rasm.nodes.settings.contents import NodeSettings
@@ -22,7 +22,7 @@ from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.iterables import grouped, reachable
 from rasm.records.names import label
 from rasm.textures.materials.designs import Entry, Step
-from rasm.textures.materials.listing import Control, Listing, nested, packaged_listing, path_steps, Role, SlotKind, Stage, Value
+from rasm.textures.materials.listing import Control, Listing, nested, packaged_listing, path_steps, Role, SlotKind, Stage, stated, Value
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 """Stand a Preview Surface in for a MaterialX document, for programs that read no other shading of a USD stage."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from functools import cache, partial, reduce
 from importlib import import_module
 from itertools import count, starmap
@@ -11,7 +11,7 @@ from typing import Final
 from expression import Ok
 from MaterialX.PyMaterialXCore import Document, Node
 from msgspec import Struct
-from msgspec.structs import replace
+from msgspec.structs import astuple, replace
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
@@ -27,6 +27,7 @@ from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.formats import Deflate, Storage
 from rasm.rasters.files.images import ImageFile, opened, read_file
 from rasm.records.faults import Fault
+from rasm.records.iterables import grouped
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import data_library
 from rasm.textures.materialx.evaluation import graph_samples, SampledImage, Samples
@@ -65,28 +66,14 @@ _TRIALS: Final = 48
 type Read = Callable[[Node, str], Samples]
 
 
-class Appearance(Struct, frozen=True, eq=False):
-    """Preview Surface inputs calculated from what the nodes of a document hold, and what these leave out or show only nearly."""
-
-    values: Callable[[Read], dict[str, Samples]]
-    omitted: tuple[str, ...] = ()
-    approximated: tuple[str, ...] = ()
-
-
-class Texture(Struct, frozen=True):
-    """Image file placed over a UV chart, as `UsdUVTexture` reads it."""
+class Sample(Struct, frozen=True):
+    """Channels of an image file placed over a UV chart, as `UsdUVTexture` reads it, each scaled then shifted."""
 
     asset: str
     placement: Placement
     space: str
     wrap: tuple[str, str]
     border: tuple[float, ...]
-
-
-class Sample(Struct, frozen=True):
-    """Selected channels of one texture, each scaled then shifted."""
-
-    texture: Texture
     channels: tuple[int, ...]
     scale: tuple[float, ...]
     bias: tuple[float, ...]
@@ -133,68 +120,47 @@ def _reflecting(values: dict[str, Samples], facing: Samples, /) -> dict[str, Sam
     return kept | {"diffuseColor": color * (1.0 - metal), "specularColor": _between(facing, color, metal), "useSpecularWorkflow": numpy.ones(1)}
 
 
-def _open_pbr(node: Node, /) -> Appearance:
-    """Shows the body, the highlight and the coat of OpenPBR, a tinted highlight and one under a coat by their color."""
-    stated = {port.getName() for port in node.getInputs()}
-    coated, lit = "coat_weight" in stated, "emission_luminance" in stated
-
-    def values(read: Read, /) -> dict[str, Samples]:
-        value = partial(read, node)
-        color, inner, outer, cover = value("base_color") * value("base_weight"), value("specular_ior"), value("coat_ior"), value("coat_weight")
-        kept = 1.0 - (1.0 - _fresnel(outer)) / outer**2
-        body = color * _between(1.0, value("coat_color"), cover) * _between(1.0, (1.0 - kept) / (1.0 - color * kept), cover * value("coat_darkening"))
-        spread = numpy.minimum(value("specular_roughness") ** 4 + 2.0 * value("coat_roughness") ** 4, 1.0) ** 0.25
-        shown = {
-            "diffuseColor": body,
-            "metallic": value("base_metalness"),
-            "roughness": _between(value("specular_roughness"), spread, cover),
-            "ior": outer if coated else inner,
-            "opacity": value("geometry_opacity"),
-            **({"clearcoat": cover, "clearcoatRoughness": value("coat_roughness")} if coated else {}),
-            **({"normal": value("geometry_normal")} if "geometry_normal" in stated else {}),
-            **({"emissiveColor": value("emission_color") * value("emission_luminance")} if lit else {}),
-        }
-        if not coated and stated.isdisjoint(("specular_color", "specular_weight")):
-            return shown
-        ratio = _between(inner, numpy.maximum(inner / outer, outer / inner), cover)
-        return _reflecting(shown, numpy.clip(value("specular_weight") * _fresnel(ratio), 0.0, 1.0) * value("specular_color"))
-
-    near = (*(("the base under its coat",) if coated else ()), *(("how bright its light is",) if lit else ()))
-    return Appearance(values, tuple(text for name, text in _LOBES.items() if name in stated), near)
+def _losses(node: Node | None, /) -> tuple[tuple[TextureReason, str], ...]:
+    """Names what Preview Surface leaves out of a surface or shows only nearly, refusing a surface it has no counterpart for."""
+    category = "" if node is None else node.getCategory()
+    if node is None or category not in {OPENPBR, "mix"}:
+        raise MaterialXError("Preview Surface has no counterpart", category)
+    if category == "mix":
+        return (*_losses(node.getConnectedNode("bg")), *_losses(node.getConnectedNode("fg")), (TextureReason.APPROXIMATED, "the mix of two surfaces"))
+    near = {"coat_weight": "the base under its coat", "emission_luminance": "how bright its light is"}
+    rows = ((reason, texts.get(port.getName())) for reason, texts in ((TextureReason.OMITTED, _LOBES), (TextureReason.APPROXIMATED, near)) for port in node.getInputs())
+    return tuple((reason, text) for reason, text in rows if text is not None)
 
 
-def _mixed(node: Node, /) -> Appearance:
-    """Blends two surfaces by the area each one shows."""
-    front, back = (_appearance(node.getConnectedNode(side)) for side in ("fg", "bg"))
-
-    def values(read: Read, /) -> dict[str, Samples]:
-        over, under = (held if "specularColor" in held else _reflecting(held, _fresnel(held["ior"])) for held in (front.values(read), back.values(read)))
+def _surface(node: Node, read: Read, /) -> dict[str, Samples]:
+    """Shows the body, the highlight and the coat of OpenPBR, a tinted highlight and one under a coat by their color, and two mixed surfaces by the area each one covers."""
+    if node.getCategory() == "mix":
+        sides = (_surface(side, read) for side in map(node.getConnectedNode, ("fg", "bg")) if side is not None)
+        over, under = (held if "specularColor" in held else _reflecting(held, _fresnel(held["ior"])) for held in sides)
         share, opacity = read(node, "mix"), over["opacity"]
         whole = _between(under["opacity"], opacity, share)
         part = opacity * share / numpy.maximum(whole, 1e-9)
         names = dict.fromkeys(name for name in (*over, *under) if name not in {"opacity", "useSpecularWorkflow"})
         blended = {name: _between(under.get(name, _slot(name)[1]), over.get(name, _slot(name)[1]), part) for name in names}
         return blended | {"opacity": whole, "useSpecularWorkflow": numpy.ones(1)}
-
-    return Appearance(values, (*back.omitted, *front.omitted), (*back.approximated, *front.approximated, "the mix of two surfaces"))
-
-
-def _appearance(node: Node, /) -> Appearance:
-    match node.getCategory():
-        case category if category == OPENPBR:
-            return _open_pbr(node)
-        case "mix":
-            return _mixed(node)
-        case category:
-            raise MaterialXError(node.getNamePath(), "Preview Surface has no counterpart", category)
-
-
-def _raised(node: Node, size: float | None, /) -> Appearance:
-    """Shows how far a surface moves along its normal, in units of the world."""
-    if size is None:
-        raise MaterialXError(node.getNamePath(), "The objects that wear it differ in scale")
-    vector = (port := node.getInput("displacement")) is not None and port.getType() == "vector3"
-    return Appearance(lambda read: {"displacement": read(node, "displacement")[..., [-1]] * read(node, "scale") * size}, approximated=("how it moves sideways",) if vector else ())
+    value, stated = partial(read, node), {port.getName() for port in node.getInputs()}
+    color, inner, outer, cover = value("base_color") * value("base_weight"), value("specular_ior"), value("coat_ior"), value("coat_weight")
+    kept, coated = 1.0 - (1.0 - _fresnel(outer)) / outer**2, "coat_weight" in stated
+    spread = numpy.minimum(value("specular_roughness") ** 4 + 2.0 * value("coat_roughness") ** 4, 1.0) ** 0.25
+    shown = {
+        "diffuseColor": color * _between(1.0, value("coat_color"), cover) * _between(1.0, (1.0 - kept) / (1.0 - color * kept), cover * value("coat_darkening")),
+        "metallic": value("base_metalness"),
+        "roughness": _between(value("specular_roughness"), spread, cover),
+        "ior": outer if coated else inner,
+        "opacity": value("geometry_opacity"),
+        **({"clearcoat": cover, "clearcoatRoughness": value("coat_roughness")} if coated else {}),
+        **({"normal": value("geometry_normal")} if "geometry_normal" in stated else {}),
+        **({"emissiveColor": value("emission_color") * value("emission_luminance")} if "emission_luminance" in stated else {}),
+    }
+    if not coated and stated.isdisjoint(("specular_color", "specular_weight")):
+        return shown
+    ratio = _between(inner, numpy.maximum(inner / outer, outer / inner), cover)
+    return _reflecting(shown, numpy.clip(value("specular_weight") * _fresnel(ratio), 0.0, 1.0) * value("specular_color"))
 
 
 @cache
@@ -250,7 +216,7 @@ def _native(sample: Sample, image: SampledImage, pictures: Pictures, /) -> Sampl
     """Selects the channels `UsdUVTexture` delivers for a sample, none where the file has to be rendered."""
     bordered = "constant" in image.wrap and any(image.border[channel] for channel in sample.channels)
     headers = {(spec.nchannels, spec.alpha_channel) for spec in map(pictures.header, pictures.tiles(image.file).values())}
-    if image.filter != "linear" or sample.texture.space not in _ENCODINGS or bordered or len(headers) != 1:
+    if image.filter != "linear" or sample.space not in _ENCODINGS or bordered or len(headers) != 1:
         return None
     ((size, alpha),) = headers
     held = _channels(size, alpha, color=image.space is not None)
@@ -261,7 +227,7 @@ def _native(sample: Sample, image: SampledImage, pictures: Pictures, /) -> Sampl
         return None
     borders = dict(zip(reversed(held), reversed(image.border), strict=True)) | {delivered[slot]: image.border[channel] for channel, slot in zip(sample.channels, slots, strict=True)}
     border = tuple(borders.get(source, float(slot == 3)) for slot, source in enumerate(delivered))
-    return replace(sample, texture=replace(sample.texture, border=border), channels=slots)
+    return replace(sample, border=border, channels=slots)
 
 
 def _resampled(values: NDArray[numpy.float32], uv: Samples, image: SampledImage, /) -> Samples:
@@ -276,11 +242,11 @@ def _resampled(values: NDArray[numpy.float32], uv: Samples, image: SampledImage,
 
 
 class Reduction(Struct, frozen=True, eq=False):
-    """Inputs of Preview Surface made of constants and texture samples, `causes` naming what kept a value from being read."""
+    """Inputs of Preview Surface that `appearance` calculates from a document, made of constants and texture samples, `causes` naming what kept a value from being read."""
 
     prim: object
     document: Document
-    appearance: Appearance
+    appearance: Callable[[Read], dict[str, Samples]]
     meshes: BoundMeshes
     pictures: Pictures
     causes: dict[str, None]
@@ -302,7 +268,7 @@ class Reduction(Struct, frozen=True, eq=False):
                 return numpy.full(1, numpy.nan)
 
         with numpy.errstate(all="ignore"):
-            return self.appearance.values(read)
+            return self.appearance(read)
 
     def placed(self, random: numpy.random.Generator, /) -> tuple[tuple[SampledImage, Placement | None], ...]:
         """Lists the images in the order nodes ask for them, each by where it lies on a chart, `None` where no straight map lays it."""
@@ -350,8 +316,8 @@ class Reduction(Struct, frozen=True, eq=False):
                 case [index] if used[index].sum(axis=0).max() == 1 and (placement := slots[index][1]) is not None:
                     image, channels = slots[index][0], numpy.abs(slopes[index]).argmax(axis=0)
                     scale = slopes[index][channels, numpy.arange(channels.size)] / (most - low)[index][channels]
-                    texture = Texture(image.file, placement, _space(image), _wrapped(image.wrap), image.border)
-                    return _native(Sample(texture, tuple(channels.tolist()), tuple(scale.tolist()), tuple((base - scale * low[index][channels]).tolist())), image, self.pictures)
+                    read_as = tuple(channels.tolist()), tuple(scale.tolist()), tuple((base - scale * low[index][channels]).tolist())
+                    return _native(Sample(image.file, placement, _space(image), _wrapped(image.wrap), image.border, *read_as), image, self.pictures)
                 case _:
                     return None
 
@@ -404,7 +370,7 @@ class Reduction(Struct, frozen=True, eq=False):
                     path = folder / assets[name].replace("<UDIM>", tile)
                     unwrap(path, ImageFile(pixels=pixels, colorspace=_encoding(name)).written(path, Storage(compression=Deflate()), {}, config, straight=True))
         return {
-            name: Sample(Texture(f"./{assets[name]}", frame, _encoding(name), wrap, (0.0, 0.0, 0.0, 1.0)), tuple(range(width)), (1.0,) * width, tuple(bias[name].tolist()))
+            name: Sample(f"./{assets[name]}", frame, _encoding(name), wrap, (0.0, 0.0, 0.0, 1.0), tuple(range(width)), (1.0,) * width, tuple(bias[name].tolist()))
             for name, width in widths.items()
             if whole[name]
         }
@@ -429,28 +395,31 @@ def author_preview(prim: object, document: Document, meshes: BoundMeshes, /) -> 
     Returns:
         What Preview Surface left out or shows only approximately.
     """
-    name, plain = f"The Preview Surface of {usd.Prim.GetName(prim)}", document.copy()
+    name, plain, scale = f"The Preview Surface of {usd.Prim.GetName(prim)}", document.copy(), meshes.world_scale
     plain.setDataLibrary(data_library())
     plain.flattenSubgraphs("", lambda node: node.getNodeDef().hasAttribute("blender_node"))
-    worn, values, losses = plain.getMaterialNodes()[0], dict[str, tuple[float, ...] | Sample](), list[Fault]()
+    worn, values, losses = plain.getMaterialNodes()[0], dict[str, tuple[float, ...] | Sample](), list[tuple[TextureReason, str, str | None]]()
     pictures = pictures_of(usd.Prim.GetStage(prim).GetRootLayer(), PyOpenColorIO.GetCurrentConfig())
-    parts: tuple[tuple[str, Callable[[Node], Appearance]], ...] = (("surface", _appearance), ("displacement", lambda node: _raised(node, meshes.world_scale)))
-    for output, appear in parts:
-        if (node := worn.getConnectedNode(f"{output}shader")) is None:
-            continue
-        try:
-            appearance = appear(node)
-        except MaterialXError as cause:
-            losses.extend(Fault.of(TextureReason.OMITTED, name, str(cause), member=f"its {output}"))
-            continue
+
+    def added(appearance: Callable[[Read], dict[str, Samples]], unlike: Iterable[tuple[TextureReason, str]], /) -> None:
         held = Reduction(prim, plain, appearance, meshes, pictures, {})
         shown, rendered = held.inputs()
-        values |= shown
-        rows = ((TextureReason.OMITTED, appearance.omitted), (TextureReason.APPROXIMATED, appearance.approximated), (TextureReason.BAKED, tuple(key for key in rendered if key in shown)))
-        losses.extend(fault for reason, members in rows for member in dict.fromkeys(members) for fault in Fault.of(reason, name, member=member))
-        losses.extend(fault for key in rendered if key not in shown for fault in Fault.of(TextureReason.OMITTED, name, "; ".join(held.causes), member=key))
+        values.update(shown)
+        losses.extend((reason, member, None) for reason, member in unlike)
+        losses.extend((TextureReason.BAKED, key, None) if key in shown else (TextureReason.OMITTED, key, "; ".join(held.causes)) for key in rendered)
+
+    if (surface := worn.getConnectedNode("surfaceshader")) is not None:
+        try:
+            added(partial(_surface, surface), _losses(surface))
+        except MaterialXError as cause:
+            losses.append((TextureReason.OMITTED, "its surface", str(cause)))
+    if (moved := worn.getConnectedNode("displacementshader")) is not None and scale is None:
+        losses.append((TextureReason.OMITTED, "its displacement", "The objects that wear it differ in scale"))
+    elif moved is not None:
+        sideways = (port := moved.getInput("displacement")) is not None and port.getType() == "vector3"
+        added(lambda read: {"displacement": read(moved, "displacement")[..., [-1]] * read(moved, "scale") * scale}, ((TextureReason.APPROXIMATED, "how it moves sideways"),) if sideways else ())
     _connected(prim, values, meshes)
-    return tuple(losses)
+    return tuple(dict.fromkeys(fault for reason, member, cause in losses for fault in Fault.of(reason, name, cause, member=member)))
 
 
 def _connected(prim: object, values: Mapping[str, tuple[float, ...] | Sample], meshes: BoundMeshes, /) -> None:
@@ -486,7 +455,7 @@ def _connected(prim: object, values: Mapping[str, tuple[float, ...] | Sample], m
             case _:
                 return chart_reader(meshes.author_chart(placement))
 
-    def texture(image: Texture, adjustments: Mapping[int, tuple[float, float]], /) -> object:
+    def texture(image: Sample, adjustments: Mapping[int, tuple[float, float]], /) -> object:
         scale, bias = zip(*(adjustments.get(channel, (1.0, 0.0)) for channel in range(4)), strict=True)
         texel = {"fallback": image.border, "scale": scale, "bias": bias}
         modes = {"sourceColorSpace": _ENCODINGS[image.space], "wrapS": image.wrap[0], "wrapT": image.wrap[1]}
@@ -505,9 +474,9 @@ def _connected(prim: object, values: Mapping[str, tuple[float, ...] | Sample], m
     samples = {name: value for name, value in values.items() if isinstance(value, Sample)}
     linked = {
         name: (_slot(name)[0], read(held, output, types.Float3 if output == "rgb" else types.Float))
-        for image in dict.fromkeys(sample.texture for sample in samples.values())
-        for adjustments, links in _shared({name: sample for name, sample in samples.items() if sample.texture == image})
-        for held in (texture(image, adjustments),)
+        for alike in grouped((astuple(sample)[:5], (name, sample)) for name, sample in samples.items()).values()
+        for adjustments, links in _shared(dict(alike))
+        for held in (texture(alike[0][1], adjustments),)
         for name, output in links.items()
     }
 

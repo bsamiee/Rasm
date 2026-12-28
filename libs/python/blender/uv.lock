@@ -1805,7 +1805,6 @@ dependencies = [
     { name = "opencolorio" },
     { name = "openimageio" },
     { name = "pytest" },
-    { name = "rasm-bindings" },
     { name = "rasm-blender-addons", extra = ["telemetry"] },
     { name = "rasm-blender-blend-files", extra = ["addon"] },
     { name = "rasm-blender-compositing", extra = ["drawn"] },
@@ -1823,7 +1822,6 @@ dependencies = [
     { name = "rasm-render-jobs" },
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
     { name = "rasm-textures" },
-    { name = "rasm-visual-effects" },
 ]
 
 [[package]]
@@ -2096,7 +2094,6 @@ arrays = [
 ]
 bench = [
     { name = "memray", marker = "sys_platform != 'win32'" },
-    { name = "psutil" },
     { name = "pytest-benchmark" },
     { name = "pytest-memray", marker = "sys_platform != 'win32'" },
 ]

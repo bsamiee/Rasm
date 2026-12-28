@@ -213,15 +213,15 @@ class QueueState:
         lease = self.host.files.queue(key).lease(self.host.machine)
         prepares = queue.sent is None and (key in self.preparing or with_lock(lease, lambda: Ok(None), timeout=datetime.timedelta()).is_error())
 
-        def watched(sent: Submission | None, refused: tuple[str, ...]) -> Outcome[SentQueue]:
+        def watched(sent: Submission | None, refused: tuple[str, ...]) -> SentQueue:
             stopped = () if sent is not None or refused or prepares else Refused.preparation(self._exits.get(key)).messages
             held = msgspec.structs.replace(queue, sent=sent, refused=(*refused, *stopped))
-            run = Ok(queue.run) if held.file is None else held.file.watch(queue.run).or_else_with(lambda _: Ok(queue.run))
-            return run.map(lambda found: msgspec.structs.replace(held, run=found))
+            found = None if held.file is None else held.file.watch(queue.run).to_option().to_optional()
+            return msgspec.structs.replace(held, run=found or queue.run)
 
         here = read_submission(self.host.files, key)
         sent = here.bind(lambda held: Ok(held) if held.is_some() else read_submission(QueueFiles(folder=folder), key))
-        return combined(sent, self.refusal(key).found()).bind(lambda held, refusal: watched(held.to_optional(), refusal.map(lambda record: record.messages).default_value(())))
+        return combined(sent, self.refusal(key).found()).map(lambda held, refusal: watched(held.to_optional(), refusal.map(lambda record: record.messages).default_value(())))
 
     def refusal(self, key: str, /) -> RecordFile[Refused]:
         """Returns the record of why the files of a queue could not be saved."""
@@ -245,15 +245,17 @@ class QueueState:
                 self._exits[key] = code
                 del self.preparing[key]
                 self.addon.log.faults(arguments.released())
-        if (answer := self._reading) is None:
-            answer = self._reading = SimpleQueue()
-            read = partial(self.listed, bpy.data.filepath)
-            Thread(target=lambda: answer.put(bpy_call(self.host.files.folder, read).bind(identity)), daemon=True).start()
-            return Ok(0.1)
-        if answer.empty():
-            return Ok(0.1)
-        self._reading = None
-        return answer.get().map(self._taken)
+        match self._reading:
+            case None:
+                self._reading = started = SimpleQueue[Outcome[Mapping[str, SentQueue]]]()
+                read = partial(self.listed, bpy.data.filepath)
+                Thread(target=lambda: started.put(bpy_call(self.host.files.folder, read).bind(identity)), daemon=True).start()
+                return Ok(0.1)
+            case answer if answer.empty():
+                return Ok(0.1)
+            case answer:
+                self._reading = None
+                return answer.get().map(self._taken)
 
     def _taken(self, queues: Mapping[str, SentQueue], /) -> float | None:
         self.queues = queues
@@ -287,11 +289,6 @@ def read_submission(files: QueueFiles, plan: str, /) -> Outcome[Option[Submissio
     """Reads where a plan went, a queue saved relative to the record found from there, `NOTHING` before the plan is sent."""
     record = submission_record(files, plan)
     return record.found().map(lambda held: held.map(lambda sent: msgspec.structs.replace(sent, file=os.path.normpath(record.path.parent / sent.file))))
-
-
-def no_trailing(command: str, trailing: tuple[str, ...]) -> Outcome[None]:
-    """Refuses trailing arguments a command takes none of."""
-    return Error(Fault.of(Reason.OUTSIDE, command, trailing, member="no trailing arguments")) if trailing else Ok(None)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
