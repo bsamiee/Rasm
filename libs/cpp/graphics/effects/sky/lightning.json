@@ -17,7 +17,7 @@
     },
     "effect_lightning_flash": {
         "storm": {
-            "source": "Later strokes at 0.33 of the energy of the first (Quick and Krider 2013), a pulse 158 µs wide (Guo and Krider 1982). The current that goes on, the pauses, the leader and the forks are estimated",
+            "source": "Later strokes at 0.33 of the energy of the first (Quick and Krider 2013), a pulse 158 µs wide (Guo and Krider 1982). The leader and the current that goes on are estimated from currents of 100 to 200 A against 30 kA (Dwyer and Uman 2014), the pauses and the forks without a figure",
             "strokes": 4,
             "pause": 0.057,
             "variety": 0.5,
@@ -25,7 +25,7 @@
             "repeat": 0.33,
             "afterglow": 0.005,
             "cooling": 0.1,
-            "leader": 0.02,
+            "leader": 0.005,
             "forks": 0.6
         }
     },
