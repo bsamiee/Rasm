@@ -300,6 +300,10 @@ internal sealed class Building {
             Shown = static state => state.Selected.Exists(static row => row.IsFormed),
             Help = "Let the selected walls show the repeating material again, as it looks away from any building.",
         },
+        Row.Run<StudioState>("Clear Material", static state => Walls(state).Clear(state.Document).Map(unit)) with {
+            Shown = static state => !state.Selected.IsEmpty,
+            Help = "Use the layer material on selected objects and the object material on selected faces. Keep the designs and repairs.",
+        },
         Row.Show<StudioState>("Colors", static state => state.Measured.Colored(state.Bench.Colored).Bind(static held => held.Colors.Legend.ToOption())
             .Map<View>(static legend => legend with { StaysWhileHeld = true }).IfNone(View.Empty)) with {
             Shown = static state => state.Bench.Guided && state.Bench.Colored.IsSome,

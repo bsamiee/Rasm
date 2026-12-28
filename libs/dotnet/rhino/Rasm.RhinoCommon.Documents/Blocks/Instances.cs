@@ -76,6 +76,12 @@ public static partial class Instances {
         return part.ComponentIndexType is ComponentIndexType.InstanceDefinitionPart ? walk.Of(block, part.Index) : walk.Of(block);
     }
 
+    [Description("Finds a piece again after an edit that kept the order of members but changed their ids")]
+    public static IO<PlacedObject> Current(RhinoDoc doc, Guid owner, Option<ComponentIndex> part)
+        => Calls.Of(() => doc.Objects.FindId(owner)).Bind(found => part.Match(
+            Some: index => IO.lift(() => Conversions.Cast<InstanceObject>(found, owner).Bind(block => Conversions.Required(Placed(block, index).Head, subject: index))),
+            None: () => IO.pure<PlacedObject>(found))).OnMainThread;
+
     private sealed class Walk {
         private readonly Func<PlacedObject, BlockEntry> _enters;
         private readonly Func<InstanceDefinition, (Seq<(Option<RhinoObject> Piece, int Index, int Inside)> Pieces, int Count)> _parts;

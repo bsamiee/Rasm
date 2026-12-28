@@ -249,18 +249,104 @@ public closed record MaterialTarget {
                 >> toSeq(laid.AsIterable()).IterM(row => Calls.Of(() => doc.Objects.FindId(row.Key)).Bind(row.Value.Assign)))
             select material).Bracket().OnMainThread;
 
+    [Description("Returns objects to their layer and painted faces to their object, keeping the materials in the model. Answers the number of assignments removed in one undo step")]
+    public IO<int> Clear(RhinoDoc doc)
+        => (from change in Changed(doc)
+            from found in change.Materials.Count is 0 ? IO.pure(change.Objects + change.Owners) : ObjectTarget.All.Every(ObjectType.AnyObject).In(doc)
+            let named = change.Objects.Map(static item => item.Id).ToFrozenSet()
+            let rows = toSeq(found.DistinctBy(static item => item.Id)).Filter(Takes).Bind(item => {
+                bool whole = named.Contains(item.Id) || (item.Attributes.MaterialSource is ObjectMaterialSource.MaterialFromObject && change.Materials.Contains(item.Attributes.MaterialIndex));
+                Seq<ComponentIndex> chosen = change.Faces.Find(item.Id).IfNone([]);
+                Seq<ComponentIndex> faces = Conversions.Rows(item.SubobjectMaterialComponents).Filter(face => (whole && change.ClearsFaces)
+                    || chosen.Exists(part => part == face) || change.Materials.Contains(item.GetMaterial(face).Index)).Strict();
+                return faces.Map(face => new SurfaceTarget(item.Id, face))
+                    + Conversions.Present(whole && item.Attributes.MaterialSource is not ObjectMaterialSource.MaterialFromLayer, SurfaceTarget.Whole(item.Id)).ToSeq();
+            }).Strict()
+            let pieces = toSeq(change.Placed.DistinctBy(static piece => piece.Path)).Filter(static piece => piece.Object.Attributes.MaterialSource is not ObjectMaterialSource.MaterialFromLayer).Strict()
+            let layers = toSeq(change.Layers).Filter(index => doc.Layers[index] is { IsReference: false, RenderMaterialIndex: >= 0 }).Strict()
+            from ground in change.Grounded ? RenderSettingsSource.Read(doc, static settings => settings.GroundPlane, static plane => Fin.Succ(plane.MaterialInstanceId != Guid.Empty)) : IO.pure(false)
+            let count = rows.Count + pieces.Count + layers.Count + (ground ? 1 : 0)
+            from cleared in unless(count is 0, Commits.Commit(doc, "Clear Material", Cleared(doc, rows, pieces, layers, ground))).As()
+            select count).Bracket().OnMainThread;
+
+    private static IO<Unit> Cleared(RhinoDoc doc, Seq<SurfaceTarget> rows, Seq<PlacedObject> pieces, Seq<int> layers, bool ground) {
+        Step<ObjectAttributes> inherit = AttributeSteps.Material(doc, ObjectMaterialSource.MaterialFromLayer);
+        return from before in IO.lift(() => (rows.Map(row => (Owner: row.Object, Part: Option<ComponentIndex>.None, Material: doc.Objects.FindId(row.Object)?.GetRenderMaterial(row.Face)))
+                    + pieces.Map(static piece => (Owner: piece.Owner.Id, piece.Part, Material: piece.Object.GetRenderMaterial(frontMaterial: true))))
+                .Choose(static row => row.Material is IAppearanceContent { Follows.IsSome: true } held
+                    ? Some((row.Owner, row.Part, row.Material.Id, held.MappingChannel)) : None).Distinct().Strict())
+               let own = before.Map(static row => row.Id).Distinct().Strict()
+               from changed in unless(pieces.IsEmpty, Instances.Edit(doc, pieces, _ => [inherit])).As()
+               from owners in rows.Map(static row => row.Object).Distinct().Strict().MapM(id => Calls.Of(() => doc.Objects.FindId(id)))
+               let definitions = owners.Exists(static owner => owner.IsInstanceDefinitionGeometry)
+               from objects in owners.Filter(static owner => !owner.IsInstanceDefinitionGeometry).Strict().IterM(owner => ClearObject(owner, owner.Id))
+               from blocks in definitions ? Definitions.Live(doc) : IO.pure(Seq<InstanceDefinition>())
+               let members = blocks.Bind(static block => Conversions.Rows(block.GetObjectIds()).Map((id, index) => (id, block, index))).ToFrozenDictionary(static row => row.id)
+               from varied in blocks.Filter(block => !block.IsLinkedType && !block.IsReference && Conversions.Rows(block.GetObjectIds()).Exists(id => rows.Exists(row => row.Object == id))).Strict()
+                   .IterM(block => Members(block).Bracket())
+               from bared in layers.IterM(index => Layers.Table.Put(doc, index, [LayerSteps.Material(doc, None)]).Map(unit))
+               from reset in when(ground, Grounded(doc, Guid.Empty)).As()
+               from freed in before.IterM(row => (members.TryGetValue(row.Owner, out var member)
+                   ? Calls.Of(() => member.block.Object(member.index))
+                   : Instances.Current(doc, row.Owner, row.Part).Map(static piece => piece.Object)).Bind(item => row.MappingChannel
+                   .Filter(channel => Conversions.Rows(item.GetTextureChannels()).Exists(held => held == channel) && !Contents.Materials(item).Exists(material => material.Id == row.Id))
+                   .Traverse(channel => TexturePlacement.Cleared(doc, "Clear Material", [item], channel)).As().Map(unit)))
+               from purged in unless(own.IsEmpty, Contents.Purge(doc, RenderContentKind.Material, Some(own)).Map(unit)).As()
+               select unit;
+
+        IO<Unit> ClearObject(RhinoObject owner, Guid source) {
+            Guid id = owner.Id;
+            Seq<SurfaceTarget> targets = rows.Filter(row => row.Object == source).Strict();
+            bool whole = targets.Exists(static row => !row.Face.IsSet);
+            Seq<ComponentIndex> faces = targets.Map(static row => row.Face).Filter(static face => face.IsSet).Strict();
+            Seq<ComponentIndex> kept = Conversions.Rows(owner.SubobjectMaterialComponents).Filter(face => !faces.Exists(part => part == face)).Strict();
+            ObjectTarget.Ids target = new([id]);
+            IO<Unit> layer = ObjectEdits.Attributes(doc, target, _ => [inherit], Some(ObjectModes.Ignored)).Map(unit);
+            return (whole, faces.IsEmpty, owner.Geometry) switch {
+                (false, _, Brep) => ObjectEdits.Edit<Brep>(doc, target, item => [Step.Write<Brep>(copy => IO.lift(() => {
+                    _ = faces.Iter(face => copy.Faces[face.Index].ClearMaterialChannelIndex());
+                }))], Some(ObjectModes.Ignored)).Map(unit),
+                (true, true, _) when kept.IsEmpty => layer,
+                _ => from saved in kept.MapM(face => new SurfaceTarget(id, face).Material(doc).Map(material => (Face: face, Material: material)))
+                     from baseMaterial in SurfaceTarget.Whole(id).Material(doc)
+                     from bare in new Surfaces(SurfaceTarget.Whole(id)) { Faces = RenderMaterial.AssignToSubFaceChoices.Remove }.Assign(doc, baseMaterial)
+                     from returned in when(whole, layer).As()
+                     from painted in saved.IterM(row => new Surfaces(new SurfaceTarget(id, row.Face)).Assign(doc, row.Material).Map(unit))
+                     select painted,
+            };
+        }
+
+        IO<Unit> Members(InstanceDefinition block)
+            => from members in IO.lift(() => Conversions.Rows(block.GetObjects()).Strict())
+               from copies in members.Filter(item => rows.Exists(row => row.Object == item.Id && row.Face.IsSet)).Strict().MapM(item =>
+                   from attributes in use(Calls.Of(item.Attributes.Duplicate))
+                   from fresh in IO.lift(() => { attributes.ObjectId = Guid.Empty; attributes.Mode = ObjectMode.Normal; })
+                   from added in ObjectEdits.Add(doc, [new GeometryPair(item.Geometry, Some(attributes))])
+                   from copy in Calls.Of(() => doc.Objects.FindId(added[0]))
+                   from cleared in ClearObject(copy, item.Id)
+                   from current in Calls.Of(() => doc.Objects.FindId(added[0]))
+                   select (item.Id, Copy: current))
+               let made = copies.ToFrozenDictionary(static row => row.Id, static row => row.Copy)
+               from written in Definitions.EditMembers(doc, block.Id, item => made.TryGetValue(item.Id, out RhinoObject? copy)
+                       ? [Step.Set(static (ObjectAttributes staged) => staged.MaterialIndex, copy.Attributes.MaterialIndex), Step.Set(static (ObjectAttributes staged) => staged.MaterialSource, copy.Attributes.MaterialSource)]
+                       : rows.Exists(row => row.Object == item.Id) ? [inherit] : [],
+                   Some<Func<RhinoObject, Seq<Step<GeometryBase>>>>(item => made.TryGetValue(item.Id, out RhinoObject? copy) ? [Step.Then<GeometryBase>(_ => Calls.Copied(copy.Geometry))] : []))
+               from removed in unless(copies.IsEmpty, ObjectEdits.Remove(doc, new ObjectTarget.Ids(copies.Map(static row => row.Copy.Id).Strict()), Prune.Delete, Some(ObjectModes.Ignored)).Map(unit)).As()
+               select unit;
+    }
+
+    private static IO<Unit> Grounded(RhinoDoc doc, Guid material)
+        => RenderSettingsSource.Edit(doc, RenderSettingsSource.Part(static settings => settings.GroundPlane, Step.Set(static (GroundPlane ground) => ground.MaterialInstanceId, material)));
+
     private IO<Unit> Worn(RhinoDoc doc, Change change, RenderMaterial material) {
         return this switch {
             Surfaces surfaces => Assigned(change, surfaces),
             Pieces => Instances.Edit(doc, change.Placed, _ => [AttributeSteps.Material(doc, material.Id)]),
             ByLayer { Rows: var layers } => layers.IterM(row => Layers.Table.Put(doc, row, [LayerSteps.Material(doc, Some(material.Id))]).Map(unit)),
-            Ground => Grounded(),
+            Ground => Grounded(doc, material.Id),
             Uses => toSeq(change.Materials).IterM(index => Simulated(doc.Materials[index]).Bind(row => Calls.Accepted(() => doc.Materials.Modify(row, index, quiet: true))).Bracket())
-                >> when(change.Grounded, Grounded()).As(),
+                >> when(change.Grounded, Grounded(doc, material.Id)).As(),
         };
-
-        IO<Unit> Grounded() => RenderSettingsSource.Edit(doc, RenderSettingsSource.Part(static settings => settings.GroundPlane,
-            Step.Set(static (GroundPlane ground) => ground.MaterialInstanceId, material.Id)));
 
         IO<Unit> Assigned(Change taken, Surfaces surfaces) {
             bool asks = surfaces.Faces is RenderMaterial.AssignToSubFaceChoices.Ask || surfaces.Blocks is RenderMaterial.AssignToBlockChoices.Ask;
