@@ -38,7 +38,7 @@ internal static class TextRuns {
     // --- [ITEMIZATION]
 
     internal static Seq<(int Start, int Length, ResolvedStyle Style, SKTypeface Typeface, byte Level)> Itemize(
-        FontCollection fonts, string fullText, Seq<(int Start, int Length, ResolvedStyle Style)> styleRuns, Bidi bidi, CultureInfo culture)
+        FontCatalog fonts, string fullText, Seq<(int Start, int Length, ResolvedStyle Style)> styleRuns, Bidi bidi, CultureInfo culture)
         => (from run in styleRuns
             from face in FaceSegments(fonts, fullText.AsSpan(run.Start, run.Length), run.Style, culture)
             let instance = fonts.Instance(face.Typeface, run.Style)
@@ -64,7 +64,7 @@ internal static class TextRuns {
         return toSeq(scripts).Strict();
     }
 
-    private static Seq<(int Start, int Length, SKTypeface Typeface)> FaceSegments(FontCollection fonts, ReadOnlySpan<char> text, ResolvedStyle style, CultureInfo culture) {
+    private static Seq<(int Start, int Length, SKTypeface Typeface)> FaceSegments(FontCatalog fonts, ReadOnlySpan<char> text, ResolvedStyle style, CultureInfo culture) {
         SKTypeface face = fonts.Typeface(style);
         Font primary = fonts.HarfBuzzFont(face);
         if (style.Mask.ToNullable() is { } mask)
@@ -95,7 +95,7 @@ internal static class TextRuns {
     private static bool Covers(Font font, ReadOnlySpan<char> text)
         => !Holds(text, rune => !Rune.IsControl(rune) && !UnicodeProperties.IsDefaultIgnorable(rune.Value) && !font.TryGetGlyph(rune.Value, out uint _));
 
-    private static Option<SKTypeface> Fallback(FontCollection fonts, ReadOnlySpan<char> grapheme, ResolvedStyle style, Font primary, CultureInfo culture) {
+    private static Option<SKTypeface> Fallback(FontCatalog fonts, ReadOnlySpan<char> grapheme, ResolvedStyle style, Font primary, CultureInfo culture) {
         bool nominal = Covers(primary, grapheme);
         List<int> points = [];
         foreach (Rune rune in grapheme.EnumerateRunes())
@@ -150,9 +150,9 @@ internal static class TextRuns {
 
     // --- [SHAPING]
 
-    internal static GlyphRun Shaped(FontCollection fonts, string context, int contextOffset, int start, int length, ResolvedStyle style,
+    internal static GlyphRun Shaped(FontCatalog fonts, string context, int contextOffset, int start, int length, ResolvedStyle style,
         SKTypeface typeface, byte bidiLevel, CultureInfo culture, RunKind kind = RunKind.Normal) {
-        using FontCollection.Scope scope = fonts.Borrow();
+        using FontCatalog.Scope scope = fonts.Borrow();
         Font font = fonts.HarfBuzzFont(typeface);
         bool rtl = Bidi.Direction(bidiLevel) is TextDirection.RightToLeft;
         bool masked = style.Mask.IsSome;

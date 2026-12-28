@@ -106,7 +106,7 @@ public sealed class TextLayout {
         _lineBottoms = new(() => [.. lines.Map(static line => line.Bottom)]);
     }
 
-    public FontCollection Fonts => Paragraph.Fonts;
+    public FontCatalog Fonts => Paragraph.Fonts;
     public Seq<TextRun> Runs => Paragraph.Runs;
     public TextStyle TextStyle => Paragraph.TextStyle;
     public CultureInfo Culture => Paragraph.Culture;

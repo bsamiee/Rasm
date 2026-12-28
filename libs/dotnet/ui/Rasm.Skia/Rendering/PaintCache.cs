@@ -33,7 +33,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     private static readonly SKImageFilter s_source = SKImageFilter.CreateOffset(0f, 0f);
 
     private readonly PaintDevice _device = device;
-    private readonly ConditionalWeakTable<FontCollection, Decoding> _media = [];
+    private readonly ConditionalWeakTable<FontCatalog, Decoding> _media = [];
     private readonly CancellationTokenSource _shutdown = new();
     private readonly CancellationToken _stopping;
     private bool _disposed;
@@ -57,7 +57,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     internal ResourceCache<(Outline Shape, StrokeLine Line), SKPath> Dashes { get; } = new(Release, pool);
     internal ResourceCache<MarkKey, Seq<(int Step, Outline Cells)>> Levels { get; } = new(
         static value => Disposables.DisposeAll(value.Map<Action>(static level => level.Cells.Dispose)), pool);
-    private ResourceCache<(FontCollection Fonts, ArtKey Key), LoadedArtwork> Arts { get; } = new(Release, pool);
+    private ResourceCache<(FontCatalog Fonts, ArtKey Key), LoadedArtwork> Arts { get; } = new(Release, pool);
     private ResourceCache<DecodedKey, Decoded> Decoded { get; } = new(Release, pool);
     internal ResourceCache<SubtreePictureKey, SKPicture> SubtreePictures { get; } = new(Release, pool);
     internal ResourceCache<(View.Canvas Drawing, SKSize Size), SKPicture> Drawings { get; } = new(Release, pool);
@@ -76,7 +76,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
         Option<SKPaint>> Valued { get; } = new(Release, pool);
     internal ResourceCache<MarkPicture, Option<SKPicture>> Marks { get; } = new(Release, pool);
     private ResourceCache<(OutlineKey Key, SKColorF Color), SKPicture> Glyphs { get; } = new(Release, pool);
-    private ResourceCache<(FontCollection Fonts, ArtKey Key, double Sample), Option<SKPicture>> ArtFrames { get; } = new(Release, pool);
+    private ResourceCache<(FontCatalog Fonts, ArtKey Key, double Sample), Option<SKPicture>> ArtFrames { get; } = new(Release, pool);
     private ResourceCache<Seq<(Shadow Shadow, SKColorF Color)>, SKPaint> Casts { get; } = new(Release, pool);
     private ResourceCache<(SKColorF Color, Option<SKBlender> Blend, float Blur, Option<StrokeLine> Line), SKPaint> Solids { get; } = new(Release, pool);
     private ResourceCache<(LayoutNode.Text Layout, TextSelection Selection), (TextLayout Set, Inking Ink, TextLayout CaretSet)> Drafts { get; } = new(release: null, pool);
@@ -331,7 +331,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
                           select (keyword, (SKColor)color)));
     }
 
-    internal Option<SKPicture> ArtFrame(ResourceLease resources, FontCollection fonts, ArtKey key, LoadedArtwork art, NodaTime.Duration now)
+    internal Option<SKPicture> ArtFrame(ResourceLease resources, FontCatalog fonts, ArtKey key, LoadedArtwork art, NodaTime.Duration now)
         => art.Sample(now).Match(
             Some: frame => ArtFrames.GetOrAdd(resources, (fonts, key, frame), () => art.Frame(frame)),
             None: () => art.Frame(0d));

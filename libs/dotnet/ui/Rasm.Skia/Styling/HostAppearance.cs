@@ -14,7 +14,7 @@ namespace Rasm.Skia.Styling;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("How the machine of a person looks, reads and times things. A host states its colors and typeface, and the rest where its system says otherwise")]
-public sealed record HostAppearance(ColorScheme ColorScheme, TextStyle TextStyle, FontCollection Fonts) {
+public sealed record HostAppearance(ColorScheme ColorScheme, TextStyle TextStyle, FontCatalog Fonts) {
     public TextStyle CodeStyle { get; init; } = TextStyle.Tabular;
     public float TextSize { get; init; } = 13f;
     public float ControlHeight { get; init; } = 22f;

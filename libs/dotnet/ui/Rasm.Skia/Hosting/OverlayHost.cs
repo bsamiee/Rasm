@@ -47,7 +47,7 @@ public abstract class OverlayHost(HostThread thread) : IPaneHost {
 
     public Option<Action<Error>> Faulted { get; init; }
 
-    public FontCollection Fonts { get; } = new();
+    public FontCatalog Fonts { get; } = new();
 
     public Presentation Shown { get; private set; } = Presentation.Empty;
 

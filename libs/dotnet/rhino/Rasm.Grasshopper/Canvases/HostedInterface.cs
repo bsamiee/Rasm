@@ -36,7 +36,7 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
     : Responses, IResponsive, IDisposable where TState : notnull {
     private sealed record Opened(EnvIO Scope, CanvasHost Host, InterfaceSession<TState> Session, RasterSurface Raster);
 
-    private readonly FontCollection _fonts = CanvasAppearance.Typography();
+    private readonly FontCatalog _fonts = CanvasAppearance.Typography();
     private RectangleF _box;
     private (SKPoint Offset, SizeF Size) _seen;
     private Option<PointerButton> _pressed;

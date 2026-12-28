@@ -24,7 +24,7 @@ namespace Rasm.Grasshopper.Canvases;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed class CanvasPaneHost(OverlayHost docked, Canvas canvas, Document document, Func<Document, HashMap<Key, Guid>> targets, FontCollection fonts) : IPaneHost {
+internal sealed class CanvasPaneHost(OverlayHost docked, Canvas canvas, Document document, Func<Document, HashMap<Key, Guid>> targets, FontCatalog fonts) : IPaneHost {
     private static readonly Key s_region = new Key.Named(nameof(Canvas));
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly Ref<Option<Owned<Unit>>> _motion = Ref(Option<Owned<Unit>>.None);

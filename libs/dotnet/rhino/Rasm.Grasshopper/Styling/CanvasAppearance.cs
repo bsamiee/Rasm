@@ -79,7 +79,7 @@ public static class CanvasAppearance {
             : [];
     });
 
-    public static FontCollection Typography() => new(s_fonts.Value);
+    public static FontCatalog Typography() => new(s_fonts.Value);
 
     public static HostAppearance Of(HostAppearance platform, Skin skin, Shade shade)
         => Build(platform, skin, shade, skin.Shades[ShadeKind.NormalSelected].Apex);

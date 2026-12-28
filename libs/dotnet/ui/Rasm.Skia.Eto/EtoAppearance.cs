@@ -26,16 +26,16 @@ public static class EtoAppearance {
 
     // --- [READING]
 
-    public static IO<HostAppearance> Read(Control control, FontCollection fonts)
+    public static IO<HostAppearance> Read(Control control, FontCatalog fonts)
         => IO.lift(() => EtoPaneHost.Main.Run(() => OperatingSystem.IsMacOS() ? ReadAppKit(control, fonts) : ReadEto(control, fonts)));
 
     [SupportedOSPlatform("macos")]
-    private static Fin<HostAppearance> ReadAppKit(Control control, FontCollection fonts)
+    private static Fin<HostAppearance> ReadAppKit(Control control, FontCatalog fonts)
         => (Optional(control.ControlObject as NSView) || Optional(control.ControlObject as NSWindow).Bind(static window => Optional(window.ContentView))).Match(
             Some: view => AppKitAppearance.Read(view, fonts).RunSafe(),
             None: () => ReadEto(control, fonts));
 
-    private static Fin<HostAppearance> ReadEto(Control control, FontCollection fonts) {
+    private static Fin<HostAppearance> ReadEto(Control control, FontCatalog fonts) {
         Font font = SystemFonts.Default();
         using Font code = new(FontFamilies.MonospaceFamilyName, font.Size);
         HostAppearance read = new(new ColorScheme(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight)), Style(font), fonts) {

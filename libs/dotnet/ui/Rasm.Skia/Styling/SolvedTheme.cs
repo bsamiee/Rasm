@@ -125,7 +125,7 @@ public sealed record SolvedTheme {
 }
 
 public sealed record SolvedType(TextStyle TextStyle, float Size, Ink Ink, float Tracking) {
-    internal Fin<float> Stem(FontCollection fonts)
+    internal Fin<float> Stem(FontCatalog fonts)
         => TextStyle.Family.ToFin(Fault.Of(SkiaReason.Missing, TextStyle)).Bind(family => {
             using SKFont font = fonts.Font(TextStyle with { Size = Size });
             using SKPath? outline = font.GetGlyph('l') is > 0 and var stem ? font.GetGlyphPath(stem) : null;

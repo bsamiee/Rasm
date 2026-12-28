@@ -197,7 +197,7 @@ internal sealed class Reel(SKCodec codec, SKImageInfo raw, Option<(SKImageInfo O
 }
 
 internal sealed class Decoding {
-    private sealed class EmbeddedFaces(FontCollection fonts) : ITypefaceProvider {
+    private sealed class EmbeddedFaces(FontCatalog fonts) : ITypefaceProvider {
         public SKTypeface? FromFamilyName(string fontFamily, SKFontStyleWeight fontWeight, SKFontStyleWidth fontWidth, SKFontStyleSlant fontStyle)
             => toSeq(fontFamily.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
                 .Choose(family => fonts.Match(family.Trim('\'', '"'), fontWeight, fontWidth, fontStyle)).Head.ValueUnsafe();
@@ -217,7 +217,7 @@ internal sealed class Decoding {
             ["AccentColorText", "HighlightText", "SelectedItemText"]),
     ];
 
-    internal Decoding(SKImageInfo target, FontCollection fonts) {
+    internal Decoding(SKImageInfo target, FontCatalog fonts) {
         _fonts = fonts.Manager;
         _settings = new SKSvgSettings { ColorType = target.ColorType, AlphaType = target.AlphaType };
         _settings.TypefaceProviders = [new EmbeddedFaces(fonts), .. _settings.TypefaceProviders ?? []];
