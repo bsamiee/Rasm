@@ -7,13 +7,13 @@ namespace Rasm.RhinoCommon.Viewport;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct ViewportIdentity(uint Document, uint View, Guid Id) {
-    internal static Option<ViewportIdentity> Of(RhinoView? view, Guid id)
+    public static Option<ViewportIdentity> Of(RhinoView? view, Guid id)
         => view is { Document: { IsClosing: false } owner } && id != Guid.Empty
             ? Some(new ViewportIdentity(owner.RuntimeSerialNumber, view.RuntimeSerialNumber, id)) : None;
 }
 
 public sealed class ViewportRef : IDisposable {
-    internal ViewportRef(RhinoView view, RhinoViewport viewport, Option<DetailViewObject> detail = default, bool pending = false) {
+    public ViewportRef(RhinoView view, RhinoViewport viewport, Option<DetailViewObject> detail = default, bool pending = false) {
         (View, Viewport, Detail) = (view, viewport, detail);
         Pending = detail.Filter(_ => pending);
         Id = Pending.Map(static held => held.DetailGeometry.Viewport.Id).IfNone(() => viewport.Id);
