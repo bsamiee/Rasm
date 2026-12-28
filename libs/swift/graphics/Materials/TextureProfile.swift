@@ -75,7 +75,7 @@ public struct TextureNames: Sendable {
     }
 
     private let kinds: [String: Kind]
-    private let letters: [Character: TextureProfile.Lane]
+    private let letters: [(spelled: String, lane: TextureProfile.Lane)]
 
     // --- [RECOGNITION]
 
@@ -112,8 +112,11 @@ public struct TextureNames: Sendable {
     }
 
     private func packed(_ text: String) -> Kind? {
-        let kind = Kind(file: TextureProfile.File(text, text.compactMap { letter in letters[letter] }))
-        let isWhole = (3...4).contains(text.count) && kind.file.lanes.count == text.count && kind.lanes.count == text.count
+        func lanes(_ rest: Substring) -> [TextureProfile.Lane]? {
+            rest.isEmpty ? [] : letters.first { row in rest.hasPrefix(row.spelled) }.flatMap { row in lanes(rest.dropFirst(row.spelled.count)).map { following in [row.lane] + following } }
+        }
+        let kind = Kind(file: TextureProfile.File(text, lanes(text[...]) ?? []))
+        let isWhole = (3...4).contains(kind.file.lanes.count) && kind.lanes.count == kind.file.lanes.count
         return isWhole && kind.file.lanes.contains { lane in lane.property == .joined_roughness } ? kind : nil
     }
 }
@@ -137,13 +140,13 @@ extension TextureNames {
             return (row.names + (row.final_letters ?? [])).map { name in (name.replacing("_", with: "").lowercased(), kind) }
         }
         let packed = try (listings.lazy.compactMap(\.packed_letters).first ?? [:]).map { letter, address throws(RenderingError) in
-            (Character(letter), try TextureProfile.Lane(address, naming: channels))
+            (spelled: letter, lane: try TextureProfile.Lane(address, naming: channels))
         }
         let exchanged = channels.values.map { channel in
             let lanes = (0..<min(channel.lanes, 3)).map { lane in TextureProfile.Lane(channel.property, index: lane) }
             return (channel.exchange.replacing("_", with: "").lowercased(), Kind(file: TextureProfile.File(channel.exchange, lanes, isColor: channel.isColor)))
         }
-        (kinds, letters) = (Dictionary(named.flatMap(\.self) + exchanged) { first, _ in first }, Dictionary(packed) { first, _ in first })
+        (kinds, letters) = (Dictionary(named.flatMap(\.self) + exchanged) { first, _ in first }, packed.sorted { one, other in one.spelled.count > other.spelled.count })
     }
 }
 
