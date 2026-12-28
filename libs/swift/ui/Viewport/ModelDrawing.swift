@@ -198,10 +198,9 @@ struct ModelPicture {
             graph.onSubmission(of: held.planes.depth) { [retained] in retained.hold(surfaces, in: held.planes) }
         }
 
-        var picture = SurfacePicture(
-            points: .positions(held.planes.positions), normals: style.isFaceted ? nil : held.planes.normals, identities: held.planes.identities, camera: camera, pixel: pixel,
-            colors: scene.materials.map(\.color), cuts: style.section.planes)
-        picture.number = { material in scene.number(of: material) }
+        let picture = SurfacePicture(
+            planes: held.planes, camera: camera, pixel: pixel, cuts: drawing.cuts, colors: (bodies.colors, UInt32(scene.materials.count)), number: { material in scene.number(of: material) },
+            isFaceted: style.isFaceted)
         try picture.encode(style.surface, relief: style.relief, marks: style.marks, into: held.picture, graph: &graph)
         switch style.layers.isEmpty {
         case true: ()
