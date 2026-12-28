@@ -48,7 +48,7 @@ static inline auto round_guide(const Surface_location at, const float2 center) -
     return {squared > 0.0F ? turn(x, y) : Dual<2>(), length(x, y), true};
 }
 
-static inline auto swept_guide(const Surface_location at, const float angle, const float radius) -> Strand_guide {
+static inline auto arc_guide(const Surface_location at, const float angle, const float radius) -> Strand_guide {
     constexpr float widest = M_PI_F / 3.0F;
     const float2 border = bearing(widest);
     const Strand_guide path = straight_guide(at, angle);

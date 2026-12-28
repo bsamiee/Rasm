@@ -177,7 +177,7 @@ static inline auto planed(const Surface_state held, const Dual<2> retained, cons
 
 static inline auto scored(const material_saw saw, const Surface_location at, const uint seed) -> Dual<2> {
     constexpr float mean_square_slope = 16.0F / 9.0F;
-    const Strand_guide guide = saw.radius > 0.0F ? swept_guide(at, saw.angle, saw.radius) : straight_guide(at, saw.angle);
+    const Strand_guide guide = saw.radius > 0.0F ? arc_guide(at, saw.angle, saw.radius) : straight_guide(at, saw.angle);
     const Dual<2> place = guide.across * (1.0F / saw.pitch);
     const float pass = metal::floor(place.value);
     const Dual<2> inside = place - (pass + 0.5F);

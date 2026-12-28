@@ -106,7 +106,7 @@ typedef struct material_face_wear {
 
 static inline auto gouged(const material_gouging cuts, const Dual_vector<2, 2> point, const uint field) -> Dual<2> {
     const Surface_location at{float3(point.value(), 0.0F), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F)};
-    const Strand_guide guide = cuts.arc > 0.0F ? swept_guide(at, cuts.angle, cuts.arc) : straight_guide(at, cuts.angle);
+    const Strand_guide guide = cuts.arc > 0.0F ? arc_guide(at, cuts.angle, cuts.arc) : straight_guide(at, cuts.angle);
     const Dual<2> along = composed<2>(guide.along, point) / cuts.length;
     const Dual<2> across = composed<2>(guide.across, point) / cuts.width;
     const float2 first = metal::floor(float2(along.value, across.value)) - 1.0F;

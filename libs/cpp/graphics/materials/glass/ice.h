@@ -195,7 +195,7 @@ inline auto material_ice_growth::frame() const -> metal::float3x3 {
         const float window = smootherstep(from, metal::mix(from, to, eased), passed.value) * (1.0F - smootherstep(metal::mix(to, from, eased), to, passed.value));
         const auto drawn = [&] {
             const Strand_guide path{passed, plane_axis(at, float2(-inward.y, inward.x)), false};
-            const float share = window * frosting * strands.drawn<material_strand_tooled, Strand_contact>(path).coverage();
+            const float share = window * frosting * strands.contact(path).coverage();
             return Embedded_body{}.behind(float3(1.0F), share, metal::min(from, held.surface.thickness)).seen_in(held, uint(material_solid_constituent_inclusion));
         };
         return window > 0.0F ? drawn() : held;
