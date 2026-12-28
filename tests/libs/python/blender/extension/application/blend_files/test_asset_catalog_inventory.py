@@ -28,7 +28,7 @@ def test_asset_library_loads_selected_types_and_unmarked_dependencies(tmp_path: 
     assert contents.names(bpy.types.Material) == (material.name,)
 
     with bpy.data.temp_data(filepath="") as destination:
-        selection = {kind: contents.names(kind) for kind in (bpy.types.Object, bpy.types.Material)}
+        selection: dict[type[bpy.types.ID], tuple[str, ...]] = {kind: contents.names(kind) for kind in (bpy.types.Object, bpy.types.Material)}
         blocks = settled(library.append(selection, data=destination, assets_only=True))
         imported = destination.objects[obj.name]
         assert blocks == (imported, destination.materials[material.name])

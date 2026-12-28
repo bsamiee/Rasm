@@ -51,9 +51,9 @@ class ImageSettings(msgspec.Struct, frozen=True, kw_only=True):
         match is_tiled(path), self.source, image.source:
             case (True, None, "TILED") | (False, "SEQUENCE", "SEQUENCE") | (False, None, "FILE" | "MOVIE"):
                 same = bool(image.filepath) and path_key(path) == path_key(image.filepath, image.library) and (self.colorspace is None or has_colorspace(image))
-                return self._members().map(lambda members: not differing(image, members)) if same else Ok(value=False)
+                return self._members().map(lambda members: not differing(image, members)) if same else Ok(False)
             case _:
-                return Ok(value=False)
+                return Ok(False)
 
     def _members(self) -> Outcome[dict[RnaPath, Value]]:
         def stated(space: str | None) -> dict[RnaPath, Value]:

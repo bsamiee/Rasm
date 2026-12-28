@@ -152,7 +152,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
 
         def confirmed(image: bpy.types.Image, frame: CompletedRender) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
             slot = context_member(context, bpy.types.SpaceImageEditor).to_option().bind(lambda space: displayed_slot(context.scene, space))
-            same = slot.map(lambda pair: holds_picture(pair[0], pair[1].name, frame.file)).default_value(Ok(value=True))
+            same = slot.map(lambda pair: holds_picture(pair[0], pair[1].name, frame.file)).default_value(Ok(True))
             return same.filter_with(bool, lambda _: Fault.of(Reason.UNMET, image, member="the picture its stored render holds, as a later render replaced it")).map(lambda _: (image, frame))
 
         return RenderHistory.displayed(addon, context).bind(lambda pair: confirmed(*pair))

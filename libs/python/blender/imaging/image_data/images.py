@@ -175,8 +175,8 @@ def image_colorspace(image: bpy.types.Image, config: PyOpenColorIO.Config, /) ->
 
 
 def _stated_space(image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Outcome[PyOpenColorIO.ColorSpace]:
-    settings = image.colorspace_settings
-    space = WorkingSpace(name=settings.name, interop_id=None if settings.interop_id in {"", "NONE"} else settings.interop_id).resolved(config)
+    settings, interop_id = image.colorspace_settings, str(image.colorspace_settings.interop_id)
+    space = WorkingSpace(name=settings.name, interop_id=None if interop_id in {"", "NONE"} else interop_id).resolved(config)
     return space.or_else_with(lambda _: color_space(config, PyOpenColorIO.ROLE_DATA)) if settings.is_data else space
 
 
@@ -242,7 +242,7 @@ def decoded_file(path: Path, image: bpy.types.Image, config: PyOpenColorIO.Confi
         header = reader.spec()
         if reader.format_name() == "openexr" and (reader.seek_subimage(1, 0) or header.getattribute("multiView") is not None or any(channel.rpartition(".")[0] for channel in header.channelnames)):
             return Error(Fault.of(Reason.UNMET, path, member="single-layer input image"))
-        known = image.colorspace_settings.interop_id != "NONE"
+        known = str(image.colorspace_settings.interop_id) != "NONE"
 
         def tagged(space: PyOpenColorIO.ColorSpace) -> Outcome[tuple[images.ImageFile, PyOpenColorIO.ColorSpace]]:
             alpha = -1 if space.isData() else header.alpha_channel
