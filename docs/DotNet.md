@@ -465,7 +465,8 @@ Rhino plug-ins:
 - `usvg`, `resvg` and `svg_to_ico` paint those SVG files
 - `icons/mark.ico` and `icons/mark.png` stand in for the mark on machines without those programs, and a plug-in without a mark has no icon
 - Plug-ins publish into their output folder, which suites load and Yak packs, and drop every file from outside the publish
-- Bindings load the library beside their assembly or from the component’s runtime assets. `LibraryScope="System"` leaves resolution to the runtime
+- Bindings load the library beside their assembly or from `runtimes/<rid>/native/` below it, then from the component's runtime assets
+- `LibraryScope="System"` leaves resolution to the runtime
 - Rhino bindings use `LibraryScope="Process"` because plug-ins register classes and commands in the same host. On macOS the resolver tries the library’s install name before the adjacent file, and each binding checks its headers against the loaded image
 - A managed library that registers Objective-C classes declares `<AssemblyMetadata Include="ObjectiveCClasses" Value="true" />`. Mac shells share the library and its packaged dependencies only when their module identities match. Install matching builds of plug-ins that share the library. Each shell still loads its own product body
 - `Rasm.RhinoCommon.targets` writes the Yak manifest from project properties, and `YAK_TOKEN` pushes it
