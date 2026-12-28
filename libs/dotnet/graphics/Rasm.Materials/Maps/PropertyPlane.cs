@@ -41,7 +41,7 @@ public sealed record LaneRange(Vector4 Least, Vector4 Most) {
     internal LaneRange Joined(LaneRange other) => new(Vector4.MinNumber(Least, other.Least), Vector4.MaxNumber(Most, other.Most));
 }
 
-internal sealed record LaneSamples(int Lane, Point Corner, ImmutableArray<Rectangle> Seen, float Least, float Most, Func<int, ReadOnlySpan<float>> Rows) {
+internal sealed record LaneSamples(int Lane, Point Corner, Seq<Rectangle> Seen, float Least, float Most, Func<int, ReadOnlySpan<float>> Rows) {
     internal float Gain { get; init; } = 1f;
 
     internal (float Least, float Most) Range => (Sized(Least), Sized(Most));
@@ -59,7 +59,7 @@ internal sealed record LaneSamples(int Lane, Point Corner, ImmutableArray<Rectan
 
     // --- [READING]
 
-    internal bool Crosses(int y) => Seen.Any(part => y >= part.Top && y < part.Bottom);
+    internal bool Crosses(int y) => Seen.Exists(part => y >= part.Top && y < part.Bottom);
 
     internal void Read(int y, int x, Span2D<float> texels, int column) {
         foreach (Rectangle part in Seen) {
@@ -77,11 +77,11 @@ internal sealed record LaneSamples(int Lane, Point Corner, ImmutableArray<Rectan
 
     // --- [CUTTING]
 
-    internal LaneSamples Moved(Point by) => this with { Corner = new(Corner.X + by.X, Corner.Y + by.Y), Seen = [.. Seen.Select(part => part with { X = part.X + by.X, Y = part.Y + by.Y })] };
+    internal LaneSamples Moved(Point by) => this with { Corner = new(Corner.X + by.X, Corner.Y + by.Y), Seen = Seen.Map(part => part with { X = part.X + by.X, Y = part.Y + by.Y }).Strict() };
 
     internal Option<LaneSamples> Without(Rectangle hole) {
-        ImmutableArray<Rectangle> gone = [.. Seen.Where(hole.IntersectsWith).Select(part => Rectangle.Intersect(part, hole))];
-        LaneSamples rest = this with { Seen = [.. Seen.SelectMany(part => part.IntersectsWith(hole) ? Beside(part, Rectangle.Intersect(part, hole)) : [part])] };
+        Seq<Rectangle> gone = Seen.Filter(hole.IntersectsWith).Map(part => Rectangle.Intersect(part, hole)).Strict();
+        LaneSamples rest = this with { Seen = Seen.Bind(part => part.IntersectsWith(hole) ? Beside(part, Rectangle.Intersect(part, hole)) : Seq(part)).Strict() };
         return (gone.IsEmpty, rest.Seen.IsEmpty) switch {
             (true, _) => this,
             (_, true) => None,
@@ -91,17 +91,17 @@ internal sealed record LaneSamples(int Lane, Point Corner, ImmutableArray<Rectan
             },
         };
 
-        static IEnumerable<Rectangle> Beside(Rectangle part, Rectangle gone) => new[] {
+        static Seq<Rectangle> Beside(Rectangle part, Rectangle gone) => Seq(
             Rectangle.FromLTRB(part.Left, part.Top, part.Right, gone.Top), Rectangle.FromLTRB(part.Left, gone.Top, gone.Left, gone.Bottom),
-            Rectangle.FromLTRB(gone.Right, gone.Top, part.Right, gone.Bottom), Rectangle.FromLTRB(part.Left, gone.Bottom, part.Right, part.Bottom),
-        }.Where(static beside => beside is { Width: > 0, Height: > 0 });
+            Rectangle.FromLTRB(gone.Right, gone.Top, part.Right, gone.Bottom), Rectangle.FromLTRB(part.Left, gone.Bottom, part.Right, part.Bottom)
+        ).Filter(static beside => beside is { Width: > 0, Height: > 0 });
     }
 
     internal LaneSamples Measured() => Reached(Seen) switch { var (least, most) => this with { Least = least, Most = most } };
 
-    private (float Least, float Most) Reached(ImmutableArray<Rectangle> parts) {
+    private (float Least, float Most) Reached(Seq<Rectangle> parts) {
         (float least, float most) = (float.PositiveInfinity, float.NegativeInfinity);
-        foreach ((Rectangle part, int y) in parts.SelectMany(static part => Enumerable.Range(part.Y, part.Height), static (part, y) => (part, y))) {
+        foreach ((Rectangle part, int y) in parts.Bind(static part => toSeq(Enumerable.Range(part.Y, part.Height)).Map(y => (part, y)))) {
             if (least <= Least && most >= Most) break;
             ReadOnlySpan<float> samples = Rows(y - Corner.Y).Slice(part.X - Corner.X, part.Width);
             (least, most) = (float.MinNumber(least, TensorPrimitives.MinNumber(samples)), float.MaxNumber(most, TensorPrimitives.MaxNumber(samples)));
@@ -233,7 +233,7 @@ public sealed class PropertyPlane {
 
     public ReadOnlyMemory2D<float> Lane(int lane = 0) {
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(lane, Channel.Lanes);
-        Memory2D<float> copied = new float[Window.Height, Window.Width];
+        Memory2D<float> copied = new(new float[checked(Window.Width * Window.Height)], Window.Height, Window.Width);
         _ = Parallel.For(0, Window.Height, row => {
             foreach (LaneSamples held in Samples.Where(samples => samples.Lane == lane))
                 held.Read(Window.Y + row, Window.X, copied.Span.GetRowSpan(row).AsSpan2D(Window.Width, 1), 0);
