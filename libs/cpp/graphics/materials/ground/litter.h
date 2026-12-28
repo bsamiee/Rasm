@@ -36,7 +36,7 @@ typedef struct SUBJECT(form) material_fallen_leaf {
     float turned PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share that lies with the lower face up, arched where the others are cupped");
     float porosity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its tissue that air fills once dry, which water can take") USUAL(0.4F, 0.8F);
     float variety PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the pace at which leaves turn and rot") USUAL(0.2F, 0.8F);
-    uint32_t reserved;
+    float light PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Daylight needed for the full number of leaves, over 90 Mlx h a year, 0 where shade costs none");
 #ifdef __METAL_VERSION__
     auto behind() const -> float;
 
@@ -79,6 +79,8 @@ typedef struct ROLE(wear, 0.5F) SUBJECT(pattern) material_litter {
     packed_float3 tannin COLOR("Color a white ground takes from what leaches out of them");
     float staining PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Depth of that stain, 1 for the color itself") USUAL(0.0F, 1.0F);
     float leaching PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance past a leaf over which stain and damp fall to a third") USUAL(0.0F, 0.01F);
+    float daylight PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Light reaching the open face over 90 Mlx h a year, before shelter");
+    uint32_t reserved;
     STAGE
 } material_litter;
 
@@ -244,11 +246,16 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
     const auto chosen = [&](const uint kind, const auto read) { return kind < species ? read(leaves.first[kind]) : read(debris.first[kind - species]); };
     const auto heap_of = [&](const uint kind) __attribute__((always_inline)) { return chosen(kind, [](const device auto& matter) { return material_heap(matter.heap); }); };
     const auto reach_of = [&](const uint kind) { return chosen(kind, [&](const device auto& matter) { return matter.reach(beyond); }); };
+    const float lit = daylight * ground.surroundings.visibility.value * ground.local_visibility;
+    const auto kept = [&](const uint kind) {
+        const float needed = kind < species ? leaves.first[kind].light : 0.0F;
+        return kind < species ? (1.0F - blown) * metal::saturate(safe_div(lit, needed, 1.0F)) : 1.0F;
+    };
     const auto section = [&](const Heaped& piece, const Dual<2> along, const Dual<2> across) {
         const Heaped_section shape = chosen(piece.kind, [&](const device auto& matter) { return matter.section(piece, along, across, dryness); });
-        return with<&Heaped_section::lies>(shape, piece.kind >= species || piece.drawn(3U).x >= blown);
+        return with<&Heaped_section::lies>(shape, piece.drawn(3U).x >= 1.0F - kept(piece.kind));
     };
-    const auto left = [&](const uint kind) { return heap_of(kind).unseen(ground.stock, reach_of(kind)) * (kind < species ? 1.0F - blown : 1.0F); };
+    const auto left = [&](const uint kind) { return heap_of(kind).unseen(ground.stock, reach_of(kind)) * kept(kind); };
     const Heap heap = fold(kinds, Heap{}, [&](const uint kind, const Heap& held) { return heap_of(kind).laid(held, ground.stock, reach_of(kind), kind, section); });
     const uint count = heap.shown();
     const float load = fold(kinds, 0.0F, [&](const uint kind, const float held) { return held + left(kind); });

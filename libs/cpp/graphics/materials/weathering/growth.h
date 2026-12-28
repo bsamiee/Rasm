@@ -134,7 +134,7 @@ typedef struct SUBJECT(age) material_cover {
     auto living(const Surface_state& held, const Dual<2> since) const -> Dual<2>;
     auto tips(const Surface_location& at, Pattern_period period) const -> Dual<2>;
     MEANING("Laid over its territory, by how much more or less of it lies in what is being formed") auto laid(
-        const Surface_state held, const Arrival arrival, const uint name, const Territory territory, const Dual<2> shown) const -> Surface_state;
+        const Surface_state& held, const Arrival& arrival, const uint name, const Territory territory, const Dual<2> shown) const -> Surface_state;
 #endif
 } material_cover;
 
@@ -325,22 +325,49 @@ inline auto material_crust::place(const Surface_location& at, const uint seed, c
             const Dual<2> heading = turn(front.offset[0], front.offset[1]).without_unresolved_variance() + unit_draws(front.parent, seed).x;
             const Dual<2> place = heading - metal::floor(heading.value);
             const auto cut = [&](const Arc held) { return metal::mix(held.low, held.high, 0.5F + uneven * variety * (unit_draws(held.name, seed, 1U).x - 0.5F)); };
+            const auto child = [](const uint name, const uint step, const bool after) { return pcg(uint3(name, step, uint(after))).x; };
             const auto halved = [&](const uint step, const Arc held) {
                 const float middle = cut(held);
                 const bool after = place.value >= middle;
-                return Arc{after ? middle : held.low, after ? held.high : middle, pcg(uint3(held.name, step, uint(after))).x};
+                return Arc{after ? middle : held.low, after ? held.high : middle, child(held.name, step, after)};
             };
-            const auto shortened = [&](const Arc held) { return unit_draws(held.name, seed, 2U).x; };
             const Arc lobe = fold(splits, Arc{0.0F, 1.0F, front.parent}, halved);
+            const float fork = cut(lobe);
+            const auto shortened = [&](const uint name) { return unit_draws(name, seed, 2U).x; };
+            const auto depth = [&](const bool after) {
+                const float lost = metal::mix(shortened(lobe.name), shortened(child(lobe.name, splits.count, after)), opening);
+                return front.depth - 0.5F * variety * reach * lost;
+            };
             const Dual<2> beside = min(place - lobe.low, lobe.high - place) * round;
-            const Dual<2> nearest = min(beside, abs(place - cut(lobe)) * round + (1.0F - opening) * width) + (1.0F - opened) * width;
-            const Dual<2> depth = front.depth - 0.5F * variety * reach * metal::mix(shortened(lobe), shortened(halved(splits.count, lobe)), opening);
+            const Dual<2> nearest = min(beside, abs(place - fork) * round + (1.0F - opening) * width) + (1.0F - opened) * width;
             const Dual<2> apart = saturate(1.0F - max(front.depth, 0.0F) * (1.0F / reach));
-            const Dual<2> inward = nearest + (1.0F - apart) * half_width - apart * (gap * half_width);
-            const Dual<2> edge = half_width - length(max(half_width - inward, 0.0F), max(half_width - depth, 0.0F));
-            const float seen = frequency_clamp(metal::length(away.slope) / width);
-            const Dual<2> mean = 1.0F - apart * gap;
-            return {front.covered * mix(mean, shape_coverage(-edge), seen), mix(Dual<2>(1.0F), domed(edge * (1.0F / half_width)), seen), mix(plain.inside, min(edge, front.seam), seen), apart * apart * lift};
+            const Dual<2> inset = apart * (1.0F + gap);
+            const Dual<2> edge = half_width - length(max(half_width * inset - nearest, 0.0F), max(half_width - depth(place.value >= fork), 0.0F));
+            const float seen = frequency_clamp(metal::max(metal::length(away.slope), round.value * metal::length(heading.slope)) / width);
+            const Dual<2> here = shape_coverage(-edge);
+            const Dual<2> section = domed(edge * (1.0F / half_width));
+            const auto averaged = [&]() {
+                const float2 spans = float2(fork - lobe.low, lobe.high - fork) * (round.value / half_width);
+                const Dual<2> outer = inset - 2.0F * (1.0F - opened);
+                const auto finger = [&](const float span, const float other, const bool after) {
+                    const Dual<2> crown = domed(depth(after) * (1.0F / half_width));
+                    const float setback = metal::min(2.0F * (1.0F - opening), other);
+                    const float ridge = metal::min(0.5F * (span + setback), span);
+                    const auto side = [&](const float extent, const Dual<2> start) {
+                        const Dual<2> bare = min(max(start - sqrt(crown), 0.0F), extent);
+                        const Dual<2> high = max(start - bare, 0.0F);
+                        const Dual<2> low = max(start - extent, 0.0F);
+                        const Dual<2> missing = (high - low) * (high * high + high * low + low * low) * (1.0F / 3.0F);
+                        return Dual_vector<2, 2>{{{extent - bare, max(crown * (extent - bare) - missing, 0.0F)}}};
+                    };
+                    return crown.value > 0.0F ? side(ridge, outer) + side(span - ridge, outer - setback) : Dual_vector<2, 2>{};
+                };
+                return (finger(spans.x, spans.y, false) + finger(spans.y, spans.x, true)) * safe_div(1.0F, spans.x + spans.y);
+            };
+            const auto mean = seen < 1.0F ? averaged() : Dual_vector<2, 2>{};
+            const Dual<2> share = mix(mean[0], here, seen);
+            const Dual<2> height = seen < 1.0F ? safe_div(mix(mean[1], here * section, seen), share) : section;
+            return {front.covered * share, height, mix(plain.inside, min(edge, front.seam), seen), apart * apart * lift};
         };
         return metal::min(width, reach) > 0.0F && away.value > 0.0F && front.covered.value > 0.0F ? parted() : plain;
     });
@@ -406,7 +433,7 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
     const float3 weights = normal * normal;
     return fold(Steps<3U>(3U), Dual<2>(), [&](const uint axis, const Dual<2> sum) {
         const auto projected = [&] {
-            const auto plane = at.mapped([&](const float3 step) { return axis == 0U ? step.yzx : axis == 1U ? step.zxy : step; }, 1.0F);
+            const auto plane = at.mapped([&](const float3 step) { return axis == 0U ? float3(step.yzx) : axis == 1U ? float3(step.zxy) : step; }, 1.0F);
             const material_strands growth = with<&material_strands::seed>(shoots, branch(branch(fronts.seed, shoots.seed), axis));
             return growth.relief(straight_guide(plane, 0.0F, period)) * weights[axis];
         };
@@ -414,7 +441,7 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
     });
 }
 
-[[gnu::always_inline]] inline auto material_cover::laid(const Surface_state held, const Arrival arrival, const uint name, const Territory territory, const Dual<2> shown) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_cover::laid(const Surface_state& held, const Arrival& arrival, const uint name, const Territory territory, const Dual<2> shown) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const Front front = with<&Front::seam>(arrival.front, min(arrival.front.seam, territory.seam));
         const material_lobes::Margin body = lobes(front, branch(fronts.seed, 7U));
@@ -434,15 +461,16 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
         const Deposit even{built * body.section * (1.0F + edge * edge * rim) * thickness, years, {}, 0.0F};
         const Grown_crust skin = thickness > 0.0F ? crust(fronts, held, since, even, 1.0F) : Grown_crust{even, 0.0F};
         const material_deposit toned = (hem > 0.0F ? matter.hemmed(margin, shape_coverage(body.inside - hem).value) : matter).parted(skin.seen);
-        const Dual<2> growth = shoots.active() && covered.value > 0.0F && skin.layer.depth.value > 0.0F ? tips(held.site, held.period) * built * body.section : Dual<2>();
+        const Dual<2> growth = shoots.active() && area.value > 0.0F && skin.layer.depth.value > 0.0F ? tips(held.site, held.period) * built * body.section : Dual<2>();
         const Deposit whole = with<&Deposit::depth>(skin.layer, skin.layer.depth + growth);
         const Deposit seen = whole.worn(held.surroundings.worn);
-        const Dual<2> lifted = body.rise * covered * built * safe_div(seen.depth.value, whole.depth.value);
+        const Dual<2> lifted = body.rise * area * built * safe_div(seen.depth.value, whole.depth.value);
         const Surface_state etched = etching > 0.0F && arrival.fed ? held.raised(min(since, fallen_by()) * area * -etching) : held;
         const Surface_state beside = stained(etched, matter, front.beyond(bleed) * (1.0F - area) * territory.share * stain);
         const float opened = covered.value <= 0.5F ? INFINITY : left.value < 0.5F ? since.value - fallen_by() : seen.hiding(matter) > 0.5F ? since.value : INFINITY;
-        const Surface_state grown =
-            seen.laid(beside, toned, covered, area, name).with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * progress * covered), metal::min(held.age, opened));
+        const Surface_state grown = seen.laid(beside, toned, covered, area, name)
+                                        .raised(lifted)
+                                        .with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * progress * covered), metal::min(held.age, opened));
         const auto shed = [&]() __attribute__((always_inline)) {
             const auto fallen = [&](const Dual<2> extent) { return max((1.0F - left) * extent * remains - held.surroundings.worn, 0.0F); };
             return grown.strewn(fallen(area), matter.face(matter.dried), -expm1(fallen(covered) * -matter.scattering), matter.porosity);

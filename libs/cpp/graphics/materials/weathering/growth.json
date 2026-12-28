@@ -24,6 +24,8 @@
     },
     "material_cover": {
         "moss": {
+            "source": "VicFlora, Grimmia pulvinata, Royal Botanic Gardens Victoria. Stems 2 to 20 mm, leaves 1 to 2.4 by 0.3 to 0.6 mm. The shoot tips span those leaf sizes. Rise, lean, bend and crowding are estimates",
+            "shoots": { "length": 0.00155, "length_spread": 0.63, "width": 0.000424, "width_spread": 0.5, "depth": 0.00028, "depth_spread": 0.5, "curvature_spread": 550.0, "orientation_spread": 3.14159, "density": 1.2, "taper": 0.85, "blunt": -0.6, "thinning": 0.35, "seed": 1 },
             "matter": { "fresh": { "color": [0.15, 0.155, 0.036], "roughness": 0.8 }, "aged": { "color": [0.066, 0.064, 0.02], "roughness": 0.9 }, "turning": 3.0, "scattering": 3000.0, "porosity": 0.9, "ior": 1.4, "fuzz": 0.6 },
             "fronts": { "preference": { "facing": [0.0, -1.5, 0.5], "seam": 2.0, "pit": 1.5, "moisture": 2.0, "soil": 1.5, "reach": 0.01, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.04, "delay": 163.0, "speed": 0.00147, "speed_spread": 1.0, "raggedness": 0.6, "generations": 5 }, "seed": 1 },
             "crust": { "sites": { "spacing": 0.004, "delay": 0.5, "speed": 0.002, "generations": 3 }, "relief": 0.8, "gathering": 0.6, "crystal": 0.0008, "crumble": 0.35, "variation": 0.8, "patch": 0.08 },
@@ -61,7 +63,8 @@
             "base": "lichen",
             "matter": { "fresh": { "color": [0.6, 0.24, 0.02], "roughness": 0.85 }, "aged": { "color": [0.42, 0.19, 0.035], "roughness": 0.92 } },
             "fronts": { "preference": { "facing": [0.0, -0.8, 0.3], "soil": 1.0, "reach": 0.01, "clustering": 0.6, "cluster": 0.4 }, "sites": { "spacing": 0.05, "delay": 150.0, "speed": 0.0018, "speed_spread": 0.8, "raggedness": 0.12, "generations": 3 }, "seed": 12 },
-            "lobes": { "width": 0.0011, "reach": 0.006, "gap": 0.25, "variety": 0.55 },
+            "lobes": { "width": 0.0011, "reach": 0.006, "gap": 0.25, "variety": 0.55, "lift": 0.00035 },
+            "source": "MarLIN, Xanthoria parietina. Upturned marginal lobes up to 7 mm wide, narrow on exposed faces. The 0.35 mm lift is an estimate for a narrow lobe",
             "needs": { "light": 1.0 },
             "lifetime": 14.0,
             "remains": 3e-5,
@@ -72,7 +75,8 @@
             "matter": { "fresh": { "color": [0.4, 0.43, 0.38], "roughness": 0.8 }, "aged": { "color": [0.27, 0.29, 0.25], "roughness": 0.9 } },
             "fronts": { "preference": { "moisture": 1.0, "reach": 0.01, "clustering": 0.8, "cluster": 0.6 }, "sites": { "spacing": 0.11, "delay": 110.0, "speed": 0.00203, "speed_spread": 0.6, "raggedness": 0.15, "generations": 3 }, "seed": 13 },
             "crust": { "crystal": 0.0004, "crumble": 0.12, "variation": 0.4, "patch": 0.03 },
-            "lobes": { "width": 0.0032, "reach": 0.018, "gap": 0.16, "variety": 0.6 },
+            "lobes": { "width": 0.0032, "reach": 0.018, "gap": 0.16, "variety": 0.6, "lift": 0.0008 },
+            "source": "British Lichen Society, Parmelia sulcata. Overlapping lobes up to 5 mm wide. The 0.8 mm lift is an estimate",
             "margin": { "color": [0.12, 0.1, 0.075], "roughness": 0.8 },
             "hem": 0.0004,
             "needs": { "store": 0.0005, "upkeep": 0.1 },
@@ -109,6 +113,8 @@
             "etching": 1.2e-6
         },
         "mold": {
+            "source": "Bensch et al., The genus Cladosporium, Studies in Mycology 72 (2012), p. 90. The exposed threads take the 3 to 4 micrometer width of the slender spore stalks. Their projected length, bend, crowding and rise are estimates",
+            "shoots": { "length": 4e-5, "length_spread": 0.5, "width": 3.5e-6, "width_spread": 0.2, "depth": 3.5e-6, "depth_spread": 0.2, "curvature_spread": 10000.0, "orientation_spread": 3.14159, "density": 0.45, "taper": 0.1, "seed": 2 },
             "matter": { "fresh": { "color": [0.3, 0.31, 0.26], "roughness": 0.95 }, "aged": { "color": [0.03, 0.034, 0.025], "roughness": 0.95 }, "turning": 0.08, "scattering": 40000.0, "porosity": 0.8, "ior": 1.4, "fuzz": 0.3 },
             "fronts": { "preference": { "seam": 1.5, "pit": 1.0, "shade": 1.0, "moisture": 3.0, "reach": 0.02, "clustering": 1.4, "cluster": 0.25 }, "sites": { "spacing": 0.02, "delay": 1.5, "speed": 0.012, "speed_spread": 1.0, "raggedness": 0.1, "generations": 4 }, "seed": 3 },
             "crust": { "crystal": 0.0002, "crumble": 0.1, "variation": 0.5, "patch": 0.02 },
@@ -391,7 +397,8 @@
                 "seed": 51
             },
             "lift": 0.6,
-            "source": "Metcalfe 2005: flowering shoots from about 10 years on stand out from the wall. Their share is a choice"
+            "light": 0.5,
+            "source": "Metcalfe 2005, Hedera helix. Flowering shoots from about 10 years on stand out from the wall in good light. Their share and the 45 Mlx h a year for a full crown are estimates"
         },
         "boston_ivy": { "base": "ivy", "leaf": "boston_ivy", "heap": { "share": 2.4, "standoff": 0.08, "stature": { "field": { "stage": "material_vine_reading", "base": "boston_ivy" } }, "seed": 49 } }
     },
@@ -400,6 +407,8 @@
         "corner_ivy": { "leaves": [{ "name": "ivy", "base": "corner_ivy" }] },
         "old_ivy": {
             "synonyms": ["overgrown ivy"],
+            "source": "Metcalfe 2005, Hedera helix. The open face receives the light of north_wall over the estimated 1.2 m width of one plant in old_ivy",
+            "daylight": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "light", "relief": 1.2 } },
             "leaves": [
                 { "name": "ivy", "base": "old_ivy" },
                 { "name": "grown_ivy", "base": "grown_ivy" }
