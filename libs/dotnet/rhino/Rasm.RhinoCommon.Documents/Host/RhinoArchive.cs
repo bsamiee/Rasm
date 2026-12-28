@@ -1,11 +1,10 @@
-using Rasm.RhinoCommon.Documents.Host;
 using Rhino.FileIO;
 using Rhino.Runtime;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Rasm.RhinoCommon.Documents.Files;
+namespace Rasm.RhinoCommon.Documents.Host;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

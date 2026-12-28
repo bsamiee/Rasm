@@ -4,7 +4,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Rasm.ClangSharp;
-using Rasm.RhinoCommon.Documents.Files;
 using Rhino;
 using Rhino.Display;
 using Rhino.Runtime;
