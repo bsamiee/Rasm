@@ -30,7 +30,7 @@ public static class SkyLamps {
         public unsafe Fin<Seq<EffectLamp.Tube>> Lamps(EffectContext context, int most = 16)
             => lightning.Seen(context).Map(bolt => {
                 using PinnedMemory pins = new();
-                effect_lightning stated = Bolts.Stated(bolt, pins);
+                effect_lightning stated = Bolts.Parameters(bolt, pins);
                 metal_light[] lights = new metal_light[most];
                 fixed (metal_light* first = lights)
                     return toSeq(lights).Take((int)NativeMethods.effect_lightning_lamps_read(&stated, first, (nuint)most))

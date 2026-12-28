@@ -76,10 +76,6 @@ internal static class TextureStorage {
 
     extension(MPSImage image) {
         internal Fin<PixelExtent> Dimensions => PixelExtent.Validated((int)image.Width, (int)image.Height);
-
-        internal IO<PixelExtent> Colored
-            => IO.lift(Fault.Unless(image.PixelFormat is MTLPixelFormat.RGBA32Float, ImagingReason.Unsupported, image.PixelFormat)
-                .Bind(_ => image.Dimensions));
     }
 
     extension(MPSTemporaryImage image) {
