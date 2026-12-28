@@ -4,7 +4,7 @@ internal import Foundation
 internal import Imaging
 internal import Interface
 internal import MemberwiseInit
-internal import Rendering
+public import Rendering
 public import ShadingLayout
 internal import SwiftUI
 
@@ -19,11 +19,13 @@ internal import SwiftUI
 
     public var points: [Point] = [Point(position: SIMD2(0.18, 0.2), color: .clear), Point(position: SIMD2(0.84, 0.74), color: .stated(.teal.opacity(0.48)))]
     public var falloff: Float = 3.2
+    public var streak: Field? = nil
     public var turnsPerSecond: Double = 0
     public var mixing: shading_color_mixing = .oklab
     public var grain: effect_background_grain = .hidden
 
-    public var drivers: EffectDriver { turnsPerSecond != 0 && points.contains { point in point.orbit != .zero } ? .clock : [] }
+    private var direction: Varying { Varying(1, follows: streak.map { Following($0, lane: .each) }) }
+    public var drivers: EffectDriver { direction.drivers.union(turnsPerSecond != 0 && points.contains { point in point.orbit != .zero } ? .clock : []) }
     public var authoredColors: [EffectColor] { points.map(\.color) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
@@ -33,8 +35,8 @@ internal import SwiftUI
             let phase = turned + Double(index)
             return effect_background_point(position: point.position + point.orbit * SIMD2(Float(sin(phase)), Float(cos(phase))))
         }
-        let record = effect_background_points(grain: grain, mixing: mixing, falloff: falloff, points: UInt32(placed.count))
-        return EffectDraw(record, payload: RecordRows(placed), colors: drawn.map { point in point.color.displayP3(in: frame.context) })
+        let record = effect_background_points(grain: grain, mixing: mixing, falloff: falloff, streak: .zero, points: UInt32(placed.count))
+        return EffectDraw(record, members: direction.members(at: \.streak), payload: RecordRows(placed), colors: drawn.map { point in point.color.displayP3(in: frame.context) })
     }
 }
 

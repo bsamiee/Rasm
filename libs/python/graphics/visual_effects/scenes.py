@@ -175,6 +175,8 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tru
     `scene` among its inputs is the picture of the layer before, unless it names another or is `None` for nothing. A film, whose
     record holds the `gauge` it runs on, reads its inputs as they were when the frame in its gate was taken. A layer whose record
     states the `interval` since the picture before, as a tape does, sees every picture of the scene in turn under a film as well.
+    In a point gradient, `background.streak` takes [right, down] in short sides. Its length adds in quadrature to the radius
+    set by `falloff`. Follow both lanes of a picture or stroke field with `{"field": "direction", "lane": "each"}`.
     `record` can be `{"layer": ...}`, the one of an earlier layer. `outputs` hands more back than the last picture, and
     needs a `name` to hand it back under. Layers without outputs that state the same are drawn once. What an operation
     keeps from picture to picture, as drops on a pane, goes on while the scene is drawn forward.

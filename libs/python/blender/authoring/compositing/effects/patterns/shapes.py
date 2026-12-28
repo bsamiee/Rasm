@@ -234,9 +234,14 @@ class Course(msgspec.Struct, frozen=True, kw_only=True):
     center: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Point the gradient starts from in frame fractions")] = (0.5, 0.5)
     rotation: Annotated[Input[float], msgspec.Meta(description="Counterclockwise turn", extra={"unit": "rad"})] = 0.0
 
+    streak: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Direction and extra reach along the gradient, in multiples of its radius")] = (0.0, 0.0)
+
     def local(self, frame: FrameSpace) -> Expr:
-        """Place of each pixel from the start, turned back."""
-        return frame.about(self.center, self.rotation)
+        """Place of each pixel in the gradient after drawing the color out along the local vector."""
+        point = frame.about(self.center, self.rotation)
+        stretch = math("SQRT", 1.0 + vector_math("DOT_PRODUCT", self.streak, self.streak))
+        projection = vector_math("DOT_PRODUCT", point, self.streak) / (stretch * (1.0 + stretch))
+        return point - vector_math("SCALE", self.streak, projection)
 
     def parameter(self, frame: FrameSpace) -> Expr:
         """Share of the way around the start."""

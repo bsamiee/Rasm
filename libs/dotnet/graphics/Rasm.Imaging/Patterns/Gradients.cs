@@ -87,9 +87,12 @@ public sealed record ColorField(Seq<ColorPoint> Points,
         Points = Default.Points.Map(static (point, index) => point with { Drift = new Vector2(0.04f, -0.025f) * (index is 0 ? 1f : -1f) }),
     };
 
+    [Description("Direction and extra radius in short sides from the first two lanes of a field")]
+    public Option<Field> Streak { get; init; }
+
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    public EffectNeeds Needs => Points.Exists(static point => point.Drift != Vector2.Zero) ? Clock.Needs : EffectNeeds.None;
+    public EffectNeeds Needs => Streak.IsSome || Points.Exists(static point => point.Drift != Vector2.Zero) ? Clock.Needs : EffectNeeds.None;
 
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
 
@@ -97,12 +100,15 @@ public sealed record ColorField(Seq<ColorPoint> Points,
         => from stated in Fault.Unless(!Points.IsEmpty, ImagingReason.Range, nameof(Points))
            let time = Clock.At(context).Held.TotalSeconds
            select Some(context.Layer(
-               new ColorFieldLayer(Points.Map(point => (point.At(time), Gamut.StandardRgb.Linear(point.Color))).Strict(), Falloff, Grain, context.Seeded(Seed)) { Window = context.Window },
+               new ColorFieldLayer(Points.Map(point => (point.At(time), Gamut.StandardRgb.Linear(point.Color))).Strict(), Falloff, Grain, context.Seeded(Seed)) { Window = context.Window, Streak = Streak, Time = (float)time },
                layer => layer.Converted(ColorEncoding.LinearSrgb, context.Encoding)));
 }
 
 [Description("Colors that run together from points, each by its place as a share of the picture and its light beside its alpha. Linear Rec.709")]
 public sealed record ColorFieldLayer(Seq<(Vector2 At, Vector4 Light)> Points, float Falloff, float Grain, HashSeed Seed) : PictureGenerator {
+    public Option<Field> Streak { get; init; }
+    public float Time { get; init; }
+
     [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
 }
 

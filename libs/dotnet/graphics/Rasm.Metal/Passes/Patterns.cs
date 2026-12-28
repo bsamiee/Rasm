@@ -37,7 +37,9 @@ internal static class Patterns {
             nameof(Planners.effect_background_points_plan), (effect_background_points_role.picture, effect_background_points_role.followed), BoundRecord.Of(new effect_background_points {
                 grain = new effect_background_grain { strength = layer.Grain / (byte.MaxValue * float.Sqrt(12f)), seed = layer.Seed.Hashed },
                 mixing = shading_color_mixing.oklab, falloff = layer.Falloff, points = (uint)layer.Points.Count,
-            }), new FieldGraph(), DrawnEffect.Inks([.. layer.Points.Map(static point => point.Light)]), extent,
+            }), new FieldGraph {
+                Time = layer.Time, Controls = layer.Streak.Map(static field => FieldControl.Of(static (ref effect_background_points held) => ref held.streak, field.Each)).ToSeq(),
+            }, DrawnEffect.Inks([.. layer.Points.Map(static point => point.Light)]), extent,
             static (effect_background_points drawn, nint points, effect_canvas canvas) => new effect_background_points_scene { background = drawn, points = (effect_background_point*)points, canvas = canvas },
             layer.Window, BoundRecord.Stacked(layer.Points.Map(static point => BoundRecord.Of(new effect_background_point { position = point.At }))).Bytes);
 

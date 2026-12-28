@@ -99,13 +99,15 @@ TEST_CASE("A steep color field paints the color of the nearest point however far
     };
 
     Colored field{.record = {.mixing = shading_color_mixing_oklab, .falloff = 1.0e4F, .points = count}, .points = {}};
+    const bool stretched = GENERATE(false, true);
+    field.record.streak = {stretched ? 1.0F : 0.0F, 0.0F};
     field.points.back().position = {1.0F, 1.0F};
     std::vector colors(count, std::array<_Float16, 4>{0.125F16, 0.125F16, 0.125F16, 1.0F16});
     colors.back() = {0.421875F16, 0.421875F16, 0.421875F16, 1.0F16};
     imaging::with_image(side, side, [&](const Image& image) {
         const auto page = image.solid({0.0F, 0.0F, 0.0F, 1.0F}, side, side);
-        image.each_pixel(drawn(image, "effect_background_points", field, page, everywhere, imaging::checked(image.gpu.upload(colors))), [](NSUInteger x, NSUInteger y, const auto& texel) static {
-            const float gray = x + y < side ? 0.125F : 0.421875F;
+        image.each_pixel(drawn(image, "effect_background_points", field, page, everywhere, imaging::checked(image.gpu.upload(colors))), [stretched](NSUInteger x, NSUInteger y, const auto& texel) {
+            const float gray = (stretched ? 2U * y : x + y) < side ? 0.125F : 0.421875F;
             CAPTURE(x, y);
             CHECK_THAT(texel, Catch::Matchers::RangeEquals(std::array{gray, gray, gray, 1.0F}, test::Tolerance{.absolute = 0, .relative = 1e-3}));
         });
