@@ -268,7 +268,7 @@ public sealed class MountTests(RasterFixture raster) {
         Shortcut.Pressed prefix = new(ConsoleKey.K) { Then = new Shortcut.Pressed(ConsoleKey.L) };
         View control = Button(key, actions.SwapIO(static count => count + 1).Map(static _ => unit));
         HostAppearance host = raster.Host with { Waits = new Waits { Chord = NodaTime.Duration.FromMilliseconds(100) } };
-        Mount initial = raster.Over(new Stage(SKRect.Create(360f, 240f), 1f), Theme.Of(host).Solved(host).ThrowIfFail());
+        Mount initial = raster.Over(new Stage(SKRect.Create(360f, 240f), 1f), host.Solved().ThrowIfFail());
         Mount mounted = initial.Show([Floating(pane, control with { Accessibility = control.Accessibility with { Shortcut = prefix } })], NodaTime.Duration.Zero).ThrowIfFail().Next;
         InputEvent.Pressed first = new('k') { Modifiers = KeyModifiers.Primary };
         InputEvent.Pressed second = new('L') { Modifiers = KeyModifiers.Primary };

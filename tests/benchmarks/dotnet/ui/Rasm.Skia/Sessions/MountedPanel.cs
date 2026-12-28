@@ -64,7 +64,7 @@ internal sealed class MountedPanel : IDisposable {
                 })), fonts);
             SKRect bounds = SKRect.Create(size);
             Stage stage = new(bounds, 1f) { Panel = Some((UnitPoint.Start, bounds)) };
-            SolvedTheme theme = Theme.Of(appearance).Solved(appearance).ThrowIfFail();
+            SolvedTheme theme = appearance.Solved().ThrowIfFail();
             return new(fonts, theme, Mount.Over(stage, theme, fonts));
         } catch {
             fonts.Dispose();
