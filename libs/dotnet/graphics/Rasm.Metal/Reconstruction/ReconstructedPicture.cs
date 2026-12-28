@@ -97,6 +97,18 @@ internal sealed class TemporalFrame(TemporalHistory history, uint number, bool c
     internal Unit Ended(bool completed) => history.Ended(number, completed);
 }
 
+[Description("Time a step last drew, by its own clock")]
+internal sealed class StepClock : IDisposable {
+    private double _seconds;
+
+    internal double Passed(double seconds, bool continues) {
+        double before = Interlocked.Exchange(ref _seconds, seconds);
+        return continues ? double.Abs(seconds - before) : 0d;
+    }
+
+    public void Dispose() { }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static unsafe class ReconstructedPicture {
