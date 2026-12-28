@@ -11,6 +11,7 @@ using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Toolbar;
 using Rasm.Grasshopper.PlugIns;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
@@ -19,16 +20,48 @@ namespace Rasm.Grasshopper.Canvases;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class EditorCommands {
+public static class EditorOperations {
     private sealed record PanelCommands(Seq<CanvasCommand> Items);
 
     private static readonly ConditionalWeakTable<Canvas, Atom<Seq<PanelCommands>>> s_panels = [];
 
-    // --- [ATTACHMENT]
+    // --- [EDITOR]
+
+    extension(Editor) {
+        public static IO<Editor> Open(bool visible = true, Option<string> layout = default)
+            => InstalledPlugins.Attainable(LoadState.Editor).Bind(static attainable => IO.lift(Fault.Unless(attainable, RhinoReason.Unavailable, nameof(Editor))))
+                >> InstalledPlugins.Reached(LoadState.Plugins)
+                >> IO.lift(() => Conversions.Required(Editor.ShowEditor(visible, layout.ValueUnsafe()), subject: nameof(Editor))).OnMainThread;
+    }
 
     extension(Editor editor) {
         public IO<Unit> Add(params Seq<CanvasCommand> commands) => Scopes.Attached(IO.lift(() => Registered(editor, commands)).Flatten()).OnMainThread;
+
+        public IO<Seq<(Option<string> Key, Seq<MenuItem> Parents, MenuItem Item)>> Shortcuts {
+            get {
+                static Seq<(Option<string> Key, Seq<MenuItem> Parents, MenuItem Item)> Walk(Seq<MenuItem> parents, MenuItemCollection items)
+                    => toSeq(items).Bind(item => item switch {
+                        ISubmenu { Items.Count: > 0 } branch => Walk(parents.Add(item), branch.Items),
+                        SeparatorMenuItem => [],
+                        _ => Seq((parents.Add(item).Traverse(static member => Conversions.Present(member.Text)).As().Map(static names => string.Join('/', names)), parents, item)),
+                    }).Strict();
+
+                return IO.lift(() => Conversions.Required(editor.Menu, subject: nameof(editor.Menu)).Map(static menu => Walk([], menu.Items))).OnMainThread;
+            }
+        }
+
+        public IO<Unit> Rebind(Map<string, Keys> shortcuts)
+            => editor.Shortcuts.Bind(items => {
+                HashMap<string, MenuItem> unique = toHashMap(toSeq(items.Bind(static entry => (entry.Key.ToSeq() + Conversions.Present(entry.Item.Text).ToSeq()).Distinct()
+                    .Map(name => (Name: name, entry.Item))).GroupBy(static entry => entry.Name, StringComparer.Ordinal))
+                    .Choose(static group => group.Take(2).ToArray() is [var single] ? Some((group.Key, single.Item)) : None));
+                return items.Choose(entry => (entry.Key.Filter(name => unique.ContainsKey(name)).Bind(shortcuts.Find) || Conversions.Present(entry.Item.Text).Filter(name => unique.ContainsKey(name)).Bind(shortcuts.Find))
+                        .Map(shortcut => Scopes.Changed(() => entry.Item.Shortcut, value => entry.Item.Shortcut = value, shortcut)))
+                    .IterM(identity);
+            }).OnMainThread;
     }
+
+    // --- [ATTACHMENT]
 
     internal static IO<Unit> Opened(Func<Editor, IO<Unit>> attach)
         => InstalledPlugins.Reached(LoadState.Editor) >> (
@@ -47,7 +80,7 @@ public static class EditorCommands {
         return current.Bind(found => found.Match(Some: Mount, None: Watch));
     }
 
-    private static IO<Unit> Registered(Editor editor, Seq<CanvasCommand> commands) {
+    internal static IO<Unit> Registered(Editor editor, Seq<CanvasCommand> commands) {
         Canvas canvas = editor.Canvas;
         Seq<CanvasCommand> menu = commands.Choose(static command => Placed(command, static placed => placed.Menu)).Strict();
         ILookup<Keys, CanvasCommand> shortcuts = commands.Bind(static command => Shortcuts(command)).ToLookup(static command => command.Shortcut);

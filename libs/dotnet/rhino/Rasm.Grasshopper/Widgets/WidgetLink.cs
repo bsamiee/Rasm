@@ -79,10 +79,6 @@ public abstract record WidgetLink<TState> where TState : notnull {
     internal abstract Fin<TState> Posed(TState basis, TState state, double progress, Func<int, (Option<double> From, Option<double> To)> values);
 }
 
-public sealed record PoseComponents<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>, Fin<T>> Write) where T : notnull {
-    public Seq<Option<Scale>> Scales { get; init; }
-}
-
 public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : WidgetLink<TState> where TState : notnull where T : notnull {
     private static readonly StateShape s_shape = StateShape.Of<T>();
     private static readonly Scale s_unit = Scale.Percent with { Step = 0d };
@@ -92,7 +88,7 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
     public override Key Key => Property.Key;
 
     public Func<WidgetItem<TState>, Tree<T>, Option<Site>> Locate { get; init; } = static (item, _) => Some(item.Address);
-    public Option<PoseComponents<T>> Components { get; init; }
+    public Option<(Func<T, Seq<double>> Read, Func<T, Seq<double>, Fin<T>> Write, Seq<Option<Scale>> Scales)> Components { get; init; }
     public Option<Func<T, T, double, Fin<T>>> Interpolate { get; init; }
 
     internal override Row<TState> Row => new Field<TState, T>(Property);

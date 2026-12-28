@@ -1,8 +1,11 @@
 using System.Reflection;
+using Grasshopper2;
 using Grasshopper2.Doc;
 using Grasshopper2.Doc.Migration;
 using Grasshopper2.Framework;
+using Grasshopper2.UI;
 using Grasshopper2.UI.Icon;
+using Microsoft.Extensions.Logging.Abstractions;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
@@ -10,14 +13,32 @@ using Rasm.Grasshopper.PlugIns;
 using Rasm.Grasshopper.Styling;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
+using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.Storage.Files;
 using Rasm.Traversals;
+using Rhino;
 
 namespace Rasm.Grasshopper;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public enum Admission { Whole, Partial }
+
+public sealed record GrasshopperPluginDefinition {
+    public Option<IIcon> Icon { get; init; }
+    public Option<string> Licence { get; init; }
+    public Option<string> Agreement { get; init; }
+    public Option<FolderPath> Documentation { get; init; }
+    public Admission Admission { get; init; }
+    public Seq<GrasshopperTheme> Themes { get; init; }
+    public Seq<CanvasCommand> Commands { get; init; }
+    public Option<Func<Editor, IO<Unit>>> Editor { get; init; }
+    public IO<Unit> Loaded { get; init; } = IO.pure(unit);
+}
 
 public sealed record PluginMembers(Action OnLoaded, IIcon Icon, Func<Assembly[]> SatelliteAssemblies) {
     public string? LicenceDescription { get; init; }
@@ -63,6 +84,16 @@ file sealed class HostedAssembly(Assembly body, Func<Fin<Seq<Fin<Type>>>> regist
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class GrasshopperPreferences {
+    extension<T>(Settings.Setting<T> setting) where T : notnull {
+        public Preference<T> Preference
+            => Preference.Of(
+                IO.lift(() => setting.Value),
+                value => IO.lift(() => ignore(setting.Value = value)),
+                Some(HostEvent.Of<EventArgs>(handler => setting.Changed += handler, handler => setting.Changed -= handler).Signal()));
+    }
+}
 
 public static class Hosting {
     public static Hosted Plugin<TMarker>() where TMarker : IDefined<GrasshopperPluginDefinition> => new Hosted.Plugin(typeof(TMarker), static () => TMarker.Definition);
@@ -111,7 +142,7 @@ public static class PluginShell {
     private static IO<Unit> Opened(GrasshopperPluginDefinition definition)
         => from loaded in definition.Loaded
            from themes in definition.Themes.MapM(static theme => theme.Install)
-           from attached in unless(definition.Commands.IsEmpty && definition.Editor.IsNone, when(InstalledPlugins.Attainable(LoadState.Editor), EditorCommands.Opened(editor =>
+           from attached in unless(definition.Commands.IsEmpty && definition.Editor.IsNone, when(InstalledPlugins.Attainable(LoadState.Editor), EditorOperations.Opened(editor =>
                editor.Add(definition.Commands) >> definition.Editor.Traverse(attach => attach(editor)).As().Map(unit))).As()).As()
            select unit;
 
@@ -155,4 +186,36 @@ public static class PluginShell {
             (host, id));
 
     private static Fin<T> Claimed<T>(Type marker, Func<Fin<T>> claim) => Try.lift(claim).Run().MapFail(error => Fault.Of(RhinoReason.Declined, marker, inner: error));
+}
+
+public static class StandaloneShell {
+    public static PluginMembers Standalone<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<GrasshopperPluginDefinition> {
+        Assembly body = typeof(TDefinition).Assembly;
+        Seq<Hosted.Plugin> plugins = Seq(new Hosted.Plugin(typeof(TDefinition), static () => TDefinition.Definition))
+            + hosted.Choose(static item => Optional(item as Hosted.Plugin).Filter(static plugin => plugin.Marker != typeof(TDefinition)));
+        return PluginShell.Members(host, body, hosted, plugins, () => Session.For(body).Map(static _ => unit).BindFail(_ => Started(host, body)));
+    }
+
+    private static Fin<Unit> Started(Plugin host, Assembly body)
+        => Conversions.Identified(body)
+            .Bind(static id => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Invalid, id)))
+            .BindFail(error => Conversions.Present(host.Id).ToFin(error))
+            .Bind(id => {
+                TaskCompletionSource<Fin<Unit>> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                ignore(RunSessionAsync(id, body, ready));
+                return RhinoApp.IsOnMainThread && !ready.Task.IsCompleted
+                    ? Session.For(body).Map(static _ => unit)
+                    : IO.liftAsync(environment => ready.Task.WaitAsync(environment.Token)).RunSafe().Flatten().BindFail(error => Session.For(body).Map(static _ => unit).MapFail(_ => error));
+            });
+
+    private static async Task RunSessionAsync(Guid id, Assembly body, TaskCompletionSource<Fin<Unit>> ready) {
+        TaskCompletionSource closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        IO<Unit> awaitShutdown = (
+            from watched in RhinoProcess.Ending.Subscribe(_ => ignore(closing.TrySetResult()))
+            from signaled in IO.lift(() => ignore(ready.TrySetResult(unit)))
+            from closed in IO.liftAsync(environment => closing.Task.WaitAsync(environment.Token).ToUnit())
+            select unit).Bracket();
+        Fin<Unit> outcome = await Session.Use(id, body, NullLogger.Instance, awaitShutdown).RunSafeAsync().ConfigureAwait(false);
+        ignore(ready.TrySetResult(outcome));
+    }
 }

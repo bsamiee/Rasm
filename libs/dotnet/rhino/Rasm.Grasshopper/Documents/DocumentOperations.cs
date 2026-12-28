@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.UI;
@@ -6,16 +7,65 @@ using Rasm.Editing;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Parameters;
+using Rasm.Grasshopper.Solutions;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
+using Rasm.Storage.Files;
+using Rhino;
+using static Rasm.Traversals.Effects;
 
 namespace Rasm.Grasshopper.Documents;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class StoredValues {
+public static class DocumentOperations {
+    private static readonly ConditionalWeakTable<Document, SemaphoreSlim> s_editing = [];
+
+    // --- [DOCUMENTS]
+
     extension(Document document) {
+        public IO<EditResult> Edit(VerbNoun name, params Seq<DocumentEdit> edits) => document.Edit(name, IO.pure(edits));
+
+        public IO<EditResult> Edit(VerbNoun name, IO<Seq<DocumentEdit>> plan)
+            => document.Exclusively(plan.OnMainThread.Bind(edits => IO.env.Bind(environment => EditTransaction.Performed(document, name, edits, environment).Uninterrupted)));
+
+        public IO<T> Exclusively<T>(IO<T> body)
+            => (from entered in Scopes.Acquired(IO.lift(() => {
+                SemaphoreSlim gate = s_editing.GetValue(document, static _ => new SemaphoreSlim(1));
+                return Fault.Unless(gate.Wait(0, CancellationToken.None), RhinoReason.Taken, document.Identity).Map(_ => gate);
+            }), static gate => IO.lift(() => ignore(gate.Release())))
+                from ready in IO.lift(() => Fault.Unless(document.State is not (DocumentState.Closing or DocumentState.Closed),
+                    RhinoReason.Unavailable, document.Identity)).OnMainThread
+                from result in body
+                select result).Bracket();
+
+        internal IO<Option<EditResult>> ReplaceEdit(Option<EditResult> prior, VerbNoun name, Seq<DocumentEdit> edits) {
+            History history = document.Undo;
+            IO<Unit> Suspend(EditResult held)
+                => Scopes.Acquired(held.Rewind.Bind(undone => IO.lift(Fault.Unless(undone, RhinoReason.Mismatched, document.Identity))),
+                    _ => IO.lift(() => Fault.Unless(held.Node.Exists(node => node == history.FirstRedo), RhinoReason.Mismatched, document.Identity)
+                        .Map(_ => fun(history.Redo)())).OnMainThread);
+
+            return document.Exclusively(IO.env.Bind(environment => prior.Traverse(Suspend).As()
+                .Bind(_ => EditTransaction.Performed(document, name, edits, environment)).BracketFail().Map(changed => {
+                    _ = prior.Bind(static held => held.Node).Iter(history.Remove);
+                    return Some(changed).Filter(static held => held.Node.IsSome);
+                }).OnMainThread.Uninterrupted));
+        }
+
+        public IO<bool> Undo()
+            => document.Exclusively(IO.lift(() => document.Undo.FirstUndo is not null && fun(document.Undo.Undo)().Return(anything: true)).OnMainThread);
+
+        public IO<bool> Redo()
+            => document.Exclusively(IO.lift(() => document.Undo.FirstRedo is not null && fun(document.Undo.Redo)().Return(anything: true)).OnMainThread);
+
+        public IO<Unit> ClearHistory() => document.Exclusively(IO.lift(document.Undo.Clear).OnMainThread);
+
+        // --- [VALUES]
+
         public IO<Storage.Documents.Envelope<T, StoredValue>> Read<T>(StoredValueKey<T> key) where T : notnull
             => IO.lift(() => key.Read(Text(document.CustomValues, key))).OnMainThread;
 
@@ -30,7 +80,47 @@ public static class StoredValues {
         public IO<Unit> Remove<T>(StoredValueKey<T> key) where T : notnull => document.Modify(key, static _ => Option<T>.None);
 
         public HostEvent<Unit> Changed<T>(StoredValueKey<T> key) where T : notnull => Changes(document.CustomValues, key);
+
+        // --- [RHINO]
+
+        public IO<Unit> CopyFrom<T>(RhinoDoc rhino, DocumentData<T> data, StoredValueKey<T> key) where T : notnull, IEquatable<T>
+            => new SynchronizedValue<T>(data, key).ToGrasshopper(rhino, document);
+
+        public IO<Unit> CopyTo<T>(RhinoDoc rhino, DocumentData<T> data, StoredValueKey<T> key) where T : notnull, IEquatable<T>
+            => new SynchronizedValue<T>(data, key).ToRhino(rhino, document);
+
+        public IO<Unit> Follow<T>(RhinoDoc rhino, DocumentData<T> data, StoredValueKey<T> key, Option<HostEvent<Unit>> rhinoChanged = default) where T : notnull, IEquatable<T>
+            => new SynchronizedValue<T>(data, key).Follow(rhino, document, rhinoChanged);
     }
+
+    // --- [HISTORY]
+
+    extension(History history) {
+        public HostEvent<Unit> Changed
+            => HostEvent.Of<UndoEventArgs>(handler => history.Modified += handler, handler => history.Modified -= handler).Signal()
+                + HostEvent.Of<UndoEventArgs>(handler => history.Undone += handler, handler => history.Undone -= handler).Signal()
+                + HostEvent.Of<UndoEventArgs>(handler => history.Redone += handler, handler => history.Redone -= handler).Signal();
+
+        public IO<Seq<(Node Node, Grasshopper2.Undo.Action Action)>> Actions
+            => IO.lift(() => (toSeq(history.CentralUndoSequence) + toSeq(history.CentralRedoSequence))
+                .Bind(static node => LanguageExt.Seq.repeat(node, node.Record.Count))
+                .Zip(toSeq(history.UndoActions) + toSeq(history.RedoActions), static (node, action) => (Node: node, Action: action))
+                .Strict()).OnMainThread;
+
+        public IO<Unit> Restore(Node node)
+            => history.Document.Exclusively(IO.lift(() => Fault.Unless(node == history.Root || history.Root.IsDescendantNode(node),
+                RhinoReason.Missing, node).Map(_ => {
+                    Action<Node> move = node.IsRoot || node.Record.State is Grasshopper2.Undo.State.Undo ? history.Undo : history.Redo;
+                    move(node);
+                    return unit;
+                })).OnMainThread);
+
+        public IO<Unit> Withdraw(Node node)
+            => history.Document.Exclusively(
+                IO.lift(() => history.Root.IsDescendantNode(node)).Bind(held => when(held, IO.lift(() => history.Remove(node))).As()).OnMainThread);
+    }
+
+    // --- [OBJECTS]
 
     extension(IDocumentObject owner) {
         public IO<Storage.Documents.Envelope<T, StoredValue>> Read<T>(StoredValueKey<T> key) where T : notnull
@@ -66,6 +156,16 @@ public static class StoredValues {
                 : IO.lift(() => next().Map(text => text.Match(
                     Some: value => Put(owner.CustomValues, key.Name, value),
                     None: () => Deleted(owner.CustomValues, key))))).Flatten().OnMainThread;
+    }
+
+    // --- [DEPENDENCIES]
+
+    extension(DocumentDependencies dependencies) {
+        public IO<DependencyData> Resolve(IDocumentObject origin, Solution solution, FilePath file, string name)
+            => IO.lift(() => Try.lift(() => dependencies.ResolveDependency(origin, solution, file.To(), name)).Run()
+                .MapFail(error => error.HasException<DependencyNotFoundException>()
+                    ? Fault.Of(RhinoReason.Missing, (file, name), inner: error)
+                    : Fault.Of(RhinoReason.Unreadable, (file, name), inner: error))).OnMainThread;
     }
 
     // --- [VALUES]
