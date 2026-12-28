@@ -145,7 +145,7 @@ def animate(channels: Iterable[tuple[BpyStruct, Animation]], /, *, slot: bpy.typ
     """Keys and drives members together, in the slot given or the one each data-block uses, made when it has none.
 
     Returns:
-        Whether anything changed. Paths that name nothing are faults before the first edit, and a fault removes the F-curves this call made.
+        Whether anything changed. Paths that name nothing are faults before the first edit. A fault removes the F-curves this call made and gives the others their keys back.
     """
 
     def placed(owner: BpyStruct, edit: Animation) -> Outcome[tuple[tuple[bpy.types.ID, bool], _Edit]]:
@@ -173,25 +173,25 @@ def _edited(rollback: ExitStack, owner: bpy.types.ID, slot: bpy.types.ActionSlot
     def written(path: str, channels: tuple[int, ...], edit: Animation, column: int) -> Outcome[bool]:
         address = path, channels[column]
         if (held := live.get(address)) is not None:
-            return _written(owner, edit, column, len(channels), held)
+            return _written(rollback, owner, edit, column, len(channels), held)
         curve = live[address] = curves.new(path, index=channels[column])
         rollback.callback(lambda: curves.remove(curve))
-        return _written(owner, edit, column, len(channels), curve).map(lambda _: True)
+        return _written(rollback, owner, edit, column, len(channels), curve).map(lambda _: True)
 
     return accumulated(written(*row, column) for row in rows for column in range(len(row[1]))).map(lambda changes: created or any(changes))
 
 
-def _written(owner: bpy.types.ID, edit: Animation, column: int, width: int, curve: bpy.types.FCurve, /) -> Outcome[bool]:
+def _written(rollback: ExitStack, owner: bpy.types.ID, edit: Animation, column: int, width: int, curve: bpy.types.FCurve, /) -> Outcome[bool]:
     source, modifiers = edit.source, edit.modifiers
     steps: tuple[Callable[[], Outcome[bool]], ...] = (
-        lambda: _keyed(owner, source, column, width, curve) if isinstance(source, Keyframes) else _driven(source, curve),
+        lambda: _keyed(rollback, owner, source, column, width, curve) if isinstance(source, Keyframes) else _driven(source, curve),
         lambda: Ok(False) if modifiers is None else _modified(curve, modifiers),
-        lambda: write(curve, edit.values).map(bool),
+        lambda: write(curve, edit.values, scope=rollback).map(bool),
     )
     return completed(step() for step in steps).map(any)
 
 
-def _keyed(owner: bpy.types.ID, source: Keyframes, column: int, width: int, curve: bpy.types.FCurve, /) -> Outcome[bool]:
+def _keyed(rollback: ExitStack, owner: bpy.types.ID, source: Keyframes, column: int, width: int, curve: bpy.types.FCurve, /) -> Outcome[bool]:
     """Gives a curve its keys in one pass, at the precision Blender stores. A key that stays keeps all it holds, and its handles move with it."""
     if curve.sampled_points:
         return Error(Fault.of(Reason.UNMET, curve, member=curve.convert_to_keyframes.__name__))
@@ -225,6 +225,16 @@ def _keyed(owner: bpy.types.ID, source: Keyframes, column: int, width: int, curv
         return Ok(False)
 
     points = curve.keyframe_points
+
+    def restored() -> None:
+        points.clear()
+        points.add(len(frames))
+        for name, values in held.items():
+            points.foreach_set(name, values.reshape(-1))
+        curve.update_autoflags(owner)
+        curve.update()
+
+    rollback.callback(restored)
     points.clear()
     points.add(len(kept) + int(added.sum()))
     for name, values in keys.items():
