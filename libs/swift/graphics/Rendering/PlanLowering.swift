@@ -14,7 +14,7 @@ struct PlanContent: Equatable, Sendable {
             extent = SIMD3(region.extent.0, region.extent.1, region.extent.2)
         }
 
-        var record: scheduling_region { scheduling_region(origin: (origin.x,origin.y,origin.z), extent: (extent.x,extent.y,extent.z)) }
+        var record: scheduling_region { scheduling_region(origin: (origin.x, origin.y, origin.z), extent: (extent.x, extent.y, extent.z)) }
     }
 
     let regions: [Region]
@@ -59,7 +59,8 @@ struct PlanContent: Equatable, Sendable {
     fileprivate init(_ stated: scheduling_resource) {
         unsafe (source, role, pair, identity, isZeroed) = (stated.source, stated.role, stated.pair, stated.identity, stated.zeroed != 0)
         content = unsafe PlanContent(
-            regions: listed(stated.regions, stated.region_count).map(PlanContent.Region.init), kind: stated.kind, format: MTLPixelFormat(rawValue: UInt(stated.format.rawValue)) ?? .invalid, extent: SIMD3(Int(stated.extent.0), Int(stated.extent.1), Int(stated.extent.2)),
+            regions: listed(stated.regions, stated.region_count).map(PlanContent.Region.init), kind: stated.kind,
+            format: MTLPixelFormat(rawValue: UInt(stated.format.rawValue)) ?? .invalid, extent: SIMD3(Int(stated.extent.0), Int(stated.extent.1), Int(stated.extent.2)),
             levels: max(Int(stated.levels), 1), bytes: Int(clamping: stated.bytes))
         unsafe made = stated.made
     }

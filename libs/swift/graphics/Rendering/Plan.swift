@@ -1,10 +1,10 @@
 internal import Algorithms
 internal import Containers
+internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import SchedulingLayout
 internal import Synchronization
-internal import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -224,10 +224,10 @@ final class VolumePages: Sendable {
         let device = texture.device
         let tile = device.sparseTileSize(textureType: texture.textureType, pixelFormat: texture.pixelFormat, sampleCount: 1, sparsePageSize: .size16)
         var rows: [MTL4UpdateSparseTextureMappingOperation] = []
-        let count = unsafe regions.map(\.record).withUnsafeBufferPointer { boxes in
+        let count = regions.map(\.record).withUnsafeBufferPointer { boxes in
             withUnsafeMutablePointer(to: &rows) { output in
-                unsafe scheduling_tiles(boxes.baseAddress.unsafelyUnwrapped, boxes.count, tile.width,tile.height,tile.depth, { context, x, y, z, width, offset in
-                    let row = MTL4UpdateSparseTextureMappingOperation(mode: .map, textureRegion: MTLRegionMake3D(x,y,z,width,1,1), textureLevel: 0, textureSlice: 0, heapOffset: offset)
+                unsafe scheduling_tiles(boxes.baseAddress.unsafelyUnwrapped, boxes.count, tile.width, tile.height, tile.depth, { context, x, y, z, width, offset in
+                    let row = MTL4UpdateSparseTextureMappingOperation(mode: .map, textureRegion: MTLRegionMake3D(x, y, z, width, 1, 1), textureLevel: 0, textureSlice: 0, heapOffset: offset)
                     unsafe context.assumingMemoryBound(to: [MTL4UpdateSparseTextureMappingOperation].self).pointee.append(row)
                 }, output)
             }
@@ -260,7 +260,7 @@ final class VolumePages: Sendable {
 }
 
 struct PlanChanges: Sendable {
-    var mappings: [ObjectIdentifier:(any MTLTexture, VolumePages)] = [:]
+    var mappings: [ObjectIdentifier: (any MTLTexture, VolumePages)] = [:]
     var finished: [@Sendable () -> Void] = []
     private var streams: [ObjectIdentifier: (stream: Pass.Plan.Stream, pairs: [UInt32: Pass.Plan.Stream.Pair])] = [:]
     var prepared: [PreparedResources.Key: Pass.Plan.Resource] = [:]
@@ -326,14 +326,15 @@ extension PlanContent {
         switch kind {
         case .buffer: return .buffer(try device.buffer(of: UInt8.self, count: bytes, options: .storageModeShared, label: label), accesses: [])
         case .plane, .planes, .volume:
-            let texture = try device.texture(descriptor(regions.isEmpty ? .kept : [.shaderRead,.shaderWrite]), label: label)
+            let texture = try device.texture(descriptor(regions.isEmpty ? .kept : [.shaderRead, .shaderWrite]), label: label)
             _ = regions.isEmpty ? nil : try VolumePages(on: texture, regions: regions)
             return .texture(texture)
         }
     }
 
     fileprivate func matches(_ resource: Pass.Plan.Resource) -> Bool {
-        regions.isEmpty && fits(resource, isWritten: true) && resource.texture.map { VolumePages.of($0) == nil && $0.pixelFormat == format && $0.mipmapLevelCount == levels } ?? (resource.buffer?.length == bytes)
+        regions.isEmpty && fits(resource, isWritten: true)
+            && (resource.texture.map { texture in VolumePages.of(texture) == nil && texture.pixelFormat == format && texture.mipmapLevelCount == levels } ?? (resource.buffer?.length == bytes))
     }
 
     func fits(_ resource: Pass.Plan.Resource, isWritten: Bool) -> Bool {
