@@ -8,16 +8,16 @@
         "gambier_crust": { "source": "Fresh crust tanned with gambier, JALCA 103:345, 2008, cattle butt", "base": "crust", "color": [0.482, 0.261, 0.114] },
         "valonea_crust": { "source": "Fresh crust tanned with valonea, JALCA 103:345, 2008, cattle butt", "base": "crust", "color": [0.352, 0.222, 0.102] }
     },
-    "material_strands": { "scars": { "length": 0.05, "length_spread": 1.0, "width": 0.0011, "width_spread": 0.8, "depth": 5e-5, "depth_spread": 0.7, "curvature_spread": 14.0, "orientation_spread": 3.0, "density": 0.012, "density_spread": 1.0, "taper": 0.7, "seed": 8 } },
+    "material_strands": { "scars": { "source": "Estimated", "length": 0.012, "length_spread": 0.8, "width": 0.0006, "width_spread": 0.8, "depth": 1.2e-5, "depth_spread": 0.7, "curvature_spread": 120.0, "orientation_spread": 3.0, "density": 0.0008, "density_spread": 1.0, "taper": 1.0, "effaced": 1.0, "seed": 8 } },
     "material_grain_pattern": {
         "calf": {
-            "source": "Depth within the relief of nine tanned cattle hides, PMC11950221. Cells and the angle their nets cross at authored",
-            "rows": { "pitch": [0.0009, 0.0008], "stagger": 0.5, "irregularity": 0.6 },
-            "joined": [3.0, 1.0],
+            "source": "Cells of the finest net hold one hair each, as many as a calf has. Nobody measured the cells. Relief of 6 to 7 um with the mouths, under the 9.3 to 10.3 of nine tanned cattle hides, PMC11950221",
+            "rows": { "pitch": [0.0003, 0.00027], "stagger": 0.5, "irregularity": 0.8 },
+            "joined": [1.5, 1.0],
             "crossing": 1.0,
             "bend": 0.2,
             "width": 0.35,
-            "steepness": 0.24,
+            "steepness": 0.4,
             "fullness": 0.9,
             "spread": 0.35,
             "rounding": 0.5,
@@ -49,7 +49,7 @@
             "regions": { "belly": 0.8, "neck": 0.6 },
             "seed": 1
         },
-        "shoulder": { "base": "calf", "rows": { "pitch": [0.0016, 0.0013] }, "regions": { "neck": 1.2 }, "seed": 4 },
+        "shoulder": { "base": "calf", "rows": { "pitch": [0.0016, 0.0013], "irregularity": 0.6 }, "joined": [3.0, 1.0], "steepness": 0.24, "regions": { "neck": 1.2 }, "seed": 4 },
         "morocco": {
             "base": "calf",
             "rows": { "pitch": [0.0011, 0.0013], "irregularity": 0.5 },
@@ -70,7 +70,7 @@
         "pulled": {
             "source": "Creases of Poly Haven brown_leather, CC0 and 0.4 m wide, by the height its normals give, within a third: 2.6 mm apart, 1 mm wide at half their depth of 160 um, a twentieth past 303, in two families 14 degrees to either side of the pull",
             "base": "calf",
-            "rows": { "pitch": [0.0026, 0.0026] },
+            "rows": { "pitch": [0.0026, 0.0026], "irregularity": 0.6 },
             "joined": [6.0, 1.0],
             "turn": -0.2443,
             "crossing": 0.4887,
@@ -85,7 +85,7 @@
         },
         "boarded": { "source": "Rolled under a cork board along the spine, then across it", "base": "calf", "rows": { "pitch": [0.0012, 0.0012], "stagger": 0.0, "irregularity": 0.35 }, "joined": [1.0, 1.0], "crossing": 0.0, "steepness": 0.3, "strain": 0.4, "seed": 9 },
         "pigskin": { "base": "calf", "rows": { "pitch": [0.0036, 0.0032], "irregularity": 0.4 }, "joined": [1.0, 1.0], "crossing": 0.0, "steepness": 0.14, "spread": 0.3, "sets": 3, "ratio": 0.4, "persistence": 0.8, "patching": 0.3, "regions": { "neck": 0.4 }, "seed": 5 },
-        "lambskin": { "base": "calf", "rows": { "pitch": [0.0007, 0.0006] }, "steepness": 0.12, "strain": 0.15, "seed": 6 },
+        "lambskin": { "source": "Cells as far apart as the groups of hairs, estimated", "base": "calf", "rows": { "pitch": [0.00056, 0.00049] }, "steepness": 0.12, "strain": 0.15, "seed": 6 },
         "ostrich": { "rows": { "pitch": [0.0032, 0.0028], "stagger": 0.5, "irregularity": 0.7 }, "bend": 0.2, "width": 0.18, "steepness": 0.3, "fullness": 1.0, "spread": 0.4, "rounding": 0.5, "sets": 2, "ratio": 0.45, "persistence": 0.7, "strain": 0.1, "seed": 7 },
         "haircell": {
             "source": "Deviation of 16.4 and 17.5 um over 3 mm of two embossed leathers, nanovea.com processed leather surface finish",
@@ -103,25 +103,29 @@
         }
     },
     "material_follicles": {
-        "calf": { "base": "cattle", "groups": { "pitch": [0.00032, 0.00028] }, "spacing": 0.00012, "radius": 1.5e-5, "source": "Follicles keep their number while the skin grows, so a calf is denser than grown cattle, doi 10.1071/AR9540745. Density authored" },
+        "calf": {
+            "source": "Three times as many as on grown cattle, as follicles keep their number while the skin grows, doi 10.1071/AR9540745, with mouths that take the same share of the face. Three is an estimate",
+            "base": "cattle",
+            "groups": { "pitch": [0.000125, 0.00012], "irregularity": 0.7 },
+            "radius": 1.05e-5
+        },
         "cattle": {
-            "groups": { "pitch": [0.00039, 0.00034], "stagger": 0.5, "irregularity": 0.5 },
-            "members": 3,
-            "spacing": 0.00014,
-            "gathering": 1.0,
-            "scatter": 0.6,
+            "groups": { "pitch": [0.00021, 0.00021], "stagger": 0.5, "irregularity": 0.5 },
+            "members": 1,
             "radius": 1.8e-5,
             "radius_spread": 0.17,
             "slant": 0.89,
             "depth": 4.0,
             "thinning": 0.5,
             "regions": { "belly": 0.4 },
-            "source": "Open mouths of one sample of cow crust, 2263 per cm2 at 51 um across and 1.89 times as long as wide, JALCA 111:308, 2016. Depth from the deviation and slope of nine tanned cattle hides, wet and unfinished, PMC11950221. Hairs drawn together in threes, authored"
+            "source": "Open mouths of one sample of cow crust, 2263 per cm2 at 51 um across and 1.89 times as long as wide, JALCA 111:308, 2016. Depth from the deviation and slope of nine tanned cattle hides, wet and unfinished, PMC11950221. Single hairs in even rows, how far each strays estimated"
         },
         "goat_coarse": {
             "source": "Open mouths of goat crust, 936 coarse and 1248 fine per cm2 at 2.16 times as long as wide, neighbors 36 um apart, JALCA 111:308, 2016. Depth over width taken from cattle, rows of 3 authored",
             "base": "cattle",
             "groups": { "pitch": [0.000628, 0.00051], "irregularity": 0.35 },
+            "members": 3,
+            "spacing": 0.00014,
             "arch": 0.35,
             "gathering": 0.0,
             "scatter": 0.0875,
@@ -131,8 +135,19 @@
             "regions": { "belly": 0.0 }
         },
         "goat_fine": { "base": "goat_coarse", "members": 4, "spacing": 3.6e-5, "lag": 0.00015, "radius": 9.4e-6, "source": "Same, their distance behind the coarse ones authored" },
-        "sheep": { "base": "cattle", "groups": { "pitch": [0.00056, 0.00049] }, "radius": 8.9e-6, "radius_spread": 0.2, "slant": 1.01, "source": "Open mouths of hair sheep crust, 1099 per cm2 at 524 um2 and 2.01 times as long as wide, JALCA 111:308, 2016. Depth over width taken from cattle" },
-        "buffalo": { "base": "cattle", "groups": { "pitch": [0.0006, 0.00055] }, "members": 1, "radius": 2.2e-5, "radius_spread": 0.25, "slant": 1.32, "source": "Open mouths of buffalo crust, 304 per cm2 at 3773 um2 and 2.32 times as long as wide, JALCA 111:308, 2016. Depth over width taken from cattle" },
+        "sheep": {
+            "base": "cattle",
+            "groups": { "pitch": [0.00056, 0.00049] },
+            "members": 3,
+            "spacing": 0.00014,
+            "gathering": 1.0,
+            "scatter": 0.6,
+            "radius": 8.9e-6,
+            "radius_spread": 0.2,
+            "slant": 1.01,
+            "source": "Open mouths of hair sheep crust, 1099 per cm2 at 524 um2 and 2.01 times as long as wide, JALCA 111:308, 2016. Depth over width taken from cattle"
+        },
+        "buffalo": { "base": "cattle", "groups": { "pitch": [0.0006, 0.00055] }, "radius": 2.2e-5, "radius_spread": 0.25, "slant": 1.32, "source": "Open mouths of buffalo crust, 304 per cm2 at 3773 um2 and 2.32 times as long as wide, JALCA 111:308, 2016. Depth over width taken from cattle" },
         "pig": {
             "groups": { "pitch": [0.0036, 0.0032], "stagger": 0.5, "irregularity": 0.4 },
             "members": 3,
@@ -169,7 +184,21 @@
         }
     },
     "material_hide": {
-        "calf": { "synonyms": ["calfskin", "box calf"], "body": "crust", "corium": "calf", "anatomy": "side", "grain": "calf", "folds": "folded", "follicles": [{ "name": "cattle", "base": "calf" }], "scars": "scars", "uptake": 0.6, "matting": 0.5, "diffuse_roughness": 0.4, "seed": 1, "plating": 0.5 },
+        "calf": {
+            "synonyms": ["calfskin", "box calf"],
+            "body": "crust",
+            "corium": "calf",
+            "anatomy": "side",
+            "grain": "calf",
+            "folds": { "base": "folded", "lines": { "aperture": 0.0003 }, "steepness": 0.15 },
+            "follicles": [{ "name": "cattle", "base": "calf" }],
+            "scars": "scars",
+            "uptake": 0.6,
+            "matting": 0.5,
+            "diffuse_roughness": 0.4,
+            "seed": 1,
+            "plating": 0.5
+        },
         "boarded_calf": { "synonyms": ["willow calf", "box grain"], "base": "calf", "grain": "boarded", "folds": { "steepness": 0.0 }, "seed": 12 },
         "cow": {
             "synonyms": ["milled cowhide", "pebble grain leather"],
@@ -196,7 +225,7 @@
             "folds": { "base": "neck_wrinkles", "steepness": 0.03, "regions": { "belly": -1.0, "neck": 3.9 } },
             "veins": { "base": "vessels", "regions": { "belly": 1.0, "neck": 0.6 } },
             "follicles": [{ "name": "cattle", "base": "cattle" }],
-            "scars": { "density": 0.03 },
+            "scars": { "density": 0.003 },
             "matting": 0.45,
             "seed": 10,
             "plating": 0.4
@@ -218,7 +247,20 @@
         "belly": { "synonyms": ["belly leather", "pulled grain leather"], "source": "Creases as measured, the rest that of cow", "base": "cow", "anatomy": "belly", "grain": "pulled", "seed": 14 },
         "buffalo": { "synonyms": ["water buffalo"], "source": "Mouths of hairs as measured, the rest that of cow", "base": "cow", "follicles": [{ "name": "buffalo", "base": "buffalo" }], "seed": 13 },
         "pig": { "synonyms": ["pigskin"], "body": "crust", "corium": "calf", "anatomy": "side", "grain": "pigskin", "follicles": [{ "name": "pig", "base": "pig" }], "uptake": 0.6, "matting": 0.5, "diffuse_roughness": 0.4, "seed": 4 },
-        "lamb": { "synonyms": ["nappa", "sheepskin"], "body": "crust", "corium": "calf", "anatomy": { "base": "side", "stretch": 0.25 }, "grain": "lambskin", "folds": "folded", "follicles": [{ "name": "sheep", "base": "sheep" }], "uptake": 0.5, "matting": 0.3, "diffuse_roughness": 0.4, "seed": 5, "plating": 0.6 },
+        "lamb": {
+            "synonyms": ["nappa", "sheepskin"],
+            "body": "crust",
+            "corium": "calf",
+            "anatomy": { "base": "side", "stretch": 0.25 },
+            "grain": "lambskin",
+            "folds": { "base": "folded", "lines": { "aperture": 0.0003 }, "steepness": 0.15 },
+            "follicles": [{ "name": "sheep", "base": "sheep" }],
+            "uptake": 0.5,
+            "matting": 0.3,
+            "diffuse_roughness": 0.4,
+            "seed": 5,
+            "plating": 0.6
+        },
         "crushed_lamb": { "base": "lamb", "folds": { "base": "crushed", "lines": { "rounding": 0.07 } }, "seed": 9 },
         "ostrich": {
             "synonyms": ["quill leather"],

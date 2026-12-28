@@ -15,7 +15,7 @@
         "width": 0.3,
         "missing": "The drawing itself, a picture that pressing.plane follows with a depth of 0.0004, which a chain has no words for",
         "formed": [
-            { "stage": "material_hide", "base": "calf", "body": { "color": [0.84, 0.5, 0.27] } },
+            { "stage": "material_hide", "base": "calf", "grain": { "rows": { "pitch": [0.0019, 0.0017] }, "joined": [1.0, 1.0], "steepness": 0.24 }, "body": { "color": [0.84, 0.5, 0.27] } },
             { "stage": "material_dye", "base": "cognac", "color": [0.803, 0.445, 0.225], "depth": 1.0, "absorption": 0.8, "mottling": 0.08, "reach": 0.05 },
             { "stage": "material_oiling", "base": "fatliquor" },
             { "stage": "material_paint", "coats": [{ "name": "finish", "film": { "base": "patent", "thickness": 2e-5, "leveling": 0.0001, "roughness": 0.41 } }] }
@@ -26,7 +26,7 @@
         "reference": "Distressed Leather, Amber_9245_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "material_hide", "base": "calf" },
+            { "stage": "material_hide", "base": "calf", "grain": { "rows": { "pitch": [0.0005, 0.00045] } }, "folds": "folded" },
             { "stage": "material_dye", "base": "cognac", "color": [0.364, 0.063, 0.0281], "depth": 1.0, "penetration": 4e-5, "flexing": 0.7, "absorption": 0.25, "mottling": 0.35, "reach": 0.03 },
             { "stage": "material_oiling", "base": "currying_oil" },
             { "stage": "material_abrasion", "base": "worn_folds", "name": "folds" },
@@ -69,7 +69,7 @@
         "reference": "Plain Leather_Textures",
         "width": 0.2,
         "formed": [
-            { "stage": "material_hide", "base": "calf", "folds": { "base": "folded", "steepness": 0.55, "lines": { "spacing": 0.008, "length": 0.05, "turn": 0.9, "spread": 0.8, "share": 0.85, "bands": { "share": 0.75 } } }, "grain": { "base": "calf", "steepness": 0.12 } },
+            { "stage": "material_hide", "base": "calf", "folds": { "base": "folded", "steepness": 0.55, "lines": { "spacing": 0.008, "length": 0.05, "turn": 0.9, "spread": 0.8, "share": 0.85, "bands": { "share": 0.75 } } }, "grain": { "rows": { "pitch": [0.0009, 0.0008] }, "joined": [3.0, 1.0], "steepness": 0.12 } },
             { "stage": "material_dye", "base": "cognac", "color": [0.0821, 0.0285, 0.0138], "depth": 1.0, "absorption": 0.25, "mottling": 0.04, "reach": 0.05 },
             { "stage": "material_oiling", "base": "fatliquor" },
             { "stage": "material_paint", "coats": [{ "name": "finish", "film": { "base": "patent", "thickness": 2e-5, "leveling": 0.0001, "roughness": 0.37 } }] }
@@ -80,7 +80,7 @@
         "reference": "Worn Tanned Leather, Red Orange_9323_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "material_hide", "base": "calf" },
+            { "stage": "material_hide", "base": "calf", "grain": { "rows": { "pitch": [0.0004, 0.00036] }, "joined": [3.0, 1.0] } },
             { "stage": "material_dye", "base": "walnut", "color": [0.24, 0.0376, 0.0161], "depth": 1.0, "penetration": 4e-5, "flexing": 0.6, "absorption": 0.25, "mottling": 0.45, "reach": 0.04 },
             { "stage": "material_oiling", "base": "currying_wax", "uptake": 1.125, "burnish": 0.3, "haze": 0.2 },
             { "stage": "material_abrasion", "base": "worn_strap" }
@@ -91,7 +91,13 @@
         "reference": "Wrinkled Top Grade Leather, Brown_9247_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "material_hide", "base": "calf", "folds": { "steepness": 0.6, "lines": { "attitude": { "strike": 1.5 }, "turn": 0.25, "spacing": 0.01, "length": 0.06, "bands": { "share": 0.45 } } }, "follicles": [{ "base": "cattle", "members": 1, "radius": 6e-5, "groups": { "pitch": [0.0009, 0.0008] } }] },
+            {
+                "stage": "material_hide",
+                "base": "calf",
+                "grain": { "rows": { "pitch": [0.0006, 0.00054] } },
+                "folds": { "base": "folded", "steepness": 0.6, "lines": { "attitude": { "strike": 1.5 }, "turn": 0.25, "spacing": 0.01, "length": 0.06, "bands": { "share": 0.45 } } },
+                "follicles": [{ "base": "cattle", "members": 1, "radius": 6e-5, "groups": { "pitch": [0.0009, 0.0008] } }]
+            },
             { "stage": "material_dye", "base": "cognac", "color": [0.0142, 0.00302, 0.00202], "depth": 1.0, "absorption": 0.25, "mottling": 0.08, "reach": 0.05 },
             { "stage": "material_oiling", "base": "fatliquor" },
             { "stage": "material_paint", "coats": [{ "name": "finish", "film": { "base": "patent", "thickness": 2e-5, "leveling": 0.0001, "roughness": 0.55 } }] }

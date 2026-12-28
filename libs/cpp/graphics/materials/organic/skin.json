@@ -9,7 +9,7 @@
         "whole": { "base": "bend", "spine": -1.0, "nape": 0.1, "limbs": [0.5, 1.75] },
         "crocodile": { "base": "crocodile_belly", "heading": 1.5708, "spine": -0.25, "nape": 0.05, "neck": 0.15, "limbs": [0.22, 0.85], "reach": 0.08, "gathering": 0.35 }
     },
-    "material_roughness": { "grain": { "amplitude": 0.000254, "wavelength": 0.0197, "hurst": 0.7, "ductility": 1.0 }, "fold": { "amplitude": 0.00196, "wavelength": 0.0985, "hurst": 0.8, "ductility": 1.0 } },
+    "material_roughness": { "grain": { "amplitude": 0.000254, "wavelength": 0.0197, "hurst": 0.7, "ductility": 1.0 }, "fold": { "amplitude": 0.00196, "wavelength": 0.0985, "hurst": 1.4, "ductility": 1.0 } },
     "material_patches": {
         "folded": { "share": 0.33, "size": 0.105, "finest": 0.0525, "hurst": 0.5, "border": 0.00188, "stretch": 3.75 },
         "rolls": { "share": 0.4, "size": 0.164, "finest": 0.0822, "hurst": 0.5, "border": 0.00472, "stretch": 2.4 },
