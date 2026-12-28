@@ -225,9 +225,28 @@ MEANING("Lobes of one cause in pixels, for a picture whose shorter side holds so
     return stated;
 }
 
-MEANING("Lobes of both, up to the most one spread holds") static inline imaging_glare_spread imaging_glare_with(imaging_glare_spread held, const imaging_glare_spread added) {
+static inline packed_float3 imaging_glare_share(const imaging_glare_spread spread) {
+    packed_float3 share = {0.0F, 0.0F, 0.0F};
+    for (uint32_t index = 0U; index < spread.count; ++index) {
+        share.x += spread.lobes[index].share.x;
+        share.y += spread.lobes[index].share.y;
+        share.z += spread.lobes[index].share.z;
+    }
+    return share;
+}
+
+MEANING("Lobes of both, up to the most one spread holds. What is added takes its share of the light the others send on, so together they take no more than all of it") static inline imaging_glare_spread
+    imaging_glare_with(imaging_glare_spread held, const imaging_glare_spread added) {
+    const packed_float3 taken = imaging_glare_share(held);
+    const packed_float3 asked = imaging_glare_share(added);
+    const packed_float3 part = {
+        (1.0F - taken.x) / (asked.x > 1.0F ? asked.x : 1.0F), (1.0F - taken.y) / (asked.y > 1.0F ? asked.y : 1.0F), (1.0F - taken.z) / (asked.z > 1.0F ? asked.z : 1.0F)};
     for (uint32_t index = 0U; index < added.count && held.count < imaging_glare_lobe_limit; ++index) {
-        held.lobes[held.count] = added.lobes[index];
+        imaging_glare_lobe lobe = added.lobes[index];
+        lobe.share.x *= part.x;
+        lobe.share.y *= part.y;
+        lobe.share.z *= part.z;
+        held.lobes[held.count] = lobe;
         held.count += 1U;
     }
     return held;
@@ -240,7 +259,7 @@ MEANING("Lobes of both, up to the most one spread holds") static inline imaging_
 ROWS(imaging_glare_cause);
 
 typedef struct SUBJECT(light) imaging_glare_scene {
-    imaging_glare_cause_rows causes MEANING("What spreads the light, each cause by a law of its own. Their light adds");
+    imaging_glare_cause_rows causes MEANING("What spreads the light behind the air, each cause by a law of its own. Each takes its share of the light the ones before it send on");
     imaging_glare glare;
     float strength PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on the light the causes and the air take from its place, up to all of it") USUAL(0.0F, 4.0F);
     float size PARAMETER(parameter_unit_one, 1.0e-3F, 1000.0F, "Factor on the distances the causes spread it over") USUAL(0.25F, 4.0F);
@@ -275,7 +294,12 @@ static inline auto lane_share(const float3 shares) -> float4 { return float4(sha
 inline auto imaging_glare::scattered(const float distance) const -> float3 {
     const float3 extinction(air.extinction);
     const float reached = is_surface(distance) ? distance : depth_background_limit;
-    return metal::any(extinction > 0.0F) ? safe_div(-expm1(-extinction * reached), -expm1(-extinction * air.distance)) : float3(1.0F);
+    const auto compared = [&] {
+        const float3 behind = fold(Steps<imaging_glare_lobe_limit>(spread.count), float3(0.0F), [&](const uint index, const float3 held) { return held + float3(spread.lobes[index].share); });
+        const auto taken = [&](const float meters) { return metal::mix(-expm1(-extinction * meters), float3(1.0F), behind); };
+        return safe_div(taken(reached), taken(air.distance));
+    };
+    return metal::any(extinction > 0.0F) ? compared() : float3(1.0F);
 }
 
 inline auto imaging_glare::sent(const float4 color, const float share, const float distance) const -> float4 {
@@ -289,15 +313,19 @@ inline auto imaging_glare::causes() const -> Steps<imaging_glare_lobe_limit + 2U
 
 inline auto imaging_glare::cause(const uint index) const -> imaging_glare_lobe {
     const uint count = metal::min(spread.count, uint(imaging_glare_lobe_limit));
+    const float3 depth = float3(air.extinction) * air.distance;
+    const auto behind = [&] {
+        const imaging_glare_lobe lobe = spread.lobes[index];
+        return with<&imaging_glare_lobe::share>(lobe, packed_float3(float3(lobe.share) * metal::exp(-depth)));
+    };
     const auto turned = [&] {
-        const float3 depth = float3(air.extinction) * air.distance;
         const float3 once = depth * metal::exp(-depth);
         const float3 more = metal::max(-expm1(-depth) - once, 0.0F);
         const float times = depth.g > 0.05F ? (depth.g - once.g) / more.g : 2.0F + depth.g / 3.0F;
         const float asymmetry = index > count ? metal::powr(air.asymmetry, times) : air.asymmetry;
         return imaging_glare_lobe{index > count ? more : once, 0.5F * radian * (1.0F - asymmetry) * metal::rsqrt(asymmetry), 3.0F, 0.0F, 0.0F};
     };
-    return index < count ? spread.lobes[index] : turned();
+    return index < count ? behind() : turned();
 }
 
 static inline auto imaging_glare_moved(const thread imaging_glare& glare, const float texel, const bool widest) -> float3 {
