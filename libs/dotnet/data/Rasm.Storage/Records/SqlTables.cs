@@ -101,8 +101,8 @@ internal sealed record TablePlan(
         Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> keyColumns = keys.Map(Bind).Strict();
         Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> insertColumns = columns.Filter(static item => !item.Column.SkipOnInsert).Strict();
         Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> updateColumns = columns.Filter(item => !item.Column.SkipOnUpdate && !Key(item.Column)).Strict();
-        Option<string> overwriting = insertColumns
-            .Filter(item => !item.Column.SkipOnUpdate && !Key(item.Column))
+        Option<string> overwriting = updateColumns
+            .Filter(static item => !item.Column.SkipOnInsert)
             .Map(static column => $"{column.Quoted} = EXCLUDED.{column.Quoted}") switch {
                 { IsEmpty: true } => None,
                 var assignments => Some($"DO UPDATE SET {string.Join(", ", assignments)}"),
@@ -429,11 +429,14 @@ public static class SqlTables {
             .Strict();
 
     public static Seq<object?> Key<TRow>(Seq<ColumnDescriptor> keys, TRow row) where TRow : class
-        => keys.Map(key => key.GetProviderValue(row) switch {
+        => Key(keys.Map(key => key.GetProviderValue(row)));
+
+    public static Seq<object?> Key(Seq<object?> values)
+        => values.Map(static value => value switch {
             byte[] bytes => toSeq(bytes),
             ImmutableArray<byte> bytes => bytes.IsDefault ? Seq<byte>() : toSeq(bytes),
             ReadOnlyMemory<byte> memory => toSeq(memory.ToArray()),
             Memory<byte> memory => toSeq(memory.ToArray()),
-            var value => value,
+            _ => value,
         }).Strict();
 }

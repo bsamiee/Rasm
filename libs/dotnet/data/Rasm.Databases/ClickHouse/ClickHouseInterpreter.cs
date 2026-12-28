@@ -262,11 +262,11 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
         ParameterExpression row = Expression.Parameter(typeof(TRow), "row");
         Expression<Func<TRow, object?[]>> project = Expression.Lambda<Func<TRow, object?[]>>(
             Expression.NewArrayInit(typeof(object), keys.Map(key => Expression.Convert(Expression.MakeMemberAccess(row, key.MemberInfo), typeof(object)))), row);
-        return Keyed(rows, item => keys.Map(key => NormalizedKeyPart(key.MemberAccessor.GetValue(item))).Strict(),
+        return Keyed(rows, item => SqlTables.Key(keys.Map(key => key.MemberAccessor.GetValue(item))),
             (candidates, chunk) => IO.liftAsync(env => db.GetTable<TRow>().AsClickHouse().FinalHint()
                     .Where(item => Enumerable.Contains(candidates, item)).Select(project).ToArrayAsync(env.Token))
                 .Bind(found => {
-                    LanguageExt.HashSet<Seq<object?>> existing = toHashSet(found.Select(static values => toSeq(values).Map(NormalizedKeyPart).Strict()));
+                    LanguageExt.HashSet<Seq<object?>> existing = toHashSet(found.Select(static values => SqlTables.Key(toSeq(values))));
                     Seq<TRow> kept = toSeq(chunk.Where(pair => existing.Contains(pair.Key)).Select(static pair => pair.Row)).Strict();
                     return kept.IsEmpty ? IO.pure(0L) : copy(kept);
                 }));
@@ -276,15 +276,6 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
         where TRow : class
         => toSeq(rows.Rev().Map(row => (Row: row, Key: key(row))).DistinctBy(static pair => pair.Key).Reverse().Chunk(database.KeyBatchSize))
             .FoldM(0L, (count, batchRows) => change([.. batchRows.Select(static pair => pair.Row)], batchRows).Map(changed => count + changed));
-
-    private static object? NormalizedKeyPart(object? value)
-        => value switch {
-            byte[] bytes => toSeq(bytes),
-            ImmutableArray<byte> bytes => bytes.IsDefault ? Seq<byte>() : toSeq(bytes),
-            ReadOnlyMemory<byte> memory => toSeq(memory.ToArray()),
-            Memory<byte> memory => toSeq(memory.ToArray()),
-            _ => value,
-        };
 
     // --- [MUTATIONS]
 
