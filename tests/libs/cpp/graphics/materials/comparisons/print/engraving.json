@@ -31,105 +31,107 @@
         "medium": "print",
         "reference": "engraving",
         "families": ["intaglio", "copperplate", "burin engraving", "line engraving"],
-        "source": "Sheet widths span those of the eight real sheets opposite, 0.063 to 0.194 m. Rulings, inks and stocks are choices",
+        "source": "The papers follow the width and height of the eight Cleveland sheets. The plate marks fit the paintings centered inside them. Rulings, inks and paper stocks are choices. The sixth plate adds stipple to the lines as in the Campagnola print",
         "formed": [
-            { "stage": "picture", "file": "pictures/la-tour.jpg", "width": 0.094 },
-            { "stage": "print", "base": "engraving", "process": { "stock": "plate_paper" }, "plates": { "black": { "ink": "vine_black", "screen": { "layout": "form", "relief": 0, "ruling": 70 } } }, "sheet": { "paper": { "size": [0.12, 0.146], "plate_mark": { "size": [0.1, 0.122] } } } }
+            { "stage": "picture", "file": "pictures/la-tour.jpg", "width": 0.1111136 },
+            { "stage": "print", "base": "engraving", "process": { "stock": "plate_paper" }, "plates": { "black": { "ink": "vine_black", "screen": { "layout": "form", "relief": 0, "ruling": 70 } } }, "sheet": { "paper": { "size": [0.119477, 0.1669635], "plate_mark": { "size": [0.1141136, 0.1394342] } } } }
         ],
         "variants": {
             "Poussin": {
                 "edits": {
                     "formed.0.file": "pictures/poussin.jpg",
-                    "formed.0.width": 0.176,
+                    "formed.0.width": 0.1804191,
                     "formed.1.process.stock": "cotton",
                     "formed.1.plates.black.ink": "vine_black",
                     "formed.1.plates.black.screen.ruling": 85,
-                    "formed.1.sheet.paper.size": [0.194, 0.14],
-                    "formed.1.sheet.paper.plate_mark.size": [0.182, 0.127],
+                    "formed.1.sheet.paper.size": [0.193999, 0.2527003],
+                    "formed.1.sheet.paper.plate_mark.size": [0.1834191, 0.1267993],
                     "formed.1.impression": 0
                 }
             },
             "Ter Borch": {
                 "edits": {
                     "formed.0.file": "pictures/ter-borch.jpg",
-                    "formed.0.width": 0.072,
+                    "formed.0.width": 0.0832815,
                     "formed.1.process.stock": "cotton_rag",
                     "formed.1.plates.black.ink": "bone_black",
                     "formed.1.plates.black.screen.ruling": 90,
-                    "formed.1.sheet.paper.size": [0.085, 0.102],
-                    "formed.1.sheet.paper.plate_mark.size": [0.076, 0.092],
+                    "formed.1.sheet.paper.size": [0.08955, 0.1634506],
+                    "formed.1.sheet.paper.plate_mark.size": [0.0862815, 0.1036244],
                     "formed.1.impression": 1
                 }
             },
             "Strozzi": {
                 "edits": {
                     "formed.0.file": "pictures/strozzi.jpg",
-                    "formed.0.width": 0.052,
+                    "formed.0.width": 0.058006,
                     "formed.1.process.stock": "plate_paper",
                     "formed.1.plates.black.ink": "carbon_black",
                     "formed.1.plates.black.screen.ruling": 95,
-                    "formed.1.sheet.paper.size": [0.063, 0.089],
-                    "formed.1.sheet.paper.plate_mark.size": [0.056, 0.08],
+                    "formed.1.sheet.paper.size": [0.062372, 0.0986274],
+                    "formed.1.sheet.paper.plate_mark.size": [0.061006, 0.0872462],
                     "formed.1.impression": 2
                 }
             },
             "Vouet": {
                 "edits": {
                     "formed.0.file": "pictures/vouet.jpg",
-                    "formed.0.width": 0.057,
+                    "formed.0.width": 0.0648219,
                     "formed.1.process.stock": "laid",
                     "formed.1.plates.black.ink": "vine_black",
                     "formed.1.plates.black.screen.ruling": 90,
-                    "formed.1.sheet.paper.size": [0.0697, 0.0866],
-                    "formed.1.sheet.paper.plate_mark.size": [0.06, 0.0752],
+                    "formed.1.sheet.paper.size": [0.069701, 0.1022985],
+                    "formed.1.sheet.paper.plate_mark.size": [0.0678219, 0.0849615],
                     "formed.1.impression": 3
                 }
             },
             "Rembrandt": {
                 "edits": {
                     "formed.0.file": "pictures/rembrandt.jpg",
-                    "formed.0.width": 0.088,
+                    "formed.0.width": 0.0998671,
                     "formed.1.process.stock": "laid",
                     "formed.1.plates.black.ink": "lampblack",
                     "formed.1.plates.black.screen.ruling": 80,
-                    "formed.1.sheet.paper.size": [0.108, 0.13],
-                    "formed.1.sheet.paper.plate_mark.size": [0.094, 0.114],
+                    "formed.1.sheet.paper.size": [0.107384, 0.163615],
+                    "formed.1.sheet.paper.plate_mark.size": [0.1028671, 0.1247455],
                     "formed.1.impression": 4
                 }
             },
             "Gentileschi": {
                 "edits": {
                     "formed.0.file": "pictures/gentileschi.jpg",
-                    "formed.0.width": 0.17,
+                    "formed.0.width": 0.1547129,
                     "formed.1.process.stock": "soft_plate_paper",
-                    "formed.1.plates.black.ink": "carbon_black",
-                    "formed.1.plates.black.screen.ruling": 75,
-                    "formed.1.sheet.paper.size": [0.19, 0.142],
-                    "formed.1.sheet.paper.plate_mark.size": [0.176, 0.128],
-                    "formed.1.impression": 5
+                    "formed.1.sheet.paper.size": [0.182808, 0.1191906],
+                    "formed.1.sheet.paper.plate_mark.size": [0.1577129, 0.1138472],
+                    "formed.1.impression": 5,
+                    "formed.1.plates": [
+                        { "name": "black", "ink": "carbon_black", "neutral": 1, "screen": { "base": "engraving", "layout": "form", "relief": 0, "ruling": 75 }, "press": "engraving" },
+                        { "name": "stipple", "ink": "carbon_black", "tones": "inks", "curve": { "onset": 0.2, "full": 1, "lift": -1 }, "screen": { "base": "dots_sliding_along_form", "ruling": 115, "tool": 0.000025 }, "press": { "base": "engraving", "film": 0.000004, "bite": -0.00002 } }
+                    ]
                 }
             },
             "Caravaggio": {
                 "edits": {
                     "formed.0.file": "pictures/caravaggio.jpg",
-                    "formed.0.width": 0.125,
+                    "formed.0.width": 0.1266424,
                     "formed.1.process.stock": "cotton",
                     "formed.1.plates.black.ink": "bone_black",
                     "formed.1.plates.black.screen.ruling": 60,
-                    "formed.1.sheet.paper.size": [0.15, 0.195],
-                    "formed.1.sheet.paper.plate_mark.size": [0.133, 0.174],
+                    "formed.1.sheet.paper.size": [0.137356, 0.1806452],
+                    "formed.1.sheet.paper.plate_mark.size": [0.1296424, 0.1710001],
                     "formed.1.impression": 6
                 }
             },
             "La Tour": {
                 "edits": {
                     "formed.0.file": "pictures/la-tour.jpg",
-                    "formed.0.width": 0.094,
+                    "formed.0.width": 0.1111136,
                     "formed.1.process.stock": "plate_paper",
                     "formed.1.plates.black.ink": "vine_black",
                     "formed.1.plates.black.screen.ruling": 70,
-                    "formed.1.sheet.paper.size": [0.12, 0.146],
-                    "formed.1.sheet.paper.plate_mark.size": [0.1, 0.122],
+                    "formed.1.sheet.paper.size": [0.119477, 0.1669635],
+                    "formed.1.sheet.paper.plate_mark.size": [0.1141136, 0.1394342],
                     "formed.1.impression": 7
                 }
             }
