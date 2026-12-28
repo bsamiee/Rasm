@@ -264,7 +264,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             strength = numpy.minimum(numpy.linalg.norm(moment, axis=-1, keepdims=True), 1.0 - 2.0**-12)
             narrowed = numpy.sqrt(1.0 - strength**2)
             stretch = 2.0 * strength / (1.0 + strength + narrowed)
-            return width * narrowed**0.25, moment / numpy.maximum(strength, tiny) * stretch * numpy.array((1.0, -1.0), numpy.float32)
+            return width, moment / numpy.maximum(strength, tiny) * stretch * numpy.array((1.0, -1.0), numpy.float32)
 
         (specular, along), (coat, across), (wide, crossed) = map(highlight, ("resolved_", "coat_resolved_", "haze_resolved_"))
         optical, densest = (-numpy.log(numpy.clip(color[..., :3], tiny, 1.0)) for color in (self["transmission_color"], self.reach("transmission_color")[0]))
