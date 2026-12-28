@@ -315,7 +315,7 @@ public enum MaterialSurface: Sendable {
         defer { withExtendedLifetime((library, arena, shapes)) {} }
         let records = try unsafe shapes.map { shape throws(RenderingError) in try unsafe shape.record(in: library, arena: arena) }
         self.library = library
-        handle = try await MaterialBake.Signal.stopping { signal throws(RenderingError) in
+        handle = try await AtomicCell.stopping { signal throws(RenderingError) in
             try unsafe library.runtime.made { scene, error in unsafe library.runtime.scene_create(library.handle, arena.buffer(records), records.count, signal, scene, error) }
         }
     }
@@ -326,7 +326,7 @@ public enum MaterialSurface: Sendable {
         let arena = Arena()
         defer { withExtendedLifetime((self, arena, shapes)) {} }
         let records = try unsafe shapes.map { shape throws(RenderingError) in try unsafe shape.record(in: library, arena: arena) }
-        try await MaterialBake.Signal.stopping { signal throws(RenderingError) in
+        try await AtomicCell.stopping { signal throws(RenderingError) in
             try unsafe library.runtime.settled { error in unsafe library.runtime.scene_edit(handle, arena.buffer(records), records.count, signal, error) }
         }
     }
@@ -349,7 +349,7 @@ public enum MaterialSurface: Sendable {
         try studio?.library.require(library)
         defer { withExtendedLifetime((self, studio, picture)) {} }
         let record = try unsafe picture.record(in: library)
-        try await MaterialBake.Signal.stopping { signal throws(RenderingError) in
+        try await AtomicCell.stopping { signal throws(RenderingError) in
             try withUnsafePointer(to: record) { record throws(RenderingError) in
                 try unsafe library.runtime.settled { error in unsafe library.runtime.scene_render(handle, studio?.handle, shots, shots.count, record, pace, signal, error) }
             }
