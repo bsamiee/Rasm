@@ -219,6 +219,7 @@ constexpr auto one_control = 1.3F;
 constexpr auto one_level = 0.95F;
 constexpr auto found_well = 0.5F;
 constexpr auto names_it = 0.85F;
+constexpr auto another_ending = 0.9F;
 
 constexpr std::array<std::u32string_view, 10U> endings{U"s", U"es", U"d", U"ed", U"r", U"er", U"n", U"en", U"y", U"ing"};
 constexpr std::array<std::u32string_view, 8U> exchanged_endings{U"e", U"s", U"es", U"ed", U"er", U"en", U"y", U"ing"};
@@ -323,7 +324,7 @@ auto closeness(std::u32string_view word, std::u32string_view held, bool slips) -
     const auto shared = shared_letters(word, held);
     const auto share = static_cast<float>(word.size()) / static_cast<float>(held.size());
     return word == held                                                                              ? 1.0F
-           : shared >= root && inflects(word.substr(shared), held.substr(shared), word[shared - 1U]) ? 0.9F
+           : shared >= root && inflects(word.substr(shared), held.substr(shared), word[shared - 1U]) ? another_ending
            : shared == word.size()                                                                   ? 0.5F + 0.4F * share
            : word.size() >= spelled && held.ends_with(word)                                          ? 0.2F + 0.5F * share
            : slips && word.size() >= spelled && word.front() == held.front() && is_slip(word, held)  ? 0.6F
@@ -634,7 +635,7 @@ auto answered_by(const Search_index& index, const Query& query, Control_answers&
 
 auto layers_for(const Search_index& index, const Query& query, std::span<const Search_result> found, std::size_t at) -> std::vector<std::reference_wrapper<const Search_result>> {
     const auto& word = query.words[at];
-    const bool is_body = std::ranges::any_of(index.bodies, [&](std::uint32_t number) { return word.near[number] >= 0.9F; });
+    const bool is_body = std::ranges::any_of(index.bodies, [&](std::uint32_t number) { return word.near[number] >= another_ending; });
     auto held =
         found
         | std::views::filter([&](const Search_result& result) { return !is_body && result.named[at] > 0.0F && (result.look->role == material_role_wear || result.look->role == material_role_finish); })
@@ -672,9 +673,10 @@ auto with_layers(const Search_index& index, std::span<const std::vector<std::ref
     const auto chosen = std::views::indices(takes ? body.answers.size() : 0U)
                         | std::views::transform([&](std::size_t at) -> std::optional<Chosen_layer> {
                               const auto& answer = body.answers[at];
-                              const auto fitting = std::ranges::find_if(offered[at], [&](const Search_result& layer) {
-                                  return layer.look->role == material_role_wear || index.general.contains(layer.look->family) || layer.look->family == body.look->family;
-                              });
+                              const auto kin = [&](const Search_result& layer) { return layer.look->family == body.look->family; };
+                              const auto fits = [&](const Search_result& layer) { return layer.look->role == material_role_wear || index.general.contains(layer.look->family) || kin(layer); };
+                              const auto own = std::ranges::find_if(offered[at], [&](const Search_result& layer) { return kin(layer) && layer.named[at] >= another_ending; });
+                              const auto fitting = own != offered[at].end() ? own : std::ranges::find_if(offered[at], fits);
                               const bool lays = fitting != offered[at].end() && !names(answer) && weight_of(material_answer_kind_layer) * fitting->get().named[at] > answer.worth;
                               return lays ? std::optional{Chosen_layer{.word = at, .layer = *fitting}} : std::nullopt;
                           })
