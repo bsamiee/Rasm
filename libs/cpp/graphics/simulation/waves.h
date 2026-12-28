@@ -5,7 +5,7 @@
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 
-#include "followed_rows.h"
+#include "fields.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/pictures.h"
 #include "world.h"

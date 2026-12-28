@@ -98,7 +98,8 @@ public import SimulationLayout
                 step: step.index, library: .bundle(EffectLibrary.bundle))
         }
         var clock = clock
-        clock.mostLag = max(clock.mostLag, Double(effect_water_foam_gone + 1) / Double(effect_water_foam_half_life) * Double(foam.half_life))
+        let past = try plan(of: clock.step(at: 1), after: window(at: 0), on: Pass.Plan.Stream()).past
+        clock.mostLag = max(clock.mostLag, Double(past.pictures ?? 0) / clock.stepsPerSecond)
         let run = try session.evolve(
             Self.self, for: bands.tile, over: [foamResolution, foamResolution, Int(window(at: time).rings)], clock: clock, to: time, into: &graph, making: { _ in StepNote<effect_water_window>() },
             opening: { _, stream in plan(of: .first, after: window(at: 0), on: stream) },

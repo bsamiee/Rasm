@@ -8,7 +8,7 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/pictures.h"
-#include "graphics/simulation/followed_rows.h"
+#include "graphics/simulation/fields.h"
 #include "graphics/simulation/world.h"
 #endif
 
