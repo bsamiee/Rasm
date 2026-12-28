@@ -116,8 +116,8 @@ pub(super) fn scratch<'target>(target: &'target Target, path: &Path, nonce: Uuid
     fs_err::metadata(path).map_err(TransferError::io("reading the scratch directory"))?.is_dir().ok_or_else(|| CommandError::NoFolder { parent: path.to_owned() })?;
     fits(path)?.ok_or_else(|| CommandError::ScratchTooLarge { local: path.to_owned(), limit: ByteSize(FOLDER_LIMIT) })?;
     let folder = format!("{REMOTE_STATE_DIR}/in/{}.scratch", nonce.simple());
-    let staged = DropGuard::new(folder, move |path| {
-        transport::run_quiet(target, &format!("rm -rf -- {path}")).err().into_iter().for_each(output::note);
+    let staged = DropGuard::new(folder, move |remote| {
+        transport::run_quiet(target, &format!("rm -rf -- {remote}")).err().into_iter().for_each(output::note);
     });
     upload(target, path, OsStr::new("."), &format!("mkdir -p -- {}", *staged), &staged)?.ok_or_else(|| CommandError::SendFailed { local: path.to_owned() })?;
     Ok(staged)

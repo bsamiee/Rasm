@@ -73,7 +73,7 @@ Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EX
 
 ### [03.1]-[LOCAL_MCP_SERVERS]
 
-The [terminal plugin](../plugins/shared/terminal/.mcp.json) sends Atuin requests to the [muxer](../products/ai/muxer/command.rs) on loopback. The path `/atuin/mcp` supplies the program and its argument. Clients with the same command, directory and environment share one process. The [relay](../products/ai/muxer/proxy/relay.rs) lets calls overlap. A server request for client input needs an unambiguous caller.
+[Terminal plugin](../plugins/shared/terminal/.mcp.json) sends Atuin requests to [muxer](../products/ai/muxer/command.rs) on loopback. Path `/atuin/mcp` supplies program and argument. Clients sharing command, directory and environment share one process. [Relay](../products/ai/muxer/proxy/relay.rs) lets calls overlap. A server request for client input needs an unambiguous caller.
 
 [Derang](../products/ai/derang/tools.rs) keeps the debugger sessions it can list and control in one process. Give each client its own stdio server in the checkout it debugs. Forge skips the automatic Tool plugin launch for Claude on servers. For a dedicated Claude debugging session there, run `claude --mcp-config '{"mcpServers":{"derang":{"command":"derang"}}}'` in the checkout.
 

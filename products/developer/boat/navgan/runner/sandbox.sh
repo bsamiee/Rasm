@@ -8,15 +8,14 @@ shift 2
 
 nonce='' pack=0 wip='' head='' object_format='' branch='' refs=keep history=full spec=''
 command='' workspace='' directory='' root='' input='' ready='' desktop='' window=600
-out=0 err=0 boot='' discard='' beside=''
-unset activation
+out=0 err=0 boot='' discard='' beside='' scratch='' activation=''
 (($# == 0)) || declare -- "$@" || exit
 
 project=${repo##*/}
 state=${NAVGAN_RUNNER_STATE:-/home/user/.navgan}
 job=${NAVGAN_RUNNER_JOBS:-/tmp/navgan-jobs-${UID}}/${nonce}
 artifacts=${state}/out/${nonce}
-scratch=${activation+${artifacts}.scratch}
+scratch=${scratch:+${artifacts}.scratch}
 index=${repo}/.git/navgan-index
 boot_id=${NAVGAN_RUNNER_BOOT_ID:-$(</proc/sys/kernel/random/boot_id)} || exit
 [[ -d ${state}/in && -d ${state}/out ]] || mkdir -p "${state}"/{in,out} || exit
@@ -826,7 +825,7 @@ execute() {
     [[ -z ${scratch} ]] || {
         mv -T -- "${state}/in/${nonce}.scratch" "${scratch}" || conclude 125
         export NAVGAN_CHECKOUT=${repo}
-        printf -v command '%s bash -c %q' "${activation}" "cd -- ${scratch@Q} || exit 125"$'\n'"${command}" || conclude 125
+        printf -v command '%sbash -c %q' "${activation:+${activation} }" "cd -- ${scratch@Q} || exit 125"$'\n'"${command}" || conclude 125
     }
 
     open_files=$(ulimit -Hn) && ulimit -n "${open_files}" || return

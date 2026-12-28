@@ -211,7 +211,7 @@ fn dispatch(
     seen.listening.iter().for_each(|&port| forward(target, ForwardAction::Cancel, port).unwrap_or_else(|error| run.stream.note(format_args!("could not close the forward: {error}"))));
 
     let mirrored = mirrored?;
-    _ = scratch.filter(|_| matches!(mirrored.end, RunEnd::Done(_))).map(mem::DropGuard::dismiss);
+    drop(scratch.filter(|_| matches!(mirrored.end, RunEnd::Done(_))).map(mem::DropGuard::dismiss));
     let Timing { blocked, apply, steps } = seen.timing;
     let (began, phases) = (run.lapped, &mut run.record.execution.phases);
     match (seen.synced, run.launched) {

@@ -217,7 +217,7 @@ pub(super) fn run(ctx: &Context, args: RunArgs) -> Result<u8, AppError> {
                 .and_then(|((workspace, project), words)| shards::of(ctx, workspace, project, words, || render(&invocation, Some(project))));
             match sharding {
                 Some(split) => shards::run(ctx, &split),
-                None => Ok(execute(ctx, &invocation, None, Caller { input, scratch: args.scratch, ..Caller::default() }, prepared).0),
+                None => Ok(execute(ctx, &invocation, None, Caller { scratch: args.scratch, input, ..Caller::default() }, prepared).0),
             }
         }
     }
@@ -225,9 +225,10 @@ pub(super) fn run(ctx: &Context, args: RunArgs) -> Result<u8, AppError> {
 
 fn render(invocation: &Invocation<'_>, project: Option<&Definition>) -> String {
     match (invocation, project) {
+        (Invocation::Sync, _) => String::new(),
         (Invocation::Shell(line), _) => (*line).to_owned(),
         (Invocation::Routed(words), Some(project)) => project.routed_command(words),
-        _ => invocation.words().unwrap_or_default().iter().map(|word| shell_quote(word)).join(" "),
+        (other @ (Invocation::Routed(_) | Invocation::Arguments(_)), _) => other.words().into_iter().flatten().map(|word| shell_quote(word)).join(" "),
     }
 }
 

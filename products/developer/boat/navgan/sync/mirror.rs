@@ -198,7 +198,8 @@ impl Session<'_> {
             ("spec", host.spec.map(|spec| spec.hash.clone())),
             ("command", run.map(|run| run.command.to_owned())),
             ("directory", run.and_then(|run| run.caller.directory.clone())),
-            ("activation", run.and_then(|run| run.caller.scratch.as_ref()).map(|_| project.config.run.script.as_deref().unwrap_or_default().trim().to_owned())),
+            ("scratch", run.and_then(|run| run.caller.scratch.as_ref()).map(|_| "1".to_owned())),
+            ("activation", run.filter(|run| run.caller.scratch.is_some()).and(project.config.run.script.as_deref()).map(|script| script.trim().to_owned())),
             ("workspace", run.and_then(|run| run.workspace).map(str::to_owned)),
         ];
         let shallow = self.pack.shallow.iter().flat_map(|id| line(*b"shallow", id.to_string().into_bytes()));

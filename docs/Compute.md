@@ -177,8 +177,8 @@ The helper refreshes missing, aged or changed bases from the locally known tip o
 
 1. Navgan captures the working tree through a temporary Git index. Clean trees reuse HEAD. Head-only sync sends the current commit and any uncommitted changes. Full history adds available ancestors, tags and the default remote branch for commands such as `nx affected`. Shallow checkouts carry their history boundaries to the sandbox.
 2. The client sends missing Git objects using a thin pack. Large packs can use a signed upload, with SSH as fallback. If the receiver lacks a required base object, the client retries once with a full pack. A fresh sandbox needs no GitHub clone.
-3. The runner applies changed files, preserves modification times on identical files and runs preparation. Commands start in the caller's relative directory or the scratch copy.
-4. Navgan maps the sandbox checkout path in command output to the local checkout. Outside scratch runs, tracked changes return as a Git patch. Navgan applies independent changes and leaves conflicting files untouched.
+3. Runner applies changed files, keeps identical timestamps and runs preparation, then starts in the caller directory or scratch copy.
+4. Navgan maps sandbox checkout paths back locally. Outside scratch runs, tracked edits return as a Git patch; conflicting files stay untouched.
 5. For linked calls, an emitted `NAVGAN_HAND_BACK` command runs locally after edits return, with `NAVGAN_MEMBER` naming the sandbox. The local status wins when the remote status is zero.
 
 - Git's ignored paths stay where they are written, including local exclude rules. Sync includes non-ignored untracked files and removes files deleted on the caller.
