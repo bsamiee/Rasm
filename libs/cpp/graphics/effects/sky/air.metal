@@ -1,5 +1,6 @@
 #include "air.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/random/sequences.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -58,7 +59,7 @@ static inline auto endpoints(const uint2 pixel, const uint2 extent) -> float2 { 
 
     const Averaged average = fold(Steps<directions>(), Averaged{}, [&](const uint index, const Averaged held) {
         const float latitude = 2.0F * (float(index) + 0.5F) / float(directions) - 1.0F;
-        const float3 ray = hemisphere_direction(latitude, 2.0F * metal::fract(float(index) * (math_golden_angle / math_tau)));
+        const float3 ray = hemisphere_direction(latitude, 2.0F * golden_sequence(index));
         const auto once = air_light(origin, ray, INFINITY, toward, float4(0.0F), medium, steps, even, sunlight, level(float4(0.0F)));
         const auto again = air_light(origin, ray, INFINITY, toward, float4(0.0F), medium, steps, even, level(float4(0.0F)), level(float4(1.0F)));
         return Averaged{held.once + once.radiance / float(directions), held.again + again.radiance / float(directions)};

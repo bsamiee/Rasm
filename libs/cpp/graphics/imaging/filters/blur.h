@@ -237,7 +237,7 @@ template <typename Place, typename Picture, typename Opening>
     const metal::float2x2 turn = rotation(record.angle);
     const float2 draw = draws(site);
     return tap.mean(fold(Steps<most_reads>(count), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) {
-        const Opened opened = opening(float2((float(index) + draw.x) / count, metal::fract(float(index) * (math_golden_angle / math_tau) + draw.y)));
+        const Opened opened = opening(fibonacci_point(index, uint(count), draw.yx).square.yx);
         return metal::any(opened.weight > 0.0F) ? sum + tap(site.position + turn * (reach * opened.place), level, opened.weight) : sum;
     }));
 }

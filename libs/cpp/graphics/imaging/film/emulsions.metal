@@ -5,6 +5,7 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #include "stocks.h"
 
@@ -497,9 +498,10 @@ template <uint Count, typename Value, typename Make>
     const float2 support = Film_table{table}.support(frame.stage);
     threadgroup packed_float3 paths[rays];
     fill_threadgroup_table(paths, {lane, lanes.x * lanes.y}, [&](const uint ray) {
-        const float squared = (float(ray) + 0.5F) / float(rays);
+        const Sample_point point = fibonacci_point(ray, rays);
+        const float squared = point.scalar();
         const float radius = 2.0F * support.x * metal::sqrt(squared / (1.0F - squared)) / frame.pixel;
-        return packed_float3(float3(radius * bearing(math_golden_angle * float(ray)), dielectric_fresnel(metal::sqrt(1.0F - squared), 1.0F, support.y)));
+        return packed_float3(float3(point.around(radius), dielectric_fresnel(metal::sqrt(1.0F - squared), 1.0F, support.y)));
     });
     const float2 place = shading::sample_position(at);
     const metal::float2x4 sum = fold(Steps<rays>(), metal::float2x4(0.0F), [&](const uint ray, const metal::float2x4 held) {

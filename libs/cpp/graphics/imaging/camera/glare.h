@@ -3,6 +3,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/sequences.h"
 
 #ifndef __METAL_VERSION__
 #include "graphics/scheduling/plan.h"
@@ -227,8 +228,8 @@ template <typename Tap>
     return fold(causes, float3(0.0F), [&](const uint index, const float3 held) {
         const imaging_glare_cause cause = glare.cause(index);
         const float3 light = fold(places, float3(0.0F), [&](const uint place, const float3 sum) {
-            const float distance = cause.scale * imaging_glare_distance(cause.lobe, (float(place) + 0.5F) / float(places.count));
-            return sum + tap(distance * bearing(turn + math_golden_angle * float(place)));
+            const Sample_point point = fibonacci_point(place, places.count, float2(turn / math_tau, 0.5F));
+            return sum + tap(point.around(cause.scale * imaging_glare_distance(cause.lobe, point.scalar())));
         });
         return held + float3(cause.lobe.share) * light / float(places.count);
     });
