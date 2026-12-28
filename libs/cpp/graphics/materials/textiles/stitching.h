@@ -295,7 +295,7 @@ struct Stitch_rows {
     [[gnu::always_inline]] auto stitched(const Stitch_line line, const State start, const Step visit) const -> State {
         const float first = metal::floor(line.along.value / line.step) - 1.0F;
         const auto near = holes(line, first - 1.0F);
-        return fold(Steps<3U>(), start, [&](const uint index, const State held) {
+        return fold(Steps<3U>(), start, [&](const uint index, const State held) __attribute__((always_inline)) {
             const float number = first + float(index);
             return line.count == 0.0F || (number >= 0.0F && number < line.count) ? visit(held, Stitch_station{number, {{near[index], near[index + 1U], near[index + 2U], near[index + 3U]}}}) : held;
         });
@@ -453,7 +453,7 @@ MEANING("A row beside a drawn line, which runs on round a hairpin into the next 
     const float2 place = point * scale;
     const bool2 repeated = repeat > 0.0F;
     const float2 cell = metal::select(place, place - repeat * metal::floor(place / repeat), repeated);
-    return fold(Steps<9U>(), Stitch_passes{}, [&](const uint image, const Stitch_passes& held) {
+    return fold(Steps<9U>(), Stitch_passes{}, [&](const uint image, const Stitch_passes& held) __attribute__((always_inline)) {
         const int2 side = int2(uint2(image % 3U, image / 3U)) - 1;
         const float2 seen = cell + float2(side) * repeat;
         const float3 at(seen, 0.0F);
@@ -461,7 +461,7 @@ MEANING("A row beside a drawn line, which runs on round a hairpin into the next 
         return tree.walked(
             held,
             [&](const device field_tree_node& node) { return tree.apart(node, at); },
-            [&](const Stitch_passes) { return within; },
+            [&](const Stitch_passes&) { return within; },
             [&](const field_tree_leaf leaf, const uint index, const Stitch_passes before) __attribute__((always_inline)) {
                 const Space_arc arc = Space_arc::of(leaf);
                 const field_path_extent extent = tree.extents()[leaf.source];
@@ -649,7 +649,7 @@ template <typename State, typename Step>
         };
         return work.laid<false>(held, metal::min(pitch, strand.diameter), near, far);
     };
-    return cords.count > 0U && lines.sewn() ? worked() : held;
+    return cords.count > 0U && lines.sewn() ? by_reference(worked) : held;
 }
 
 // --- [CLOTH]
@@ -802,7 +802,7 @@ template <typename State, typename Step>
                                              metal::max(held.wear, strain), max(held.pores, cloth.holes), held.local_visibility * (1.0F - 0.5F * cloth.holes.value));
         return threaded() ? sewn(ground, laid) : ground;
     };
-    return lines.sewn() ? worked() : held;
+    return lines.sewn() ? by_reference(worked) : held;
 }
 
 // --- [BEADS]
@@ -930,9 +930,9 @@ template <typename State, typename Step>
             const Surface_state met = seen > 0.0F ? close.with<&Surface_state::surface>(phase_mixed(far.surface, close.surface, seen)) : far;
             return met.raised(at.hidden((strung ? body * body : 2.0F * lean * lean + cup * cup) * cover.value, seen));
         };
-        return (seen < 1.0F ? distant() : close).raised(pieces.rise() * seen);
+        return (seen < 1.0F ? by_reference(distant) : close).raised(pieces.rise() * seen);
     };
-    return lines.sewn() ? worked() : held;
+    return lines.sewn() ? by_reference(worked) : held;
 }
 
 #endif
