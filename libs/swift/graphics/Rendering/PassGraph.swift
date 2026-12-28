@@ -105,8 +105,8 @@ public struct PassGraph: ~Copyable, ~Sendable {
     public var commandBuffer: any MTL4CommandBuffer { slot.commandBuffer }
 
     public var scratch: ScratchArena {
-        _read { yield slot.scratch }
-        _modify { yield &slot.scratch }
+        borrow { slot.scratch }
+        mutate { &slot.scratch }
     }
 
     // --- [RESOURCES]
