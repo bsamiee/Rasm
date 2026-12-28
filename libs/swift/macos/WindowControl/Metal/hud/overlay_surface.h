@@ -92,8 +92,8 @@ static inline auto overlay_glass(const device overlay_frame& frame, const Shape_
 
 static inline auto overlay_surface(const overlay_frame& frame, const Overlay_layers layers, const float progress, const float2 position) -> half4 {
     const float outside = 1.0F - layers.coverage;
-    const float4 around = blend_normal_premul(premultiply(float4(frame.shadow_color), layers.shadow * outside), layers.glow * outside);
-    const float4 matter = blend_normal_premul(blend_normal_premul(around, layers.body * layers.coverage), layers.line);
+    const float4 around = source_over(premultiply(float4(frame.shadow_color), layers.shadow * outside), layers.glow * outside);
+    const float4 matter = source_over(source_over(around, layers.body * layers.coverage), layers.line);
     const float3 dither = (sample_sequence(uint2(position), 0U, 0U).triple(0U) - 0.5F) * (matter.a / float(UCHAR_MAX));
     return half4(metal::saturate(progress) * float4(metal::max(matter.rgb + layers.light * layers.coverage + dither, 0.0F), matter.a));
 }

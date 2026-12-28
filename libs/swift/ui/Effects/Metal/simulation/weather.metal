@@ -156,7 +156,7 @@
         return fold_groups(Steps<shader_weather_most_visits>(), sheets, Transmission{metal::fast::exp(-weather.haze * far), 0.0F, 0.0F, 0U}, opened, visited).closed(weather.tint.a);
     };
     const float held = heading.z > 0.0F && far > 0.0F ? transmission() : 1.0F;
-    output.write(blend_normal_premul(source.read(at), float4(weather.tint.rgb, 1.0F) * (1.0F - held)), at);
+    output.write(source_over(source.read(at), float4(weather.tint.rgb, 1.0F) * (1.0F - held)), at);
 }
 
 [[kernel]] void snow_cover(metal::texture2d<float, metal::access::write> output [[texture(0)]],

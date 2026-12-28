@@ -302,10 +302,10 @@ struct Ridges {
                     return perceptual_mix(lit_rock, sky, haze);
                 };
                 const float4 ridge_color = coverage > 0.0F ? rock() : float4(0.0F);
-                return blend_normal_premul(premultiply(ridge_color, coverage), gathered);
+                return source_over(premultiply(ridge_color, coverage), gathered);
             },
             [](const float4 accumulated) { return accumulated.a < 1.0F; });
-        return unpremultiply(blend_normal_premul(premultiply(sky), terrain));
+        return unpremultiply(source_over(premultiply(sky), terrain));
     }
 };
 

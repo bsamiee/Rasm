@@ -148,7 +148,7 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     -> float4 {
     const float2 coverage = stroke_coverage(sample, uniforms, gaps);
     const auto graded = [&] { return sample_stops(stops, uniforms.stop_count, repeated_position(gradient_coordinate(uniforms.mode, stroke_coord(sample)), uniforms.repeat)); };
-    return blend_normal_premul(uniforms.halo * coverage.y, coverage.x > 0.0F ? coverage.x * (uniforms.stop_count > 0U ? graded() : uniforms.color) : float4(0.0F));
+    return source_over(uniforms.halo * coverage.y, coverage.x > 0.0F ? coverage.x * (uniforms.stop_count > 0U ? graded() : uniforms.color) : float4(0.0F));
 }
 
 // --- [BURSTS]
@@ -207,20 +207,20 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
             return float4(point_sample ? color.rgb * alpha : color.rgb, alpha);
         };
         const float4 picture = uniforms.opaque != 0U ? opaque() : straight && point_sample ? premultiply(color) : color;
-        const float4 tinted = blend_normal_premul(picture, uniforms.wash);
+        const float4 tinted = source_over(picture, uniforms.wash);
         const auto lettered = [&] {
             const float2 direction = float2(1.0F, uniforms.annotations == inset_annotations_bottom_up ? -1.0F : 1.0F);
-            return blend_normal_premul(tinted, associated(annotations, 0.5F + sample.plane * direction / diameter));
+            return source_over(tinted, associated(annotations, 0.5F + sample.plane * direction / diameter));
         };
         const auto ruled = [&] {
             const float2 delta = metal::abs(sample.plane - float2(0.0F, uniforms.baseline));
             const float end = delta.x - uniforms.ruler;
             const float rule = metal::min(metal::max(end, delta.y - uniforms.weight), metal::max(metal::abs(end) - uniforms.weight, delta.y - 3.0F * uniforms.weight));
-            const float4 scale = blend_normal_premul(uniforms.halo * shape_coverage(rule - uniforms.spread, 1.0F), uniforms.ink * shape_coverage(rule, 1.0F));
-            return blend_normal_premul(tinted, scale);
+            const float4 scale = source_over(uniforms.halo * shape_coverage(rule - uniforms.spread, 1.0F), uniforms.ink * shape_coverage(rule, 1.0F));
+            return source_over(tinted, scale);
         };
         return (uniforms.annotations != inset_annotations_none ? lettered() : uniforms.ruler > 0.0F ? ruled() : tinted) * fill;
     };
-    const float4 frame = blend_normal_premul(uniforms.halo * outline_coverage(edge, rim_width, aa), uniforms.rim * outline_coverage(edge, uniforms.width, aa));
-    return uniforms.opacity * blend_normal_premul(fill > 0.0F ? interior() : float4(0.0F), frame);
+    const float4 frame = source_over(uniforms.halo * outline_coverage(edge, rim_width, aa), uniforms.rim * outline_coverage(edge, uniforms.width, aa));
+    return uniforms.opacity * source_over(fill > 0.0F ? interior() : float4(0.0F), frame);
 }

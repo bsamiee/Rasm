@@ -253,10 +253,10 @@ static inline auto shaded(const shader_glyph_solid record, const Glyph_site site
         return premultiply(float4(solid ? raised() : record.face.rgb, record.face.a), shape_coverage(site.distance, pixel));
     };
     const float shade = record.shadow_feather > 0.0F ? blurred_coverage(site.field(site.at - record.shadow_offset), record.shadow_feather) : 0.0F;
-    const float4 behind = blend_normal_premul(premultiply(record.shadow, shade), premultiply(record.glow, glow(record.halo, site.distance)));
-    const float4 body = depth > 0.0F ? blend_normal_premul(behind, walled()) : behind;
-    const float4 front = site.distance < 0.5F * pixel ? blend_normal_premul(body, faced()) : body;
-    return blend_normal_premul(front, premultiply(record.outline, outline_coverage(site.distance, record.outline_width, pixel)));
+    const float4 behind = source_over(premultiply(record.shadow, shade), premultiply(record.glow, glow(record.halo, site.distance)));
+    const float4 body = depth > 0.0F ? source_over(behind, walled()) : behind;
+    const float4 front = site.distance < 0.5F * pixel ? source_over(body, faced()) : body;
+    return source_over(front, premultiply(record.outline, outline_coverage(site.distance, record.outline_width, pixel)));
 }
 
 // --- [NEON]

@@ -94,11 +94,11 @@ struct Radial_form {
     const float hub = menu.deadzone_radius > 0.0F ? outline_coverage(radius - menu.deadzone_radius, menu.border_width, pixel) : 0.0F;
     const float4 center = premultiply(float4(menu.primary_color.rgb, overlay_opacity(menu.primary_color.a, opaque)), dot);
     return overlay_surface(menu.frame,
-        {blend_normal_premul(blend_normal_premul(body, glow), glass.matter),
+        {source_over(source_over(body, glow), glass.matter),
             coverage,
             overlay_shadow(menu.frame, ring.distance * form.scale),
             float4(0.0F),
-            blend_normal_premul(blend_normal_premul(rim * coverage, center), premultiply(menu.border_color, hub)),
+            source_over(source_over(rim * coverage, center), premultiply(menu.border_color, hub)),
             glass.light},
         menu.progress,
         in.position.xy);

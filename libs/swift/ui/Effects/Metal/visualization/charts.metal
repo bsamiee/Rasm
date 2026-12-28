@@ -150,7 +150,7 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
         return slot + 1U < style.columns && present(joint) ? Series_nearest{next, beside.nearer(joined())} : beside;
     }).offset;
     const float line = present(offset) ? Shape_contour::around(offset, 0.5F * style.width).area() : 0.0F;
-    return blend_normal_premul(style.fill_opacity > 0.0F ? filled() : float4(0.0F), premultiply(style.line, line));
+    return source_over(style.fill_opacity > 0.0F ? filled() : float4(0.0F), premultiply(style.line, line));
 }
 
 [[fragment]] auto waveform_strip(const float4 position [[position]], const device shader_series_column* const columns [[buffer(0)]], constant shader_waveform_style& style [[buffer(1)]]) -> float4 {
@@ -263,7 +263,7 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
         }
     };
     const Shape_contour mark = drawn();
-    return blend_normal_premul(input.fill * mark.area(), input.outline * mark.outlined(input.outline_width).area());
+    return source_over(input.fill * mark.area(), input.outline * mark.outlined(input.outline_width).area());
 }
 
 // --- [TREEMAPS]

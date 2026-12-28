@@ -110,7 +110,7 @@ struct Stroke_coverage {
         const float reach = metal::length(2.0F * arrow) + 1.0F;
         const float tip = pointed && metal::distance_squared(at, end) < reach * reach ? arrowed() : 0.0F;
         const float4 line = premultiply(track.color, metal::max(float(held.marks.x), tip));
-        return Stroke_coverage{blend_normal_premul(held.color, blend_normal_premul(line, premultiply(track.highlight, float(held.marks.y)))), half2(0.0H)};
+        return Stroke_coverage{source_over(held.color, source_over(line, premultiply(track.highlight, float(held.marks.y)))), half2(0.0H)};
     };
     return input.resolves ? resolved() : accumulated();
 }
