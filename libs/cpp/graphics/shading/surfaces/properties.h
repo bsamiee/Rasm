@@ -261,6 +261,11 @@ hazed(const shading_surface_properties& surface, const float share, const float 
     });
 }
 
+template <typename T>
+static inline auto mean_depth(const T depths, const T weights) -> float {
+    return metal::any(metal::select(T(0.0F), weights, depths <= 0.0F) > 0.0F) ? 0.0F : metal::dot(weights, depths);
+}
+
 struct Mixture {
     float2 weights;
 
@@ -384,7 +389,7 @@ struct Highlight {
 
         const auto coat_turned = Mixture{coated.weights * roughness_variance(float2(first.coat_roughness, second.coat_roughness))};
         const float coat_power = coat_turned.weights.x + coat_turned.weights.y;
-        const float depth = clear.mean(first.transmission_depth, second.transmission_depth);
+        const float depth = mean_depth(float2(first.transmission_depth, second.transmission_depth), clear.weights);
         const auto extinction = [](const shading_surface_properties& at) { return -metal::log(metal::max(at.transmission.rgb, FLT_MIN)) / at.transmission_depth; };
         const bool absorbing = metal::min(first.transmission_depth, second.transmission_depth) > 0.0F;
         const float3 cleared = absorbing ? metal::exp(-depth * clear.mean(extinction(first), extinction(second))) : clear.mean(first.transmission.rgb, second.transmission.rgb);
@@ -413,7 +418,7 @@ struct Highlight {
             .scattering = clear.mean(first.scattering, second.scattering),
             .transmission_depth = depth,
             .dispersion = clear.mean(first.dispersion, second.dispersion),
-            .thickness = seen.mean(first.thickness, second.thickness),
+            .thickness = mean_depth(float2(first.thickness, second.thickness), seen.weights),
             .thin_wall = seen.mean(first.thin_wall, second.thin_wall),
             .subsurface = tint(diffusing, carrying(opaque), first.subsurface, second.subsurface),
             .subsurface_radius = diffusing.mean(first.subsurface_radius, second.subsurface_radius),

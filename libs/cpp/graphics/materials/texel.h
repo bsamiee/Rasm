@@ -6,6 +6,7 @@
 #include "graphics/shading/surfaces/properties.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/surfaces/flakes.h"
+#include "graphics/shading/textures.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -357,6 +358,24 @@ static inline material_texel material_texel_unformed(void) {
 #undef UNBOUNDED
 
 #ifdef __METAL_VERSION__
+
+template <typename Texture>
+static inline auto texel_weights(const Texture texture, const float2 uv) -> float4 {
+    const float2 t = metal::fract(uv * float2(texture_extent(texture)) - 0.5F);
+    return float4(1.0F - t.x, t.xx, 1.0F - t.x) * float4(t.yy, 1.0F - t.yy);
+}
+
+template <typename Texture, typename... Slice>
+[[gnu::always_inline]] static inline auto sampled_properties(const Texture texture, const metal::sampler by, const float2 uv, const uint4 properties, const Slice... slice) -> float4 {
+    const float4 value = texture.sample(by, uv, slice..., metal::level(0.0F));
+    const auto lane = [&](const uint property, const float held, const auto& gather) {
+        return (property == material_property_thickness || property == material_property_transmission_depth) && held > 0.0F ? mean_depth(gather(), texel_weights(texture, uv)) : held;
+    };
+    return float4(lane(properties.x, value.x, [&] { return texture.gather(by, uv, slice..., int2(0), metal::component::x); }),
+        lane(properties.y, value.y, [&] { return texture.gather(by, uv, slice..., int2(0), metal::component::y); }),
+        lane(properties.z, value.z, [&] { return texture.gather(by, uv, slice..., int2(0), metal::component::z); }),
+        lane(properties.w, value.w, [&] { return texture.gather(by, uv, slice..., int2(0), metal::component::w); }));
+}
 
 #define VALUE_ROW(name, number, lanes, source, sources, expression, ...) property == material_property_##name ? expression:
 

@@ -187,7 +187,7 @@ material_exchanged(const material_texel texel, const packed_float3 glow) {
         .coat_index = surface.coat_ior,
         .coat_roughness = coat_roughness,
         .depth = surface.transmission_depth,
-        .thickness = surface.thickness > 0.0F ? surface.thickness : surface.transmission_depth,
+        .thickness = surface.thickness,
         .dispersion = surface.dispersion,
         .film = surface.film_weight,
         .film_thickness = surface.film_thickness,

@@ -104,7 +104,7 @@ struct Terrazzo_floor {
         const auto cloven = [&]() __attribute__((always_inline)) {
             const uint index = chips.mineral(bed.element);
             const material_particle_kind rock = chips.parts.first[index].kind;
-            const Particle_mineral stone = chips.surface({.stock = bed.stock, .element = bed.element}, rock);
+            const Particle_mineral stone = chips.surface({.stock = bed.stock, .element = bed.element}, rock, bed.surface);
             const float2 half_extent = float3(bed.unit.half_extent).xy;
             return bed
                 .with<&Surface_state::surface,

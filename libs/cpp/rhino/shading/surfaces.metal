@@ -331,7 +331,7 @@ template <uint... Map>
     const auto vary = [&](const uint packed, const metal::texture2d<float> map) {
         const auto sampled = [&] {
             const metal::uchar4 channels = as_type<metal::uchar4>(packed);
-            const float4 value = map.sample(smooth, shown.at, metal::level(0.0F));
+            const float4 value = sampled_properties(map, smooth, shown.at, uint4(channels));
             fill(channels.x, value.x);
             fill(channels.y, value.y);
             fill(channels.z, value.z);

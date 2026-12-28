@@ -443,7 +443,7 @@ typedef struct material_aggregate {
         return (*this)(bed, exposure, [](const thread Particle_mineral& stone, const thread Aggregate_sample&) __attribute__((always_inline)) { return stone; });
     }
 
-    auto surface(const Aggregate_sample& found, const material_particle_kind& stone, const float3 host = 0.0F) const -> Particle_mineral;
+    auto surface(const Aggregate_sample& found, const material_particle_kind& stone, const shading_surface_properties& bed, const float3 host = 0.0F) const -> Particle_mineral;
 
     auto mean(const Packed::Fines& fines, const float3 host) const -> Particle_mineral;
 
@@ -1534,7 +1534,8 @@ template <bool Clear, typename Rich, typename... Around>
 
 // --- [MINERAL_COMPOSITION]
 
-[[gnu::always_inline]] inline auto material_aggregate::surface(const Aggregate_sample& found, const material_particle_kind& stone, const float3 host) const -> Particle_mineral {
+[[gnu::always_inline]] inline auto material_aggregate::surface(
+    const Aggregate_sample& found, const material_particle_kind& stone, const shading_surface_properties& bed, const float3 host) const -> Particle_mineral {
     return by_reference<true>([&]() __attribute__((always_inline)) -> Particle_mineral {
         const uint4 words = pcg(uint4(found.element, 5U, 6U, 7U));
         const float4 draw = unit_draws(words);
@@ -1549,8 +1550,13 @@ template <bool Clear, typename Rich, typename... Around>
         };
         const Dual<2> share = stone.pitch > 0.0F ? figured() : Dual<2>();
         const material_constituent drawn = mixed(stone.lying(host, own.z), stone.figure, share.value).toned(float3(lognormal(stone.variety, normal_quantile(draw.w))));
+        const auto bedded = [&] {
+            const auto light = laid_over(drawn.matter().sheet(0.5F * found.breadth), drawn.bare(graphics::shading::sheet_light(bed)));
+            return drawn.matching(light, bed.thickness, float3(drawn.free_path), drawn.kept());
+        };
+        const bool embedded = found.breadth < INFINITY;
         const auto face = with<&shading_surface_properties::roughness, &shading_surface_properties::film_weight, &shading_surface_properties::film_thickness>(
-            drawn.filling(dielectric_surface(), found.breadth < INFINITY ? 0.5F * found.breadth : 0.0F),
+            (embedded ? bedded() : drawn).filling(dielectric_surface(), embedded ? bed.thickness : 0.0F),
             metal::saturate(drawn.roughness * lognormal(stone.roughness_variety, standard.x)),
             float(stone.nacre > 0.0F),
             stone.nacre * metal::mix(0.6F, 1.4F, draw.y));
@@ -1645,7 +1651,7 @@ template <typename Finish, typename... Around>
             const auto stony = [&]() __attribute__((always_inline)) {
                 const uint index = mineral(found.element, packing.grading.halvings(found.grade));
                 const material_particle_kind stone = parts.first[index].kind;
-                return finished(filled.state, surface(found, stone, bed.host), found, found.share, 2U + index);
+                return finished(filled.state, surface(found, stone, filled.state.surface, bed.host), found, found.share, 2U + index);
             };
             const Filled_face face = found.share.value > 0.0F ? stony() : Filled_face{.state = filled.state.with<&Surface_state::constituent_edge>(max(filled.state.constituent_edge, -found.edge))};
             const float lit = binder.local_visibility * (1.0F - packed.shade * metal::saturate(1.0F - (found.share + found.vacancy).value));

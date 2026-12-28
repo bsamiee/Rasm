@@ -236,6 +236,35 @@ TEST_CASE("A sun drawn into a panorama leaves it as a lamp, with the light it ha
     CHECK_THAT(lit(60, 0)[0], WithinRel(std::numbers::pi_v<float> * aeronet_sun_over_sky, 0.05F));
 }
 
+TEST_CASE("A grain bed beside a solid lets no light through at any share", "[gpu][materials][lighting]") {
+    const Bench bench;
+    const auto room = bench.lighting({.backdrop = {.sky = {1, 1, 1}, .ground = 1, .horizon_width = 0.1F, .softbox_width = 0.1F}});
+    const auto black = changed([](auto& surface) {
+        surface.subsurface = {0, 0, 0, 1};
+        surface.specular = {};
+    });
+    constexpr test::material::Region tile{.texel = 0.002F, .width = 256, .height = 256, .row_mask = material_stored_rows(material_property_thickness)};
+    const auto light = [&](id<MTLTexture> rows) {
+        const material_surface surface{.texel = black, .rows = rows, .row_mask = tile.row_mask};
+        const material_shape shape{.surfaces = &surface, .surface_count = 1, .form = material_form_plane, .cells = 1, .size = {1, 1}};
+        auto shot = shot_from(simd_float3{0, 0, 1}, 0.25F, 1);
+        shot.sampling.method = material_method_shaded;
+        shot.centered = 1;
+        const auto pixels = bench.lit(shape, *room, shot);
+        return std::ranges::max(pixels | std::views::transform([](const auto& pixel) static { return pixel[0]; }));
+    };
+    const auto across = [&](float thickness) {
+        const std::array values{packed_float4{0, 0, 0.001F, 0}, packed_float4{0, 0, thickness, 0}};
+        return light(checked(bench.gpu.texture(MTLSizeMake(2, 1, 1), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{values}), {.slices = 1U})));
+    };
+    REQUIRE(across(0.001F) > 0.5F);
+    CHECK_THAT(across(0), WithinAbs(0, std::numeric_limits<float>::epsilon()));
+    const auto program = checked(bench.library.program(checked(bench.library.chain("material_units/random_rubble+material_rock/sandstone+material_pointing/rubble_lime"))));
+    const auto bed = checked(bench.gpu.texture(MTLSizeMake(tile.width, tile.height, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, {}, {.slices = 1U}));
+    checked(test::material::bake(*program, tile, bed));
+    CHECK_THAT(light(bed), WithinAbs(0, std::numeric_limits<float>::epsilon()));
+}
+
 TEST_CASE("Light entering dark stone crosses the relief before it comes out again", "[gpu][materials][lighting]") {
     const Bench bench;
     const auto room = bench.lighting({.backdrop = {.sky = {1, 1, 1}, .ground = 1, .horizon_width = 0.1F, .softbox_width = 0.1F}});

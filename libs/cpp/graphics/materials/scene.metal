@@ -694,12 +694,8 @@ auto strand_patch(const device material_shape_instance& shape, const device mate
 auto row_at(const device material_part& part, const float2 place, const uint row) -> float4 {
     constexpr metal::sampler tiled(metal::filter::linear, metal::address::repeat);
     const uint slice = material_row_slice(part.varying, row);
-    return (part.varying >> row & 1UL) != 0UL ? part.rows.sample(tiled, place / float2(part.extent), slice, metal::level(0.0F)) : reinterpret_cast<const device float4*>(&part.uniform_texel)[row];
-}
-
-auto texel_weights(const device material_part& part, const float2 uv) -> float4 {
-    const float2 t = metal::fract(uv * float2(texture_extent(part.rows)) - 0.5F);
-    return float4(1.0F - t.x, t.xx, 1.0F - t.x) * float4(t.yy, 1.0F - t.yy);
+    const uint4 properties = row * 4U + uint4(0U, 1U, 2U, 3U);
+    return (part.varying >> row & 1UL) != 0UL ? sampled_properties(part.rows, tiled, place / float2(part.extent), properties, slice) : reinterpret_cast<const device float4*>(&part.uniform_texel)[row];
 }
 
 auto filter_slope_covariance(const device material_part& part, const float2 place, const uint row, const float2 mean) -> float3 {
@@ -707,7 +703,7 @@ auto filter_slope_covariance(const device material_part& part, const float2 plac
     const auto gathered = [&] {
         const uint slice = material_row_slice(part.varying, row);
         const float2 uv = place / float2(part.extent);
-        const float4 weight = texel_weights(part, uv);
+        const float4 weight = texel_weights(part.rows, uv);
         const float4 x = part.rows.gather(tiled, uv, slice, int2(0), metal::component::y) - mean.x;
         const float4 y = part.rows.gather(tiled, uv, slice, int2(0), metal::component::z) - mean.y;
         const float xx = metal::dot(weight, x * x);
@@ -845,7 +841,7 @@ template <uint Rows = shaded_rows>
     const auto suspended = [&]() __attribute__((always_inline)) -> Shading_point {
         constexpr metal::sampler tiled(metal::filter::linear, metal::address::repeat);
         const float2 uv = patch.place / float2(part.extent);
-        const float4 areas = texel_weights(part, uv) * part.rows.gather(tiled, uv, material_row_slice(part.varying, sheet_row), int2(0), metal::component::z);
+        const float4 areas = texel_weights(part.rows, uv) * part.rows.gather(tiled, uv, material_row_slice(part.varying, sheet_row), int2(0), metal::component::z);
         const float4 weight = areas * safe_div(1.0F, metal::dot(areas, float4(1.0F)));
         const auto colored = [&](const uint row) {
             const uint slice = material_row_slice(part.varying, row);
