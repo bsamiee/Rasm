@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -162,26 +163,39 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
                 Entrance = component.Entrance,
                 Accessibility = component.Accessibility,
             },
-            Flex flex => flex with { Views = flex.Views.Map(Marked) },
-            Grid grid => grid with { Rows = grid.Rows.Map(row => row.Map(Marked)) },
-            List list => list with { Element = key => Marked(list.Element(key)) },
-            Scroll scroll => scroll with { Content = Marked(scroll.Content) },
-            Layers layers => layers with { Views = layers.Views.Map(Marked) },
-            Arranged arranged => arranged with { Views = arranged.Views.Map(Marked) },
-            Fitted fitted => fitted with { First = Marked(fitted.First), Others = fitted.Others.Map(Marked) },
-            Overflowing overflowing => overflowing with { Views = overflowing.Views.Map(Marked), Rest = hidden => Marked(overflowing.Rest(hidden)) },
             Opening opening => opening with {
                 Owner = Marked(opening.Owner),
                 Opened = new Lazy<View>(() => Presented(opening.Opened.Value.Styled(Appearance(state)), state, None)),
             },
-            Plotted plotted => plotted with {
-                Views = plotted.Views.Map(pinned => pinned with { View = Marked(pinned.View) }),
-                Crosshair = plotted.Crosshair.Map<Func<Nearest, View>>(draw => nearest => Marked(draw(nearest))),
-            },
             Text text when force => text with { Spans = Spans(text.Spans) },
             Mark { Figure: Figure.Label label } mark when force => mark with { Figure = label with { Spans = Spans(label.Spans) } },
-            Text or Mark or Glyph or Image or Native or Canvas => view,
+            Flex or Grid or List or Scroll or Layers or Arranged or Fitted or Overflowing or Plotted or Mark or Text or Glyph or Image or Native or Canvas => view.Mapped(Marked),
         };
         return force ? prepared.WithState(state) : prepared;
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class ViewChildren {
+    extension(View view) {
+        [Description("The view with every view that stands in it changed. What it opens and what a component builds stay as they are")]
+        internal View Mapped(Func<View, View> change)
+            => view switch {
+                View.Flex flex => flex with { Views = flex.Views.Map(change).Strict() },
+                View.Grid grid => grid with { Rows = grid.Rows.Map(row => row.Map(change).Strict()).Strict() },
+                View.List list => list with { Element = key => change(list.Element(key)) },
+                View.Scroll scroll => scroll with { Content = change(scroll.Content) },
+                View.Layers layers => layers with { Views = layers.Views.Map(change).Strict() },
+                View.Arranged arranged => arranged with { Views = arranged.Views.Map(change).Strict() },
+                View.Fitted fitted => fitted with { First = change(fitted.First), Others = fitted.Others.Map(change).Strict() },
+                View.Overflowing overflowing => overflowing with { Views = overflowing.Views.Map(change).Strict(), Rest = hidden => change(overflowing.Rest(hidden)) },
+                View.Opening opening => opening with { Owner = change(opening.Owner) },
+                View.Plotted plotted => plotted with {
+                    Views = plotted.Views.Map(placed => placed with { View = change(placed.View) }).Strict(),
+                    Crosshair = plotted.Crosshair.Map<Func<Nearest, View>>(draw => nearest => change(draw(nearest))),
+                },
+                View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Canvas or View.Component => view,
+            };
     }
 }

@@ -10,6 +10,7 @@ using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
@@ -184,5 +185,36 @@ internal static class ItemFaces {
                 .. item.Progress.Map<View>(static progress => new ProgressIndicator(progress) { Track = ValueTrack.Ring }).ToSeq(),
                 .. item.Note.Filter(_ => !compact).Map<View>(static note => new View.Text(note) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq(),
             ]) { Align = UnitPoint.Center };
+    }
+
+    extension(Interaction.Choose choose) {
+        [Description("Items side by side as the parts of one control, or below one another with a check mark each")]
+        internal View Segmented(PhysicalAxis axis, string name, Seq<(Key Key, View Face)> offered, Option<Behavior> behavior = default)
+            => choose.Drawn(member => new View.Flex(axis, offered.Map((row, index) => member(choose.Offered(axis == PhysicalAxis.Horizontal
+                ? row.Face with {
+                    Style = StyleRole.Button,
+                    BoxSizing = BoxSizing.Content with { Width = new Sizing.Share(Fraction.Clamped(1f / offered.Count)) },
+                }
+                : new View.Flex(PhysicalAxis.Horizontal,
+                    new View.Layers { Style = new(StyleRole.Checkmark) { States = choose.Current.Holds(row.Key) ? [StyleState.Chosen] : [] } }, row.Face) {
+                    Align = UnitPoint.Center,
+                    Accessibility = row.Face.Accessibility,
+                }, row.Key, index), row.Key))) {
+                Gap = Gap.Row,
+                Style = axis == PhysicalAxis.Horizontal && !offered.IsEmpty ? new(StyleRole.Segment) : ElementStyle.None,
+                Behavior = behavior.IfNone(Behavior.None),
+                Accessibility = new() { Label = name, Orientation = axis },
+            });
+
+        [Description("Says of an item whether it is chosen, and which of how many it is")]
+        internal View Offered(View face, Key key, int index)
+            => face with {
+                Accessibility = face.Accessibility with {
+                    Role = choose.Toggles ? Some(AccessibilityRole.CheckBox) : None,
+                    PositionInSet = index + 1,
+                    SetSize = choose.Keys.Count,
+                    Selected = choose.Current.Holds(key),
+                },
+            };
     }
 }

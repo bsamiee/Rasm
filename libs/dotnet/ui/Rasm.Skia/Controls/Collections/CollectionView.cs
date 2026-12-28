@@ -177,8 +177,10 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             Arrangement.Frames frames => new Filmstrip<T>(this, rows, frames).Build(context),
             Arrangement.Sheets sheets => new Sheets<T>(this, rows, sheets).Build(context),
             Arrangement.Gallery gallery => new Gallery<T>(this, rows, gallery).Build(context),
-            Arrangement.Icons => Segmented(rows, culture, static item => item.Face.Icon.Map<View>(static icon => new Glyph(icon)).IfNone(() => new Text(item.Face.Name))),
-            Arrangement.Line or Arrangement.Sentence => Segmented(rows, culture, static item => item.Faced().Stretched(PhysicalAxis.Horizontal)),
+            Arrangement.Icons => Segmented(rows, culture, static item => item.Face.Lined(TypeRole.Label, compact: true) with {
+                Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(item.Face.Name) },
+            }),
+            Arrangement.Line or Arrangement.Sentence => Segmented(rows, culture, static item => item.Faced()),
             Arrangement.Tabs => Tabbed(rows, culture),
             Arrangement.Table => new Table<T>(this, rows, Chooser(rows) with { Highlighted = toHashSet(Hover.ToSeq()) }).Grown(),
         };
@@ -192,10 +194,14 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     }
 
     private View Segmented(CollectionRows<T> rows, CultureInfo culture, Func<ItemViews<T>, View> faced)
-        => Chooser(rows).Drawn(member => new Flex(PhysicalAxis.Horizontal, rows.Rows.Map(row => {
+        => Chooser(rows).Segmented(PhysicalAxis.Horizontal, Items.Name, rows.Rows.Map(row => {
             ItemViews<T> item = new(this, rows, row, culture);
-            return member(faced(item) with { Behavior = Behavior.None with { Menu = item.Menu } }, row.Key);
-        })) { Behavior = Transfers(rows) });
+            View face = faced(item);
+            return (row.Key, face with {
+                Behavior = face.Behavior with { Menu = item.Menu },
+                Accessibility = new() { Label = item.Face.Name, Help = item.Help },
+            });
+        }), Transfers(rows));
 
     private View Tabbed(CollectionRows<T> rows, CultureInfo culture)
         => Chosen.Match<View>(
@@ -216,7 +222,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 Hovered = Hovering(rows.Find),
                 Activated = Activating(rows.Find),
             },
-            None: () => new Flex(PhysicalAxis.Horizontal, rows.Rows.Map<View>(static row => new Text(row.Item.Face.Name))));
+            None: () => Segmented(rows, culture, static item => item.Faced()));
 
     // --- [COLUMNS]
 

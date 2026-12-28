@@ -77,20 +77,12 @@ public sealed record LivePicture(ItemPicture.Live Picture) : View.Component {
             Image image => image with { Rules = Merged(image.Rules) },
             ImageView viewer => viewer with { Rules = Merged(viewer.Rules) },
             ImageComparison comparison => comparison with { Rules = Merged(comparison.Rules) },
-            Flex flex => flex with { Views = flex.Views.Map(Placed).Strict() },
-            Grid grid => grid with { Rows = grid.Rows.Map(row => row.Map(Placed).Strict()).Strict() },
             Layers layers => layers with {
                 Views = layers.Views.Map((child, index) => index is 0 || child.BoxSizing is { Width.Stretches: true, Height.Stretches: true }
                     ? Filled(child) : Placed(child)).Strict(),
             },
-            Opening opening => opening with { Owner = Filled(opening.Owner) },
-            List list => list with { Element = key => Placed(list.Element(key)) },
-            Scroll scroll => scroll with { Content = Placed(scroll.Content) },
-            Arranged arranged => arranged with { Views = arranged.Views.Map(Placed).Strict() },
-            Fitted fitted => fitted with { First = Filled(fitted.First), Others = fitted.Others.Map(Filled).Strict() },
-            Overflowing overflowing => overflowing with { Views = overflowing.Views.Map(Placed).Strict(), Rest = keys => Placed(overflowing.Rest(keys)) },
-            Plotted plotted => plotted with { Views = plotted.Views.Map(pin => pin with { View = Placed(pin.View) }).Strict() },
-            Text or Glyph or Mark or Native or Canvas or Component => view,
+            Opening or Fitted => view.Mapped(Filled),
+            Flex or Grid or List or Scroll or Arranged or Overflowing or Plotted or Mark or Text or Glyph or Native or Canvas or Component => view.Mapped(Placed),
         };
     }
 }

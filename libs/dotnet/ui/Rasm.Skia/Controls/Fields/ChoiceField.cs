@@ -144,36 +144,11 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
                     radial: static state => state.Radial()),
                 None: () => Arrangement.Match(Some: Arranged, None: Collapsed)).Showing(held) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
 
-        View Offer((Key Key, T Item) row, int index) {
-            View face = Choices<T>.Drawn(choices.Face(row.Item));
-            return face with {
-                Accessibility = face.Accessibility with {
-                    Role = multiple ? AccessibilityRole.CheckBox : AccessibilityRole.Radio,
-                    PositionInSet = index + 1,
-                    SetSize = keys.Count,
-                    Selected = selected.Contains(row.Key),
-                },
-            };
-        }
+        View Linear(PhysicalAxis axis) => choices.Rows.IsEmpty ? Empty
+            : choose.Segmented(axis, held.Name, choices.Rows.Map(row => (row.Key, Choices<T>.Drawn(choices.Face(row.Item)))));
 
-        View Linear(PhysicalAxis axis) => choices.Rows.IsEmpty ? Empty : choose.Drawn(member => new Flex(axis, choices.Rows.Map((row, index) => {
-            View face = Offer(row, index);
-            return member(axis == PhysicalAxis.Horizontal ? face with {
-                Style = StyleRole.Button,
-                BoxSizing = BoxSizing.Content with { Width = new Sizing.Share(Fraction.Clamped(1f / keys.Count)) },
-            } : new Flex(PhysicalAxis.Horizontal,
-                new Layers { Style = new(StyleRole.Checkmark) { States = selected.Contains(row.Key) ? [StyleState.Chosen] : [] } }, face) {
-                Align = UnitPoint.Center,
-                Accessibility = face.Accessibility,
-            }, row.Key);
-        })) {
-            Gap = Gap.Row,
-            Style = axis == PhysicalAxis.Horizontal ? new(StyleRole.Segment) : ElementStyle.None,
-            Accessibility = new() { Orientation = axis, Label = held.Name },
-        });
-
-        View Radial() => choose.Drawn(member => new Plotted(PlotPlane.Polar.Unit,
-            choices.Rows.Map((row, index) => new Positioned(new Vector2((float)index / keys.Count, 1f), member(Offer(row, index), row.Key)))) {
+        View Radial() => choose.Drawn(member => new Plotted(PlotPlane.Polar.Unit, choices.Rows.Map((row, index) => new Positioned(new Vector2((float)index / keys.Count, 1f),
+            member(choose.Offered(Choices<T>.Drawn(choices.Face(row.Item)), row.Key, index), row.Key)))) {
             BoxSizing = BoxSizing.Content with { Aspect = PlotPlane.Polar.Unit.Aspect },
             Accessibility = new() { Label = held.Name },
         });
