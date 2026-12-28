@@ -228,10 +228,11 @@ internal static class RenderPicture {
         (Picture light, EffectContext scene) = graph.LightStep;
         Picture basePicture = graph.Root.Converted(graph.Context.Encoding, context.Encoding);
         return (new Picture.Positional(basePicture, new PositionalOperation.Contours(light.Converted(scene.Encoding, new ColorEncoding(context.Working, new Transfer.Linear())),
-            context.Working, context.Encoded(stops.Above), context.Encoded(s_white), context.Encoded(s_burn), stops.Step,
-            Saturation: 0.35f, Dim: 0.82f, LineWidth: 0.62f, ZeroWidth: 1.05f, LineOpacity: 0.86f, HatchPitch: 9f, BurnOpacity: 0.55f,
-            BurnStops: Some(stops.BurnStops)) {
-            Hatch = HatchGeometry.Default with { Normal = UnitsNet.Angle.FromDegrees(-45d), Duty = Fraction.Clamped(0.29f), FilterWidth = 1f },
+            context.Working, context.Encoded(stops.Above), context.Encoded(s_white), stops.Step,
+            Saturation: 0.35f, Dim: 0.82f, LineWidth: 0.62f, ZeroWidth: 1.05f, LineOpacity: 0.86f) {
+            Burn = Some((stops.BurnStops, new OverlayHatch(context.Encoded(s_burn), 9f, 0.55f) {
+                Normal = UnitsNet.Angle.FromDegrees(-45d), Duty = Fraction.Clamped(0.29f), FilterWidth = 1f,
+            })),
         }), Reading.Pure(unit).As());
     }
 
