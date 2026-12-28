@@ -88,20 +88,17 @@
         "old_letter": { "source": "Wear and grime estimated", "base": "worn_letter", "face": "handled_paper", "seed": 9 },
         "road_map": {
             "source": "Panels of 100 by 135 mm. Face lost within 1.3 mm of a crossing against 6 to 13 mm away: 0.96 to 0.56, 0.84 to 0.18, 0.61 to 0.24, from the scans of worn folds",
+            "base": "letter",
             "folds": [
                 { "name": "panels", "from": [0.0, 0.0], "to": [0.0, 1.0], "angle": 3.1416, "radius": 0.00025, "pitch": 0.1, "wear": 0.45, "band": 0.0008, "crossing": "turning" },
                 { "name": "rows", "from": [0.0, 0.0], "to": [1.0, 0.0], "angle": 3.1416, "radius": 0.0002, "pitch": 0.135, "wear": 0.55, "band": 0.0009, "crossing": "turning" }
             ],
             "center": [0.05, 0.0675],
-            "memory": 0.8,
             "opening": 0.9,
             "wander": 0.00025,
             "wander_length": 0.05,
-            "companions": "fold_wrinkles",
             "companion_reach": 0.005,
-            "companion_gap": 0.0013,
-            "stiffness": { "base": "copy_paper", "crossing": 0.0045 },
-            "face": "paper",
+            "stiffness": { "crossing": 0.0045 },
             "split": "gash",
             "crossing_wear": 0.9,
             "rupture": 0.45,
@@ -161,6 +158,7 @@
             "seed": 4
         },
         "parcel": {
+            "base": "kraft_bag",
             "folds": [
                 { "name": "near_edge", "from": [0.0, 0.08], "to": [1.0, 0.08], "angle": 1.5708, "radius": 0.0008, "wear": 0.2, "band": 0.0012 },
                 { "name": "far_edge", "from": [0.0, 0.32], "to": [1.0, 0.32], "angle": 1.5708, "radius": 0.0008, "wear": 0.2, "band": 0.0012 },
@@ -168,16 +166,12 @@
                 { "name": "flap", "from": [0.09, 0.085], "to": [0.17, 0.165], "angle": 3.1416, "radius": 0.0003, "taper": 0.02, "wear": 0.1, "band": 0.0006 },
                 { "name": "far_flap", "from": [0.09, 0.315], "to": [0.17, 0.235], "angle": 3.1416, "radius": 0.0003, "taper": 0.02, "wear": 0.1, "band": 0.0006 }
             ],
-            "memory": 0.75,
             "opening": 0.82,
             "wander": 0.0004,
             "wander_length": 0.06,
-            "companions": { "base": "fold_wrinkles", "length": 0.014, "width": 0.001, "depth": 6e-5, "density": 0.35 },
+            "companions": { "length": 0.014, "width": 0.001, "depth": 6e-5, "density": 0.35 },
             "companion_reach": 0.008,
-            "companion_gap": 0.0013,
             "crushing": { "size": 0.12, "ratio": 0.58, "count": 4, "slope": 0.05, "evenness": 0.1, "patch": 0.2, "width": 0.0005, "wear": 0.1, "seed": 6 },
-            "stiffness": "kraft",
-            "face": "kraft",
             "crossing_wear": 0.3,
             "pressing": 0.4,
             "seed": 5
@@ -187,17 +181,16 @@
         "tissue": { "memory": 1.0, "crushing": { "size": 0.04, "ratio": 0.62, "count": 7, "slope": 0.24, "evenness": 0.5, "patch": 0.09, "width": 0.0002, "wear": 0.04, "seed": 7 }, "stiffness": "tissue", "face": "paper" },
         "foil": { "memory": 1.0, "crushing": "crushed_foil", "stiffness": "aluminum_foil", "face": "foil" },
         "chocolate_wrapper": {
+            "base": "foil",
             "folds": [
                 { "name": "bars", "from": [0.0, 0.0], "to": [0.0, 1.0], "angle": 1.5708, "radius": 0.0004, "pitch": 0.018, "band": 0.0003, "crossing": "turning" },
                 { "name": "rows", "from": [0.0, 0.0], "to": [1.0, 0.0], "angle": 1.5708, "radius": 0.0004, "pitch": 0.03, "band": 0.0003, "crossing": "turning" }
             ],
-            "memory": 1.0,
             "opening": 0.75,
             "wander": 0.0004,
             "wander_length": 0.02,
-            "crushing": { "base": "crushed_foil", "size": 0.02, "count": 6, "slope": 0.6, "evenness": 0.35, "patch": 0.03, "seed": 8 },
-            "stiffness": { "base": "aluminum_foil", "thickness": 9e-6 },
-            "face": "foil",
+            "crushing": { "size": 0.02, "count": 6, "slope": 0.6, "evenness": 0.35, "patch": 0.03, "seed": 8 },
+            "stiffness": { "thickness": 9e-6 },
             "pressing": 0.5,
             "seed": 6
         },

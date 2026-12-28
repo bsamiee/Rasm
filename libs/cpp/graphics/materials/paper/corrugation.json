@@ -12,12 +12,7 @@
         "washboard_c": { "source": "Liner over a C flute, sinking 10 to 100 um, Holmvall and Uesaka. 45 um chosen", "flutes": { "pitch": [0.00769, 0.0], "depth": -4.5e-5, "fillet": 0.0006 }, "unevenness": 0.2, "seed": 3 },
         "washboard_e": { "source": "Liner over an E flute, 15 um chosen from the same range", "flutes": { "pitch": [0.00345, 0.0], "depth": -1.5e-5, "fillet": 0.0004 }, "unevenness": 0.2, "seed": 5 }
     },
-    "material_flute": {
-        "a": { "source": "Medium of 0.2 mm assumed", "flutes": "a_flute", "caliper": 0.0002 },
-        "b": { "base": "a", "flutes": "b_flute" },
-        "c": { "base": "a", "flutes": "c_flute" },
-        "e": { "source": "Medium of 0.17 mm assumed", "flutes": "e_flute", "caliper": 0.00017 }
-    },
+    "material_flute": { "a": { "source": "Medium of 0.2 mm assumed", "flutes": "a_flute", "caliper": 0.0002 }, "b": { "base": "a", "flutes": "b_flute" }, "c": { "base": "a", "flutes": "c_flute" }, "e": { "source": "Medium of 0.17 mm assumed", "flutes": "e_flute", "caliper": 0.00017 } },
     "material_board_edge": {
         "single_wall_c": { "source": "C flute between liners of 0.25 mm, assumed", "walls": ["c"], "liner": 0.00025, "squeezed": 0.08, "recess": 0.012, "fray": 2.5e-5, "medium": [0.36, 0.24, 0.14], "seed": 1 },
         "double_wall_bc": { "source": "B over C flute, liners of 0.25 mm assumed", "base": "single_wall_c", "walls": ["b", "c"], "squeezed": 0.06, "seed": 2 },
