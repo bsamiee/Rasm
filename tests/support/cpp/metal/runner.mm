@@ -35,6 +35,7 @@
 #include "bench/results.hxx"
 #include "bench/runner.hxx"
 #include "buffer.hxx"
+#include "compute.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/scheduling/outcome.hxx"
@@ -280,7 +281,8 @@ auto run_plan(benchmark::State& state, Extent extent, const Work& work, std::fil
         constexpr auto most_repeats = 256.0;
         const id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         const id<MTL4CommandQueue> commands = [device newMTL4CommandQueue];
-        const scheduling_opening opening{.kept = work.renewed ? 1U : 0U};
+        NSString* const script = test::metal::pipeline_script();
+        const scheduling_opening opening{.script = script.fileSystemRepresentation, .kept = work.renewed ? 1U : 0U};
         std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_close>> session{};
         const auto opened =
             commands != nil ? call<graphics_session_open>(commands, &opening, std::out_ptr(session)) : std::expected<void, std::string>{std::unexpect, "Cannot create a Metal command queue"};

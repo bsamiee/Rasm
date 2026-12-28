@@ -19,6 +19,7 @@
 
 #include "graphics/simulation/fluids/flow.h"
 #include "graphics/simulation/world.h"
+#include "metal/compute.hxx"
 #include "metal/compute_harness.hxx"
 
 namespace test::simulation {
@@ -48,7 +49,9 @@ struct Library {
     metal::Compute_harness gpu = metal::checked(metal::Compute_harness::open({}));
     std::unique_ptr<simulation_library, void (*)(simulation_library*)> held = [this] {
         const scheduling_shaders shaders{.path = SIMULATION_SHADERS, .bytes = nullptr, .size = 0U};
-        return made(simulation_library_open, simulation_library_destroy, [gpu.device() newMTL4CommandQueue], &shaders, 1UZ, nullptr);
+        NSString* const script = metal::pipeline_script();
+        const scheduling_opening opening{.script = script.fileSystemRepresentation};
+        return made(simulation_library_open, simulation_library_destroy, [gpu.device() newMTL4CommandQueue], &shaders, 1UZ, &opening);
     }();
 
     template <std::regular_invocable<NSUInteger, NSUInteger> Texel>
