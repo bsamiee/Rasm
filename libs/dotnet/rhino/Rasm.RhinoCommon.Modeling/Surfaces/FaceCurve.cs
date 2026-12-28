@@ -14,6 +14,20 @@ public sealed record SurfaceSolution(Seq<SurfaceNode> Nodes, Seq<(int Input, int
     public Option<NurbsCurve> Fitted => Values.Head;
 }
 
+[SmartEnum]
+public sealed partial class SurfaceMapping {
+    public static readonly SurfaceMapping Pushup = new(static (surface, curve, span, tolerance) => Calls.Many<Curve>(() => [surface.Pushup(curve, tolerance, span)]));
+    public static readonly SurfaceMapping Pullback = new(static (surface, curve, span, tolerance) => Calls.Many<Curve>(() => [surface.Pullback(curve, tolerance, span)]));
+    public static readonly SurfaceMapping PullToFace = new(static (surface, curve, span, tolerance) => surface is BrepFace face
+        ? (from piece in span == curve.Domain ? IO.pure(curve) : Scopes.Acquired(Calls.Of(() => curve.Trim(span)))
+           from pulled in Calls.Many(() => Curve.PullToBrepFace(piece, face, tolerance))
+           select pulled).Bracket()
+        : IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.Mismatched, (surface.ObjectType, ComponentIndexType.BrepFace))));
+
+    [UseDelegateFromConstructor]
+    internal partial IO<Seq<Curve>> Mapped(Surface surface, Curve curve, Interval span, double tolerance);
+}
+
 public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
     public sealed record Geodesic(Point2d From, Point2d To) : FaceCurve;
 
@@ -88,21 +102,12 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
         public bool Trimmed { get; init; } = true;
     }
 
-    public sealed record Lifted(Curve Parameters) : FaceCurve {
+    public sealed record Mapped(Curve Curve, SurfaceMapping Mapping) : FaceCurve {
         public Option<Interval> Domain { get; init; }
     }
-
-    public sealed record Pullback(Curve Space) : FaceCurve {
-        public Option<Interval> Domain { get; init; }
-    }
-
-    public sealed record Pulled(Curve Space) : FaceCurve;
 
     public IO<Shapes<Curve>> Run(Conditions conditions, Surface surface) {
         static IO<Shapes<Curve>> One(IO<Curve> made) => made.Map(static curve => new Shapes<Curve>(curve));
-        IO<Shapes<Curve>> Mapped(Curve curve, Option<Interval> domain, Func<Curve, double, Interval, Curve?> map)
-            => One(IO.lift(() => curve.Subdomain(domain)).Bind(span => Calls.Of(() => map(curve, conditions.Tolerances.Absolute, span))));
-
         IO<Curve> Fit(Seq<Point2d> points, bool periodic)
             => Calls.Of<Curve>(() => NurbsSurface.CreateCurveOnSurface(surface, points, conditions.Tolerances.Absolute, periodic));
         IO<Curve> Solve(Spline path) => path.Created(surface, conditions.Tolerances.Absolute);
@@ -118,9 +123,7 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
                select curve;
 
         return Calls.OnGeometry(this switch {
-            Lifted lifted => [surface, lifted.Parameters],
-            Pullback pulled => [surface, pulled.Space],
-            Pulled pulled => [surface, pulled.Space],
+            Mapped mapped => [surface, mapped.Curve],
             Through or ThroughParameters or Spline or Geodesic or Fitted or IsoCurves => [surface],
         }, this switch {
             IsoCurves iso =>
@@ -131,9 +134,8 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
                     _ => Calls.Of(() => surface.IsoCurve(across, at)).Map(static curve => Seq(curve)),
                 })))
                 select Shapes<Curve>.Sourced(pieces, static made => new Shapes<Curve>(made)),
-            Pulled pulled => surface is BrepFace face
-                ? Calls.Many(() => Curve.PullToBrepFace(pulled.Space, face, conditions.Tolerances.Absolute)).Map(static curves => new Shapes<Curve>(curves))
-                : IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, (surface.ObjectType, ComponentIndexType.BrepFace))),
+            Mapped { Curve: var curve, Mapping: var mapping, Domain: var domain } => IO.lift(() => curve.Subdomain(domain))
+                .Bind(span => mapping.Mapped(surface, curve, span, conditions.Tolerances.Absolute)).Map(static curves => new Shapes<Curve>(curves)),
             Geodesic path => One(
                 from start in IO.lift(() => surface.Within(path.From, 0))
                 from end in IO.lift(() => surface.Within(path.To, 1))
@@ -141,8 +143,6 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
                 from shortest in Calls.Of(() => surface.ShortPath(start, end, conditions.Tolerances.Absolute))
                 select shortest),
             Through through => One(Calls.Of<Curve>(() => surface.InterpolatedCurveOnSurface(through.Points, conditions.Tolerances.Absolute))),
-            Lifted lifted => Mapped(lifted.Parameters, lifted.Domain, surface.Pushup),
-            Pullback pull => Mapped(pull.Space, pull.Domain, surface.Pullback),
             ThroughParameters { Points.Count: < 2 } path => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, path.Points.Count)),
             ThroughParameters { Refinements.IsEmpty: true } path =>
                 One(Parameters(path).Bind(points => Calls.Of<Curve>(() =>

@@ -12,14 +12,17 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public readonly union SurfaceOffset(double, (double MinMin, double MinMax, double MaxMin, double MaxMax));
+
 public closed record SurfaceEdit : GeometryEdit<Surface> {
     public sealed record Extend(IsoStatus Side, double Length) : SurfaceEdit {
         public bool Smoothed { get; init; } = true;
     }
 
-    public sealed record ExtendTo(SurfaceDirection Direction, Interval Domain) : SurfaceEdit;
-
-    public sealed record TrimTo(Interval U, Interval V) : SurfaceEdit;
+    public sealed record Cover : SurfaceEdit {
+        public Option<Interval> U { get; init; }
+        public Option<Interval> V { get; init; }
+    }
 
     public sealed record Reparameterize(SurfaceDirection Direction, Interval Domain) : SurfaceEdit;
 
@@ -46,9 +49,7 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
         public Option<double> Accuracy { get; init; }
     }
 
-    public sealed record Offset(double Distance) : SurfaceEdit;
-
-    public sealed record OffsetVarying((double MinMin, double MinMax, double MaxMin, double MaxMax) Corners) : SurfaceEdit {
+    public sealed record Offset(SurfaceOffset Distance) : SurfaceEdit {
         public Seq<(Point2d At, double Distance)> Inner { get; init; }
     }
 
@@ -91,8 +92,12 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
     public override Step<Surface> Stepped(Conditions conditions)
         => this switch {
             Extend { Side: var side, Length: var length, Smoothed: var smoothed } => Modified(surface => surface.Extend(side, length, smoothed)),
-            ExtendTo { Direction: var direction, Domain: var domain } => Step.Of<Surface>(surface => surface.Extend(direction.Index, domain)),
-            TrimTo { U: var u, V: var v } => Modified(surface => surface.Trim(u, v)),
+            Cover { U: var u, V: var v } => Step.Then<Surface>(surface =>
+                from spans in IO.lift(() => Seq((Axis: 0, Kept: u.IfNone(surface.Domain(0))), (Axis: 1, Kept: v.IfNone(surface.Domain(1)))))
+                from reached in Calls.Accepted(() => spans.ForAll(span => surface.Domain(span.Axis).IncludesInterval(span.Kept)
+                    || surface.Extend(span.Axis, Interval.FromUnion(surface.Domain(span.Axis), span.Kept))))
+                from kept in spans.ForAll(span => surface.Domain(span.Axis) == span.Kept) ? IO.pure(surface) : Calls.Of(() => surface.Trim(spans[0].Kept, spans[1].Kept))
+                select kept),
             Reparameterize { Direction.Index: var axis, Domain: var domain } => Step.Write<Surface>(surface =>
                 IO.lift(Fault.Unless(domain is { IsValid: true, IsIncreasing: true }, RhinoReason.OutOfRange, domain))
                     .Bind(_ => Calls.Accepted(() => surface.SetDomain(axis, domain) && surface.Domain(axis) == domain))),
@@ -104,11 +109,10 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
                 Step.Then<Surface>(_ => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, this))),
             Fit { UDegree: var uDegree, VDegree: var vDegree, Accuracy: var accuracy } =>
                 Modified(surface => surface.Fit(uDegree, vDegree, accuracy.IfNone(conditions.Tolerances.Absolute))),
-            Offset { Distance: var distance } => Modified(surface => surface.Offset(distance, conditions.Tolerances.Absolute)),
-            OffsetVarying { Corners: var corners, Inner: var inner } => Modified(surface => inner.IsEmpty
-                ? surface.VariableOffset(corners.MinMin, corners.MinMax, corners.MaxMin, corners.MaxMax, conditions.Tolerances.Absolute)
-                : surface.VariableOffset(
-                    corners.MinMin, corners.MinMax, corners.MaxMin, corners.MaxMax, inner.Map(static row => row.At), inner.Map(static row => row.Distance), conditions.Tolerances.Absolute)),
+            Offset { Distance: double distance, Inner.IsEmpty: true } => Modified(surface => surface.Offset(distance, conditions.Tolerances.Absolute)),
+            Offset { Distance: double distance, Inner: var inner } => Raised(conditions.Tolerances.Absolute, (distance, distance, distance, distance), inner),
+            Offset { Distance: ValueTuple<double, double, double, double> corners, Inner: var inner } => Raised(conditions.Tolerances.Absolute, corners, inner),
+            Offset { Distance: null } => Step.Then<Surface>(static _ => IO.fail<Surface>(Fault.Of(RhinoReason.Missing, nameof(SurfaceOffset)))),
             Smooth { Smoothing: var smoothing } => smoothing.Surfaces,
             SoftMove { At: var at, Delta: var delta, UFalloff: var uFalloff, VFalloff: var vFalloff, FixEdges: var fixEdges } =>
                 Modified(surface => Surface.CreateSoftEditSurface(surface, at, delta, uFalloff, vFalloff, conditions.Tolerances.Absolute, fixEdges)),
@@ -132,6 +136,11 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
                     .Bind(nurbs => Calls.Of<Surface>(() => nurbs.MatchToCurve(side, target, end.IfNone(0d), interior.IfNone(0d), conditions.Tolerances.Absolute, levels)))
                     .Bracket())),
         };
+
+    private Step<Surface> Raised(double tolerance, (double MinMin, double MinMax, double MaxMin, double MaxMax) corners, Seq<(Point2d At, double Distance)> inner)
+        => Modified(surface => inner.IsEmpty
+            ? surface.VariableOffset(corners.MinMin, corners.MinMax, corners.MaxMin, corners.MaxMax, tolerance)
+            : surface.VariableOffset(corners.MinMin, corners.MinMax, corners.MaxMin, corners.MaxMax, inner.Map(static row => row.At), inner.Map(static row => row.Distance), tolerance));
 
     private static Step<Surface> Converted(Func<NurbsSurface, IO<Unit>> change) => Step.Then<Surface>(surface => surface.Nurbs.Bind(nurbs => change(nurbs).Map(Surface (_) => nurbs)).BracketFail());
 }

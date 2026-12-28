@@ -105,7 +105,7 @@ public sealed class SweepTests {
             sampled.Swap(static _ => Some(RhinoApp.IsOnMainThread));
             return double.NaN;
         });
-        ProfilePlacing.Driven placing = new(Plane.WorldXY, new Spacing.Count(2)) { Placement = new LawPlacement { Scale = scale } };
+        ProfilePlacing.Repeated placing = new(Plane.WorldXY, new Spacing.Count(2)) { Placement = new LawPlacement { Scale = scale } };
         Fin<Shapes<Brep>> result = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in IO.lift(() => doc.Objects.AddBrep(box))
             let brep = Assert.IsType<Brep>(doc.Objects.FindGeometry(id))
@@ -122,7 +122,7 @@ public sealed class SweepTests {
         using LineCurve path = new(new Line(Point3d.Origin, new Point3d(0, 0, 8)), 10d, 18d);
         using LineCurve upper = new(new Point3d(-3, 0, 6), new Point3d(3, 0, 6));
         using LineCurve lower = new(new Point3d(-2, 0, 2), new Point3d(2, 0, 2));
-        Sweep.OnRail sweep = new(new Rail(path)) { Placing = new ProfilePlacing.At([16d, 0.25d]) };
+        Sweep.OnRail sweep = new(new Rail(path)) { Placing = Seq(16d, 0.25d) };
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(sweep.Run(ModelGrid.Model, [upper, lower]), RhinoReason.OutOfRange);
         Assert.Equal(Some(1), fault.Index);
     }
@@ -133,7 +133,7 @@ public sealed class SweepTests {
         using LineCurve right = new(new Point3d(4, 0, 0), new Point3d(4, 0, 8));
         using LineCurve lower = new(left.PointAtStart, right.PointAtStart);
         using LineCurve upper = new(left.PointAtEnd, right.PointAtEnd);
-        Sweep.OnRails sweep = new(left, right) { Placing = new ProfilePlacing.OnBoth([(left.Domain.T0, right.Domain.T0)]) };
+        Sweep.OnRails sweep = new(left, right) { Placing = Seq((left.Domain.T0, right.Domain.T0)) };
         _ = await Expect.FailReasonAsync(sweep.Run(ModelGrid.Model, [lower, upper]), RhinoReason.Mismatched);
     }
 
@@ -151,7 +151,7 @@ public sealed class SweepTests {
                 double t = index / (count - 1d);
                 return (a.ParameterAt(first && index == bad ? outside : t), b.ParameterAt(!first && index == bad ? outside : t));
             });
-            Sweep.OnRails sweep = new(left, right) { Placing = new ProfilePlacing.OnBoth(pairs) };
+            Sweep.OnRails sweep = new(left, right) { Placing = pairs };
             Fault<RhinoReason> fault = await Expect.FailReasonAsync(sweep.Run(ModelGrid.Model, pairs.Map<Curve>(_ => section)), RhinoReason.OutOfRange);
             Assert.Equal(Some(bad), fault.Index);
         }, iter: 32);
@@ -159,14 +159,14 @@ public sealed class SweepTests {
     [Fact]
     public async Task AnEmptyListOfExplicitStationsCannotStandInForAProfile() {
         using LineCurve path = new(Point3d.Origin, new Point3d(0, 0, 8));
-        _ = await Expect.FailReasonAsync(new ProfilePlacing.At([]).WithProfiles(ModelGrid.Model, new Rail(path), [], static (profiles, _) => IO.pure(profiles.Count)), RhinoReason.Mismatched);
+        _ = await Expect.FailReasonAsync(new ProfilePlacing(Seq<double>()).WithProfiles(ModelGrid.Model, new Rail(path), [], static (profiles, _) => IO.pure(profiles.Count)), RhinoReason.Mismatched);
     }
 
     [Fact]
     public async Task ADrivingPatternThatPlacesNoSectionsRefusesTheSweep() {
         using LineCurve path = new(Point3d.Origin, new Point3d(0, 0, 8));
         using ArcCurve section = new(new Circle(2d));
-        Sweep.OnRail sweep = new(new Rail(path)) { Placing = new ProfilePlacing.Driven(Plane.WorldXY, new Spacing.Parameters([])) };
+        Sweep.OnRail sweep = new(new Rail(path)) { Placing = new ProfilePlacing.Repeated(Plane.WorldXY, new Spacing.Parameters([])) };
         _ = await Expect.FailReasonAsync(sweep.Run(ModelGrid.Model, [section]), RhinoReason.Missing);
     }
 
@@ -191,7 +191,7 @@ public sealed class SweepTests {
         using LineCurve lower = new(left.PointAtStart, right.PointAtStart);
         using LineCurve upper = new(left.PointAtEnd, right.PointAtEnd);
         Sweep.OnRails sweep = new(left, right) { InParts = true };
-        ProfilePlacing pairs = new ProfilePlacing.OnBoth([(left.Domain.T0, right.Domain.T0), (left.Domain.T1, right.Domain.T1)]);
+        ProfilePlacing pairs = Seq((left.Domain.T0, right.Domain.T0), (left.Domain.T1, right.Domain.T1));
         await Assert.AllAsync([
             sweep with { Placing = pairs },
             sweep with { MaintainHeight = true },

@@ -17,7 +17,7 @@ public closed record SubDLoft : IOperation<Seq<Curve>, Shapes<SubD>> {
     }
 
     public sealed record OnRail(Rail Rail) : SubDLoft {
-        public ProfilePlacing Placing { get; init; } = new ProfilePlacing.AsDrawn();
+        public ProfilePlacing Placing { get; init; }
     }
 
     public sealed record OnRails(Curve First, Curve Second) : SubDLoft;
@@ -40,7 +40,7 @@ public closed record SubDLoft : IOperation<Seq<Curve>, Shapes<SubD>> {
                 Sections loft => IO.lift(Fault.Unless(loft.Divisions > 0, RhinoReason.OutOfRange, loft.Divisions))
                     .Bind(_ => Lowered(sections))
                     .Bind(profiles => Calls.Of(() => SubD.CreateFromLoft(profiles, Closed, Corners, loft.Creases, loft.Divisions))),
-                OnRail { Placing: ProfilePlacing.At or ProfilePlacing.OnBoth } or OnRail { Rail.Alignment: Alignment.Surface } =>
+                OnRail { Placing: Seq<double> or Seq<(double First, double Second)> } or OnRail { Rail.Alignment: Alignment.Surface } =>
                     IO.fail<SubD>(Fault.Of(RhinoReason.Unsupported, this)),
                 OnRail { Rail: var rail, Placing: var placing } =>
                     from frame in IO.lift(() => rail.ForSweep)

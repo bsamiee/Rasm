@@ -8,7 +8,7 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record EdgePick(BrepEdge Edge) {
+public sealed record ConnectedEdge(BrepEdge Edge) {
     public BlendContinuity Continuity { get; init; } = BlendContinuity.Tangency;
     public Option<BrepFace> Face { get; init; }
     public Option<Interval> Domain { get; init; }
@@ -29,7 +29,7 @@ public sealed record EdgePick(BrepEdge Edge) {
     internal Fin<(BrepFace Face, Interval Span, BlendContinuity Continuity)> Blend
         => (Side, Edge.Subdomain(Domain), Conversions.Known(Continuity)).Apply(static (face, span, continuity) => (face, span, continuity)).As();
 
-    public IO<Curve> Section(double at, EdgePick other, double otherAt)
+    public IO<Curve> Section(double at, ConnectedEdge other, double otherAt)
         => Calls.OnGeometry(Guides + other.Guides,
             from first in IO.lift(() => Blend)
             from second in IO.lift(() => other.Blend)
@@ -37,18 +37,18 @@ public sealed record EdgePick(BrepEdge Edge) {
             from section in Calls.Of(() => Brep.CreateBlendShape(first.Face, Edge, at, Reversed, first.Continuity, second.Face, other.Edge, otherAt, other.Reversed, second.Continuity))
             select section);
 
-    internal static Fin<(BrepFace First, BrepFace Second)> Sides(EdgePick first, EdgePick second) => (first.Side, second.Side).Apply(static (one, two) => (First: one, Second: two)).As();
+    internal static Fin<(BrepFace First, BrepFace Second)> Sides(ConnectedEdge first, ConnectedEdge second) => (first.Side, second.Side).Apply(static (one, two) => (First: one, Second: two)).As();
 }
 
-public closed record EdgeJoint : IOperation<(EdgePick First, EdgePick Second), Shapes<Brep>> {
-    public sealed record Blend : EdgeJoint {
+public closed record EdgeConnection : IOperation<(ConnectedEdge First, ConnectedEdge Second), Shapes<Brep>> {
+    public sealed record Blend : EdgeConnection {
         public bool SameHeight { get; init; }
         public bool Refine { get; init; }
         public bool InteriorShapes { get; init; } = true;
         public Option<Vector3d> PlanarSections { get; init; }
     }
 
-    public sealed record Match(Continuity Continuity, Continuity OtherEnd) : EdgeJoint {
+    public sealed record Match(Continuity Continuity, Continuity OtherEnd) : EdgeConnection {
         public Seq<Curve> AdditionalTargets { get; init; }
         public bool Average { get; init; }
         public bool ClosestPoints { get; init; }
@@ -58,19 +58,19 @@ public closed record EdgeJoint : IOperation<(EdgePick First, EdgePick Second), S
         public Option<double> RefineCurvature { get; init; }
     }
 
-    public sealed record Merge : EdgeJoint {
+    public sealed record Merge : EdgeConnection {
         [Range(0d, 1d)] public double Roundness { get; init; } = 1d;
         public bool Smooth { get; init; } = true;
         public Option<(Point2d First, Point2d Second)> Picks { get; init; }
     }
 
-    public sealed record Connect : EdgeJoint {
+    public sealed record Connect : EdgeConnection {
         public Option<(Point3d First, Point3d Second)> Picks { get; init; }
     }
 
-    public sealed record Join : EdgeJoint;
+    public sealed record Join : EdgeConnection;
 
-    public IO<Shapes<Brep>> Run(Conditions conditions, (EdgePick First, EdgePick Second) subject)
+    public IO<Shapes<Brep>> Run(Conditions conditions, (ConnectedEdge First, ConnectedEdge Second) subject)
         => Calls.OnGeometry([.. subject.First.Guides, .. subject.Second.Guides, .. this is Match matching ? matching.AdditionalTargets : Seq<Curve>()], this switch {
             Blend blend =>
                 from first in IO.lift(() => subject.First.Blend)
@@ -121,7 +121,7 @@ public closed record EdgeJoint : IOperation<(EdgePick First, EdgePick Second), S
                 }))
                 .Map(static merged => Seq(merged)),
             Connect { Picks: var picks } => IO.lift(() => Fault.Unless(picks.ForAll(static held => held.First.IsValid && held.Second.IsValid), RhinoReason.Invalid, picks)
-                    .Bind(_ => EdgePick.Sides(subject.First, subject.Second)))
+                    .Bind(_ => ConnectedEdge.Sides(subject.First, subject.Second)))
                 .Bind(faces => Shapes<Brep>.Accepted(() => picks.Match<(bool, Seq<Brep?>)>(
                     Some: held => (
                         Brep.ExtendBrepFacesToConnect(faces.First, held.First, faces.Second, held.Second, conditions.Tolerances.Absolute, conditions.Tolerances.Angle,
