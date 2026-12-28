@@ -32,7 +32,7 @@ public sealed record Sea : IEffect<Sea> {
     [Description("Color, clearness and foam of the water")]
     public WaterLook Look { get; init; } = WaterLook.Sea;
 
-    [Description("Light the waves focus on the bed and in shafts above it. The center lies on the first two axes of the world")]
+    [Description("Waves focus light from the first distant lamp above the horizon. For a positive size the center is in world x and y. Zero follows the visible bed or repeats the wave tile without local ripples")]
     public WaterGathering Gathering { get; init; } = WaterGathering.Net;
 
     [Description("Number of the sea that raises it, among those given with the picture, counted from 1. The water is level without one")]
@@ -47,7 +47,7 @@ public sealed record Sea : IEffect<Sea> {
     [Description("Height of the still water in the world")]
     public UnitsNet.Length Level { get; init; }
 
-    [Description("Sun, moon and lamps that glitter on it"), MaxLength(16)]
+    [Description("Sun, moon and lamps that glitter on it"), MaxLength(WaterTypes.effect_water_most_lamps)]
     public Seq<EffectLamp> Lamps { get; init; }
 
     [Description("Steps a ray takes to the waves, and a reflection through the scene. More keep far crests whole"), Range(1, 128), Usual(12d, 48d)]
@@ -84,7 +84,7 @@ public sealed record Sea : IEffect<Sea> {
 [Description("A scene with water in it. Linear Rec.709")]
 public sealed record SeaView(Sea Settings, Picture Scene, Camera Camera) : PictureGenerator {
     public Option<Picture> Depth { get; init; }
-    [Description("Share of the light of its sun and moon that reaches each pixel, in red")] public Option<Picture> SunlightShare { get; init; }
+    [Description("Share of the strongest sun or moon reaching each pixel, with rainfall in alpha")] public Option<Picture> SunlightShare { get; init; }
     [Description("The waves, their foam and what else rides on them")] public Option<SeaRelief> Relief { get; init; }
     [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, shading_light_environment Environment)> Surroundings { get; init; }
     [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }

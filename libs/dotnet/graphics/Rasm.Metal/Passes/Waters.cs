@@ -15,10 +15,10 @@ internal static class Waters {
     internal static PlannedOperation Stated(SeaView sea)
         => PlannedOperation.Of(nameof(Planners.effect_water_plan), pins => Scene(sea, pins), effect_water_role.picture, [
             (effect_water_role.scene, sea.Scene), (effect_water_role.depth, sea.Depth), (effect_water_role.sunlight, sea.SunlightShare), (effect_water_role.whole, PictureCopies.WithMipmaps(sea.Whole)), (effect_water_role.whole_depth, sea.WholeDepth),
-            .. Seq(
-                (Role: effect_water_role.waves, Volume: sea.Relief.Map(static relief => relief.Waves)), (effect_water_role.foam, sea.Relief.Bind(static relief => relief.Foam).Map(static foam => foam.Ages)),
-                (effect_water_role.ripples, sea.Relief.Bind(static relief => relief.Ripples).Map(static ripples => ripples.Heights.Cells)),
-                (effect_water_role.surroundings, sea.Surroundings.Map(static around => around.Radiance))).Choose(static row => row.Volume.Map(volume => (row.Role, new PlannedSource(volume)))),
+            (effect_water_role.waves, PlannedSource.Of(sea.Relief.Map(static relief => relief.Waves))),
+            (effect_water_role.foam, PlannedSource.Of(sea.Relief.Bind(static relief => relief.Foam).Map(static foam => foam.Ages))),
+            (effect_water_role.ripples, PlannedSource.Of(sea.Relief.Bind(static relief => relief.Ripples).Map(static ripples => ripples.Heights.Cells))),
+            (effect_water_role.surroundings, PlannedSource.Of(sea.Surroundings.Map(static around => around.Radiance))),
         ]);
 
     private static unsafe effect_water_scene Scene(SeaView sea, PinnedMemory pins) {

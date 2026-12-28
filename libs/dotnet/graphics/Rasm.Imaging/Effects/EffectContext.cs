@@ -81,8 +81,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("What a host solves for an effect, by the id of the effect, at the moment of the picture that asks. An effect whose solve failed is left out of the picture, and the failure tells why")]
     public HashMap<Guid, Fin<Func<EffectContext, EffectSupply>>> Solved { get; init; }
 
-    [Description("Those of the effect drawn")]
-    internal EffectSupply Supply { get; init; } = new();
+    [Description("Volumes and seas for a single effect or sky. A chain takes each effect's supply from Solved")]
+    public EffectSupply Supply { get; init; } = new();
 
     [Description("Regions found in the picture, as the stones of a wall, which CoverageSource.Regions follows")]
     public Option<RegionMap> Regions { get; init; }
@@ -93,7 +93,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("Depths of the scene in meters from beside its camera, as a host drew them for EffectChain.Sights, each with the camera that saw it. One among the things of a scene takes in every side at once")]
     public HashMap<SceneSight, (Camera Camera, Picture Depth)> Sights { get; init; }
 
-    [Description("Sky drawn before, whose clouds shade the water and the ground of this effect")]
+    [Description("Sky drawn before, whose clouds and scene shadows shade the water and ground")]
     internal Option<SkyView> Above { get; init; }
 
     [Description("Shot the picture is a frame of. Where none is given, every frame is the picture in hand")]
@@ -209,17 +209,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
             return (Motion(seen, before), ShadingTypes.shading_motion_field_displacement(-seconds), seconds);
         })).As();
 
-    [Description("Share of the light of its sun that the clouds of a sky let through to each surface of the scene, and to open water or ground at a height")]
+    [Description("Light reaching the scene and open water or ground at a height, with rainfall in alpha")]
     internal Picture Sunlight(SkyView sky, UnitsNet.Length level)
-        => Generated(new Sunlight(sky with {
-            Settings = sky.Settings with { Night = None, Aurora = None },
-            Scene = None,
-            Depth = Guide(PlaneRole.Depth),
-            Faces = [],
-            Galaxy = None,
-            Electrons = None,
-            Energy = None,
-        }, level));
+        => Generated(new Sunlight(sky with { Depth = Guide(PlaneRole.Depth) }, level));
 
     [Description("Direction toward the sun of the scene")]
     internal Option<Vector3> Sun => Lights.Bind(static lights => lights.Sun.Map(static sun => sun.AsVector3()));

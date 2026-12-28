@@ -7,7 +7,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
-using UnitsNet;
 
 namespace Rasm.Metal;
 
@@ -25,7 +24,8 @@ public static class SkyLamps {
 
         [Description("Each sun and moon in sky order after air and clouds, at the camera or the origin when no camera is given")]
         public IO<Seq<EffectLamp.Distant>> Lamps(MetalRenderer renderer, EffectContext context)
-            => sky.Lights.IsEmpty ? IO.pure(Seq<EffectLamp.Distant>())
+            => sky.Clouds.IsEmpty ? IO.lift(() => sky.Lamps(context.Camera.Map(static camera => camera.ViewToWorld.Translation).IfNone(Vector3.Zero)))
+                : sky.Lights.IsEmpty ? IO.pure(Seq<EffectLamp.Distant>())
                 : from view in IO.lift(sky.Lighting(context with { Camera = context.Camera || Some(new Camera(Matrix4x4.Identity, new LensProjection.Equirectangular(context.Extent), None)) }))
                   from lights in renderer.Measured(Atmospheres.Lamps(view with { Shade = None }).Read<shading_light>())
                   select Distant(lights);
@@ -34,7 +34,7 @@ public static class SkyLamps {
     private static Seq<EffectLamp.Distant> Distant(ReadOnlyMemory<shading_light> lights)
         => toSeq(Range(0, lights.Length)).Map(index => {
             shading_light light = lights.Span[index];
-            return new EffectLamp.Distant(Atmospheres.Level(light.center), light.radiance) { Radius = Angle.FromRadians(light.angular_radius) };
+            return (EffectLamp.Distant)EffectLamp.Of(light with { center = Atmospheres.Level(light.center) });
         }).Strict();
 
     extension(Lightning lightning) {
@@ -43,10 +43,11 @@ public static class SkyLamps {
             => lightning.Seen(context).Map(bolt => {
                 using PinnedMemory pins = new();
                 effect_lightning stated = Bolts.Parameters(bolt, pins);
-                shading_light[] lights = new shading_light[most];
-                fixed (shading_light* first = lights)
-                    return toSeq(lights).Take((int)NativeMethods.effect_lightning_lamps_read(&stated, first, (nuint)most))
-                        .Map(static light => new EffectLamp.Tube(light.center - light.across, light.center + light.across, UnitsNet.Length.FromMeters(light.up.Length()), light.radiance)).Strict();
+                shading_light[] lights = new shading_light[int.Max(0, most)];
+                fixed (shading_light* first = lights) {
+                    int count = (int)NativeMethods.effect_lightning_lamps_read(&stated, first, (nuint)lights.Length);
+                    return toSeq(Range(0, count)).Map(index => (EffectLamp.Tube)EffectLamp.Of(lights[index])).Strict();
+                }
             });
     }
 }

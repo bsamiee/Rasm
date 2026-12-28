@@ -35,7 +35,7 @@ internal static class Atmospheres {
             from drawn in scope.Record(Stated(held.Sky, interval, curtains.Bind(static made => made.Find((uint)effect_aurora_role.light)).Bind(static light => light.As<IMTLTexture>())), held.Extent, destination)
             select unit, stable: !Remembers(sky));
 
-    private static bool Remembers(SkyView sky) => sky.Drawing.HalfLife > NodaTime.Duration.Zero;
+    private static bool Remembers(SkyView sky) => !sky.Settings.Clouds.IsEmpty && sky.Drawing.HalfLife > NodaTime.Duration.Zero;
 
     [Description("A sky with the time since it was drawn last and the light of its curtains")]
     internal static PlannedOperation Stated(SkyView sky, double interval = 0d, Option<IMTLTexture> aurora = default)
@@ -58,8 +58,12 @@ internal static class Atmospheres {
     private static Seq<(effect_sky_role Role, PlannedSource Source)> Shaped(SkyView sky)
         => [
             (effect_sky_role.shade, sky.Shade.Map(static shade => shade.Depth)),
-            .. sky.Settings.Clouds.Choose(static deck => deck.Grid).Distinct().Map(number => (effect_sky_role.cloud_textures + (number - 1u), new PlannedSource(sky.CloudGrids[(int)number - 1].Cells))),
+            .. sky.Settings.Clouds.Choose(static deck => deck.Grid).Distinct().Choose(number =>
+                Grid(sky, number).Map(grid => (effect_sky_role.cloud_textures + (number - 1u), new PlannedSource(grid.Cells)))),
         ];
+
+    private static Option<VolumeGrid> Grid(SkyView sky, uint number)
+        => number is > 0u and <= InternalMetalTypes.effect_cloud_most_textures ? sky.CloudGrids.At((int)number - 1) : None;
 
     internal static Fin<Work> Encode(FogLayer fog, PixelExtent extent) => Painted(fog).Map(painted => Work.Operation(painted, extent, static (held, _, _) => Veiled(held)));
 
@@ -79,7 +83,7 @@ internal static class Atmospheres {
                     count: (uint)decks.Count, lamp_count: (uint)sky.Settings.Lamps.Count, frame: unchecked((uint)long.CreateTruncating(double.Round(240d * sky.Time, MidpointRounding.ToEven))), interval: (float)interval) with {
                 lamps = pins.Of<shading_light>(sky.Settings.Lamps.Map(Upright).ToArray()),
                 decks = pins.Of<effect_cloud_deck>(decks.Map(deck => {
-                    Option<VolumeGrid> grid = deck.Grid.Map(number => sky.CloudGrids[(int)number - 1]);
+                    Option<VolumeGrid> grid = deck.Grid.Bind(number => Grid(sky, number));
                     field_picture reading = grid.Map(static held => held.Reading).IfNone(default(field_picture));
                     return deck.Parameters(working: Gamut.StandardRgb, pins: pins, volume_lane: reading.first, volume_scale: reading.scale, volume_z_up: grid.Exists(static held => held.Up.Z > 0.5f) ? 1u : 0u, paint_look_colors: default, paint_look_glow: default);
                 }).ToArray()),

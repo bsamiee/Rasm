@@ -147,12 +147,14 @@ public sealed record Sky : IEffect<Sky> {
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
+    private Seq<Option<string>> Faces => Discs ? Lights.Map(static light => light.Face) : [];
+
     public EffectNeeds Needs
-        => new EffectNeeds { Guides = [PlaneRole.Depth], Images = Lights.Choose(static light => light.Face) + Night.Bind(static night => night.Galaxy).ToSeq() + Aurora.Bind(static aurora => aurora.Current).ToSeq().Bind(static current => current.Picture.Cons(current.Energy.ToSeq())) }
+        => new EffectNeeds { Guides = [PlaneRole.Depth], Images = Faces.Somes() + Night.Bind(static night => night.Galaxy).ToSeq() + Aurora.Bind(static aurora => aurora.Current).ToSeq().Bind(static current => current.Picture.Cons(current.Energy.ToSeq())) }
             + (Clouds.Exists(static deck => deck.Moves) || Night.Exists(static night => night.Twinkle > 0f) || Aurora.Exists(static aurora => aurora.Moves) ? Clock.Needs : EffectNeeds.None);
 
     private Option<(int Lamp, SceneSight Sight)> Shadow
-        => ShadowCaster.Map(static number => number - 1).Bind(index => Lights.At(index).Map(light => (index, new SceneSight(new Vector4(light.Direction, 0f)) { Clear = true })));
+        => ShadowCaster.Filter(static number => number > 0).Bind(number => Lights.At(number - 1).Map(light => (number - 1, new SceneSight(new Vector4(light.Direction, 0f)) { Clear = true })));
 
     public Seq<SceneSight> Sights(EffectContext context) => Shadow.Map(static shadow => shadow.Sight).ToSeq();
 
@@ -187,19 +189,25 @@ public sealed record Sky : IEffect<Sky> {
     [Description("Air, clouds and shadows at the camera and time of the picture, without the pictures of the discs or night sky")]
     public Fin<SkyView> Lighting(EffectContext context) {
         CloudDrawing drawing = Drawing.IfNone(context.Live ? CloudDrawing.Live : CloudDrawing.Still);
-        Fin<Seq<Unit>> given = Clouds.Choose(static deck => deck.Grid).Traverse(number => Fault.Unless(number >= 1u && number <= context.Supply.Volumes.Count, ImagingReason.Missing, (nameof(CloudVolume), number))
-            .Bind(_ => Fault.Unless(context.Supply.Volumes[(int)number - 1] is { Reading.weight: 0u, Up: { Y: > 0.999f } or { Z: > 0.999f } }, ImagingReason.Unsupported, (nameof(CloudVolume), number)))).As();
-        return given.Bind(_ => context.View.Map(camera => new SkyView(this with { Night = None, Aurora = None },
-            context.Live && context.Time.IsSome ? drawing : drawing with { HalfLife = NodaTime.Duration.Zero }, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
-            Shade = Shadow.Bind(shadow => context.Sights.Find(shadow.Sight).Map(view => (shadow.Lamp, view.Camera, view.Depth))),
-            CloudGrids = context.Supply.Volumes,
-        }));
+        Seq<uint> numbers = Clouds.Choose(static deck => deck.Grid).Distinct().Strict();
+        return from camera in context.View
+               from grids in numbers.Traverse(number =>
+                   from found in Fault.Unless(number >= 1u && number <= context.Supply.Volumes.Count, ImagingReason.Missing, (nameof(CloudVolume), number))
+                   let grid = context.Supply.Volumes[(int)number - 1]
+                   from upright in Fault.Unless(grid is { Reading.weight: 0u, Up: { Y: > 0.999f } or { Z: > 0.999f } }, ImagingReason.Unsupported, (nameof(CloudVolume), number))
+                   select grid).As()
+               let decks = Clouds.Map(deck => deck.Body is CloudVolume volume ? deck with { Body = volume with { Grid = (uint)numbers.FindIndex(number => number == volume.Grid) + 1u } } : deck).Strict()
+               select new SkyView(this with { Night = None, Aurora = None, Clouds = decks },
+                   context.Live && context.Time.IsSome ? drawing : drawing with { HalfLife = NodaTime.Duration.Zero }, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
+                   Shade = Shadow.Bind(shadow => context.Sights.Find(shadow.Sight).Map(view => (shadow.Lamp, view.Camera, view.Depth))),
+                   CloudGrids = grids,
+               };
     }
 
     private Fin<SkyView> Seen(EffectContext context) {
         Option<AuroraCurrent> current = Aurora.Bind(static aurora => aurora.Current);
-        return (Lighting(context), Lights.Traverse(light => Pictured(light.Face)).As(), Pictured(Night.Bind(static night => night.Galaxy)), Pictured(current.Map(static held => held.Picture)), Pictured(current.Bind(static held => held.Energy)))
-            .Apply((view, faces, galaxy, electrons, energy) => view with { Settings = this, Faces = faces, Galaxy = galaxy, Electrons = electrons, Energy = energy }).As();
+        return (Lighting(context), Faces.Traverse(Pictured).As(), Pictured(Night.Bind(static night => night.Galaxy)), Pictured(current.Map(static held => held.Picture)), Pictured(current.Bind(static held => held.Energy)))
+            .Apply((view, faces, galaxy, electrons, energy) => view with { Settings = view.Settings with { Night = Night, Aurora = Aurora }, Faces = faces, Galaxy = galaxy, Electrons = electrons, Energy = energy }).As();
 
         Fin<Option<Picture>> Pictured(Option<string> path) => path.Traverse(file => context.Image(file).Map(static frame => Picture.Of(frame, s_light))).As();
     }
