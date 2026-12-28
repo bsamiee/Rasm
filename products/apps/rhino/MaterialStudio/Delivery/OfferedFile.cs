@@ -22,7 +22,7 @@ internal enum JointLines { ByScale, BothEdges, Middle }
 internal sealed record DeliverySettings {
     public int Texels { get; init; } = 2_048;
     public int Most { get; init; } = 4_096;
-    public TextureProfile Profile { get; init; } = TextureProfile.Separate;
+    public TextureSet Textures { get; init; } = TextureSet.Separate;
     public BakeSide Side { get; init; } = BakeSide.Front;
     public DrawingScale Drawn { get; init; } = DrawingScale.FromTerms(1, 20).ThrowIfFail();
     public JointLines Joints { get; init; }
@@ -51,7 +51,7 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
         => state.Finish.ToSeq().Bind(finish => Formats(state.Bench.Delivery).Map(format => new OfferedFile(format.Name, finish, Some(format), OnObject: true)));
 
     private static Seq<MaterialFormat> Formats(DeliverySettings asked) => MaterialFormat.Listed.Map(format => format switch {
-        TextureSet set => set with { Profile = asked.Profile },
+        TextureSet => asked.Textures,
         _ => format,
     });
 
@@ -67,18 +67,18 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
         };
 
     internal Fin<Seq<PropertyFidelity>> Lost(MaterialMaps maps)
-        => (Format.IsNone || (OnObject && DesignMaterial.Forming.IsFail) ? MaterialSampling.Losses.Of(maps) : Fin.Succ(Seq<PropertyFidelity>()), Format.Traverse(format => format.Fidelity(maps)).As()).Apply(static (host, file) =>
-            (host + file.IfNone([]).Filter(row => !host.Exists(held => held.Property == row.Property && held.Rule.Fidelity is Fidelity.Dropped)))
-                .Filter(static row => row.IsSeen && row.Rule.Fidelity is not Fidelity.Kept).Strict()).As();
+        => (Format.IsNone || (OnObject && DesignMaterial.Forming.IsFail) ? MaterialSampling.Losses(maps) : Fin.Succ(Seq<PropertyFidelity>()), Format.Traverse(format => format.Fidelity(maps)).As()).Apply(static (host, file) =>
+            (host + file.IfNone([]).Filter(row => !host.Exists(held => held.Property == row.Property && held.Fidelity is Fidelity.Dropped)))
+                .Filter(static row => row.IsSeen && row.Fidelity is not Fidelity.Kept).Strict()).As();
 
     private string Told(PropertyFidelity loss) {
-        string held = (loss.Rule.Fidelity is Fidelity.Dropped, string.Equals(loss.Reader, Name, StringComparison.Ordinal)) switch {
+        string held = (loss.Fidelity is Fidelity.Dropped, string.Equals(loss.Reader, Name, StringComparison.Ordinal)) switch {
             (true, true) => "Left out",
             (true, false) => $"Left out for {loss.Reader}",
             (false, true) => "Approximated",
             (false, false) => $"Approximated for {loss.Reader}",
         };
-        return loss.Rule.Reason.Map(reason => $"{held}: {reason}").IfNone(held);
+        return loss.Reason.Map(reason => $"{held}: {reason}").IfNone(held);
     }
 
     // --- [ROWS]
@@ -107,7 +107,7 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
             None: () => new Item<OfferedFile>(Name) { Progress = new Progress.Running(None) });
 
     internal static string Summary(Seq<PropertyFidelity> losses) {
-        (Seq<PropertyFidelity> near, Seq<PropertyFidelity> gone) = losses.Partition(static loss => loss.Rule.Fidelity is Fidelity.Approximated);
+        (Seq<PropertyFidelity> near, Seq<PropertyFidelity> gone) = losses.Partition(static loss => loss.Fidelity is Fidelity.Approximated);
         return (Named(gone), Named(near)) switch {
             ("", "") => "Keeps every property of this material",
             (var left, "") => $"Leaves out {left}",

@@ -82,7 +82,7 @@ public static class MaterialTexels {
     // --- [PROPERTIES]
 
     extension(MaterialProperty property) {
-        public MaterialChannel Channel => s_channels[property];
+        internal MaterialChannel Channel => s_channels[property];
 
         [Description("What a person reads")]
         public string Title => property.Channel.Title;

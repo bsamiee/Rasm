@@ -54,11 +54,7 @@ public sealed record MaterialMaps {
         _derived = memoUnsafe<MaterialProperty, LaneRange>(property => Range(property, [], static (_, value) => value));
     }
 
-    public Option<UnitsNet.Length> Pitch => Placement switch {
-        MapPlacement.Tile tile => tile.Width.Map(width => width / Extent.Width),
-        MapPlacement.Unwrapped map => map.Pitch,
-        MapPlacement.Constant => None,
-    };
+    public Option<UnitsNet.Length> Pitch => Placement.Pitched(Extent);
 
     // --- [CREATION]
 

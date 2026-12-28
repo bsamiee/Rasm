@@ -67,6 +67,44 @@ public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<
         };
     }
 
+    [Description("The same mesh with its frame worked into its positions, its normals and the order of its corners")]
+    public MeshBody Framed() {
+        Matrix4x4 frame = Frame;
+        Matrix4x4 turned = Matrix4x4.Invert(frame, out Matrix4x4 back) ? Matrix4x4.Transpose(back) : frame;
+        ReadOnlyMemory<uint> triangles = Mirrored(Triangles);
+        return frame.IsIdentity ? this : this with {
+            Frame = Matrix4x4.Identity,
+            Positions = MemoryMarshal.ToEnumerable(Positions).Select(at => Vector3.Transform(at, frame)).ToArray(),
+            Triangles = triangles,
+            Normals = new(MemoryMarshal.ToEnumerable(Normals.Values).Select(normal => Vector3.Normalize(Vector3.TransformNormal(normal, turned))).ToArray(), Mirrored(Normals.Indices)),
+            Coordinates = Coordinates with { Indices = Mirrored(Coordinates.Indices) },
+        };
+
+        ReadOnlyMemory<uint> Mirrored(ReadOnlyMemory<uint> corners)
+            => frame.GetDeterminant() >= 0f ? corners : Enumerable.Range(0, Triangles.Length).Chunk(3).SelectMany(static corner => new[] { corner[0], corner[2], corner[1] })
+                .Select(corner => corners.IsEmpty ? (uint)corner : corners.Span[corner]).ToArray();
+    }
+
+    [Description("Direction of rising u at each vertex of a mesh by vertex, with the side rising v lies on as its sign")]
+    public ReadOnlyMemory<Vector4> Tangents() {
+        (Vector3 Across, Vector3 Up)[] sums = new (Vector3 Across, Vector3 Up)[Positions.Length];
+        (ReadOnlyMemory<Vector3> positions, ReadOnlyMemory<Vector2> coordinates) = (Positions, Coordinates.Values);
+        foreach (uint[] corners in MemoryMarshal.ToEnumerable(Triangles).Chunk(3)) {
+            (int start, int next, int last) = ((int)corners[0], (int)corners[1], (int)corners[2]);
+            (Vector3 first, Vector3 second) = (positions.Span[next] - positions.Span[start], positions.Span[last] - positions.Span[start]);
+            (Vector2 near, Vector2 far) = (coordinates.Span[next] - coordinates.Span[start], coordinates.Span[last] - coordinates.Span[start]);
+            float turn = float.Sign((near.X * far.Y) - (far.X * near.Y));
+            foreach (uint corner in corners)
+                sums[corner] = (sums[corner].Across + (turn * ((first * far.Y) - (second * near.Y))), sums[corner].Up + (turn * ((second * near.X) - (first * far.X))));
+        }
+
+        return sums.Zip(MemoryMarshal.ToEnumerable(Normals.Values), static (sum, normal) => {
+            Vector3 across = sum.Across - (normal * Vector3.Dot(normal, sum.Across));
+            Vector3 tangent = Vector3.Normalize(across.LengthSquared() > 0f ? across : Vector3.Cross(normal, float.Abs(normal.X) < 0.9f ? Vector3.UnitX : Vector3.UnitY));
+            return new Vector4(tangent, Vector3.Dot(Vector3.Cross(normal, tangent), sum.Up) < 0f ? -1f : 1f);
+        }).ToArray();
+    }
+
     public Fin<PinnedMesh> Pin() => Validated().Map(static body => new PinnedMesh(body));
 }
 

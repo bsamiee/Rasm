@@ -1,6 +1,9 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
+using System.Globalization;
 using System.Numerics;
+using System.Resources;
 using System.Runtime.Intrinsics;
 using System.Text.Json;
 using System.Xml.Linq;
@@ -15,6 +18,151 @@ using static Rasm.Materials.Interchange.MaterialExpression;
 namespace Rasm.Materials.Interchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+internal sealed record MaterialExpression(Seq<XAttribute> Attributes, Seq<XElement> Nodes) {
+    internal const string StatementAttribute = "statement";
+    internal const string GainAttribute = "gain";
+    internal const string Version = "1.39";
+    private static readonly XElement s_surface = Library("open_pbr_surface.mtlx");
+    private static readonly XElement s_standard = Library("stdlib_defs.mtlx");
+    private static readonly ImmutableArray<XElement> s_libraries = [s_surface, s_standard, Library("pbrlib_defs.mtlx"), Library("standard_surface.mtlx"), Library("gltf_pbr.mtlx"), Library("usd_preview_surface.mtlx")];
+    private static readonly ImmutableArray<XElement> s_definitions = [
+        .. s_libraries.SelectMany(static library => library.Elements("nodedef").Select(node => Inherited(library, node))).OrderByDescending(static node => (bool?)node.Attribute("isdefaultversion") ?? true),
+    ];
+    private static readonly FrozenDictionary<string, XElement> s_named = s_definitions.ToFrozenDictionary(Name, StringComparer.Ordinal);
+    private static readonly ILookup<string, XElement> s_categories = s_definitions.ToLookup(static node => (string?)node.Attribute("node") ?? "", StringComparer.Ordinal);
+    private static readonly Seq<XElement> s_graphs = toSeq(s_libraries).Bind(Implementations).Strict();
+    private static readonly FrozenDictionary<string, double> s_units = s_standard.Elements("unitdef").SelectMany(static node => node.Elements("unit"))
+        .ToFrozenDictionary(Name, static node => (double?)node.Attribute("scale") ?? 1d, StringComparer.Ordinal);
+
+    internal static XElement Surface { get; } = s_surface.Elements("nodedef").Single(static node => (bool?)node.Attribute("isdefaultversion") is true);
+
+    internal Option<Vector4> Constant { get; private init; }
+    internal Option<float> Number => Constant.Map(static value => value.X);
+
+    private static XElement Library(string name) {
+        using Stream source = typeof(MaterialExpression).Assembly.GetManifestResourceStream(name) ?? throw new MissingManifestResourceException(name);
+        return XElement.Load(source);
+    }
+
+    private static XElement Inherited(XElement library, XElement definition)
+        => Optional((string?)definition.Attribute("inherit")).Bind(name => toSeq(library.Elements("nodedef")).Find(node => string.Equals(Name(node), name, StringComparison.Ordinal))).Match(
+            Some: parent => Merged(definition, Inherited(library, parent)), None: () => definition);
+
+    private static XElement Merged(XElement own, XElement other)
+        => new(own.Name, own.Attributes(), own.Elements(), other.Elements().Where(held => !own.Elements(held.Name).Any(stated => string.Equals(Name(stated), Name(held), StringComparison.Ordinal))));
+
+    // --- [DEFINITIONS]
+
+    internal static string Name(XElement element) => element.Attribute("name")?.Value ?? throw new InvalidDataException(element.Name.LocalName);
+
+    [Description("Definition of a node as USD names it, by its own name or by that of a definition here")]
+    internal static Option<XElement> Described(string identifier) => Optional(s_named.GetValueOrDefault(identifier)) || toSeq(s_categories[identifier.Split('_')[0]]).Head;
+
+    internal static Option<string> Category(string definition) => Optional(s_named.GetValueOrDefault(definition)).Bind(static node => Optional((string?)node.Attribute("node")));
+
+    internal static Option<XElement> Port(XElement node, string name)
+        => toSeq(node.Elements("input")).Find(port => string.Equals(Name(port), name, StringComparison.Ordinal));
+
+    internal static Option<XElement> Definition(XElement node)
+        => Optional((string?)node.Attribute("nodedef")).Bind(static name => Optional(s_named.GetValueOrDefault(name)))
+            || Typed(toSeq(s_categories[node.Name.LocalName]), node);
+
+    private static Option<XElement> Typed(Seq<XElement> definitions, XElement node)
+        => definitions.Find(definition => definition.Elements("output").Any(output => string.Equals((string?)output.Attribute("type"), (string?)node.Attribute("type"), StringComparison.Ordinal))) || definitions.Head;
+
+    [Description("The same document with every node that a graph defines put in as that graph, by a definition of its own or of the libraries")]
+    internal static XDocument Expanded(XDocument document, Func<string, bool> known) {
+        (Seq<XElement> definitions, Seq<XElement> graphs) = (toSeq(document.Descendants("nodedef")).Strict(), Implementations(document.Root));
+        return new(Whole(document.Root!));
+
+        XElement Whole(XElement node) => Defined(node).Match(
+            Some: found => Whole(new XElement("nodegraph", node.Attributes(), Merged(node, found.Definition).Elements("input"), found.Graph.Elements())),
+            None: () => new XElement(node.Name, node.Attributes(), node.Elements().Where(child => child.Name.LocalName is not "nodedef" && !graphs.Exists(graph => ReferenceEquals(graph, child))).Select(Whole)));
+
+        Option<(XElement Definition, XElement Graph)> Defined(XElement node)
+            => from category in Some(node.Name.LocalName).Filter(category => !known(category))
+               from definition in definitions.Find(held => string.Equals(Name(held), (string?)node.Attribute("nodedef"), StringComparison.Ordinal))
+                   || Typed(definitions.Filter(held => string.Equals((string?)held.Attribute("node"), category, StringComparison.Ordinal)), node) || Definition(node)
+               from graph in (graphs + s_graphs).Find(held => string.Equals((string?)held.Attribute("nodedef"), Name(definition), StringComparison.Ordinal))
+               select (definition, graph);
+    }
+
+    private static Seq<XElement> Implementations(XElement? library) => toSeq(library?.Elements("nodegraph") ?? []).Filter(static graph => graph.Attribute("nodedef") is not null).Strict();
+
+    internal static double Scale(XElement input) => ((double?)input.Attribute(GainAttribute) ?? 1d) * Optional((string?)input.Attribute("unit")).Bind(static name => s_units.TryGetValue(name, out double scale) ? Some(scale) : None).IfNone(1d);
+
+    internal static Option<Vector4> Parsed(string text)
+        => text switch {
+            "true" => Some(Vector4.One),
+            "false" => Some(Vector4.Zero),
+            _ => toSeq(text.Split(',', StringSplitOptions.TrimEntries)).Traverse(static lane =>
+                float.TryParse(lane, NumberStyles.Float, CultureInfo.InvariantCulture, out float value) ? Some(value) : None).As().Bind(static lanes => lanes switch {
+                    [var single] => Some(new Vector4(single)),
+                    [var x, var y] => Some(new Vector4(x, y, 0f, 0f)),
+                    [var x, var y, var z] => Some(new Vector4(x, y, z, 1f)),
+                    [var x, var y, var z, var w] => Some(new Vector4(x, y, z, w)),
+                    _ => Option<Vector4>.None,
+                }),
+        };
+
+    // --- [VALUES]
+
+    private static MaterialExpression Literal(string text) => new([new XAttribute("value", text)], []) { Constant = Parsed(text) };
+
+    internal static MaterialExpression Value(string text) => new([new XAttribute("value", text)], []);
+
+    internal static MaterialExpression Value(bool value) => Literal(value ? "true" : "false");
+
+    internal static MaterialExpression Value(params ReadOnlySpan<float> lanes)
+        => Literal(string.Join(", ", lanes.ToArray().Select(static lane => lane.ToString("R", CultureInfo.InvariantCulture))));
+
+    internal static MaterialExpression Value(Vector3 value) => Value(value.X, value.Y, value.Z);
+
+    internal bool IsDefault(XElement definition, string port)
+        => Nodes.IsEmpty && Attributes.Count is 1 && Constant.IsSome && Port(definition, port).Bind(static input => Optional((string?)input.Attribute("value"))).Bind(Parsed) == Constant;
+
+    internal MaterialExpression Distance() => this with { Attributes = [.. Attributes, new XAttribute("unittype", "distance"), new XAttribute("unit", "meter")] };
+
+    internal MaterialExpression Encoded(string space) => this with { Attributes = Attributes.Add(new XAttribute("colorspace", space)) };
+
+    // --- [NODES]
+
+    internal static MaterialExpression Apply(string definition, string name, params Seq<MaterialExpression> arguments) {
+        XElement node = s_named[definition];
+        Seq<XElement> ports = toSeq(node.Elements("input"));
+        return Bound(node, name, arguments.Map((value, index) => (ports[index], value)));
+    }
+
+    internal static MaterialExpression Named(string definition, string name, params Seq<(string Port, MaterialExpression Value)> arguments)
+        => Named(s_named[definition], name, arguments);
+
+    internal static MaterialExpression Named(XElement definition, string name, Seq<(string Port, MaterialExpression Value)> arguments) {
+        HashMap<string, MaterialExpression> values = arguments.Fold(HashMap<string, MaterialExpression>(), static (held, row) => held.AddOrUpdate(row.Port, row.Value));
+        return Bound(definition, name, toSeq(definition.Elements("input")).Choose(port => values.Find(Name(port)).Map(value => (port, value))));
+    }
+
+    private static MaterialExpression Bound(XElement definition, string name, Seq<(XElement Port, MaterialExpression Value)> inputs) {
+        XElement node = new(Category(Name(definition)).IfNone(""), new XAttribute("name", name), new XAttribute("nodedef", Name(definition)), definition.Elements("output").Single().Attribute("type"),
+            inputs.Map(static row => new XElement("input", row.Port.Attribute("name"), row.Port.Attribute("type"),
+                row.Value.Attributes, row.Port.Attributes().Where(attribute => attribute.Name.LocalName is "unittype" or "unit"
+                    && !row.Value.Attributes.Exists(stated => stated.Name == attribute.Name)))));
+        return new([new XAttribute("nodename", name)], inputs.Bind(static row => row.Value.Nodes).Add(node));
+    }
+
+    // --- [DOCUMENTS]
+
+    internal XDocument Document(Seq<MaterialExpression> images, string statement) {
+        XElement material = new(Nodes[^1]);
+        material.Add(new XAttribute(StatementAttribute, statement));
+        return new(new XElement(s_surface.Name, s_surface.Attribute("version"), new XAttribute("colorspace", "lin_rec709"),
+            new XElement("attributedef", new XAttribute("name", $"AD_{StatementAttribute}"), new XAttribute("attrname", StatementAttribute),
+                new XAttribute("type", "string"), new XAttribute("value", ""), new XAttribute("elements", material.Name.LocalName)),
+            (images.Bind(static image => image.Nodes) + Nodes.Take(Nodes.Count - 1)).DistinctBy(Name, StringComparer.Ordinal), material));
+    }
+
+    internal static Option<string> Statement(XElement material) => Optional((string?)material.Attribute(StatementAttribute));
+}
 
 internal sealed class MaterialGraph {
     private delegate Vector4 Operation(ReadOnlySpan<Vector4> values, int lanes);
@@ -47,8 +195,8 @@ internal sealed class MaterialGraph {
     }
 
     private static readonly double s_micrometer = (double)UnitsNet.Length.FromMicrometers(1d).Meters;
-    private static readonly FrozenSet<string> s_images = FrozenSet.Create(StringComparer.Ordinal, "image", "tiledimage", "gltf_image", "gltf_colorimage", "gltf_normalmap", "UsdUVTexture");
-    private static readonly FrozenSet<string> s_placed = FrozenSet.Create(StringComparer.Ordinal, "geompropvalue", "UsdPrimvarReader", "texcoord", "displacement", "surfacematerial", "nodegraph", "output");
+    private static readonly FrozenSet<string> s_images = FrozenSet.Create(StringComparer.Ordinal, "image", "tiledimage");
+    private static readonly FrozenSet<string> s_placed = FrozenSet.Create(StringComparer.Ordinal, "geompropvalue", "UsdPrimvarReader", "texcoord", "place2d", "UsdTransform2d", "displacement", "surfacematerial", "nodegraph", "input", "output");
     private static readonly FrozenSet<string> s_untransformed = FrozenSet.Create(StringComparer.Ordinal, "lin_rec709", "lin_rec709_scene", "raw", "none", "data", "");
 
     private static readonly FrozenDictionary<string, ColorEncoding> s_spaces = new Dictionary<string, ColorEncoding>(StringComparer.Ordinal) {
@@ -112,7 +260,7 @@ internal sealed class MaterialGraph {
     }
 
     internal static IO<MaterialGraph> Opened(XDocument document, Func<string, IO<PixelFrame>> open)
-        => from roots in IO.lift(() => Roots(document))
+        => from roots in IO.lift(() => Roots(Expanded(document, IsKnown)))
            from located in IO.lift(() => roots.Bind(static root => root.Reached).Distinct().Filter(static node => s_images.Contains(node.Name.LocalName))
                .Choose(node => Located(node).Map(file => (Node: node, File: file, Space: Transformed(node)))).Strict())
            from pictures in located.Map(static row => row.File).Distinct().MapM(file => +(open(file).Map(frame => (File: file, Frame: Some(frame)))
@@ -124,20 +272,16 @@ internal sealed class MaterialGraph {
 
     // --- [PICTURES]
 
+    private static bool IsKnown(string category) => s_operations.ContainsKey(category) || SurfaceModel.Listed.ContainsKey(category) || s_images.Contains(category) || s_placed.Contains(category) || category is "swizzle";
+
     private static Option<string> Located(XElement node)
-        => from file in Written(node, "file")
+        => from file in Port(node, "file").Map(Written)
            from name in Optional((string?)file.Attribute("value")).Filter(static name => name.Length > 0)
            select string.Concat(file.AncestorsAndSelf().Reverse().Select(static ancestor => (string?)ancestor.Attribute("fileprefix"))) + name;
 
-    private static Option<XElement> Written(XElement node, string name)
-        => Port(node, name).Bind(input => Optional((string?)input.Attribute("interfacename")).Match(
-            Some: held => Optional(input.Ancestors("nodegraph").FirstOrDefault()).Bind(graph => Port(graph, held)), None: () => Some(input)));
+    private static Option<ColorEncoding> Transformed(XElement node) => Some(node).Filter(IsColor).Bind(static held => Port(held, "file")).Map(Written).Bind(Space);
 
-    private static Option<ColorEncoding> Transformed(XElement node)
-        => node.Name.LocalName is "UsdUVTexture" ? Written(node, "sourceColorSpace").Bind(static input => Optional((string?)input.Attribute("value"))).Bind(static name => Optional(s_spaces.GetValueOrDefault(name)))
-            : IsColor(node) ? Written(node, "file").Bind(Space) : None;
-
-    private static bool IsColor(XElement element) => (string?)element.Attribute("type") is "color3" or "color4" || element.Name.LocalName is "gltf_colorimage";
+    private static bool IsColor(XElement element) => (string?)element.Attribute("type") is "color3" or "color4";
 
     private static Option<string> Stated(XElement element) => Optional(element.AncestorsAndSelf().Select(static held => (string?)held.Attribute("colorspace")).FirstOrDefault(static space => space is not null));
 
@@ -149,15 +293,22 @@ internal sealed class MaterialGraph {
         => Port(node, name).Bind(Source) || Definition(node).Bind(definition => Port(definition, name)).Bind(Literal);
 
     private Option<Signal> Source(XElement input) {
-        Option<Signal> held = Optional((string?)input.Attribute("interfacename")).Bind(name => Optional(input.Ancestors("nodegraph").FirstOrDefault()).Bind(graph => Port(graph, name))).Bind(Source)
-            || Referenced(input).Bind(found => _outputs((found, (string?)input.Attribute("output") ?? "out"))) || Literal(input);
+        Option<Signal> held = Interface(input).Bind(Source) || Referenced(input).Bind(found => _outputs((found, (string?)input.Attribute("output") ?? "out"))) || Literal(input);
         double scale = Scale(input) / (Name(input) is SurfaceModel.FilmThickness && input.Attribute("unit") is not null ? s_micrometer : 1d);
         return held.Map(signal => scale is 1d ? signal : signal.Map(value => value * (float)scale));
     }
 
     private static Option<XElement> Referenced(XElement input)
         => Optional((string?)input.Attribute("nodename")).Bind(name => Child(Scope(input), name)) || Optional((string?)input.Attribute("nodegraph")).Bind(name => Child(input.Document?.Root, name))
-            || Optional((string?)input.Attribute("interfacename")).Bind(name => Optional(input.Ancestors("nodegraph").FirstOrDefault()).Bind(graph => Port(graph, name))).Bind(Referenced);
+            || Interface(input).Bind(Referenced);
+
+    private static Option<XElement> Interface(XElement input)
+        => from name in Optional((string?)input.Attribute("interfacename"))
+           from graph in Optional(Scope(input)?.AncestorsAndSelf("nodegraph").FirstOrDefault())
+           from port in Port(graph, name)
+           select port;
+
+    private static XElement Written(XElement input) => Interface(input).Map(Written).IfNone(input);
 
     private static XElement? Scope(XElement input) => input.Name.LocalName is "output" ? input.Parent : input.Parent?.Parent;
 
@@ -176,25 +327,20 @@ internal sealed class MaterialGraph {
                 _ => Option<Signal>.None,
             };
 
+    [Description("A node nobody here knows hands on the first of its inputs that has its own type, so what it changes is still read")]
     private Option<Signal> Output(XElement node, string output) => node.Name.LocalName switch {
         "nodegraph" => Outlet(node, output).Bind(Source),
-        "swizzle" => (Input(node, "in"), Written(node, "channels").Bind(static input => Optional((string?)input.Attribute("value")))).Apply(static (signal, channels) => signal.Map(value => Swizzled(value, channels))).As(),
-        var category when s_images.Contains(category) => Optional(_pictures.GetValueOrDefault(node)).Bind(picture => Pictured(node, category, picture)).Map(signal => Component(signal, output)),
+        "swizzle" => (Input(node, "in"), Port(node, "channels").Map(Written).Bind(static input => Optional((string?)input.Attribute("value")))).Apply(static (signal, channels) => signal.Map(value => Swizzled(value, channels))).As(),
+        var category when s_images.Contains(category) => Optional(_pictures.GetValueOrDefault(node)).Map(picture => Component(Pictured(node, picture), output)),
         var category when s_operations.TryGetValue(category, out (ImmutableArray<string> Ports, Operation Apply) operation) => toSeq(operation.Ports).Traverse(port => Input(node, port)).As()
             .Map(inputs => Component(Signal.From(operation.Apply, Lanes(node, operation.Ports), [.. inputs]), output)),
+        var category when !IsKnown(category) => toSeq(node.Elements("input")).Filter(input => (string?)input.Attribute("type") == (string?)node.Attribute("type")).Choose(Source).Head,
         _ => None,
     };
 
-    private Option<Signal> Pictured(XElement node, string category, PixelFrame picture) {
+    private Signal Pictured(XElement node, PixelFrame picture) {
         Func<int, Vector4> sample = MaterialMaps.Resized(picture, _size, Edges(node).IfNone((WrapMode.Periodic, WrapMode.Periodic)));
-        Signal held = new((string?)node.Attribute("type") is "float" ? index => new Vector4(sample(index).X) : sample, Varies: true);
-        return category switch {
-            "gltf_image" => Input(node, "factor").Map(factor => Signal.From(static (v, _) => v[0] * v[1], 4, [held, factor])),
-            "gltf_colorimage" => Input(node, "color").Map(factor => Signal.From(static (v, _) => v[0] * v[1], 4, [held, factor])),
-            "gltf_normalmap" => held.Map(static value => Facing(value, Vector4.One)),
-            "UsdUVTexture" => (Input(node, "scale"), Input(node, "bias")).Apply((scale, bias) => Signal.From(static (v, _) => (v[0] * v[1]) + v[2], 4, [held, scale, bias])).As(),
-            _ => held,
-        };
+        return new((string?)node.Attribute("type") is "float" ? index => new Vector4(sample(index).X) : sample, Varies: true);
     }
 
     private static Signal Component(Signal signal, string output) => output switch {
@@ -231,15 +377,21 @@ internal sealed class MaterialGraph {
     // --- [PLACEMENT]
 
     private static Option<(WrapMode Across, WrapMode Down)> Edges(XElement node) {
-        (Option<WrapMode> across, Option<WrapMode> down) = (Edge("uaddressmode", "wrapS"), Edge("vaddressmode", "wrapT"));
+        (Option<WrapMode> across, Option<WrapMode> down) = (Edge("uaddressmode"), Edge("vaddressmode"));
         return Some((across.IfNone(WrapMode.Periodic), down.IfNone(WrapMode.Periodic))).Filter(_ => across.IsSome || down.IsSome);
 
-        Option<WrapMode> Edge(string port, string usd) => (Port(node, port) || Port(node, usd)).Bind(static input => Optional((string?)input.Attribute("value"))).Bind(static text => MaterialExr.Address(text).ToOption());
+        Option<WrapMode> Edge(string port) => Port(node, port).Map(Written).Bind(static input => Optional((string?)input.Attribute("value"))).Bind(static text => MaterialExr.Address(text).ToOption());
     }
+
+    [Description("Whether it shifts, turns or scales a picture, for which a tile of maps has no place")]
+    private bool Moves(XElement node)
+        => node.Name.LocalName is "place2d" or "UsdTransform2d" && Definition(node).ToSeq().Bind(static definition => toSeq(definition.Elements("input")))
+            .Filter(static port => Name(port) is "scale" or "rotate" or "rotation" or "offset" or "translation")
+            .Exists(port => Input(node, Name(port)).Map(static held => held.At(0).AsVector2()) != Literal(port).Map(static held => held.At(0).AsVector2()));
 
     private static MapPlacement Placed(Seq<XElement> images) {
         (WrapMode Across, WrapMode Down) edges = images.Choose(Edges).Head.IfNone((WrapMode.Periodic, WrapMode.Periodic));
-        return images.Choose(static node => Port(node, "texcoord") || Port(node, "st")).Choose(Chart).Head.Match<MapPlacement>(
+        return images.Choose(static node => Port(node, "texcoord")).Choose(Chart).Head.Match<MapPlacement>(
             Some: chart => new MapPlacement.Unwrapped(Some(chart)) { Edges = edges },
             None: () => new MapPlacement.Tile(images.Choose(static node => Port(node, "realworldimagesize")).Choose(static input => Optional((string?)input.Attribute("value")).Bind(Parsed)
                 .Map(value => UnitsNet.Length.FromMeters(value.X * Scale(input)))).Head) { Edges = edges });
@@ -257,7 +409,7 @@ internal sealed class MaterialGraph {
         Seq<XElement> materials = toSeq(document.Descendants("surfacematerial")).Strict();
         FrozenSet<string> used = document.Descendants("input").Select(static input => (string?)input.Attribute("nodename")).OfType<string>().ToFrozenSet(StringComparer.Ordinal);
         return materials.IsEmpty
-            ? toSeq(document.Descendants()).Filter(node => (string?)node.Attribute("type") is "surfaceshader" && node.Name.LocalName is not ("input" or "output") && !used.Contains(Name(node)))
+            ? toSeq(document.Descendants()).Filter(node => (string?)node.Attribute("type") is "surfaceshader" && node.Name.LocalName is not ("input" or "output" or "nodegraph") && !used.Contains(Name(node)))
                 .Map(shader => new Root(Name(shader), shader, Optional(document.Descendants("displacement").FirstOrDefault()), None)).Strict()
             : materials.Choose(static material => Port(material, "surfaceshader").Bind(Shown).Map(shader =>
                 new Root(Name(material), shader, Port(material, "displacementshader").Bind(Shown), Some(material)))).Strict();
@@ -282,10 +434,9 @@ internal sealed class MaterialGraph {
            from whole in description.Completed(maps, written)
            let images = root.Reached.Filter(static node => s_images.Contains(node.Name.LocalName)).Strict()
            select new MaterialImport(root.Name, whole.Placement is MapPlacement.Constant || description.Across.IsSome ? whole : whole with { Placement = Placed(images) },
-               (root.Reached.Map(static node => node.Name.LocalName).Filter(static category => !s_operations.ContainsKey(category) && !SurfaceModel.Listed.ContainsKey(category) && !s_images.Contains(category)
-                       && !s_placed.Contains(category) && category is not "swizzle")
+               (root.Reached.Filter(node => !IsKnown(node.Name.LocalName) || Moves(node)).Map(static node => node.Name.LocalName)
                    + images.Filter(node => !_pictures.ContainsKey(node)).Choose(Located)
-                   + images.Filter(IsColor).Choose(static node => Written(node, "file")).Choose(Stated).Filter(static space => !s_spaces.ContainsKey(space) && !s_untransformed.Contains(space))).Distinct().Strict());
+                   + images.Filter(IsColor).Choose(static node => Port(node, "file")).Map(Written).Choose(Stated).Filter(static space => !s_spaces.ContainsKey(space) && !s_untransformed.Contains(space))).Distinct().Strict());
 
     private static material_texel Sampled(material_texel texel, int index, Option<Signal> height, Option<Signal> shade) {
         float raised = height.Map(signal => signal.At(index).X).IfNone(texel.height);

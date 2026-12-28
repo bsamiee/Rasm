@@ -22,7 +22,7 @@ namespace Rasm.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record MaterialChannel(
+internal sealed record MaterialChannel(
     MaterialProperty Property, string Name, string Title, string Exchange, Seq<string> Inputs, bool Color, bool Derived, Seq<MaterialProperty> Sources,
     material_transform Transform, int Lanes, parameter_unit Unit, string Code, float Least, float Most, string Meaning, Seq<float> Unformed) {
     internal bool Covers(MaterialChannel other) => other.Property != Property && Property <= other.Property && (int)other.Property + other.Lanes <= (int)Property + Lanes;

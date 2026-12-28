@@ -297,7 +297,7 @@ internal sealed class MaterialPainter : ISurfacePainter {
            from rated in _secondsPerPoint.SwapIO(_ => Some(_clock.GetElapsedTime(started).TotalSeconds / ((double)sample.Extent.Width * sample.Extent.Height)))
            let varying = s_lit.Filter(lane => Varies(view.Measure, lane)).Take(MostMaps * Lanes).ToFrozenSet()
            from maps in IO.lift(() => targets.Filter(target => target.Lanes.Exists(varying.Contains)).Take(MostMaps)
-               .Map(static target => (target.Lease.Detached(), Floats: target.Lanes.Map(static lane => (int)lane.Channel.Property + lane.Index).Strict())).Strict())
+               .Map(static target => (target.Lease.Detached(), Floats: target.Lanes.Map(static lane => (int)lane.Property + lane.Index).Strict())).Strict())
            from shown in look.Snapshot.Show(view.Mean, sample.Pixels.Location, sample.Spacing, maps)
            from kept in _varying.SwapIO(_ => s_lit.Filter(varying.Contains).Strict())
            let translucent = view.Measure.Range(MaterialProperty.Transmission).Exists(static range => range.Most.W > 0f) || view.Measure.Range(MaterialProperty.GeometryOpacity).Exists(static range => range.Least.X < 1f)
@@ -306,5 +306,5 @@ internal sealed class MaterialPainter : ISurfacePainter {
            select varying.IsSubsetOf(lanes) ? sample.Spacing : 2 * sample.Spacing;
 
     private static bool Varies(MaterialMeasure measure, TextureLane lane)
-        => measure.Range(lane.Channel.Property).Exists(range => range.Varies(lane.Index));
+        => measure.Range(lane.Property).Exists(range => range.Varies(lane.Index));
 }

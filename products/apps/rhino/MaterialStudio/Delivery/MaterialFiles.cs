@@ -246,11 +246,11 @@ internal static class MaterialFiles {
                 Name = "Pixels per side",
                 Presets = [("1K", 1_024), ("2K", 2_048), ("4K", 4_096), ("8K", 8_192)],
             },
-            Row.Of(Property.Of(static (StudioState state) => state.Bench.Delivery.Profile) with {
-                Domain = static _ => new Domain<TextureProfile>.Offered(toSeq(TextureProfile.Listed.Values.OrderBy(static profile => profile.Name, StringComparer.Ordinal)).Strict()),
+            Row.Of(Property.Of(static (StudioState state) => state.Bench.Delivery.Textures) with {
+                Domain = static _ => new Domain<TextureSet>.Offered(toSeq(TextureSet.Profiles.Values.OrderBy(static set => set.Profile, StringComparer.Ordinal)).Strict()),
             }) with {
                 Name = "Texture packing",
-                Face = static (_, profile) => new Item<TextureProfile>(profile.Name) { Note = Some(string.Join(", ", profile.Files.Map(static file => file.Suffix))) },
+                Face = static (_, set) => new Item<TextureSet>(set.Profile) { Note = Some(string.Join(", ", set.Textures.Map(static file => file.Suffix))) },
             },
             OfferedFile.Listed("Formats for a repeat", OfferedFile.Repeating, "Save…", Repeat)) {
             Name = "Repeating maps",

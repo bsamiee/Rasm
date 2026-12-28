@@ -144,21 +144,14 @@ public static class MaterialSampling {
 
     internal static bool Floating(TextureType role) => s_byRole.GetValueOrDefault(role) is { Floating: true };
 
-    internal static (uint Kept, uint Reduced) Carried(MaterialProperty property)
-        => s_channels.Fold((Kept: 0u, Reduced: 0u), (held, channel) => channel switch {
-            { Input: var input } when input == property => (held.Kept | channel.Kept, held.Reduced | channel.Reduced),
-            _ when channel.Folded.Exists(folded => folded == property) => (held.Kept, uint.MaxValue),
-            _ when channel.Sources.Exists(source => source == property) => (uint.MaxValue, held.Reduced),
-            _ => held,
-        });
-
     [Description("What Rhino keeps of a material, approximates or leaves out")]
-    public static FidelityTable Losses { get; } = new("Rhino", new FidelityRule(Fidelity.Dropped), toHashMap(material_texel.Properties.Map(static property => {
-        (uint kept, uint reduced) = Carried(property);
-        return (property, FidelityRule.Of(property.Channel, kept, reduced, new FidelityRule(Fidelity.Approximated) {
-            Reason = s_channels.Filter(slot => slot.Input == property || slot.Folded.Exists(folded => folded == property)).Choose(static slot => slot.Reason).Head,
+    public static Fin<Seq<PropertyFidelity>> Losses(MaterialMaps maps)
+        => PropertyFidelity.Of("Rhino", maps, static property => s_channels.Fold((Kept: 0u, Reduced: 0u, Reason: Option<string>.None), (held, channel) => channel switch {
+            _ when channel.Input == property => (held.Kept | channel.Kept, held.Reduced | channel.Reduced, held.Reason || channel.Reason),
+            _ when channel.Folded.Exists(folded => folded == property) => (held.Kept, uint.MaxValue, held.Reason || channel.Reason),
+            _ when channel.Sources.Exists(source => source == property) => (uint.MaxValue, held.Reduced, held.Reason),
+            _ => held,
         }));
-    })));
 
     [Description("Slot an image file is meant for, as its name says")]
     public static Option<TextureType> Suggest(FilePath file)

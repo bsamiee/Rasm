@@ -237,7 +237,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
             from extent in IO.lift(laid.Extent(side))
             from maps in source.Read(extent, properties).OffMainThread
             from sized in IO.lift(maps.At(measured[0].Surface.Texel * measured[0].Surface.Coverage.Extent.Width))
-            select (sized, Some<MaterialShape>(new MaterialShape.Mesh(Body(measured[0].Mesh, Quantities.From(1d, doc.ModelUnits).Meters.ToDouble()))))).Bracket();
+            select (sized, Some(MaterialShape.Mesh(Body(measured[0].Mesh, Quantities.From(1d, doc.ModelUnits).Meters.ToDouble()))))).Bracket();
 
     private static IO<(MaterialMaps Maps, Option<MaterialShape> Shape)> Saved(RhinoDoc doc, RhinoObject found, FormedMaterial material, Seq<MaterialProperty> properties)
         => from bake in IO.lift(() => material.Shown.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialBake)))).OnMainThread
@@ -328,7 +328,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
                 return whole.Normals.Count == whole.Vertices.Count || whole.Normals.ComputeNormals();
             })
             select Conversions.Present(joined && whole.TextureCoordinates.Count == whole.Vertices.Count && whole.Faces.Count > 0, whole)
-                .Map<MaterialShape>(mesh => new MaterialShape.Mesh(Body(mesh, Quantities.From(1d, doc.ModelUnits).Meters.ToDouble())))).Bracket().OnMainThread;
+                .Map(mesh => MaterialShape.Mesh(Body(mesh, Quantities.From(1d, doc.ModelUnits).Meters.ToDouble())))).Bracket().OnMainThread;
 
     [Description("The mesh as files hold it, in meters with y up, at its place in the model. Faces without a place in the maps go from it")]
     internal static MeshBody Body(Mesh mesh, double meters) {

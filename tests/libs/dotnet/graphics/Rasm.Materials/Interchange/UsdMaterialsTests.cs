@@ -125,7 +125,7 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
         };
         MaterialMaps glass = MaterialMaps.Of(MaterialValues.Empty.With(MaterialProperty.Transmission, [0.5f, 0.75f, 1f, 1f]).With(MaterialProperty.TransmissionDepth, [0.02f])).ThrowIfFail();
         string path = await fixtures.PathAsync("pane.usda");
-        _ = await new UsdMaterials { Shape = Some<MaterialShape>(new MaterialShape.Mesh(body)) }.Write(glass, path).RunAsync(TestContext.Current.CancellationToken);
+        _ = await new UsdMaterials { Shape = Some(MaterialShape.Mesh(body)) }.Write(glass, path).RunAsync(TestContext.Current.CancellationToken);
         string layer = Spaces.Replace(await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken), " ");
 
         Assert.All(new[] {
