@@ -1,5 +1,6 @@
 """Packs the listing of the native material library into the distributions, with the library and its shaders where this platform builds them."""
 
+import os
 from pathlib import Path
 import platform
 import subprocess
@@ -9,6 +10,7 @@ from typing import override
 
 from hatchling.builders.config import BuilderConfig
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
+from packaging.tags import mac_platforms
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -23,7 +25,7 @@ class MaterialLibraryHook(BuildHookInterface[BuilderConfig]):
             return
         native = self.config["platform"] == f"{sys.platform}-{platform.machine()}"
         if native and self.target_name == "wheel":
-            build_data.update(infer_tag=True, pure_python=False)
+            build_data.update(pure_python=False, tag=f"py3-none-{next(mac_platforms(self._oldest_system()))}")
 
         def files(shaders: Path, /) -> tuple[Path, ...]:
             return shaders.with_suffix(".json"), *((shaders, shaders.with_name(f"lib{shaders.stem}.dylib")) if native else ())
@@ -42,6 +44,15 @@ class MaterialLibraryHook(BuildHookInterface[BuilderConfig]):
         build = root / ".artifacts" / "cmake" / self.config["configuration"]
         sources = (*files(build / project / f"{project}.metallib"), build / meshes / f"lib{meshes}.dylib") if native else (self._listed(root / "libs/cpp"),)
         self.build_config.build_force_include.update(zip(map(str, sources), map(str, destinations), strict=True))
+
+    @staticmethod
+    def _oldest_system() -> tuple[int, int] | None:
+        """Oldest macOS the library loads on, the deployment target its build read, or this machine's version without one."""
+        match os.environ.get("MACOSX_DEPLOYMENT_TARGET", "").split("."):
+            case [str(major), *rest] if major:
+                return int(major), int(rest[0]) if rest else 0
+            case _:
+                return None
 
     def _listed(self, include: Path, /) -> Path:
         """Lists the stages from their declarations, compiling no shader, into a folder that lasts until the build ends."""
