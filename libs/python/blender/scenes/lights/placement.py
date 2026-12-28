@@ -56,11 +56,12 @@ RIG_EMPTY: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object,
 RIG_COLLECTION: Final[Ownership[bpy.types.Collection]] = Ownership(kind=bpy.types.Collection, key="rig", persistence=Persistence.USED)
 RIG_WORLD: Final[Ownership[bpy.types.World]] = Ownership(kind=bpy.types.World, key="rig", persistence=Persistence.USED)
 RIG_LIGHTS: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig_light", persistence=Persistence.USED)
+_RIG_TARGETS: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig_target", persistence=Persistence.USED)
 LIGHT_DATA: Final[Ownership[bpy.types.Light]] = Ownership(kind=bpy.types.Light, key="rig", persistence=Persistence.USED, single=False)
 RIG_CARDS: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig_card", persistence=Persistence.USED)
 CARD_MESH: Final[Ownership[bpy.types.Mesh]] = Ownership(kind=bpy.types.Mesh, key="rig_card", persistence=Persistence.USED, single=False)
 CARD_MATERIAL: Final[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="rig_card", persistence=Persistence.USED)
-RIG_OWNERSHIPS: Final = (RIG_EMPTY, RIG_LIGHTS, LIGHT_DATA, RIG_CARDS, CARD_MESH, CARD_MATERIAL, RIG_COLLECTION, RIG_WORLD, LINK_SETS[RECEIVERS])
+RIG_OWNERSHIPS: Final = (RIG_EMPTY, RIG_LIGHTS, _RIG_TARGETS, LIGHT_DATA, RIG_CARDS, CARD_MESH, CARD_MATERIAL, RIG_COLLECTION, RIG_WORLD, LINK_SETS[RECEIVERS])
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -154,9 +155,10 @@ def place_rig(
             new: Callable[[str], D],
             location: tuple[float, float, float],
             fill: Callable[[bpy.types.Object, D], Outcome[None]],
+            focus: bpy.types.Object,
         ) -> Outcome[bpy.types.Object]:
-            """Stands an object that keeps facing the middle wherever either moves."""
-            aim: StackEntry[rna_enums.ConstraintTypeItems] = StackEntry(kind="TRACK_TO", values={"target": middle, "track_axis": "TRACK_NEGATIVE_Z", "up_axis": "UP_Y"})
+            """Stands an object that tracks its target wherever either moves."""
+            aim: StackEntry[rna_enums.ConstraintTypeItems] = StackEntry(kind="TRACK_TO", values={"target": focus, "track_axis": "TRACK_NEGATIVE_Z", "up_axis": "UP_Y"})
             state, name = ObjectState(values={"parent": middle}, placement=Matrix.Translation(location), constraints={"Aim": aim}), f"{middle.name} {part}"
             pair = acquire_object(rows, name, partial(new, name), home, namespace, source=middle, slot=slot, scope=rollback)
             return pair.bind(lambda held: combined(fill(*held), state.apply(held[0])).map(lambda *_: held[0]))
@@ -170,7 +172,14 @@ def place_rig(
                 )
                 return combined(write_light(light, held, namespace, scope=rollback), write(item, {"lightgroup": light_group(item.name)}), linked).map(lambda *_: None)
 
-            return stood((RIG_LIGHTS, LIGHT_DATA), slot, label(held.light.role), lambda name: bpy.data.lights.new(name, "POINT"), held.light.location(held.distance), fill)
+            def stand(focus: bpy.types.Object) -> Outcome[bpy.types.Object]:
+                return stood((RIG_LIGHTS, LIGHT_DATA), slot, label(held.light.role), lambda name: bpy.data.lights.new(name, "POINT"), held.location, fill, focus)
+
+            if held.light.target is None:
+                return stand(middle)
+            state = ObjectState(values={"parent": middle}, placement=Matrix.Translation(held.light.target))
+            focus = _RIG_TARGETS.acquire(namespace, lambda: create_object(f"{middle.name} Target", None, home), source=middle, slot=slot, scope=rollback)
+            return focus.bind(lambda item: state.apply(item).bind(lambda _: stand(item)))
 
         def place_card(slot: int, card: Card) -> Outcome[bpy.types.Object]:
             surface, distance = Expr(kind=bpy.types.ShaderNodeBsdfDiffuse, inputs=(("Color", (*card.color, 1.0)),), socket="BSDF"), card.distance * placed.radius
@@ -179,10 +188,11 @@ def place_rig(
                 panel = write_panel(item, card.width(distance), card.aspect, surface, CARD_MATERIAL, namespace, scope=rollback)
                 return combined(panel, write(item, {"visible_camera": False})).map(lambda *_: None)
 
-            return stood((RIG_CARDS, CARD_MESH), slot, "Card", bpy.data.meshes.new, card.location(distance), fill)
+            return stood((RIG_CARDS, CARD_MESH), slot, "Card", bpy.data.meshes.new, card.location(distance), fill, middle)
 
-        kept = {RIG_LIGHTS: len(placed.lights), RIG_CARDS: len(placed.cards)}
-        stale = tuple(item for row, count in kept.items() for item, tag in row.blocks(namespace, source=middle) if tag.slot is None or tag.slot >= count)
+        targets = frozenset(slot for slot, lamp in enumerate(placed.lights) if lamp.light.target is not None)
+        kept = {RIG_LIGHTS: frozenset(range(len(placed.lights))), RIG_CARDS: frozenset(range(len(placed.cards))), _RIG_TARGETS: targets}
+        stale = tuple(item for row, slots in kept.items() for item, tag in row.blocks(namespace, source=middle) if tag.slot not in slots)
         surface = None if placed.sky is None else sky_surface(placed.sky, placed.strength, at @ UPRIGHT.inverted())
         parts = combined(
             accumulated(starmap(place_light, enumerate(placed.lights))), accumulated(starmap(place_card, enumerate(placed.cards))), place_sky(scene, surface, middle, namespace, scope=rollback)
@@ -197,7 +207,7 @@ def place_rig(
 def remove_rig(scene: bpy.types.Scene, /, *, namespace: str, target: bpy.types.Object | None = None, center: bpy.types.Object | None = None) -> Outcome[int]:
     """Takes down the rigs of a target with their skies, those without one when left out, or one by its center. Their collection goes where nothing else is in it. Returns the count of data-blocks removed."""
     centers = tuple(held for held, _ in RIG_EMPTY.blocks(namespace, source=scene if target is None else target)) if center is None else (center,)
-    parts = frozenset((*centers, *(item for held in centers for row in (RIG_LIGHTS, RIG_CARDS) for item, _ in row.blocks(namespace, source=held))))
+    parts = frozenset((*centers, *(item for held in centers for row in (RIG_LIGHTS, RIG_CARDS, _RIG_TARGETS) for item, _ in row.blocks(namespace, source=held))))
     homes = tuple(home for home, _ in RIG_COLLECTION.blocks(namespace) if home.objects and not home.children and parts.issuperset(home.objects))
     taken = accumulated(place_sky(scene, None, held, namespace) for held in centers).bind(lambda _: remove_ids((*parts, *homes)))
     return taken.bind(lambda count: purge_rigs(namespace).map(lambda purged: count + purged))

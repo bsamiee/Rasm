@@ -14,7 +14,7 @@ import numpy
 from numpy.typing import ArrayLike, NDArray
 import PyOpenColorIO
 
-from rasm.lighting_design.rigs.emitters import Angle, Area, Card, Emitter, Light, LightRole, Point, Radii, Spot, Sun
+from rasm.lighting_design.rigs.emitters import Angle, Area, Card, Distance, Emitter, Light, LightRole, Point, Radii, Spot, Sun
 from rasm.lighting_design.rigs.skies import CLEAR_HAZE, ClearSky, Haze, OvercastSky, PhotographedSky, RoomSky, Sky, SkyPicture
 from rasm.lighting_design.rigs.stated import shining, StatedLamp, StatedRig
 from rasm.rasters.analysis.lighting import LightingReading
@@ -45,15 +45,25 @@ class PlacedLight(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def measured(cls, light: Light, offset: tuple[float, float, float], /, *, power: float, width: float) -> Outcome[Self]:
-        """Places a lamp where and as bright as it was measured on set, by its meters to the camera's right, away from it and up from the target, its radiant watts and its meters across. Refuses one at the target itself."""
-        (right, away, up), distance = offset, math.hypot(*offset)
+        """Places a lamp by its offset from the rig center in meters to the right, away and up, its radiant watts and its meters across. Refuses one at its target."""
+        x, y, z = offset
+        a, b, c = light.target or (0.0, 0.0, 0.0)
+        right, up, back = x - a, z - b, -y - c
+        distance = math.hypot(right, up, back)
 
         def seen(ratio: float) -> Outcome[Self]:
-            angle, half = Angle.toward(right, up, -away), math.atan(ratio) if isinstance(light.emitter, Area) else math.asin(min(1.0, ratio))
+            angle, half = Angle.toward(right, up, back), math.atan(ratio) if isinstance(light.emitter, Area) else math.asin(min(1.0, ratio))
             lamp = msgspec.structs.replace(light, azimuth=angle.azimuth, elevation=angle.elevation, size=2.0 * half)
             return _finite(lamp, "watts per square meter", lambda: power / lamp.flux(distance)).map(lambda delivered: cls(light=lamp, distance=distance, irradiance=delivered))
 
         return _finite(light, "size seen from the target", lambda: width / 2.0 / distance).bind(seen)
+
+    @property
+    def location(self) -> tuple[float, float, float]:
+        """Meters to the right, up and back from the center of the rig."""
+        right, up, back = self.light.location(self.distance)
+        x, y, z = self.light.target or (0.0, 0.0, 0.0)
+        return right + x, up + y, back + z
 
     @property
     def power(self) -> Outcome[float]:
@@ -101,9 +111,9 @@ class Rig(Case, frozen=True, kw_only=True):
 
     @classmethod
     def measured(cls, key: PlacedLight, /, *others: PlacedLight) -> Self:
-        """Returns the rig of measured lamps at the lux the key delivers, every other lamp in stops against it."""
-        lamps = tuple(msgspec.structs.replace(held.light, stops=math.log2(held.irradiance / key.irradiance)) for held in (key, *others))
-        return cls(illuminance=key.irradiance * LUMENS_PER_WATT, lights=lamps)
+        """Keeps the measured distances in meters and the key's lux, with every other lamp in stops against it."""
+        lamps = tuple(msgspec.structs.replace(held.light, distance=Distance(held.distance), stops=math.log2(held.irradiance / key.irradiance)) for held in (key, *others))
+        return cls(illuminance=key.irradiance * LUMENS_PER_WATT, lights=lamps, color_strength=1.0)
 
     @classmethod
     def daylight(cls, elevation: Annotated[float, msgspec.Meta(ge=0.0, le=math.pi / 2.0)], *, azimuth: float = 0.0, haze: Haze = CLEAR_HAZE, altitude: float = 0.0) -> Self:
@@ -219,13 +229,15 @@ class Rig(Case, frozen=True, kw_only=True):
             read = sky.picture(config).map(lambda picture: picture.level(sky.brightest)) if isinstance(sky, PhotographedSky) and sky.level is None else Ok(sky.level or 0.0)
             return read.bind(lambda level: _finite(sky, "world radiance", lambda: self.illuminance / LUMENS_PER_WATT * math.exp2(sky.stops) / level))
 
+        distances = tuple(light.distance.meters if isinstance(light.distance, Distance) else (light.distance or self.distance) * radius for light in self.lights)
+
         def placed(tints: tuple[Rgb, ...], _: float) -> Outcome[PlacedRig]:
-            lamps = accumulated(lit(msgspec.structs.replace(light, color=tint), (light.distance or self.distance) * radius) for light, tint in zip(self.lights, tints))
+            lamps = accumulated(lit(msgspec.structs.replace(light, color=tint), distance) for light, tint, distance in zip(self.lights, tints, distances))
             sky = None if self.sky is None else msgspec.structs.replace(self.sky, color=tints[-1])
             strength = Ok(0.0) if sky is None else shown(sky)
             return combined(lamps, strength).map(lambda lights, watts: PlacedRig(radius=radius, lights=lights, cards=self.cards, sky=sky, strength=watts))
 
-        reach = _finite(self, "meters", lambda: max((self.distance, *(held.distance or 0.0 for held in (*self.lights, *self.cards)))) * radius)
+        reach = _finite(self, "meters", lambda: max((self.distance * radius, *distances, *(card.distance * radius for card in self.cards))))
         return combined(luma(config, working).bind(graded), reach).bind(placed)
 
 

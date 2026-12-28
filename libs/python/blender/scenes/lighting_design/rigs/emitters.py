@@ -3,7 +3,7 @@
 from enum import auto, StrEnum
 import math
 import sys
-from typing import Annotated, Final, Literal, Self
+from typing import Annotated, Final, Literal, override, Self
 
 import msgspec
 import numpy
@@ -122,6 +122,12 @@ class Angle(msgspec.Struct, frozen=True, kw_only=True):
         return msgspec.structs.replace(self, azimuth=math.remainder(side * self.azimuth + angle, math.tau))
 
 
+class Distance(msgspec.Struct, frozen=True):
+    """A fixed distance in meters, independent of the radius of a rig."""
+
+    meters: Positive
+
+
 class LightRole(StrEnum):
     """Job of a lamp in its rig."""
 
@@ -133,17 +139,32 @@ class LightRole(StrEnum):
 
 
 class Light(Angle, frozen=True, kw_only=True):
-    """Lamp of an angular diameter, `distance` its own radii from the target in place of the rig's, `stops` its exposure against the rig's and `normalize` whether a later resize keeps its power or its brightness."""
+    """Lamp of an angular diameter at a distance in rig radii or fixed meters from its target.
+
+    The target is the rig center or a point in meters to its right, up and back. Angles and illumination are relative to that point.
+    Stops count against the rig's exposure and `normalize` keeps power constant on resize.
+    """
 
     role: LightRole = LightRole.KEY
     emitter: Emitter = Area()
-    distance: Radii | None = None
+    distance: Radii | Distance | None = None
+    target: tuple[Finite, Finite, Finite] | None = None
     size: AngularSize = 2.0 * math.atan(0.2)
     stops: Finite = 0.0
     normalize: bool = True
     color: Rgb = (1.0, 1.0, 1.0)
     temperature: Positive | None = None
     ies_profile: str | None = None
+
+    @override
+    def turned(self, angle: float, /, *, side: Literal[-1, 1] = 1) -> Self:
+        """Turns the target with the lamp around the center of the rig."""
+        lamp = super().turned(angle, side=side)
+        if self.target is None:
+            return lamp
+        right, up, back = self.target
+        sine, cosine = math.sin(angle), math.cos(angle)
+        return msgspec.structs.replace(lamp, target=(side * right * cosine + back * sine, up, back * cosine - side * right * sine))
 
     def width(self, distance: float, /) -> float:
         """Returns the meters across that span the lamp's angle from a distance."""
@@ -191,4 +212,4 @@ class Card(Angle, frozen=True, kw_only=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Angle", "AngularSize", "Area", "Card", "Emitter", "Light", "LightRole", "Point", "Spot", "Sun"]
+__all__ = ["Angle", "AngularSize", "Area", "Card", "Distance", "Emitter", "Light", "LightRole", "Point", "Spot", "Sun"]
