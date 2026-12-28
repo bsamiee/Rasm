@@ -94,7 +94,7 @@ typedef struct SUBJECT(pattern) material_rhythm {
     float correlation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the thickness variation each thicker group takes, neighbors being alike at 1") USUAL(0.1F, 0.5F);
     float extent PARAMETER(parameter_unit_one, 1.0F, 1000.0F, "Distance along a layer over its thickness at which it changes") USUAL(5.0F, 60.0F);
     float pinching PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Greatest change of thickness and concentration along a layer over their deviation between layers, wedging it out") USUAL(0.0F, 1.5F);
-    float gradation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the thinner half of a group over which its contact with the other half grades") USUAL(0.0F, 0.4F);
+    float gradation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the thinner layer over which the contact grades, reduced at sharper contacts by the variation in bedding") USUAL(0.0F, 0.4F);
     float fading PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Side a contact grades to: the layer above at 1, sharp at its base, the layer below at -1, both alike at 0");
     uint32_t doublings PARAMETER(parameter_unit_one, 0, material_rhythm_doublings, "Halvings from the thickest group down to a layer");
     uint32_t seed SEED("Draw of the sequence");
@@ -709,10 +709,13 @@ static inline auto log_variance(const T variation) -> T {
         const auto direction = at.physical(margin.without_unresolved_variance());
         const Dual<3> rate = length(direction);
         const Dual<3> unit = rate.value > 0.0F ? 1.0F / rate : Dual<3>(1.0F);
-        const Dual<3> width = at.blur(margin);
-        const bool near = margin.value < 0.5F * width.value;
+        const int nearest = own.index + int(upper);
+        const float grade = sequence.gradation * metal::saturate(1.0F + sequence.variation * standard(unit_draws(int2(nearest, 2), field).x));
+        const Dual<3> span = at.blur(margin);
+        const bool near = 2.0F * margin.value < metal::max(span.value, grade * thickness.value);
+        const Group other = near ? grouped(depth + (upper ? 1.0F : -1.0F) * (margin + max(0.25F * span, FLT_EPSILON * size))) : own;
+        const Dual<3> width = max(span, grade * min(thickness, other.roof - other.base));
         const Dual<3> inside = near ? saturate(min(0.5F + margin / width, thickness / width)) : Dual<3>(1.0F);
-        const Group other = near ? grouped(depth + (upper ? 0.5F : -0.5F) * (margin + 0.5F * width)) : own;
         const auto blended = [&]() __attribute__((always_inline)) { return Dual_vector<4, 3>::made([&](const int axis) { return mix(other.grade[axis], own.grade[axis], inside); }); };
         return {
             .height = above,
@@ -724,7 +727,7 @@ static inline auto log_variance(const T variation) -> T {
             .resolved = own.resolved,
             .grade = near && metal::any(gradings.contrast > 0.0F) ? blended() : own.grade,
             .unseen = own.unseen,
-            .nearest = own.index + int(upper),
+            .nearest = nearest,
             .index = own.index,
             .key = own.key,
             .beside = other.key,

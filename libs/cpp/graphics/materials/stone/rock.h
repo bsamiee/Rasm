@@ -560,7 +560,7 @@ struct Bed_reading {
                 const float3 mean = bedded && bed.resolved.value < 1.0F ? averaged() : own;
                 const Dual<2> inside = bed.inside.pulled_back(place.pixel);
                 const Dual<2> seen = bed.resolved.pulled_back(place.pixel);
-                const auto content = [&](const int lane) { return mean[lane] + ((own[lane] - across[lane]) * inside + (across[lane] - mean[lane])) * seen; };
+                const auto content = [&](const int lane) { return mix(mean[lane], mix(across[lane], own[lane], inside), seen); };
                 const Dual<2> drifting = swings.x > 0.0F ? mottle.drift(place, stream(clouds)) * swings.x : Dual<2>();
                 const Dual<2> patch = strayed + drifting + (swings.y > 0.0F ? veils.drift(place, stream(wisps)) * swings.y : Dual<2>());
                 const float4 layered = log_variance(bedding.contrast) + log_variance(lamination.contrast * kind.lamination);

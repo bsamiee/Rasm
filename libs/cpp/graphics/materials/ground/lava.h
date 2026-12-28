@@ -143,7 +143,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
             const float span = metal::max(ropes.wavelength, lobe);
             const float run = ropes.run > 0.0F ? metal::min(span, ropes.wavelength * ropes.run) : span;
             const float3 patch(ropes.wavelength * metal::max(1.0F, refolding), run, span);
-            const float torn = rough<6U>(folded, patch, brownian, branch(seed, 3U)).value;
+            const float torn = rough<6U>(flow, patch, brownian, branch(seed, 3U)).value;
             return metal::exp(-renewal * normal_survival(torn + streamed.value * safe_div(drag, span)));
         };
         const float exposure = spread && renewal > 0.0F && ropes.active() ? exposed() : 1.0F;
@@ -151,11 +151,18 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         const float elapsed = hours * exposure * metal::exp(2.0F * strain);
         const float face = skin_temperature(elapsed);
         const float rind = 0.015F * metal::sqrt(elapsed * (60.0F / 12.5F));
-        const float path = luminance(float3(crust.body.free_path));
-        const float through = path > 0.0F ? exprel(-rind / path) : 0.0F;
-        const float opened = found.presence.value * found.influence(metal::min(depth, rind)).value * metal::saturate(safe_div(depth, rind));
-        const float warm = metal::mix(face, metal::max(core, face), metal::mix(through, 1.0F, opened));
-        const Surface_state glowing = cooled >> material_glow{.heat = {.temperature = warm, .ambient = warm}};
+        const auto lit = [&] {
+            const float opened = found.presence.value * found.influence(metal::min(depth, rind)).value * metal::saturate(safe_div(depth, rind));
+            const float3 through = metal::mix(crust.body.matter().sheet(rind).transmitted, float3(1.0F), opened);
+            const float3 light = fold(Steps<2U>(), float3(0.0F), [&](const uint layer, const float3 below) {
+                const float heat = layer == 0U ? metal::max(core, face) : face;
+                const float4 emission = (cooled >> material_glow{.heat = {.temperature = heat, .ambient = heat}}).surface.emission;
+                return metal::mix(emission.rgb * emission.a, below, layer == 0U ? float3(0.0F) : through);
+            });
+            const float level = luminance(light);
+            return cooled.with<&Surface_state::surface>(with<&shading_surface_properties::emission>(cooled.surface, float4(safe_div(light, float3(level), float3(1.0F)), level)));
+        };
+        const Surface_state glowing = core > 0.0F ? lit() : cooled;
         const Dual<2> support = spread ? swell(at, branch(seed, 2U)) : shape.rise + piece.order + toes.draping * (heap.piled - shape.support);
         const Dual<2> relief = glowing.height + roped + support;
         const Surface_state top = glowing.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::age, &Surface_state::constituent>(at, relief, relief, age, 0U);

@@ -1235,28 +1235,28 @@
                 }
             ],
             "minerals": {
-                "clear": { "body": { "color": [0.635, 0.197, 0.046], "free_path": [0.0064, 0.0056, 0.0043], "roughness": 0.12 } },
-                "gray": { "name": "amber", "body": { "color": [0.441, 0.113, 0.022], "free_path": [0.0049, 0.0037, 0.0026], "roughness": 0.13 }, "beds": { "contrast": 0.31 }, "laminae": { "contrast": 0.54 } },
-                "blue": { "name": "iron", "body": { "color": [0.253, 0.053, 0.014], "free_path": [0.0024, 0.0016, 0.0012], "roughness": 0.16 }, "beds": { "contrast": 0.28 }, "laminae": { "contrast": 0.38 } },
-                "milk": { "body": { "color": [0.738, 0.658, 0.586], "free_path": [0.002, 0.0017, 0.0014], "roughness": 0.12 }, "beds": { "contrast": 0.43 }, "laminae": { "contrast": 0.68 } }
+                "clear": { "body": { "color": [0.75, 0.235, 0.035], "free_path": [0.0064, 0.0056, 0.0043], "roughness": 0.12 } },
+                "gray": { "name": "amber", "body": { "color": [0.52, 0.115, 0.014], "free_path": [0.0049, 0.0037, 0.0026], "roughness": 0.13 }, "beds": { "contrast": 0.31 }, "laminae": { "contrast": 0.54 } },
+                "blue": { "name": "iron", "body": { "color": [0.237, 0.044, 0.009], "free_path": [0.0024, 0.0016, 0.0012], "roughness": 0.16 }, "beds": { "contrast": 0.28 }, "laminae": { "contrast": 0.38 } },
+                "milk": { "body": { "color": [0.85, 0.782, 0.715], "free_path": [0.002, 0.0017, 0.0014], "roughness": 0.12 }, "beds": { "contrast": 0.43 }, "laminae": { "contrast": 0.68 } }
             },
             "partings": [
                 { "name": "break in growth", "mineral": "iron", "seam": { "occupancy": 0.019 } },
-                { "name": "white", "seam": { "thickness": 0.0047, "occupancy": 0.16, "reach": 0.1, "swelling": 2, "gradation": 0.0053, "contact": "bed" }, "mineral": "milk" }
+                { "name": "white", "seam": { "thickness": 0.0024, "occupancy": 0.06, "reach": 0.1, "swelling": 1.1, "gradation": 0.0053, "contact": "bed" }, "mineral": "milk" }
             ],
             "strata": {
-                "fringe": { "porosity": 0.018, "content": [0.395, 0.092, 0.18], "share": 2.5 },
-                "banded": { "porosity": 0.018, "content": [0.324, 0.121, 0.18], "share": 4.4, "lamination": 0.97 },
+                "fringe": { "porosity": 0.018, "content": [0.395, 0.092, 0.08], "share": 2.5 },
+                "banded": { "porosity": 0.018, "content": [0.324, 0.121, 0.1], "share": 4.4, "lamination": 0.97 },
                 "milky": { "porosity": 0.018, "content": [0.106, 0.013, 0.674], "share": 2.4, "thickness": 0.015 },
-                "botryoidal": { "porosity": 0.018, "content": [0.24, 0.076, 0.27] }
+                "botryoidal": { "porosity": 0.018, "content": [0.24, 0.076, 0.17] }
             },
             "synonyms": ["red onyx", "honey onyx", "Azarshahr red onyx"],
-            "mottle": { "size": 0.14, "stretch": 3.4, "contrast": 0.25, "hurst": 0.56 },
-            "veils": { "size": 0.014, "stretch": 2.5, "contrast": 0.46, "hurst": 0.39 },
+            "mottle": { "size": 0.14, "stretch": 3.4, "contrast": 0.4, "hurst": 0.56 },
+            "veils": { "size": 0.014, "stretch": 2.5, "contrast": 0.56, "hurst": 0.39 },
             "growth": { "relief": 0.0052 },
             "layering": {
-                "folds": { "swell": { "hinge": 0.84, "persistence": 0.69, "roughness": 0.334, "octaves": 4, "calm": 0.11, "vergence": 0.41 }, "dome": { "amplitude": 0.016 } },
-                "beds": { "thickness": 0.021, "variation": 0.72, "extent": 11, "doublings": 4, "gradation": 0.96, "pinching": 0.48, "fading": 0.12 },
+                "folds": { "swell": { "hinge": 0.84, "persistence": 0.69, "roughness": 0.28, "octaves": 4, "calm": 0.11, "vergence": 0.41 }, "dome": { "amplitude": 0.016 } },
+                "beds": { "thickness": 0.021, "variation": 0.55, "extent": 11, "doublings": 4, "gradation": 1, "pinching": 0.48, "fading": 0 },
                 "laminae": { "thickness": 0.0034, "gradation": 0.94, "fading": 0.13 }
             }
         },

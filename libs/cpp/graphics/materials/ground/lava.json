@@ -8,7 +8,7 @@
     "material_lava": {
         "streaming": {
             "base": "molten",
-            "source": "Hon, Kauahikaua and Mackay, USGS OFR 93-342A. Cooling fit in studies/evidence/masonry/ground.md [06]. Skin grows to 15 mm in 12.5 minutes. Mean escape depth for a linear temperature gradient from Beer-Lambert attenuation. Optical paths and flow dimensions estimated.",
+            "source": "Hon, Kauahikaua and Mackay, USGS OFR 93-342A. Cooling fit in studies/evidence/masonry/ground.md [06]. Skin grows to 15 mm in 12.5 minutes. The cooling skin scatters and absorbs light from the melt. Optical paths and flow dimensions estimated.",
             "swell": { "amplitude": 0.013, "wavelength": 1.3, "hurst": 0.95, "ductility": 0.9 },
             "crust": { "body": { "roughness": 0.6, "free_path": [0.00057, 0.00039, 0.00025] }, "relief": 0.0002, "spots": { "marks": { "share": 0.05 } } },
             "folds": { "wavelength": 0.012, "run": 15, "spread": 0.13, "steepness": 0.088, "sharpness": -0.32 },
