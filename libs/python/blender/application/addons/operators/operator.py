@@ -15,6 +15,7 @@ from expression.collections import seq
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.icons import Icon, icon_declarations
 from rasm.addons.operators.jobs import JOBS
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult, Report
 from rasm.addons.registration.declarations import Declarations, Keyed
@@ -69,7 +70,7 @@ class Options[T: bpy.types.PropertyGroup](TypedDict, total=False):
     description: str
     condition: Condition | None
     callbacks: Mapping[str, PropertyCallbacks[T]] | Callable[[Addon], Mapping[str, PropertyCallbacks[T]]]
-    icon: "rna_enums.IconItems | None"
+    icon: Icon | None
     options: frozenset["rna_enums.OperatorTypeFlagItems"]
     undo_group: str | None
     cursor_pending: "rna_enums.WindowCursorItems | None"
@@ -82,7 +83,7 @@ class Options[T: bpy.types.PropertyGroup](TypedDict, total=False):
 
 
 class OperatorType(Keyed, frozen=True, kw_only=True):
-    """What Blender registers for an operator or macro: its key, text, condition, icon and flags.
+    """What Blender registers for an operator or macro: its key, text, condition and flags, and the icon its buttons show.
 
     Two of one class and key are one operator, so an add-on that reaches one twice registers it once.
     """
@@ -91,7 +92,7 @@ class OperatorType(Keyed, frozen=True, kw_only=True):
     label: str = ""
     description: str = ""
     condition: Condition | None = None
-    icon: "rna_enums.IconItems | None" = None
+    icon: Icon | None = None
     options: frozenset["rna_enums.OperatorTypeFlagItems"] = frozenset({"UNDO"})
     undo_group: str | None = None
     cursor_pending: "rna_enums.WindowCursorItems | None" = None
@@ -102,6 +103,11 @@ class OperatorType(Keyed, frozen=True, kw_only=True):
         """Take the label from the words of the key where none is stated."""
         if not self.label:
             msgspec.structs.force_setattr(self, "label", label(self.key))
+
+    @property
+    def prerequisites(self) -> Declarations:
+        """The extension's icons, where the icon is a file of it."""
+        return icon_declarations(self.icon)
 
     def idname(self, addon: Addon, /) -> str:
         """Return the `category.name` Blender calls the operator by."""
