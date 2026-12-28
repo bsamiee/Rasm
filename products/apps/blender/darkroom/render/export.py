@@ -119,6 +119,6 @@ declarations: Final = (
     Append(target=CYCLES_RENDER_PT_bake, items=(Button(RenderSlots.bake_presets),)),
     ScenePaths.panel.placed(Subpanel(RENDER_PT_output)),
     passes.panel().placed(Subpanel(VIEWLAYER_PT_layer_passes), Subpanel(CYCLES_RENDER_PT_passes)),
-    layers.panel.placed(Subpanel(VIEWLAYER_PT_layer), subpanels=(layers.overrides, layers.collections)),
+    layers.panel.placed(Subpanel(VIEWLAYER_PT_layer), subpanels=(layers.overrides, layers.collections, layers.line_art)),
     layers.freestyle.placed(Subpanel(VIEWLAYER_PT_freestyle)),
 )
