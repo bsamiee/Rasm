@@ -75,6 +75,9 @@ class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=T
         """Gives a scene this finish in place of its own, answering whether anything changed.
 
         An effect or a layer that keeps its name or key keeps its keyframes. Effects the look lacks go once the rest is in place, which no scope takes back.
+
+        Returns:
+            Whether anything changed, or a fault that leaves the scene as it was.
         """
         stacks, stack = SceneStacks(effects), LayerStack() if self.stack is None else self.stack
         with ExitStack() as rollback:

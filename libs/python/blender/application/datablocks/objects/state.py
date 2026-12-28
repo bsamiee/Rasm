@@ -188,7 +188,7 @@ def _restacked[T: bpy.types.VertexGroup | bpy.types.Modifier | bpy.types.Constra
 
     def removed(name: str) -> Outcome[object]:
         row = stack[name]
-        return clear_animation(row).bind(lambda _: bpy_call(stack, remove, row))
+        return clear_animation(row, shared=False).bind(lambda _: bpy_call(stack, remove, row))
 
     def added(name: str) -> Outcome[object]:
         return bpy_call(stack, create, name, wanted[name]).filter_with(lambda made: made is not None, lambda _: Fault.of(Reason.ABSENT, stack, member=name))

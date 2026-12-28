@@ -28,7 +28,7 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.blend_files.assets.libraries import asset_libraries
 from rasm.blend_files.assets.publishing import AssetMetadata, publish_assets
-from rasm.compositing.color.working_space import unmanaged, WorkingSpace
+from rasm.compositing.color.working_space import group_users, unmanaged, WorkingSpace
 from rasm.compositing.effects.catalog import EffectCatalog, Offer, SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, FromFile
 from rasm.compositing.effects.entries import is_staged, placed_effects, PlacedEffect, Toward
@@ -50,7 +50,6 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import words
 from rasm.records.progress import continued
-from rasm.render.compositor_effects import group_users, strip_users
 from rasm.render.view_layers.passes import PassRequest
 
 if TYPE_CHECKING:
@@ -130,7 +129,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the effects of a scene, and those of each strip that is shown now or runs one of the `edited` groups, of every strip while `None`."""
 
         def due(strip: bpy.types.Strip) -> bool:
-            groups = {user.node_group.session_uid for user in strip_users(strip) if user.node_group is not None}
+            groups = _groups(strip)
             return bool(groups) and (edited is None or strip.left_handle <= scene.frame_current < strip.right_handle or not groups.isdisjoint(edited))
 
         strips = () if scene.sequence_editor is None else scene.sequence_editor.strips_all
@@ -321,7 +320,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             def updated(scene: bpy.types.Scene, updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
                 changed = tuple(original for update in updates if (source := update.id) is not None and isinstance(original := source.original, bpy.types.Image | bpy.types.CompositorNodeTree))
                 groups = groups_using(changed)
-                peers = (target for target in bpy.data.scenes if target != scene and any(tree.session_uid in groups for _, tree in group_users(target)))
+                peers = (target for target in bpy.data.scenes if target != scene and not groups.isdisjoint(_groups(target)))
                 return schedule((scene, *peers), groups)
 
             yield (
@@ -373,6 +372,11 @@ def save_effect(call: Call[Saving]) -> Generator[float, None, Outcome[OperatorRe
         option.of_optional(folder).to_result_with(partial(Fault.of, Reason.ABSENT, "Asset libraries", member=chosen.library)),
     ).outcome
     return (yield from continued(asset, stored)).map(lambda path: Finished.wrote((path,)))
+
+
+def _groups(holder: bpy.types.Scene | bpy.types.Strip, /) -> frozenset[int]:
+    """Returns the session identifier of every group a scene or a strip runs."""
+    return frozenset(user.node_group.session_uid for user in group_users(holder) if user.node_group is not None)
 
 
 def searchable(row: Offer, target: OperatorType | OperatorCall, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon, /) -> None:

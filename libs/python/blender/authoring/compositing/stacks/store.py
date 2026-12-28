@@ -10,7 +10,7 @@ import bpy
 from expression import Ok, option
 import msgspec
 
-from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
+from rasm.compositing.effects.catalog import duplicate_effect, EffectCatalog, SceneEffects
 from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.effects.entries import Placed, PlacedEffect, tagged
 from rasm.compositing.effects.graphs import CameraFrame, GroupContext
@@ -33,7 +33,7 @@ from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, remove_on_exit
-from rasm.render.compositor_effects import add_effect, duplicate_effect, Enabled, move_effect, remove_effect
+from rasm.render.compositor_effects import add_effect, Enabled, move_effect, remove_effect
 from rasm.render.files.nodes import output_ports, OutputPorts, render_layers
 from rasm.render.view_layers.passes import enable_passes, PassFlags, PassRequest
 
@@ -313,6 +313,9 @@ class SceneStacks(msgspec.Struct, frozen=True, dict=True):
         """Gives these layers to the stack that runs, or to a new one where the scene has none, answering whether anything changed.
 
         The stack runs in the evaluations given, or in those it did. `files` is whether a new one writes its layers to a file.
+
+        Returns:
+            Whether anything changed, or a fault that leaves the scene as it was.
         """
         with ExitStack() as rollback:
             wrote = self.find().map(lambda held: held.write(stack, scope=rollback)).default_with(lambda _: self.add(stack, files=files, scope=rollback).map(lambda _: True))

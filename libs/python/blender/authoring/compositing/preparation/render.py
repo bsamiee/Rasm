@@ -22,6 +22,7 @@ from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import CameraFrame, effect_group, GroupContext
 from rasm.compositing.preparation.graph import Authored, Owner, Preparation, stack_stages, StagedScene
 from rasm.compositing.stacks.store import PlacedStack, SceneStacks
+from rasm.datablocks.animation.curves import animated_paths
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.ownership import OwnershipTag, Persistence
 from rasm.datablocks.ids.references import IdName
@@ -46,7 +47,7 @@ from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
 from rasm.records.transactions import unwrap
 from rasm.render.capture.stored_passes import StoredPasses
-from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT, effect_curves
+from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.execution.render import FrameFinished, listening, render, render_scope, RenderCall, rendered_as
 from rasm.render.execution.replay import engined, PassSource, replaying, ScenePasses
 from rasm.render.files.written import Written
@@ -170,8 +171,8 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
             owner = held.owner
             if not issubclass(held.effect.record, StagedEffect) or not isinstance(owner, bpy.types.SceneCompositorEffect):
                 return Ok(())
-            return combined(held.structure(), held.read()).map(
-                lambda structure, now: ((owner, ((), held.effect, structure, {})),) if effect_curves(scene, owner) or needs_preparation(now.record) else ()
+            return combined(held.structure(), held.read(), animated_paths(owner)).map(
+                lambda structure, now, keyed: ((owner, ((), held.effect, structure, {})),) if keyed or needs_preparation(now.record) else ()
             )
 
         def stacked(held: PlacedStack) -> Outcome[tuple[Preparation, ...]]:
@@ -356,7 +357,7 @@ class PreparedStages:
                     NodeGroup
                     .of(effect.kind, render_groups[0].interface, {COLOR_RESULT.key: result}, bpy.types.CompositorNodeTree, name=effect.title)
                     .map(lambda group: msgspec.structs.replace(group, single=False, saved=Persistence.RUNTIME))
-                    .bind(lambda group: group.install(namespace, of=Some(self.staging.scene)))
+                    .bind(lambda group: group.install(namespace, source=self.staging.scene))
                     .map(owned_tree)
                     .bind(lambda tree: PlacedEffect(effect=effect, scene=self.staging.scene, owner=owner, namespace=namespace).codec.write(tree, record).map(lambda _: tree))
                 )

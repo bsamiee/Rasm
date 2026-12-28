@@ -1,8 +1,8 @@
 """The effects a scene can take and their order, and the ones it has: placed, changed, moved, duplicated and removed."""
 
 from abc import abstractmethod
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import ExitStack
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from contextlib import contextmanager, ExitStack
 from functools import cached_property, partial, reduce
 from itertools import starmap
 from operator import or_
@@ -18,9 +18,11 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.entries import Pinned, place_group, PlacedEffect, tagged, Toward
 from rasm.compositing.effects.scene_settings import hold_settings
 from rasm.compositing.operations.blending import Blend
+from rasm.datablocks.animation.curves import clear_animation, copy_animation
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import OwnershipTag
+from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import storable_text
 from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
@@ -29,8 +31,8 @@ from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.records.fields import Identifier, Name
 from rasm.records.names import words
-from rasm.records.transactions import commit
-from rasm.render.compositor_effects import add_effect, duplicate_effect, Enabled, keeping_active, move_effect, remove_effect
+from rasm.records.transactions import commit, remove_on_exit, unwrap
+from rasm.render.compositor_effects import add_effect, Enabled, move_effect, remove_effect
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -444,7 +446,7 @@ class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
                 )
                 for name in requested
             )
-            with keeping_active(self.scene), ExitStack() as rollback:
+            with _keeping_active(self.scene), ExitStack() as rollback:
                 return commit(
                     names.bind(lambda _: completed(self._brought(name, entry, rollback) for name, entry in requested.items())).bind(lambda _: self._arranged(desired, rollback)), rollback, scope
                 ).bind(lambda _: self.settle(scope=scope).map(lambda _: True))
@@ -488,13 +490,39 @@ class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
             groups = tuple(group for group, _ in pinned.ownership.blocks(self.namespace, source=self.scene))
             if not groups or any(effect.node_group in groups for effect in self.scene.compositor_effects):
                 return Ok(False)
-            with keeping_active(self.scene):
+            with _keeping_active(self.scene):
                 return add_effect(self.scene, groups[0], name=pinned.named, index=None if pinned.last else 0, enables=pinned.enables).map(lambda _: True)
 
         return super().repair().bind(lambda isolated: completed(map(restored, self.catalog.pinned)).map(lambda found: isolated or any(found)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def duplicate_effect(scene: bpy.types.Scene, effect: bpy.types.SceneCompositorEffect, /, *, scope: ExitStack | None = None) -> Outcome[bpy.types.SceneCompositorEffect]:
+    """Adds a copy right after an effect, with its group, input values, flags, keyframes and drivers."""
+
+    def animated(copy: bpy.types.SceneCompositorEffect) -> Outcome[bpy.types.SceneCompositorEffect]:
+        cleared = clear_animation(copy, shared=False)
+        return cleared.bind(lambda _: copy_animation(effect, copy)).bind(lambda _: move_effect(scene, copy, effects.find(effect.name) + 1)).map(lambda _: copy)
+
+    effects = scene.compositor_effects
+    with ExitStack() as rollback, bpy.context.temp_override(scene=scene):
+        made = call_operator(bpy.ops.scene.duplicate_compositor_effect, {"name": effect.name}).map(lambda _: effects[-1])
+        return commit(remove_on_exit(rollback, lambda copy: unwrap(remove_effect(scene, copy)), made).bind(animated), rollback, scope)
+
+
+@contextmanager
+def _keeping_active(scene: bpy.types.Scene, /) -> Generator[None]:
+    """Gives the active effect back its place after effects were added or removed, unless it is gone."""
+    effects = scene.compositor_effects
+    before = next((effect.name for effect in effects if effect.is_active), None)
+    try:
+        yield
+    finally:
+        held = None if before is None else effects.get(before)
+        if held is not None and not held.is_active:
+            effects.active = held
 
 
 def _offers[R: CompositorRecord](effect: CompositorEffect, kind: type[R], /) -> TypeGuard[CompositorEffect[R]]:

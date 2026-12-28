@@ -25,12 +25,14 @@ from rasm.compositing.effects.declaration import CompositorEffect
 from rasm.compositing.effects.entries import PlacedEffect, Toward
 from rasm.compositing.panels.effect_commands import EffectCommands, EffectForm
 from rasm.compositing.panels.viewers import Viewers
+from rasm.datablocks.rna.conditions import Equals
+from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.nodes.interfaces.panels import InterfacePanel
 from rasm.nodes.trees.keys import GroupUser, KeyedTree
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier
-from rasm.render.compositor_effects import COLOR_INPUT, COMPOSITING, Enabled
+from rasm.render.compositor_effects import COLOR_INPUT, Enabled
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -116,7 +118,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Section over the active entry, open by default and dimmed while the scene renders without compositing."""
         header = Layout.row(self.commanded, align=True)
         body = Layout(build=lambda addon: self.parts(addon, include_inputs=include_inputs).map(lambda draw: (draw,)))
-        return Panel(key="active_effect", items=(*self.leading, body, self.viewers, *self.trailing), header=(*self.header, header), data=ACTIVE_ENTRY, active=COMPOSITING)
+        return Panel(key="active_effect", items=(*self.leading, body, self.viewers, *self.trailing), header=(*self.header, header), data=ACTIVE_ENTRY, active=Equals(descriptor=Descriptor.of(bpy.types.Scene, "render.use_compositing", bpy.types.BoolProperty)))
 
     @cached_property
     def stack(self) -> Layout:

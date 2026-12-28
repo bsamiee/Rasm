@@ -383,26 +383,30 @@ def _handed(rollback: ExitStack, source: bpy.types.AnimData, owner: bpy.types.ID
 # --- [REMOVAL]
 
 
-def clear_animation(owner: BpyStruct, paths: Iterable[str] | None = None, /, *, slot: bpy.types.ActionSlot | None = None, drivers: bool = True) -> Outcome[int]:
-    """Removes the F-curves and drivers of the named members, or of a struct and everything it holds without paths.
+def clear_animation(
+    owner: BpyStruct, paths: Iterable[str] | Callable[[str], bool] | None = None, /, *, slot: bpy.types.ActionSlot | None = None, drivers: bool = True, shared: bool = True
+) -> Outcome[int]:
+    """Removes the F-curves and drivers of the named members, or of a struct and everything it holds without paths. A function picks them by the path from the struct, one that leads nowhere now among them.
 
     Call it before removing a struct Blender addresses by name, as a modifier, a constraint or a compositor effect. Blender keeps the F-curves of a removed one for the next of that name.
+    `shared` is whether F-curves go that another data-block runs as well.
 
     Returns:
         How many it removed.
     """
 
     def removed(block: bpy.types.ID, chosen: Callable[[bpy.types.ActionChannelbagFCurves | bpy.types.AnimDataDrivers], Iterable[bpy.types.FCurve | None]], /) -> int:
-        kinds = (held_curves(block, slot), held_drivers(block) if drivers and slot is None else None)
+        users = () if shared or (used := slot or getattr(block.animation_data, "action_slot", None)) is None else used.users()
+        kinds = (held_curves(block, slot) if all(user == block for user in users) else None, held_drivers(block) if drivers and slot is None else None)
         return sum(_removed(curves, tuple(curve for curve in chosen(curves) if curve is not None)) for curves in kinds if curves is not None)
 
     def named(members: tuple[_Member, ...]) -> Outcome[int]:
         owners = grouped((block, (path, index)) for member in members if member.place is not None for block, path in (member.place,) for index in member.channels)
         return bpy_call(owner, lambda: sum(removed(block, lambda curves, held=channels: (curves.find(path, index=index) for path, index in dict.fromkeys(held))) for block, channels in owners.items()))
 
-    if paths is not None:
+    if paths is not None and not callable(paths):
         return accumulated(_Member.of(owner, path) for path in paths).bind(named)
-    return _anchor(owner).bind(lambda place: bpy_call(owner, removed, place[0], lambda curves: (curve for curve, _ in _beneath(curves, place[1]))))
+    return _anchor(owner).bind(lambda place: bpy_call(owner, removed, place[0], lambda curves: (curve for curve, rest in _beneath(curves, place[1]) if paths is None or paths(rest))))
 
 
 def _removed(curves: bpy.types.ActionChannelbagFCurves | bpy.types.AnimDataDrivers, chosen: tuple[bpy.types.FCurve, ...], /) -> int:
@@ -427,7 +431,12 @@ def _staged(path: str, /) -> str:
     return f'{path}["copy"]'
 
 
-# --- [SAMPLING]
+# --- [READING]
+
+
+def animated_paths(owner: BpyStruct, /) -> Outcome[tuple[str, ...]]:
+    """Returns the path of every member with an F-curve or a driver, from a struct to it, on the struct and on what it holds."""
+    return _anchor(owner).map(lambda place: tuple(dict.fromkeys(rest for curves in (held_curves(place[0]), held_drivers(place[0])) for _, rest in _beneath(curves, place[1]))))
 
 
 def sample(owner: BpyStruct, path: str, frames: Iterable[float], *, default: float | None = None, slot: bpy.types.ActionSlot | None = None) -> Outcome[NDArray[numpy.float64]]:
@@ -539,4 +548,4 @@ def _assigned_slot(rollback: ExitStack, owner: bpy.types.ID, data: bpy.types.Ani
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Animation", "Driver", "FModifier", "Keyframes", "animate", "clear_animation", "copy_animation", "numeric_value", "sample"]
+__all__ = ["Animation", "Driver", "FModifier", "Keyframes", "animate", "animated_paths", "clear_animation", "copy_animation", "numeric_value", "sample"]

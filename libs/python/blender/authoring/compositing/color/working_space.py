@@ -32,7 +32,6 @@ from rasm.rasters.color.processors import called, space_processor
 from rasm.records.faults import accumulated, combined, completed, converted_value, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
-from rasm.render.compositor_effects import group_users
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -92,7 +91,7 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 if source == target:
                     return Ok(False)
                 with ExitStack() as rollback:
-                    writes = processor(source, target).bind(lambda cpu: completed(entered(scene, cpu, rollback, user, group) for user, group in group_users(scene)))
+                    writes = processor(source, target).bind(lambda cpu: completed(entered(scene, cpu, rollback, user, group) for user in group_users(scene) if (group := user.node_group) is not None))
                     changed = writes.bind(lambda rows: animate(chain.from_iterable(curves for _, curves in rows)).map(lambda moved: moved or any(wrote for wrote, _ in rows)))
                     return commit(changed.bind(lambda any_changed: stamp.write(scene, target).map(lambda _: any_changed)), rollback)
 
@@ -116,6 +115,16 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def group_users(holder: bpy.types.Scene | bpy.types.Strip, /) -> tuple[GroupUser, ...]:
+    """Returns everything that runs a compositor group in a scene, its effects first and then its strips, those inside meta strips as well, or on one strip, itself ahead of its modifiers."""
+    match holder:
+        case bpy.types.Scene(compositor_effects=effects, sequence_editor=editor):
+            return (*effects, *(user for strip in (() if editor is None else editor.strips_all) for user in group_users(strip)))
+        case _:
+            own = (holder,) if isinstance(holder, bpy.types.CompositorStrip) else ()
+            return (*own, *(modifier for modifier in holder.modifiers if isinstance(modifier, bpy.types.SequencerCompositorModifierData)))
 
 
 def converted[T](held: T, source: str, target: str, config: PyOpenColorIO.Config, /) -> Outcome[T]:
