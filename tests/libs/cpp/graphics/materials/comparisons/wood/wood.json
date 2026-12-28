@@ -42,12 +42,93 @@
         "reference": "Painted Wood 005_ambientCG#procedural",
         "width": 0.49,
         "formed": [
-            { "stage": "material_sawing", "base": "plain" },
-            { "stage": "material_log", "base": "pine", "drying": 0.04, "grain": { "fibers": { "bundle": 0.00105, "length": 0.023, "contrast": 0.38, "variety": 0.095, "clouding": 0.38, "cloud": 0.025, "cloud_length": 4.6 } } },
-            { "stage": "material_tooling", "base": "brushed" },
-            { "stage": "material_oiling", "base": "ebonized", "tint": [0.047, 0.057, 0.061], "haze": 0.12, "uptake": 1.11 },
-            { "stage": "material_paint", "base": "brushed", "coats": { "color": { "film": { "thickness": 0.0000058 }, "pigments": { "colorants": [{ "pigment": { "color": [0.0032, 0.0033, 0.003], "scattering": 4000 }, "share": 0.16 }] }, "loss": { "base": "rubbed_off", "age": 4.8 } } } },
-            { "stage": "material_scratches", "base": "wiping", "strokes": { "length": 0.035, "width": 0.000245, "depth": -0.000037, "density": 0.21, "orientation_spread": 0.45 }, "splinters": [0.031, 0.021, 0.014] }
+            {
+                "stage": "material_sawing",
+                "base": "plain"
+            },
+            {
+                "stage": "material_log",
+                "base": "pine",
+                "drying": 0.04,
+                "grain": {
+                    "fibers": {
+                        "bundle": 0.00105,
+                        "length": 0.023,
+                        "contrast": 0.38,
+                        "variety": 0.095,
+                        "clouding": 0.38,
+                        "cloud": 0.025,
+                        "cloud_length": 4.6
+                    }
+                }
+            },
+            {
+                "stage": "material_tooling",
+                "base": "brushed"
+            },
+            {
+                "stage": "material_oiling",
+                "base": "ebonized",
+                "tint": [
+                    0.047,
+                    0.057,
+                    0.061
+                ],
+                "haze": 0.12,
+                "uptake": 1.11
+            },
+            {
+                "stage": "material_paint",
+                "base": "brushed",
+                "coats": {
+                    "color": {
+                        "film": {
+                            "thickness": 0.0000058
+                        },
+                        "pigments": {
+                            "colorants": [
+                                {
+                                    "pigment": {
+                                        "color": [
+                                            0.0032,
+                                            0.0033,
+                                            0.003
+                                        ],
+                                        "scattering": 4000
+                                    },
+                                    "share": 0.16
+                                }
+                            ]
+                        },
+                        "loss": {
+                            "base": "splintering",
+                            "age": 5.1,
+                            "fronts": {
+                                "drift": [
+                                    0.029,
+                                    0
+                                ]
+                            }
+                        }
+                    }
+                }
+            },
+            {
+                "stage": "material_scratches",
+                "base": "wiping",
+                "strokes": {
+                    "length": 0.035,
+                    "width": 0.000245,
+                    "depth": -0.000037,
+                    "density": 0.21,
+                    "orientation_spread": 0.45
+                },
+                "splinters": [
+                    0.031,
+                    0.021,
+                    0.014
+                ]
+            }
         ]
     },
     {
@@ -55,30 +136,113 @@
         "reference": "Weathered Brown Planks_Poly Haven",
         "width": 1.8,
         "formed": [
-            { "stage": "material_units", "base": "cladding", "size": [4, 0.134], "joint": [0, 0.004], "tolerance": { "size": [0, 0.00034], "tilt": [0, 0.002], "wander": 0.00035 }, "edge": { "width": 0.00056, "depth": 0.00053 }, "depth": 0.009, "bond": "stack" },
-            { "stage": "material_sawing", "base": "plain", "dip_scatter": 0.037, "angle": 0.53, "angle_scatter": 0.38 },
-            { "stage": "material_log", "base": "larch", "grain": { "fibers": { "bundle": 0.00097, "length": 0.014, "contrast": 0.56, "variety": 0.095, "clouding": 0.34, "cloud": 0.025, "cloud_length": 4.6, "fray": 0.00042 } } },
-            { "stage": "material_tooling", "base": "bandsawn", "proud": 0.00064 },
+            {
+                "stage": "material_units",
+                "base": "cladding",
+                "size": [
+                    4,
+                    0.134
+                ],
+                "joint": [
+                    0,
+                    0.004
+                ],
+                "tolerance": {
+                    "size": [
+                        0,
+                        0.00034
+                    ],
+                    "tilt": [
+                        0,
+                        0.002
+                    ],
+                    "wander": 0.00035
+                },
+                "edge": {
+                    "width": 0.00056,
+                    "depth": 0.00053
+                },
+                "depth": 0.009,
+                "bond": "stack"
+            },
+            {
+                "stage": "material_sawing",
+                "base": "plain",
+                "dip_scatter": 0.037,
+                "angle": 0.53,
+                "angle_scatter": 0.38
+            },
+            {
+                "stage": "material_log",
+                "base": "larch",
+                "grain": {
+                    "fibers": {
+                        "bundle": 0.00097,
+                        "length": 0.014,
+                        "contrast": 0.56,
+                        "variety": 0.095,
+                        "clouding": 0.34,
+                        "cloud": 0.025,
+                        "cloud_length": 4.6,
+                        "fray": 0.00042
+                    }
+                }
+            },
+            {
+                "stage": "material_tooling",
+                "base": "bandsawn",
+                "proud": 0.00064
+            },
             {
                 "stage": "material_greying",
                 "base": "silver",
-                "years": 1.47,
-                "patch": 0.115,
-                "patch_length": 1.14,
-                "unevenness": 0.43,
-                "checks": { "length": 0.068, "aperture": 0.00031, "depth": 0.00067 },
+                "years": 3.2,
+                "patch": 0.024,
+                "patch_length": 10,
+                "unevenness": 0.68,
+                "checks": {
+                    "length": 0.068,
+                    "aperture": 0.00031,
+                    "depth": 0.00067
+                },
                 "mildew_share": 0.131,
                 "wet": 0.29,
                 "settling": 0.86,
                 "brightness": 0.58,
                 "washing": 0.49,
-                "browned": [0.165, 0.086, 0.047],
-                "mildew": [0.139, 0.084, 0.058],
-                "color": [0.271, 0.234, 0.201],
-                "erosion": 0.000163
+                "browned": [
+                    0.165,
+                    0.086,
+                    0.047
+                ],
+                "mildew": [
+                    0.139,
+                    0.084,
+                    0.058
+                ],
+                "color": [
+                    0.271,
+                    0.234,
+                    0.201
+                ],
+                "erosion": 0.00027
             },
-            { "stage": "material_oiling", "base": "brown", "tint": [0.351, 0.274, 0.221], "roughness": 0.71, "haze": 0.31, "uptake": 0.526 },
-            { "stage": "material_pointing", "base": "floor_dirt" }
+            {
+                "stage": "material_oiling",
+                "base": "brown",
+                "tint": [
+                    0.351,
+                    0.274,
+                    0.221
+                ],
+                "roughness": 0.71,
+                "haze": 0.31,
+                "uptake": 0.526
+            },
+            {
+                "stage": "material_pointing",
+                "base": "floor_dirt"
+            }
         ]
     },
     {
