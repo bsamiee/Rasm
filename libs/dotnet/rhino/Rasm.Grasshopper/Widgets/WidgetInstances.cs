@@ -447,7 +447,7 @@ internal sealed class WidgetInstances<TState>(
         => Ready(row) && _presented.Value.Exists(view => view.Model == Some(model)
             && view.Rows.Find(row.Identity).Exists(static held => held.Interactive))
             && RhinoDoc.Live(model).IsSome
-            && row.Graph.Display is { DrawWires: true } display && DocumentVisibility.IsDrawn(Owner, display);
+            && row.Graph.Display is { DrawWires: true } display && ViewportPreview.IsDrawn(Owner, display);
 
     private bool Owns(Key key, object ticket)
         => _shown.Value.Find(key).Exists(mount => ReferenceEquals(mount.Value.Ticket, ticket))
