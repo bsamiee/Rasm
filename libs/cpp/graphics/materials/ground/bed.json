@@ -6,8 +6,8 @@
             "network": {
                 "walls": { "amplitude": 0.00931, "wavelength": 0.3, "hurst": 0.62, "ductility": 0.1 },
                 "attitude": { "strike": 1.5708 },
-                "spacing": 0.26,
-                "length": 1.6,
+                "spacing": 0.5,
+                "length": 3.0,
                 "turn": 0.12,
                 "spread": 0.9,
                 "bend": 0.15,
@@ -20,8 +20,8 @@
                 "sheets": 2,
                 "ratio": 0.55,
                 "taper": 0.6,
-                "step": 0.02,
-                "segment": 0.22,
+                "step": 0.1,
+                "segment": 0.9,
                 "branches": 1,
                 "branch_angle": 0.45,
                 "branch_length": 0.3,
@@ -31,7 +31,7 @@
             },
             "filling": "grit",
             "chips": { "base": "crumbled_lip", "size": 0.013 },
-            "source": "Assumed: cracks along the way driven, about 7 mm wide, with crumbled lips"
+            "source": "Asphalt 02 of Poly Haven, CC0, 3 m wide: along the way driven one crack runs all of it, and pieces of 0.3 to 1.7 m beside it overlap, thin out at both ends and step aside by 0.17 to 0.34 m. The step is held to the 0.1 m it can take. studies/evidence/masonry/ground.md [04]: a crack up to 6 mm wide rates as low, to 19 as moderate"
         },
         "alligator_cracks": {
             "network": {
@@ -460,15 +460,16 @@
                     "packing": {
                         "grading": {
                             "sieves": [
-                                { "opening": 0.14, "passing": 1.0 },
-                                { "opening": 0.075, "passing": 0.78 },
-                                { "opening": 0.038, "passing": 0.42 },
-                                { "opening": 0.018, "passing": 0.16 },
-                                { "opening": 0.008, "passing": 0.0 }
+                                { "opening": 0.15, "passing": 1.0 },
+                                { "opening": 0.1, "passing": 0.75 },
+                                { "opening": 0.06, "passing": 0.4 },
+                                { "opening": 0.025, "passing": 0.25 },
+                                { "opening": 0.008, "passing": 0.1 },
+                                { "opening": 0.003, "passing": 0.0 }
                             ]
                         },
                         "shape": "river",
-                        "volume": 0.62,
+                        "volume": 0.74,
                         "film": 0.0002,
                         "alignment": 0.64,
                         "patch": 0.5,
@@ -483,17 +484,17 @@
                         { "name": "basalt", "kind": "basalt", "share": 0.18 }
                     ]
                 },
-                "exposure": { "recess": 0.07 },
+                "exposure": { "recess": 0.035 },
                 "face": { "amplitude": 0.00028, "wavelength": 0.02, "hurst": 0.7, "ductility": 0.7 },
                 "roughness": 0.62,
                 "dusting": 0.08
             },
-            "source": "studies/evidence/masonry/ground.md [01]: flat stones laid by a stream dip 35 degrees in the middle, and [03]: loose gravel is 62 percent solid. Their sizes and rocks are a choice"
+            "source": "Fitted to Ganges River Pebbles of Poly Haven, CC0, 2.16 m wide: stones of 100 to 150 mm among many of 60 to 80, all gaps packed with pieces from 25 down to 3 mm, 0.2 percent of the face darker than a fifth of its middle tone. How high the fill reaches, a third up the stones, was read by eye. studies/evidence/masonry/ground.md [01]: flat stones laid by a stream dip 35 degrees in the middle"
         },
         "imbricated_gravel": {
             "base": "river_pebbles",
             "fines": { "seed": 104 },
-            "stones": { "aggregate": { "packing": { "shape": { "base": "river", "flatness": 0.45 }, "alignment": 0.85, "seed": 105 } }, "dip": 0.611 },
+            "stones": { "aggregate": { "packing": { "shape": { "base": "river", "flatness": 0.45 }, "alignment": 0.85, "seed": 105, "volume": 0.62 } }, "dip": 0.611 },
             "source": "studies/evidence/masonry/ground.md [01]: flat stones of a stream dip 35 degrees upstream, 18 to 38. How flat and how well aligned they lie is a choice, not a measurement"
         },
         "shingle": {
@@ -511,7 +512,8 @@
                             ]
                         },
                         "shape": { "base": "river", "flatness": 0.52, "roundness": 0.55, "roundness_spread": 0.2 },
-                        "seed": 45
+                        "seed": 45,
+                        "volume": 0.62
                     },
                     "parts": [
                         { "name": "buff", "kind": { "body": { "color": [0.36, 0.25, 0.15], "roughness": 0.85, "ior": 1.55 }, "figure": { "color": [0.27, 0.175, 0.1], "roughness": 0.85, "ior": 1.55 }, "variety": 0.35, "clouding": 0.35, "veining": 0.03, "pitch": 0.012, "stretch": 2.0 }, "share": 0.5 },

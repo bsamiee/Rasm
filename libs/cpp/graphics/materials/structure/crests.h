@@ -230,12 +230,14 @@ inline auto material_crests::reached(const float supply) const -> float {
         const float tallest = metal::max(height(), lowest);
         const Crest_sample crest = formed(held.site, held.period, (positive_part(moved + low) - positive_part(low - moved)).without_unresolved_variance() * (1.0F / tallest));
         const Dual<2> laid = crest.laid * tallest;
+        const Dual<2> top = under + laid;
         const float covered = left.value > 0.0F ? 1.0F : crest.covered.value;
         const bool shown = hiding > 0.0F;
         const auto grains = shown ? with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(around.matter), 1.0F), 1.0F) : held.surface;
         const float hidden = shown ? -expm1(-safe_div((left + laid).value, covered) * hiding) : 1.0F;
         return held.replaced(recolored(grains, grains.base.rgb * metal::exp(sorting * crest.level.value)), covered * hidden, held.constituent + uint(shown))
-            .with<&Surface_state::surroundings, &Surface_state::coat>(with<&Surface_surroundings::loose>(around, left + laid), under + laid);
+            .with<&Surface_state::surroundings, &Surface_state::height, &Surface_state::coat>(
+                with<&Surface_surroundings::loose>(around, left + laid), mix(held.height, top, Dual<2>(covered * hidden)), top);
     };
     return wavelength > 0.0F && around.loose.value > 0.0F ? drifted() : held;
 }

@@ -204,9 +204,25 @@
         "worn_asphalt": {
             "width": 2.0,
             "synonyms": ["old asphalt", "weathered road"],
-            "source": "studies/evidence/masonry/ground.md [04]: weathered asphalt turns back 0.1 to 0.15 of the light where a new one does 0.05 to 0.1",
+            "source": "studies/evidence/masonry/ground.md [04]: weathered asphalt turns back 0.1 to 0.15 of the light where a new one does 0.05 to 0.1. Asphalt 02 of Poly Haven, CC0: hollows of 9.5 to 22 mm, three times as long as wide, 69 percent of them within 30 degrees of straight across the way driven and about 3 percent of the face. Their depth is a choice",
+            "fields": { "torn": { "stage": "material_patches", "share": 0.03, "size": 0.012, "finest": 0.004, "hurst": 0.8, "direction": 1.5708, "stretch": 3.0, "seed": 115 } },
             "stages": [
-                { "stage": "material_bed", "base": "old_asphalt" },
+                {
+                    "stage": "material_bed",
+                    "base": "old_asphalt",
+                    "stones": {
+                        "exposure": {
+                            "recess": {
+                                "field": "torn",
+                                "knots": [
+                                    [0.0, 0.0013],
+                                    [1.0, 0.004]
+                                ],
+                                "blend": "linear"
+                            }
+                        }
+                    }
+                },
                 { "stage": "material_abrasion", "base": "weathered_binder" }
             ]
         },
