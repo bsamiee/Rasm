@@ -605,6 +605,10 @@ inline auto rail_of(const Rows& rows [[clang::lifetimebound]], const rhino_motio
 
 constexpr auto moves_plane(const rhino_motion& motion) noexcept -> bool { return !rides(motion) && motion.components.count >= plane_components; }
 
+constexpr auto turns_about_origin(const rhino_motion& motion) noexcept -> bool {
+    return moves_plane(motion) && motion.kind == rhino_motion_kind_rotate && magic_enum::enum_flags_test(motion.flags, rhino_motion_flags_about_origin);
+}
+
 auto plane_at(std::invocable<std::size_t> auto component) -> ON_Plane {
     const auto at = [&component](std::size_t first) { return ON_3dVector{component(first), component(first + 1U), component(first + 2U)}; };
     return ON_Plane{ON_3dPoint{at(0U)}, at(coordinates), at(2U * coordinates)};

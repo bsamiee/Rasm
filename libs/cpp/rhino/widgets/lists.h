@@ -206,7 +206,8 @@ typedef enum rhino_motion_kind : uint32_t { rhino_motion_kind_translate, rhino_m
 typedef enum __attribute__((flag_enum)) rhino_motion_flags : uint32_t {
     rhino_motion_flags_none = 0U,
     rhino_motion_flags_follows_tangent = 1U << 0U,
-    rhino_motion_flags_grip_frame = 1U << 1U
+    rhino_motion_flags_grip_frame = 1U << 1U,
+    rhino_motion_flags_about_origin = 1U << 2U
 } rhino_motion_flags;
 
 typedef struct rhino_motion {

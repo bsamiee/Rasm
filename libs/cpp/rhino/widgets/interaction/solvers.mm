@@ -128,7 +128,10 @@ auto writes_of(const drawing::Rows& rows, std::uint32_t part) -> std::expected<s
 
 auto Motion_start::at(const drawing::Reader& reader, const rhino_motion& motion, std::span<const double> initials) -> Motion_start {
     const auto components = drawing::slice(initials, motion.components);
-    const auto held = [components] { return drawing::plane_at([components](std::size_t index) { return components[index]; }); };
+    const auto held = [&] {
+        const ON_Plane pose = drawing::plane_at([components](std::size_t index) { return components[index]; });
+        return drawing::turns_about_origin(motion) ? ON_Plane{place_of(reader, motion.origin), pose.xaxis, pose.yaxis} : pose;
+    };
     const bool local = drawing::moves_plane(motion) && motion.kind != rhino_motion_kind_scale;
     const ON_Plane plane = local ? held() : motion.kind == rhino_motion_kind_outward ? station_of(reader, motion) : frame_at(reader, motion.plane, motion.origin);
     Frame frame{.plane = plane, .directions = drawing::axes_of(plane), .slots = {}, .count = static_cast<std::size_t>(std::popcount(motion.axes))};

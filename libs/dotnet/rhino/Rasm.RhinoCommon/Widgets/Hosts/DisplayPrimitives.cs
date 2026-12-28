@@ -59,7 +59,8 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                 origin = motion.Origin.Map(programs.Lowered).IfNone(DisplayPrograms.At(frame.Origin)),
                 spans = programs.Lowered(motion.Spans),
                 flags = (follows ? rhino_motion_flags.follows_tangent : rhino_motion_flags.none)
-                    | (motion.GripFrame ? rhino_motion_flags.grip_frame : rhino_motion_flags.none),
+                    | (motion.GripFrame ? rhino_motion_flags.grip_frame : rhino_motion_flags.none)
+                    | (motion.TurnsAboutOrigin ? rhino_motion_flags.about_origin : rhino_motion_flags.none),
             };
         });
 

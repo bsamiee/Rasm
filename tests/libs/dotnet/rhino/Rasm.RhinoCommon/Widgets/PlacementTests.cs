@@ -54,6 +54,18 @@ public sealed class PlacementTests {
         });
 
     [Fact]
+    public void APlaneTurnsAboutAPivotAwayFromItsOriginAndStaysPutUntilItIsTurned()
+        => ModelGrid.Frame.Sample(static frame => {
+            Point3d pivot = frame.PointAt(2d, 1d);
+            Motion turn = new Motion.Rotate(Held(nameof(frame), frame), frame) { Origin = Some<ScalarPoint>(pivot) };
+            Plane turned = turn.Moved(ScalarScope.Still, pivot + frame.XAxis, pivot + frame.YAxis).Bind(values => BoundComponents.With(frame, values)).ThrowIfFail();
+
+            RhinoHost.PointsClose(frame.Origin, turn.Placed(ScalarScope.Still).ThrowIfFail() * frame.Origin, RhinoMath.SqrtEpsilon);
+            RhinoHost.PointsClose(frame.PointAt(3d, -1d), turned.Origin, RhinoMath.SqrtEpsilon);
+            RhinoHost.PointsClose(turned.Origin + frame.YAxis, turned.PointAt(1d, 0d), RhinoMath.SqrtEpsilon);
+        });
+
+    [Fact]
     public void AShareOfTheTravelReadsTheSameValueBackWithoutAnUpperLimit() {
         Bound<double> length = Held(nameof(length), 3d) with { Domain = new Domain<double>.Measured(Scale.Length.Above(0d)) };
         Motion half = new Motion.Translate(length, Plane.WorldXY, Axes.X).Times(0.5d);

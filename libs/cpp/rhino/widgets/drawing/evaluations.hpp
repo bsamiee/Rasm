@@ -175,6 +175,19 @@ struct Scale {
 
     auto warped(double value, bool inverse = false) const -> double;
 
+    auto bounded() const -> Scale {
+        const bool low = ON_IsValid(range[0]);
+        const bool high = ON_IsValid(range[1]);
+        return {
+            .range = low && high ? range
+                     : low       ? ON_Interval{range[0], range[0] + 1.0}
+                     : high      ? ON_Interval{range[1] - 1.0, range[1]}
+                                 : ON_Interval{0.0, 1.0},
+            .curve = curve,
+            .mirrored = mirrored
+        };
+    }
+
     auto reach() const -> ON_Interval { return ON_Interval{warped(range[0]), warped(range[1])}; }
 
     auto fraction_of(double value) const -> double { return reach().NormalizedParameterAt(warped(value)); }

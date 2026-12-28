@@ -319,6 +319,15 @@ public static class Handles {
         => Of(new Drag(new Motion.Translate(placement, Plane.WorldXY, Axes.XYZ)) { Previews = objects })
             .Gripped(static grip => grip with { Readout = Some(new Readout(new ReadoutRun.Displacement())) });
 
+    public static Widget Turning(Bound<Plane> frame, Bound<Point3d> corner, double reach) {
+        Plane held = frame.Value.IfNone(Plane.WorldXY);
+        Point3d pivot = corner.Value.IfNone(held.Origin);
+        return Of(new Motion.Rotate(frame, held) { Origin = Some<ScalarPoint>(corner) }).Gripped(grip => grip with {
+            Frame = new PartFrame.Model(held with { Origin = pivot + reach * held.XAxis }),
+            Readout = Some(new Readout(new ReadoutRun.Displacement())),
+        }) + Point(corner, Some(held));
+    }
+
     public static Handle Along(Bound value, Either<Ray3d, Curve> path, double share = 1d)
         => Of(path.Match(
             Left: ray => new Motion.Translate(value, new Plane(ray.Position, ray.Direction), Axes.Z).Times(share),
