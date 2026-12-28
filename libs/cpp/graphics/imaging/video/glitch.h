@@ -48,11 +48,14 @@ typedef struct SUBJECT(age) Glitch {
     float divided PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of nested blocks that divide in four again, down to the finest level");
     packed_float2 shift PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Farthest a block moves its picture across and down") USUAL(0.0F, 0.2F);
     packed_float2 freeze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its picture a block replaces across and down by the line through its center, 1 along both leaving one color");
-    packed_float2 speeds
-        PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "Short sides the picture of motion moves in a second where its blocks start to break, and the faster ones where all of them do. 0 for both breaks blocks wherever they fall") USUAL(0.0F, 2.0F);
+    packed_float2 speeds PARAMETER(parameter_unit_per_second,
+        0.0F,
+        __FLT_MAX__,
+        "Short sides the picture of motion moves in a second where its blocks start to break, and the faster ones where all of them do. 0 for both breaks blocks wherever they fall") USUAL(0.0F, 2.0F);
     packed_float2 heading PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit vector lines run along and slide in, 1 across and 0 down for the lines of a screen");
     packed_float2 split PARAMETER(parameter_unit_short_side, -16.0F, 16.0F, "Offset between the color channels, right and down") USUAL(-0.05F, 0.05F);
-    packed_float3 lean PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Share of the split red, green and blue take, against its direction when negative") LANES("red", "green", "blue") USUAL(-1.5F, 1.5F);
+    packed_float3 lean PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Share of the split red, green and blue take, against its direction when negative") LANES("red", "green", "blue")
+        USUAL(-1.5F, 1.5F);
     packed_float3 follow PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Share of a block's movement red, green and blue take") LANES("red", "green", "blue") USUAL(0.0F, 1.0F);
     Light_weights light MEANING("Shares of red, green and blue in the luma a bend tells from color");
     float aspect PARAMETER(parameter_unit_one, 0.001F, 1000.0F, "Width of a block over its height") USUAL(0.25F, 8.0F);
