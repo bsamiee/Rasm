@@ -22,7 +22,7 @@ public static class ForegroundMask {
 
     public static IO<PixelFrame> Read(PixelFrame picture)
         => IO.lift(() => s_masks.TryGetValue(picture, out PixelFrame? held) ? Some(held) : None)
-            .Bind(held => held.Match(Some: static mask => IO.pure(mask), None: () => Pictured(picture).Map(mask => s_masks.GetValue(picture, _ => mask))));
+            .Bind(held => held.Match(Some: static mask => IO.pure(mask), None: () => picture.ToCoreImage().Bind(Masked).Bracket().Map(mask => s_masks.GetValue(picture, _ => mask))));
 
     public static IO<PixelFrame> Read(IMTLTexture picture)
         => (from held in Textured(picture)
@@ -37,9 +37,6 @@ public static class ForegroundMask {
            from tags in use(() => NSDictionary<NSString, NSObject>.FromObjectsAndKeys(told.Values, told.Keys, (nint)told.Count))
            from image in use(IO.lift(() => Optional(CIImage.FromMetalTexture(texture, tags)).ToFin(Fault.Of(ImagingReason.Unsupported, texture.PixelFormat))))
            select image;
-
-    private static IO<PixelFrame> Pictured(PixelFrame picture)
-        => picture.ToCoreImage().Bind(Masked).Bracket();
 
     private static IO<PixelFrame> Masked(CIImage image)
         => from options in use(static () => new NSDictionary())
