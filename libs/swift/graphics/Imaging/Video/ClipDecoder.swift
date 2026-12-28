@@ -90,7 +90,8 @@ public actor ClipDecoder {
         try timeline.requireFrames()
         try RenderingError.require(size.width > 0 && size.height > 0, .region)
         let (width, height) = try CGRect(origin: .zero, size: size).applying(turn).size.fittedPixels(longestSide: longestSide ?? .max)
-        isReduced = longestSide.map { side in CGFloat(side) < max(size.width, size.height) } ?? false
+        let longest = max(size.width, size.height)
+        isReduced = longestSide.map { side in CGFloat(side) < longest } ?? false
         let picture = try memory.admit(width: width, height: height, bytesPerPixel: MemoryLayout<SIMD4<Float16>>.stride)
         (self.url, self.asset, self.track, self.size, self.turn, self.longestSide, self.queue) = (url, asset, track, size, turn, longestSide, queue)
         (self.width, self.height, self.timeline) = (width, height, timeline)

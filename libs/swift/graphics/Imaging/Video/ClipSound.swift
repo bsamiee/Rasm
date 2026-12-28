@@ -101,7 +101,8 @@ extension ClipSound {
         return (laps ?? 0...0).compactMap { count in
             let begin = (lap ?? 0) * Double(count)
             let (from, to) = (max(low, begin + range.lowerBound), min(high, begin + min(range.upperBound, lap ?? range.upperBound)))
-            return to - from > Self.slack ? (from..<to, from - begin..<to - begin) : nil
+            let isHeard = to - from > Self.slack
+            return isHeard ? (from..<to, from - begin..<to - begin) : nil
         }
     }
 
@@ -150,7 +151,7 @@ extension ClipSound {
                             })
                     default: ()
                     }
-                    streams.append(contentsOf: found.isEmpty ? [] : [descriptions.first?.audioStreamBasicDescription].compacted())
+                    streams.append(contentsOf: [found.isEmpty ? nil : descriptions.first?.audioStreamBasicDescription].compacted())
                 }
             }
         }
