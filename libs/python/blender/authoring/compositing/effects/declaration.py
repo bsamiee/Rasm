@@ -175,10 +175,14 @@ class Entry[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True,
 
 
 class DerivedInputs(msgspec.Struct, frozen=True, kw_only=True):
-    """Hidden inputs written from the scene, again each time one of `reads` changes. Without `of`, `animates` alone writes them."""
+    """Hidden inputs written from the scene, again each time one of `reads` changes.
+
+    `of` returns their values by key, at every frame change, and `keyframes` their keyframes, after an edit alone.
+    """
 
     sockets: tuple[Socket, ...] = ()
     of: Callable[["PlacedEffect"], Outcome[Mapping[Identifier, Value]]] | None = None
+    keyframes: Callable[["PlacedEffect"], Outcome[Mapping[Identifier, Keyframes]]] | None = None
     reads: tuple[tuple[type[BpyStruct], bpy.types.Property], ...] = ()
 
 
@@ -215,8 +219,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 
     The record states the group: its sockets, panels, ranges and defaults. The rest says how the
     result mixes, where a menu lists the effect and what a search finds it by, which evaluations
-    run a new one, and what it asks of the scene. `animates` returns the keyframes of hidden inputs
-    by key.
+    run a new one, and what it asks of the scene.
     """
 
     _record: type[R]
@@ -230,7 +233,6 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     main: Identifier | tuple[object, ...] | None = None
     usual: tuple[float, float] | None = None
     derives: tuple[DerivedInputs, ...] = ()
-    animates: Callable[["PlacedEffect"], Outcome[Mapping[Identifier, Keyframes]]] | None = None
     check: Callable[["PlacedEffect"], Outcome[None]] | None = None
     source: Callable[[bpy.types.Scene], CompositorRecord] | FromFile | None = None
     starts: tuple[Start, ...] = ()

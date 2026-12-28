@@ -335,14 +335,15 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](Placed[Entry[R]], fro
         """Writes the hidden inputs the scene decides, read from an evaluated copy of the scene when one is given, as a frame change gives.
 
         Returns:
-            Whether one changed. The keyframes `animates` states are written on an edit alone.
+            Whether one changed. Keyframes are written on an edit alone.
         """
         source = self if evaluated is None else self.at(evaluated)
 
         def keyed(changed: bool) -> Outcome[bool]:  # ruff: ignore[boolean-annotated-positional-parameter]
-            if self.effect.animates is None or evaluated is not None:
+            if evaluated is not None:
                 return Ok(changed)
-            rows = self.effect.animates(self).bind(lambda found: accumulated(self.input(key).map(lambda held, keys=keys: (held, Animation(path="value", source=keys))) for key, keys in found.items()))
+            tracks = accumulated(part.keyframes(self) for part in self.effect.derives if part.keyframes is not None)
+            rows = tracks.bind(lambda parts: accumulated(self.input(key).map(lambda held, keys=keys: (held, Animation(path="value", source=keys))) for part in parts for key, keys in part.items()))
             return rows.bind(animate).map(lambda wrote: changed or wrote)
 
         derived = accumulated(part.of(source) for part in self.effect.derives if part.of is not None)

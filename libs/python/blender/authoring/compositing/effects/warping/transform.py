@@ -201,7 +201,6 @@ transform: Final = CompositorEffect(
     synonyms=("move", "rotate", "scale", "zoom", "flip", "mirror", "shear", "skew", "corner pin", "keystone", "perspective", "tilt", "camera shake", "handheld", "jitter", "motion blur"),
     check=checked,
     derives=(DerivedInputs(of=pinned_rows, sockets=PIN_ROWS), POSES.derived),
-    animates=POSES.keyed,
     starts=(
         Start(
             name="Tile",

@@ -10,8 +10,8 @@ from expression import Ok, Some
 import msgspec
 import PyOpenColorIO
 
-from rasm.compositing.effects.color.exposure import LATER, later
-from rasm.compositing.effects.declaration import CompositorEffect, DerivedInputs, Mix
+from rasm.compositing.effects.color.exposure import LATER, UNDER_EXPOSURE
+from rasm.compositing.effects.declaration import CompositorEffect, Mix
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.warping.warps import Warp
 from rasm.compositing.operations.coordinates import dimensions, uv_mapped
@@ -261,8 +261,7 @@ displacement_map: Final = CompositorEffect(
     category="Transform",
     mix=Mix.RESULT,
     synonyms=("displace", "displacement", "st map", "uv map", "distortion map", "refraction", "bubbles", "luma displacement", "emboss warp"),
-    derives=(DerivedInputs(sockets=(LATER,)),),
-    animates=later,
+    derives=(UNDER_EXPOSURE,),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

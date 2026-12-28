@@ -12,7 +12,7 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, DerivedInputs, Entry, Mix
 from rasm.compositing.effects.entries import placed_effects, PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.blending import Blend
@@ -184,6 +184,9 @@ def auto_levels(placed: PlacedEffect[Levels], file: ImageFile, /) -> Outcome[boo
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
+UNDER_EXPOSURE: Final = DerivedInputs(sockets=(LATER,), keyframes=later)
+
+
 exposure: Final = CompositorEffect(Exposure, pointwise=True, synonyms=("exposure", "stops", "ev", "brightness", "brighten", "darken", "gain", "exposure compensation"), main=(Exposure.stops,))
 flicker: Final = CompositorEffect(Flicker, pointwise=True, synonyms=("flicker", "lamp flicker", "strobe", "pulse", "unstable light", "light variation", "candle"), main=(Flicker.amplitude,))
 levels: Final = READ.measuring(
@@ -202,4 +205,4 @@ local_exposure: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LATER", "Exposure", "Flicker", "Levels", "LocalExposure", "exposed", "exposure", "flicker", "gain", "later", "levels", "local_exposure"]
+__all__ = ["LATER", "UNDER_EXPOSURE", "Exposure", "Flicker", "Levels", "LocalExposure", "exposed", "exposure", "flicker", "gain", "levels", "local_exposure"]
