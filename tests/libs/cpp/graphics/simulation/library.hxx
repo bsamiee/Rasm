@@ -48,7 +48,7 @@ struct Library {
     metal::Compute_harness gpu = metal::checked(metal::Compute_harness::open({}));
     std::unique_ptr<simulation_library, void (*)(simulation_library*)> held = [this] {
         const scheduling_shaders shaders{.path = SIMULATION_SHADERS, .bytes = nullptr, .size = 0U};
-        return made(simulation_library_open, simulation_library_destroy, [gpu.device() newMTL4CommandQueue], &shaders, 1UZ, nullptr, scheduling_memory{});
+        return made(simulation_library_open, simulation_library_destroy, [gpu.device() newMTL4CommandQueue], &shaders, 1UZ, nullptr);
     }();
 
     template <std::regular_invocable<NSUInteger, NSUInteger> Texel>
