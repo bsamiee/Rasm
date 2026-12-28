@@ -9,6 +9,7 @@
 #include <expected>
 #include <initializer_list>
 #include <limits>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <vector>
@@ -139,11 +140,25 @@ auto worn(Plan& plan, const Exposed_strip& film, const scheduling_resource& outp
         {.resources = {dyes, film.marks.drawings, film.marks.guide, film.table}, .records = {marked(*damage, wear, film.frame)}});
 }
 
-auto passed_through(Plan& plan, const Film_passage& passage, const Film_frame& frame, const Supplied_marks& marks, const scheduling_resource& output, Resource light) -> Resource {
-    return passage.gate != nullptr && light != Resource::none ? plan.run({.function = "imaging_film_gate", .weight = 2.0F + static_cast<float>(passage.wear.mark_count)},
-                                                                    output,
-                                                                    {.resources = {light, marks.drawings, marks.guide}, .records = {marked(*passage.gate, passage.wear, frame)}})
-                                                              : light;
+auto gate_of(const Film_passage& passage) -> std::optional<Film_gate> { return passage.gate != nullptr ? std::optional{*passage.gate} : std::nullopt; }
+
+auto stop_of(const Film_photograph& photograph) -> imaging_film_stop {
+    return photograph.stop != nullptr ? *photograph.stop : imaging_film_stop{.start = std::numeric_limits<float>::infinity(), .length = 0.0F, .crawl = 0.0F, .settling = 0.0F};
+}
+
+auto stood_in(Film_gate gate, const Film_photograph& photograph) -> Film_gate {
+    const auto stop = stop_of(photograph);
+    gate.shift.y -= imaging_film_crawled(stop, photograph.seconds);
+    gate.stood += static_cast<std::int32_t>(std::lround(imaging_film_stood(stop, photograph.seconds) * double{photograph.gauge.rate}));
+    return gate;
+}
+
+auto passed_through(Plan& plan, const std::optional<Film_gate>& gate, const Film_wear& wear, const Film_frame& frame, const Supplied_marks& marks, const scheduling_resource& output, Resource light)
+    -> Resource {
+    return gate && light != Resource::none ? plan.run({.function = "imaging_film_gate", .weight = 2.0F + static_cast<float>(wear.mark_count)},
+                                                 output,
+                                                 {.resources = {light, marks.drawings, marks.guide}, .records = {marked(*gate, wear, frame)}})
+                                           : light;
 }
 
 auto leaked(Plan& plan, const Film_photograph& photograph, const Film_frame& frame, const scheduling_resource& image) -> Resource {
@@ -170,7 +185,8 @@ auto strip_image(Plan& plan, const Exposed_strip& film, film_role role, Resource
 
 auto camera_frame(const Film_photograph& photograph, const scheduling_request& request) -> Film_frame {
     const bool whole = photograph.width == 0U || photograph.height == 0U;
-    auto frame = film_frame_shown(photograph.gauge, whole ? request.width : photograph.width, whole ? request.height : photograph.height, photograph.seconds);
+    const auto running = photograph.seconds - imaging_film_stood(stop_of(photograph), photograph.seconds);
+    auto frame = film_frame_shown(photograph.gauge, whole ? request.width : photograph.width, whole ? request.height : photograph.height, running);
     frame.stage = film_stage_code_camera;
     frame.index += photograph.first;
     frame.reel = photograph.camera.reel;
@@ -231,7 +247,7 @@ auto photographed(const Film_photograph& photograph, const scheduling_request& r
         .drawings = plan.supplied(film_role_drawings, {.kind = scheduling_resource_kind_planes, .extent = {1U, 1U}}), .guide = plan.supplied(film_role_guide, plane(scheduling_format_any, 1U, 1U))
     };
     const Exposed_strip camera{.strip = photograph.camera, .frame = camera_frame(photograph, request), .image = image, .table = table, .marks = marks};
-    const auto taken = passed_through(plan, photograph.taking, camera.frame, marks, image, scene);
+    const auto taken = passed_through(plan, gate_of(photograph.taking), photograph.taking.wear, camera.frame, marks, image, scene);
     const auto light = plan.run({.function = "imaging_film_exposure"},
         as_role(film_role_light, image),
         {.resources = {taken, spectrum, leaked(plan, photograph, camera.frame, image), table}, .records = {Record{photograph.exposure}}});
@@ -245,7 +261,8 @@ auto photographed(const Film_photograph& photograph, const scheduling_request& r
     const auto& last = prints ? print : camera;
     const auto dyes = prints ? printed() : negative;
     const auto transmitted = plan.run({.function = "imaging_film_transmission"}, as_role(film_role_transmitted, image), {.resources = {dyes, table}, .records = {Record{last.frame}}});
-    const auto shown = passed_through(plan, photograph.showing, last.frame, marks, image, transmitted);
+    const auto showing = gate_of(photograph.showing).transform([&photograph](const Film_gate& gate) { return stood_in(gate, photograph); });
+    const auto shown = passed_through(plan, showing, photograph.showing.wear, last.frame, marks, image, transmitted);
     const auto projected = plan.run({.function = "imaging_film_projection"}, as_role(film_role_projected, image), {.resources = {shown, table}, .records = {Record{last.frame}}});
     const auto focused = diffused(plan, last, projected, film_spread_code_lens);
     plan.update({.function = "imaging_film_finish", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},

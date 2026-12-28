@@ -109,4 +109,13 @@ TEST_CASE("Film shows one frame for the whole of its time, forward, backward and
     CHECK(film_frame_index({.rate = rate}, frames / std::abs(double{rate})) == index);
 }
 
+TEST_CASE("Film stuck in the gate creeps on ever slower and rests, and runs on from the frame that stood", "[film]") {
+    constexpr imaging_film_stop stop{.start = 2.0F, .length = 6.0F, .crawl = 1200.0F, .settling = 1.25F};
+    const auto [seconds, stood, crawled] = GENERATE(table<double, double, double>({{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {3.25, 1.25, 948.18}, {8.0, 6.0, 1487.66}, {100.0, 6.0, 1487.66}}));
+    CAPTURE(seconds);
+    CHECK_THAT(imaging_film_stood(stop, seconds), WithinAbs(stood, 1e-9));
+    CHECK_THAT(double{imaging_film_crawled(stop, seconds)}, WithinAbs(crawled, 0.01));
+    CHECK(film_frame_index(film_gauge_super8, seconds - imaging_film_stood(stop, seconds)) == static_cast<std::int32_t>(18.0 * (seconds - stood)));
+}
+
 }

@@ -105,7 +105,7 @@ typedef struct Film_gate {
     float opening PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Size of the opening against the picture. Past 1 the line between frames shows") USUAL(0.9F, 1.1F);
     float corner PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Radius of the corners of the opening");
     float edge PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Blur of the edge of the opening");
-    packed_float2 shift PARAMETER(parameter_unit_micrometer, -1.0e+5F, 1.0e+5F, "Place of the picture across and along the film, as it is framed");
+    packed_float2 shift PARAMETER(parameter_unit_micrometer, -1.0e+5F, 1.0e+5F, "Place of the picture across and along the film, as it is framed. Film that crept on lies below 0 along it");
     packed_float2 weave PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Deviation of that place across and along the film") USUAL(0.0F, 30.0F);
     float pace PARAMETER(parameter_unit_hertz, 0.0F, 1000.0F, "Changes of weave and focus each second") USUAL(0.0F, 24.0F);
     float jump PARAMETER(parameter_unit_micrometer, 0.0F, 5000.0F, "Deviation of the step from frame to frame along the film") USUAL(0.0F, 30.0F);
@@ -114,7 +114,7 @@ typedef struct Film_gate {
     float focal_length PARAMETER(parameter_unit_micrometer, 1.0e+3F, 1.0e+6F, "Focal length of the projector or scanner lens");
     float flicker PARAMETER(parameter_unit_stop, 0.0F, 8.0F, "Deviation of the lamp's light from frame to frame") USUAL(0.0F, 0.3F);
     float flutter PARAMETER(parameter_unit_hertz, 0.0F, 1000.0F, "Changes of that light each second") USUAL(0.0F, 24.0F);
-    uint32_t reserved;
+    int32_t stood MEANING("Frames the shutter showed while the film stood still, through which the lamp flickers on");
 } Film_gate;
 
 static_assert(sizeof(Film_marks) == 136U && alignof(Film_marks) == 4U);
@@ -900,22 +900,19 @@ template <typename Picture, typename Marks>
     const metal::float2x2 axes = rotation(frame.gauge.travel);
     const float2 point = frame.gate(at);
     const float2 film = axes * (point * (1.0F + lifted / gate.focal_length)) - share * moved;
-    const float2 framed(film.x, film.y - pitch * metal::rint(film.y / pitch));
-    const float2 half_picture = 0.5F * float2(frame.gauge.picture);
-    const float2 half_frame = metal::float2x2(metal::abs(axes[0]), metal::abs(axes[1])) * half_picture;
-    const float exposed = shape_coverage(shape_sample(rounded_box(half_frame, 0.0F), framed).distance, frame.pixel);
-    const float2 place = frame.texel(metal::transpose(axes) * framed);
+    const Film_picture under = frame.picture(film);
     const float radius = 0.5F * metal::abs(lifted) * gate.marking.defocus / frame.pixel;
     const uint taps = radius > 0.5F ? metal::clamp(uint(metal::ceil(M_PI_F * radius * radius)), least, most) : 1U;
     const float turn = golden_sequence(uint(frame.index), metal::fract(52.9829189F * metal::fract(metal::dot(metal::floor(at), float2(0.06711056F, 0.00583715F)))));
     const float4 seen = fold(Steps<most>(taps), float4(0.0F), [&](const uint tap, const float4 sum) {
-        return sum + picture(place + (taps > 1U ? radius * fibonacci_point(tap, taps, float2(turn, 0.5F)).disc() : float2(0.0F)));
+        return sum + picture(under.texel + (taps > 1U ? radius * fibonacci_point(tap, taps, float2(turn, 0.5F)).disc() : float2(0.0F)));
     }) / float(taps);
     const float4 change = share * marks(point, Film_layers::of(float3(0.0F), float3(1.0F)));
-    const float2 half_opening = gate.opening * half_picture;
+    const float2 half_opening = 0.5F * gate.opening * float2(frame.gauge.picture);
     const float opened =
         shape_coverage(shape_sample(rounded_box(half_opening, metal::min(gate.corner, metal::min(half_opening.x, half_opening.y))), point).distance, metal::max(gate.edge, frame.pixel));
-    const float lit = metal::mix(1.0F, opened * exposed * metal::exp2(gate.flicker * frame.drift(0U, gate.flutter)), share);
+    const Film_frame lamp = with<&Film_frame::index>(frame, frame.index + gate.stood);
+    const float lit = metal::mix(1.0F, opened * under.share * metal::exp2(gate.flicker * lamp.drift(0U, gate.flutter)), share);
     return float4(seen.rgb * metal::exp10(-change.rgb - change.a) * lit, seen.a);
 }
 #endif

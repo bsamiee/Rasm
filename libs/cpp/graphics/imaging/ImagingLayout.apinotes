@@ -374,6 +374,8 @@ Functions:
     - { Name: film_frame_index, SwiftName: 'Film_gauge.index(self:at:)' }
     - { Name: film_frame_shown, SwiftName: 'Film_gauge.frame(self:width:height:at:)' }
     - { Name: imaging_film_gauge_covering, SwiftName: 'Film_gauge.covering(self:picture:)' }
+    - { Name: imaging_film_stood, SwiftName: 'imaging_film_stop.stood(self:at:)' }
+    - { Name: imaging_film_crawled, SwiftName: 'imaging_film_stop.crawled(self:at:)' }
     - { Name: imaging_film_draws, SwiftName: 'Film_frame.draws(self:stream:)' }
     - { Name: imaging_film_drift, SwiftName: 'Film_frame.drift(self:stream:pace:)' }
     - { Name: imaging_film_frame_printed, SwiftName: 'Film_frame.printed(self:on:enlargement:)' }
