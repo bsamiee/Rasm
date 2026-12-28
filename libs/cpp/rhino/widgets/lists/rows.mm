@@ -443,9 +443,16 @@ auto check(const Rows& rows, const rhino_inset& inset) -> std::expected<void, va
                 values::Rhino_error::invalid);
         });
     };
+    const auto scale = [&] {
+        return within(rows.formats.size(), inset.format).and_then([&] {
+            const rhino_format& format = rows.formats[inset.format];
+            return require(format.dimension <= 1 && format.kind != rhino_format_kind_angle && format.kind != rhino_format_kind_item, values::Rhino_error::mismatched);
+        });
+    };
     return all(within(rows.label_places.size(), inset.places),
         either(rows.scalars.size(), inset.anchor, coordinates),
         inset.clip == 0U ? all<values::Rhino_error>() : outline(),
+        inset.source == rhino_inset_source_model ? scale() : all<values::Rhino_error>(),
         values::enumerator_of(inset.filter),
         values::enumerator_of(inset.source))
         .and_then([&] { return visit_source(inset, [&rows](const auto& source) { return check(rows, source); }); });
