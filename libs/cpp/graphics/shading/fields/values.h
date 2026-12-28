@@ -150,18 +150,27 @@ static inline packed_float4 field_time_moved(const field_time timing, const floa
 
 // --- [RAMPS]
 
+MEANING("Share of its way a ramp stands at, once what follows past its ends has brought it back") static inline float field_repeat_passed(const field_repeat past, const float share) {
+    switch (past) {
+    case field_repeat_continued:
+        return share;
+    case field_repeat_held:
+        return SCALAR(fmin)(SCALAR(fmax)(share, 0.0F), 1.0F);
+    case field_repeat_repeated:
+        return share - SCALAR(floor)(share);
+    case field_repeat_mirrored:
+        return 1.0F - SCALAR(fabs)(share - 2.0F * SCALAR(floor)(0.5F * share) - 1.0F);
+    }
+    return share;
+}
+
 MEANING("Length and share a ramp measures at a number, as along another field that is the same everywhere") static inline packed_float4 field_ramp_measured(const field_ramp ramp, const float level) {
     const float across = ramp.end.x - ramp.start.x;
     const float down = ramp.end.y - ramp.start.y;
     const float outward = ramp.end.z - ramp.start.z;
     const float whole = SCALAR(sqrt)(across * across + down * down + outward * outward);
-    const float share = whole > 0.0F ? level / whole : level >= 0.0F ? 1.0F : 0.0F;
-    const float back = share - 2.0F * SCALAR(floor)(0.5F * share) - 1.0F;
-    const float passed = ramp.past == field_repeat_held       ? (share < 0.0F ? 0.0F : share > 1.0F ? 1.0F : share)
-                         : ramp.past == field_repeat_repeated ? share - SCALAR(floor)(share)
-                         : ramp.past == field_repeat_mirrored ? 1.0F - SCALAR(fabs)(back)
-                                                              : share;
-    const packed_float4 found = {ramp.past == field_repeat_continued || whole <= 0.0F ? level : passed * whole, passed, 0.0F, 0.0F};
+    const float share = field_repeat_passed(ramp.past, whole > 0.0F ? level / whole : level >= 0.0F ? 1.0F : 0.0F);
+    const packed_float4 found = {ramp.past == field_repeat_continued || whole <= 0.0F ? level : share * whole, share, 0.0F, 0.0F};
     return found;
 }
 

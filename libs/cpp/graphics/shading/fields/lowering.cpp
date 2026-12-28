@@ -530,9 +530,9 @@ auto planned(const field_graph& graph, const std::vector<Planned>& before, std::
         return before[field].source;
     }) | std::ranges::to<std::vector>();
     const packed_float4 now{graph.time, 0.0F, graph.shutter, 0.0F};
-    const auto given = members_of(type, field_member_kind_field) | std::views::transform([&](const field_member& held) {
-        return number(held) != 0U && before[number(held) - 1UZ].constant ? packed(*before[number(held) - 1UZ].constant) : now;
-    }) | std::ranges::to<std::vector>();
+    const auto given = members_of(type, field_member_kind_field)
+                       | std::views::transform([&](const field_member& held) { return number(held) != 0U && before[number(held) - 1UZ].constant ? packed(*before[number(held) - 1UZ].constant) : now; })
+                       | std::ranges::to<std::vector>();
     packed_float4 value{};
     const bool even = varying.empty() && plan.own.empty() && type.constant != nullptr && type.constant(plan.record.data(), given.data(), &value) != 0U;
     const bool surfaced = std::ranges::contains(borrowed(type.members, type.member_count), field_member_kind_surface, &field_member::kind);
