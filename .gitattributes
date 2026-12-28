@@ -10,6 +10,7 @@
 # --- [DIFF] -----------------------------------------------------------------------------
 
 *.sh diff=bash
+**/emulation/metal_* diff=cpp
 *.c diff=cpp
 *.cpp diff=cpp
 *.cppm diff=cpp

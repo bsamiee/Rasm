@@ -189,6 +189,8 @@ Owners in order: compiler, swift-format, SwiftLint, `ast-grep`, review:
 Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy check, `CustomChecks` matcher, `ast-grep`, review:
 - `CustomChecks` matchers run as `custom-*` checks, naming included, and hold each shape whose test reads a type
 - `ast-grep` keeps what a matcher cannot see (macros, Metal) and shapes one syntax tree shows (alias, loop, generic arm beside named ones)
+- `AttributeMacros` in `.clang-format` lists each macro annotating the declaration after it (`MEANING`), as a blank line otherwise parts the two
+- `clang-format` takes a statement opening with `name && other` for a declaration and writes `name&& other`. Put such a condition in parentheses
 - After each successful shader compile, `nx check` runs static analysis and AIR inspection
 - AIR reports recursion, estimated instruction counts over budget, and out-of-line calls passing over 128 bytes by value, a limit this project sets
 - Measure execution time on the device, as AIR only estimates it
