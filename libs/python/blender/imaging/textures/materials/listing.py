@@ -23,7 +23,7 @@ from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SHIPPED: Final = Path(__file__).parent / "shaders" / "materials"
+SHIPPED: Final = Path(__file__).parent / "shaders" / "rasm-materials"
 """Folder and name the files of the packaged library share."""
 
 # --- [TYPES] ----------------------------------------------------------------------------

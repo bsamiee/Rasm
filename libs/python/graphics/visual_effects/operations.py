@@ -18,7 +18,7 @@ from rasm.records.faults import combined, Fault, keyed, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SHIPPED: Final = Path(__file__).with_name("graphics")
+SHIPPED: Final = Path(__file__).with_name("rasm-graphics")
 _PLAN: Final = "_plan"
 
 # --- [TYPES] ----------------------------------------------------------------------------
