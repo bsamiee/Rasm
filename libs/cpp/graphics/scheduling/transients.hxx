@@ -23,6 +23,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -109,6 +110,25 @@ private:
 };
 
 #ifdef __OBJC__
+struct Extent {
+    NSUInteger width;
+    NSUInteger height;
+
+    static auto of(id<MTLTexture> _Nullable image) -> Extent { return {.width = image.width, .height = image.height}; }
+
+    auto operator==(const Extent&) const noexcept -> bool = default;
+
+    auto accepts(id<MTLTexture> _Nullable image, id<MTLDevice> device, std::string_view field, bool needed = true) const -> std::expected<void, Failure> {
+        return valid(
+            {{.holds = image != nil || !needed, .cause = Cause::missing, .reason = "is missing", .control = field},
+                {.holds = image == nil || image.device == device, .reason = "belongs to another device", .control = field},
+                {.holds = image == nil || (image.textureType == MTLTextureType2D && !image.framebufferOnly && image.storageMode != MTLStorageModeMemoryless),
+                    .reason = "must be a two-dimensional texture that can be copied",
+                    .control = field},
+                {.holds = image == nil || of(image) == *this, .reason = "differs in size from the pictures it goes with", .control = field}});
+    }
+};
+
 struct Placement {
     id<MTLAllocation> allocation;
     id<MTLAllocation> root;

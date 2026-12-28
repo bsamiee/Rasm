@@ -41,6 +41,7 @@ using data::outcomes::each;
 using data::outcomes::traverse;
 using graphics::scheduling::aliases;
 using graphics::scheduling::Cause;
+using graphics::scheduling::Extent;
 using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
 using graphics::scheduling::grants;
@@ -55,15 +56,6 @@ namespace {
 enum class Effect : std::uint8_t { spatial, temporal, denoised, interpolated };
 
 enum class Resolution : std::uint8_t { render, motion, output, texel };
-
-struct Extent {
-    NSUInteger width;
-    NSUInteger height;
-
-    static auto of(id<MTLTexture> _Nullable image) -> Extent { return {.width = image.width, .height = image.height}; }
-
-    auto operator==(const Extent&) const noexcept -> bool = default;
-};
 
 constexpr auto effect_count = 4UZ;
 constexpr auto most_inputs = 12UZ;
@@ -430,16 +422,6 @@ auto same_shape(Extent one, Extent other) -> bool {
 
 // --- [FRAME_DECODING]
 
-auto check_texture(id<MTLTexture> _Nullable image, id<MTLDevice> device, Extent size, std::string_view field, bool needed) -> std::expected<void, Failure> {
-    return valid(
-        {{.holds = image != nil || !needed, .cause = Cause::missing, .reason = "is missing", .control = field},
-            {.holds = image == nil || image.device == device, .reason = "belongs to another device", .control = field},
-            {.holds = image == nil || (image.textureType == MTLTextureType2D && image.storageMode != MTLStorageModeMemoryless),
-                .reason = "must be a two-dimensional texture that stays in memory",
-                .control = field},
-            {.holds = image == nil || Extent::of(image) == size, .reason = "differs in size from the pictures it goes with", .control = field}});
-}
-
 auto key_of(const reconstruction_frame& frame, reconstruction_commands commands, id<MTLDevice> device, const reconstruction_effect_support& support) -> std::expected<Key, Failure> {
     const auto effect = effect_of(frame);
     const id<MTLTexture> output = frame.output;
@@ -455,18 +437,19 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
     return with_form(effect, [&](const auto& form) {
         const auto runs = [&] {
             const auto usable = commands == reconstruction_commands_metal4 ? support.metal4 : support.metal3;
-            return valid({{.holds = usable != 0U, .cause = Cause::unsupported, .reason = "cannot be served, as the device lacks its MetalFX effect for these commands", .control = form.asked}});
+            return valid(
+                {{.holds = commands <= reconstruction_commands_metal4, .reason = "names no command buffer type", .control = "commands"},
+                    {.holds = usable != 0U, .cause = Cause::unsupported, .reason = "cannot be served, as the device lacks its MetalFX effect for these commands", .control = form.asked}});
         };
         const auto fits = [&] {
-            return each(form.inputs, [&](const auto& input) { return check_texture(input.read(frame), device, sizes[std::to_underlying(input.resolution)], input.field, input.needed); });
+            return each(form.inputs, [&](const auto& input) { return sizes[std::to_underlying(input.resolution)].accepts(input.read(frame), device, input.field, input.needed); });
         };
         const auto arranged = [&] {
             return valid(
-                {{.holds = !output.framebufferOnly, .reason = "can only be drawn to, as its layer has framebufferOnly on", .control = "output"},
-                    {.holds = (region.width == 0U) == (region.height == 0U) && content.width <= rendered.width && content.height <= rendered.height && region.x <= rendered.width - content.width
-                              && region.y <= rendered.height - content.height,
-                        .reason = "reaches past the textures it lies in",
-                        .control = "content"},
+                {{.holds = (region.width == 0U) == (region.height == 0U) && content.width <= rendered.width && content.height <= rendered.height && region.x <= rendered.width - content.width
+                           && region.y <= rendered.height - content.height,
+                     .reason = "reaches past the textures it lies in",
+                     .control = "content"},
                     {.holds = effect != Effect::denoised || content == rendered, .reason = "must cover its textures where noise guides are given", .control = "content"},
                     {.holds = effect != Effect::spatial || (region.x == 0U && region.y == 0U), .reason = "must begin at the first pixel of a picture without motion", .control = "content"},
                     {.holds = !resizes || same_shape(content, shown), .reason = "must have the shape of the output, as its history is kept across sizes", .control = "content"},
@@ -477,7 +460,7 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
                         .reason = "must be 0 beside noise guides or an interval, where MetalFX takes motion free of jitter",
                         .control = "motion_jittered"}});
         };
-        return runs().and_then([&] { return check_texture(output, device, shown, "output", true); }).and_then(fits).and_then(arranged).transform([&] {
+        return runs().and_then([&] { return shown.accepts(output, device, "output"); }).and_then(fits).and_then(arranged).transform([&] {
             std::array<MTLPixelFormat, most_inputs> formats{};
             std::ranges::transform(form.inputs, formats.begin(), [&](const auto& input) {
                 const id<MTLTexture> image = input.read(frame);
@@ -516,7 +499,9 @@ auto check_values(const reconstruction_frame& frame, Effect effect) -> std::expe
             {.holds = !moving || (frame.view.depth.scale != 0.0F && std::isfinite(frame.view.depth.scale) && std::isfinite(frame.view.depth.offset)),
                 .reason = "must state how depth is stored",
                 .control = "view.depth"},
-            {.holds = !moving || (vectors.span < 0.0F && vectors.moment == 0.0F && vectors.across.y == 0.0F && vectors.down.x == 0.0F && finite(packed_float2{vectors.across.x, vectors.down.y})),
+            {.holds = !moving
+                      || (vectors.span < 0.0F && std::isfinite(vectors.span) && vectors.moment == 0.0F && vectors.across.y == 0.0F && vectors.down.x == 0.0F
+                          && finite(packed_float2{vectors.across.x, vectors.down.y})),
                 .reason = "must lead from this frame to the one before, along the sides of the picture",
                 .control = "vectors"},
             {.holds = !moving || (frame.pre_exposure >= 0.0F && std::isfinite(frame.pre_exposure)), .reason = "must be positive, or 0 for none", .control = "pre_exposure"},
@@ -740,10 +725,11 @@ auto reconstruction_render_size(METAL_OBJECT(MTLDevice) device, reconstruction_s
 }
 
 auto reconstruction_jitter(uint32_t frame) noexcept -> packed_float2 {
-    constexpr auto inverse = [](this const auto& self, std::uint32_t index, std::uint32_t base) -> float {
+    constexpr auto inverse = [](this const auto& self, std::uint64_t index, std::uint32_t base) -> float {
         return index == 0U ? 0.0F : (static_cast<float>(index % base) + self(index / base, base)) / static_cast<float>(base);
     };
-    return {inverse(frame + 1U, 2U) - 0.5F, inverse(frame + 1U, 3U) - 0.5F};
+    const auto index = std::uint64_t{frame} + 1U;
+    return {inverse(index, 2U) - 0.5F, inverse(index, 3U) - 0.5F};
 }
 
 // --- [SCALER_API]

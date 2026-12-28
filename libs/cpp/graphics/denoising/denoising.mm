@@ -43,6 +43,7 @@ using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
 using graphics::scheduling::Detail;
 using graphics::scheduling::drained;
+using graphics::scheduling::Extent;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
@@ -309,6 +310,7 @@ auto accepted(const denoising_request& request, id<MTLDevice> device) -> std::ex
     struct Picture {
         id<MTLTexture> _Nullable texture;
         std::string_view name;
+        bool written{};
     };
 
     const id<MTLTexture> image = request.image;
@@ -317,28 +319,23 @@ auto accepted(const denoising_request& request, id<MTLDevice> device) -> std::ex
     const bool beauty = request.kind == denoising_kind_beauty;
     const std::array pictures{
         Picture{.texture = image, .name = "image"},
-        Picture{.texture = output, .name = "output"},
+        Picture{.texture = output, .name = "output", .written = true},
         Picture{.texture = request.albedo, .name = "albedo"},
         Picture{.texture = request.normal, .name = "normal"}
     };
     const auto usable = [&](const Picture& picture) {
         const id<MTLTexture> texture = picture.texture;
         const auto format = texture.pixelFormat;
-        return texture == nil ? std::expected<void, Failure>{}
-                              : valid(
-                                    {{.holds = texture.device == device, .reason = "belongs to another device than the queue", .control = picture.name},
-                                        {.holds = texture.textureType == MTLTextureType2D && !texture.framebufferOnly && texture.storageMode != MTLStorageModeMemoryless,
-                                            .reason = "must be a two-dimensional texture that can be copied",
-                                            .control = picture.name},
-                                        {.holds = plain(format) || std::ranges::contains(converted_formats, format), .reason = "has a format without three channels of color", .control = picture.name},
-                                        {.holds = (plain(format) && !(converts && texture == image)) || grants(texture, MTLTextureUsageShaderRead),
-                                            .reason = "must be readable by shaders to be converted",
-                                            .control = picture.name},
-                                        {.holds = (plain(format) && !converts) || texture != output || grants(texture, MTLTextureUsageShaderWrite),
-                                            .reason = "must be writable by shaders to be converted",
-                                            .control = picture.name},
-                                        {.holds = tracked(texture), .reason = "must be tracked by Metal, which a heap leaves off unless its descriptor asks for it", .control = picture.name},
-                                        {.holds = texture.width == image.width && texture.height == image.height, .reason = "differs in size from the image", .control = picture.name}});
+        const bool converted = !plain(format) || (converts && (picture.written || texture == image));
+        const auto supported = [&] {
+            return valid(
+                {{.holds = plain(format) || std::ranges::contains(converted_formats, format), .reason = "has a format without three channels of color", .control = picture.name},
+                    {.holds = !converted || grants(texture, picture.written ? MTLTextureUsageShaderWrite : MTLTextureUsageShaderRead),
+                        .reason = picture.written ? "must be writable by shaders to be converted" : "must be readable by shaders to be converted",
+                        .control = picture.name},
+                    {.holds = tracked(texture), .reason = "must be tracked by Metal, which a heap leaves off unless its descriptor asks for it", .control = picture.name}});
+        };
+        return texture == nil ? std::expected<void, Failure>{} : Extent::of(image).accepts(texture, device, picture.name).and_then(supported);
     };
     return stopped(borrowed(request.cancelled))
                ? failure(Cause::cancelled, "the caller stopped the work")
@@ -373,10 +370,9 @@ struct denoising_filter {
         return accepted(request, queue_.queue.device).and_then([&] {
             const auto run = std::make_shared<Run>();
             const auto recorded = record(request, run);
-            const auto wait = [&] {
-                dispatch_group_wait(run->parts, DISPATCH_TIME_FOREVER);
-                return drained(recorded, run->outcome);
-            };
+            const bool notify = recorded && request.finished != nullptr;
+            const bool wait = !notify || request.cancelled != nullptr || request.share != nullptr;
+            std::ranges::for_each(filled(wait ? run->parts : nil), [](dispatch_group_t parts) static { dispatch_group_wait(parts, DISPATCH_TIME_FOREVER); });
             const auto tell = [&] -> std::expected<void, Failure> {
                 const auto ended = run;
                 const auto finished = request.finished;
@@ -388,7 +384,7 @@ struct denoising_filter {
                 });
                 return {};
             };
-            return recorded && request.finished != nullptr ? tell() : wait();
+            return notify ? tell() : drained(recorded, run->outcome);
         });
     }
 
@@ -415,6 +411,7 @@ private:
         const std::scoped_lock held{lock_};
         const auto when = [this](bool needed) { return needed ? std::optional<denoising_filter&>{*this} : std::nullopt; };
         std::ranges::for_each(when(request.cancelled != nullptr || request.share != nullptr), &denoising_filter::settle);
+        const auto idle = queue_.run;
         queue_.run = run;
         const auto attempted = [&](bool narrow) { return arrange(request, narrow).and_then([&](const Layout& layout) { return encode(request, layout); }); };
         const auto narrowed = [&] {
@@ -422,7 +419,7 @@ private:
             return attempted(true);
         };
         auto outcome = contain([&] { return attempted(false).or_else([&](Failure refused) { return refused.cause == Cause::out_of_memory ? narrowed() : std::unexpected{std::move(refused)}; }); });
-        queue_.run = std::make_shared<Run>();
+        queue_.run = idle;
         std::ranges::for_each(when(!outcome), &denoising_filter::settle);
         std::ranges::for_each(when(!outcome && outcome.error().cause != Cause::cancelled), [](denoising_filter& filter) static { filter.networks_ = {}; });
         return outcome;
