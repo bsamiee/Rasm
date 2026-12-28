@@ -123,6 +123,12 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
             };
     }
 
+    [Description("Runs the first choice or item that answers the filter, in the order a person sees them")]
+    internal Option<IO<Unit>> First(Context context) {
+        Seq<Field<TState>> pinned = PinnedFields(Groups.Filter(Shown), context.Layout.Bind(static held => held.Value).Map(static held => held.Pinned).IfNone([]));
+        return new FirstResult<TState>(this, Filter, context.Format.Culture).Of(pinned.Map(static Row<TState> (field) => field) + Groups.Map(static Row<TState> (group) => group));
+    }
+
     private bool Configured(Row<TState> row)
         => Shown(row) && row switch {
             Field<TState> field => field.Property.In(State).IsConfigured,
