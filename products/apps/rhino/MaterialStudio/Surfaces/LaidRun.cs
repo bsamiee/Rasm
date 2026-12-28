@@ -367,9 +367,11 @@ internal sealed record LaidRun(Seq<Seq<LaidFace>> Runs, Seq<LaidMesh> Meshes, Se
             => !run[at].Face.Turns(next.Face) && next.Pieces.Exists(part => part.Element == piece.Element && part.Place == piece.Place && part.Outline.Bounds.Size.X + box.Size.X >= piece.Extent.Real - joint / 4d);
     }
 
-    internal int Mitered => Runs.Sum(run => run.Zip(run.Tail).Filter(pair => pair.First.Face.Turns(pair.Second.Face) && pair.First.Shared(pair.Second) <= Joint / 2d).Sum(pair
-        => pair.First.Pieces.Count(piece => pair.First.Outline.Bounds.Max.X - piece.Outline.Bounds.Max.X <= Joint / 4d)
-            + pair.Second.Pieces.Count(piece => piece.Outline.Bounds.Min.X - pair.Second.Outline.Bounds.Min.X <= Joint / 4d)));
+    internal int Mitered => Runs.Bind(run => run.Zip(run.Tail))
+        .Filter(pair => pair.First.Face.Turns(pair.Second.Face) && pair.First.Shared(pair.Second) <= Joint / 2d)
+        .Map(pair => pair.First.Pieces.Count(piece => pair.First.Outline.Bounds.Max.X - piece.Outline.Bounds.Max.X <= Joint / 4d)
+            + pair.Second.Pieces.Count(piece => piece.Outline.Bounds.Min.X - pair.Second.Outline.Bounds.Min.X <= Joint / 4d))
+        .Sum();
 
     internal int Whole => Runs.Sum(run => run.Bind(static face => face.Pieces).Filter(static piece => Shown(piece) > Sliver).Map(static piece => (piece.Element, piece.Place)).Distinct()
         .Except(Cuts.Filter(cut => run.Exists(face => ReferenceEquals(face, cut.Face))).Map(static cut => (cut.Piece.Element, cut.Piece.Place))).Count());
@@ -405,7 +407,7 @@ internal sealed record LaidRun(Seq<Seq<LaidFace>> Runs, Seq<LaidMesh> Meshes, Se
 
     internal static Seq<(string Name, int Count)> Specials(Seq<MaterialOrder> orders)
         => toSeq(orders.Bind(static order => order.Bought).Choose(static bought => bought.Kind.Map(kind => (Name: kind.Name.Map(static name => name.Replace('_', ' ')).IfNone("special"), bought.Count)))
-            .GroupBy(static bought => bought.Name).Select(static alike => (alike.Key, alike.Sum(static bought => bought.Count)))).Strict();
+            .GroupBy(static bought => bought.Name, StringComparer.Ordinal).Select(static alike => (alike.Key, alike.Sum(static bought => bought.Count)))).Strict();
 
     internal static double Width(Seq<LayoutJoint> joints, bool beside)
         => joints.Filter(joint => (joint.First.Place.Course == joint.Second.Place.Course) == beside).Map(static joint => joint.Width).DefaultIfEmpty().Average();

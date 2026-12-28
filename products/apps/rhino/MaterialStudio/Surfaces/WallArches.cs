@@ -54,7 +54,7 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
             double open = first.Stones.Zip(first.Stones.Tail).Filter(static pair => pair.Second.Address.Place == pair.First.Address.Place + 1)
                 .Map(static pair => Complex.Abs(pair.Second.Beds[0].Intrados - pair.First.Beds[1].Intrados)).DefaultIfEmpty().Min();
             return from soffit in Soffit(first.Stones)
-                   from shown in soffit.Offset(-joint / 2d, ArcCorner.Extended) | Fin.Succ(soffit)
+                   from shown in soffit.Offset(-joint / 2d, ArcCorner.Extended) | soffit
                    let aim = Aimed(shown, first.Stones)
                    let rings = orders.Zip(ends).Map((row, index) => Ring(soffit, units.Filter(unit => unit.Address.Course >= row.First.Course && unit.Address.Course < row.Second).Strict(),
                        row.First.Stones, (row.First.Course, row.Second), index, ((index is 0 ? joint : open) + (index == orders.Count - 1 ? joint : open)) / 2d)).Strict()
@@ -62,7 +62,7 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
                        Aim = aim.Map(static point => UnitsNet.Length.FromMeters(-point.Imaginary)),
                        AimAlong = aim.Map(static point => UnitsNet.Length.FromMeters(point.Real)),
                    },
-                       rings.Map(static row => row.Units).Flatten().Strict(), open);
+                       rings.Bind(static row => row.Units).Strict(), open);
         });
     }
 
