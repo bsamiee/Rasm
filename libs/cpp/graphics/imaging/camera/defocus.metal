@@ -109,6 +109,8 @@ struct Blur_level {
 
     auto widest() const -> float { return metal::min(level.limit * level.texels, detail.x / level.spread); }
 
+    auto parting() const -> float { return metal::exp2(-1.0F / 3.0F) * detail.x / level.spread; }
+
     auto reach(const float radius) const -> int2 { return int2(metal::clamp(metal::ceil(radius * support + 0.5F) - 1.0F, 0.0F, float(widest_reach))); }
 
     auto separation(const float2 gap) const -> float { return metal::length_squared(metal::max(gap - 0.5F, 0.0F) / support); }
@@ -132,20 +134,18 @@ struct Blurred_levels {
     const thread metal::array<metal::texture2d<float, metal::access::read>, level_count>& reaches;
     const thread metal::array<metal::texture2d<float, metal::access::sample>, level_count>& light;
     const thread metal::array<metal::texture2d<float, metal::access::sample>, level_count>& share;
+    imaging_defocus_level finest;
     float2 place;
 
-    auto reached(const uint level) const -> bool {
-        const auto touched = [&] { return reaches[level].read(uint2(place * float2(texture_extent(share[level]))) / tile_side).r > 0.0F; };
-        return !metal::is_null_texture(share[level]) && touched();
-    }
-
     auto behind(const Pupil_light nearer, const uint level) const -> Pupil_light {
-        const auto joined = [&] { return nearer.over({enlarged(light[level], place), enlarged(share[level], place)}); };
-        return metal::any(nearer.share < 1.0F) && reached(level) ? joined() : nearer;
+        const float2 at = finest.texel(place, level);
+        const auto reached = [&] { return !metal::is_null_texture(share[level]) && reaches[level].read(uint2(metal::max(at, 0.0F)) / tile_side).r > 0.0F; };
+        const auto joined = [&] { return nearer.over({enlarged(light[level], at), enlarged(share[level], at)}); };
+        return metal::any(nearer.share < 1.0F) && reached() ? joined() : nearer;
     }
 
-    static auto enlarged(const metal::texture2d<float, metal::access::sample> image, const float2 place) -> float4 {
-        return metal::is_null_texture(image) ? float4(0.0F) : cubic_bspline(image, place * float2(texture_extent(image)));
+    static auto enlarged(const metal::texture2d<float, metal::access::sample> image, const float2 at) -> float4 {
+        return metal::is_null_texture(image) ? float4(0.0F) : cubic_bspline(image, at);
     }
 };
 
@@ -153,8 +153,9 @@ struct Blurred_levels {
 
 // --- [OPENING]
 
-[[gnu::always_inline]] inline auto opening_at(constant imaging_defocus& record, const metal::texture2d<float, metal::access::sample> glass, const float2 place, const float2 extent) {
+[[gnu::always_inline]] inline auto opening_at(constant imaging_defocus& record, const metal::texture2d<float, metal::access::sample> glass, const imaging_defocus_level level, const float2 place) {
     const Lens lens = record.lens;
+    const float2 extent = level.extent(uint(level.level));
     return lens_opening(lens.pupil, lens.field(place * extent, extent), opening_glass(glass, lens.pupil.iris.circumradius));
 }
 
@@ -175,7 +176,9 @@ template <typename Opening>
     const bool stands = plane.level.hidden > 0.0F && plane.level.side > 0.0F && plane.level.level == plane.level.last;
     const int2 reach = plane.reach(stands ? metal::max(arriving, wide) : arriving);
     const uint2 span = uint2(2 * reach + 1);
-    const auto shares = collected<level_count>([&](const uint at) { return arriving > wide ? Blur_level::widest_of(Blurred_levels::enlarged(coarser[at], place)) : 0.0F; });
+    const auto shares = collected<level_count>([&](const uint at) {
+        return arriving > plane.parting() ? Blur_level::widest_of(Blurred_levels::enlarged(coarser[at], plane.level.texel(place, at))) : 0.0F;
+    });
     const auto taken_before = [&](const float octave) {
         return fold(Steps<level_count>(), 0.0F, [&](const uint at, const float held) { return held + shares[at] * metal::saturate(plane.level.side * (octave - float(at))); });
     };
@@ -224,11 +227,13 @@ template <typename Opening>
     metal::texture2d<float, metal::access::read> radii [[texture(2)]],
     metal::texture2d<float, metal::access::sample> shares [[texture(3)]],
     constant imaging_defocus& record [[buffer(0)]],
-    const device uchar* fields [[buffer(1)]]) {
+    const device uchar* fields [[buffer(1)]],
+    constant imaging_defocus_level& finest [[buffer(2)]]) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 position = grid_position();
-    const float2 at = shading::sample_position(position);
-    const float2 extent = float2(texture_extent(output));
+    const imaging_defocus_level level = finest;
+    const float2 at = level.first(0U) + shading::sample_position(position);
+    const float2 extent = level.extent(0U);
     const imaging_defocus plain = record;
     const auto stated = [&] {
         const Field_site site(Surface_location{float3(at, 0.0F), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F)}, plain.time, plain.lens.exposure.shutter.seconds);
@@ -250,10 +255,11 @@ template <typename Opening>
     constant imaging_defocus_level& level [[buffer(1)]]) {
     const uint2 position = grid_position();
     const Blur_level plane = Blur_level::of(light, blur, record, level);
-    const uint2 size = texture_extent(light);
-    const float2 scale = float2(size) / float2(texture_extent(output));
+    const uint finer = uint(plane.level.level);
+    const float2 scale = plane.level.extent(finer) / plane.level.extent(finer + 1U);
+    const float2 center = (plane.level.first(finer + 1U) + shading::sample_position(position)) * scale - plane.level.first(finer);
     const metal::float2x4 sum =
-        fold_footprint(Footprint(shading::sample_position(position) * scale, scale), size, metal::float2x4(0.0F), [&](const uint2 at, const float area, const metal::float2x4 held) {
+        fold_footprint(Footprint(center, scale), texture_extent(light), metal::float2x4(0.0F), [&](const uint2 at, const float area, const metal::float2x4 held) {
             const Blurred_texel found = plane.at(int2(at));
             const auto passed = [&] {
                 const Pupil_light lit = plane.lit(int2(at), found);
@@ -321,14 +327,15 @@ template <typename Opening>
     constant imaging_defocus& record [[buffer(0)]],
     constant imaging_defocus_level& level [[buffer(1)]]) {
     const uint2 position = grid_position();
-    const float2 extent = float2(texture_extent(light));
-    const float2 place = shading::sample_position(position) / extent;
     const Blur_level plane = Blur_level::of(light, blur, record, level);
-    const Level_light arrived = arriving_light(plane, position, place, reaches.read(position / tile_side).r, float4(record.channel_scale), coarser, opening_at(record, glass, place, extent));
+    const float2 place = plane.level.place(position);
+    const float2 wider = plane.level.texel(place, uint(plane.level.level) + 1U);
+    const Level_light arrived =
+        arriving_light(plane, position, place, reaches.read(position / tile_side).r, float4(record.channel_scale), coarser, opening_at(record, glass, plane.level, place));
     const float3 open = plane.level.side < 0.0F ? float3(1.0F) : left_open(arrived.own.share.rgb);
     own_light.write(arrived.own.light, position);
     own_share.write(arrived.own.share, position);
-    write_bound(shapes, float4(arrived.shapes + open * Blurred_levels::enlarged(coarser_shapes, place).rgb, 0.0F), position);
+    write_bound(shapes, float4(arrived.shapes + open * Blurred_levels::enlarged(coarser_shapes, wider).rgb, 0.0F), position);
 }
 
 [[kernel]] void imaging_defocus_resolve(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -346,16 +353,17 @@ template <typename Opening>
     const metal::array<metal::texture2d<float, metal::access::sample>, level_count> back_light [[texture(8 + 4 * imaging_defocus_level_limit)]],
     const metal::array<metal::texture2d<float, metal::access::sample>, level_count> back_share [[texture(8 + 5 * imaging_defocus_level_limit)]],
     constant imaging_defocus& record [[buffer(0)]],
-    constant imaging_defocus_level& level [[buffer(1)]]) {
+    constant imaging_defocus_level& stated [[buffer(1)]]) {
     const uint2 position = grid_position();
-    const float2 extent = float2(texture_extent(scene));
-    const float2 place = shading::sample_position(position) / extent;
-    const auto opening = opening_at(record, glass, place, extent);
-    const Blurred_levels front{front_reaches, front_light, front_share, place};
-    const Blurred_levels back{back_reaches, back_light, back_share, place};
+    const imaging_defocus_level level = stated;
+    const float2 place = level.place(position);
+    const float2 halved = level.texel(place, 1U);
+    const auto opening = opening_at(record, glass, level, place);
+    const Blurred_levels front{front_reaches, front_light, front_share, level, place};
+    const Blurred_levels back{back_reaches, back_light, back_share, level, place};
     const auto finest = [&](const float side, const Blurred_levels levels) __attribute__((always_inline)) {
         const Blur_level plane =
-            Blur_level::of(scene, blur, record, with<&imaging_defocus_level::side, &imaging_defocus_level::hidden>(imaging_defocus_level(level), side, side < 0.0F ? 0.0F : level.hidden));
+            Blur_level::of(scene, blur, record, with<&imaging_defocus_level::side, &imaging_defocus_level::hidden>(level, side, side < 0.0F ? 0.0F : level.hidden));
         const float arriving = read_or(levels.reaches[0U], position / tile_side, float4(0.0F)).r;
         return arriving_light(plane, position, place, arriving, float4(record.channel_scale), levels.share, opening);
     };
@@ -367,8 +375,8 @@ template <typename Opening>
     const Pupil_light back_light_joined = fold(coarser, back_finest.own, [&](const uint step, const Pupil_light held) { return back.behind(held, step + 1U); });
     const auto layered = [&] { return front_light_joined.over(back_light_joined).over({highlights_raised(hidden.read(position), record.highlights), float4(1.0F)}); };
     const Pupil_light whole = metal::is_null_texture(hidden) ? front_light_joined.over(back_light_joined.filling()) : layered();
-    const float3 behind_shapes = back_finest.shapes + left_open(back_finest.own.share.rgb) * Blurred_levels::enlarged(back_shapes, place).rgb;
-    const float3 shapes = front_finest.shapes + Blurred_levels::enlarged(front_shapes, place).rgb + left_open(front_light_joined.share.rgb) * behind_shapes;
+    const float3 behind_shapes = back_finest.shapes + left_open(back_finest.own.share.rgb) * Blurred_levels::enlarged(back_shapes, halved).rgb;
+    const float3 shapes = front_finest.shapes + Blurred_levels::enlarged(front_shapes, halved).rgb + left_open(front_light_joined.share.rgb) * behind_shapes;
     const float4 light = highlights_lowered(safe_div(whole.light, whole.share) + float4(shapes, 0.0F), record.highlights);
     output.write(light + read_or(grain, position, float4(0.0F)), position);
 }
