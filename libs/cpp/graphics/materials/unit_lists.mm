@@ -756,7 +756,7 @@ auto read(id<MTLBuffer> buffer, std::size_t count) -> std::span<const Item> {
 
 auto bound_layout(const Library& library, const Layout_record& layout, material_unit_site site) -> std::expected<Bound_layout, Failure> {
     return with_made_lists(*layout.stage, layout.made, {}).and_then([&](const Record_bytes& record) {
-        return uploaded(library.device(), record).transform([&](id<MTLBuffer> held) {
+        return uploaded(library.queue->memory(), record).transform([&](id<MTLBuffer> held) {
             const auto textures = layout.made.pictures | std::views::transform([&](const Picture_slot& slot) { return borrowed(got<field_picture_slot>(layout.made.at(slot.at)).texture); });
             const auto present = textures | std::views::filter([](id<MTLTexture> _Nullable texture) static { return texture != nil; });
             return Bound_layout{
@@ -780,7 +780,7 @@ auto measured(const Bound_layout& layout) -> std::expected<material_unit_measure
 }
 
 auto found_within(const Bound_layout& layout, std::span<const Unit_search> searches, material_unit_totals room) -> std::expected<std::expected<Set_units, material_unit_totals>, Failure> {
-    scheduling::Storing storing{.device = layout.library.get().device()};
+    scheduling::Storing storing{.memory = layout.library.get().queue->memory()};
     const auto totals = storing.copy(std::array{material_unit_totals{}});
     const auto units = storing.room<material_set_unit>(room.units, MTLResourceStorageModeShared);
     const auto corners = storing.room<material_set_corner>(room.corners, MTLResourceStorageModeShared);

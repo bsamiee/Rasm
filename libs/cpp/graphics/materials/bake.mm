@@ -206,7 +206,7 @@ auto graphics::materials::validate_domain(const Library& library, const material
 material_bake::material_bake(std::shared_ptr<const Program> stated, const Domain& over, Environment around, double bytes, scheduling_pace paced, bool crosses)
     : domain{over},
       environment{std::move(around)},
-      recorder{.domain = domain, .queue = stated->library->queue, .storing = {.device = stated->library->device()}},
+      recorder{.domain = domain, .queue = stated->library->queue, .storing = {.memory = stated->library->queue->memory()}},
       pace_{paced},
       budget_{bytes},
       supplied_{

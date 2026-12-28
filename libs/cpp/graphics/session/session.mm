@@ -80,9 +80,9 @@ auto performed(std::span<const graphics_operation> stated, Work work) -> std::in
                      | std::ranges::to<std::vector>();
     const auto ready = std::views::zip_transform(entered, stated, resources) | std::ranges::to<std::vector>();
     return std::invoke(std::move(work), std::span{ready}).transform([&](auto... made) {
-        std::ranges::for_each(std::views::zip(stated, resources), [&](const auto& row) {
+        std::ranges::for_each(std::views::zip(stated, resources), [&](const auto& row) -> void {
             const auto& [operation, places] = row;
-            std::ranges::for_each(std::views::zip(resources_of(operation), places), [&](const auto& pair) { handed(std::get<0>(pair), std::get<1>(pair)); });
+            std::ranges::for_each(std::views::zip(resources_of(operation), places), [&](const auto& pair) -> void { handed(std::get<0>(pair), std::get<1>(pair)); });
         });
         return (made, ...);
     });

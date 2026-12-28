@@ -174,8 +174,8 @@ auto shows(const Library& library, const Node& node) -> std::expected<void, Fail
                                               : failure(Cause::invalid, unread->place + " needs a readable texture of numbers on the device of the library: a picture, an array of them or a volume");
 }
 
-auto uploaded(id<MTLDevice> device, const Record_bytes& record) -> std::expected<id<MTLBuffer>, Failure> {
-    return scheduling::buffer(device, record.laid_size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
+auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> std::expected<id<MTLBuffer>, Failure> {
+    return scheduling::buffer(memory, record.laid_size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
         const auto contents = scheduling::viewed(static_cast<std::byte*>(made.contents), made.length);
         record.lay(contents, made.gpuAddress);
         std::ranges::for_each(record.pictures, [&](const Picture_slot& held) {

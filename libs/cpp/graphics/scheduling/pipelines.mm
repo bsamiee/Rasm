@@ -141,12 +141,6 @@ auto reflected(const Pipeline_state& state) -> bool {
     });
 }
 
-// --- [FUNCTIONS]
-
-auto Function::specialized() const -> std::string {
-    return std::ranges::fold_left(constants, name, [](const std::string& held, const Constant& constant) static { return std::format("{}_{}_{:x}", held, constant.index, constant.value); });
-}
-
 // --- [STAND_INS]
 
 auto steps_of(const Kernel& kernel) -> std::span<const Function> {
@@ -212,6 +206,10 @@ struct Pipelines::Compilation {
 
 // --- [KERNELS]
 
+auto Function::specialized() const -> std::string {
+    return std::ranges::fold_left(constants, name, [](const std::string& held, const Constant& constant) static { return std::format("{}_{}_{:x}", held, constant.index, constant.value); });
+}
+
 auto Kernel::operator<(const Kernel& other) const -> bool {
     const auto key = [](const Kernel& kernel) static {
         return std::tuple<const std::string&, const std::vector<Constant>&, const std::vector<std::string>&, const std::optional<Chain>&, const std::optional<Raster>&, const void*>{
@@ -225,7 +223,7 @@ auto Kernel::operator<(const Kernel& other) const -> bool {
 
 namespace {
 
-auto slots_of(NSArray<id<MTLBinding>>* bindings) -> Slots {
+auto slots_of(NSArray<id<MTLBinding>>* _Nullable bindings) -> Slots {
     Slots slots{};
     [bindings enumerateObjectsUsingBlock:[&slots](id<MTLBinding> binding, NSUInteger, BOOL*) {
         const bool written = binding.used && binding.access != MTLBindingAccessReadOnly;
@@ -547,8 +545,8 @@ auto Pipelines::describe_earlier(const Kernel& kernel, const Raster& raster) con
         });
     };
     return valid({{.holds = kernel.reachable.empty() && !kernel.chain && raster.primitive != scheduling_primitive_mesh,
-                     .reason = "an open Metal 3 pass takes draws of whole functions, none of them linked or a mesh",
-                     .cause = Cause::unsupported}})
+                     .cause = Cause::unsupported,
+                     .reason = "an open Metal 3 pass takes draws of whole functions, none of them linked or a mesh"}})
         .and_then([&] { return data::outcomes::traverse(std::array{raster.vertex, kernel.name}, found); })
         .transform([&](const std::vector<id<MTLFunction>>& functions) {
             const auto [depth, stencil] = *raster.earlier;

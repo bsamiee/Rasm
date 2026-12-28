@@ -173,8 +173,7 @@ auto opened(Preparing& preparing) -> std::expected<void, Failure> {
     return asked().and_then(counted_again).and_then([&](std::vector<std::byte> stated) {
         plan = std::move(stated);
         finished = !names(plan_of(plan), vector_picture_role_counts);
-        const auto memory = picture.executor.queue().memory();
-        Storing storing{.device = memory.device, .host = memory.host};
+        Storing storing{.memory = picture.executor.queue().memory()};
         std::ranges::for_each(resources_of(plan_of(plan)) | std::views::filter([](const scheduling_resource& content) static { return content.role == vector_picture_role_counts; }),
             [&](const scheduling_resource& content) { views.resources[content.role].resource = storing.room<std::byte>(content.bytes, MTLResourceStorageModeShared); });
         return storing.outcome;

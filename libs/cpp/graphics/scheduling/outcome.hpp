@@ -70,9 +70,9 @@ struct Failure {
 
 struct Rule {
     bool holds;
+    Cause cause{Cause::invalid};
     std::string_view reason;
     std::string_view control{};
-    Cause cause{Cause::invalid};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

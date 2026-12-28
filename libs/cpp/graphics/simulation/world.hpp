@@ -83,7 +83,7 @@ private:
 class Fresh {
 public:
     explicit Fresh(Pool& pool [[clang::lifetimebound]])
-        : pool_{pool}, storing_{.device = pool.device()} {}
+        : pool_{pool}, storing_{.memory = {.device = pool.device()}} {}
 
     auto image(const scheduling::Shape& shape) -> id<MTLTexture> {
         return storing_.kept([&] { return pool_.get().image(shape, lease_); });

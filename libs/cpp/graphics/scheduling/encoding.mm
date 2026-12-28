@@ -376,7 +376,9 @@ auto valid_drawing(const Drawing& drawing) -> std::expected<void, Failure> {
 // --- [ENCODERS]
 
 auto stamp(const Command_slot& frame, const Latest& model, NSUInteger offset) -> void {
-    std::ranges::for_each(frame.span, [&](NSUInteger first) { [model.encoder writeTimestampWithGranularity:MTL4TimestampGranularityPrecise intoHeap:model.heap atIndex:first + offset]; });
+    std::ranges::for_each(filled(model.heap), [&](id<MTL4CounterHeap> heap) {
+        std::ranges::for_each(frame.span, [&](NSUInteger first) { [model.encoder writeTimestampWithGranularity:MTL4TimestampGranularityPrecise intoHeap:heap atIndex:first + offset]; });
+    });
 }
 
 auto open(Latest& model) -> std::expected<void, Failure> {
@@ -511,15 +513,15 @@ struct Draw_slots {
 
 auto stored(Command_slot& frame, std::span<const std::byte> contents) -> std::expected<Range, Failure> {
     const auto length = aligned(std::max(contents.size(), 1UZ), constant_alignment);
-    const id<MTLDevice> device = frame.constants.device;
+    const Memory memory{.device = frame.constants.device};
     const auto separate = [&] {
-        return buffer(device, contents).transform([&](id<MTLBuffer> made) {
+        return buffer(memory, contents).transform([&](id<MTLBuffer> made) {
             frame.retain(made);
             return Range{.buffer = made};
         });
     };
     const auto grown = [&] {
-        return buffer(device, constant_bytes, MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
+        return buffer(memory, constant_bytes, MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
             frame.retain(made);
             frame.constants = made;
             frame.constant_offset = 0U;
@@ -998,9 +1000,6 @@ auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>&, const P
             const auto along = [&](simd_ulong3 sides) -> simd_ulong3 { return sides * axes + extent * (1U - axes); };
             const bool chosen = pass.group || pipeline.slots(scheduling_stage_main).scratch || simd_all(grid_dimensions(state.requiredThreadsPerThreadgroup) > 0U);
             return Work{
-                .touched = accesses_of(pass, pipeline.slots(scheduling_stage_main)),
-                .timing = pipeline.timing(pass.workload),
-                .tried = true,
                 .extent = extent,
                 .grain = along(group),
                 .finest = along(chosen ? group : simd_ulong3{state.threadExecutionWidth, 1U, 1U}),
@@ -1008,7 +1007,10 @@ auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>&, const P
                 .encode =
                     [&pass, pipeline, group](Command_slot& frame, std::span<const Storage> accesses, simd_ulong3 first, simd_ulong3 part) {
                         return dispatched(frame, pass, pipeline, group, accesses, grid_dimensions(pass.origin) + first, part);
-                    }
+                    },
+                .touched = accesses_of(pass, pipeline.slots(scheduling_stage_main)),
+                .timing = pipeline.timing(pass.workload),
+                .tried = true
             };
         });
     };
@@ -1021,37 +1023,41 @@ auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfer
         const auto each_unit = static_cast<double>(transfer.bytes) / static_cast<double>(std::max(units, 1UZ));
         return units == 0U ? Work{}
                            : Work{
-                                 .touched = transfer.touched,
-                                 .timing = transfers,
                                  .extent = {units, 1U, 1U},
                                  .grain = {1U, 1U, 1U},
                                  .amount = [each_unit](simd_ulong3 part) { return each_unit * static_cast<double>(part.x); },
                                  .encode =
                                      [transfer](Command_slot& frame, std::span<const Storage> accesses, simd_ulong3 first, simd_ulong3 part) {
                                          return moved(frame, transfer, accesses, NSMakeRange(first.x, part.x));
-                                     }
+                                     },
+                                 .touched = transfer.touched,
+                                 .timing = transfers
                              };
     };
     const auto lent = [&](const Command& command) -> std::expected<Work, Failure> {
         return Work{
-            .touched = command.touched,
-            .timing = command.bytes > 0U ? transfers : nullptr,
             .amount = [whole = static_cast<double>(command.bytes)](simd_ulong3) { return whole; },
             .encode = [&command](Command_slot& frame, std::span<const Storage> accesses, simd_ulong3, simd_ulong3) -> std::expected<void, Failure> {
                 frame.order(accesses);
                 frame.encodings.emplace_back(std::bind_front(command.encode, std::get<Latest>(frame.into).encoder))();
                 return {};
-            }
+            },
+            .touched = command.touched,
+            .timing = command.bytes > 0U ? transfers : nullptr
         };
     };
     const auto apart = [](const Framework& framework) -> std::expected<Work, Failure> {
-        return Work{.touched = framework.touched, .encode = [&framework](Command_slot& frame, std::span<const Storage> accesses, simd_ulong3, simd_ulong3) {
-                        auto& model = std::get<Latest>(frame.into);
-                        return leave(frame, model, accesses, framework.fence, [&] -> std::expected<void, Failure> {
-                            frame.encodings.emplace_back(std::bind_front(framework.encode, model.commands))();
-                            return {};
-                        });
-                    }};
+        return Work{
+            .encode =
+                [&framework](Command_slot& frame, std::span<const Storage> accesses, simd_ulong3, simd_ulong3) {
+                    auto& model = std::get<Latest>(frame.into);
+                    return leave(frame, model, accesses, framework.fence, [&] -> std::expected<void, Failure> {
+                        frame.encodings.emplace_back(std::bind_front(framework.encode, model.commands))();
+                        return {};
+                    });
+                },
+            .touched = framework.touched
+        };
     };
     const auto mapped = [](const Mapping& mapping) -> std::expected<Work, Failure> {
         const auto update = [mapping](id<MTL4CommandQueue> queue) { [queue updateTextureMappings:mapping.texture heap:mapping.heap operations:mapping.tiles.data() count:mapping.tiles.size()]; };
@@ -1060,13 +1066,13 @@ auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfer
     const auto drawing_work = [&](const Drawing& drawing) {
         const auto timed = [&](const std::shared_ptr<Timing>& timing) {
             return Work{
-                .touched = accesses_of(drawing),
-                .timing = timing,
-                .tried = true,
                 .extent = extent_of(drawing),
                 .least = {64U, 64U, 1U},
                 .amount = [&drawing](simd_ulong3 part) { return drawn_work(drawing, part); },
-                .encode = [&drawing, &pipelines](Command_slot& frame, std::span<const Storage> accesses, simd_ulong3, simd_ulong3 part) { return drawn(frame, pipelines, drawing, accesses, part); }
+                .encode = [&drawing, &pipelines](Command_slot& frame, std::span<const Storage> accesses, simd_ulong3, simd_ulong3 part) { return drawn(frame, pipelines, drawing, accesses, part); },
+                .touched = accesses_of(drawing),
+                .timing = timing,
+                .tried = true
             };
         };
         return valid_drawing(drawing).transform([&] { return timing_of(pipelines, drawing).transform(timed).value_or(awaited()); });
@@ -1086,25 +1092,25 @@ auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfer
 
 auto lent(id<NSObject> commands, std::span<const Step> steps) -> std::expected<Commands, Failure> {
     struct Lending {
-        Protocol* kind;
         std::function<bool(const Step&)> takes;
-        bool later;
         std::function<Commands()> enter;
+        Protocol* kind;
+        bool later;
     };
 
     const std::array lendings{
-        Lending{@protocol(MTL4CommandBuffer), takes<Pass, Fill, Copy, Command, Framework, Drawing>, true, [&] { return Latest{.commands = static_cast<id<MTL4CommandBuffer>>(commands)}; }},
-        Lending{@protocol(MTL4ComputeCommandEncoder), takes<Pass, Fill, Copy, Command>, true, [&] { return Latest{.encoder = static_cast<id<MTL4ComputeCommandEncoder>>(commands)}; }},
-        Lending{@protocol(MTL4RenderCommandEncoder), takes<Drawing>, true, [&] { return Latest{.pass = static_cast<id<MTL4RenderCommandEncoder>>(commands)}; }},
-        Lending{@protocol(MTLCommandBuffer), takes<Pass, Fill, Copy, Drawing>, false, [&] { return Earlier{.commands = static_cast<id<MTLCommandBuffer>>(commands)}; }},
-        Lending{@protocol(MTLComputeCommandEncoder), takes<Pass>, false, [&] { return Earlier{.encoder = static_cast<id<MTLCommandEncoder>>(commands)}; }},
-        Lending{@protocol(MTLRenderCommandEncoder), takes<Drawing>, false, [&] { return Earlier{.encoder = static_cast<id<MTLCommandEncoder>>(commands)}; }}
+        Lending{takes<Pass, Fill, Copy, Command, Framework, Drawing>, [&] { return Latest{.commands = static_cast<id<MTL4CommandBuffer>>(commands)}; }, @protocol(MTL4CommandBuffer), true},
+        Lending{takes<Pass, Fill, Copy, Command>, [&] { return Latest{.encoder = static_cast<id<MTL4ComputeCommandEncoder>>(commands)}; }, @protocol(MTL4ComputeCommandEncoder), true},
+        Lending{takes<Drawing>, [&] { return Latest{.pass = static_cast<id<MTL4RenderCommandEncoder>>(commands)}; }, @protocol(MTL4RenderCommandEncoder), true},
+        Lending{takes<Pass, Fill, Copy, Drawing>, [&] { return Earlier{.commands = static_cast<id<MTLCommandBuffer>>(commands)}; }, @protocol(MTLCommandBuffer), false},
+        Lending{takes<Pass>, [&] { return Earlier{.encoder = static_cast<id<MTLCommandEncoder>>(commands)}; }, @protocol(MTLComputeCommandEncoder), false},
+        Lending{takes<Drawing>, [&] { return Earlier{.encoder = static_cast<id<MTLCommandEncoder>>(commands)}; }, @protocol(MTLRenderCommandEncoder), false}
     };
     const auto* const found = std::ranges::find_if(lendings, [&](const Lending& lending) -> bool { return [commands conformsToProtocol:lending.kind]; });
     const bool known = found != lendings.end();
     const bool taken = known && std::ranges::all_of(steps, [&](const Step& step) { return found->takes(step) && (found->later || earlier_takes(step)); });
     return valid({{.holds = known, .reason = "commands are a command buffer, a compute encoder or a render encoder"},
-                     {.holds = taken, .reason = "a step needs commands of another kind than the caller lent", .cause = Cause::unsupported}})
+                     {.holds = taken, .cause = Cause::unsupported, .reason = "a step needs commands of another kind than the caller lent"}})
         .transform([&] { return found->enter(); });
 }
 

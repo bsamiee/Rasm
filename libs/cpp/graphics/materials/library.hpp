@@ -128,7 +128,7 @@ auto pictured(std::vector<Node> nodes) -> std::vector<Node>;
 
 auto shows(const Library& library, const Node& node) -> std::expected<void, scheduling::Failure>;
 
-auto uploaded(id<MTLDevice> device, const Record_bytes& record) -> std::expected<id<MTLBuffer>, scheduling::Failure>;
+auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> std::expected<id<MTLBuffer>, scheduling::Failure>;
 
 auto prepare(const Library& library, std::span<const Node> nodes) -> std::expected<void, scheduling::Failure>;
 

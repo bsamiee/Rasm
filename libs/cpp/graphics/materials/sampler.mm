@@ -228,7 +228,7 @@ struct material_sampler {
     material_sampler(const Sampled_surface& surface, double bytes, scheduling_pace paced)
         : domain_{.bounds = surface.domain, .owner = surface.owner},
           environment_{surface.environment},
-          recorder_{.domain = domain_, .queue = surface.program->library->queue, .storing = {.device = surface.program->library->device()}},
+          recorder_{.domain = domain_, .queue = surface.program->library->queue, .storing = {.memory = surface.program->library->queue->memory()}},
           relief_{recorder_, surface.domain},
           queue_{recorder_, paced, {.settle = [this] { stages_.settle(); }, .stop = [this] { stop(); }, .forget = [this] { forget(); }}},
           pace_{paced},

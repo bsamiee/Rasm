@@ -94,7 +94,7 @@ struct Prepared {
 
 struct Handed {
     Bound& bound;
-    id<MTLResource> resource;
+    id<MTLResource> _Nullable resource;
 };
 
 struct Need {
@@ -193,7 +193,7 @@ auto allocated(const Memory& memory, const scheduling_resource& content, MTLText
     return is_buffer(content) ? buffer(memory, content.bytes).transform(erased) : image();
 }
 
-auto fits(id<MTLResource> resource, std::size_t offset, const scheduling_resource& content, bool written) -> bool {
+auto fits(id<MTLResource> _Nullable resource, std::size_t offset, const scheduling_resource& content, bool written) -> bool {
     const auto room = [&] {
         const auto length = static_cast<id<MTLBuffer>>(resource).length;
         return offset <= length && length - offset >= content.bytes;
@@ -675,7 +675,7 @@ auto Executor::Lowering::share() -> std::expected<void, Failure> {
         need.places.push_back(std::ref(place));
     };
     std::ranges::for_each(sections_ | std::views::filter([&](const Section& section) { return !ahead_ || section.prepares; }), [&](Section& section) {
-        std::ranges::for_each(std::views::zip(resources_of(section.plan), section.uses, section.placed), [&](const auto& row) {
+        std::ranges::for_each(std::views::zip(resources_of(section.plan), section.uses, section.placed), [&](const auto& row) -> void {
             const auto& [content, use, place] = row;
             const auto number = use.first && place.resource == nil ? shared(section, content) : std::nullopt;
             const auto known = number ? kept_.find(*number) : kept_.end();
@@ -783,7 +783,7 @@ auto Executor::Lowering::drawing_of(const Section& section, const scheduling_pas
     const auto targets = viewed(drawn.targets, drawn.target_count);
     const auto target = [&](const scheduling_target& into) -> std::expected<Target, Failure> {
         const auto texture = static_cast<id<MTLTexture>>(place_of(section, into.resource).resource);
-        return valid({{.holds = texture != nil || lent_, .reason = "a draw lacks a target", .cause = Cause::missing}}).transform([&] {
+        return valid({{.holds = texture != nil || lent_, .cause = Cause::missing, .reason = "a draw lacks a target"}}).transform([&] {
             return Target{
                 .texture = texture,
                 .level = std::max(into.level, 1U) - 1U,

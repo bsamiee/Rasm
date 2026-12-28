@@ -112,12 +112,12 @@ struct Sent {
     std::shared_ptr<std::expected<void, Failure>> outcome{};
     std::unique_ptr<Turn> turn{};
     id<NSObject> _Nullable backing{};
-    bool trial{};
     std::uint64_t place{};
     double completes{};
     Taken taken{};
     NSError* _Nullable error{};
     std::expected<void, Failure> commit{};
+    bool trial{};
     bool timed_out{};
 };
 
@@ -566,10 +566,10 @@ private:
     std::shared_ptr<Frame> frame_{};
     Submission submission_;
     std::uint64_t memory_;
-    scheduling_pace pace_;
     std::size_t charges_{};
     double landed_{};
     double until_{1.0};
+    scheduling_pace pace_;
     std::atomic_flag recording_{};
     bool trial_{};
 };
@@ -666,7 +666,7 @@ auto Queue::perform(const std::function<std::expected<void, Failure>(Schedule&)>
 // --- [LENT_COMMANDS] -------------------------------------------------------------------
 
 auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, std::shared_ptr<const void> backing) const -> Lent {
-    constexpr auto most = static_cast<double>(scheduling_pace_most.command);
+    const auto most = static_cast<double>(scheduling_pace_most.command);
     const auto limit = commands.longest > 0.0 ? std::fmin(commands.longest, most) : most;
     const auto lending = state_->lending;
     const auto conforms = [&](Protocol* protocol) -> bool { return [commands.current conformsToProtocol:protocol]; };
@@ -737,12 +737,12 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
         const auto send = [&](std::size_t last) {
             const auto part = works.subspan(first, last - first);
             const auto needed = scheduling::demand(part);
-            return valid({{.holds = drawn_into || needed.fits({.command = static_cast<float>(limit)}), .reason = "the work takes longer than one command may", .cause = Cause::unsupported}})
+            return valid({{.holds = drawn_into || needed.fits({.command = static_cast<float>(limit)}), .cause = Cause::unsupported, .reason = "the work takes longer than one command may"}})
                 .and_then([&] { return write(stated.subspan(std::exchange(first, last), part.size()), part); });
         };
         return valid({{.holds = drawn_into || scheduling::demand(works).unmeasured == 0U,
-                         .reason = "a pass has never run on this device. Prepare the work or run it once before recording",
-                         .cause = Cause::unsupported}})
+                         .cause = Cause::unsupported,
+                         .reason = "a pass has never run on this device. Prepare the work or run it once before recording"}})
             .and_then([&] {
                 return each(std::views::enumerate(works), [&](const auto& row) {
                     const auto& [at, work] = row;
@@ -757,7 +757,8 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
     const auto outcome = contain([&] {
         const auto refit = commands.attachments != nullptr ? fitted(steps, *commands.attachments, earlier_pass) : std::vector<Step>{};
         const std::span<const Step> stated = commands.attachments != nullptr ? std::span<const Step>{refit} : steps;
-        return valid({{.holds = drawn_into == (commands.attachments != nullptr), .reason = "a render encoder, and it alone, comes with the formats of its pass"}})
+        return valid({{.holds = drawn_into == (commands.attachments != nullptr), .reason = "a render encoder, and it alone, comes with the formats of its pass"},
+                         {.holds = commands.attachments == nullptr || commands.attachments->color_formats[0] != 0U, .reason = "draws go into the first color attachment, which has no format"}})
             .and_then([&] { return state_->pipelines->ready(kernels_of(stated)); })
             .and_then([&] { return state_->works(stated); })
             .and_then([&](const std::vector<Work>& works) { return entered(stated, works); });
