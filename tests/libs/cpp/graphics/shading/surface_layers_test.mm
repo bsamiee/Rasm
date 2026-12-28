@@ -303,6 +303,32 @@ TEST_CASE_METHOD(shading::Probes, "One evaluation lights metal under a coat as s
     });
 }
 
+TEST_CASE_METHOD(shading::Probes, "Flakes smaller than a pixel keep their number and their flicker at any distance, slant and turn", "[gpu][shading][glints]") {
+    constexpr std::uint32_t repeats = 65'536;
+    constexpr double pixel = 1e-3;
+    constexpr double expected = 4;
+    constexpr double surface_roughness = 0.5;
+    constexpr double flake_roughness = 0.2;
+    const double alpha = surface_roughness * surface_roughness;
+    const double facing = std::pow(2 * flake_roughness * flake_roughness, 2) / (std::numbers::pi * alpha * alpha);
+    const auto footprint = [&](double size, double stretch, double turn) {
+        const double cosine = size * pixel * std::cos(turn);
+        const double sine = size * pixel * std::sin(turn);
+        return packed_float4{static_cast<float>(stretch * cosine), static_cast<float>(stretch * sine), static_cast<float>(-sine / stretch), static_cast<float>(cosine / stretch)};
+    };
+    const std::array footprints{footprint(1, 1, 0), footprint(1, 1.2, 0.4), footprint(1, 2, 0.7), footprint(1, 3, 2.5)};
+    const packed_float3 flakes{.x = static_cast<float>(expected / (facing * pixel * pixel)), .y = static_cast<float>(flake_roughness), .z = static_cast<float>(surface_roughness)};
+    const auto drawn = probe<float>("glint_probe", footprints.size() * repeats, footprints, std::array{flakes}, std::array{repeats});
+    std::ranges::for_each(std::views::indices(footprints.size()), [&](std::size_t item) {
+        CAPTURE(item);
+        const auto row = std::span{drawn}.subspan(item * repeats, repeats);
+        const double mean = std::ranges::fold_left(row, 0.0, std::plus{}) / repeats;
+        const double variance = std::ranges::fold_left(row, 0.0, [mean](double held, float next) { return held + ((next - mean) * (next - mean)); }) / repeats;
+        CHECK_THAT(mean, WithinAbs(1, 0.02));
+        CHECK_THAT(variance * expected, WithinAbs(1, 0.05));
+    });
+}
+
 TEST_CASE_METHOD(shading::Probes, "A fiber that absorbs nothing returns all its light wherever it is struck, and its samples have a density of one", "[gpu][shading][reflectance]") {
     constexpr std::uint32_t repeats = 512;
     const auto fibers = shading::crossed([](float roughness, float spread, float tilt) static { return metal_fiber{.roughness = roughness, .spread = spread, .ior = 1.55F, .tilt = tilt}; },

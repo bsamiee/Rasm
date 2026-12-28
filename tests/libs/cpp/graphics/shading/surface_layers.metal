@@ -59,6 +59,16 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
     output[index] = packed_float2(response.lit(around).x, sampled.x);
 }
 
+[[kernel]] void glint_probe(device float* output [[buffer(0)]],
+    const device packed_float4* footprints [[buffer(1)]],
+    constant packed_float3& flakes [[buffer(2)]],
+    constant uint& repeats [[buffer(3)]],
+    const uint index [[thread_position_in_grid]]) {
+    const float4 steps(footprints[index / repeats]);
+    const shading::Glints glints{.place = draws(index, 0U).xy, .footprint = metal::float2x2(steps.xy, steps.zw), .density = flakes[0], .roughness = flakes[1]};
+    output[index] = glints(shading::Microfacets::rough(flakes[2]), float3(0.0F, 0.0F, 1.0F), 0.0F);
+}
+
 [[kernel]] void fiber_probe(device packed_float2* output [[buffer(0)]],
     const device metal_fiber* fibers [[buffer(1)]],
     const device packed_float2* strikes [[buffer(2)]],
