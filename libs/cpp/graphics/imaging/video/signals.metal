@@ -387,6 +387,8 @@ struct Signal_line {
 struct Head_pass {
     float share;
     float strength;
+    float lines MEANING("Lines since the pass began");
+    uint number;
 
     [[gnu::always_inline]] static auto of(const Raster_clock clock, const Video_transport transport, const uint line, const float driving) -> Head_pass {
         constexpr float slowest = 0.2F;
@@ -398,14 +400,21 @@ struct Head_pass {
         const float place = transport.head_lines + clock.wander(Disturbance::head_switch, transport.switch_sway, swing, clock.field_start(field));
         const float passes = (down + place) * float(count) / lines;
         const float ended = metal::floor(passes);
-        const uint head = ((clock.signal.frame * clock.fields() + field) * count + uint(int(ended))) % metal::max(transport.heads, 2U);
+        const uint number = (clock.signal.frame * clock.fields() + field) * count + uint(int(ended));
         const float away = down / lines - transport.tracking_position;
         const float reach = 2.0F * metal::abs(away - metal::rint(away)) / metal::max(transport.tracking_height, FLT_EPSILON);
         const float tracked = (1.0F - transport.tracking * (1.0F - metal::smoothstep(0.0F, 1.0F, reach))) * (1.0F - transport.driven_tracking * metal::saturate(driving));
-        return {passes - ended, head == 1U ? tracked * (1.0F - transport.clog) : tracked};
+        return {passes - ended, number % metal::max(transport.heads, 2U) == 1U ? tracked * (1.0F - transport.clog) : tracked, (passes - ended) * lines / float(count), number};
     }
 
     auto error(const Video_transport transport) const -> float { return (1.0F - share) * (transport.head_step - 4.0F * share * transport.head_bow); }
+
+    auto color(const Raster_clock clock, const Video_transport transport) const -> metal::float2x2 {
+        const uint4 words = hashed(int4(int(number), 0, 1, 0), clock.lasting(Disturbance::hue));
+        const auto left = [&](const float span) { return metal::exp(-lines / metal::max(span, FLT_EPSILON)); };
+        const float turned = transport.head_hue * normal_quantile(unit_draws(words).x) * left(transport.head_hue_lines);
+        return rotation(turned) * (1.0F - transport.head_paling * unit_draws(words).y * left(transport.head_paling_lines));
+    }
 };
 
 [[gnu::always_inline]] static inline auto dropout(const Raster_clock clock, const Video_tape tape, const float rate, const int column, const uint line) -> uint {
@@ -487,7 +496,11 @@ struct Head_pass {
         return combed > 0.0F ? float4(own.x, metal::mix(own.yz, filled(column, -apart).yz, combed), 0.0F) : own;
     });
     const float turn = clock.wander(Disturbance::hue, tape.hue_noise, 1.0F, at.line);
-    return float4(tape.clip > 0.0F ? metal::clamp(heard.x, 1.5F * sync_level, tape.clip) : heard.x, rotation(turn) * heard.yz, 1.0F);
+    const float level = clock.wander(Disturbance::carrier, tape.level_noise, 1.0F, at.line);
+    const float light = heard.x + level * metal::max(heard.x, 0.0F);
+    const float2 color = rotation(turn) * heard.yz;
+    const bool wrong = transport.head_hue > 0.0F || transport.head_paling > 0.0F;
+    return float4(tape.clip > 0.0F ? metal::clamp(light, 1.5F * sync_level, tape.clip) : light, wrong ? head.color(clock, transport) * color : color, 1.0F);
 }
 
 // --- [SYNCHRONIZING]
