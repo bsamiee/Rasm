@@ -129,9 +129,9 @@
         "shot_peen": { "source": "ASME B46.1, shot peening, Ra 1.6 to 6.3 um. Simulated at 3.8", "tool": { "share": 1.0 }, "dents": [{ "name": "shot", "base": "shot_peened" }], "roughness": 0.18, "mottle": 0.08, "mottle_size": 0.03, "haze": 0.1, "haze_spread": 0.3 },
         "hammer": { "tool": { "share": 1.0 }, "dents": [{ "name": "blows", "base": "hammered" }], "roughness": 0.13, "mottle": 0.2, "mottle_size": 0.01, "haze": 0.08, "haze_spread": 0.25 },
         "mill": {
-            "source": "ASME B46.1, face milling, Ra 0.8 to 3.2 um. Wiper inserts on 6 teeth at 0.8 mm a tooth, simulated at 0.9 with the runout",
+            "source": "ASME B46.1, face milling, Ra 0.8 to 3.2 um. Wiper inserts on 6 teeth at 0.8 mm a tooth, simulated at 1.3. Runout half the 24 um Torta et al. 2020 measured on one cutter of 6 edges, doi 10.1007/s00170-019-04687-x",
             "tool": {
-                "cut": { "feed": 0.0008, "nose": 0.03, "flank": 0.12, "heel": 0.2, "runout": 6e-6, "chatter": 8e-7, "chatter_wavelength": 0.0035, "chatter_shift": 0.2, "burr": 2e-6, "burr_width": 6e-5, "teeth": 6 },
+                "cut": { "feed": 0.0008, "nose": 0.03, "flank": 0.12, "heel": 0.2, "runout": 1.2e-5, "chatter": 8e-7, "chatter_wavelength": 0.0035, "chatter_shift": 0.2, "burr": 2e-6, "burr_width": 6e-5, "teeth": 6 },
                 "grit": { "grooves": "wheel", "abundance": 2.5, "pad": 0.01, "grades": 1 },
                 "lay": { "waver": { "amplitude": 1e-5, "wavelength": 0.004, "stretch": 1.0 }, "sweep": 0.04, "pitch": 0.058, "tilt": 0.0004 },
                 "share": 1.0,
