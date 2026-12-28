@@ -124,7 +124,7 @@ public sealed unsafe class MaterialProgram : IDisposable {
 
     // --- [SAMPLING]
 
-    [Description("Reads single points of the material. What needs a domain, as measured relief, is left out")]
+    [Description("Reads single points of the material. Relief, weather and pictures without an extent of their own span the width the program shows itself at, from the origin on")]
     public IO<ImmutableArray<Vector4>> Sample(material_property property, ReadOnlyMemory<Vector3> metersInMaterial, UnitsNet.Length footprint)
         => MaterialLibrary.Apart(_ => {
             Vector4[] values = new Vector4[metersInMaterial.Length];

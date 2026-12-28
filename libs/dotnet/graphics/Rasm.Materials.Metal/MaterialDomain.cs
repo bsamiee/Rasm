@@ -105,7 +105,7 @@ public sealed record GivenOutline(IMTLTexture Mask) {
         => new() { mask = (void*)(nint)Mask.Handle, channel = Channel, level = Level, diagonal = Diagonal ? 1u : 0u, capacity = Capacity.IfNone(0u), stock = Stock };
 }
 
-[Description("What stands around a surface before it forms: maps measured on the object, and how the rest is measured. Every map has the size of the domain")]
+[Description("What stands around a surface before it forms: maps measured on the object, and how the rest is measured. Every map spans the domain, at a size of its own")]
 public sealed record MaterialSurroundings {
     // --- [MAPS]
 
