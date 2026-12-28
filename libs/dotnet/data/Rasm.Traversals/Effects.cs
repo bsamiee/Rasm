@@ -26,6 +26,15 @@ public static class Effects {
         public IO<Seq<TResult>> MapM<TResult>(Func<TItem, IO<TResult>> step)
             => items.FoldM(Seq<TResult>(), (results, item) => step(item).Map(results.Add));
 
+        public IO<Seq<TResult>> MapM<TResult>(int workers, Func<TItem, IO<TResult>> step)
+            => IO.liftVAsync(async scope => {
+                TItem[] rows = [.. items];
+                TResult[] results = new TResult[rows.Length];
+                await Parallel.ForEachAsync(Enumerable.Range(0, rows.Length), new ParallelOptions { MaxDegreeOfParallelism = workers, CancellationToken = scope.Token },
+                    async (index, _) => results[index] = await step(rows[index]).RunAsync(scope).ConfigureAwait(false)).ConfigureAwait(true);
+                return toSeq(results).Strict();
+            });
+
         public IO<Unit> IterM(Func<TItem, IO<Unit>> step) => items.FoldM(unit, (_, item) => step(item));
 
         public IO<Seq<TResult>> ChooseM<TResult>(Func<TItem, IO<Option<TResult>>> step)
