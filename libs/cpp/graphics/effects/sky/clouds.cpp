@@ -12,12 +12,10 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <tuple>
 #include <vector>
 
 #include "air.h"
 #include "clouds.h"
-#include "data/outcomes/traversal.hpp"
 #include "graphics/reconstruction/accumulation.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -28,6 +26,7 @@ namespace graphics::effects {
 namespace {
 
 using scheduling::as_role;
+using scheduling::each_row;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -160,9 +159,7 @@ auto padded(std::vector<Resource> held, std::size_t count) -> std::vector<Resour
 }
 
 auto drawable(const Cloud_sky& sky) -> std::expected<void, scheduling_refusal> {
-    const auto each_deck = [&] {
-        return data::outcomes::each(std::views::zip(std::views::iota(1U), sky.decks()), [](const auto& numbered) static { return drawable(std::get<1>(numbered), std::get<0>(numbered)); });
-    };
+    const auto each_deck = [&] { return each_row(sky.decks(), [](const effect_cloud_deck& deck, std::uint32_t row) static { return drawable(deck, row); }); };
     return within("clouds.march.decks", sky.clouds.march.decks, 0.0, effect_cloud_most_decks)
         .and_then([&] { return within("clouds.march.samples", sky.clouds.march.march.samples, 1.0, effect_cloud_most_steps); })
         .and_then([&] { return within("clouds.shadow_steps", sky.clouds.march.shadow_steps, 1.0, effect_cloud_most_shadow_steps); })

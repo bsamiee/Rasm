@@ -7,17 +7,6 @@
 #include "graphics/shading/numerics/iteration.h"
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-#ifdef __METAL_VERSION__
-namespace shading {
-
-constexpr metal::sampler flow_linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
-constexpr metal::sampler flow_nearest(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::nearest);
-
-}
-#endif
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -114,13 +103,13 @@ struct Motion_reader {
                 const float weight = part.x * part.y * trust(stored);
                 return weight > 0.0F ? held + weight * float4(stored.xyw, 1.0F) : held;
             });
-            return sums.w > 0.0F ? moved(sums.xyz / sums.w, sums.w) : Motion{float2(0.0F), 0.0F, 0.0F};
+            return sums.w > 0.0F ? moved(sums.xyz / sums.w, sums.w) : Motion{};
         };
         const auto read = [&] {
             const float4 stored = picture.sample(edge_linear, place);
             return trust(stored) == 1.0F ? moved(stored.xyw, 1.0F) : weighed();
         };
-        return metal::is_null_texture(picture) ? Motion{float2(0.0F), 1.0F, 0.0F} : inside_extent(place, texture_extent(picture)) ? read() : Motion{float2(0.0F), 0.0F, 0.0F};
+        return metal::is_null_texture(picture) ? Motion{float2(0.0F), 1.0F, 0.0F} : inside_extent(place, texture_extent(picture)) ? read() : Motion{};
     }
 
     auto operator()(const float2 at, const float seconds, const float when = 0.0F) const -> Motion {
@@ -130,15 +119,13 @@ struct Motion_reader {
             float missed;
         };
 
-        constexpr uint refinements = 4U;
-        constexpr float settled = 0x1p-6F;
         const float lead = field.moment - when;
         const auto stood = [&](const float2 place) {
             const Motion found = velocity(place);
             return Stand{found, place, metal::length(scale * (at + lead * found.offset - place))};
         };
         const auto [found, place, missed] =
-            fold(Steps<refinements>(), stood(at), [&](const uint, const Stand held) { return stood(at + lead * held.found.offset); }, [](const Stand held) { return held.missed > settled; });
+            fold(Steps<4U>(), stood(at), [&](const uint, const Stand held) { return stood(at + lead * held.found.offset); }, [](const Stand held) { return held.missed > 0x1p-6F; });
         return {seconds * found.offset, found.confidence * (1.0F - metal::smoothstep(0.5F, 1.5F, missed)), seconds * found.recession};
     }
 };

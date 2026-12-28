@@ -158,7 +158,7 @@ TEST_CASE("A turned camera sees each direction where a pinhole draws it, through
     const auto [column, row] = GENERATE(table<double, double>({{0.0, 0.0}, {300.0, 200.0}, {77.0, 150.0}}));
     CAPTURE(rise, column, row);
     constexpr double angle = 0.3;
-    metal_projection_parameters lens{};
+    shading_camera_lens lens{};
     lens.width = 300U;
     lens.height = 200U;
     lens.center = {0.1F, rise};

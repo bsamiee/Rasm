@@ -76,11 +76,11 @@ struct View {
     float near;
     float spread;
 
-    [[gnu::always_inline]] static auto from(const metal_depth_view record) -> View {
+    [[gnu::always_inline]] static auto from(const shading_camera_view record) -> View {
         const metal::float4x4 placed = transform(record.camera.view_to_world);
         const metal::float3x3 axes(placed[0].xyz, placed[1].xyz, placed[2].xyz);
-        const metal_projection_parameters lens = record.camera.lens;
-        const metal_depth_coding coding = record.depth;
+        const shading_camera_lens lens = record.camera.lens;
+        const shading_camera_depth coding = record.depth;
         const bool perspective = coding.reciprocal != 0U;
         const float2 extent = extent_of(lens);
         const float2 step = image_to_view_axis * float2(lens.size) / extent;
@@ -150,7 +150,7 @@ struct Surfaces {
     metal::texture2d<float, metal::access::read> normals;
     metal::texture2d<uint, metal::access::read> identities;
     metal::texture2d<float, metal::access::read> depths = {};
-    metal_depth_coding coding = {};
+    shading_camera_depth coding = {};
 
     auto extent() const thread -> uint2 { return texture_extent(metal::is_null_texture(positions) ? depths : positions); }
 
@@ -194,9 +194,9 @@ struct Surfaces {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto depth_delta(const metal_depth_coding coding, const float delta) -> float { return coding.empty == 0.0F ? -delta : delta; }
+static inline auto depth_delta(const shading_camera_depth coding, const float delta) -> float { return coding.empty == 0.0F ? -delta : delta; }
 
-static inline auto brought_forward(const float4 clip, const metal_depth_coding coding, const float bias) -> float4 {
+static inline auto brought_forward(const float4 clip, const shading_camera_depth coding, const float bias) -> float4 {
     return float4(clip.xy, metal::fma(-depth_delta(coding, bias), clip.w, clip.z), clip.w);
 }
 

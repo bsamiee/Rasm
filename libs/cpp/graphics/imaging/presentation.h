@@ -42,7 +42,7 @@ typedef struct Present_uniforms {
 
 typedef struct Present_projected_uniforms {
     metal_packed_float4x4 world_to_clip;
-    metal_camera_parameters camera;
+    shading_camera_pose camera;
     float sheet_depth;
     float silhouette_threshold;
     uint32_t columns;
@@ -54,5 +54,5 @@ typedef struct Present_projected_uniforms {
 static_assert(sizeof(Present_half_plane) == 16U && alignof(Present_half_plane) == 4U);
 static_assert(sizeof(Present_uniforms) == 80U && alignof(Present_uniforms) == 4U);
 static_assert(sizeof(Present_color) == 32U && alignof(Present_color) == 4U);
-static_assert(sizeof(Present_projected_uniforms) == 316U && alignof(Present_projected_uniforms) == 4U);
+static_assert(sizeof(Present_projected_uniforms) == 300U && alignof(Present_projected_uniforms) == 4U);
 static_assert(__builtin_offsetof(Present_projected_uniforms, presentation) == sizeof(Present_projected_uniforms) - sizeof(Present_uniforms));

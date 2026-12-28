@@ -74,4 +74,4 @@ def test_files_keep_every_property_and_leave_uniform_ones_to_the_header(listing:
 def test_an_unknown_name_is_answered_with_the_names_held(listing: Listing) -> None:
     """Report the settings a stage has where a caller asks for another."""
     with pytest.raises(LookupError, match=r"holds no handmad, but .*handmade"):
-        listing.stages["material_brick"].standard("handmad")
+        listing.stages["material_fired_clay"].standard("handmad")

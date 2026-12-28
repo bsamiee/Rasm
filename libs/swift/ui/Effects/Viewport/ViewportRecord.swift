@@ -38,7 +38,7 @@ extension ViewportRecord where Self: BitwiseCopyable {
     }
 }
 
-protocol CameraRecord: ViewportRecord { var camera: metal_depth_view { get set } }
+protocol CameraRecord: ViewportRecord { var camera: shading_camera_view { get set } }
 
 extension CameraRecord {
     func seen(from camera: Camera, in target: any MTLTexture) throws(RenderingError) -> Self {

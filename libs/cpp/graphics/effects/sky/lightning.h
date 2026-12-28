@@ -57,7 +57,7 @@ typedef struct effect_lightning_gas {
 } effect_lightning_gas;
 
 typedef struct effect_lightning_drawing {
-    metal_depth_view view;
+    shading_camera_view view;
     packed_float3 core MEANING("Light of the core now, on the way to the target, then on the forks")[2];
     packed_float3 halo[2];
     float glow MEANING("Light at the edge of the core over that of the core");
@@ -74,7 +74,7 @@ typedef struct effect_lightning_drawing {
 
 static_assert(sizeof(effect_lightning_channel) == 72U && alignof(effect_lightning_channel) == 4U && __builtin_offsetof(effect_lightning_channel, bends) == 32U);
 static_assert(sizeof(effect_lightning_flash) == 36U && sizeof(effect_lightning_gas) == 36U);
-static_assert(sizeof(effect_lightning_drawing) == 272U && alignof(effect_lightning_drawing) == 4U && __builtin_offsetof(effect_lightning_drawing, glow) == 224U);
+static_assert(sizeof(effect_lightning_drawing) == 256U && alignof(effect_lightning_drawing) == 4U && __builtin_offsetof(effect_lightning_drawing, glow) == 208U);
 
 #ifndef __METAL_VERSION__
 
@@ -91,7 +91,7 @@ typedef struct effect_lightning {
     float brightening PARAMETER(parameter_unit_stop, -24.0F, 24.0F, "Stops of light the whole picture gains at the peak") USUAL(0.0F, 2.0F);
     float seconds MEANING("Time since the leader set out");
     float shutter PARAMETER(parameter_unit_second, 0.0F, 60.0F, "Time the picture is exposed for from then on, over which strokes are averaged. 0 for an instant") USUAL(0.0F, 0.05F);
-    metal_depth_view view MEANING("Camera that sees it, and how the depth of the scene is stored");
+    shading_camera_view view MEANING("Camera that sees it, and how the depth of the scene is stored");
     shading_color_encoding source MEANING("How the picture is stored");
     shading_color_encoding destination MEANING("How the result is stored");
 } effect_lightning;

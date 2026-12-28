@@ -22,7 +22,6 @@
 #include "bake.h"
 #include "catalog.hpp"
 #include "design.hpp"
-#include "graphics/imaging/pixel_format.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pipelines.hpp"
 #include "graphics/scheduling/queue.hpp"
@@ -40,11 +39,11 @@
 namespace graphics::materials {
 
 struct Library : std::enable_shared_from_this<Library> {
-    Library(std::shared_ptr<const Catalog> listed, std::shared_ptr<const scheduling::Queue> opened)
+    Library(std::shared_ptr<const Catalog> listed, std::shared_ptr<scheduling::Queue> opened)
         : catalog{std::move(listed)}, queue{std::move(opened)}, state_size{stride("material_placed", 4U)}, losses{found_losses()} {}
 
     std::shared_ptr<const Catalog> catalog;
-    std::shared_ptr<const scheduling::Queue> queue;
+    std::shared_ptr<scheduling::Queue> queue;
     std::size_t state_size;
     std::map<std::string, Material_loss, std::less<>> losses;
 
@@ -61,6 +60,7 @@ struct Library : std::enable_shared_from_this<Library> {
     auto loss_of(std::string_view stage) const -> Material_loss;
 
 private:
+    auto measured_loss(const std::string& stage) const -> Material_loss;
     auto found_losses() const -> std::map<std::string, Material_loss, std::less<>>;
 };
 
@@ -84,7 +84,9 @@ auto on_device(const material_library& library [[clang::lifetimebound]]) -> std:
 
 // --- [RESOURCES]
 
-inline auto pixel_type(MTLPixelFormat format) -> MTLDataType { return pixel_format_layout(format, MTLBlitOptionNone).sampled; }
+auto pixel_type(MTLPixelFormat format) -> MTLDataType;
+
+auto texel_bytes(MTLPixelFormat format) -> std::size_t;
 
 auto file_at(const std::string& path) -> NSURL*;
 
@@ -120,11 +122,11 @@ inline auto stage_kernel(std::string name, bool varied, bool losing) -> scheduli
 auto kernels_of(const Library& library, std::span<const Node> nodes) -> std::vector<scheduling::Kernel>;
 
 struct Program {
-    Program(const Library& held, Built made, id _Nullable owner)
+    Program(const Library& held, Built made, id<NSObject> _Nullable owner)
         : library{held.shared_from_this()}, backing{owner}, surfaces{std::move(made.nodes), std::move(made.fields), made.formed} {}
 
     std::shared_ptr<const Library> library;
-    id _Nullable backing;
+    id<NSObject> _Nullable backing;
     Graph surfaces;
     std::vector<id<MTLTexture>> images{std::views::concat(surfaces.nodes, surfaces.fields) | std::views::transform([](const Node& node) static {
         return node.made.pictures | std::views::transform([&node](const Picture_slot& slot) { return borrowed(got<field_picture_slot>(node.made.at(slot.at)).texture); });
@@ -147,7 +149,7 @@ struct Program {
 
 auto library_of(const material_program& program [[clang::lifetimebound]]) -> const Library&;
 
-auto compile_program(const Library& library, Built made, id _Nullable backing = nil)
+auto compile_program(const Library& library, Built made, id<NSObject> _Nullable backing = nil)
     -> std::expected<std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>, scheduling::Failure>;
 
 }

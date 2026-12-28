@@ -122,7 +122,7 @@ typedef struct effect_volume_lamp {
     uint32_t profile MEANING("Number of the profile of a luminaire, counted from 1. 0 for the beam its focus states");
     uint32_t mask MEANING("Number of the first of its masks in the scene, counted from 1. The light states how many follow, 0 for none");
     uint32_t shade MEANING("Number of the depth of the scene drawn from the lamp, counted from 1, which cuts shafts into its light. 0 for none");
-    metal_depth_view view MEANING("Camera at the lamp that drew that depth. An equirectangular lens takes in every side at once");
+    shading_camera_view view MEANING("Camera at the lamp that drew that depth. An equirectangular lens takes in every side at once");
     float bias PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Depth behind a surface where its shadow starts") USUAL(0.0F, 0.05F);
     uint32_t reserved;
 } effect_volume_lamp;
@@ -130,7 +130,7 @@ typedef struct effect_volume_lamp {
 // --- [SCENE]
 
 typedef struct effect_volume_view {
-    metal_depth_view camera MEANING("Its lens states the pixels of the finished picture");
+    shading_camera_view camera MEANING("Its lens states the pixels of the finished picture");
     metal_march_parameters march MEANING("Steps are shared among the volumes a ray crosses, and the air between them takes none");
     metal_dome_light sky MEANING("Mean light from above and below");
     packed_float3 up MEANING("Unit direction away from the ground");
@@ -158,9 +158,9 @@ static_assert(sizeof(effect_volume) == 960U && alignof(effect_volume) == 8U);
 static_assert(__builtin_offsetof(effect_volume, form) == 448U && __builtin_offsetof(effect_volume, noise) == 512U && __builtin_offsetof(effect_volume, medium) == 712U
               && __builtin_offsetof(effect_volume, flame) == 852U);
 static_assert(sizeof(effect_volume_mask) == 56U && alignof(effect_volume_mask) == 8U && __builtin_offsetof(effect_volume_mask, picture) == 48U);
-static_assert(sizeof(effect_volume_lamp) == 296U && alignof(effect_volume_lamp) == 8U && __builtin_offsetof(effect_volume_lamp, view) == 112U);
+static_assert(sizeof(effect_volume_lamp) == 280U && alignof(effect_volume_lamp) == 8U && __builtin_offsetof(effect_volume_lamp, view) == 112U);
 static_assert(
-    sizeof(effect_volume_view) == 324U && alignof(effect_volume_view) == 4U && __builtin_offsetof(effect_volume_view, contact) == 228U && __builtin_offsetof(effect_volume_view, seed) == 308U);
+    sizeof(effect_volume_view) == 308U && alignof(effect_volume_view) == 4U && __builtin_offsetof(effect_volume_view, contact) == 212U && __builtin_offsetof(effect_volume_view, seed) == 292U);
 
 #ifndef __METAL_VERSION__
 

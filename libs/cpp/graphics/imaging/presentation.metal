@@ -231,11 +231,11 @@ void transfer_pixel(const Target output, const Source source, const Map map) {
             return metal::all(distances > 0.0F && distances < depth_background_limit) && span <= uniforms.silhouette_threshold;
         };
         const auto placed = [&] {
-            const metal_projection_parameters lens = uniforms.camera.lens;
+            const shading_camera_lens lens = uniforms.camera.lens;
             const auto to_clip = transform(uniforms.world_to_clip);
             const auto project = [&](const uint slot) { return to_clip * float4(world_point(uniforms.camera, corner(slot) * extent_of(lens), distances[slot]), 1.0F); };
             const float4 clip = project(index);
-            const bool bounded = distorting(lens) || lens.kind == metal_projection_code_equidistant || lens.kind == metal_projection_code_equisolid || lens.kind == metal_projection_code_panini;
+            const bool bounded = shading_camera_bends(lens.distortion) || lens.kind == shading_camera_projection_fisheye || lens.kind == shading_camera_projection_panini;
             const auto whole = [&] { return present(project(id % 6U < 3U ? 0U : 3U)) && present(project(1U)) && present(project(2U)); };
             return (bounded ? whole() : present(clip)) ? clip : outside;
         };

@@ -94,7 +94,7 @@ constexpr std::array<float, 18> scharr_gradients{
 
 constexpr auto identity_mat4() noexcept -> metal_packed_float4x4 { return {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}}; }
 
-constexpr auto default_camera(Extent extent) noexcept -> metal_camera_parameters { return {.view_to_world = identity_mat4(), .lens = default_projection(extent)}; }
+constexpr auto default_camera(Extent extent) noexcept -> shading_camera_pose { return {.view_to_world = identity_mat4(), .lens = default_projection(extent)}; }
 
 constexpr auto centered(std::uint32_t width, std::uint32_t height) noexcept -> Convolution {
     return Convolution{

@@ -54,7 +54,7 @@ struct Volume_lighting {
 
     auto open(const uint index, const float3 point, const float3 toward, const float distance) const -> float {
         const constant effect_volume_lamp& held = lamps[index];
-        const float shown = held.shade != 0U ? Depth_shade{metal_depth_view(held.view), shades[held.shade - 1U], held.bias}(point) : 1.0F;
+        const float shown = held.shade != 0U ? Depth_shade{shading_camera_view(held.view), shades[held.shade - 1U], held.bias}(point) : 1.0F;
         return shown > 0.0F ? shown * scene.passed(point, toward, distance) : 0.0F;
     }
 
@@ -132,7 +132,7 @@ Volume_lighting(Body,
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto pixel_footprint(const metal_camera_parameters camera, const Ray sight, const float2 pixel) -> float2 {
+static inline auto pixel_footprint(const shading_camera_pose camera, const Ray sight, const float2 pixel) -> float2 {
     const Ray beside = world_ray(camera, pixel + float2(1.0F, 0.0F));
     return float2(metal::length(beside.origin - sight.origin), metal::length(beside.direction - sight.direction));
 }
@@ -346,7 +346,7 @@ template <typename Through>
     constant effect_volume_lamp* lamps [[buffer(3)]],
     const device light_mask* masks [[buffer(4)]]) {
     const uint2 position = grid_position();
-    const metal_depth_view camera = frame.view.camera;
+    const shading_camera_view camera = frame.view.camera;
     const float2 pixel = shading::sample_position(position) - float2(camera.jitter);
     const Ray sight = world_ray(camera.camera, pixel);
     const auto sequence = sample_sequence(position, frame.view.frame, seeded(frame.view.seed));
@@ -377,7 +377,7 @@ template <typename Through>
     const device light_mask* masks [[buffer(4)]]) {
     const uint2 column = grid_position();
     const uint3 slices = volume_extent(light);
-    const metal_depth_view camera = frame.view.camera;
+    const shading_camera_view camera = frame.view.camera;
     const float2 pixel = shading::sample_position(column) * extent_of(camera.camera.lens) / float2(slices.xy);
     const Ray sight = world_ray(camera.camera, pixel);
     const auto sequence = sample_sequence(column, frame.view.frame, seeded(frame.view.seed));
@@ -406,7 +406,7 @@ template <typename Through>
     const device Volume_matter* matter [[buffer(0)]],
     constant Volume_frame& frame [[buffer(1)]]) {
     const uint2 position = grid_position();
-    const metal_depth_view camera = frame.view.camera;
+    const shading_camera_view camera = frame.view.camera;
     const Ray sight = world_ray(camera.camera, shading::sample_position(position) - float2(camera.jitter));
     const float farthest = metal::min(shading::surface_distance(camera, sight, surfaces, position), frame.froxels.reach);
     const auto read = Grid_reads{grids};
@@ -441,14 +441,14 @@ template <typename Through>
     constexpr metal::sampler texels(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 position = grid_position();
     const float2 pixel = shading::sample_position(position);
-    const metal_camera_parameters camera = frame.view.camera.camera;
+    const shading_camera_pose camera = frame.view.camera.camera;
     const auto bent = [&] {
         const metal::float4x4 placed = transform(camera.view_to_world);
         const float2 turn = deflection.read(position).xy;
         const float3 strayed = turn.x * placed[0].xyz + turn.y * placed[1].xyz;
         const Ray sight = world_ray(camera, pixel);
-        const float2 found = camera.lens.kind == metal_projection_code_orthographic ? camera_pixel(camera, float4(sight.origin + sight.direction + frame.view.backdrop * strayed, 1.0F)).point
-                                                                                    : distant(camera, sight.direction + strayed).point;
+        const float2 found = camera.lens.kind == shading_camera_projection_orthographic ? camera_pixel(camera, float4(sight.origin + sight.direction + frame.view.backdrop * strayed, 1.0F)).point
+                                                                                        : camera_pixel(camera, float4(sight.direction + strayed, 0.0F)).point;
         return present(found) ? found : pixel;
     };
     const float4 seen = metal::is_null_texture(behind) ? float4(0.0F) : behind.sample(texels, metal::is_null_texture(deflection) ? pixel : bent(), metal::level(0.0F));

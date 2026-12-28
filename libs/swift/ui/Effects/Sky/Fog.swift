@@ -7,7 +7,7 @@ public import ShadingLayout
 
 extension Fog_layer {
     public init(
-        view: metal_depth_view, visibilityMeters: Float = 300, startsAtMeters: Float = 10, endsAtMeters: Float = .infinity, density: Float = 1, least: Float = 0, scaleHeightMeters: Float? = nil,
+        view: shading_camera_view, visibilityMeters: Float = 300, startsAtMeters: Float = 10, endsAtMeters: Float = .infinity, density: Float = 1, least: Float = 0, scaleHeightMeters: Float? = nil,
         up: SIMD3<Float> = SIMD3(0, 1, 0), sun: SIMD3<Float> = SIMD3(0, 1, 0), sunGlow: Float = 0, forward: Float = 0.76, variation: Float = 0, noise: metal_noise_source_parameters? = nil,
         seed: UInt32 = 0
     ) throws(RenderingError) {

@@ -49,7 +49,7 @@ inline auto ended(const metal::texture2d<float, metal::access::read> surface, co
     const bool bound = !metal::is_null_texture(surface);
     const int2 at = int2(position);
     const auto tap = [=](const int2 offset) { return bound ? clamped(surface, at, offset).r : 0.0F; };
-    const auto level_of = [=](const float distance) { return surface_depth(distance) ? (marks.orthographic == 0U ? 1.0F / distance : distance) : 0.0F; };
+    const auto level_of = [=](const float distance) { return is_surface(distance) ? (marks.orthographic == 0U ? 1.0F / distance : distance) : 0.0F; };
     const auto steep = [=](const auto bend, const float level) { return metal::abs(bend) > marks.step * metal::abs(level); };
     const float own = tap(int2(0));
     const float center = level_of(own);
@@ -251,12 +251,12 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
             const auto projected_width = [&] {
                 const auto lens = parameters.camera.lens;
                 const float2 half_pixel = 0.5F * (metal::any(across != 0.0F) ? metal::normalize(across) : float2(1.0F, 0.0F));
-                const float span = metal::distance(projection_point(lens, center - half_pixel, depth), projection_point(lens, center + half_pixel, depth));
+                const float span = metal::distance(view_point(lens, center - half_pixel, depth), view_point(lens, center + half_pixel, depth));
                 return present(span) && span > 0.0F ? metal::min(parameters.meters / span, pixels) : pixels;
             };
-            const float tapered = tapers ? channel_range(ramp_sample(taper, 0U, taper.get_width(), 0.0F, surface_depth(depth) ? parameters.near / depth : 0.0F).rgb).y : 1.0F;
+            const float tapered = tapers ? channel_range(ramp_sample(taper, 0U, taper.get_width(), 0.0F, is_surface(depth) ? parameters.near / depth : 0.0F).rgb).y : 1.0F;
             const float strong = metal::is_null_texture(strength) ? 1.0F : metal::saturate(channel_range(strength.read(uint2(site)).rgb).y);
-            const float width = metal::mix(1.0F, strong, parameters.narrowing) * tapered * (parameters.meters > 0.0F && surface_depth(depth) ? projected_width() : pixels);
+            const float width = metal::mix(1.0F, strong, parameters.narrowing) * tapered * (parameters.meters > 0.0F && is_surface(depth) ? projected_width() : pixels);
             const float aligned = 0.5F * (reach.x + reach.y) + (behind ? -0.5F : 0.5F) * parameters.alignment * width;
             const float coverage = stroke_coverage(across, metal::abs(paired ? aligned : metal::min(reach.x, reach.y)), width);
             const auto unbroken = [&] {

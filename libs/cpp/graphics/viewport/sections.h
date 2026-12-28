@@ -30,8 +30,8 @@ typedef struct viewport_section {
     float tolerance PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance from a plane within which a face counts as lying in it") USUAL(0.0F, 0.001F);
 } viewport_section;
 
-static_assert(sizeof(viewport_section) == 456U && alignof(viewport_section) == 4U);
-static_assert(__builtin_offsetof(viewport_section, planes) == 160U && __builtin_offsetof(viewport_section, count) == 448U);
+static_assert(sizeof(viewport_section) == 440U && alignof(viewport_section) == 4U);
+static_assert(__builtin_offsetof(viewport_section, planes) == 144U && __builtin_offsetof(viewport_section, count) == 432U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -33,9 +33,9 @@ constexpr constant float darkest_share = 0.04F;
 
 struct Depth_picture {
     metal::texture2d<float> picture;
-    metal_depth_coding coding;
+    shading_camera_depth coding;
 
-    auto operator()(const float2 at) const -> float { return coding(picture.sample(shading::flow_nearest, at).r); }
+    auto operator()(const float2 at) const -> float { return coding(picture.sample(edge_texels, at).r); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -110,7 +110,7 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
     const float2 at = shading::sample_position(id);
     const uint2 size = texture_extent(output);
     const float4 original = scene.read(id);
-    const metal_depth_view view = record.view;
+    const shading_camera_view view = record.view;
     const Depth_picture read_depth{depth, view.depth};
     const auto relit = [&](const float center) {
         const float3 share = present_share(light, id);

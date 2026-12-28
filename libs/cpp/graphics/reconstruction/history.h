@@ -51,7 +51,7 @@ typedef struct History_filter {
 
 typedef struct History_parameters {
     metal_accumulation accumulation;
-    metal_depth_coding depth;
+    shading_camera_depth depth;
     motion_field motion MEANING("How the motion picture is stored. Vectors that lead back end at the previous frame, and a velocity is followed over the interval");
 } History_parameters;
 
@@ -69,7 +69,7 @@ typedef struct Frame_history {
 } Frame_history;
 
 typedef struct Froxel_grid {
-    metal_camera_parameters camera;
+    shading_camera_pose camera;
     float reach MEANING("Meters from the eye to the end of the last slice");
     float growth MEANING("Exponent of distance over slices. 1 keeps them even");
 } Froxel_grid;
@@ -82,10 +82,10 @@ typedef struct Froxel_history {
 
 static_assert(sizeof(History_filter) == 40U && alignof(History_filter) == 4U);
 static_assert(sizeof(History_parameters) == 80U && alignof(History_parameters) == 4U);
-static_assert(sizeof(Frame_history) == 412U && alignof(Frame_history) == 4U);
-static_assert(__builtin_offsetof(Frame_history, motion) == 364U && __builtin_offsetof(Frame_history, frames) == 396U);
-static_assert(sizeof(Froxel_grid) == 160U && alignof(Froxel_grid) == 4U);
-static_assert(sizeof(Froxel_history) == 352U && alignof(Froxel_history) == 4U);
+static_assert(sizeof(Frame_history) == 380U && alignof(Frame_history) == 4U);
+static_assert(__builtin_offsetof(Frame_history, motion) == 332U && __builtin_offsetof(Frame_history, frames) == 364U);
+static_assert(sizeof(Froxel_grid) == 144U && alignof(Froxel_grid) == 4U);
+static_assert(sizeof(Froxel_history) == 320U && alignof(Froxel_history) == 4U);
 
 // --- [VALUES] --------------------------------------------------------------------------
 

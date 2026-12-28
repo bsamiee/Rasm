@@ -138,7 +138,7 @@ static inline auto measured(const imaging_measure measure, const Light_weights l
     case imaging_measure_facing:
         return present(light(safe_normalize(rgb)), metal::any(rgb != 0.0F));
     case imaging_measure_distance:
-        return present(rgb.r, surface_depth(rgb.r));
+        return present(rgb.r, is_surface(rgb.r));
     }
 }
 

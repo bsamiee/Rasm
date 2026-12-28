@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/glass.h"
+#include "graphics/effects/illumination.h"
+#include "graphics/effects/layers/forms.h"
 #include "graphics/effects/visualization.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
@@ -92,14 +93,15 @@ static inline auto shaded(const shader_glyph_solid record, const Glyph_site site
     const auto faced = [&] {
         const auto raised = [&] {
             const Shape_contour contour{site.distance, site.field.slope(site.at, pixel)};
-            const Glass_form form = beveled(contour, record.bevel, record.height, pixel);
+            const effect_layer_outline rim{.bezel = {record.bevel, 0.0F}, .rise = record.height, .section = effect_layer_section_smooth};
+            const Dual<2> height = beveled(rim, contour, 0.0F, layer_place(float2(0.0F), pixel));
             const auto cut = [&] {
                 const auto profile = reinterpret_cast<const device float*>(light.lamps + record.room.lamps);
                 const auto level = [&](const float shift) { return ramp_sample(profile, 0U, record.profile, 0.0F, (shift * pixel - contour.distance) / record.bevel).x; };
                 return safe_normalize(float3(record.height * (level(0.5F) - level(-0.5F)) / pixel * contour.slope, 1.0F));
             };
-            const float3 normal = record.profile > 0U ? cut() : form.surface.normal;
-            return toned(record.face.rgb, normal) + light.reflected(normal, record.refractive_index, form.slope_variance);
+            const float3 normal = record.profile > 0U ? cut() : slope_normal(height.slope);
+            return toned(record.face.rgb, normal) + light.reflected(normal, record.refractive_index, height.slope_variance());
         };
         const bool solid = record.height != 0.0F && record.bevel > 0.0F;
         return premultiply(float4(solid ? raised() : record.face.rgb, record.face.a), shape_coverage(site.distance, pixel));

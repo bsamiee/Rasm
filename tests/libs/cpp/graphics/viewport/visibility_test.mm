@@ -46,7 +46,7 @@ struct Scene {
 
     auto surface() const -> Surface { return {.image = image}; }
 
-    auto camera() const -> metal_depth_view { return {.camera = surface().camera(), .depth = {.scale = 1}, .jitter = {}}; }
+    auto camera() const -> shading_camera_view { return {.camera = surface().camera(), .depth = {.scale = 1}, .jitter = {}}; }
 
     auto placed(auto height) const -> Supplied { return {.role = viewport_surface_role_positions, .object = surface().positions(height)}; }
 

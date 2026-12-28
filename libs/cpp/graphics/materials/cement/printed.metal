@@ -4,3 +4,5 @@
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 MATERIAL_STAGE(material_printed_wall);
+
+MATERIAL_SPACINGS(material_printed_wall);

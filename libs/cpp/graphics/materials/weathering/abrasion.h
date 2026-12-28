@@ -333,16 +333,11 @@ inline auto material_abrasive::breadth(const float depth) const -> float { retur
             mixed_roughness(metal::min(surface.coat_roughness, roughness), roughness, matte),
             float2(0.0F));
         const auto grooved = [&] {
-            const auto slopes = cut.height.slope_covariance;
-            const auto body = widened(skin, hidden(slopes * (1.0F / broad)), at);
-            const auto coat = widened(skin, hidden(slopes), at);
-            return with<&metal_surface_properties::roughness,
-                &metal_surface_properties::anisotropy,
-                &metal_surface_properties::haze_roughness,
-                &metal_surface_properties::haze_anisotropy,
-                &metal_surface_properties::coat_roughness,
-                &metal_surface_properties::coat_anisotropy>(
-                skin, dull ? body.roughness : skin.roughness, dull ? body.anisotropy : skin.anisotropy, body.haze_roughness, body.haze_anisotropy, coat.coat_roughness, coat.coat_anisotropy);
+            const auto body = widened(skin, tilted.slope_covariance * (1.0F / broad));
+            const auto coat = widened(skin, tilted.slope_covariance);
+            const auto met = dull ? body : skin;
+            return with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::coat_roughness, &metal_surface_properties::coat_anisotropy>(
+                body, met.roughness, met.anisotropy, coat.coat_roughness, coat.coat_anisotropy);
         };
         return phase_mixed(surface, unseen * broad > 0.0F ? grooved() : skin, metal::min(renewed, 1.0F));
     };

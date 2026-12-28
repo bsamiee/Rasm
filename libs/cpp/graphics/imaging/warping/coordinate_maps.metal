@@ -127,14 +127,3 @@ template [[host_name("warped_group")]] [[kernel]] void warped<uint(warp_group_sa
     const float2 rise = relief_slope([&](const float2 at) { return height.sample(linear, at).z; }, float2(position) + 0.5F, record.reach) / record.reach;
     output.write(float4(rise, 0.0F, 0.0F), position);
 }
-
-[[kernel]] void fitted_edges(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Fitted_edges& record [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const metal_projection_parameters lens = record.lens;
-    const float2 extent = extent_of(lens);
-    const float2 edge = float2(position.y & 1U) * extent;
-    const float2 pixel = position.y < 2U ? float2(edge.x, float(position.x)) : float2(float(position.x), edge.y);
-    const float2 seen = to_window(lens, window_of(lens), pixel) * image_to_view_axis;
-    const float2 point = lens.has_distortion != 0U ? undistorted(lens.distortion, seen) : seen;
-    output.write(metal::all(pixel <= extent) && present(point) ? float4(point, -point) : float4(INFINITY), position);
-}

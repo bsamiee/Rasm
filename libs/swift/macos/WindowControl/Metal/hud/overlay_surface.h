@@ -2,8 +2,10 @@
 
 #include <metal_stdlib>
 
-#include "graphics/effects/glass.h"
+#include "graphics/effects/effect.h"
+#include "graphics/effects/illumination.h"
 #include "graphics/effects/interface.h"
+#include "graphics/effects/layers/forms.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/coverage.h"
@@ -81,13 +83,15 @@ static inline auto overlay_glow(const overlay_frame& frame, const float distance
     return radius > 0.0F && frame.glow_extent > 0.0F ? thrown() : 0.0F;
 }
 
-static inline auto overlay_glass(const device overlay_frame& frame, const Shape_contour contour, const float corner, const float pixel) -> Lit_matter {
-    const auto mirrored = [&]() -> Lit_matter {
-        const Glass_form form = beveled(contour, frame.bezel > 0.0F ? frame.bezel : corner, frame.thickness, pixel);
+static inline auto overlay_glass(const device overlay_frame& frame, const Shape_contour contour, const float corner, const float pixel) -> Lit_layer {
+    const auto mirrored = [&]() -> Lit_layer {
+        const effect_layer_outline rim{.bezel = {frame.bezel > 0.0F ? frame.bezel : corner, 0.0F}, .rise = frame.thickness, .section = effect_layer_section_smooth};
+        const Dual<2> height = beveled(rim, contour, 0.0F, layer_place(float2(0.0F), pixel));
+        const float3 normal = slope_normal(height.slope);
         const Illumination illumination{frame.room, &frame.key};
-        return {float4(float3(0.0F), illumination.mirrored(form.surface.normal.z, frame.index)), illumination.reflected(form.surface.normal, frame.index, form.slope_variance)};
+        return {float4(float3(0.0F), illumination.mirrored(normal.z, frame.index)), illumination.reflected(normal, frame.index, height.slope_variance())};
     };
-    return frame.thickness > 0.0F ? mirrored() : Lit_matter{float4(0.0F), float3(0.0F)};
+    return frame.thickness > 0.0F ? mirrored() : Lit_layer{float4(0.0F), float3(0.0F)};
 }
 
 static inline auto overlay_surface(const overlay_frame& frame, const Overlay_layers layers, const float progress, const float2 position) -> half4 {

@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "copying.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -20,6 +21,8 @@ extern "C" {
 #pragma clang assume_nonnull begin
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [PRINT]
 
 typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
     print_role_picture MEANING("Linear color to print with coverage in alpha, over the whole printed size"),
@@ -78,11 +81,53 @@ typedef struct Print_proof {
     size_t fastener_count;
 } Print_proof;
 
+// --- [COPIES]
+
+typedef struct Scanned_picture {
+    Imaging_scan scan;
+    uint32_t columns MEANING("Pixels of the sheet or picture on the glass, over its whole size");
+    uint32_t rows;
+} Scanned_picture;
+
+typedef struct Photographed_page {
+    Imaging_page_photograph photograph;
+    uint32_t columns MEANING("Pixels of the page or spread, over its whole size");
+    uint32_t rows;
+} Photographed_page;
+
+typedef enum __attribute__((enum_extensibility(closed))) Imaging_scan_role : uint32_t {
+    imaging_scan_role_reflectance MEANING("What the sheet turns back with coverage in alpha, or any finished picture, linear and premultiplied"),
+    imaging_scan_role_relief MEANING("Height of the sheet, its slope and coverage, as imaging_sheet_surface writes them. A flat picture has none"),
+    imaging_scan_role_picture MEANING("The scan or photograph, linear")
+} Imaging_scan_role;
+
+typedef enum __attribute__((enum_extensibility(closed))) Imaging_copy_role : uint32_t {
+    imaging_copy_role_original MEANING("Picture on the glass as reflectance with coverage in alpha, linear and premultiplied"),
+    imaging_copy_role_charge MEANING("Darkness the drum holds before toner, of the last copy"),
+    imaging_copy_role_picture MEANING("The last copy as reflectance, linear")
+} Imaging_copy_role;
+
+typedef struct Imaging_copy_run {
+    Photocopier machine;
+    uint32_t copies PARAMETER(parameter_unit_one, 1.0F, 64.0F, "Copies made one from another. Each advances the draw by one") USUAL(1.0F, 8.0F);
+    uint32_t columns MEANING("Pixels of the original, over the whole sheet on the glass");
+    uint32_t rows;
+} Imaging_copy_run;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] MEANING("Passes that print a picture. It stops at separations, plates, impressions, relief or any plane of the sheet where the caller asks for it, and goes on from any the caller "
                          "holds. The bare sheet with its places and stains needs no plates") size_t
     imaging_print_plan(const Print_proof* proof, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Passes that scan a sheet or any picture") size_t
+    imaging_scan_plan(const Scanned_picture* scanned, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Passes that photograph a page or an open book") size_t
+    imaging_page_photograph_plan(const Photographed_page* photographed, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Passes that copy a picture, each copy made from the one before") size_t
+    imaging_copy_plan(const Imaging_copy_run* run, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

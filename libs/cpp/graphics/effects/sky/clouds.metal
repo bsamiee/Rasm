@@ -16,7 +16,7 @@ constexpr constant float cloud_least_transport = 0.12F;
 namespace {
 
 struct Cloud_view {
-    metal_camera_parameters camera;
+    shading_camera_pose camera;
     float2 at;
     float2 pitch;
 

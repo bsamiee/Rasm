@@ -22,7 +22,7 @@ inline auto lane_share(const float3 shares) -> float4 { return float4(shares, lu
 
 inline auto distance_at(const metal::texture2d<float, metal::access::read> distances, const uint2 position) -> float {
     const float distance = distances.read(position).r;
-    return surface_depth(distance) ? distance : depth_background_limit;
+    return is_surface(distance) ? distance : depth_background_limit;
 }
 
 }

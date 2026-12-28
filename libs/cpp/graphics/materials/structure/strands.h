@@ -319,12 +319,13 @@ static inline auto empty_strands() -> Strand_sample { return {}; }
 
 static inline auto hidden(const metal::float2x2 slopes) -> Dual<2> { return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, slopes}; }
 
-static inline auto widened(const metal_surface_properties surface, const Dual<2> relief, const Surface_location at) -> metal_surface_properties {
-    const Dual<2> lost = metric_relief(at, relief);
-    const auto slopes = lost.slope_covariance;
+MEANING("Widens each highlight by the slopes in meters hidden under it, the coat by all of them and the body where it is bare")
+
+[[gnu::always_inline]] static inline auto widened(const metal_surface_properties surface, const metal::float2x2 slopes) -> metal_surface_properties {
+    const float power = slopes[0].x + slopes[1].y;
     const float2 leaning(slopes[0].x - slopes[1].y, slopes[0].y + slopes[1].x);
     const auto resolved = [&](const float roughness, const float2 moment, const float met) {
-        return material_highlight_resolved(material_highlight{roughness, packed_float2(moment)}, met * lost.slope_variance(), packed_float2(met * leaning));
+        return material_highlight_resolved(material_highlight{roughness, packed_float2(moment)}, met * power, packed_float2(met * leaning));
     };
     const float bare = 1.0F - surface.coat.a;
     const material_highlight core = resolved(surface.roughness, surface.anisotropy, bare);

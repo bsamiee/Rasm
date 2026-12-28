@@ -32,7 +32,7 @@ constexpr auto middle = side / 2.0F - 0.5F;
 auto place(std::uint32_t at) -> float { return static_cast<float>(at) - middle; }
 
 auto measured(const Operation_stage& stage, std::initializer_list<Supplied> supplied) -> std::vector<std::array<float, 4>> {
-    return stage.picture(imaging_structure_plan, Imaging_structure{.deviation = 2.0F, .faint = 0.01F}, imaging_structure_role_form, supplied);
+    return stage.picture(imaging_structure_plan, imaging_structure{.deviation = 2.0F, .faint = 0.01F}, imaging_structure_role_form, supplied);
 }
 
 auto at(const std::vector<std::array<float, 4>>& form, std::uint32_t x, std::uint32_t y) -> const std::array<float, 4>& { return form[y * side + x]; }

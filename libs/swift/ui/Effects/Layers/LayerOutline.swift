@@ -25,6 +25,7 @@ public enum LayerFigure: Equatable, Sendable {
     case region(SurfaceRegion)
     case rounded(LayerCorners = .theme, inset: EffectLength = 0, smoothness: CGFloat = 1)
     case drops(LayerDrops)
+    case window(columns: Int = 2, rows: Int = 2, bar: EffectLength = 4, wall: EffectLength = .share(1), inset: EffectLength = 0)
 }
 
 public enum LayerOutline: Equatable, Sendable {
@@ -67,7 +68,7 @@ extension LayerOutline {
         case .figures(let figures, let flow):
             LayerEdge(
                 source: .regions,
-                regions: figures.lazy.flatMap { figure in figure.regions(in: frame) }.filter(\.isDrawable).prefix(Int(effect_layer_most_regions)).map { region in region.record(isRTL: isRTL) },
+                regions: Array(figures.lazy.flatMap { figure in figure.records(in: frame) }.prefix(Int(effect_layer_most_regions))),
                 flow: frame.points(flow))
         case .shape(let image, let range): LayerEdge(source: .shape, regions: [Self.drawn(over: frame.bounds.size, range: range, isRTL: isRTL)], image: image)
         }
@@ -83,17 +84,20 @@ extension LayerOutline {
 extension LayerFigure {
     fileprivate var drivers: EffectDriver {
         switch self {
-        case .region, .rounded: []
+        case .region, .rounded, .window: []
         case .drops(let drops): drops.center.drivers.union(drops.turnsPerSecond != .zero || drops.spreadsPerSecond != 0 ? .clock : [])
         }
     }
 
-    fileprivate func regions(in frame: EffectFrame) -> [SurfaceRegion] {
-        switch self {
-        case .region(let region): [region]
-        case .rounded(let corners, let inset, let smoothness):
-            [SurfaceRegion(CGRect(origin: .zero, size: frame.bounds.size).insetBy(points: frame.points(inset)), radii: corners.radii(in: frame), smoothness: smoothness)]
-        case .drops(let drops): drops.regions(in: frame)
+    fileprivate func records(in frame: EffectFrame) -> [effect_layer_region] {
+        let placed = { (regions: [SurfaceRegion]) in regions.filter(\.isDrawable).map { region in region.record(isRTL: frame.context.isRTL) } }
+        let whole = CGRect(origin: .zero, size: frame.bounds.size)
+        return switch self {
+        case .region(let region): placed([region])
+        case .rounded(let corners, let inset, let smoothness): placed([SurfaceRegion(whole.insetBy(points: frame.points(inset)), radii: corners.radii(in: frame), smoothness: smoothness)])
+        case .drops(let drops): placed(drops.regions(in: frame))
+        case .window(let columns, let rows, let bar, let wall, let inset):
+            whole.insetBy(points: frame.points(inset)).panes(columns: columns, rows: rows, bar: Float(max(frame.points(bar), 0)), wall: Float(max(frame.points(wall), 0)))
         }
     }
 }
@@ -124,4 +128,12 @@ extension LayerDrops {
     }
 }
 
-extension CGRect { fileprivate func insetBy(points: Double) -> Self { points < min(width, height) / 2 ? insetBy(dx: points, dy: points) : .null } }
+extension CGRect {
+    fileprivate func insetBy(points: Double) -> Self { points < min(width, height) / 2 ? insetBy(dx: points, dy: points) : .null }
+
+    fileprivate func panes(columns: Int, rows: Int, bar: Float, wall: Float) -> [effect_layer_region] {
+        let (across, down) = (UInt32(clamping: max(columns, 1)), UInt32(clamping: max(rows, 1)))
+        let opening = SIMD4(Float(minX), Float(minY), Float(width), Float(height))
+        return isNull || isEmpty ? [] : (0..<effect_layer_window_bars(across, down)).map { index in effect_layer_window_bar(opening, across, down, bar, wall, index) }
+    }
+}

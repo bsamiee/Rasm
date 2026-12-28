@@ -56,13 +56,6 @@ static inline auto ordered_float(const float value) -> uint {
     return (bits & sign) != 0U ? 0U - bits : bits | sign;
 }
 
-static inline auto span_key(const float metric, const float low, const float high, const bool descending) -> float4 {
-    const bool wrapped = low > high;
-    const bool2 within(metric >= low, metric <= high);
-    const bool member = wrapped ? metal::any(within) : metal::all(within);
-    return metal::isfinite(metric) ? float4(descending ? -metric : metric, float(member ? span_place_member : span_place_outside), float(wrapped && within.x == descending), 0.0F) : float4(0.0F);
-}
-
 static inline auto radix_digit(const Radix_pass pass, const uint key) -> uint { return (pass.descending != 0U ? ~key : key) >> pass.shift & (radix_digits - 1U); }
 
 static inline auto radix_blocks(const Radix_pass pass) -> uint { return (pass.count + radix_block - 1U) / radix_block; }

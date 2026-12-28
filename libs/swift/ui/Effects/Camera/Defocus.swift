@@ -37,7 +37,7 @@ public import SwiftUI
     public var depth: any MTLTexture
     public var focus: Lens_focus
     public var aperture: Aperture = Aperture()
-    public var projection: metal_projection_parameters = .init()
+    public var projection: shading_camera_lens = .init()
     public var glass: Lens_glass = .clear
     public var sharp: SIMD2<Float> = .zero
     public var strength: SIMD2<Float> = .one

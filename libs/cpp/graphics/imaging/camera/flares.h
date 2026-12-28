@@ -38,7 +38,7 @@ PRESET float imaging_shafts_level = 0.577F;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Anchor_parameters {
-    metal_camera_parameters camera;
+    shading_camera_pose camera;
     packed_float4 target;
     packed_float2 position;
     uint32_t projected;
@@ -141,13 +141,13 @@ typedef struct imaging_shafts {
     metal_seed_parameters seed;
 } imaging_shafts;
 
-static_assert(sizeof(Anchor_parameters) == 180U && alignof(Anchor_parameters) == 4U && sizeof(imaging_lamp) == 200U && alignof(imaging_lamp) == 4U);
+static_assert(sizeof(Anchor_parameters) == 164U && alignof(Anchor_parameters) == 4U && sizeof(imaging_lamp) == 184U && alignof(imaging_lamp) == 4U);
 static_assert(sizeof(imaging_flare_answer) == 40U && sizeof(imaging_flare_ramp) == 12U && sizeof(imaging_flare_element) == 144U && alignof(imaging_flare_element) == 4U);
-static_assert(sizeof(imaging_flare) == 332U && alignof(imaging_flare) == 4U && sizeof(imaging_ghost_copies) == 28U && sizeof(imaging_shafts) == 236U && alignof(imaging_shafts) == 4U);
-static_assert(__builtin_offsetof(Anchor_parameters, target) == 152U && __builtin_offsetof(Anchor_parameters, projected) == 176U);
-static_assert(__builtin_offsetof(imaging_flare, dust) == 196U && __builtin_offsetof(imaging_flare, reflected) == 324U);
+static_assert(sizeof(imaging_flare) == 316U && alignof(imaging_flare) == 4U && sizeof(imaging_ghost_copies) == 28U && sizeof(imaging_shafts) == 220U && alignof(imaging_shafts) == 4U);
+static_assert(__builtin_offsetof(Anchor_parameters, target) == 136U && __builtin_offsetof(Anchor_parameters, projected) == 160U);
+static_assert(__builtin_offsetof(imaging_flare, dust) == 180U && __builtin_offsetof(imaging_flare, reflected) == 308U);
 static_assert(__builtin_offsetof(imaging_flare_element, first) == 32U && __builtin_offsetof(imaging_flare_element, answer) == 104U);
-static_assert(__builtin_offsetof(imaging_shafts, reach) == 200U && __builtin_offsetof(imaging_shafts, seed) == 224U);
+static_assert(__builtin_offsetof(imaging_shafts, reach) == 184U && __builtin_offsetof(imaging_shafts, seed) == 208U);
 
 // --- [PRESETS] -------------------------------------------------------------------------
 

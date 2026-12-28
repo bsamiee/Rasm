@@ -21,10 +21,10 @@ typedef struct Object_motion {
 } Object_motion;
 
 typedef struct Frame_motion {
-    metal_depth_view current;
-    metal_camera_parameters previous MEANING("Camera of the frame before. Its lens may state another size, as after a resize");
+    shading_camera_view current;
+    shading_camera_pose previous MEANING("Camera of the frame before. Its lens may state another size, as after a resize");
     uint32_t objects MEANING("Rows bound, one for each thing that moves. A number none covers moves with the camera alone");
 } Frame_motion;
 
 static_assert(sizeof(Object_motion) == 76U && alignof(Object_motion) == 4U);
-static_assert(sizeof(Frame_motion) == 332U && alignof(Frame_motion) == 4U);
+static_assert(sizeof(Frame_motion) == 300U && alignof(Frame_motion) == 4U);

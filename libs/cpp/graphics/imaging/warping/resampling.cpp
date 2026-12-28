@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "graphics/imaging/camera/exposure.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "maps.h"
@@ -283,12 +284,50 @@ auto faced(const Area& from, std::span<const std::byte> record) -> Move {
     return landed(from, std::ranges::fold_left(faces, Area{}, [](const Area& held, const Area& next) static { return held.joined(next); }));
 }
 
+auto turned(packed_float4 turn, packed_float3 held) -> packed_float3 {
+    const packed_float3 twice{2.0F * ((turn.y * held.z) - (turn.z * held.y)), 2.0F * ((turn.z * held.x) - (turn.x * held.z)), 2.0F * ((turn.x * held.y) - (turn.y * held.x))};
+    return {
+        held.x + (turn.w * twice.x) + (turn.y * twice.z) - (turn.z * twice.y),
+        held.y + (turn.w * twice.y) + (turn.z * twice.x) - (turn.x * twice.z),
+        held.z + (turn.w * twice.z) + (turn.x * twice.y) - (turn.y * twice.x)
+    };
+}
+
+auto seen_through(const Area& from, const Warp_lens& lens, const Frame& frame) -> Move {
+    constexpr auto sites = 5UZ;
+    const auto placed = [&](std::size_t index) -> packed_float2 {
+        const auto at = [&](const Range& range, std::size_t step) { return range.low + ((range.high - range.low) * static_cast<float>(step) / static_cast<float>(sites - 1UZ)); };
+        const packed_float2 pixel{
+            at(from.across, index % sites) * static_cast<float>(lens.output.width) / frame.extent.x, at(from.down, index / sites) * static_cast<float>(lens.output.height) / frame.extent.y
+        };
+        const auto point = shading_camera_image_point(lens.input, turned(lens.turn, shading_camera_direction(lens.output, pixel)));
+        return {point.x * frame.extent.x / static_cast<float>(lens.input.width), point.y * frame.extent.y / static_cast<float>(lens.input.height)};
+    };
+    const auto points = std::views::indices(sites * sites) | std::views::transform(placed) | std::ranges::to<std::vector>();
+    const auto seen = [](packed_float2 point) static { return std::isfinite(point.x) && std::isfinite(point.y); };
+    const auto place = std::ranges::fold_left(points | std::views::filter(seen), Area{}, [](const Area& held, packed_float2 point) static {
+        return held.joined({.across = {.low = point.x, .high = point.x}, .down = {.low = point.y, .high = point.y}});
+    });
+    const auto step = [&](std::size_t apart) {
+        return std::ranges::fold_left(std::views::indices(points.size() - apart), packed_float2{0.0F, 0.0F}, [&](packed_float2 held, std::size_t index) {
+            const auto next = points[index + apart];
+            const auto beside = (apart != 1UZ || index % sites + 1UZ < sites) && seen(points[index]) && seen(next);
+            return beside ? packed_float2{std::max(held.x, std::abs(next.x - points[index].x)), std::max(held.y, std::abs(next.y - points[index].y))} : held;
+        });
+    };
+    const auto across = step(1UZ);
+    const auto down = step(sites);
+    const auto whole = std::ranges::all_of(points, seen);
+    const auto margin = whole ? 0.25F : 1.0F;
+    return landed(from, place + Area::around(margin * (across.x + down.x), margin * (across.y + down.y)));
+}
+
 auto moved(const Area& from, const Warp_map& map, std::span<const std::byte> record, const Frame& frame) -> Move {
     switch (map.kind) {
     case warp_map_code_homography:
         return projected(from, loaded<Warp_homography>(record).matrix);
     case warp_map_code_lens:
-        return anywhere();
+        return seen_through(from, loaded<Warp_lens>(record), frame);
     case warp_map_code_picture:
         return pictured(from, loaded<Warp_picture>(record), frame);
     case warp_map_code_motion:

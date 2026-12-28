@@ -19,7 +19,6 @@ module ImagingLayout {
     exclude header "filters/downsampling.hpp"
     exclude header "filters/morphology.hpp"
     exclude header "painting/hatching.hpp"
-    exclude header "print/scanning.hpp"
     exclude header "video/codecs.hpp"
     export *
 }

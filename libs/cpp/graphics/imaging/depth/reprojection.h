@@ -30,7 +30,7 @@ typedef struct Relight_lamp {
 } Relight_lamp;
 
 typedef struct Depth_relight {
-    metal_depth_view view;
+    shading_camera_view view;
     float discontinuity MEANING("Meters between surfaces that hide one another");
     float shadow_bias MEANING("Meters behind a surface where its shadow starts");
     float roughness;
@@ -73,13 +73,13 @@ typedef struct metal_motion_blur {
 } metal_motion_blur;
 
 typedef struct Camera_blur {
-    metal_depth_coding depth;
+    shading_camera_depth depth;
     float discontinuity MEANING("Meters between surfaces that hide one another");
     metal_motion_blur motion;
 } Camera_blur;
 
 static_assert(sizeof(Relight_lamp) == 40U && alignof(Relight_lamp) == 4U);
-static_assert(sizeof(Depth_relight) == 204U && alignof(Depth_relight) == 4U);
+static_assert(sizeof(Depth_relight) == 188U && alignof(Depth_relight) == 4U);
 static_assert(sizeof(Camera_blur) == 64U && alignof(Camera_blur) == 4U);
 static_assert(sizeof(metal_shutter) == 28U && alignof(metal_shutter) == 4U);
 static_assert(__builtin_offsetof(metal_shutter, exposure) == 0U && __builtin_offsetof(metal_shutter, readout) == 20U);
@@ -141,7 +141,7 @@ struct Motion_blur_sampler {
         const float3 moved = velocity.read(uint2(p)).xyz;
         const float share = metal::max(moved.z, float(HALF_EPSILON)) * (1.0F - metal::smoothstep(0.5F, 1.5F, metal::length(p - clamp_velocity(moved.xy) * moment - at)));
         const float distance = depth(p);
-        return {source.sample(flow_linear, share < 0.5F && compare_depth(distance, center_depth) > 0 ? at : p), distance, share};
+        return {source.sample(edge_linear, share < 0.5F && compare_depth(distance, center_depth) > 0 ? at : p), distance, share};
     }
 
     auto sample(const float2 at, const float2 center_velocity, const float2 neighbor_velocity, const float moment, const float center_depth) const -> Motion_blur_sample {

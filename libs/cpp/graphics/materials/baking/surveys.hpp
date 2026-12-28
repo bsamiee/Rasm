@@ -39,6 +39,7 @@ struct Exposure_maps {
     id<MTLTexture> _Nullable heights;
     id<MTLTexture> _Nullable washed;
     id<MTLTexture> _Nullable soil;
+    id<MTLTexture> _Nullable unworn;
     float finest;
     std::uint32_t lane;
     std::uint32_t windowed;
@@ -165,10 +166,23 @@ struct Surveys {
 
     auto maps_of(std::size_t evaluation) const -> std::map<std::uint32_t, id<MTLTexture>>;
 
-private:
-    auto search_of(Relief_sky_view stated) const -> Relief_sky_view;
-    auto search_of(const Relief_requests& requests, const Relief_field& field) const -> Relief_sky_view;
     auto requests_of(const Relief_survey& survey) const -> Relief_requests;
+
+    auto search_of(Relief_sky_view stated) const -> Relief_sky_view;
+
+    auto search_of(const Relief_requests& requests, const Relief_field& field) const -> Relief_sky_view;
+
+    auto crosses(const Relief_survey& survey) const -> bool {
+        const auto requests = requests_of(survey);
+        return requests.whole() || requests.wash || requests.supplied.ground != nullptr;
+    }
+
+    auto measured_before(std::size_t surface) const -> bool {
+        const auto measures = [=, this](std::size_t index) { return sites[index + 1U].input || !sites[index + 1U].fields.empty() || (index + 1U < surface && sites[index + 1U].output); };
+        return (surface > 0U && sites[0].output) || std::ranges::any_of(nodes_[surface], measures);
+    }
+
+private:
     auto measure_sky(id<MTLTexture> relief, const Relief_sky_view& search, const Window& over, const Window& need) -> id<MTLTexture>;
     auto measure_curvature(id<MTLTexture> relief, float radius, const Window& over, const Window& need) -> id<MTLTexture>;
 

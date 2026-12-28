@@ -1,4 +1,3 @@
-#include "geometry.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
@@ -13,13 +12,13 @@
         const float3 world = (transform(parameters.axes) * float4(point, 1.0F)).xyz;
         return present(world) ? float4(world, 1.0F) : float4(0.0F);
     };
-    return surface_depth(color.r) ? placed() : float4(0.0F);
+    return is_surface(color.r) ? placed() : float4(0.0F);
 }
 
 [[kernel]] void depth_meters(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> depth [[texture(1)]], constant metal_depth_coding& coding [[buffer(0)]]) {
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> depth [[texture(1)]], constant shading_camera_depth& coding [[buffer(0)]]) {
     const uint2 position = grid_position();
-    output.write(float4(float3(metal_depth_coding(coding)(depth.read(position).r)), 1.0F), position);
+    output.write(float4(float3(shading_camera_depth(coding)(depth.read(position).r)), 1.0F), position);
 }
 
 [[kernel]] void unit_normals(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> sums [[texture(1)]]) {

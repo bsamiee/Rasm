@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iterator>
 #include <ranges>
+#include <span>
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
@@ -14,8 +15,8 @@
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
-using graphics::scheduling::Pass;
 using graphics::scheduling::Schedule;
+using graphics::scheduling::Step;
 using graphics::scheduling::stopped;
 
 namespace graphics::materials {
@@ -71,7 +72,7 @@ auto Forming_queue::batch(const Program& program, double piece, const Progress& 
     const auto take = [&] -> std::expected<void, Failure> { return stopped(data::outcomes::borrowed(progress.cancelled)) ? failure(Cause::cancelled, "the caller stopped the work") : run(); };
     const auto ready = [&] { return !tasks_.empty() && work < piece && !tasks_.front().alone && (taken.empty() || !tasks_.front().waits); };
     const auto form = [&](Schedule& schedule) {
-        recorder_.send = [&schedule](const Pass& pass) { return schedule.run(pass); };
+        recorder_.send = [&schedule](std::span<const Step> steps) { return schedule.run(steps); };
         return repeated(ready, take);
     };
     const auto settle = [&] {
@@ -113,12 +114,17 @@ auto Forming_queue::advance(const Program& program, double piece, Progress progr
 
 auto Forming_queue::gather() -> std::expected<bool, Failure> {
     bool lasting{};
-    const auto take = [&] {
+    const auto run = [&] {
         const auto task = std::move(tasks_.front());
         tasks_.pop_front();
         task.run();
         lasting = lasting || task.lasts;
         return recorder_.storing.outcome;
+    };
+    const auto take = [&]() -> std::expected<void, Failure> {
+        const bool reads = tasks_.front().waits || tasks_.front().alone;
+        return reads ? failure(Cause::unsupported, "a step reads what an earlier one measured, and nothing comes back from a command the caller still holds. Do it without a command buffer first")
+                     : run();
     };
     return repeated([this] { return !tasks_.empty(); }, take).transform([&] { return lasting; });
 }

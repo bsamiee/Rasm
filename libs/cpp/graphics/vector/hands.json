@@ -37,6 +37,6 @@
     },
     "vector_hatch": {
         "ruled": { "source": "Even lines, as drafting files state them", "family": { "spacing": 1.0 }, "same_side": 1.0 },
-        "by_hand": { "base": "ruled", "source": "Medians over 48 hatched patches of 7 designers (OpenSketch)", "gap": 0.41, "turn": 0.028, "drift": 0.044, "starts": 0.07, "ends": 0.11, "bow": 0.012, "same_side": 0.7 }
+        "by_hand": { "source": "Medians over 48 hatched patches of 7 designers (OpenSketch). Gaps stray by 41 percent and angles by 1.6 degrees", "family": { "spacing": 1.0, "marks": { "unevenness": 1.0, "leaning": 0.048 } }, "drift": 0.044, "scatter": [0.07, 0.11], "bow": 0.012, "same_side": 0.7 }
     }
 }

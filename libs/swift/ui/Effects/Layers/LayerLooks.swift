@@ -115,3 +115,21 @@ extension SurfaceEffect where Self == LayerBody {
                 backing: LayerBacking(thickness: 0, opacity: opacity)))
     }
 }
+
+// --- [FINISHES]
+
+extension SurfaceEffect where Self == LayerBody {
+    public static var foil: Self { .foil() }
+
+    public static func foil(_ relief: effect_foil_relief = .flat, stars: Scatter? = nil) -> Self {
+        let sheet = LayerSurface(
+            profile: LayerProfile(dome: .share(0.125), center: .pointer(resting: UnitPoint(x: 0.8, y: 0.7))), tilt: LayerTilt(rocking: 0.15), material: .opaque(.stated(.white)),
+            backing: LayerBacking(thickness: 0, opacity: 0))
+        return Self(outline: .content, surface: sheet, foil: LayerFoil(relief: relief), flakes: stars.map { stars in LayerFlakes(scatter: stars, strength: 0.35, glint: 0, spike: 0) })
+    }
+
+    public static var glitter: Self {
+        let sheet = LayerSurface(tilt: LayerTilt(toward: .pointer(), reach: 0.35), material: .opaque(.stated(.white)), backing: LayerBacking(thickness: 0, opacity: 0))
+        return Self(outline: .content, surface: sheet, flakes: LayerFlakes())
+    }
+}

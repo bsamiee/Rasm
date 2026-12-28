@@ -25,25 +25,19 @@ struct Surface {
 
     auto x(NSUInteger column) const -> float { return (static_cast<float>(column) + 0.5F - static_cast<float>(image.extent.width) / 2) * pitch; }
 
-    auto camera() const -> metal_camera_parameters {
+    auto camera() const -> shading_camera_pose {
         const auto extent = image.extent;
         return {
             .view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}},
             .lens = {
-                .kind = metal_projection_code_orthographic,
-                .upright = 1,
+                .kind = shading_camera_projection_orthographic,
                 .width = static_cast<std::uint32_t>(extent.width),
                 .height = static_cast<std::uint32_t>(extent.height),
-                .across = metal_wrap_mode_code_clamp,
-                .down = metal_wrap_mode_code_clamp,
                 .center = {},
                 .size = {static_cast<float>(extent.width) * pitch, static_cast<float>(extent.height) * pitch},
-                .has_distortion = 0,
                 .distortion = {},
                 .sweep = 0,
-                .focal_ratio = 0,
-                .panini = {},
-                .alpha = 0
+                .panini = {}
             }
         };
     }

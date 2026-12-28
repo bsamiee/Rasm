@@ -8,16 +8,7 @@
             { "stage": "material_concrete", "base": "steel_formed", "paste": { "cement": { "color": [0.175, 0.141, 0.112] } } }
         ]
     },
-    {
-        "name": "terracotta-tiles",
-        "title": "Roofing Terracotta 2_Textures",
-        "width": 2.0,
-        "formed": [
-            { "stage": "material_units", "base": "plain_tiles", "size": [0.166, 0.334] },
-            { "stage": "material_matrix", "base": "clay_terracotta", "body": { "color": [0.19, 0.086, 0.039] } },
-            { "stage": "material_firing", "base": "clamp", "kiln": { "rim": 0.35 } }
-        ]
-    },
+    { "name": "terracotta-tiles", "title": "Roofing Terracotta 2_Textures", "width": 2.0, "formed": [{ "stage": "material_fired_clay", "base": "plain_tile", "clays": { "red": { "color": [0.135, 0.064, 0.036] } }, "kiln": { "arris": 55.0 } }] },
     {
         "name": "polyhaven-bitumen",
         "title": "Bitumen_Poly Haven",

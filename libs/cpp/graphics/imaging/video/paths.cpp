@@ -17,6 +17,7 @@
 #include "tapes.h"
 
 using graphics::scheduling::as_role;
+using graphics::scheduling::each_row;
 using graphics::scheduling::Kept;
 using graphics::scheduling::Plan;
 using graphics::scheduling::plane;
@@ -72,12 +73,7 @@ auto accepted(const Video_path& path) -> std::expected<void, scheduling_refusal>
         .and_then([&] { return within("standard.raster.lines", raster.lines, 1.0, video_line_limit); })
         .and_then([&] { return within("standard.raster.active", raster.active, 1.0, static_cast<double>(raster.lines) - static_cast<double>(fields * raster.field_sync)); })
         .and_then([&] { return within("standard.raster.picture", double{raster.lead} + double{raster.picture}, 0.0, raster.line); })
-        .and_then([&] {
-            return std::ranges::fold_left(std::views::enumerate(path.links), std::expected<void, scheduling_refusal>{}, [](const auto& held, const auto& row) static {
-                const auto& [index, link] = row;
-                return held.and_then([&] { return within("links.copies", link.copies, 0.0, video_copy_limit, static_cast<std::uint32_t>(index) + 1U); });
-            });
-        });
+        .and_then([&] { return each_row(path.links, [](const auto& link, std::uint32_t row) static { return within("links.copies", link.copies, 0.0, video_copy_limit, row); }); });
 }
 
 // --- [STAGES]

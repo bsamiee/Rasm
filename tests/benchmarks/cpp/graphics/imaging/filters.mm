@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/scheduling/plan.hpp"
 #include "metal/runner.hpp"
 #include "plans.hpp"
 #include "surfaces.hpp"
@@ -49,7 +50,7 @@ auto softened(packed_float2 radius, float softness, bool shared) {
                                                          return texel_of(static_cast<float>(x) / static_cast<float>(width), 0.0F, 0.0F);
                                                      }});
         return {
-            .planner = reinterpret_cast<scheduling_planner>(imaging_blur_plan),
+            .planner = graphics::scheduling::planner_of(imaging_blur_plan),
             .record = std::make_shared<const imaging_blur_work>(imaging_blur_work{
                 .blur =
                     {.radius = radius,
@@ -79,7 +80,7 @@ auto smeared(bool turning, float dispersion) {
                                                           return texel_of(-0.2F * down, 0.2F * across, 0.0F);
                                                       }});
         return {
-            .planner = reinterpret_cast<scheduling_planner>(imaging_path_blur_plan),
+            .planner = graphics::scheduling::planner_of(imaging_path_blur_plan),
             .record = std::make_shared<const imaging_path_blur_work>(imaging_path_blur_work{
                 .blur =
                     {.travel = {turning ? 0.0F : 75.0F, 0.0F},

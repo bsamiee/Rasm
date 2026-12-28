@@ -207,6 +207,13 @@ struct Lattice_repeat {
     auto key(const float2 index, const uint field, const uint stream) const -> uint4 { return pcg(uint4(as_type<uint2>(int2(wrapped(index))), field, stream)); }
 };
 
+MEANING("Steps of upright rows and columns, or of either alone where the other distance is 0")
+
+static inline auto grid_steps(const float2 pitch, const float angle = 0.0F) -> Pattern_steps {
+    const bool crossed = pitch.x > 0.0F;
+    return {crossed ? float2(pitch.x, 0.0F) : float2(0.0F, pitch.y), crossed ? float2(0.0F, pitch.y) : float2(0.0F), angle};
+}
+
 MEANING("Number of a repeat of so many that stands for the one given, itself where nothing repeats")
 
 static inline auto wrapped_index(const int index, const int count) -> int {

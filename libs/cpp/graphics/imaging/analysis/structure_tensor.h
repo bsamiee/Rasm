@@ -25,39 +25,40 @@ typedef enum __attribute__((enum_extensibility(closed))) Structure_source : uint
     structure_source_vectors MEANING("Directions of the vectors in red and green, as long as they are strong: drawn strokes, a velocity, a slope")
 } Structure_source;
 
-typedef enum Imaging_structure_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_structure_role : uint32_t {
     imaging_structure_role_strokes MEANING("Drawn directions in red and green, 0 where nothing is drawn. They lead, the farther the longer the vectors are"),
     imaging_structure_role_positions MEANING("Positions of a surface with coverage in alpha, whose bending leads where no stroke does"),
-    imaging_structure_role_picture MEANING("Picture or normal map that leads where neither says anything"),
+    imaging_structure_role_normals MEANING("Normal map that leads where neither says anything"),
+    imaging_structure_role_picture MEANING("Picture that leads where none of these does"),
     imaging_structure_role_outlines MEANING("Red on the near side of an outline and green on its far side, as the outlines kernels write them, and both on a drawn line. No direction crosses"),
     imaging_structure_role_form MEANING(
         "Structure tensor of a trace of 1 in red, green and blue, as sharp as its direction is sure. Alpha is the share a place shows by itself, the rest came from around it")
-} Imaging_structure_role;
+} imaging_structure_role;
 
-typedef struct Imaging_structure {
+typedef struct imaging_structure {
     float deviation PARAMETER(parameter_unit_pixel, 0.0F, 4096.0F, "Pixels over which directions are averaged") USUAL(1.0F, 8.0F);
     float faint PARAMETER(parameter_unit_one,
         0.0F,
         1.0F,
         "Change for each pixel below which a place shows no direction of its own and takes the one around it. A drawn stroke this many times stronger reaches as many times farther")
         USUAL(0.003F, 0.03F);
-} Imaging_structure;
+} imaging_structure;
 
-typedef struct Imaging_structure_level {
-    Imaging_structure structure;
+typedef struct imaging_structure_level {
+    imaging_structure structure;
     uint32_t level MEANING("Halvings of the picture the written level has");
     uint32_t width MEANING("Pixels of the picture itself");
     uint32_t height;
-} Imaging_structure_level;
+} imaging_structure_level;
 
-static_assert(sizeof(Imaging_structure) == 8U && alignof(Imaging_structure) == 4U);
-static_assert(sizeof(Imaging_structure_level) == 20U && alignof(Imaging_structure_level) == 4U);
+static_assert(sizeof(imaging_structure) == 8U && alignof(imaging_structure) == 4U);
+static_assert(sizeof(imaging_structure_level) == 20U && alignof(imaging_structure_level) == 4U);
 
 #ifndef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] size_t imaging_structure_plan(
-    const Imaging_structure* _Nonnull structure, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const imaging_structure* _Nonnull structure, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

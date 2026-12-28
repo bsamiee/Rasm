@@ -6,7 +6,6 @@
 #include <limits>
 
 #include "graphics/imaging/filters/distance_transform.h"
-#include "graphics/imaging/pixel_format.h"
 #include "graphics/imaging/relief/outlines.h"
 
 using graphics::scheduling::Argument;
@@ -188,8 +187,7 @@ auto Delivery::widened(const Output& output) const -> Window {
 
 auto Delivery::padding_bytes(const Output& output) const -> double {
     constexpr auto searching = sizeof(float) + 3U * sizeof(std::uint16_t);
-    const auto held = std::ranges::fold_left(
-        output.planes, searching, [](std::size_t sum, const Plane& plane) static { return sum + pixel_format_layout(plane.texture.pixelFormat, MTLBlitOptionNone).block.bytes; });
+    const auto held = std::ranges::fold_left(output.planes, searching, [](std::size_t sum, const Plane& plane) static { return sum + texel_bytes(plane.texture.pixelFormat); });
     return pads(output) ? static_cast<double>(held) * widened(output).texels() / static_cast<double>(output.reduction * output.reduction) : 0.0;
 }
 
@@ -222,7 +220,7 @@ auto Delivery::padded(const Output& output) -> std::optional<Padded_output> {
 auto Delivery::pad(const Output& output, const Padded_output& padded) -> void {
     const auto covered = [&] {
         constexpr MTLTextureSwizzleChannels channels{.alpha = MTLTextureSwizzleRed};
-        return required(levels_of(padded.coverage.texture, 0U, 1U, channels), nil, "the output window has no view of its chart coverage");
+        return required(levels_of(padded.coverage.texture, 0U, 1U, channels), "the output window has no view of its chart coverage");
     };
     const id<MTLTexture> donors = recorder.storing.kept(covered);
     const auto padding = recorder.domain.bounds.padding;

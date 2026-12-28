@@ -1,0 +1,104 @@
+{
+    "chains": {
+        "folded_letter": {
+            "width": 0.21,
+            "stages": [
+                { "stage": "material_paper", "base": "copy" },
+                { "stage": "material_calendering", "base": "machine" },
+                { "stage": "material_folding", "base": "letter" }
+            ]
+        },
+        "road_map": {
+            "synonyms": ["folded map"],
+            "width": 0.4,
+            "stages": [
+                { "stage": "material_paper", "base": "copy" },
+                { "stage": "material_calendering", "base": "machine" },
+                { "stage": "material_folding", "base": "road_map" }
+            ]
+        },
+        "miura_fold": {
+            "synonyms": ["Miura-ori"],
+            "width": 0.18,
+            "stages": [
+                { "stage": "material_paper", "base": "copy" },
+                { "stage": "material_folding", "base": "miura" }
+            ]
+        },
+        "crushed_paper": {
+            "synonyms": ["crumpled paper"],
+            "width": 0.21,
+            "stages": [
+                { "stage": "material_paper", "base": "copy" },
+                { "stage": "material_calendering", "base": "machine" },
+                { "stage": "material_folding", "base": "crushed_paper" }
+            ]
+        },
+        "wrapping_tissue": {
+            "width": 0.21,
+            "stages": [
+                { "stage": "material_paper", "base": "tissue" },
+                { "stage": "material_folding", "base": "tissue" }
+            ]
+        },
+        "kraft_bag": {
+            "width": 0.42,
+            "stages": [
+                { "stage": "material_paper", "base": "kraft" },
+                { "stage": "material_calendering", "base": "machine" },
+                { "stage": "material_folding", "base": "kraft_bag" }
+            ]
+        },
+        "wrapped_parcel": {
+            "width": 0.4,
+            "stages": [
+                { "stage": "material_paper", "base": "kraft" },
+                { "stage": "material_calendering", "base": "machine" },
+                { "stage": "material_folding", "base": "parcel" }
+            ]
+        },
+        "torn_page": {
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_paper", "base": "copy" },
+                { "stage": "material_calendering", "base": "machine" },
+                { "stage": "material_tearing", "base": "torn_copy" }
+            ]
+        },
+        "corrugated_board": {
+            "synonyms": ["cardboard box"],
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_paper", "base": "kraft" },
+                { "stage": "material_calendering", "base": "machine" },
+                { "stage": "material_corrugation", "base": "washboard_c" }
+            ]
+        },
+        "torn_corrugated_board": {
+            "synonyms": ["torn cardboard"],
+            "width": 0.3,
+            "stages": [
+                {
+                    "stage": "material_mounting",
+                    "base": "pasted",
+                    "on": [
+                        { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.36, 0.24, 0.14] }, "seed": 7 },
+                        { "stage": "material_corrugation", "base": "medium_c" }
+                    ],
+                    "with": [
+                        { "stage": "material_paper", "base": "kraft" },
+                        { "stage": "material_corrugation", "base": "washboard_c" },
+                        { "stage": "material_tearing", "base": "liner_torn_off" }
+                    ]
+                }
+            ]
+        },
+        "corrugated_board_edge": {
+            "width": 0.04,
+            "stages": [
+                { "stage": "material_paper", "base": "kraft" },
+                { "stage": "material_board_edge", "base": "double_wall_bc" }
+            ]
+        }
+    }
+}

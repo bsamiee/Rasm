@@ -30,6 +30,7 @@ public import SwiftUI
 
 @MemberwiseInit(.public) public struct LayerSurface: Equatable, Sendable {
     public var profile: LayerProfile = LayerProfile()
+    public var tilt: LayerTilt = LayerTilt()
     public var front: LayerFace = .plain
     public var back: LayerFace = .plain
     public var material: LayerMaterial = .glass()
@@ -41,7 +42,7 @@ public import SwiftUI
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LayerSurface {
-    internal var drivers: EffectDriver { [profile.center.drivers, front.drivers, back.drivers, lighting?.drivers ?? []].reduce([]) { held, drivers in held.union(drivers) } }
+    internal var drivers: EffectDriver { [profile.center.drivers, tilt.drivers, front.drivers, back.drivers, lighting?.drivers ?? []].reduce([]) { held, drivers in held.union(drivers) } }
 
     internal var colors: Set<Color> { (material.color?.authored ?? []).union(lighting?.colors ?? []) }
 }

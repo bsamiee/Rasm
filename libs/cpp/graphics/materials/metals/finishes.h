@@ -167,7 +167,7 @@ struct Worked_metal {
         float2(0.0F),
         met.clean * (met.surface.conductor.a > 0.0F ? 1.0F - loss * trapped * uncoated : 1.0F),
         met.surface.film_weight * metal::saturate(1.0F - safe_div(1.0F - intact, area)));
-    const auto finished = hazed(widened(tooled, hidden(relief.slope_covariance * safe_div(1.0F, area)) + at.hidden(bared * bared), at), haze, haze_spread);
+    const auto finished = widened(hazed(tooled, haze, haze_spread), metric_relief(at, relief).slope_covariance * safe_div(1.0F, area) + metal::float2x2(0.5F * bared * bared));
     const Dual<2> bare(relief.value, relief.slope, relief.curvature, relief.variance);
     return {
         .surface = phase_mixed(met.surface, finished, area),

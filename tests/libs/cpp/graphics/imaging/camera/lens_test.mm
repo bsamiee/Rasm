@@ -31,7 +31,7 @@ constexpr std::uint32_t view_height = 96;
 
 auto view_camera(float rise) -> Lens {
     Lens lens{};
-    lens.projection.kind = metal_projection_code_rectilinear;
+    lens.projection.kind = shading_camera_projection_rectilinear;
     lens.projection.width = view_width;
     lens.projection.height = view_height;
     lens.projection.center = {0.0F, rise};

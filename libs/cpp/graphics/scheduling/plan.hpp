@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -15,10 +16,12 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/traversal.hpp"
 #include "graphics/shading/fields/chain.h"
 #include "plan.h"
 
@@ -623,6 +626,17 @@ constexpr auto halved(scheduling_resource content) -> scheduling_resource {
 auto within(std::string_view control, auto value, auto least, auto most, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
     const scheduling_refusal stated{.control = control.data(), .value = static_cast<double>(value), .least = static_cast<double>(least), .most = static_cast<double>(most), .row = row, .reserved = 0U};
     return stated.value >= stated.least && stated.value <= stated.most ? std::expected<void, scheduling_refusal>{} : std::unexpected{stated};
+}
+
+template <std::ranges::input_range Rows, typename Check>
+auto each_row(Rows&& rows, Check check) -> std::expected<void, scheduling_refusal> {
+    return data::outcomes::each(
+        std::views::zip(std::views::iota(1U), std::forward<Rows>(rows)), [&check](const auto& numbered) { return std::invoke(check, std::get<1>(numbered), std::get<0>(numbered)); });
+}
+
+template <typename Settings>
+auto planner_of(std::size_t (*plan)(const Settings*, const scheduling_request*, void* _Nullable, std::size_t, scheduling_refusal* _Nullable)) -> scheduling_planner {
+    return std::bit_cast<scheduling_planner>(plan);
 }
 
 template <typename Result>

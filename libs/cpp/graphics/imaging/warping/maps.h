@@ -79,8 +79,8 @@ typedef struct Warp_homography {
 
 typedef struct Warp_lens {
     Warp_map map;
-    metal_projection_parameters output MEANING("Lens the result is seen through, the projection of a Lens");
-    metal_projection_parameters input MEANING("Lens the source was taken with, its distortion included");
+    shading_camera_lens output MEANING("Lens the result is seen through, the projection of a Lens");
+    shading_camera_lens input MEANING("Lens the source was taken with, its distortion included");
     metal_packed_quaternion turn MEANING("Takes a direction of the result to the source");
 } Warp_lens;
 
@@ -189,7 +189,7 @@ typedef struct Warp_face {
 } Warp_face;
 
 static_assert(sizeof(Warp_map) == 20U && alignof(Warp_map) == 4U && sizeof(Warp_rows) == 24U);
-static_assert(sizeof(Warp_homography) == 84U && sizeof(Warp_lens) == 212U && sizeof(Warp_picture) == 120U && sizeof(Warp_motion) == 72U && sizeof(Warp_polar) == 88U);
+static_assert(sizeof(Warp_homography) == 84U && sizeof(Warp_lens) == 180U && sizeof(Warp_picture) == 120U && sizeof(Warp_motion) == 72U && sizeof(Warp_polar) == 88U);
 static_assert(sizeof(Warp_waves) == 96U && sizeof(Warp_turbulence) == 168U && sizeof(Warp_edges) == 32U);
 static_assert(sizeof(Warp_ripple) == 32U && sizeof(Warp_pole) == 24U && sizeof(Warp_face) == 128U);
 static_assert(__builtin_offsetof(Warp_picture, plane) == 24U && __builtin_offsetof(Warp_picture, farthest) == 96U && __builtin_offsetof(Warp_motion, field) == 32U);
@@ -360,7 +360,7 @@ inline auto Warp_attitude::turned(const metal::float2x2 stretch) const -> metal:
 }
 
 [[gnu::always_inline]] inline auto Warp_attitude::through(const Warp_lens lens, const float2 pixel, const Warp_place before, const Warp_place after) const -> Warp_attitude {
-    const float3 seen = direction(lens.output, window_of(lens.output), pixel);
+    const float3 seen = direction(lens.output, pixel);
     const float4 taken(lens.turn);
     const metal::float3x3 turning(rotated(taken, float3(1.0F, 0.0F, 0.0F)), rotated(taken, float3(0.0F, 1.0F, 0.0F)), rotated(taken, float3(0.0F, 0.0F, 1.0F)));
     const float area = metal::determinant(after.stretch);
@@ -377,7 +377,7 @@ static inline auto warp_moved(const Warp_homography plane, const float2 at) -> W
 }
 
 [[gnu::always_inline]] static inline auto warp_moved(const Warp_lens lens, const float2 at, const float2 extent) -> Warp_point {
-    const float2 seen = reprojected(lens.output, window_of(lens.output), lens.input, window_of(lens.input), lens.turn, at * extent_of(lens.output) / extent);
+    const float2 seen = image_point(lens.input, rotated(lens.turn, direction(lens.output, at * extent_of(lens.output) / extent)));
     return {seen * extent / extent_of(lens.input), float(present(seen)), 0.0F};
 }
 

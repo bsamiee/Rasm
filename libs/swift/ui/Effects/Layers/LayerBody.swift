@@ -11,10 +11,17 @@ public import SwiftUI
 internal enum LayerFunction: String, EffectFunction {
     case body = "effect_layer_body"
     case styles = "effect_layer_styles"
+    case finish = "effect_layer_finish"
+    case sweep = "effect_layer_sweep"
 
     var name: String { "\(rawValue)_view" }
     var textureName: String? { rawValue }
-    var usage: Shader.UsageType { .layerEffect }
+    var usage: Shader.UsageType {
+        switch self {
+        case .body, .styles, .finish: .layerEffect
+        case .sweep: .colorEffect
+        }
+    }
 }
 
 @MemberwiseInit(.public) public struct LayerBody: DrawnEffect {
@@ -38,14 +45,32 @@ internal enum LayerFunction: String, EffectFunction {
 
     public var outline: LayerOutline = .bounds
     public var surface: LayerSurface? = LayerSurface()
+    public var foil: LayerFoil? = nil
+    public var flakes: LayerFlakes? = nil
     public var styles: [LayerStyle] = []
     public var heights: Image? = nil
 
-    public var drivers: EffectDriver { styles.reduce((surface?.drivers ?? []).union(outline.drivers)) { held, style in held.union(style.drivers) } }
-    public var authoredColors: Set<Color> { styles.reduce((surface?.colors ?? []).union(LayerLighting().colors)) { held, style in held.union(style.authoredColors) } }
+    public var drivers: EffectDriver {
+        let parts = [outline.drivers, surface?.drivers ?? [], foil?.drivers ?? [], flakes?.drivers ?? []] + styles.map(\.drivers)
+        return parts.reduce([]) { held, drivers in held.union(drivers) }
+    }
+    public var authoredColors: Set<Color> {
+        styles.reduce((surface?.colors ?? []).union(flakes?.color.authored ?? []).union(LayerLighting().colors)) { held, style in held.union(style.authoredColors) }
+    }
     public var degradesOnReduceTransparency: Bool {
         let record = unsafe lowered(in: EffectFrame(size: .zero)).record
-        return unsafe surface != nil && withUnsafePointer(to: record) { body in unsafe effect_layer_body_passes(body) }
+        return unsafe record.backing.opacity > 0 && withUnsafePointer(to: record) { body in unsafe effect_layer_body_passes(body) }
+    }
+
+    public var withoutTransparency: Self {
+        let straight = LayerLamp(placement: .distant(toward: SIMD3(0, 0, 1), radius: .degrees(1)), intensity: .pi)
+        return degradesOnReduceTransparency
+            ? with { body in
+                body.surface?.material = .opaque(.theme(\.surface), roughness: 1, index: 1)
+                body.surface?.backing = LayerBacking(thickness: surface?.backing.thickness ?? 0)
+                (body.surface?.front, body.surface?.back, body.surface?.content) = (.plain, .plain, .color)
+                body.surface?.lighting = LayerLighting(lamps: [straight], room: LayerRoom(intensity: 0))
+            } : self
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
@@ -55,7 +80,15 @@ internal enum LayerFunction: String, EffectFunction {
         let reach = unsafe CGSize.square(max(lowered.reach, pixel))
         let spread = unsafe lowered.spread(in: frame.bounds.size, over: pixel)
         let images = unsafe [lowered.image, heights]
-        return unsafe EffectDraw(surface == nil ? LayerFunction.styles : .body, record, payload: lowered.rows, colors: lowered.colors, images: images, reach: reach, spread: spread)
+        switch (foil, flakes) {
+        case (nil, nil):
+            return unsafe EffectDraw(surface == nil ? LayerFunction.styles : .body, record, payload: lowered.rows, colors: lowered.colors, images: images, reach: reach, spread: spread)
+        case (let foil, let flakes):
+            let finish = unsafe effect_layer_finish(
+                body: record, flakes: flakes?.scatter.record(at: frame.context.time).elements ?? metal_scatter_parameters(), flake: flakes?.record(in: frame) ?? effect_layer_flake(),
+                foil: foil?.record(in: frame) ?? effect_layer_foil(), reserved: (0, 0, 0))
+            return unsafe EffectDraw(LayerFunction.finish, finish, payload: lowered.rows, colors: lowered.colors, images: images, reach: reach, spread: spread)
+        }
     }
 
     @unsafe internal func lowered(in frame: EffectFrame) -> Lowered {
@@ -77,7 +110,7 @@ internal enum LayerFunction: String, EffectFunction {
         let record = unsafe effect_layer_body(
             material: material, backing: backing, light: light, outline: drawn.profile.record(of: edge, in: frame), front: drawn.front.record(in: context, corners: first),
             back: drawn.back.record(in: context, corners: first + Self.bytes(of: drawn.front.ribs.corners)), glints: drawn.material.glints, content: drawn.content,
-            regions: UInt32(edge.regions.count), styles: UInt32(laid.styles.count), lines: UInt32(laid.lines.count), reserved: (0, 0))
+            regions: UInt32(edge.regions.count), styles: UInt32(laid.styles.count), lines: UInt32(laid.lines.count), lean: drawn.tilt.slope(in: frame))
         let through = unsafe surface == nil ? 0 : withUnsafePointer(to: record) { body in unsafe effect_layer_body_reach(body) }
         return unsafe Lowered(
             record: record, regions: edge.regions, styles: laid.styles, lines: laid.lines, lamps: lamps, knots: laid.knots, corners: drawn.front.ribs.corners + drawn.back.ribs.corners,

@@ -54,7 +54,7 @@ typedef struct effect_sky_scene {
     uint32_t discs MEANING("1 draws the bodies themselves. 0 leaves them to the lamps of effect_sky_lights_read, so an environment and those lamps light a scene once");
     uint32_t samples PARAMETER(parameter_unit_one, 1, effect_sky_most_samples, "Steps along a ray through the air") USUAL(16, 48);
     float exposure PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Value of the picture that one candela a square meter takes. 1.27e-5 suits full daylight") USUAL(1.0e-6F, 10.0F);
-    metal_depth_view view MEANING("Camera in meters with y up, over the ground of the site at y = 0. Its lens states the whole picture, and an equirectangular one gives every direction at once");
+    shading_camera_view view MEANING("Camera in meters with y up, over the ground of the site at y = 0. Its lens states the whole picture, and an equirectangular one gives every direction at once");
     packed_float4 part MEANING("First pixel and size of the piece of that picture this one holds, all 0 for the whole");
     shading_color_encoding encoding MEANING("Encoding of the finished picture. Every other role is linear");
     float most PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Greatest value the picture holds. 65504 for halves, which can dim the disc of the sun");
@@ -68,7 +68,7 @@ typedef struct effect_sky_scene {
 #endif
 
 typedef struct effect_sky_lens {
-    metal_depth_view view;
+    shading_camera_view view;
     packed_float2 corner MEANING("Pixel of the whole picture at the corner of this one");
     packed_float2 pitch MEANING("Pixels of the whole picture along one of this one");
     shading_color_encoding encoding;
@@ -76,11 +76,11 @@ typedef struct effect_sky_lens {
     uint32_t discs;
 } effect_sky_lens;
 
-static_assert(sizeof(effect_sky_lens) == 28U + sizeof(metal_depth_view) && alignof(effect_sky_lens) == 4U && __builtin_offsetof(effect_sky_lens, corner) == sizeof(metal_depth_view));
+static_assert(sizeof(effect_sky_lens) == 28U + sizeof(shading_camera_view) && alignof(effect_sky_lens) == 4U && __builtin_offsetof(effect_sky_lens, corner) == sizeof(shading_camera_view));
 
 #ifndef __METAL_VERSION__
 
-static_assert(sizeof(effect_sky_scene) == 1040U + sizeof(metal_depth_view) && alignof(effect_sky_scene) == 8U && __builtin_offsetof(effect_sky_scene, view) == 980U);
+static_assert(sizeof(effect_sky_scene) == 1040U + sizeof(shading_camera_view) && alignof(effect_sky_scene) == 8U && __builtin_offsetof(effect_sky_scene, view) == 980U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -106,7 +106,7 @@ static_assert(sizeof(effect_sky_scene) == 1040U + sizeof(metal_depth_view) && al
 struct Sky_place {
     float2 at;
     float2 pitch;
-    metal_camera_parameters camera;
+    shading_camera_pose camera;
 
     static auto in(const constant effect_sky_lens& lens, const uint2 position) -> Sky_place {
         const float2 pitch(lens.pitch);

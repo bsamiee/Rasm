@@ -25,6 +25,7 @@ using graphics::materials::Definition;
 using graphics::materials::Environment;
 using graphics::materials::Forming_task;
 using graphics::materials::got;
+using graphics::materials::holds_guide;
 using graphics::materials::Host_object;
 using graphics::materials::independent;
 using graphics::materials::instanced;
@@ -45,6 +46,8 @@ using graphics::materials::Texels;
 using graphics::materials::Tile;
 using graphics::materials::tiles_in;
 using graphics::materials::unchanged_stages;
+using graphics::materials::validate_domain;
+using graphics::materials::validate_program;
 using graphics::materials::weathering_stage;
 using graphics::materials::Window;
 using graphics::scheduling::Argument;
@@ -78,71 +81,7 @@ auto shown(Built made, std::span<void* _Nullable const> textures) -> Built {
     return made;
 }
 
-auto holds_guide(const Definition& definition) -> bool {
-    return std::ranges::contains(definition.parameters, material_parameter_kind_guide, &material_parameter::kind)
-           || std::ranges::any_of(definition.parts, [](const Definition* _Nullable part) static { return part != nullptr && holds_guide(*part); });
-}
-
 // --- [VALIDATION]
-
-auto validate_program(const Program& program, const material_domain& domain, float footprint) -> std::expected<void, Failure> {
-    const auto& library = *program.library;
-    const bool measures = program.measures("material_weathering") || (!(footprint > 0.0F) && program.measures("material_shelter", "material_curvature", "material_edge"));
-    return graphics::scheduling::valid(
-        {{.holds = library.state_size > 0U, .reason = "the shader libraries lack the buffer layout of a required bake kernel"},
-            {.holds = !measures || (domain.placement.texel > 0.0F && std::max(domain.width, domain.height) <= library.longest_side()),
-                .reason = "a stage measures the relief around a point, so the domain states its meters per texel and fits the textures of this device"}});
-}
-
-auto validate_domain(const Library& library, const material_domain& domain, const material_environment& environment) -> std::expected<void, Failure> {
-    const auto& [given, passes] = environment;
-    const auto* const outline = passes.outline;
-    const auto mesh = borrowed(given.mesh);
-    const auto samples = Environment{environment}.samples();
-    const std::array surfaces{borrowed(domain.positions)};
-    const std::array labels{borrowed(domain.charts), borrowed(domain.slots), borrowed(given.regions)};
-    const auto absent = [](const auto& images) static { return std::ranges::all_of(images, [](id<MTLTexture> _Nullable image) static { return image == nil; }); };
-    const auto readable = [&](const auto& images, MTLDataType kind) {
-        return std::ranges::all_of(images,
-            [&](id<MTLTexture> _Nullable image) { return image == nil || (image.width == domain.width && image.height == domain.height && library.accepts(image, MTLTextureUsageShaderRead, kind)); });
-    };
-    const auto& origin = domain.placement.origin;
-    const auto& turn = domain.placement.turn;
-    const std::array coordinates{origin.x, origin.y, origin.z, turn.x, turn.y, turn.z, turn.w, domain.overlap, domain.feather, domain.stretch, passes.finest};
-    const auto search = passes.exposure != nullptr ? *passes.exposure : Relief_sky_view{};
-    const bool relief = passes.exposure != nullptr || passes.finest > 0.0F || passes.weathering != nullptr || passes.wash != nullptr || passes.grouping != nullptr
-                        || (outline != nullptr && outline->mask != nullptr) || given.normals != nullptr;
-    const auto most = library.longest_side();
-    const bool pictured = relief || !absent(samples) || !absent(surfaces) || !absent(labels);
-    return graphics::scheduling::valid(
-        {{.holds = domain.width > 0U && domain.height > 0U && std::max(domain.width, domain.height) <= (pictured ? most : std::uint32_t{1U << std::numeric_limits<float>::digits}),
-             .reason = "the domain is empty or longer than this device can address"},
-            {.holds = std::isfinite(domain.placement.texel) && (domain.placement.texel > 0.0F || (domain.positions != nullptr && !relief && domain.placement.texel >= 0.0F)),
-                .reason = "the domain states no finite meters per texel"},
-            {.holds = std::ranges::all_of(coordinates, [](float value) static { return std::isfinite(value); }) && domain.overlap >= 0.0F && domain.feather >= 0.0F && passes.finest >= 0.0F,
-                .reason = "the placement and relief scales must be finite, with nonnegative distances"},
-            {.holds = domain.stretch >= 0.0F && domain.stretch <= 1.0F, .reason = "a spacing stretches by a share from 0 to 1"},
-            {.holds =
-                    !(domain.overlap > 0.0F) || domain.positions != nullptr
-                    || ((domain.across != metal_wrap_mode_code_periodic || domain.width >= Seams::least_side) && (domain.down != metal_wrap_mode_code_periodic || domain.height >= Seams::least_side)),
-                .reason = "a tile closed by a cut needs 10 texels or more along each side that repeats"},
-            {.holds = domain.across <= metal_wrap_mode_code_mirror && domain.down <= metal_wrap_mode_code_mirror, .reason = "the domain uses an unknown wrapping mode"},
-            {.holds = search.slices <= relief_slices && search.steps <= relief_steps && search.steps != 1U, .reason = "sky exposure takes up to 64 slices and 2 to 256 steps, 0 for the usual count"},
-            {.holds = domain.padding <= 32767U, .reason = "padding reaches at most 32,767 texels"},
-            {.holds = outline == nullptr || (outline->mask == nullptr) != (outline->drawing == nullptr), .reason = "an outline needs a mask or a drawing, and not both"},
-            {.holds = outline == nullptr || outline->channel < sizeof(simd_float4) / sizeof(float), .reason = "a mask has four channels"},
-            {.holds = outline == nullptr || outline->drawing == nullptr || graphics::materials::complete(*outline->drawing),
-                .reason = "a drawing needs the outline of shapes, and a row for each shape it names"},
-            {.holds = outline == nullptr || outline->mask == nullptr
-                      || std::max(domain.width, domain.height) <= (domain.across == metal_wrap_mode_code_periodic || domain.down == metal_wrap_mode_code_periodic ? 16384U : 32767U),
-                .reason = "a mask takes 16,384 texels a side where it repeats and 32,767 elsewhere"},
-            {.holds = (passes.wash == nullptr || library.catalog->lanes(passes.wash->property) > passes.wash->lane)
-                      && (passes.grouping == nullptr || library.catalog->lanes(passes.grouping->property) > passes.grouping->lane),
-                .reason = "wash and grouping read a lane their property does not have"},
-            {.holds =
-                    readable(samples, MTLDataTypeFloat) && readable(surfaces, MTLDataTypeFloat) && readable(labels, MTLDataTypeUInt) && (mesh == nil || mesh.pixelFormat == MTLPixelFormatRGBA32Float),
-                .reason = "the input maps must be readable on this device at the domain size, with unsigned charts, slots and regions and RGBA32Float mesh surroundings"}});
-}
 
 auto validate_window(const material_bake& bake, const material_window& window, const Output& output) -> std::expected<void, Failure> {
     const auto& program = *bake.stages.program;
@@ -193,6 +132,11 @@ auto graphics::materials::instanced(const std::shared_ptr<const Program>& progra
 
 // --- [EDITS]
 
+auto graphics::materials::holds_guide(const Definition& definition) -> bool {
+    return std::ranges::contains(definition.parameters, material_parameter_kind_guide, &material_parameter::kind)
+           || std::ranges::any_of(definition.parts, [](const Definition* _Nullable part) static { return part != nullptr && holds_guide(*part); });
+}
+
 auto graphics::materials::unchanged_stages(const Program& earlier, const Program& later) -> std::size_t {
     const auto alike_until = [](const std::vector<Node>& held, const std::vector<Node>& wanted) static {
         return static_cast<std::size_t>(std::ranges::distance(held.begin(), std::ranges::mismatch(held, wanted, alike).in1));
@@ -208,12 +152,73 @@ auto graphics::materials::unchanged_stages(const Program& earlier, const Program
     return before.graph.formed == after.graph.formed ? equal : std::min({equal, before.graph.formed, after.graph.formed});
 }
 
+// --- [VALIDATION]
+
+auto graphics::materials::validate_program(const Program& program, const material_domain& domain, float footprint) -> std::expected<void, Failure> {
+    const auto& library = *program.library;
+    const bool measures = program.measures("material_weathering") || (!(footprint > 0.0F) && program.measures("material_shelter", "material_curvature", "material_edge"));
+    return graphics::scheduling::valid(
+        {{.holds = library.state_size > 0U, .reason = "the shader libraries lack the buffer layout of a required bake kernel"},
+            {.holds = !measures || (domain.placement.texel > 0.0F && std::max(domain.width, domain.height) <= library.longest_side()),
+                .reason = "a stage measures the relief around a point, so the domain states its meters per texel and fits the textures of this device"}});
+}
+
+auto graphics::materials::validate_domain(const Library& library, const material_domain& domain, const material_environment& environment) -> std::expected<void, Failure> {
+    const auto& [given, passes] = environment;
+    const auto* const outline = passes.outline;
+    const auto mesh = borrowed(given.mesh);
+    const auto samples = Environment{environment}.samples();
+    const std::array surfaces{borrowed(domain.positions)};
+    const std::array labels{borrowed(domain.charts), borrowed(domain.slots), borrowed(given.regions)};
+    const auto absent = [](const auto& images) static { return std::ranges::all_of(images, [](id<MTLTexture> _Nullable image) static { return image == nil; }); };
+    const auto readable = [&](const auto& images, MTLDataType kind) {
+        return std::ranges::all_of(images,
+            [&](id<MTLTexture> _Nullable image) { return image == nil || (image.width == domain.width && image.height == domain.height && library.accepts(image, MTLTextureUsageShaderRead, kind)); });
+    };
+    const auto& origin = domain.placement.origin;
+    const auto& turn = domain.placement.turn;
+    const std::array coordinates{origin.x, origin.y, origin.z, turn.x, turn.y, turn.z, turn.w, domain.overlap, domain.feather, domain.stretch, passes.finest};
+    const auto search = passes.exposure != nullptr ? *passes.exposure : Relief_sky_view{};
+    const bool relief = passes.exposure != nullptr || passes.finest > 0.0F || passes.weathering != nullptr || passes.wash != nullptr || passes.grouping != nullptr
+                        || (outline != nullptr && outline->mask != nullptr) || given.normals != nullptr;
+    const auto most = library.longest_side();
+    const bool pictured = relief || !absent(samples) || !absent(surfaces) || !absent(labels);
+    return graphics::scheduling::valid(
+        {{.holds = domain.width > 0U && domain.height > 0U && std::max(domain.width, domain.height) <= (pictured ? most : std::uint32_t{1U << std::numeric_limits<float>::digits}),
+             .reason = "the domain is empty or longer than this device can address"},
+            {.holds = std::isfinite(domain.placement.texel) && (domain.placement.texel > 0.0F || (domain.positions != nullptr && !relief && domain.placement.texel >= 0.0F)),
+                .reason = "the domain states no finite meters per texel"},
+            {.holds = std::ranges::all_of(coordinates, [](float value) static { return std::isfinite(value); }) && domain.overlap >= 0.0F && domain.feather >= 0.0F && passes.finest >= 0.0F,
+                .reason = "the placement and relief scales must be finite, with nonnegative distances"},
+            {.holds = domain.stretch >= 0.0F && domain.stretch <= 1.0F, .reason = "a spacing stretches by a share from 0 to 1"},
+            {.holds =
+                    !(domain.overlap > 0.0F) || domain.positions != nullptr
+                    || ((domain.across != metal_wrap_mode_code_periodic || domain.width >= Seams::least_side) && (domain.down != metal_wrap_mode_code_periodic || domain.height >= Seams::least_side)),
+                .reason = "a tile closed by a cut needs 10 texels or more along each side that repeats"},
+            {.holds = domain.across <= metal_wrap_mode_code_mirror && domain.down <= metal_wrap_mode_code_mirror, .reason = "the domain uses an unknown wrapping mode"},
+            {.holds = search.slices <= relief_slices && search.steps <= relief_steps && search.steps != 1U, .reason = "sky exposure takes up to 64 slices and 2 to 256 steps, 0 for the usual count"},
+            {.holds = domain.padding <= 32767U, .reason = "padding reaches at most 32,767 texels"},
+            {.holds = outline == nullptr || (outline->mask == nullptr) != (outline->drawing == nullptr), .reason = "an outline needs a mask or a drawing, and not both"},
+            {.holds = outline == nullptr || outline->channel < sizeof(simd_float4) / sizeof(float), .reason = "a mask has four channels"},
+            {.holds = outline == nullptr || outline->drawing == nullptr || graphics::materials::complete(*outline->drawing),
+                .reason = "a drawing needs the outline of shapes, and a row for each shape it names"},
+            {.holds = outline == nullptr || outline->mask == nullptr
+                      || std::max(domain.width, domain.height) <= (domain.across == metal_wrap_mode_code_periodic || domain.down == metal_wrap_mode_code_periodic ? 16384U : 32767U),
+                .reason = "a mask takes 16,384 texels a side where it repeats and 32,767 elsewhere"},
+            {.holds = (passes.wash == nullptr || library.catalog->lanes(passes.wash->property) > passes.wash->lane)
+                      && (passes.grouping == nullptr || library.catalog->lanes(passes.grouping->property) > passes.grouping->lane),
+                .reason = "wash and grouping read a lane their property does not have"},
+            {.holds =
+                    readable(samples, MTLDataTypeFloat) && readable(surfaces, MTLDataTypeFloat) && readable(labels, MTLDataTypeUInt) && (mesh == nil || mesh.pixelFormat == MTLPixelFormatRGBA32Float),
+                .reason = "the input maps must be readable on this device at the domain size, with unsigned charts, slots and regions and RGBA32Float mesh surroundings"}});
+}
+
 // --- [LIFETIME]
 
 material_bake::material_bake(std::shared_ptr<const Program> stated, Host_object owner, const material_domain& over, Environment around, double bytes, scheduling_pace paced, float footprint)
     : domain{.bounds = over, .footprint = footprint, .owner = owner},
       environment{std::move(around)},
-      recorder{.domain = domain, .storing = {.device = stated->library->device()}},
+      recorder{.domain = domain, .queue = stated->library->queue, .storing = {.device = stated->library->device()}},
       pace_{paced},
       budget_{bytes},
       supplied_{
@@ -297,12 +302,7 @@ auto material_bake::survey_steps(std::size_t index, const Window& need) -> std::
     const auto over = surveys.window_over(survey, need);
     const auto source = survey.source;
     std::vector<Forming_task> made{};
-    made.push_back(
-        {.run =
-                [=, this] {
-                    surveys.begin(index, over);
-                },
-            .lasts = true});
+    made.push_back({.run = [=, this] { surveys.begin(index, over); }, .lasts = true});
     made.append_range(part_steps(over, source, true, [=, this](const Window& part) {
         delivery.form(
             {.planes = surveys.planes_of(index) | std::views::transform([this](const material_plane& plane) { return Plane{*stages.program->library, plane}; }) | std::ranges::to<std::vector>(),
@@ -323,19 +323,10 @@ auto material_bake::measuring_steps(const Window& window, std::size_t surface) -
            | std::ranges::to<std::vector>();
 }
 
-auto material_bake::prepare_fields(bool waits) -> Forming_task {
-    return {
-        .run = [this] { steps_.add(std::vector<Forming_task>(stages.evaluations.prepare() ? 1U : 0U, prepare_fields(true))); },
-        .undone = [this] { stages.evaluations.forget(); },
-        .lasts = true,
-        .waits = waits
-    };
-}
-
 auto material_bake::preparing_steps() -> std::vector<Forming_task> {
     std::vector<Forming_task> made{};
     const auto added = [&](bool due, Forming_task step) { made.insert(made.end(), due ? 1U : 0U, std::move(step)); };
-    added(!stages.evaluations.prepared(), prepare_fields(false));
+    added(!stages.evaluations.prepared(), stages.evaluations.preparing(steps_));
     added(!stages.placement, {.run = [this] { stages.placement = graphics::materials::place(recorder, environment); }, .work = domain.all().texels(), .lasts = true});
     const auto cuts = seams.found ? std::array<metal_grid_origin, 2U>{} : seams.extents();
     std::ranges::for_each(std::views::indices(std::uint32_t{cuts.size()}), [&](std::uint32_t axis) {
@@ -565,6 +556,7 @@ auto material_bake::edit(const material_program& program, std::optional<const ma
         same ? stop() : forget();
         auto measured = std::exchange(surveys.held, {});
         surveys.forming.clear();
+        recorder.queue = stated->library->queue;
         stages.open(std::move(stated));
         surveys.plan(*stages.program, stages.evaluations, stages.formings());
         surveys.inherit(std::move(measured), unchanged);

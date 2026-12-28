@@ -31,7 +31,7 @@ using std::array<float, 4> = std::array<float, 4>;
 constexpr std::uint32_t side = 96U;
 constexpr auto rate = 0.25F;
 
-constexpr auto four_pixels_apart = Imaging_stripes{
+constexpr auto four_pixels_apart = imaging_stripe_field{
     .rows =
         {.spacing = 1.0F / rate,
             .pitch = 1.0F,
@@ -47,7 +47,6 @@ constexpr auto four_pixels_apart = Imaging_stripes{
             .slack = 0.5F,
             .interval = 1.0F,
             .level = 0U},
-    .structure = {.deviation = 0.0F, .faint = 0.01F},
     .motion = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = -1.0F, .moment = 0.0F, .confident = 0U, .fit = picture_fit_stretched}
 };
 
@@ -56,7 +55,7 @@ auto running(float angle) -> std::array<float, 4> {
     return {turn[1] * turn[1], -turn[0] * turn[1], turn[0] * turn[0], 1.0F};
 }
 
-auto solved(const Operation_stage& stage, const Imaging_stripes& record, Imaging_stripes_role role, std::initializer_list<Supplied> supplied) -> std::vector<std::array<float, 4>> {
+auto solved(const Operation_stage& stage, const imaging_stripe_field& record, imaging_stripes_role role, std::initializer_list<Supplied> supplied) -> std::vector<std::array<float, 4>> {
     return stage.picture(imaging_stripes_plan, record, role, supplied);
 }
 

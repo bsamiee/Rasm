@@ -21,7 +21,7 @@ enum { imaging_motion_blur_tap_limit = 256, imaging_motion_tile_limit = 64, imag
 typedef struct imaging_motion_blur {
     imaging_shutter shutter;
     motion_field motion MEANING("How the picture of motion states it. What the poses of the camera state is left out of it");
-    metal_depth_coding depth MEANING("How the picture of depth stores it");
+    shading_camera_depth depth MEANING("How the picture of depth stores it");
     packed_float2 light PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shares of the light at which this picture starts and stops standing for the scene. 0 and 1 where it stands for the whole exposure");
     float discontinuity PARAMETER(parameter_unit_meter, 0.0F, 1.0e+9F, "Distance between surfaces that hide one another") USUAL(0.05F, 2.0F);
     float reach PARAMETER(parameter_unit_short_side, 0.0F, 100.0F, "Farthest a point is followed from its pictured place, at most 2,048 pixels") USUAL(0.02F, 0.5F);
@@ -92,7 +92,7 @@ struct Flat_depth {
 
 struct Stored_depth {
     metal::texture2d<float, metal::access::read> picture;
-    metal_depth_coding coding;
+    shading_camera_depth coding;
 
     auto operator()(const float2 at) const -> float { return metal::is_null_texture(picture) ? 0.0F : coding(clamped(picture, int2(at)).r); }
 };

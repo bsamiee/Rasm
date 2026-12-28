@@ -43,7 +43,7 @@ typedef struct imaging_outlines {
     float alignment MEANING("Side of the edge the line lies on, -1 for the nearer surface, 0 for half on each, 1 for the farther one");
     float near MEANING("Meters within which a line takes the end of its taper. A deeper one reads the taper at near / depth");
     float meters MEANING("Width in the scene, 0 for a width in pixels alone");
-    metal_camera_parameters camera MEANING("View the scene is seen from, for a width in meters");
+    shading_camera_pose camera MEANING("View the scene is seen from, for a width in meters");
     float wobble MEANING("Pixels a line strays from its edge");
     float breaks MEANING("Share of a line left as gaps");
     float spacing MEANING("Pixels from one stray or gap to the next");
@@ -72,7 +72,7 @@ typedef struct Edge_matte {
 static_assert(sizeof(imaging_edge_source) == 16U && alignof(imaging_edge_source) == 4U);
 static_assert(sizeof(imaging_edge_filters) == 36U && alignof(imaging_edge_filters) == 4U);
 static_assert(sizeof(imaging_outline_marks) == 12U && alignof(imaging_outline_marks) == 4U);
-static_assert(sizeof(imaging_outlines) == 208U && alignof(imaging_outlines) == 8U);
+static_assert(sizeof(imaging_outlines) == 192U && alignof(imaging_outlines) == 8U);
 static_assert(__builtin_offsetof(imaging_outlines, alignment) == 16U && __builtin_offsetof(imaging_outlines, camera) == 28U);
 static_assert(sizeof(Coherent_lines) == 64U && alignof(Coherent_lines) == 4U);
 static_assert(sizeof(Edge_matte) == 56U && alignof(Edge_matte) == 4U);

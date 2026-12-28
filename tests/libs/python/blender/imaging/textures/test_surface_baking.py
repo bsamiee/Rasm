@@ -67,12 +67,12 @@ def test_a_control_follows_its_picture_and_leaves_the_others_alone(library: Mate
 
 
 def test_a_control_stated_inside_nested_records_leaves_the_rest_of_the_preset(library: MaterialLibrary) -> None:
-    """Change one draw of the sand in a joint, and keep the mortar, the joint and the brick around it."""
-    path = "pointing.mortar.sand.seed"
-    design = settled(Design.read(library, {"formed": [{"stage": "material_brick", "base": "handmade", "pointing": {"mortar": {"sand": {"seed": 7}}}}]}))
+    """Change the band a kissed face shows, and keep the kiln and the clay around it."""
+    path = "kiln.kissed.band"
+    design = settled(Design.read(library, {"formed": [{"stage": "material_fired_clay", "base": "handmade", "kiln": {"kissed": {"band": 0.05}}}]}))
     step = design.steps[0]
     assert step.changed == {path}
-    assert step.values == {**step.standard, path: 7}
+    assert step.values == {**step.standard, path: pytest.approx(0.05)}
 
 
 def test_a_refused_control_is_named_with_its_limits(library: MaterialLibrary) -> None:

@@ -62,13 +62,10 @@
     STEP(chroma_key, "chroma_key", premultiplied, chroma_key_applied, chroma_key_applied) \
     STEP(screen_key, "imaging_screen_key", premultiplied, screen_key_applied, screen_key_applied) \
     STEP(threshold_matte, "threshold_matte", premultiplied, threshold_matte_applied, threshold_matte_applied) \
-    STEP(quantized, "quantized", straight, quantized_applied, quantized_applied)
-
-#define IMAGING_VIEW_STEPS(STEP) \
-    IMAGING_COLOR_STEPS(STEP) \
-    STEP(channels, "channels", straight, , channels_from) \
-    STEP(film, "film", straight, , film_from) \
-    STEP(lens_vignette, "lens_vignette", premultiplied, , lens_vignette_from<Table_texels>)
+    STEP(quantized, "quantized", straight, quantized_applied, quantized_applied) \
+    STEP(channels, "channels", straight, channels_applied, channels_applied) \
+    STEP(film, "film", straight, film_applied, film_from) \
+    STEP(lens_vignette, "lens_vignette", premultiplied, lens_vignette_applied, lens_vignette_from<Table_texels>)
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -83,7 +80,7 @@ typedef enum __attribute__((enum_extensibility(closed))) Imaging_working_space :
 
 #define IMAGING_COLOR_STEP_CODE(code, ...) imaging_color_step_code_##code,
 
-typedef enum __attribute__((enum_extensibility(closed))) Imaging_color_step_code : uint32_t { IMAGING_VIEW_STEPS(IMAGING_COLOR_STEP_CODE) } Imaging_color_step_code;
+typedef enum __attribute__((enum_extensibility(closed))) Imaging_color_step_code : uint32_t { IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_CODE) } Imaging_color_step_code;
 
 #undef IMAGING_COLOR_STEP_CODE
 
@@ -101,6 +98,10 @@ static_assert(sizeof(Imaging_color_step) == sizeof(metal_step_header) && alignof
 
 #ifdef __METAL_VERSION__
 inline auto film_from(const float3 color, const Film_parameters, const Table_texels table) -> float3 { return Film_table{table}(color); }
+
+inline auto film_applied(const float3 color, const Film_parameters parameters) -> float3 { return Film_table{parameters.table}(color); }
+
+inline auto lens_vignette_applied(const float4 color, const float2 point, const Lens_vignette vignette) -> float4 { return lens_vignette_from(color, point, vignette, vignette.color); }
 
 // --- [STEPS]
 
@@ -129,7 +130,7 @@ inline auto color_stepped(const float4 color, const Step_site site, const device
 #define IMAGING_COLOR_STEP_RUN(code, name, alpha, texture, view) \
     case imaging_color_step_code_##code: \
         return straight_worked<view, metal_pixel_alpha_##alpha>(color, site, step);
-        IMAGING_VIEW_STEPS(IMAGING_COLOR_STEP_RUN)
+        IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_RUN)
 #undef IMAGING_COLOR_STEP_RUN
     }
 }

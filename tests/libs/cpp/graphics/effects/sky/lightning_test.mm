@@ -41,7 +41,7 @@ auto bare_bolt(std::span<const field_branch_station> way) -> effect_lightning {
         .view =
             {.camera =
                     {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 10, 1}}},
-                        .lens = {.kind = metal_projection_code_orthographic, .width = side, .height = side, .size = {static_cast<float>(side), static_cast<float>(side)}}},
+                        .lens = {.kind = shading_camera_projection_orthographic, .width = side, .height = side, .size = {static_cast<float>(side), static_cast<float>(side)}}},
                 .depth = {.scale = 1, .offset = 0, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0},
                 .jitter = {}},
         .source = shading_color_encoding{},

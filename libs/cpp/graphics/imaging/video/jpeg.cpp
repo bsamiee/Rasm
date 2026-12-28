@@ -16,6 +16,7 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::each_row;
 using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
@@ -74,12 +75,10 @@ auto accepted(const imaging_jpeg_history& history, const scheduling_request& req
         .and_then([&] { return within("height", request.height, 1.0, widest); })
         .and_then([&] { return within("copy_count", static_cast<double>(listed(history.copies, history.copy_count).size()), 1.0, widest); })
         .and_then([&] {
-            return std::ranges::fold_left(std::views::enumerate(listed(history.copies, history.copy_count)), std::expected<void, scheduling_refusal>{}, [&](const auto& held, const auto& row) {
-                const auto& [index, copy] = row;
-                const auto number = static_cast<std::uint32_t>(index) + 1U;
-                return held.and_then([&] { return within("copies.save.coding.quality", copy.save.coding.quality, 1.0, 100.0, number); })
-                    .and_then([&] { return within("copies.width", copy.width, 0.0, widest, number); })
-                    .and_then([&] { return within("copies.height", copy.height, 0.0, widest, number); });
+            return each_row(listed(history.copies, history.copy_count), [&](const auto& copy, std::uint32_t row) {
+                return within("copies.save.coding.quality", copy.save.coding.quality, 1.0, 100.0, row).and_then([&] { return within("copies.width", copy.width, 0.0, widest, row); }).and_then([&] {
+                    return within("copies.height", copy.height, 0.0, widest, row);
+                });
             });
         });
 }

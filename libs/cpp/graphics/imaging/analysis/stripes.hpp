@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <ranges>
@@ -26,16 +25,11 @@ struct Stripe_grid {
     float spacing;
 
     static auto over(std::uint32_t width, std::uint32_t height, float spacing, float closest = 1.0F) -> Stripe_grid {
-        constexpr auto texels_per_row = 4.0F;
-        constexpr auto fewest_texels = 2.5F;
-        const auto ratio = std::min(std::max(texels_per_row, fewest_texels * closest) / spacing, 1.0F);
-        const auto scaled = [&](std::uint32_t side) { return std::max(static_cast<std::uint32_t>(std::ceil(ratio * static_cast<float>(side))), 1U); };
-        return {.width = scaled(width), .height = scaled(height), .spacing = spacing * static_cast<float>(scaled(width)) / static_cast<float>(width)};
+        const auto columns = imaging_stripes_side(width, spacing, closest);
+        return {.width = columns, .height = imaging_stripes_side(height, spacing, closest), .spacing = spacing * static_cast<float>(columns) / static_cast<float>(width)};
     }
 
-    static auto over(std::uint32_t width, std::uint32_t height, const Stripes& rows) -> Stripe_grid {
-        return over(width, height, rows.spacing, std::clamp(std::pow(rows.middle, -rows.crowding.x), 1.0F, rows.reach));
-    }
+    static auto over(std::uint32_t width, std::uint32_t height, const Stripes& rows) -> Stripe_grid { return over(width, height, rows.spacing, imaging_stripes_crowded(rows)); }
 };
 
 struct Solved_stripes {

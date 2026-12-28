@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/scheduling/plan.hpp"
 #include "graphics/session/session.h"
 #include "metal/buffer.hpp"
 #include "metal/operation.hpp"
@@ -288,7 +289,7 @@ auto drawn(const Study& study) -> Drawn {
     resources[viewport_drawing_role_counts].object = room_for(viewport_line_counts{}, 1U);
     const auto bit = [](std::uint32_t role) static { return 1ULL << role; };
     const graphics_operation operation{
-        .planner = reinterpret_cast<scheduling_planner>(viewport_drawing_plan),
+        .planner = graphics::scheduling::planner_of(viewport_drawing_plan),
         .record = &drawing,
         .request =
             {.width = side,

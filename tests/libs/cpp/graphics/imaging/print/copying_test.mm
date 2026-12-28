@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "graphics/imaging/print/copying.h"
+#include "graphics/imaging/print/proof.h"
 #include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
 

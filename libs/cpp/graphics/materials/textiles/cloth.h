@@ -133,13 +133,13 @@ struct Cloth_sample {
         const Cloth_sample mean = resolved();
         const float2 own = lean();
         const float upright = safe_div(1.0F, mean.normal.z);
-        const float3 hidden = mean.power * upright * upright + float3(shared * (shared - 2.0F * own), shared.x * shared.y - shared.x * own.y - shared.y * own.x);
+        const float3 turned = mean.power * upright * upright + float3(shared * (shared - 2.0F * own), shared.x * shared.y - shared.x * own.y - shared.y * own.x);
+        const float3 hidden(metal::max(turned.xy, 0.0F), turned.z);
         const float rounding = float(CHAR_BIT) * FLT_EPSILON * (metal::length_squared(shared) + 1.0F);
-        const float total = metal::max(hidden.x + hidden.y, 0.0F);
-        const float2 leaning(hidden.x - hidden.y, 2.0F * hidden.z);
+        const float total = hidden.x + hidden.y;
         const auto fibered = [&] {
             const float share = safe_div(1.0F, 1.0F - mean.solid);
-            const float2 spread = safe_div(leaning, float2(total));
+            const float2 spread = safe_div(float2(hidden.x - hidden.y, 2.0F * hidden.z), float2(total));
             const float3 body = metal::saturate(mean.color * share);
             return with<&metal_surface_properties::base,
                 &metal_surface_properties::diffuse_roughness,
@@ -159,16 +159,7 @@ struct Cloth_sample {
                 float4(body, mean.passing * share));
         };
         const auto drawn = [&] {
-            const auto widened = [&](const float roughness, const float2 moment) {
-                return material_highlight_resolved(material_highlight{roughness, packed_float2(moment)}, total, packed_float2(leaning));
-            };
-            const material_highlight core = widened(beneath.roughness, beneath.anisotropy);
-            const material_highlight broad = widened(beneath.haze_roughness, beneath.haze_anisotropy);
-            return with<&metal_surface_properties::roughness,
-                &metal_surface_properties::anisotropy,
-                &metal_surface_properties::haze_roughness,
-                &metal_surface_properties::haze_anisotropy,
-                &metal_surface_properties::opacity>(beneath, core.roughness, float2(core.moment), broad.roughness, float2(broad.moment), beneath.opacity * metal::saturate(cover));
+            return with<&metal_surface_properties::opacity>(widened(beneath, metal::float2x2(hidden.x, hidden.z, hidden.z, hidden.y)), beneath.opacity * metal::saturate(cover));
         };
         return mean.solid <= 0.0F ? fibered() : mean.solid >= 1.0F ? drawn() : phase_mixed(fibered(), drawn(), mean.solid);
     }

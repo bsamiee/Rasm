@@ -1,0 +1,221 @@
+#pragma once
+
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum {
+    material_page_side = 128,
+    material_page_border = 8,
+    material_page_slot = material_page_side + 2 * material_page_border,
+    material_page_levels = 20,
+    material_page_keys = 1 << 13,
+    material_page_probes = 32,
+    material_points_together = 256
+};
+
+enum { material_points_buffer = 9, material_pages_buffer = 10, material_listed_buffer = 11, material_slots_buffer = 12, material_points_constant = 4 };
+
+enum : uint32_t { material_object_absent = 0xFFFFFFFFU };
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct Material_point {
+    uint32_t target MEANING("Texel the result goes to, across in the low 16 bits");
+    uint32_t object MEANING("Entry of its object among those of the call");
+    float coverage;
+    uint32_t reserved;
+} Material_point;
+
+typedef struct Material_object {
+    uint32_t slot;
+    uint32_t object;
+    uint32_t instance;
+    uint32_t face;
+} Material_object;
+
+typedef struct Material_batch {
+    uint32_t first MEANING("First point, texel or result of the batch");
+    uint32_t count MEANING("Points the batch joins");
+    uint32_t objects;
+    float spacing;
+} Material_batch;
+
+typedef struct Material_page {
+    packed_float2 texel MEANING("Width and height of its texels in meters");
+    int32_t x MEANING("First texel of its slot, in the texels of the level and with the border");
+    int32_t y;
+    uint32_t level;
+    uint32_t object;
+    uint32_t corner MEANING("Texel of the prepared maps that slot starts at, across in the low 16 bits");
+    uint32_t reserved;
+} Material_page;
+
+typedef struct Material_listed {
+    metal_grid_origin first MEANING("First page listed, across and down");
+    metal_grid_origin pages MEANING("Pages listed across and down");
+    uint32_t entry MEANING("Place of the first among the slots, which count from 1 and hold 0 for a page nobody prepared");
+    uint32_t reserved;
+} Material_listed;
+
+typedef struct Material_level {
+    packed_float2 texel MEANING("Width and height of a texel in meters");
+    metal_grid_origin pages MEANING("Pages of the whole domain across and down");
+    uint32_t before MEANING("Pages of every finer level together");
+    uint32_t reserved;
+} Material_level;
+
+typedef struct Material_pages {
+    metal_packed_quaternion turn MEANING("Rotation from the domain into the material");
+    packed_float3 origin MEANING("Point of the material in meters under the first corner of the domain");
+    float texel MEANING("Side of a texel of the finest level in meters");
+    packed_float2 size MEANING("Width and height of the domain in meters");
+    metal_wrap_mode_code across;
+    metal_wrap_mode_code down;
+    uint32_t levels;
+    uint32_t columns MEANING("Slots side by side in a prepared map");
+    uint32_t count MEANING("Pages of one object at every level together");
+    float bias MEANING("Levels the relief is read coarser than the points it is seen at");
+    Material_level level[material_page_levels];
+} Material_pages;
+
+static_assert(sizeof(Material_point) == 16U && sizeof(Material_object) == 16U && sizeof(Material_batch) == 16U);
+static_assert(sizeof(Material_page) == 32U && sizeof(Material_listed) == 24U && sizeof(Material_level) == 24U);
+static_assert(sizeof(Material_pages) == 544U && __builtin_offsetof(Material_pages, level) == 64U);
+
+#ifdef __METAL_VERSION__
+
+#include "graphics/imaging/relief/domain.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/surfaces/location.h"
+
+constant bool material_points_stated [[function_constant(material_points_constant)]];
+constant bool material_has_points = metal::is_function_constant_defined(material_points_stated) && material_points_stated;
+
+struct Page_place {
+    float2 at;
+    float2 texel;
+    bool held;
+};
+
+struct Prepared_pages {
+    constant Material_pages& table;
+    const device Material_listed* listed;
+    const device uint* slots;
+    uint object;
+
+    // --- [PLACES]
+
+    auto wrapped(const float2 at) const -> float2 {
+        const float2 size(table.size);
+        const bool2 repeats(table.across == metal_wrap_mode_code_periodic, table.down == metal_wrap_mode_code_periodic);
+        return metal::select(metal::clamp(at, 0.0F, size), at - size * metal::floor(at / size), repeats);
+    }
+
+    auto place(const uint level, const float2 at) const -> Page_place {
+        const Material_listed held = listed[object * table.levels + level];
+        const float2 texel(table.level[level].texel);
+        const float2 point = at / texel;
+        const float2 page = metal::floor(point / float(material_page_side));
+        const int2 within = int2(page) - int2(held.first.x, held.first.y);
+        const bool inside = metal::all(within >= 0) && metal::all(within < int2(held.pages.x, held.pages.y));
+        const uint slot = inside ? slots[held.entry + uint(within.y) * held.pages.x + uint(within.x)] : 0U;
+        const uint number = metal::max(slot, 1U) - 1U;
+        const float2 corner = float2(number % table.columns, number / table.columns) * float(material_page_slot) + float(material_page_border);
+        return {point - page * float(material_page_side) + corner, texel, slot != 0U};
+    }
+
+    auto prepared(const uint level, const float2 at) const -> Page_place {
+        return fold(
+            Steps<material_page_levels>(metal::subsat(table.levels, level)),
+            Page_place{float2(0.0F), float2(1.0F), false},
+            [&](const uint step, const Page_place) { return place(level + step, at); },
+            [](const Page_place found) { return !found.held; });
+    }
+
+    // --- [LEVELS]
+
+    auto level_of(const metal::float2x2 steps) const -> float { return 0.5F * metal::log2(metal::abs(metal::determinant(steps)) / (table.texel * table.texel)) + table.bias; }
+
+    auto level_of(const float radius) const -> float {
+        const float reach = radius / table.texel;
+        return cubic_bspline_level(0.25F * reach * reach);
+    }
+
+    auto held_level(const float level) const -> float { return metal::clamp(level, 0.0F, float(table.levels - 1U)); }
+
+    // --- [READS]
+
+    auto height(const metal::texture2d<float, metal::access::sample> heights, const float2 at, const float level) const -> float {
+        return heights.sample(edge_linear, prepared(uint(metal::rint(held_level(level))), wrapped(at)).at).r;
+    }
+
+    template <typename Texture>
+    [[gnu::always_inline]] auto duals(const Texture map, const float2 at, const float level) const -> metal::array<Dual<2>, 4> {
+        const float2 point = wrapped(at);
+        const float wanted = held_level(level);
+        const uint below = uint(wanted);
+        const float share = wanted - float(below);
+        const auto read = [&](const uint from) __attribute__((always_inline)) {
+            const Page_place found = prepared(from, point);
+            const auto lanes = image_duals(map, Relief_domain{packed_float2(1.0F), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp}, found.at);
+            const metal::float2x2 density(float2(1.0F / found.texel.x, 0.0F), float2(0.0F, 1.0F / found.texel.y));
+            return collected<4>([&](const uint lane) { return lanes[lane].pulled_back(density); });
+        };
+        const auto fine = read(below);
+        const auto between = [&]() __attribute__((always_inline)) {
+            const auto coarse = read(below + 1U);
+            return collected<4>([&](const uint lane) { return mix(fine[lane], coarse[lane], share); });
+        };
+        return share > 0.0F ? between() : fine;
+    }
+
+    template <typename Texture>
+    [[gnu::always_inline]] auto seen(const Texture map, const Surface_location over) const -> metal::array<Dual<2>, 4> {
+        const metal::float2x2 steps(over.dx.xy, over.dy.xy);
+        const auto lanes = duals(map, over.point.xy, level_of(steps));
+        return collected<4>([&](const uint lane) { return lanes[lane].pulled_back(steps); });
+    }
+
+    auto relief(const metal::texture2d<float, metal::access::sample> heights, const Surface_location over, const float radius) const -> Dual<2> {
+        return duals(heights, over.point.xy, metal::max(level_of(metal::float2x2(over.dx.xy, over.dy.xy)), level_of(radius)))[0];
+    }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [POINTS]
+
+static inline auto packed_texel(const uint2 at) -> uint { return at.x | (at.y << 16U); }
+
+static inline auto unpacked_texel(const uint packed) -> uint2 { return uint2(packed & 0xFFFFU, packed >> 16U); }
+
+static inline auto footprint_along(const metal::float2x2 steps, const float finest) -> metal::float2x2 {
+    constexpr float narrowest = 1.0F / 64.0F;
+    const float2 right(steps[0].x, steps[1].x);
+    const float2 down(steps[0].y, steps[1].y);
+    const float widest = metal::max(metal::length(right), metal::length(down));
+    const float least = widest > 0.0F ? narrowest * widest : finest;
+    const float height = metal::max(metal::length(down), least);
+    return metal::float2x2(float2(metal::max(metal::abs(metal::determinant(steps)) / height, least), 0.0F), float2(metal::dot(right, down) / height, height));
+}
+
+// --- [SPANNING_MAPS]
+
+static inline auto spanning_value(const metal::texture2d<float, metal::access::sample> map, constant Material_pages& table, const float2 at) -> float4 {
+    return domain_sample(map, Relief_domain{packed_float2(1.0F), table.across, table.down}, at / float2(table.size) * float2(texture_extent(map)), 0.0F);
+}
+
+template <typename Texture>
+[[gnu::always_inline]] static inline auto spanning_duals(const Texture map, constant Material_pages& table, const float2 at) -> metal::array<Dual<2>, 4> {
+    const float2 density = float2(texture_extent(map)) / float2(table.size);
+    const auto lanes = image_duals(map, Relief_domain{packed_float2(1.0F), table.across, table.down}, at * density);
+    const metal::float2x2 scale(float2(density.x, 0.0F), float2(0.0F, density.y));
+    return collected<4>([&](const uint lane) { return lanes[lane].pulled_back(scale); });
+}
+
+#endif

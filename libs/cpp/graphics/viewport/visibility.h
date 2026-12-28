@@ -14,7 +14,7 @@ enum : uint32_t { viewport_shadow_most_samples = 48U };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct viewport_occlusion {
-    metal_depth_view camera;
+    shading_camera_view camera;
     metal_occlusion_parameters occlusion;
     metal_occlusion_filter filter;
 } viewport_occlusion;
@@ -29,7 +29,7 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_occlusion_role
 } viewport_occlusion_role;
 
 typedef struct viewport_shadow {
-    metal_depth_view camera;
+    shading_camera_view camera;
     metal_contact_parameters contact;
     packed_float3 sun MEANING("Unit direction toward the middle of the light");
     float sun_cosine PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Cosine of the angle from the middle of the light to its rim. 1 casts a hard edge");
@@ -49,7 +49,7 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_shadow_role : 
 } viewport_shadow_role;
 
 typedef struct viewport_reflection {
-    metal_depth_view camera;
+    shading_camera_view camera;
     viewport_plane plane MEANING("Plane that mirrors. An infinite tolerance and an alignment of 0 let every surface mirror");
     packed_float4 environment MEANING("Color where a mirrored ray meets nothing in the picture");
     float reach PARAMETER(parameter_unit_meter, 0.00001F, INFINITY, "Farthest thing mirrored") USUAL(0.1F, 100.0F);
@@ -69,11 +69,11 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_reflection_rol
     viewport_reflection_role_picture MEANING("Light the mirror adds to the scene")
 } viewport_reflection_role;
 
-static_assert(sizeof(viewport_occlusion) == 216U && alignof(viewport_occlusion) == 4U && __builtin_offsetof(viewport_occlusion, filter) == 204U);
-static_assert(sizeof(viewport_shadow) == 264U && alignof(viewport_shadow) == 4U);
-static_assert(__builtin_offsetof(viewport_shadow, sun) == 208U && __builtin_offsetof(viewport_shadow, reach) == 236U);
-static_assert(sizeof(viewport_reflection) == 268U && alignof(viewport_reflection) == 4U);
-static_assert(__builtin_offsetof(viewport_reflection, environment) == 212U && __builtin_offsetof(viewport_reflection, reach) == 228U);
+static_assert(sizeof(viewport_occlusion) == 200U && alignof(viewport_occlusion) == 4U && __builtin_offsetof(viewport_occlusion, filter) == 188U);
+static_assert(sizeof(viewport_shadow) == 248U && alignof(viewport_shadow) == 4U);
+static_assert(__builtin_offsetof(viewport_shadow, sun) == 192U && __builtin_offsetof(viewport_shadow, reach) == 220U);
+static_assert(sizeof(viewport_reflection) == 252U && alignof(viewport_reflection) == 4U);
+static_assert(__builtin_offsetof(viewport_reflection, environment) == 196U && __builtin_offsetof(viewport_reflection, reach) == 212U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

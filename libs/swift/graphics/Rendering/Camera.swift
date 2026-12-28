@@ -48,12 +48,12 @@ public enum DepthOrder: Equatable, Sendable {
 // --- [LENSES] --------------------------------------------------------------------------
 
 public struct CameraLens: Equatable, Sendable {
-    public var projection: metal_projection_parameters
+    public var projection: shading_camera_lens
 
-    public init(_ projection: metal_projection_parameters) { self.projection = projection }
+    public init(_ projection: shading_camera_lens) { self.projection = projection }
 
-    private init(_ kind: metal_projection_code, height: Double) {
-        projection = metal_projection_parameters()
+    private init(_ kind: shading_camera_projection, height: Double) {
+        projection = shading_camera_lens()
         projection.kind = kind
         projection.size.y = Float(height)
     }
@@ -228,17 +228,17 @@ public struct CameraPose: Equatable, Sendable {
 
 public struct Camera: Equatable, Sendable {
     public let origin: SIMD3<Double>
-    private let placement: metal_camera_parameters
-    private let depth: metal_depth_coding
+    private let placement: shading_camera_pose
+    private let depth: shading_camera_depth
 
-    private init(origin: SIMD3<Double>, placement: metal_camera_parameters, depth: metal_depth_coding) { (self.origin, self.placement, self.depth) = (origin, placement, depth) }
+    private init(origin: SIMD3<Double>, placement: shading_camera_pose, depth: shading_camera_depth) { (self.origin, self.placement, self.depth) = (origin, placement, depth) }
 
     private init?(
-        origin: SIMD3<Double>, right: SIMD3<Double>, up: SIMD3<Double>, forward: SIMD3<Double>, eye: SIMD3<Double>, lens: metal_projection_parameters, depth: metal_depth_coding
+        origin: SIMD3<Double>, right: SIMD3<Double>, up: SIMD3<Double>, forward: SIMD3<Double>, eye: SIMD3<Double>, lens: shading_camera_lens, depth: shading_camera_depth
     ) {
         let (right, up, backward, eye) = (SIMD3<Float>(right), SIMD3<Float>(up), SIMD3<Float>(-forward), SIMD3<Float>(eye))
         let camera = Self(
-            origin: origin, placement: metal_camera_parameters(view_to_world: metal_packed_float4x4(rows: (SIMD4(right, 0), SIMD4(up, 0), SIMD4(backward, 0), SIMD4(eye, 1))), lens: lens), depth: depth)
+            origin: origin, placement: shading_camera_pose(view_to_world: metal_packed_float4x4(rows: (SIMD4(right, 0), SIMD4(up, 0), SIMD4(backward, 0), SIMD4(eye, 1))), lens: lens), depth: depth)
         switch camera.drawable {
         case let camera?: self = camera
         case nil: return nil
@@ -268,7 +268,7 @@ public struct Camera: Equatable, Sendable {
         let slant = SIMD2(right.shift / right.scale, top.shift / top.scale)
         let coding: SIMD2<Double> = divides ? SIMD2(1, -line.shift) / start : SIMD2(1, -near) / line.shift
         let isSquare = abs(simd_dot(right.axis, top.axis)) < Self.skew && line.scale <= Self.skew * simd_length(stored) && (divides || simd_reduce_max(simd_abs(slant)) < Self.skew)
-        var lens = metal_projection_parameters()
+        var lens = shading_camera_lens()
         lens.kind = divides ? .rectilinear : .orthographic
         lens.size = SIMD2<Float>(SIMD2(2 / right.scale, 2 / top.scale))
         lens.center = divides ? SIMD2<Float>(-slant) : .zero
@@ -276,7 +276,7 @@ public struct Camera: Equatable, Sendable {
         case _ where isSquare && start != 0:
             self.init(
                 origin: origin, right: right.axis, up: top.axis, forward: forward, eye: place(divides ? -w.w : near - z.w), lens: lens,
-                depth: metal_depth_coding(scale: Float(coding.x), offset: Float(coding.y), empty: order.test.clear, reciprocal: divides ? 1 : 0))
+                depth: shading_camera_depth(scale: Float(coding.x), offset: Float(coding.y), empty: order.test.clear, reciprocal: divides ? 1 : 0))
         default: return nil
         }
     }
@@ -294,15 +294,15 @@ public struct Camera: Equatable, Sendable {
         let (right, up, forward) = (pose.right, pose.up, pose.forward)
         var lens = pose.lens.projection
         lens.size.x = lens.size.y * Float(aspect)
-        let (eye, depth): (SIMD3<Double>, metal_depth_coding) =
+        let (eye, depth): (SIMD3<Double>, shading_camera_depth) =
             switch pose.lens.isParallel {
             case true: Self.parallelDepth(of: pose, through: lens, holding: boxes)
-            case false: (pose.eye, metal_depth_coding(scale: Float(0x1p20 / pose.distance), offset: 0, empty: 0, reciprocal: 1))
+            case false: (pose.eye, shading_camera_depth(scale: Float(0x1p20 / pose.distance), offset: 0, empty: 0, reciprocal: 1))
             }
         self.init(origin: origin, right: right, up: up, forward: forward, eye: eye - origin, lens: lens, depth: depth)
     }
 
-    private static func parallelDepth(of pose: CameraPose, through lens: metal_projection_parameters, holding boxes: [BoundingBox]) -> (eye: SIMD3<Double>, depth: metal_depth_coding) {
+    private static func parallelDepth(of pose: CameraPose, through lens: shading_camera_lens, holding boxes: [BoundingBox]) -> (eye: SIMD3<Double>, depth: shading_camera_depth) {
         func meets(_ box: BoundingBox, _ axis: SIMD3<Double>, center: Float, size: Float) -> Bool {
             let span = box.span(along: axis)
             let middle = simd_dot(pose.target, axis) + Double(center)
@@ -315,7 +315,7 @@ public struct Camera: Equatable, Sendable {
         let place = simd_dot(pose.target, pose.forward)
         let nearest = (depths.lazy.map(\.least).min() ?? place) - pose.lens.height
         let farthest = (depths.lazy.map(\.most).max() ?? place) + pose.lens.height
-        return (pose.target + pose.forward * (nearest - place), metal_depth_coding(scale: Float(farthest - nearest), offset: 0, empty: 1, reciprocal: 0))
+        return (pose.target + pose.forward * (nearest - place), shading_camera_depth(scale: Float(farthest - nearest), offset: 0, empty: 1, reciprocal: 0))
     }
 
     private static let skew = 1e-3
@@ -331,21 +331,21 @@ public struct Camera: Equatable, Sendable {
 
     public var order: DepthOrder { depth.empty == DepthOrder.reversed.test.clear ? .reversed : .forward }
 
-    public func view(width: Int, height: Int, jitter: SIMD2<Float> = .zero) throws(RenderingError) -> metal_depth_view {
+    public func view(width: Int, height: Int, jitter: SIMD2<Float> = .zero) throws(RenderingError) -> shading_camera_view {
         switch (UInt32(exactly: width), UInt32(exactly: height)) {
         case (let width?, let height?) where min(width, height) > 0:
             var seen = placement
             (seen.lens.width, seen.lens.height) = (width, height)
-            return metal_depth_view(camera: seen, depth: depth, jitter: jitter)
+            return shading_camera_view(camera: seen, depth: depth, jitter: jitter)
         default: throw .unmet(.parameters)
         }
     }
 
-    package func view(of target: any MTLTexture) throws(RenderingError) -> metal_depth_view { try view(width: target.width, height: target.height) }
+    package func view(of target: any MTLTexture) throws(RenderingError) -> shading_camera_view { try view(width: target.width, height: target.height) }
 
     public var clipFromScene: simd_float4x4? {
         let lens = placement.lens
-        let isMatrix = [.rectilinear, .orthographic].contains(lens.kind) && identical(lens.distortion, metal_lens_distortion_parameters())
+        let isMatrix = [.rectilinear, .orthographic].contains(lens.kind) && identical(lens.distortion, shading_camera_distortion())
         let (right, up, backward, position) = placement.view_to_world.rows
         let eye = SIMD3<Double>(simd_make_float3(position))
         func row(_ axis: SIMD4<Float>) -> SIMD4<Double> {

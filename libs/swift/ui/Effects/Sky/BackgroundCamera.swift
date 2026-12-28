@@ -9,7 +9,7 @@ internal import simd
     public var direction: SIMD3<Float> = SIMD3(0, 0, 1)
     public var verticalFieldOfView: Angle = .degrees(50)
 
-    public func parameters(width: Int, height: Int) -> metal_camera_parameters {
+    public func parameters(width: Int, height: Int) -> shading_camera_pose {
         let length = simd_length(direction)
         let forward = length.isFinite && length > 0 ? direction / length : SIMD3(0, 0, 1)
         let level = simd_cross(SIMD3(0, 1, 0), forward)
@@ -17,10 +17,10 @@ internal import simd
         let up = simd_cross(forward, right)
         let radians = simd_clamp(verticalFieldOfView.radians, Double.ulpOfOne, Double.pi.nextDown)
         let window = Float(2 * tan(radians * 0.5))
-        return metal_camera_parameters(
+        return shading_camera_pose(
             view_to_world: metal_packed_float4x4(rows: (SIMD4(right, 0), SIMD4(up, 0), SIMD4(-forward, 0), SIMD4(0, 0, 0, 1))),
-            lens: metal_projection_parameters(
-                kind: .rectilinear, upright: 1, width: UInt32(max(1, width)), height: UInt32(max(1, height)), across: .clamp, down: .clamp, center: .zero,
-                size: SIMD2(window * Float(width) / Float(max(1, height)), window), has_distortion: 0, distortion: .init(), sweep: 0, focal_ratio: 0, panini: .zero, alpha: 0))
+            lens: shading_camera_lens(
+                kind: .rectilinear, width: UInt32(max(1, width)), height: UInt32(max(1, height)), center: .zero,
+                size: SIMD2(window * Float(width) / Float(max(1, height)), window), factor: 0, sweep: 0, panini: .zero, distortion: .init()))
     }
 }

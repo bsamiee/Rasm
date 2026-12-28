@@ -24,6 +24,10 @@ typedef struct ROLE(finish, 0.3F) material_temper {
     uint32_t seed MEANING("Draw of the quench");
     STAGE
 #ifdef __METAL_VERSION__
+    auto spacings() const -> metal::array<Pattern_steps, 2> {
+        return {{{float2(wave > 0.0F ? wavelength : 0.0F, 0.0F), float2(0.0F), travel}, grid_steps(retardation > 0.0F ? float2(jets) : float2(0.0F), travel + M_PI_2_F)}};
+    }
+
     auto rolled(const Surface_location at, const Pattern_period period) const -> Dual<2>;
     auto tint(const Surface_location at, const Pattern_period period) const -> float3;
 #endif
@@ -35,7 +39,7 @@ typedef struct ROLE(finish, 0.3F) material_temper {
 
 inline auto material_temper::rolled(const Surface_location at, const Pattern_period period) const -> Dual<2> {
     const auto waved = [&] {
-        const Dual<2> phase = plane_axis(at, metal::transpose(repeating_lines(wavelength, period, travel).stated)[0]) * (math_tau / wavelength);
+        const Dual<2> phase = plane_axis(at, metal::transpose(repeating(spacings()[0], period).stated)[0]) * (math_tau / wavelength);
         const float cosine = metal::cos(phase.value);
         return phase.mapped(cosine, -metal::sin(phase.value), -cosine) * (0.5F * wave * frequency_clamp(at.footprint() / wavelength));
     };
@@ -44,7 +48,7 @@ inline auto material_temper::rolled(const Surface_location at, const Pattern_per
 
 inline auto material_temper::tint(const Surface_location at, const Pattern_period period) const -> float3 {
     constexpr float grouped = 4.0F;
-    const float2 place = repeating(metal::float2x2(float2(jets.x, 0.0F), float2(0.0F, jets.y)), period, travel + M_PI_2_F).stated * at.point.xy;
+    const float2 place = repeating(spacings()[1], period).stated * at.point.xy;
     const float pixel = at.footprint();
     const auto between = [&](const float way, const float pitch) {
         const float sine = metal::sinpi(way / pitch);

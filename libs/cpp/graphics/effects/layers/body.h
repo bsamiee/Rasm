@@ -65,7 +65,7 @@ typedef struct effect_layer_body {
     uint32_t regions PARAMETER(parameter_unit_one, 0U, effect_layer_most_regions, "effect_layer_region rows after the record");
     uint32_t styles PARAMETER(parameter_unit_one, 0U, effect_layer_most_styles, "effect_layer_style rows after the regions, drawn in order from the bottom up");
     uint32_t lines MEANING("effect_layer_line rows after the styles, before the lamps. The knots of the styles follow the lamps");
-    uint32_t reserved[2];
+    packed_float2 lean MEANING("Slope the whole sheet leans by, right and down, as a card turned in the hand") USUAL(-0.5F, 0.5F);
 } effect_layer_body;
 
 static_assert(sizeof(effect_layer_light) == 80U && alignof(effect_layer_light) == 4U);
@@ -229,7 +229,7 @@ static inline auto slope_moments(const Dual<2> height) -> shading::Slope_moments
 template <typename Content>
 [[gnu::always_inline]] static inline auto lit_body(const thread effect_layer_body& body,
     const device metal_light* const lamps,
-    const Layer_form raised,
+    const Layer_form form,
     const float plain,
     const float2 point,
     const float pixel,
@@ -239,7 +239,6 @@ template <typename Content>
     constexpr float faint = 0x1p-5F;
     const float3 toward(0.0F, 0.0F, 1.0F);
     const Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), toward};
-    const Layer_form form{flattened(raised.front, plain), flattened(raised.back, plain)};
     const float smoothed = metal::sqrt(plain);
     const auto backing = with<&effect_layer_backing::distance, &effect_layer_backing::roughness>(body.backing, plain * body.backing.distance, smoothed * body.backing.roughness);
     const auto placed =
@@ -332,8 +331,14 @@ struct Styled_layer {
     effect_layer_body body;
 };
 
-template <bool Bodied, typename Layer>
-[[gnu::always_inline]] static inline auto laid_out(const thread effect_layer_body& body, const Layer_site<Layer> at) -> Lit_layer {
+struct Unfinished {
+    auto shows() const -> bool { return false; }
+
+    auto operator()(const Layer_form, const device metal_light*, const float3) const -> float3 { return float3(0.0F); }
+};
+
+template <bool Bodied, typename Layer, typename Finish = Unfinished>
+[[gnu::always_inline]] static inline auto laid_out(const thread effect_layer_body& body, const Layer_site<Layer> at, const Finish finish = {}) -> Lit_layer {
     const Site site = at.site;
     const float2 origin = site.bounds.xy;
     const float2 point = site.position - origin;
@@ -359,15 +364,23 @@ template <bool Bodied, typename Layer>
     const auto laid = [&]() __attribute__((always_inline)) -> Lit_layer {
         const Layer_edge edge = edge_of(body.outline, site, rows.regions, body.regions);
         const float cover = own ? under.a : edge.contour.area(float2(metal::max(body.outline.feather, site.pixel)));
+        const float share = opacity * cover;
         const auto made = [&]() __attribute__((always_inline)) -> Lit_layer {
             const effect_layer_backing backing = body.backing;
             const float plain = backing.legibility > 0.0F ? 1.0F - backing.legibility * lettered(backing, point, site.pixel, sharp) : 1.0F;
             const Layer_form raised = formed(body.outline, body.front, body.back, backing.thickness, edge.contour, edge.corner, site.extent(), layer_place(point, site.pixel), read, site.payload);
-            return lit_body(body, rows.lamps, raised, plain, point, site.pixel, float4(unpremultiply(under).rgb, own ? 1.0F : under.a), content);
+            const Dual<2> lean(0.0F, float2(body.lean));
+            const Layer_form form{flattened(raised.front, plain) + lean, flattened(raised.back, plain) - lean};
+            const auto bodied = [&]() __attribute__((always_inline)) {
+                return lit_body(body, rows.lamps, form, plain, point, site.pixel, float4(unpremultiply(under).rgb, own ? 1.0F : under.a), content);
+            };
+            const Lit_layer seen = Bodied && share > 0.0F ? bodied() : Lit_layer{};
+            const float2 corner = float2(body.light.origin) + point;
+            const float3 finished = finish.shows() ? finish(form, rows.lamps, float3(corner.x, -corner.y, form.depth() + backing.distance)) : float3(0.0F);
+            return {share * seen.matter, share * seen.light + cover * finished};
         };
-        const float share = opacity * cover;
-        const Lit_layer seen = Bodied && share > 0.0F ? made() : Lit_layer{};
-        const Layer_stack start{own ? float4(0.0F) : under, (1.0F - opacity) * (own ? under : cover * under) + share * seen.matter, cover, share * seen.light};
+        const Lit_layer seen = (Bodied && share > 0.0F) || (finish.shows() && cover > 0.0F) ? made() : Lit_layer{};
+        const Layer_stack start{own ? float4(0.0F) : under, (1.0F - opacity) * (own ? under : cover * under) + seen.matter, cover, seen.light};
         const auto adorned = [&]() __attribute__((always_inline)) {
             const float2 corner = float2(body.light.origin) + point;
             const float2 inverse = 1.0F / metal::max(float2(body.outline.stretch), FLT_EPSILON);
@@ -376,7 +389,7 @@ template <bool Bodied, typename Layer>
         };
         return body.styles > 0U ? adorned() : start.finished();
     };
-    return opacity > 0.0F || body.styles > 0U ? laid() : Lit_layer{under, float3(0.0F)};
+    return opacity > 0.0F || body.styles > 0U || finish.shows() ? laid() : Lit_layer{under, float3(0.0F)};
 }
 
 template <typename Layer>
