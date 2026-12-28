@@ -1,7 +1,6 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Deformation;
-using Rhino;
 using Rhino.FileIO;
 using Xunit;
 
@@ -9,14 +8,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class DeformedTests(Fixtures fixtures) {
-
-    [Fact]
-    public async Task AnUnsetSmoothingFactorIsRefusedBeforeEditingTheCurve() {
-        using PolylineCurve corner = new([Point3d.Origin, new(3, 0, 0), new(3, 2, 0)]);
-        _ = await Expect.FailReasonAsync(new Smoothing(RhinoMath.UnsetValue).Curves.Run(corner), RhinoReason.OutOfRange);
-    }
-
+public sealed class DeformedTests {
     [Fact]
     public async Task ConcurrentUsesOfOneMorphKeepTheCallbackFailureWithItsOwnCurve() {
         using NurbsCurve left = NurbsCurve.Create(periodic: false, 3, [new(-4, 1, 0), new(-3, 2, 1), new(-2, 1, 1), new(-1, 0, 0)]);

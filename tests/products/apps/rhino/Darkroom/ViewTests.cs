@@ -1,11 +1,10 @@
-using Darkroom.Interface.Views;
-using Darkroom.Interface.Cameras;
 using System.Globalization;
-using Darkroom.Interface.Filmstrips;
-using Darkroom.Interface.Picture;
-using Darkroom.Interface;
+using Darkroom.Cameras;
+using Darkroom.Filmstrips;
+using Darkroom.Pictures;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
+using Darkroom.Queue;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents;

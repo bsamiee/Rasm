@@ -26,9 +26,10 @@
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
+#include "rhino/values/identities.hpp"
 #include "rhino/values/registrations.hpp"
+#include "rhino/values/threads.hpp"
 
 namespace rhino::interactive::picks {
 

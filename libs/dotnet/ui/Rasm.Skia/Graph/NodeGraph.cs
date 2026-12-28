@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
@@ -10,6 +11,7 @@ using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
+using Rasm.Skia.Typography;
 using SkiaSharp;
 using Topten.RichTextKit;
 
@@ -48,6 +50,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
         new Mark(new Figure.Grid(along) { Major = false }) { Style = new(StyleRole.GridFine) },
         new Mark(new Figure.Grid(along)) { Style = new(StyleRole.Grid) }));
     private static readonly Seq<StyleState> s_signals = [StyleState.Refused, StyleState.Warning, StyleState.Good];
+    private static readonly Messages s_messages = Messages.Of(typeof(NodeGraph).Assembly);
 
     public long Revision { get; init; }
     public Option<GraphLayoutSession> Session { get; init; }
@@ -122,6 +125,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
 
     public override View Drawn(Context context) {
         SolvedGraphLayout solved = Solve();
+        CultureInfo culture = context.Format.Culture;
         Option<PlotPlane> overview = Plane.Proportion.Bind(ratio => solved.Bounds.Bind(rect => Plane.WithBounds(SKRect.Inflate(rect, Cell.Y, Cell.Y), ratio)));
         Part.Navigate navigation = Navigation with { Plane = Navigation.Plane with { Default = overview || Navigation.Plane.Default } };
 
@@ -145,21 +149,25 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
 
         HashMap<Key, View> faces = toHashMap(toSeq(keptNodeKeys).Choose(key => solved.Nodes.Find(key)
             .Filter(static held => !held.HiddenByCollapsedGroup)
-            .Map(held => (key, Faced(held, solved, lod, context, visibleNodeKeys.Contains(key))))));
+            .Map(held => (key, Faced(held, solved, lod, culture, visibleNodeKeys.Contains(key))))));
         Seq<RoutedWire> visibleWires = viewport.Match(Some: solved.VisibleWires, None: () => toSeq(solved.Wires.Values).Strict());
 
         return new Layers(
-            new Plotted(Plane, new Pinned(Plane.Center, Dragged(solved, faces, visibleWires, context, visibleNodeKeys, lod))) {
+            new Plotted(Plane, new Pinned(Plane.Center, Dragged(solved, faces, visibleWires, culture, visibleNodeKeys, lod))) {
                 Style = new(StyleRole.Well),
                 Behavior = Behavior.None with { Part = navigation },
                 Spoken = Accessible.Derived with {
                     Role = AccessRole.Group,
-                    Label = string.Create(context.Format.Culture, $"Graph ({Nodes.Count} nodes, {Wired.Count} connections)"),
-                    Help = Focused.Map(static target => target switch {
-                        GraphFocus.Node node => $"Focused node {node.NodeKey.Identifier}",
-                        GraphFocus.Port port => $"Focused port {port.Socket.Node.Identifier}.{port.Socket.Port.Identifier}",
-                        GraphFocus.Wire wire => $"Focused connection {wire.WireId.Identifier}",
-                        GraphFocus.Group group => $"Focused group {group.FrameKey.Identifier}",
+                    Label = culture.TextInfo.Listed(Seq(s_messages.Write(culture, "Graph"), Counted(culture, "Graph.Nodes", Nodes.Count), Counted(culture, "Graph.Connections", Wired.Count))),
+                    Help = Focused.Map(target => {
+                        (string kind, string name) = target switch {
+                            GraphFocus.Node node => ("node", solved.Snapshot.FindNode(node.NodeKey).Map(static held => held.Title).IfNone(node.NodeKey.Identifier)),
+                            GraphFocus.Port port => ("port", Named(solved.Snapshot, port.Socket, culture)),
+                            GraphFocus.Wire wire => ("connection", solved.Snapshot.FindWire(wire.WireId)
+                                .Map(held => held.Label.IfNone(() => Joined(solved.Snapshot, held.From, held.To, culture))).IfNone(wire.WireId.Identifier)),
+                            GraphFocus.Group group => ("group", solved.Snapshot.FindFrame(group.FrameKey).Map(static held => held.Title).IfNone(group.FrameKey.Identifier)),
+                        };
+                        return s_messages.Write(culture, "Graph.Focused", ("kind", kind), ("name", name));
                     }),
                 },
             }.Grown(),
@@ -170,11 +178,11 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
                         .Map(region => (View)new Mark(region) { Style = new(StyleRole.Card) { States = Selected.Holds(held.Node.Key) ? [StyleState.Chosen] : [] } })))) {
                     Style = new(StyleRole.Hud),
                     Align = UnitPoint.BottomTrailing,
-                    Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = "Graph overview" },
+                    Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = s_messages.Write(culture, "Graph.Overview") },
                 }.Stretched(PhysicalAxis.Horizontal)) : [])).Grown()).Grown();
     }
 
-    private View Dragged(SolvedGraphLayout solved, HashMap<Key, View> faces, Seq<RoutedWire> visibleWires, Context context, HashSet<Key> visible, GraphLod lod) {
+    private View Dragged(SolvedGraphLayout solved, HashMap<Key, View> faces, Seq<RoutedWire> visibleWires, CultureInfo culture, HashSet<Key> visible, GraphLod lod) {
         bool positiveUp = Plane.Dimension(PhysicalAxis.Vertical).Exists(static axis => axis.Domain.Span > 0f);
         Seq<View> frameViews = solved.Frames.Choose(held => Figure.Region.Spanning(held.Box.Left, held.Box.Right, held.Box.Top, held.Box.Bottom).Map(region => {
             float top = positiveUp ? held.Box.Bottom : held.Box.Top;
@@ -190,7 +198,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
                     Role = AccessRole.Group,
                     Label = held.Frame.Title,
                     Expanded = !held.Collapsed,
-                    Value = new AccessValue.Text(string.Create(context.Format.Culture, $"{held.Members.Count} nodes")),
+                    Value = new AccessValue.Text(Counted(culture, "Graph.Nodes", held.Members.Count)),
                 },
             };
         })).Strict();
@@ -203,7 +211,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
                 || Hovering.Exists(socket => socket == wire.From || socket == wire.To);
             Option<DataSeries> type = (solved.Ports.Find(wire.From) || solved.Ports.Find(wire.To)).Map(static port => port.Port.Type);
             HashSet<StyleState> marks = cycles.Find(wire.From.Node).Exists(cycle => cycles.Find(wire.To.Node) == Some(cycle)) ? [StyleState.Warning] : [];
-            return WireView(routed, type, wire.DataStyle, wire.Label, highlighted ? marks.TryAdd(StyleState.Highlighted) : marks);
+            return WireView(solved.Snapshot, culture, routed, type, wire.DataStyle, wire.Label, highlighted ? marks.TryAdd(StyleState.Highlighted) : marks);
         })).Strict();
 
         Bound<HashMap<Key, Vector2>> bound = Positions.IfNone(() => new Bound<HashMap<Key, Vector2>>(s_positions, nameof(Positions), None, static _ => unitIO)) with {
@@ -218,9 +226,9 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
             Face = (key, _) => faces.Find(key).IfNone(static () => new Layers()),
             Span = key => solved.Nodes.Find(key).Map(static held => new Vector2(held.Box.Width, held.Box.Height)),
         }.Drawn(Plane, s_gridlines + frameViews + wireViews);
-        Seq<View> ports = solved.Frames.Filter(static frame => !frame.Ports.IsEmpty).Map(frame => Ported(frame.Frame.Key, frame.Ports, solved, context))
+        Seq<View> ports = solved.Frames.Filter(static frame => !frame.Ports.IsEmpty).Map(frame => Ported(frame.Frame.Key, frame.Ports, solved, culture))
             + (lod == GraphLod.Minimal ? [] : solved.Shown.Filter(node => visible.Contains(node.Node.Key) && !node.Ports.IsEmpty)
-                .Map(node => Ported(node.Node.Key, node.Ports, solved, context)));
+                .Map(node => Ported(node.Node.Key, node.Ports, solved, culture)));
         return new Layers([layer.Grown(), .. ports]) {
             Behavior = Behavior.None with { Drop = Wires.Filter(static wires => wires.Settable).Map(wires => new Drop((transfer, _, _) => Detached(transfer, wires))) },
         }.Grown();
@@ -228,7 +236,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
 
     // --- [FACES]
 
-    private View Faced(PlacedGraphNode held, SolvedGraphLayout solved, GraphLod lod, Context context, bool visible) {
+    private View Faced(PlacedGraphNode held, SolvedGraphLayout solved, GraphLod lod, CultureInfo culture, bool visible) {
         GraphNode node = held.Node;
         HashSet<StyleState> states = Selected.Holds(node.Key) ? node.States.TryAdd(StyleState.Chosen) : node.States;
         bool focused = Focused == Some<GraphFocus>(new GraphFocus.Node(node.Key));
@@ -239,7 +247,8 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
                 Role = AccessRole.Group,
                 Label = node.Title,
                 Expanded = !node.Collapsed,
-                Value = new AccessValue.Text(string.Create(context.Format.Culture, $"{node.Inputs.Count} inputs, {node.Outputs.Count} outputs, {solved.Snapshot.Degree(node.Key)} connections")),
+                Value = new AccessValue.Text(culture.TextInfo.Listed(Seq(Counted(culture, "Graph.Inputs", node.Inputs.Count),
+                    Counted(culture, "Graph.Outputs", node.Outputs.Count), Counted(culture, "Graph.Connections", solved.Snapshot.Degree(node.Key))))),
             },
         };
 
@@ -275,7 +284,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
     private static View Labeled(Option<Port> port, TextAlignment alignment)
         => port.Bind(static held => held.Name).Map(name => (View)new Text(name) { MaxLines = 1, Alignment = alignment }).IfNone(static () => new Layers()).Stretched(PhysicalAxis.Horizontal);
 
-    private View Ported(Key owner, Seq<PortAnchor> owned, SolvedGraphLayout solved, Context context)
+    private View Ported(Key owner, Seq<PortAnchor> owned, SolvedGraphLayout solved, CultureInfo culture)
         => new Plotted(Plane, owned.Map(slot => {
             Key handleKey = slot.CollapsedFrame.IsSome ? Editing.Key.Composed(slot.Socket.Node, slot.Socket.Port) : slot.Socket.Port;
             bool isHighlighted = Hovering == Some(slot.Socket) || Focused == Some<GraphFocus>(new GraphFocus.Port(slot.Socket));
@@ -283,11 +292,10 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
             Option<Wire> active = ActiveWire.Bind(id => attached.Find(wire => wire.Identity == id));
             Option<Wire> liftWire = slot.Direction.CanEmit ? active : active || attached.Last;
             Option<Key> lifted = liftWire.Map(static wire => wire.Identity);
-            string directionName = slot.Direction.Map(input: "input", output: "output", bidirectional: "bidirectional");
-            string cardinalityName = slot.Port.Cardinality switch {
-                PortCardinality.Single => "single",
-                PortCardinality.Unlimited => "many",
-                PortCardinality.Bounded bounded => string.Create(context.Format.Culture, $"max {bounded.Max}"),
+            MessageValue limit = slot.Port.Cardinality switch {
+                PortCardinality.Single => 1,
+                PortCardinality.Unlimited => "none",
+                PortCardinality.Bounded bounded => bounded.Max,
             };
             return new Pinned(slot.Anchor, new Layers {
                 Key = handleKey,
@@ -299,14 +307,15 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
                     Lift = Wires.Filter(static wires => wires.Settable).Map(_ => Lift.Of(_ => new Transfer.Keys([
                         Seq(slot.Socket.Node, slot.Socket.Port) + lifted.ToSeq(),
                     ])) with {
-                        Preview = Some<Func<Vector2, View>>(pointer => Preview(solved, slot, lifted, pointer)),
+                        Preview = Some<Func<Vector2, View>>(pointer => Preview(solved, culture, slot, lifted, pointer)),
                     }),
                     Drop = Wires.Filter(static wires => wires.Settable).Map(wires => new Drop((transfer, _, _) => Connected(transfer, slot.Socket, wires))),
                 },
                 Spoken = Accessible.Derived with {
                     Role = AccessRole.Handle,
                     Label = slot.Port.Name || slot.Socket.Port.Identifier,
-                    Value = new AccessValue.Text(string.Create(context.Format.Culture, $"{directionName}, {cardinalityName}, {attached.Count} connected")),
+                    Value = new AccessValue.Text(s_messages.Write(culture, "Graph.Port",
+                        ("direction", slot.Direction.Map(input: "input", output: "output", bidirectional: "other")), ("limit", limit), ("count", attached.Count))),
                 },
             }) { Align = UnitPoint.Center };
         })) { Key = owner.Under(new Key.Named(nameof(Port))) }.Grown();
@@ -321,7 +330,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
 
     // --- [WIRES]
 
-    private View Preview(SolvedGraphLayout solved, PortAnchor slot, Option<Key> lifted, Vector2 pointer) {
+    private View Preview(SolvedGraphLayout solved, CultureInfo culture, PortAnchor slot, Option<Key> lifted, Vector2 pointer) {
         GraphLayoutOptions options = EffectiveLayout;
         (float clearance, float width) = options.WireSize(Cell);
         Option<Socket> snapped = solved.HitPort(pointer, float.Max(clearance, width)).Filter(target => target != slot.Socket || Policy.AllowSelfLinks);
@@ -337,17 +346,17 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
         Socket source = lifted.Bind(snapshot.FindWire).Map(static wire => wire.From).IfNone(slot.Socket);
         RoutedWire routed = planned.IfNone(() => solved.RoutePreview(s_previewWire, source, pointer, snapped,
             options.Routing, clearance, width, options.Curve, CancellationToken.None));
-        return WireView(routed, slot.Port.Type, slot.Port.DataStyle, None,
+        return WireView(snapshot, culture, routed, slot.Port.Type, slot.Port.DataStyle, None,
             snapped.IsSome && planned.IsNone ? [StyleState.Refused] : [StyleState.Highlighted]);
     }
 
-    private View WireView(RoutedWire routed, Option<DataSeries> type, WireDataStyle dataStyle, Option<string> label, HashSet<StyleState> marks) {
-        (string name, Option<StyleState> state) = dataStyle.Map<(string, Option<StyleState>)>(
-            item: ("item", None), list: ("list", StyleState.Changed), tree: ("tree", StyleState.Changed),
+    private View WireView(GraphSnapshot snapshot, CultureInfo culture, RoutedWire routed, Option<DataSeries> type, WireDataStyle dataStyle, Option<string> label, HashSet<StyleState> marks) {
+        (string style, Option<StyleState> state) = dataStyle.Map<(string, Option<StyleState>)>(
+            item: ("other", None), list: ("list", StyleState.Changed), tree: ("tree", StyleState.Changed),
             graft: ("graft", StyleState.Warning), flatten: ("flatten", StyleState.Good));
         HashSet<StyleState> states = state.Map(marks.TryAdd).IfNone(marks);
         (Figure.Path figure, Option<Vector2> position, string value) = routed switch {
-            RoutedWire.Routed path => (path.ToFigure(), path.LabelAt, name),
+            RoutedWire.Routed path => (path.ToFigure(), path.LabelAt, s_messages.Write(culture, "Graph.DataStyle", ("style", style))),
             RoutedWire.NoRoute missing => (new Figure.Path([]), Option<Vector2>.None, missing.Reason.Message),
         };
         Mark line = new(figure) {
@@ -355,7 +364,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
             Style = new(StyleRole.Wire) { Series = type, States = routed is RoutedWire.NoRoute ? states.TryAdd(StyleState.Refused) : states },
             Spoken = Accessible.Derived with {
                 Role = AccessRole.Link,
-                Label = label || $"{routed.From.Node.Identifier}.{routed.From.Port.Identifier} to {routed.To.Node.Identifier}.{routed.To.Port.Identifier}",
+                Label = label.IfNone(() => Joined(snapshot, routed.From, routed.To, culture)),
                 Value = new AccessValue.Text(value),
             },
         };
@@ -364,6 +373,19 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
                 let tag = new Text(text) { Role = TypeRole.Note, Style = new(StyleRole.Tag) }
                 select (View)new Layers(line, new Plotted(Plane, new Pinned(at, tag) { Align = UnitPoint.Center }).Grown())).IfNone(line);
     }
+
+    // --- [SPEECH]
+
+    private static string Counted(CultureInfo culture, string message, int count) => s_messages.Write(culture, message, ("count", count));
+
+    private static string Named(GraphSnapshot snapshot, Socket socket, CultureInfo culture)
+        => culture.TextInfo.Listed(snapshot.FindSocket(socket).Map(static held => Seq(held.Node.Title, held.Port.Name.IfNone(held.Port.Key.Identifier)))
+            .IfNone(() => Seq(socket.Node.Identifier, socket.Port.Identifier)));
+
+    private static string Joined(GraphSnapshot snapshot, Socket from, Socket to, CultureInfo culture)
+        => s_messages.Write(culture, "Graph.Connection", ("from", Named(snapshot, from, culture)), ("to", Named(snapshot, to, culture)));
+
+    // --- [EDITS]
 
     private Fin<IO<Unit>> Connected(Transfer transfer, Socket target, Bound<Seq<Wire>> wires) {
         GraphSnapshot snapshot = Snapshot;

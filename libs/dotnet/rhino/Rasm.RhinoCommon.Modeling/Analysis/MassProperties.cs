@@ -67,7 +67,7 @@ public sealed record MassProperties<T> where T : class, IDisposable {
                         IO.lift(() => Fault.Unless(row.Placement.IsIdentity || held.Move(copy, row.Placement), RhinoReason.Declined, row.Placement).Map(_ => copy))),
                     None: () => row.Placement.IsIdentity
                         ? _compute(this, tolerances, source, index)
-                        : Scopes.Acquired(Recipe<GeometryBase>.Apply(source, Step.Transformed<GeometryBase>(row.Placement)))
+                        : Scopes.Acquired(EditSequence<GeometryBase>.Apply(source, Step.Transformed<GeometryBase>(row.Placement)))
                             .Bind(placed => _compute(this, tolerances, placed, index)).Bracket())))
             select parts).Bracket();
 

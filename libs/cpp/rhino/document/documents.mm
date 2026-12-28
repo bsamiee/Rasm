@@ -9,8 +9,9 @@
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
+#include "rhino/values/identities.hpp"
+#include "rhino/values/threads.hpp"
 
 namespace rhino::document {
 
