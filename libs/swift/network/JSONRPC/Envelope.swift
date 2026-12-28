@@ -77,21 +77,25 @@ enum Message<Payload: Encodable & Sendable>: Encodable, Sendable {
     case result(id: JSONValue, value: Payload, isChunk: Bool = false)
     case failure(id: JSONValue, error: Fault)
 
+    var id: JSONValue? {
+        switch self {
+        case .call(let id, _, _): id
+        case .result(let id, _, _), .failure(let id, _): id
+        }
+    }
+
     func encode(to encoder: any Encoder) throws(any Error) {
         var fields = encoder.container(keyedBy: Envelope.Key.self)
         try fields.encode(Envelope.Version.two, forKey: .jsonrpc)
+        try fields.encodeIfPresent(id, forKey: .id)
         switch self {
-        case .call(let id, let method, let params):
-            try fields.encodeIfPresent(id, forKey: .id)
+        case .call(_, let method, let params):
             try fields.encode(method, forKey: .method)
             try fields.encodeIfPresent(params, forKey: .params)
-        case .result(let id, let value, let isChunk):
-            try fields.encode(id, forKey: .id)
+        case .result(_, let value, let isChunk):
             try fields.encode(value, forKey: .result)
             try fields.encodeIfPresent(isChunk ? true : nil, forKey: .chunk)
-        case .failure(let id, let error):
-            try fields.encode(id, forKey: .id)
-            try fields.encode(error, forKey: .error)
+        case .failure(_, let error): try fields.encode(error, forKey: .error)
         }
     }
 }
@@ -99,14 +103,14 @@ enum Message<Payload: Encodable & Sendable>: Encodable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Wire {
-    func encoded(_ message: Message<some Encodable & Sendable>) throws(JSONRPCError) -> Data { try admitted(JSONRPCError.catching { try encoder.encode(message) }) }
+    func encoded(_ value: some Encodable) throws(JSONRPCError) -> Data { try admitted(JSONRPCError.catching { try encoder.encode(value) }) }
 
     func result(_ id: JSONValue, _ value: some Encodable & Sendable, isChunk: Bool = false) throws(Defect) -> Data {
-        do throws(JSONRPCError) { return try encoded(.result(id: id, value: value, isChunk: isChunk)) } catch { throw Defect(error: error) }
+        try response(Message.result(id: id, value: value, isChunk: isChunk))
     }
 
-    func refusal(_ id: JSONValue, by error: any Error) throws(JSONRPCError) -> Data? {
-        try Fault(error, in: dialect).map { fault throws(JSONRPCError) in try encoded(Message<JSONValue>.failure(id: id, error: fault)) }
+    func response(_ value: some Encodable) throws(Defect) -> Data {
+        do throws(JSONRPCError) { return try encoded(value) } catch { throw Defect(error: error) }
     }
 }
 
@@ -114,4 +118,4 @@ extension JSONDecoder { static var wire: JSONDecoder { JSONDecoder(dateDecodingS
 
 extension JSONEncoder { static var wire: JSONEncoder { JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601) } }
 
-extension KeyedDecodingContainer { fileprivate func stated<Value: Decodable>(_ type: Value.Type, at key: Key) throws(any Error) -> Value? { try contains(key) ? decode(type, forKey: key) : nil } }
+extension KeyedDecodingContainer { func stated<Value: Decodable>(_ type: Value.Type, at key: Key) throws(any Error) -> Value? { try contains(key) ? decode(type, forKey: key) : nil } }

@@ -72,34 +72,24 @@ struct FocusDriver: Sendable {
 
     func focus(
         _ windowID: CGWindowID, of pid: pid_t, through access: WindowAccess, raises: Bool = true, replacing previous: CGWindowID? = nil, handoff: Duration? = nil,
-        options: ProcessSerial.FrontOptions = .causedByUser, clicking: Bool = true, clock: some Clock<Duration> = ContinuousClock()
+        options: ProcessSerial.FrontOptions = .causedByUser, clicking: Bool = true, clock: some Clock<Duration> = ContinuousClock(),
+        validating: @escaping @Sendable (CGWindowID) throws(WindowServerError) -> Void = { _ in }
     ) async throws(WindowServerError) {
         try WindowServerError.checkCancellation()
-        switch pid {
-        case getpid() where try await Self.focusLocal(windowID, raises: raises, options: options.applicationOptions): return
-        default:
-            let serial: ProcessSerial =
-                switch self.serial(pid) {
-                case let serial?: serial
-                case nil: throw .noSuchProcess
-                }
-            try await WindowServerError.catching {
-                try Task.checkCancellation()
-                switch handoff {
-                case let settle?:
-                    switch previous {
-                    case let previous? where previous != windowID: try postKeyFocus(serial, previous, false)
-                    default: ()
-                    }
-                    try await clock.sleep(for: settle)
-                    _ = try access.workers?(pid)
-                    try postKeyFocus(serial, windowID, true)
-                case nil: ()
-                }
-                try Task.checkCancellation()
+        let serial: ProcessSerial =
+            switch self.serial(pid) {
+            case let serial?: serial
+            case nil: throw .noSuchProcess
             }
-            try await access.perform(pid: pid, priority: .high, call: .action) { [focusKeyWindow] () throws(WindowServerError) in
+        func focus() async throws(WindowServerError) {
+            try await access.perform(pid: pid, priority: .high, call: .action) { () throws(WindowServerError) in
+                try WindowServerError.checkCancellation()
+                try validating(windowID)
                 try withTaskCancellationShield { () throws(WindowServerError) in
+                    switch handoff {
+                    case .some: try postKeyFocus(serial, windowID, true)
+                    case nil: ()
+                    }
                     try focusKeyWindow(serial, windowID, options, clicking)
                     switch raises {
                     case true: try access.send(.raise, windowID, pid)
@@ -108,20 +98,24 @@ struct FocusDriver: Sendable {
                 }
             }
         }
-    }
-
-    @MainActor private static func focusLocal(_ id: CGWindowID, raises: Bool, options: NSApplication.ActivationOptions) throws(WindowServerError) -> Bool {
-        try WindowServerError.checkCancellation()
-        return NSApp?.window(withWindowNumber: Int(id)).map { window in
-            let focus: () -> Void =
-                switch raises {
-                case true: { window.makeKeyAndOrderFront(nil) }
-                case false: window.makeKey
+        switch (handoff, previous) {
+        case (let delay?, let old?) where old != windowID:
+            _ = try access.workers?(pid)
+            try validating(old)
+            try validating(windowID)
+            try WindowServerError.checkCancellation()
+            try postKeyFocus(serial, old, false)
+            try await withTaskCancellationShield { () async throws(WindowServerError) in
+                do throws(WindowServerError) {
+                    try await WindowServerError.catching { try await clock.sleep(for: delay) }
+                    try await focus()
+                } catch { throw WindowServerError.unansweredMayHaveRun.adding([error]) }
                 }
-            focus()
-            _ = NSRunningApplication.current.activate(options: options)
-            return true
-        } ?? false
+        case (let delay?, _):
+            try await WindowServerError.catching { try await clock.sleep(for: delay) }
+            try await focus()
+        case (nil, _): try await focus()
+        }
     }
 }
 
@@ -209,13 +203,21 @@ extension ServerConnection {
             case nil: nil
             }
         let options = ProcessSerial.FrontOptions(raisingAllWindows: raisingAllWindows)
-        try await FocusDriver.skyLight.focus(id, of: pid, through: access, raises: raises, replacing: previous, handoff: handoffDelay, options: options, clicking: !isUnclicked, clock: clock)
-        try await verification.confirm(clock: clock) { [self] remaining async throws(WindowServerError) -> Bool in
-            switch await Self.isFrontmost(pid) {
-            case true where try await focusedWindow(through: worker, within: remaining) == id: await Self.isFrontmost(pid)
-            default: false
+        try await FocusDriver.skyLight.focus(id, of: pid, through: access, raises: raises, replacing: previous, handoff: handoffDelay, options: options, clicking: !isUnclicked, clock: clock) { candidate throws(WindowServerError) in
+            switch candidate {
+            case id: _ = try self.currentWindow(matching: target)
+            case _ where try self.window(id: candidate, reading: [])?.ownerPID == pid: ()
+            default: throw .absent
             }
         }
+        do throws(WindowServerError) {
+            try await verification.confirm(clock: clock) { [self] remaining async throws(WindowServerError) -> Bool in
+                switch await Self.isFrontmost(pid) {
+                case true where try await focusedWindow(through: worker, within: remaining) == id: await Self.isFrontmost(pid)
+                default: false
+                }
+            }
+        } catch where error.cause == .cancelled { throw WindowServerError.unansweredMayHaveRun.adding([error]) }
     }
 
     public func activateApplication(
@@ -306,6 +308,6 @@ extension ServerConnection {
             case let window? where window.ownerPID == worker.pid: return window.id
             default: return nil
             }
-        } catch where error == .absent || error.isAbsent || (error == .unanswered && remaining != nil) { return nil }
+        } catch where error.isAbsent || (error.cause == .unanswered && remaining != nil) { return nil }
     }
 }

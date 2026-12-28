@@ -4,11 +4,11 @@ use core::ptr;
 
 use hayro_syntax::page::Page;
 use image::RgbaImage;
-use kurbo::{Affine, Point, Rect, Vec2};
+use kurbo::{Affine, Point, Rect};
 use pixel_diff::{DiffOptions, DiffResult, PixelError, PixelRect, RgbaView};
 
 use super::overlay::Registration;
-use super::{Raster, Renderer, Window, shift, visible};
+use super::{MAX_TILE, Raster, Renderer, Window, shift, visible};
 use crate::{Document, PdfError};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -85,27 +85,27 @@ struct Comparator<'document, 'options> {
     images: [RgbaImage; 2],
     options: &'options DiffOptions,
     local: DiffOptions,
+    radius: u32,
 }
 
 impl<'document, 'options> Comparator<'document, 'options> {
-    fn new([before, after]: [&'document Document; 2], raster: &Raster, options: &'options DiffOptions, tile: Option<NonZero<u16>>) -> Result<Self, PdfError> {
-        let edge = tile.map_or(raster.tile, |tile| tile.saturating_add(u16::from(!options.include_aa) * 2 * ANTIALIASING_RADIUS));
+    fn new([before, after]: [&'document Document; 2], raster: &Raster, options: &'options DiffOptions, tile: Option<u16>, radius: u16) -> Result<Self, PdfError> {
         let render = |document| Renderer::new(document, raster).map(|mut renderer| {
-            renderer.tile = edge;
+            renderer.tile = tile.and_then(|edge| NonZero::new(edge + 2 * radius)).unwrap_or(renderer.tile);
             renderer
         });
         Ok(Self {
             before: render(before)?,
             after: (!ptr::eq(before.as_ref(), after.as_ref())).then(|| render(after)).transpose()?,
-            images: [const { RgbaImage::new(0, 0) }; 2],
+            images: [RgbaImage::default(), RgbaImage::default()],
             options,
             local: DiffOptions { compute_ssim: false, ..options.clone() },
+            radius: radius.into(),
         })
     }
 
     fn compare(&mut self, pair: &Pair<'document>, core: PixelRect) -> Result<Difference, PdfError> {
-        let radius = u32::from(u16::from(!self.options.include_aa) * ANTIALIASING_RADIUS);
-        let buffered = surrounding(core, pair.window.extent, radius);
+        let buffered = surrounding(core, pair.window.extent, self.radius);
         let interior = PixelRect::new(core.x - buffered.x, core.y - buffered.y, core.width, core.height);
         let window = Window { origin: pair.window.origin + shift([buffered.x, buffered.y]), extent: [buffered.width, buffered.height] };
         let [(before, initial, initial_bounds), (after, revised, revised_bounds)] = pair.pages;
@@ -165,7 +165,7 @@ pub fn differences<'document, 'area, 'options, I>(
     options: &'options DiffOptions,
 ) -> Result<impl Iterator<Item = Result<Difference, PdfError>> + use<'document, 'area, 'options, I>, PdfError>
 where I: IntoIterator<Item = Comparison<'area>> {
-    Ok(compare(documents, comparisons, raster, options, None)?.map(|result| result.map(|(_, difference)| difference)))
+    Ok(compare(documents, comparisons, raster, options, false)?.map(|result| result.map(|(_, difference)| difference)))
 }
 
 pub fn difference_tiles<'document, 'area, 'options, I>(
@@ -175,7 +175,7 @@ pub fn difference_tiles<'document, 'area, 'options, I>(
     options: &'options DiffOptions,
 ) -> Result<impl Iterator<Item = Result<(usize, Difference), PdfError>> + use<'document, 'area, 'options, I>, PdfError>
 where I: IntoIterator<Item = Comparison<'area>> {
-    compare(documents, comparisons, raster, options, Some(raster.tile))
+    compare(documents, comparisons, raster, options, true)
 }
 
 fn compare<'document, 'area, 'options, I>(
@@ -183,10 +183,12 @@ fn compare<'document, 'area, 'options, I>(
     comparisons: I,
     raster: &Raster,
     options: &'options DiffOptions,
-    tile: Option<NonZero<u16>>,
+    tiled: bool,
 ) -> Result<impl Iterator<Item = Result<(usize, Difference), PdfError>> + use<'document, 'area, 'options, I>, PdfError>
 where I: IntoIterator<Item = Comparison<'area>> {
-    let mut comparator = Comparator::new(documents, raster, options, tile)?;
+    let radius = u16::from(tiled && !options.include_aa) * ANTIALIASING_RADIUS;
+    let tile = tiled.then(|| raster.tile.get().min(MAX_TILE.get() - 2 * radius));
+    let mut comparator = Comparator::new(documents, raster, options, tile, radius)?;
     let density = comparator.before.density;
     let mut requests = comparisons.into_iter().enumerate();
     let mut active = (0, None, windows([0; 2], tile));
@@ -207,14 +209,14 @@ where I: IntoIterator<Item = Comparison<'area>> {
     }))
 }
 
-fn windows([width, height]: [u32; 2], tile: Option<NonZero<u16>>) -> impl Iterator<Item = PixelRect> {
-    let stride = |extent| tile.map_or(extent, |edge| u32::from(edge.get())).max(1);
+fn windows([width, height]: [u32; 2], tile: Option<u16>) -> impl Iterator<Item = PixelRect> {
+    let stride = move |extent| tile.map_or(extent, u32::from).max(1);
     let axis = move |extent| (0..extent).step_by(stride(extent) as usize).map(move |start| (start, stride(extent).min(extent - start)));
     axis(height).flat_map(move |(y, height)| axis(width).map(move |(x, width)| PixelRect::new(x, y, width, height)))
 }
 
 fn surrounding(PixelRect { x, y, width, height }: PixelRect, [columns, rows]: [u32; 2], radius: u32) -> PixelRect {
-    let axis = |start: u32, span, end| {
+    let axis = |start: u32, span: u32, end: u32| {
         let offset = start.saturating_sub(radius);
         (offset, (start + span).saturating_add(radius).min(end) - offset)
     };

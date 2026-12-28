@@ -1,4 +1,5 @@
 import { Match, Option, Schema, Struct } from 'effect';
+import { AppleEventValue } from '#/application/apple-event';
 import { Shortcut } from '#/interface/shortcut';
 import { omitDefault } from '#/omit-default';
 
@@ -8,11 +9,16 @@ import { omitDefault } from '#/omit-default';
 
 const Point = Schema.Tuple([Schema.Finite, Schema.Finite]);
 const Frame = Schema.Tuple([Point, Point]);
-const Scalar = Schema.Union([Schema.Boolean, Schema.Finite, Schema.String, Frame, Schema.Struct({ date: Schema.String })]);
+const Scalar = Schema.Union([Schema.Boolean, Schema.Finite, Schema.String, Frame, Schema.Struct({ date: AppleEventValue.Timestamp })]);
+const Unsigned = Schema.String.check(Schema.makeFilter((text) => /^(?:0|[1-9][0-9]{0,19})$/v.test(text) && BigInt(text) <= 2n ** 64n - 1n, { expected: 'unsigned 64-bit decimal string' }));
+const Integer = Schema.String.check(Schema.makeFilter((text) => /^(?:0|-?[1-9][0-9]{0,18})$/v.test(text) && BigInt.asIntN(64, BigInt(text)).toString() === text, { expected: 'signed 64-bit decimal string' }));
 const scalars = Schema.TaggedUnion({
     bool: { value: Schema.Boolean },
     real: { value: Schema.Finite },
-    ...Struct.Record(['integer', 'unsigned', 'text', 'date', 'url', 'data'], { value: Schema.String }),
+    integer: { value: Integer },
+    unsigned: { value: Unsigned },
+    ...Struct.Record(['text', 'url', 'data'], { value: Schema.String }),
+    date: { value: AppleEventValue.Timestamp },
     ...Struct.Record(['point', 'size'], { value: Point }),
     rect: { value: Frame },
     color: Struct.Record(['red', 'green', 'blue', 'alpha'], Schema.Finite),
@@ -31,7 +37,7 @@ type AttributeValue<Reference> =
 const attributeValue = <Reference>(reference: Schema.Codec<Reference>): Schema.Codec<AttributeValue<Reference>> => {
     const nested = Schema.suspend((): Schema.Codec<AttributeValue<Reference>> => value);
     const fields = Schema.Record(Schema.String, nested);
-    const runs = Schema.Struct({ range: Schema.Tuple([Schema.Natural, Schema.Natural]), attributes: fields }).pipe(Schema.Array);
+    const runs = Schema.Struct({ range: Schema.Tuple([Schema.Natural, Schema.Natural]).annotate({ description: 'UTF-16 location and length of the run.' }), attributes: fields }).pipe(Schema.Array);
     const value: Schema.Codec<AttributeValue<Reference>> = Schema.Union([
         scalars,
         Schema.TaggedStruct('element', { id: reference }),
@@ -47,7 +53,7 @@ const AttributeValue = attributeValue(Schema.Int);
 
 const Ref = Schema.Natural;
 const Locator = Schema.String;
-const TextRange = Schema.Struct({ location: Schema.Natural, length: Schema.Natural });
+const TextRange = Schema.Struct({ location: Schema.Natural, length: Schema.Natural }).annotate({ description: 'UTF-16 location and length.' });
 const WindowNumber = Schema.Finite.check(Schema.isUint32());
 const runs = Schema.Struct({ range: TextRange, text: Schema.String, attributes: Schema.Record(Schema.String, AttributeValue), frame: Schema.optionalKey(Frame) }).pipe(Schema.Array, Schema.optionalKey);
 const description = {
@@ -131,6 +137,7 @@ const InterfaceElement = Object.assign(Schema.TaggedUnion({ container: { ...cont
     Ref,
     Scalar,
     TextRange,
+    Unsigned,
     textOf: Match.type<typeof AttributeValue.Type | undefined>().pipe(
         Match.when({ _tag: 'text' }, ({ value }) => Option.some(value)),
         Match.when({ _tag: 'attributedText' }, ({ value }) => Option.some(value.text)),

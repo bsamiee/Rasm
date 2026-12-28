@@ -152,6 +152,7 @@ extension OverlaySchedule {
         var id: Overlay.Presentation.ID { request.id }
         var overlay: Overlay { request.overlay }
         var isLive: Bool { presence != nil }
+        var awaitsPresentation: Bool { presence?.isPresented == false }
         var isAnimated: Bool { handoff != .cut && (stage.leaving?.animated ?? request.animated) }
 
         var handoff: Overlay.Handoff? {
@@ -192,7 +193,8 @@ extension OverlaySchedule {
         case submit(Request)
         case host(Host)
         case presented(Overlay.Presentation.ID)
-        case removed(Overlay.Presentation.ID, reason: Overlay.EndReason? = nil)
+        case removed(Overlay.Presentation.ID)
+        case terminated([Overlay.Presentation.ID], Overlay.EndReason)
         case exposed(Overlay.Presentation.ID, Exposure)
         case hovered(Overlay.Presentation.ID, Bool)
         case readingHeld(Overlay.Presentation.ID, Bool)
@@ -328,12 +330,11 @@ extension OverlaySchedule {
         case .submit(let request): return submit(request)
         case .host(let next): return enter(next)
         case .presented(let id):
-            let presented = entries[id: id].flatMap { $0.presence?.isPresented == false ? $0.request : nil }
+            let presented = entries[id: id].flatMap { $0.awaitsPresentation ? $0.request : nil }
             entries[id: id]?.presence?.isPresented = true
             return presented.map { [.publish(.presented(id, in: $0.overlay.lane))] } ?? []
-        case .removed(let id, let reason):
-            let closed = reason.map { withdraw(id, reason: $0, animated: false) } ?? []
-            return closed + remove(id)
+        case .removed(let id): return remove(id)
+        case .terminated(let ids, let reason): return ids.flatMap { withdraw($0, reason: reason, animated: false) + remove($0) }
         case .exposed(let id, let exposure):
             entries[id: id]?.exposure = exposure
             return exposure.acceptsInput ? [] : disarm(id)

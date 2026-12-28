@@ -72,21 +72,22 @@ public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID
         let grid = theme.grid
         let columns = GridArrangement(width: width, metrics: grid).columns
         let ids = items.map(\.id)
-        let current = selectionModel
-        let reconcile = { commit(current) }
+        let current = model(for: selection)
+        let reconcile = { commit(model(for: selection)) }
         ScrollView {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: grid.spacing), count: columns), spacing: grid.spacing) {
                 ForEach(items) { item in tile(item, isSelected: current.ids.contains(item.id)) }
             }.scrollTargetLayout().onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }.contentShape(.rect).marqueeSelection(
-                selection: Binding(get: { selection }, set: { chosen in change { $0.replace(with: chosen, in: ids) } }), itemFrames: frames, isEnabled: count.upperBound > 1,
+                selection: Binding(get: { model(for: selection).ids }, set: { chosen in commit(model(for: chosen)) }), itemFrames: frames, isEnabled: count.upperBound > 1,
                 shouldBegin: { point in !frames().contains { $0.frame.contains(point) } })
         }.concentricScrollIndicators().scrollBounceBehavior(.basedOnSize).scrollPosition($position).onScrollTargetVisibilityChange(idType: Item.ID.self) { ids in
             visibleRows = max(1, ids.count / columns)
         }.focusable(isEnabled && !items.isEmpty).focused($isFocused).focusEffectDisabled().onKeyPress(keys: RovingDelta.keys, phases: [.down, .repeat]) { press in navigate(press, columns: columns) }
             .onKeyPress(keys: [.return], phases: .down) { press in press.heldModifiers.isEmpty ? openSelection() : .ignored }.onCommand(
                 #selector(NSResponder.selectAll(_:)), perform: isEnabled && count.upperBound > 1 ? { change { $0.selectAll(in: ids) } } : nil
-            ).onChange(of: ids, initial: true, reconcile).onChange(of: count, reconcile).onChange(of: selection, reconcile).onAppear(perform: reveal).offersReload().accessibilityElement(
-                children: .contain)
+            ).onChange(of: ids, initial: true, reconcile).onChange(of: count, reconcile).onChange(of: selection, reconcile).onAppear {
+                firstSelection.map { position.scrollTo(id: $0, anchor: .center) }
+            }.offersReload().accessibilityElement(children: .contain)
     }
 
     private func tile(_ item: Item, isSelected: Bool) -> some View {
@@ -106,10 +107,10 @@ public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID
         return items.enumerated().map { index, item in (item.id, arrangement.frame(at: index, layoutDirection: layoutDirection)) }
     }
 
-    private var selectionModel: SelectionModel<Item.ID> { SelectionModel(selection, in: items.lazy.map(\.id), anchor: anchor, focus: highlighted, count: count) }
+    private func model(for ids: Set<Item.ID>) -> SelectionModel<Item.ID> { SelectionModel(ids, in: items.lazy.map(\.id), anchor: anchor, focus: highlighted, count: count) }
 
     private func change(_ edit: (inout SelectionModel<Item.ID>) -> Void) {
-        var model = selectionModel
+        var model = model(for: selection)
         edit(&model)
         commit(model)
     }
@@ -120,7 +121,7 @@ public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID
     }
 
     @discardableResult private func openSelection() -> KeyPress.Result {
-        let chosen = selectionModel.ids
+        let chosen = model(for: selection).ids
         switch open {
         case let open? where isEnabled && !chosen.isEmpty:
             open(chosen)
@@ -129,14 +130,7 @@ public struct SelectableGrid<Item: Identifiable, Cell: View>: View where Item.ID
         }
     }
 
-    private var firstSelection: Item.ID? { items.lazy.map(\.id).first(where: selectionModel.ids.contains) }
-
-    private func reveal() {
-        switch firstSelection {
-        case let id?: position.scrollTo(id: id, anchor: .center)
-        case nil: ()
-        }
-    }
+    private var firstSelection: Item.ID? { items.lazy.map(\.id).first(where: model(for: selection).ids.contains) }
 
     private func choose(_ id: Item.ID, modifiers: EventModifiers) {
         isFocused = true

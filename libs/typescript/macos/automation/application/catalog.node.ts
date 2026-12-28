@@ -110,6 +110,7 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>({
         Stream.runForEach((instances) => SubscriptionRef.update(urlsByInstance, HashMap.setMany(instances.entries.map(({ instance, url }): readonly [string, URL] => [instance, url])))),
         Effect.forkScoped({ startImmediately: true }),
     );
+    const identifyInstallations = (offered: readonly Installation[]) => Effect.flatMap(client.installed.get, ({ installations }) => list(offered, [...installations, ...offered]));
     const find = Effect.fnUntraced(function* (query: string, prefer?: HashSet.HashSet<string>) {
         const [{ entries, byBundle }, { installations }, instances, urls] = yield* Effect.all([SubscriptionRef.get(state), client.installed.get, client.instances.get, SubscriptionRef.get(urlsByInstance)]);
         const identifyFound = (unlisted: readonly Installation[]) => list(unlisted, [...installations, ...unlisted]);
@@ -138,6 +139,7 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>({
         entries: Effect.map(SubscriptionRef.get(state), Struct.get('entries')),
         byBundle: Effect.map(SubscriptionRef.get(state), Struct.get('byBundle')),
         changes: Stream.map(SubscriptionRef.changes(state), Struct.get('entries')),
+        identifyInstallations,
         find,
         findUnclaimed: Effect.fnUntraced(function* (query: string, prefer?: HashSet.HashSet<string>) {
             const application = yield* find(query, prefer);

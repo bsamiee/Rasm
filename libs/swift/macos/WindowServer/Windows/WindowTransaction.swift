@@ -72,7 +72,14 @@ final class WindowTransaction: Sendable {
                 case .alpha(let window, let alpha): (window, alpha)
                 case .transform, .order, .shape, .cornerRadius, .level: nil
                 }
-            }.uniqued(on: \.window).filter { $0.alpha < 1 && WindowRecord.owner(of: $0.window, on: connection) == connection }
+            }.uniqued(on: \.window).filter { entry in
+                switch entry.alpha {
+                case ..<1 where WindowRecord.owner(of: entry.window, on: connection) == connection:
+                    var opaque = true
+                    return unsafe SLSGetWindowOpacity?(connection, entry.window, &opaque) != .success || opaque
+                default: return false
+                }
+            }
             let failure = translucent.enumerated().firstNonNil { offset, entry -> (Int, CGError)? in
                 switch SLSSetWindowOpacity?(connection, entry.window, false) ?? CGError.notImplemented {
                 case .success: nil

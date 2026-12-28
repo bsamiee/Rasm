@@ -1,6 +1,5 @@
 internal import Algorithms
 public import CoreGraphics
-internal import OrderedCollections
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -74,24 +73,15 @@ public enum RovingFocus: Sendable {
 
     // --- [ONE_DIMENSIONAL]
 
-    public static func step<ID: Equatable>(in eligible: [ID], current: ID?, offset: Int, boundary: RovingBoundary = .clamp) -> ID? {
-        step(in: eligible, from: current.flatMap(eligible.firstIndex(of:)), by: offset, boundary: boundary)
-    }
-
-    static func step<ID: Hashable>(in eligible: OrderedSet<ID>, current: ID?, offset: Int, boundary: RovingBoundary = .clamp) -> ID? {
-        step(in: eligible, from: current.flatMap(eligible.firstIndex(of:)), by: offset, boundary: boundary)
-    }
-
-    static func step(in eligible: Range<Int>, current: Int?, offset: Int, boundary: RovingBoundary) -> Int? {
-        step(in: eligible, from: current.flatMap { eligible.contains($0) ? eligible.index(eligible.startIndex, offsetBy: $0 - eligible.lowerBound) : nil }, by: offset, boundary: boundary)
-    }
-
-    private static func step<Items: RandomAccessCollection>(in eligible: Items, from origin: Items.Index?, by offset: Int, boundary: RovingBoundary) -> Items.Element? {
-        origin.map { origin in
+    public static func step<ID: Equatable>(in eligible: some RandomAccessCollection<ID>, current: ID?, offset: Int, boundary: RovingBoundary = .clamp) -> ID? {
+        switch current.flatMap(eligible.firstIndex(of:)) {
+        case let origin?:
             let start = eligible.distance(from: eligible.startIndex, to: origin)
             let destination = index(advancing: start, count: eligible.count, by: offset, boundary: boundary)
             return eligible[eligible.index(eligible.startIndex, offsetBy: destination)]
-        } ?? (offset < 0 ? eligible.last : eligible.first)
+        case nil where offset < 0: return eligible.last
+        case nil: return eligible.first
+        }
     }
 
     public static func reconcile<ID: Hashable>(in eligible: [ID], current: ID?, previousOrder: [ID] = []) -> ID? {

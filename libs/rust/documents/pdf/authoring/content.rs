@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use fast_image_resize::Resizer;
 use fontdb::{Database, Family, Source};
+use hayro_syntax::LoadPdfError;
 use krilla::Data;
 use krilla::color::separation::{self, SeparationColorant, SeparationSpace};
 use krilla::color::{self, cmyk, rgb};
@@ -12,7 +13,7 @@ use krilla::geom::{self, PathBuilder, Transform};
 use krilla::image::Image;
 use krilla::num::NormalizedF32;
 use krilla::paint::{Fill, FillRule, LineCap, LineJoin, Paint, Stroke, StrokeDash};
-use krilla::pdf::PdfDocument;
+use krilla::pdf::{Pdf, PdfDocument};
 use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph, Tag};
 use krilla_svg::{SurfaceExt as _, SvgSettings};
@@ -34,7 +35,7 @@ use validated::Validated;
 use super::Options;
 use super::rasters::{self, Raster};
 use crate::document::per_point;
-use crate::{Document, PdfError, Subject};
+use crate::{PdfError, Subject};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -292,7 +293,11 @@ fn placed(surface: &mut Surface<'_>, content: &Content, placement: Placement, op
             enclosed(surface, placement, opacity, |marked| marked.draw_image(image, unit));
         }
         Content::Pdf { bytes, page } => {
-            let (source, count) = drawing.documents.get(bytes, |bytes| Document::from_data(Arc::new(bytes.clone()).into(), None)?.embedded())?;
+            let (source, count) = drawing.documents.get(bytes, |bytes| {
+                let source = Pdf::new(Arc::new(Arc::clone(bytes))).map_err(|_| PdfError::Load(LoadPdfError::Invalid))?;
+                let count = source.pages().len();
+                Ok((PdfDocument::new(Arc::new(source)), count))
+            })?;
             (*page < *count).ok_or(PdfError::Page { index: *page, count: *count })?;
             enclosed(surface, placement, opacity, |marked| marked.draw_pdf_page(source, unit, *page));
         }

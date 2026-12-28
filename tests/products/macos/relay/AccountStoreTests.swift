@@ -97,7 +97,7 @@ private actor InMemoryClient: ProviderClient {
 
     static func store(
         _ emails: [String], active: String? = nil, usage: AccountUsage = AccountUsage(observedAt: .testEpoch), signsInAs: String? = nil, refusesWrites: Bool = false, concurrentReads: Int = 2,
-        tracer: any Tracer = NoOpTracer(), clock: any Clock<Duration> = SuspendingClock(), folder: URL,
+        tracer: any Tracer = NoOpTracer(), clock: some Clock<Duration> = SuspendingClock(), folder: URL,
         readUsage: @escaping @Sendable (UUID) async throws -> AccountUsage = { _ in AccountUsage(observedAt: .testEpoch) }, _ body: (Running) async throws -> Void
     ) async throws {
         let models = try emails.map { email in AccountModel(Account(id: UUID(), provider: .claude, identity: try identity(email)), usage: usage) }
@@ -107,7 +107,8 @@ private actor InMemoryClient: ProviderClient {
             try models.map { model in (LoginStore.saved(model.id), SignedIn(identity: model.account.identity)) }
             + (active.map { email in [(.active, SignedIn(identity: try identity(email), renewed: .testEpoch))] } ?? [])
         let client = InMemoryClient(Dictionary(uniqueKeysWithValues: logins), signsInAs: try signsInAs.map(identity), refusesWrites: refusesWrites, readUsage: readUsage)
-        let store = AccountStore(state: folder, concurrentReads: concurrentReads, tracer: tracer, now: { .testEpoch })
+        let start = clock.now
+        let store = AccountStore(state: folder, concurrentReads: concurrentReads, tracer: tracer, now: { .testEpoch.addingTimeInterval(start.duration(to: clock.now) / .seconds(1)) })
         let conditions = AsyncStream<RefreshSchedule.Conditions>.makeStream()
         let work = Task { await store.run(clients: { [client] }, conditions: conditions.stream, clock: clock) }
         defer {
@@ -231,18 +232,21 @@ private actor InMemoryClient: ProviderClient {
 
     @Test func failedReadAndPassedResetRestBeforeTheNextAttempt() async throws {
         let (pauses, pause) = Call<Duration, Void>.held()
+        let (requests, request) = Call<UUID, AccountUsage>.held()
         let observedAt = Date.testEpoch - 100
         let passed = AccountUsage(windows: [try RateLimitWindow(kind: .weekly, percent: 40, resetsAt: .testEpoch - 50, observedAt: observedAt)], observedAt: observedAt)
         try await confirmation { read in
-            @Sendable func readUsage(_: UUID) throws -> AccountUsage {
+            @Sendable func readUsage(_ id: UUID) async throws -> AccountUsage {
                 read()
-                throw AccountError.usageUnavailable(.claude)
+                return try await request(id)
             }
             try await Running.store(["ada"], active: "ada", usage: passed, clock: HeldClock(pause: pause), folder: TemporaryFolder.current.url, readUsage: readUsage) { running in
-                let account = try running.account("ada")
+                var waits = pauses.makeAsyncIterator()
                 running.conditions.yield(.init(displayIsAwake: true, networkIsReachable: true, savesEnergy: false))
-                await Running.until { account.failure != nil && account.running == nil }
-                let rest = await pauses.first { @Sendable wait in wait.input == RefreshSchedule.spacing.active }?.input
+                let attempt = try #require(await requests.first { @Sendable _ in true })
+                _ = try #require(await waits.next())
+                attempt.refuse(AccountError.usageUnavailable(.claude))
+                let rest = try #require(await waits.next()).input
                 expectNoDifference(rest, RefreshSchedule.spacing.active)
             }
         }

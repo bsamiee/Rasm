@@ -1,7 +1,7 @@
 use core::cell::OnceCell;
 use core::{iter, mem};
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hayro_syntax::object::dict::keys::{
     A, ACTUAL_TEXT, ALT, C, E, K, LANG, MCID, NUMS, OBJ, OBJR, P, PARENT_TREE, PG, R, ROOT, S, STRUCT_ELEM, STRUCT_PARENT, STRUCT_PARENTS, STRUCT_TREE_ROOT, T, TYPE,
@@ -84,7 +84,12 @@ struct Draft<'tree, 'document> {
     tree: &'tree Tree<'document>,
     objects: BTreeMap<ObjectId, Object>,
     parents: HashMap<ObjectId, ObjectId>,
-    number_slots: OnceCell<HashMap<i64, Slot>>,
+    number_slots: OnceCell<ParentSlots>,
+}
+
+struct ParentSlots {
+    slots: HashMap<i64, Slot>,
+    shared: HashSet<ObjectId>,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -172,7 +177,7 @@ impl<'document> Tree<'document> {
     }
 }
 
-fn child_objects<'held>(structure: &'held lopdf::Document, properties: &'held Dictionary) -> Result<&'held [Object], lopdf::Error> {
+pub(crate) fn child_objects<'held>(structure: &'held lopdf::Document, properties: &'held Dictionary) -> Result<&'held [Object], lopdf::Error> {
     let Some(value) = properties.as_hashmap().get(K) else { return Ok(&[]) };
     Ok(match resolved(structure, value)? {
         Object::Array(items) => items,
@@ -186,7 +191,7 @@ fn children<'held>(structure: &'held lopdf::Document, properties: &'held Diction
     child_objects(structure, properties)?.iter().map(|value| child(structure, page, value)).collect()
 }
 
-fn child<'held>(structure: &'held lopdf::Document, page: Option<ObjectId>, value: &'held Object) -> Result<Child<'held>, lopdf::Error> {
+pub(crate) fn child<'held>(structure: &'held lopdf::Document, page: Option<ObjectId>, value: &'held Object) -> Result<Child<'held>, lopdf::Error> {
     let (id, value) = structure.dereference(value)?;
     match value {
         Object::Integer(mcid) => Ok(Child::Marked { page, stream: None, stream_owner: None, mcid: u32::try_from(*mcid)? }),
@@ -228,7 +233,7 @@ impl Draft<'_, '_> {
             Change::Properties { element, patch } => {
                 let tree = self.tree;
                 tree.get(element).ok_or(RemediationError::Element(element))?;
-                let properties = self.stage(element)?.as_dict_mut()?;
+                let properties = stage(tree, &mut self.objects, element)?.as_dict_mut()?;
                 patch.into_iter().try_for_each(|(key, object)| {
                     let value = resolved(tree.structure, &object)?;
                     let remove = value.is_null();
@@ -262,7 +267,7 @@ impl Draft<'_, '_> {
         let child = children.remove(position);
         self.splice(source, children, (parent, slot), child)?;
         (source != parent).then(|| -> Result<(), RemediationError> {
-            self.stage(element)?.as_dict_mut()?.set(P, parent);
+            stage(self.tree, &mut self.objects, element)?.as_dict_mut()?.set(P, parent);
             self.parents.insert(element, parent);
             Ok(())
         }).transpose().map(|_| ())
@@ -317,19 +322,6 @@ impl Draft<'_, '_> {
         self.install(destination, children)
     }
 
-    fn stage(&mut self, id: ObjectId) -> Result<&mut Object, lopdf::Error> {
-        Ok(match self.objects.entry(id) {
-            std::collections::btree_map::Entry::Occupied(staged) => staged.into_mut(),
-            std::collections::btree_map::Entry::Vacant(staged) => {
-                let original = match id == self.tree.root {
-                    true => Object::Dictionary(self.tree.properties.clone()),
-                    false => self.tree.structure.get_object(id)?.clone(),
-                };
-                staged.insert(original)
-            }
-        })
-    }
-
     fn children(&self, id: ObjectId) -> Result<&[Object], RemediationError> {
         let properties = match self.objects.get(&id) {
             Some(value) => value.as_dict()?,
@@ -346,19 +338,22 @@ impl Draft<'_, '_> {
                 (false, 0 | 1) => children.pop(),
                 (false, _) => Some(Object::Array(children)),
             };
-            place(self.stage(id)?.as_dict_mut()?, K, value);
+            place(stage(self.tree, &mut self.objects, id)?.as_dict_mut()?, K, value);
             Ok(())
         }).transpose().map(|_| ())
     }
 
     fn set_owner(&mut self, key: i64, mcid: Option<usize>, source: ObjectId, destination: ObjectId) -> Result<(), RemediationError> {
         let structure = self.tree.structure;
-        let Slot { leaf, list, index } = *self.number_slots.get_or_try_init(|| number_slots(structure, self.tree.properties.get(PARENT_TREE)?))?
-            .get(&key).ok_or(RemediationError::Owner { element: source, key })?;
+        let parents = self.number_slots.get_or_try_init(|| number_slots(structure, self.tree.properties.get(PARENT_TREE)?))?;
+        let Slot { leaf, list, index } = *parents.slots.get(&key).ok_or(RemediationError::Owner { element: source, key })?;
+        let shared = &parents.shared;
+        let objects = &mut self.objects;
+        let tree = self.tree;
         let list = match (leaf, list) {
-            (_, Some(id)) => self.stage(id)?.as_array_mut()?,
-            (Some(id), None) => self.stage(id)?.as_dict_mut()?.get_mut(NUMS)?.as_array_mut()?,
-            (None, None) => self.stage(self.tree.root)?.as_dict_mut()?.get_mut(PARENT_TREE)?.as_dict_mut()?.get_mut(NUMS)?.as_array_mut()?,
+            (_, Some(id)) => stage(tree, objects, id)?.as_array_mut()?,
+            (Some(id), None) => stage(tree, objects, id)?.as_dict_mut()?.get_mut(NUMS)?.as_array_mut()?,
+            (None, None) => stage(tree, objects, tree.root)?.as_dict_mut()?.get_mut(PARENT_TREE)?.as_dict_mut()?.get_mut(NUMS)?.as_array_mut()?,
         };
         let value = list.get_mut(index).ok_or(RemediationError::Owner { element: source, key })?;
         let edit = |owner: Option<&mut Object>| {
@@ -368,12 +363,31 @@ impl Draft<'_, '_> {
         };
         match mcid {
             None => edit(Some(value)),
-            Some(mcid) => edit(match structure.dereference(value)?.0 {
-                Some(id) => self.stage(id)?.as_array_mut()?.get_mut(mcid),
-                None => value.as_array_mut()?.get_mut(mcid),
-            }),
+            Some(mcid) => match structure.dereference(value)? {
+                (Some(id), owner) if shared.contains(&id) => {
+                    let mut detached = owner.as_array()?.clone();
+                    edit(detached.get_mut(mcid))?;
+                    *value = Object::Array(detached);
+                    Ok(())
+                }
+                (Some(id), _) => edit(stage(tree, objects, id)?.as_array_mut()?.get_mut(mcid)),
+                (None, _) => edit(value.as_array_mut()?.get_mut(mcid)),
+            },
         }
     }
+}
+
+fn stage<'draft>(tree: &Tree<'_>, objects: &'draft mut BTreeMap<ObjectId, Object>, id: ObjectId) -> Result<&'draft mut Object, lopdf::Error> {
+    Ok(match objects.entry(id) {
+        std::collections::btree_map::Entry::Occupied(staged) => staged.into_mut(),
+        std::collections::btree_map::Entry::Vacant(staged) => {
+            let original = match id == tree.root {
+                true => Object::Dictionary(tree.properties.clone()),
+                false => tree.structure.get_object(id)?.clone(),
+            };
+            staged.insert(original)
+        }
+    })
 }
 
 fn permitted(tree: &Tree<'_>, key: &[u8], object: &Object, value: &Object) -> Result<bool, lopdf::Error> {
@@ -402,12 +416,18 @@ fn ordered(children: &[Object], positions: Vec<usize>) -> Option<Vec<Object>> {
     }).collect()
 }
 
-fn number_slots(structure: &lopdf::Document, root: &Object) -> Result<HashMap<i64, Slot>, lopdf::Error> {
-    let mut found = HashMap::new();
+fn number_slots(structure: &lopdf::Document, root: &Object) -> Result<ParentSlots, lopdf::Error> {
+    let mut slots = HashMap::new();
+    let mut seen = HashSet::new();
+    let mut shared = HashSet::new();
     leaves(structure, Some(root), Kind::Numbers).try_for_each(|entry| {
         let entry = entry?;
-        let key = entry.key.as_i64()?;
-        found.insert(key, entry.slot).map_or(Ok(()), |_| Err(lopdf::Error::Syntax("repeated parent-tree key".to_owned())))
+        slots.insert(entry.key.as_i64()?, entry.slot);
+        match structure.dereference(entry.value) {
+            Ok((Some(id), Object::Array(_))) if !seen.insert(id) => { shared.insert(id); }
+            _ => (),
+        }
+        Ok::<_, lopdf::Error>(())
     })?;
-    Ok(found)
+    Ok(ParentSlots { slots, shared })
 }

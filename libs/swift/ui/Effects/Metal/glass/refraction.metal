@@ -44,7 +44,7 @@ struct Drop_hit {
             const float4 color = cubic_bspline_taps(read, (position - at.site.bounds.xy) / at.site.extent() * size - 0.5F, bool2(true));
             return float4(gamut_decoded(color.rgb, at.site.encoding), color.a);
         };
-        const bool filtered = !metal::is_null_texture(image) && image.get_num_mip_levels() > 1U;
+        const bool filtered = at.layer.stored && !metal::is_null_texture(image) && image.get_num_mip_levels() > 1U;
         return radius <= 0.0F ? tap(position) : filtered ? pyramid() : optical_frost(tap, position, radius);
     };
 }
@@ -92,8 +92,8 @@ struct Drop_hit {
     const float hidden = rib.z * steepness * steepness;
     const Lens_surface surface{safe_normalize(float3(-across * rib.x * steepness, 1.0F)), shaped * record.glass.thickness * rib.y};
     const float2 smear = along * record.glass.frost * shaped;
-    const float index = record.glass.lens.reference();
-    const float strayed = metal::sqrt(hidden) * (index - 1.0F) * (surface.height / index + record.glass.lift);
+    const auto stray = Glass_ray::through(safe_normalize(float3(metal::sqrt(hidden), 0.0F, 1.0F)), record.glass.lens.reference());
+    const float strayed = stray.offset(surface.height, record.glass.lift).x;
     const float2 cross = across * metal::length(float2(record.glass.frost * record.cross_blur * shaped, strayed));
     const float shade = metal::mix(record.valley, 1.0F, rib.y);
     const auto content = [=](const float2 position) {

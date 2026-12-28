@@ -153,7 +153,7 @@ const view = (render?: (target: ApplicationInterface, id: string) => Effect.Effe
                 const mode: Capture['mode'] = duration === undefined ? { _tag: 'still', annotations: labels, text } : { _tag: 'recording', keyFrameLimit: keyFrameLimit ?? keyFrames, duration, ...recorded };
                 const { frames, ...outcome } = yield* client.capture({ instance, source, longestSide: Option.some(longestSide), mode });
                 const state = Option.match((yield* client.instances.get).get(instance), { onNone: () => before, onSome: Struct.get('state') });
-                return { instance, frames: yield* ShownImages.show(source, frames, { instance, state, before }), ...outcome, ...recorded };
+                return { instance, frames: yield* ShownImages.show(source, frames, { instance, state, before }), ...outcome, ...(frames.some(Result.isSuccess) && recorded) };
             }),
             { concurrency: 'unbounded' },
         );

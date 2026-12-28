@@ -234,7 +234,7 @@ extension ApplicationSession {
                         let plans: [CapturePlan] =
                             switch requested {
                             case .some: []
-                            case nil: try await capturePlan(options.source, showing: hasOpenMenus(), content: content).map { plan throws(AutomationError) in try plan.get() }
+                            case nil: try await capturePlan(options.source, showing: true, content: content).map { plan throws(AutomationError) in try plan.get() }
                             }
                         let windows = requested ?? Array(plans.flatMap(\.windows).uniqued())
                         let label = "\(SCStream.self) of \(windows.map { number in "window \(number)" }.formatted(.list(type: .and)))"

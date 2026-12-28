@@ -51,7 +51,7 @@ extension ActionStep {
     func requireAccessibility(through policy: ActionPolicy) throws(AutomationError) {
         switch InputRoute.Kind.allowed(from: from, through: policy.through).contains(.accessibility) {
         case true: ()
-        case false: throw .undelivered(routes: [.accessibility(.refused)])
+        case false: throw .undelivered(routes: [])
         }
     }
 
@@ -60,7 +60,7 @@ extension ActionStep {
     ) async throws(AutomationError) -> StepOutcome {
         let allowed = InputRoute.Kind.allowed(from: from, through: environment.policy.through)
         switch (from, allowed.isEmpty) {
-        case (.source, _), (_, true): throw .undelivered(routes: [.init(route: from ?? .accessibility, failure: .refused)])
+        case (.source, _), (_, true): throw .undelivered(routes: [])
         case (_, false): ()
         }
         try AutomationError.checkCancellation()
@@ -69,7 +69,7 @@ extension ActionStep {
         case .press, .set, .copy, .input: ()
         }
         return switch (action, target) {
-        case (.press(let name), let target?) where target.bound != nil && (from ?? .accessibility) == .accessibility: try await session.invoke(name, on: target)
+        case (.press(let name), let target?) where target.bound != nil && (from ?? .accessibility) == .accessibility: try await session.invoke(name, on: target).with { $0.route = .accessibility }
         case (.arrange(let arrangement, let motion), let target?):
             try await session.applyArrangement(arrangement, at: target, among: windowRecords, motion: motion, policy: environment.policy, clock: environment.clock)
         case (.set(let value), let target?) where target == clipboard:
@@ -135,8 +135,8 @@ extension ActionStep {
             case (.arrange, _, _), (.copy, _, _), (_, nil, _): throw .refused
             }
         switch prepared.planned.plan {
-        case .posting(let route, let inputs, .position(let area)) where aimed != nil && InputRoute.Kind.allowed(from: from, through: environment.policy.through).contains(.accessibility):
-            prepared.planned.plan = .posting(route: route, inputs: inputs, readBack: .position(try await area.sampled()))
+        case .posting(let window, let inputs, .position(let area)) where aimed != nil && InputRoute.Kind.allowed(from: from, through: environment.policy.through).contains(.accessibility):
+            prepared.planned.plan = .posting(window: window, inputs: inputs, readBack: .position(try await area.sampled()))
         default: break
         }
         let foreign =
@@ -383,9 +383,7 @@ extension ActionStep.Planner {
         case .success(.success?) where readBack.change != nil: planned(.answered(.posting))
         case .success(.success?): planned(.answered(readBack))
         case .success(.failure(let error)?) where error.unsupportedWrite:
-            ActionStep.PlannedStep(
-                window: located, plan: .posting(route: try await receiving, inputs: [Input<ActionStep.Sample>(entering: inserted)], readBack: readBack),
-                tried: [.accessibility(AutomationError(error))], focus: (element, selection, true))
+            try await aim([Input(entering: inserted)], readBack: readBack, tried: [.accessibility(AutomationError(error))], selection: selection)
         case .failure(let error) where error.cause == .unansweredMayHaveRun, .success(.failure(let error)?) where error.cause == .unansweredMayHaveRun:
             switch readBack {
             case .change: planned(.proven(.unanswered), [.accessibility(.unansweredMayHaveRun)])

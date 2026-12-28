@@ -161,7 +161,8 @@ extension DesktopState {
         }
     }
 
-    var overlays: DesktopOverlays {
+    func interactionOverlays(retaining shown: DesktopOverlays) -> DesktopOverlays {
+        guard !isMissionControlActive else { return DesktopOverlays() }
         let interaction: (panel: DesktopOverlays.Panel?, preview: ZonePreviewSnapshot?) =
             switch interactionMode {
             case .idle, .swiping: (nil, nil)
@@ -171,9 +172,15 @@ extension DesktopState {
             case .zoneEditing(let edit): (.zoneEditor(edit), nil)
             case .capturingWorkspace(let draft): (.capture(draft), nil)
             }
-        let border = focusedWindowID.flatMap { id in windows[id] }.flatMap { window in !unresponsive.contains(window.pid) && isProjectedVisible(window) ? window : nil }
+        return DesktopOverlays(panel: interaction.panel, preview: interaction.preview, border: shown.border, navigation: shown.navigation)
+    }
+
+    var overlays: DesktopOverlays {
+        guard !isMissionControlActive else { return DesktopOverlays() }
+        let border = focusedWindowID.flatMap { id in windows[id] }.flatMap { window in
+            managed[window.id]?.isParked != true && !unresponsive.contains(window.pid) && isProjectedVisible(window) ? window : nil
+        }
         let navigation = displays.lazy.compactMap { display in WorkspaceNavigation(workspaceKey(on: surfaceKey(for: display)), in: self).map { shown in (display.uuid, shown) } }
-        return isMissionControlActive
-            ? DesktopOverlays() : DesktopOverlays(panel: interaction.panel, preview: interaction.preview, border: border, navigation: Dictionary(navigation) { first, _ in first })
+        return interactionOverlays(retaining: DesktopOverlays(border: border, navigation: Dictionary(navigation) { first, _ in first }))
     }
 }

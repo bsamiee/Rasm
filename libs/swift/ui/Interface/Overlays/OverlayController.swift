@@ -317,7 +317,7 @@ extension Overlay {
         let shown = schedule.host.isAttached ? present : []
         let following = entries.compactMap { card(for: $0, beneath: next) }
         let leaving = away.filter { !departing.contains($0.id) }
-        let arriving = shown.filter { $0.phase == .presenting && !standing.contains($0.id) }
+        let arriving = shown.filter { $0.awaitsPresentation && !standing.contains($0.id) }
         let changed = leaving + arriving
         standing = Set(shown.map(\.id))
         cardFrames = cardFrames.filter { standing.contains($0.key) }
@@ -365,9 +365,10 @@ extension Overlay {
         case .publish(let event):
             broadcast.yield(event)
             switch event {
+            case .presented(let id, _): presentations[id]?.shown.resolve(true)
             case .finished(let id, _, let reason): presentations.removeValue(forKey: id)?.enter(.finished(reason))
             case .invalidated: broadcast.finish()
-            case .attached, .detached, .presented, .answered, .reserved, .released: break
+            case .attached, .detached, .answered, .reserved, .released: break
             }
         }
     }
@@ -418,12 +419,12 @@ extension Overlay {
             panel.onInteractiveDismissRequest = { [weak self] reason in reason == .escape ? self?.escape(id) : self?.dismiss(id, reason: reason) }
             panel.onDismiss = { [weak self] reason in
                 let closed = self?.panels.removeValue(forKey: id)
-                let terminal: Overlay.EndReason? =
-                    switch reason {
-                    case .closed: .dismissed(reason)
-                    default: nil
+                let completion: OverlaySchedule.Input =
+                    switch self?.schedule.entries[id: id] {
+                    case let entry? where entry.isLive || reason == .closed: .terminated([id], .dismissed(reason))
+                    default: .removed(id)
                     }
-                self?.send(.removed(id, reason: terminal))
+                self?.send(completion)
                 closed?.overlays.invalidate()
             }
             panels[id] = panel
@@ -431,7 +432,7 @@ extension Overlay {
             case true: return
             case false:
                 panels[id] = nil
-                send(.removed(id, reason: .placementUnavailable))
+                send(.terminated([id], .placementUnavailable))
             }
         case (.panel, nil), (.window, _), (.inline, _): return
         }
@@ -468,9 +469,10 @@ extension Overlay {
             var profile = base.admitting(entry.overlay)
             (profile.dismissal, profile.takesClicksOnCardsAlone) = (.manual, false)
             let panel = makePanel(profile, transition: .instant) { [weak self] in OverlayPanelStack(controller: self, lane: lane, placement: placement.edge) }
-            panel.onDismiss = { [weak self] _ in
+            panel.onDismiss = { [weak self] reason in
                 let closed = self?.sharedPanels.removeValue(forKey: lane)
-                self?.send(.dismissAll(.everything, in: lane, animated: false))
+                let members = self?.cards.filter { $0.isInPanel && $0.lane.id == lane }.map(\.id) ?? []
+                self?.send(.terminated(members, .dismissed(reason)))
                 closed?.overlays.invalidate()
             }
             (base.takesClicksOnCardsAlone ? panel : nil)?.setHitRegion { [weak self] point, _ in self?.hasCard(at: point, inPanelOf: lane) == true }
@@ -480,7 +482,7 @@ extension Overlay {
             case false:
                 sharedPanels[lane] = nil
                 standing.subtract(schedule.entries.lazy.filter { $0.overlay.lane.id == lane && !$0.request.isInWindow }.map(\.id))
-                send(.removed(entry.id, reason: .placementUnavailable))
+                send(.terminated([entry.id], .placementUnavailable))
             }
         case .window, .inline: return
         }

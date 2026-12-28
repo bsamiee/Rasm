@@ -209,13 +209,12 @@ private final class ShownPanel: NSPanel {
     private let window: Window<WindowRoot<Color>>
 
     init() async throws(CancellationError) {
-        let events = overlays.events()
         window = Window(WindowRoot(overlays: overlays) { Color.clear }, width: 800, height: 600) { frame in
             ShownPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         }
         window.layOut()
         switch overlays.isAttached {
-        case false where !(await events.contains(.attached)): throw CancellationError()
+        case false where !(await overlays.events().contains(.attached)): throw CancellationError()
         default: ()
         }
     }

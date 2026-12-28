@@ -288,7 +288,7 @@ class InterfaceOutline extends Data.Class<{
                 return Option.map(refOf(each), (ref) => ({
                     ref,
                     step: Action.Step.cases.press.make({ ...options, at: ref, ...Option.getOrUndefined(Option.bindTo(passed, 'from')) }),
-                    proving: Option.map(controlAddress, (control) => ({ address: control, from: Option.getOrElse(passed, () => 'accessibility' as const) })),
+                    proving: Option.map(controlAddress, (address) => ({ address })),
                     operation: isPlain && options.range === undefined && !isCopied(to) ? Option.map(HashMap.get(this.sourcePaths, ref), (locator) => ({ _tag: 'press' as const, locator, ...(to !== undefined && { to }) })) : Option.none(),
                 }));
             };

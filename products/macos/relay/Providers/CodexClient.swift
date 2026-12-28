@@ -220,6 +220,7 @@ actor CodexClient: ProviderClient {
         }
         return { () async throws(AccountError) in
             defer { await self.stopServer(home, matching: connection, releasing: reader) }
+            try AccountError.checkCancellation()
             async let profile = state(false)
             let report =
                 switch await Result(catching: { () async throws(AccountError) in try await connection.request(.accountRateLimitsRead, .init(excludeResetCreditDetails: true)) }) {

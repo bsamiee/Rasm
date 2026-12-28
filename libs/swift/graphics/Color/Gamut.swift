@@ -27,6 +27,7 @@ extension Gamut {
         let toXYZ: simd_double3x3
         let fromXYZ: simd_double3x3
         let rootsToLinear: simd_double3x3
+        let roundoff: Double
         let rootBounds: (least: SIMD3<Double>, most: SIMD3<Double>)
         let outline: [(rgb: SIMD3<Double>, color: PerceptualColor.OKLCH)]
         let maximumChroma: Double
@@ -41,6 +42,8 @@ extension Gamut {
             toXYZ = matrix
             fromXYZ = matrix.inverse
             rootsToLinear = fromXYZ * oklabLMSToXYZ
+            let weights: SIMD3<Double> = abs(rootsToLinear[0]) + abs(rootsToLinear[1]) + abs(rootsToLinear[2])
+            roundoff = weights.max() * Double.ulpOfOne
             let linearToLMS = rootsToLinear.inverse
             let columns = [linearToLMS[0], linearToLMS[1], linearToLMS[2]]
             let least = columns.reduce(SIMD3<Double>.zero) { sum, column in sum + simd_min(column, .zero) }
@@ -149,8 +152,7 @@ extension Gamut {
 
         func contained(_ chroma: Double) -> Double? {
             let channels = rgb(chroma)
-            let matrix = basis.rootsToLinear
-            let roundoff = (abs(matrix[0]) + abs(matrix[1]) + abs(matrix[2])).max() * Double.ulpOfOne * abs(channels).max()
+            let roundoff = basis.roundoff * min(1, abs(channels).max())
             return switch channels.min() >= -roundoff && channels.max() <= 1 + roundoff {
             case true: chroma
             case false: nil
@@ -180,6 +182,7 @@ extension Gamut {
 
     public func cusp(hue: Double) -> PerceptualColor.OKLCH {
         let basis = basis
+        let hue = normalizedAngle(hue)
         func offset(_ color: PerceptualColor.OKLCH) -> Double { ((color.hue ?? hue) - hue).remainder(dividingBy: 360) }
         func color(_ rgb: SIMD3<Double>) -> PerceptualColor.OKLCH { PerceptualColor(xyz: basis.toXYZ * rgb).oklch }
 

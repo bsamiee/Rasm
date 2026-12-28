@@ -25,6 +25,11 @@ extension Installation {
         public func filter(_ isIncluded: (Installation) -> Bool) -> Self { Self(installations: installations.filter(isIncluded), unreadable: unreadable) }
     }
 
+    public struct Openers: Equatable, Sendable {
+        public let defaultURL: URL?
+        public let listing: Listing
+    }
+
     public enum SearchScope: Equatable, Sendable {
         case computer
         case directories([URL])
@@ -183,9 +188,12 @@ extension Installation {
         try await ApplicationError.catching { try await NSWorkspace.shared.setDefaultApplication(at: url, toOpenURLsWithScheme: scheme) }
     }
 
-    public static func opening(_ document: URL) async throws(ApplicationError) -> Listing {
+    public static func opening(_ document: URL) async throws(ApplicationError) -> Openers {
         _ = try document.isFileURL ? ApplicationError.catching { try document.checkResourceIsReachable() } : true
-        return await read([NSWorkspace.shared.urlForApplication(toOpen: document)].compactMap(\.self) + NSWorkspace.shared.urlsForApplications(toOpen: document))
+        let preferred = NSWorkspace.shared.urlForApplication(toOpen: document)
+        let defaultURL = preferred.map { url in (try? resolvedBundle(url)) ?? url }
+        let listing = await read([preferred].compactMap(\.self) + NSWorkspace.shared.urlsForApplications(toOpen: document))
+        return Openers(defaultURL: defaultURL, listing: listing)
     }
 
     @concurrent private static func read(_ candidates: [URL]) async -> Listing {

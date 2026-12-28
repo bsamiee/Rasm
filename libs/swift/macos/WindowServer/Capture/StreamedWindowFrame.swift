@@ -157,5 +157,4 @@ public struct StreamedWindowFrame: Sendable {
         let dirty = info.dirtyRects.reduce(CGRect.null) { joint, rect in joint.union(rect.applying(placing).intersection(region)) }
         return dirty.isFiniteNonEmpty ? dirty : nil
     }
-
 }

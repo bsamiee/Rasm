@@ -170,7 +170,7 @@ fn edit(structure: &lopdf::Document, id: ObjectId, step: Option<&Step>) -> Resul
     }))
 }
 
-pub fn for_colorant<'layers, 'colorant>(layers: &'layers [Layer], colorant: &'colorant [u8]) -> impl Iterator<Item = &'layers Layer> + use<'layers, 'colorant> {
+pub fn for_colorant<'layers, 'colorant>(layers: &'layers [Layer], colorant: &'colorant [u8]) -> impl Iterator<Item = &'layers Layer> {
     let named = layers.iter().filter_map(|layer| {
         let (group, kind, ink) = layer.step.names();
         ink.filter(|&ink| ink != DEFAULT && ink == colorant).map(|_| (group, kind))

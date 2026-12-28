@@ -3,6 +3,7 @@ internal import Containers
 internal import CoreGraphics
 internal import Desktop
 internal import Observation
+internal import Processes
 internal import Tagged
 internal import WindowServer
 
@@ -25,8 +26,11 @@ struct SwitcherThumbnail: Hashable, Sendable {
         let target: SwitcherCandidate.Target
         let id: WindowSnapshot.ID
         let ownerPID: pid_t
+        let ownerConnection: Int32?
+        let process: ProcessInstance?
         let displayID: Display.ID
         let space: UInt64
+        let isVisible: Bool
         let bounds: CGRect
         let scale: CGFloat
         let title: String
@@ -34,6 +38,8 @@ struct SwitcherThumbnail: Hashable, Sendable {
 
         init(_ window: WindowSnapshot, scale: CGFloat) {
             (target, id, ownerPID, displayID, space) = (SwitcherCandidate.window(window).target, window.id, window.pid, window.displayID, window.spaceID.rawValue)
+            (ownerConnection, process) = (window.ownerConnection, window.process)
+            isVisible = window.isVisible
             (bounds, self.scale, title, tabGroup) = (window.frame, scale, window.title, window.tabGroupID)
         }
     }
@@ -44,20 +50,19 @@ struct SwitcherThumbnail: Hashable, Sendable {
     }
 
     let source: Source
-    let isVisible: Bool
     let longestSide: Int
     let quality: Quality
 
     var slot: Slot { Slot(target: source.target, quality: quality) }
 
-    init?(source: Source, isVisible: Bool, box: CGSize, at displayScale: CGFloat, quality: Quality, configuration: SwitcherConfiguration) {
+    init?(source: Source, box: CGSize, at displayScale: CGFloat, quality: Quality, configuration: SwitcherConfiguration) {
         let fit = min(box.width / source.bounds.width, box.height / source.bounds.height)
         let dimension = max(source.bounds.width, source.bounds.height) * fit * displayScale
         let limit = min(quality.largestPixelDimension(in: configuration), dimension.rounded(.up)).rounded(.down)
         switch Int(exactly: limit) {
         case let side? where dimension.isFinite && side > 0 && !source.bounds.isEmpty:
             longestSide = side
-            (self.source, self.isVisible, self.quality) = (source, isVisible, quality)
+            (self.source, self.quality) = (source, quality)
         default: return nil
         }
     }
@@ -129,14 +134,22 @@ struct SwitcherThumbnailDemand: Equatable {
         case true: forget()
         case false: ()
         }
-        listing = failed.isEmpty ? listing : nil
+        running.filter { !wanted.requests.contains($0.value.request) }.keys.forEach(cancel)
+        switch listing {
+        case let current? where running.isEmpty && (!failed.isEmpty || next.requests.isEmpty || !current.sources.isSuperset(of: next.sources)): listing.take()?.capture.cancel()
+        default: ()
+        }
         failed.formIntersection(wanted.requests)
-        pictures.keys.lazy.filter { slot in obsolete.contains(slot.target) || (slot.quality == .preview && !wanted.slots.contains(slot)) }.forEach { slot in
+        let removed = obsolete.subtracting(next.sources.map(\.target))
+        pictures.keys.filter { slot in obsolete.contains(slot.target) || (slot.quality == .preview && !wanted.slots.contains(slot)) }.forEach { slot in
             held.removeValue(forKey: slot)
             pictures[slot]?.outcome = nil
+            switch slot.target {
+            case let target where removed.contains(target): pictures[slot] = nil
+            default: ()
+            }
         }
         next.requests.forEach { request in _ = held[request.slot] }
-        running.filter { !wanted.requests.contains($0.value.request) }.keys.forEach(cancel)
         SwitcherThumbnail.Quality.allCases.forEach(advance)
     }
 
@@ -185,20 +198,22 @@ struct SwitcherThumbnailDemand: Equatable {
             case (.preview, nil), (.tile, _): ()
             }
             try Task.checkCancellation()
-            let capture = await capture(covering: request.source)?.value
+            let capture = await capture(covering: request.source)
             try Task.checkCancellation()
             return await capture?(request)
         } catch { return nil }
     }
 
-    private func capture(covering source: SwitcherThumbnail.Source) -> Task<@Sendable (SwitcherThumbnail) async -> Outcome, Never>? {
+    private func capture(covering source: SwitcherThumbnail.Source) async -> (@Sendable (SwitcherThumbnail) async -> Outcome)? {
+        _ = await listing?.capture.value
+        guard !Task.isCancelled else { return nil }
         switch (listing, demand) {
-        case (let known?, _) where known.sources.contains(source): return known.capture
+        case (let known?, _) where known.sources.contains(source): return await known.capture.value
         case (_, let demand?):
             let list = demand.list
             let capture = Task { await list() }
             listing = (demand.value.sources.union([source]), capture)
-            return capture
+            return await capture.value
         case (_, nil): return nil
         }
     }
@@ -230,9 +245,13 @@ extension CaptureService {
     func thumbnails() async -> @Sendable (SwitcherThumbnail) async -> SwitcherThumbnails.Outcome {
         let catalog = try? await catalog()
         return { request in
+            let source = request.source
             let captured = await Result { () async throws(WindowServerError) in
-                try await captureWindow(
-                    request.source.id.rawValue, options: CaptureOptions(scale: request.source.scale, longestSide: request.longestSide), catalog: catalog, ownerPID: request.source.ownerPID)
+                let frame = try await captureWindow(source.id.rawValue, options: CaptureOptions(scale: source.scale, longestSide: request.longestSide), catalog: catalog, ownerPID: source.ownerPID)
+                guard let live = try connection.window(id: source.id.rawValue, reading: []), live.ownerPID == source.ownerPID, source.process?.hasExited != true,
+                    source.ownerConnection == nil || live.ownerConnection == source.ownerConnection
+                else { throw WindowServerError.noSuchProcess }
+                return frame
             }
             return switch captured {
             case .success(let frame) where request.accepts(frame.image, bounds: frame.bounds, children: frame.children): .captured(frame.image)

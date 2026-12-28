@@ -8,6 +8,7 @@ public import Encoding
 internal import Interface
 internal import Keyboard
 internal import Privacy
+internal import Processes
 internal import SwiftUI
 internal import Tagged
 internal import WindowServer
@@ -69,6 +70,8 @@ struct SwitcherPanelView: View {
     let state: SwitcherState
     let policy: DesktopPolicy
     var configuration = SwitcherConfiguration()
+    let accent: AdaptiveColor?
+    let thumbnails: SwitcherThumbnails
     let capture: CaptureService
     let send: @Sendable (DesktopEvent) -> Void
 
@@ -81,7 +84,6 @@ struct SwitcherPanelView: View {
     @State private var visible: Set<SwitcherCandidate.Target> = []
     @State private var previewSize = CGSize.zero
     @State private var edit: (session: UInt64, text: String, submit: Bool)?
-    @State private var thumbnails = SwitcherThumbnails()
     @State private var screenScales: [CGDirectDisplayID: CGFloat] = [:]
     @State private var scroll = ScrollPosition(idType: SwitcherCandidate.Target.self)
 
@@ -164,7 +166,7 @@ struct SwitcherPanelView: View {
             }.onChange(of: selected?.target) { _, _ in hovered = nil }.onChange(of: state.profile.slot) { _, _ in hovered = nil }.onChange(of: items.map(\.target)) { _, offered in
                 hovered = hovered.flatMap { target in offered.contains(target) ? target : nil }
             }.task(id: requests) { await refresh(requests) }.onDisappear { thumbnails.reset(session: state.id) }.accessibilityAction(.escape) { dispatch(.cancel) }
-        }
+        }.environment(\.themeAccent, accent)
     }
 
     private var search: some View {
@@ -192,7 +194,7 @@ struct SwitcherPanelView: View {
                 }
             }
         }.padding(.horizontal, theme.spacing.md).padding(.vertical, theme.spacing.sm).background(theme.colors.surface, in: shape).hairlineBorder(
-            field == .search ? theme.colors.accent : theme.colors.borderSubtle, in: shape
+            field == .search ? accent ?? theme.colors.accent : theme.colors.borderSubtle, in: shape
         ).foregroundStyle(theme.colors.primary)
     }
 
@@ -204,7 +206,7 @@ struct SwitcherPanelView: View {
                         let colors = theme.colors
                         let (text, fill, border, trait) =
                             profile.slot == state.profile.slot
-                            ? (colors.primary, colors[.selected], colors.accent, AccessibilityTraits.isSelected) : (colors.secondary, colors.surface, colors.borderSubtle, [])
+                            ? (colors.primary, colors[.selected], accent ?? colors.accent, AccessibilityTraits.isSelected) : (colors.secondary, colors.surface, colors.borderSubtle, [])
                         Button {
                             dispatch(.profile(profile.slot))
                         } label: {
@@ -339,7 +341,7 @@ struct SwitcherPanelView: View {
         let sources = items.lazy.compactMap(\.window).map { snapshot in SwitcherThumbnail.Source(snapshot, scale: screenScales[snapshot.displayID.rawValue] ?? scale) }.keyed(by: \.target)
         func request(_ candidate: SwitcherCandidate, in box: CGSize, quality: SwitcherThumbnail.Quality) -> SwitcherThumbnail? {
             sources[candidate.target].flatMap { source in
-                SwitcherThumbnail(source: source, isVisible: candidate.window?.isVisible == true, box: box, at: scale, quality: quality, configuration: configuration)
+                SwitcherThumbnail(source: source, box: box, at: scale, quality: quality, configuration: configuration)
             }
         }
         let maximumTiles = configuration.maximumCachedTiles
@@ -532,6 +534,7 @@ extension SwitcherCandidate {
 
     @MainActor fileprivate var applicationIcon: NSImage? {
         let app = owner
+        guard app.process?.hasExited != true else { return nil }
         let running = NSRunningApplication(processIdentifier: app.pid)
         return switch self {
         case .window where app.bundleID.isEmpty || running?.bundleIdentifier == app.bundleID: running?.icon

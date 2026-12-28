@@ -77,26 +77,30 @@ internal import Observation
 
     func currentUsage(at now: Date) -> AccountUsage? { !usageIsStale && isConnected(at: now) ? usage : nil }
 
-    var pendingReset: Date? { usage?.nextReset(after: usageReadAt) }
-
-    var pendingRetry: Date? {
-        switch (lastFailure, usageReadAt) {
-        case (let failure?, let attempt?) where failure.operation == .refresh && failure.cause.isTransient: attempt.addingTimeInterval(RefreshSchedule.spacing.active / .seconds(1))
-        default: nil
+    var pendingUsage: (reset: Date?, retry: Date?) {
+        let reset = usage?.nextReset(after: usageReadAt)
+        let retry = usageReadAt?.addingTimeInterval(RefreshSchedule.spacing.active / .seconds(1))
+        return switch (lastFailure?.operation, retry) {
+        case (.refresh, let retry?) where lastFailure?.cause.isTransient == true: (nil, retry)
+        case (.refresh, let retry?): (reset.map { max($0, retry) }, nil)
+        default: (reset, nil)
         }
     }
 
     func needsUsage(at now: Date, spacing: Duration = RefreshSchedule.spacing.inactive) -> Bool {
         let active = RefreshSchedule.spacing.active
         let interval: Duration =
-            switch lastFailure {
-            case nil: isActive ? min(active, spacing) : spacing
-            case let failure?: isActive || failure.cause.isTransient ? active : max(active, spacing)
+            switch (lastFailure?.operation, isActive) {
+            case (.refresh, true): active
+            case (.refresh, false): max(active, spacing)
+            case (_, true): min(active, spacing)
+            case (_, false): spacing
             }
         return running == nil
             && (usageReadAt ?? usage?.observedAt).map { read in
                 let spaced = read.addingTimeInterval(interval / .seconds(1))
-                return !(read..<min(spaced, pendingReset ?? spaced)).contains(now)
+                let pending = pendingUsage
+                return !(read..<min(spaced, pending.retry ?? pending.reset ?? spaced)).contains(now)
             } ?? true
     }
 

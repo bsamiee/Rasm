@@ -46,6 +46,11 @@ public import System
         public let message: String
         @Init(default: nil) public let data: JSONValue?
 
+        public init(from decoder: any Decoder) throws(any Error) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(code: try fields.decode(Code.self, forKey: .code), message: try fields.decode(String.self, forKey: .message), data: try fields.stated(JSONValue.self, at: .data))
+        }
+
         public var description: String { "\(code.rawValue) \(message)" }
     }
 

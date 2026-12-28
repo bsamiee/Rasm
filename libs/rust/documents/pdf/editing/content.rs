@@ -8,7 +8,8 @@ use lopdf::{Dictionary, Object, ObjectId, Stream};
 use pdf_oxide::signatures::certification_permission;
 
 use crate::document::frame;
-use crate::objects::{page_id, page_streams, resolved, resources};
+use crate::objects::streams;
+use crate::objects::{page_id, resolved, resources};
 use crate::placement::{Placement, import_pages, register};
 use crate::{Document, PdfError, layers};
 
@@ -69,7 +70,7 @@ impl<'source> Graphics<'source> {
         match (background.is_empty(), foreground.is_empty()) {
             (true, true) => Ok(sheet),
             _ => {
-                let original = page_streams(prior, page)?.map(|stream| {
+                let original = streams::page(prior, page)?.map(|stream| {
                     let (id, stream) = stream?;
                     id.map_or_else(|| updated.try_add_object(stream.clone()), Ok)
                 }).collect::<Result<Vec<_>, lopdf::Error>>()?;

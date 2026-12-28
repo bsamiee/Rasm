@@ -294,7 +294,8 @@ extension DesktopState {
     }
 
     mutating func focusHovered(_ id: WindowSnapshot.ID, isReachable: Bool) -> [DesktopEffect] {
-        let isDue = hover.window == id && isReachable && interactionMode == .idle
+        guard hover.window == id else { return [] }
+        let isDue = isReachable && interactionMode == .idle
         let asksFirst = focusedWindowID.flatMap { id in windows[id] }?.asksBeforeOthers == true
         hover.window = nil
         return policy.hoverFocus.flatMap { hover in isDue && !asksFirst ? focus(id, by: .pointer(raises: hover.raises)) : nil } ?? []

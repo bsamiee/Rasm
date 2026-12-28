@@ -1,3 +1,4 @@
+internal import Algorithms
 public import CoreGraphics
 internal import Encoding
 internal import Foundation
@@ -33,6 +34,8 @@ public struct RecognizedTable: Encodable, Sendable {
     public struct Cell: Encodable, Sendable {
         public let text: String
         public let frame: CGRect
+        public let rowRange: ClosedRange<Int>
+        public let columnRange: ClosedRange<Int>
     }
 
     public let rows: [[Cell]]
@@ -69,39 +72,44 @@ extension Recognition {
             case .labels(let labels): (labels, pixels, false)
             }
         var request = RecognizeDocumentsRequest()
-        request.textRecognitionOptions.customWords = Array(labels)
-        request.textRecognitionOptions.maximumCandidateCount = labels.isEmpty ? policy.captureCandidateCount : policy.labelCandidateCount
+        request.textRecognitionOptions.customWords = labels.sorted()
+        let candidates = switch labels.isEmpty {
+        case true: policy.captureCandidateCount
+        case false: policy.labelCandidateCount
+        }
+        request.textRecognitionOptions.maximumCandidateCount = min(10, max(1, candidates))
         request.textRecognitionOptions.minimumTextHeightFraction = policy.minimumTextHeightFraction ?? request.textRecognitionOptions.minimumTextHeightFraction
         request.barcodeDetectionOptions.enabled = barcodes
-        request.preferLanguages([language])
+        request.preferLanguages([language], detectingLanguage: language.bestMatch(among: request.supportedRecognitionLanguages) == nil)
         let observations = try await Result { () async throws(RecognitionError) in try await request.observations(in: .image(image)) }.mapError { error -> AutomationError in
             switch error {
             case .cancelled: .cancelled
             case .vision(let cause): .foundation(cause)
             }
         }.get()
+        try AutomationError.checkCancellation()
         let documents = observations.map(\.document)
         let placed = { (box: NormalizedRect) -> CGRect in box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY) }
         let tables: [DocumentObservation.Container.Table] = documents.flatMap(\.tables)
-        let trailing: Set<NormalizedRect> = Set(
-            tables.flatMap(\.rows).flatMap { (row: [DocumentObservation.Container.Table.Cell]) -> [NormalizedRect] in
-                row.map(\.content.text.lines).filter { lines in !lines.isEmpty }.dropFirst().joined().map(\.boundingBox)
-            })
+        let trailing = Set(tables.lazy.flatMap(\.rows).joined().filter { $0.columnRange.lowerBound > 0 }.flatMap(\.content.text.lines))
+        let trailingByText = Dictionary(grouping: trailing, by: \.transcript).mapValues { $0.map { placed($0.boundingBox) } }
         let reach: Int = labels.map { label in label.split(whereSeparator: \.isWhitespace).count }.max() ?? 0
         let lines: [(text: String, box: NormalizedRect, trailing: Bool)] = documents.flatMap(\.text.lines).flatMap {
             (line: RecognizedTextObservation) -> [(text: String, box: NormalizedRect, trailing: Bool)] in
-            let marked = trailing.contains(line.boundingBox)
-            let matched: (candidate: Vision.RecognizedText, spans: [Range<String.Index>])? = line.topCandidates(request.textRecognitionOptions.maximumCandidateCount).lazy.map {
-                (candidate: Vision.RecognizedText) -> (candidate: Vision.RecognizedText, spans: [Range<String.Index>]) in
-                let words: [Substring] = candidate.string.split(whereSeparator: \.isWhitespace)
-                let named: [Range<String.Index>] = words.indices.flatMap { first in words.indices[first...].prefix(reach).map { last in words[first].startIndex..<words[last].endIndex } }.filter {
-                    span in labels.contains(String(candidate.string[span]))
-                }
-                return (candidate, named.filter { span in !named.contains { other in other != span && other.contains(span) } })
-            }.first { match in !match.spans.isEmpty }
-            return switch matched {
-            case (let candidate, let found)?: found.map { span in (text: String(candidate.string[span]), box: candidate.boundingBox(for: span)?.boundingBox ?? line.boundingBox, trailing: marked) }
-            case nil: [(text: line.transcript, box: line.boundingBox, trailing: marked)]
+            let marked = trailing.contains(line) || trailingByText[line.transcript]?.contains { $0.contains(placed(line.boundingBox)) } == true
+            let original = (text: line.transcript, box: line.boundingBox, trailing: marked)
+            return switch labels.isEmpty {
+            case true: [original]
+            case false:
+                line.topCandidates(request.textRecognitionOptions.maximumCandidateCount).lazy.map { candidate in
+                    let words = candidate.string.split(whereSeparator: \.isWhitespace)
+                    let named = words.indices.flatMap { first in
+                        words.indices[first...].prefix(reach).map { last in words[first].startIndex..<words[last].endIndex }
+                    }.filter { labels.contains(String(candidate.string[$0])) }
+                    return named.filter { span in !named.contains { $0 != span && $0.contains(span) } }.compactMap { span in
+                        candidate.boundingBox(for: span).map { (text: String(candidate.string[span]), box: $0.boundingBox, trailing: marked) }
+                    }
+                }.first { !$0.isEmpty } ?? [original]
             }
         }
         let contrasts: [Float] = try await AutomationError.catching { try await image.contrasts(in: lines.map { line in line.box.toImageCoordinates(pixels) }, using: CapturePlan.imageContext) }
@@ -113,7 +121,12 @@ extension Recognition {
             }, barcodes: documents.flatMap(\.barcodes).map { code in RecognizedBarcode(payload: code.payloadString, symbology: String(describing: code.symbology), frame: placed(code.boundingBox)) },
             tables: tables.map { table in
                 RecognizedTable(
-                    rows: table.rows.map { row in row.map { cell in RecognizedTable.Cell(text: cell.content.text.transcript, frame: placed(cell.content.boundingRegion.boundingBox)) } },
+                    rows: table.rows.enumerated().map { index, row in
+                        row.filter { $0.rowRange.lowerBound == index }.uniqued(on: \.columnRange).map { cell in
+                            RecognizedTable.Cell(
+                                text: cell.content.text.transcript, frame: placed(cell.content.boundingRegion.boundingBox), rowRange: cell.rowRange, columnRange: cell.columnRange)
+                        }
+                    },
                     frame: placed(table.boundingRegion.boundingBox))
             })
     }

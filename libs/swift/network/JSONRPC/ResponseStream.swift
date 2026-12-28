@@ -59,7 +59,10 @@ final class Responses<Item: Decodable & Sendable>: Sendable {
         try await reading.withLock { () async throws(JSONRPCError) in
             let send: (@Sendable () async throws(JSONRPCError) -> Void)?
             switch demand.withLock(\.self) {
-            case .acknowledge where !ended.isResolved: send = { [ended] () async throws(JSONRPCError) in try await Task.race(acknowledge, against: ended.outcome) }
+            case .acknowledge where !ended.isResolved:
+                send = { [ended] () async throws(JSONRPCError) in
+                    do throws(JSONRPCError) { try await Task.race(acknowledge, against: ended.outcome) } catch where ended.isResolved {}
+                }
             case .initial, .acknowledge: send = nil
             case nil: return nil
             }

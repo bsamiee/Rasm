@@ -1,10 +1,13 @@
 use core::assert_matches;
 use core::num::NonZero;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use approx::assert_abs_diff_eq;
 use color::{AlphaColor, OpaqueColor, Srgb};
+use hayro_interpret::{InterpreterSettings, InterpreterWarning};
 use image::RgbaImage;
+use image::metadata::{Cicp, CicpColorPrimaries};
 use kurbo::{Affine, Point, Rect, Vec2};
 use moxcms::{ColorProfile, Layout, RenderingIntent, TransformOptions};
 use pdf_writer::{Name, Pdf, Ref};
@@ -86,7 +89,7 @@ fn profiled_output_converts_embedded_icc_colors_and_preserves_coverage(#[case] s
     writer.ext_graphics(graphics).non_stroking_alpha(0.5);
     let (tree, _) = raw_pages(&mut writer, &mut ids, [200.0, 100.0], [b"/Ink cs .4 .7 .2 sc 10 30 50 40 re f .4 .7 .2 rg 70 30 50 40 re f /Half gs 0 1 0 rg 130 30 50 40 re f"], |_, page| {
         let mut resources = page.resources();
-        resources.color_spaces().insert(Name(b"Ink")).start::<pdf_writer::writers::ColorSpace>().icc_based(icc);
+        resources.color_spaces().insert(Name(b"Ink")).start::<pdf_writer::writers::ColorSpace<'_>>().icc_based(icc);
         resources.ext_g_states().pair(Name(b"Half"), graphics);
     })?;
     writer.catalog(ids.bump()).pages(tree);
@@ -118,6 +121,7 @@ fn profiled_output_converts_embedded_icc_colors_and_preserves_coverage(#[case] s
     samples.iter_mut().zip(expected).for_each(|(sample, target)| sample[..3].copy_from_slice(&target[..3]));
     let options = Raster { appearance: Appearance::Profiled { background, display: Some(display), simulation }, ..baseline };
     let profiled = Renderer::new(&document, &options)?.render(0, None)?;
+    assert_eq!(profiled.image.color_space().primaries, CicpColorPrimaries::Unspecified);
     assert_eq!([30, 90, 150].map(|x| profiled.image.get_pixel(x, 50).0), samples);
     assert_eq!(profiled.image.get_pixel(5, 5).0, [0; 4]);
     Ok(())
@@ -136,6 +140,7 @@ fn render_into_reuses_storage_and_fits_thumbnails_in_physical_coordinates() -> R
     assert_eq!(image.get_pixel(20, 10).0, [255, 0, 0, 255]);
     let second = renderer.render_fit_into(1, edge, &mut image)?;
     assert_eq!((second, image.as_raw().as_ptr()), (first, buffer));
+    assert_eq!(image.color_space(), Cicp::SRGB);
     assert_eq!(image.get_pixel(20, 10).0, [0, 0, 255, 255]);
     let native = renderer.render_into(1, Some(Rect::new(15.0, 10.0, 25.0, 15.0)), &mut image)?;
     assert_eq!(native * Point::new(20.0, 10.0), Point::new(25.0, 15.0));
@@ -191,6 +196,39 @@ fn tiles_locate_every_sample_in_fractional_rotated_crop() -> Result<(), Failure>
 }
 
 #[test]
+fn adjacent_viewport_tiles_replay_one_interpretation() -> Result<(), Failure> {
+    let mut writer = Pdf::new();
+    let mut ids = Ref::new(1);
+    let note = ids.bump();
+    writer.annotation(note).subtype(pdf_writer::types::AnnotationType::Text).rect(pdf_writer::Rect::new(4.0, 10.0, 7.0, 15.0)).appearance();
+    let (tree, _) = raw_pages(&mut writer, &mut ids, [200.0, 100.0], [b".1 .3 .9 rg 12 41 m 30 68 41 65 90 36 c 90 20 l 10 20 l h f"], |_, page| {
+        page.annotations([note]);
+    })?;
+    writer.catalog(ids.bump()).pages(tree);
+    let document = Document::new(writer.finish(), None)?;
+    let options = Raster { appearance: Appearance::Screen { background: AlphaColor::TRANSPARENT }, ..raster(72.0)? };
+    let whole = Renderer::new(&document, &options)?.render(0, None)?;
+    let interpretations = Arc::new(AtomicUsize::default());
+    let warning_sink = {
+        let interpretations = Arc::clone(&interpretations);
+        Arc::new(move |warning| {
+            matches!(warning, InterpreterWarning::UnresolvedAnnotationAppearance).then(|| interpretations.fetch_add(1, Ordering::Relaxed));
+        })
+    };
+    let interpreter = InterpreterSettings { warning_sink, ..InterpreterSettings::default() };
+    let config = Raster { tile: const { NonZero::new(40).unwrap() }, interpreter: Some(interpreter), ..options };
+    let mut renderer = Renderer::new(&document, &config)?;
+    let tiles = renderer.tiles(0, Some(Rect::new(0.0, 40.0, 80.0, 80.0)))?.collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(tiles.len(), 2);
+    assert_eq!(interpretations.load(Ordering::Relaxed), 1);
+    tiles.iter().zip([0, 40]).for_each(|(tile, left)| {
+        let mismatch = tile.image.enumerate_pixels().find(|(x, y, got)| *got != whole.image.get_pixel(*x + left, *y + 40));
+        assert_eq!(mismatch, None);
+    });
+    Ok(())
+}
+
+#[test]
 fn enormous_pages_can_be_sampled_without_allocating_the_sheet() -> Result<(), Failure> {
     let mut writer = Pdf::new();
     let mut ids = Ref::new(1);
@@ -204,6 +242,12 @@ fn enormous_pages_can_be_sampled_without_allocating_the_sheet() -> Result<(), Fa
     let tile = renderer.tiles(0, None)?.next().ok_or(core::panic::Location::caller())??;
     assert_eq!(tile.image.dimensions(), (64, 64));
     assert_eq!(tile.pixels_to_page * Point::new(64.0, 64.0), Point::new(64.0, 64.0));
+    let comparison = Comparison { registration: Registration { pages: [0; 2], .. }, .. };
+    let diff = DiffOptions { emit_diff_image: true, ..DiffOptions::default() };
+    let (_, first) = difference_tiles([&document; 2], [comparison], &options, &diff)?.next().ok_or(core::panic::Location::caller())??;
+    assert_eq!(first.page_bounds, [Rect::new(0.0, 0.0, 200_000.0, 100_000.0); 2]);
+    assert_eq!(first.pixels.total_pixels, 64 * 64);
+    assert_eq!(first.pixels.diff_pixels, 0);
     Ok(())
 }
 

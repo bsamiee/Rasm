@@ -46,7 +46,7 @@ struct UsageTests {
         expectNoDifference(usage.windows.map(\.kind), [.weekly, RateLimitKind(.model("Sonnet"))])
         expectNoDifference(usage.windows.map(usage.isCurrent), [true, false])
         expectNoDifference(usage.reportedRestriction, .includedUsage)
-        expectNoDifference(model.pendingReset, Date(timeIntervalSinceReferenceDate: 757_641_600))
+        expectNoDifference(model.pendingUsage.reset, Date(timeIntervalSinceReferenceDate: 757_641_600))
         #expect(model.usageIsStale)
         expectNoDifference(try JSONValue(encoding: model), try JSONDecoder().decode(JSONValue.self, from: data))
     }

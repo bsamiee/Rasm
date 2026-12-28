@@ -7,6 +7,7 @@ internal import Effects
 internal import Interface
 internal import MemberwiseInit
 internal import OverlayLayout
+internal import Processes
 internal import QuartzCore
 internal import SwiftUI
 internal import Tagged
@@ -246,7 +247,13 @@ internal import os
             let screen = NSScreen.screens.first { $0.cgDirectDisplayID == window.displayID.rawValue }
             let scale = screen?.backingScaleFactor ?? 1
             let tint = configuration.primaryColor ?? accent ?? PerceptualColor(cgColor: NSColor.controlAccentColor.cgColor)
-            let level = (try? connection?.window(id: window.id.rawValue, reading: []))?.level
+            let level: Int32?
+            switch connection {
+            case let connection?:
+                guard let current = try connection.window(id: window.id.rawValue, reading: []), window.matches(current), window.process?.hasExited != true else { throw .absent }
+                level = current.level
+            case nil: level = nil
+            }
             let drawsAsLayer = configuration.fitsLayer && capabilities.contains(.layerContext)
             let previous = surfaceDisplay == window.displayID ? surface : nil
             surface = drawsAsLayer ? claimSurface(previous, covering: outline, scale: scale, on: connection) : nil
@@ -320,6 +327,7 @@ internal import os
         switch target {
         case let current?:
             do throws(WindowServerError) { try show(current.window, on: current.connection, accent: current.accent) } catch {
+                hide()
                 logger.debug("Focus border appearance refresh skipped: \(String(describing: error), privacy: .public)")
             }
         case nil: ()

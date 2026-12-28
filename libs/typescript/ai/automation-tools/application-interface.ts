@@ -161,21 +161,31 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
         return Predicate.isNumber(address) ? Effect.catchIf(resolution, AutomationError.hasReason('absent'), () => Effect.succeed(Result.fail(address))) : resolution;
     }
 
-    screenPointOf({ state, container, space }: { readonly state: Instance['state']; readonly container: Ref | string | undefined; readonly space?: string | undefined }) {
+    resolveVisible(address: Ref | string) {
+        const visible = (outline: InterfaceOutline) => Option.filter(Result.getSuccess(outline.resolve(address)), ({ live }) => live).pipe(Option.map((node) => ({ node, outline })));
+        return Effect.flatMap(this.current(), (current) =>
+            Option.match(Option.flatMap(current, visible), {
+                onSome: Effect.succeed,
+                onNone: () => this.read().pipe(Effect.flatMap((outline) => Effect.fromOption(visible(outline), () => AutomationError.of({ _tag: 'notOpen' }, String(address))))),
+            }),
+        );
+    }
+
+    screenPointOf({ state, container, window: exactWindow, space }: { readonly state: Instance['state']; readonly container?: Ref | string | undefined; readonly window?: typeof InterfaceElement.WindowNumber.Type | undefined; readonly space?: string | undefined }) {
         const windowOf = (address: Ref | string) =>
             Option.match(
                 Array.findFirst(Instance.windows(state), ({ number }) => number === address),
                 {
                     onSome: ({ number }) => Effect.succeed(number),
                     onNone: () =>
-                        this.resolve(address).pipe(
-                            Effect.map((node) => (node.live ? node.containers.findLast((each) => each.window !== undefined)?.window : undefined)),
+                        this.resolveVisible(address).pipe(
+                            Effect.map(({ node }) => node.containers.findLast((each) => each.window !== undefined)?.window),
                             Effect.filterOrFail(Predicate.isNumber, () => McpSchema.InvalidParams.make({ message: `No live window for ${address}` })),
                         ),
                 },
             );
         return Effect.gen({ self: this }, function* () {
-            const window = yield* Option.fromUndefinedOr(container).pipe(Option.map(windowOf), Effect.transposeOption);
+            const window = yield* exactWindow === undefined ? Option.fromUndefinedOr(container).pipe(Option.map(windowOf), Effect.transposeOption) : Effect.succeedSome(exactWindow);
             const images = yield* Handle.use((handle) => handle.get(ShownImages.Current));
             return images.screenPointOf({ instance: this.watched.instance, state }, { window, space });
         });

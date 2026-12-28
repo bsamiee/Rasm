@@ -36,6 +36,7 @@ private enum Field: CodingKey {
     case result
     case respondsTo
     case script
+    case scriptCandidates
     case open
 }
 
@@ -135,6 +136,11 @@ public struct ScriptingDictionary: Encodable, Sendable {
             case event(class: AEEventClass, id: AEEventID)
             case script
 
+            public init?(eventCode: String) {
+                guard let code = UInt64(codeString: eventCode) else { return nil }
+                self = .event(class: AEEventClass(truncatingIfNeeded: code >> 32), id: AEEventID(truncatingIfNeeded: code))
+            }
+
             public var description: String {
                 switch self {
                 case .name(let name): name
@@ -149,6 +155,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
             let code: String
             let types: [String]
             let list: Bool
+            let optional: Bool
             let enumerators: [Term]
 
             init(_ parameter: Term) {
@@ -156,6 +163,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
                 code = parameter.code.codeString
                 types = parameter.types.sorted().map(\.rawValue)
                 list = parameter.isList
+                optional = parameter.isOptional
                 enumerators = parameter.members
             }
         }
@@ -229,6 +237,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
     static let undeclared = Result { () throws(ApplicationError) in try Self(XMLDocument(rootElement: XMLElement(name: Kind.dictionary.rawValue))) }
 
     public let commands: [Command]
+    public var scriptCandidates: [Command] { OrderedSet(scripts.joined()).elements }
     var isDynamic = false
     let types: Scope
     let properties: Scope
@@ -321,6 +330,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
         try declarations.forEach { kind, terms in try listing.encode(terms.filter { term in !term.isHidden }, forKey: kind) }
         var derived = encoder.container(keyedBy: Field.self)
         try derived.encodeIfPresent(Result { () throws(ApplicationError) in try command(.script) }[case: \.success], forKey: .script)
+        try derived.encode(scriptCandidates, forKey: .scriptCandidates)
         try derived.encodeIfPresent(commands.first { command in command.eventClass == AEEventClass(kCoreEventClass) && command.eventID == AEEventID(kAEOpenDocuments) }, forKey: .open)
     }
 }
@@ -331,10 +341,15 @@ extension ScriptingDictionary {
 
     private static let getScriptingDefinitionEventID = AEEventID(0x6773_6466)
 
-    static func definition(of application: RunningApplication, within deadline: Duration? = nil) async throws(ApplicationError) -> Data {
-        let expires = deadline.map { ContinuousClock.now.advanced(by: $0) }
+    static func definition(of application: RunningApplication, by deadline: ContinuousClock.Instant?, prompting: Bool = false) async throws(ApplicationError) -> Data {
+        let eventClass = AEEventClass(kASAppleScriptSuite)
+        let eventID = getScriptingDefinitionEventID
+        switch prompting {
+        case true: _ = try await application.automationStatus(eventClass: eventClass, eventID: eventID, prompting: true, by: deadline)
+        case false: ()
+        }
         let target = NSAppleEventDescriptor(processIdentifier: application.process.pid)
-        return try await NSAppleEventDescriptor.send(.event(class: AEEventClass(kASAppleScriptSuite), id: getScriptingDefinitionEventID, target: target), to: application, by: expires) {
+        return try await NSAppleEventDescriptor.send(.event(class: eventClass, id: eventID, target: target), to: application, by: deadline) {
             reply throws(ApplicationError) in
             switch reply.coerce(toDescriptorType: DescType(typeUTF8Text)) {
             case let text? where !text.data.isEmpty: text.data

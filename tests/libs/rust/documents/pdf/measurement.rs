@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use approx::assert_relative_eq;
 use geo_types::Coord;
 use hayro_syntax::object::dict::keys;
-use kurbo::{Affine, Line, Point, Rect, Size};
+use kurbo::{Affine, BezPath, Line, Point, QuadBez, Rect, Size};
 use linesweeper::FillRule;
 use pdf_oxide::object::ObjectRef;
 use pdf_writer::{Array, Dict, Name, Pdf, Ref, TextStr};
@@ -14,9 +14,10 @@ use rasm_drawing::{Placement, PositiveLength};
 use rasm_drawing::pages::{Page, Scale, Viewport};
 use rasm_drawing::regions::Region;
 use rasm_pdf::authoring::{Options, author};
+use rasm_pdf::editing::annotations;
 use rasm_pdf::extraction::resources::inventory;
 use rasm_pdf::measurement::geospatial::{self, GeospatialError};
-use rasm_pdf::measurement::{Calibration, Measure, calibrate, locate, measures};
+use rasm_pdf::measurement::rectilinear::{Calibration, Measure, calibrate, locate, measures};
 use rasm_pdf::{Document, PdfError, Refusal, Subject};
 use rasm_site::crs::{Context, Crs, Transformation};
 use rasm_site::SiteError;
@@ -96,6 +97,56 @@ fn measures_round_trips_authored_viewport_scale_and_model_transform(#[case] sele
     Ok(())
 }
 
+#[rstest]
+#[case(false)]
+#[case(true)]
+fn measured_detail_observes_the_exact_viewport_clip(#[case] angled: bool) -> Result<(), Failure> {
+    let mut outline = BezPath::new();
+    outline.move_to((20.0, 20.0));
+    outline.line_to((120.0, 20.0));
+    match angled {
+        true => outline.line_to((40.0, 120.0)),
+        false => {
+            outline.line_to((120.0, 40.0));
+            outline.line_to((40.0, 40.0));
+            outline.line_to((40.0, 120.0));
+            outline.line_to((20.0, 120.0));
+        }
+    }
+    outline.close_path();
+    let detail = Region::new(outline, FillRule::NonZero, TOLERANCE)?;
+    let viewport = |boundary, model, color| {
+        Ok::<_, Failure>(Viewport {
+            boundary,
+            placement: Placement::default(),
+            scale: Scale { paper: NonZero::<u32>::MIN, model: NonZero::new(model).ok_or(Location::caller())? },
+            layers: vec![filled_layer("Geometry".into(), [(Rect::new(0.0, 0.0, 10_000.0, 10_000.0), color)])?],
+        })
+    };
+    let page = Page {
+        size: Size::new(200.0, 200.0),
+        unit: point_unit()?,
+        viewports: vec![viewport(None, 100, [0.2; 3])?, viewport(Some(detail), 20, [0.5; 3])?],
+        ..
+    };
+    let sheet = [&page];
+    let base = base_options()?;
+    match angled {
+        true => {
+            assert_matches!(author(sheet, base), Err(PdfError::MeasureBoundary(_)));
+            let visual = author(sheet, &Options { measurement_unit: None, ..base.clone() })?;
+            assert!(measures(&visual, 0)?.is_empty());
+        }
+        false => {
+            let document = author(sheet, base)?;
+            let definitions = measures(&document, 0)?;
+            assert_eq!(locate(&definitions, Point::new(30.0, 90.0)).and_then(|metric| metric.ratio.as_deref()), Some("1:20"));
+            assert_eq!(locate(&definitions, Point::new(80.0, 90.0)).and_then(|metric| metric.ratio.as_deref()), Some("1:100"));
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn measures_handles_anisotropic_y_scale_axis_flip_and_locate_topmost_overlap() -> Result<(), Failure> {
     let doc = with_viewports(|viewports| {
@@ -150,7 +201,7 @@ fn calibration_extends_a_rotated_sheet_without_rewriting_its_viewports() -> Resu
     let document = Document::new(pdf.finish(), None)?;
     let reference = Line::new((20.0, 40.0), (100.0, 40.0));
     let area = Rect::new(10.0, 30.0, 150.0, 200.0);
-    let calibrated = calibrate(&document, [(0, Calibration { area, reference, distance: PositiveLength::try_new(Length::new::<meter>(12.0))?, unit: Units::meter, name: Some("Field survey") })])?;
+    let calibrated = calibrate(&document, [(0, Calibration { area, reference, distance: PositiveLength::try_new(Length::new::<meter>(12.0))?, unit: Units::meter, name: Some("Field survey"), .. })])?;
     assert_eq!(&calibrated.bytes()[..document.bytes().len()], document.bytes());
     let found = measures(&calibrated, 0)?;
     let [existing, survey] = found.as_array::<2>().ok_or(Location::caller())?;
@@ -191,6 +242,85 @@ fn measures_refuses_unknown_unit_string() -> Result<(), Failure> {
             (Subject::Page(0), PdfError::Named { name, refusal: Refusal::Unit }) if name.as_ref() == "furlongs"
         )
     );
+    Ok(())
+}
+
+#[test]
+fn two_reference_lengths_calibrate_coordinates_polylines_and_curves() -> Result<(), Failure> {
+    let document = crate::fixtures::raw_pdf([b""])?;
+    let start = Point::new(20.0, 20.0);
+    let east = Point::new(100.0, 20.0);
+    let south = Point::new(100.0, 80.0);
+    let length = |value| PositiveLength::try_new(Length::new::<meter>(value));
+    let calibration = Calibration {
+        area: Rect::new(20.0, 20.0, 100.0, 80.0),
+        reference: Line::new(start, south),
+        distance: length(208.0_f64.sqrt())?,
+        transverse: Some((Line::new(east, south), length(12.0)?)),
+        unit: Units::meter,
+        ..
+    };
+    let ambiguous = calibrate(&document, [(0, Calibration { transverse: Some((Line::new(south, start), calibration.distance)), ..calibration })]);
+    assert_matches!(ambiguous, Err(PdfError::MeasureGeometry(_)));
+    let calibrated = calibrate(&document, [(0, calibration)])?;
+    let found = measures(&calibrated, 0)?;
+    let [measure] = found.as_array::<1>().ok_or(Location::caller())?;
+    let [x, y] = measure.coordinates(south);
+    assert_relative_eq!(x.get::<meter>(), 8.0, epsilon = 1.0e-8);
+    assert_relative_eq!(y.get::<meter>(), -12.0, epsilon = 1.0e-8);
+    assert_relative_eq!(measure.display_point([x, y]).distance(south), 0.0, epsilon = 1.0e-8);
+    let open = [kurbo::PathEl::MoveTo(start), kurbo::PathEl::LineTo(east), kurbo::PathEl::LineTo(south)].into_iter().collect::<BezPath>();
+    let mut closed = open.clone();
+    closed.close_path();
+    let accuracy = length(1.0e-7)?;
+    assert_relative_eq!(measure.perimeter(&open, accuracy).get::<meter>(), 20.0, epsilon = 1.0e-8);
+    assert_relative_eq!(measure.perimeter(&closed, accuracy).get::<meter>(), 20.0 + 208.0_f64.sqrt(), epsilon = 1.0e-8);
+    assert_relative_eq!(measure.area(&closed).get::<square_meter>(), 48.0, epsilon = 1.0e-8);
+    let curve = QuadBez::new(start, Point::new(30.0, 20.0), Point::new(40.0, 25.0));
+    let expected = 2.0_f64.sqrt() + 1.0_f64.asinh();
+    assert_relative_eq!(measure.perimeter(&curve, accuracy).get::<meter>(), expected, epsilon = 1.0e-7);
+    Ok(())
+}
+
+#[rstest]
+#[case(false)]
+#[case(true)]
+fn dimension_annotations_reuse_the_physical_model(#[case] curve: bool) -> Result<(), Failure> {
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let [line, polygon] = core::array::from_fn(|_| ids.bump());
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b""], |_, page| {
+        page.rotate(90).pair(Name(b"UserUnit"), 2.0_f32);
+        page.annotations([line, polygon]);
+    })?;
+    pdf.catalog(ids.bump()).pages(tree).pair(Name(keys::VERSION), Name(b"2.0"));
+    [(line, b"Line".as_slice(), b"L".as_slice(), vec![40.0_f32, 20.0, 80.0, 20.0]), (polygon, b"Polygon".as_slice(), b"Vertices".as_slice(), vec![40.0, 20.0, 80.0, 20.0, 80.0, 50.0])].into_iter().for_each(|(id, kind, key, points)| {
+        let mut shape = pdf.indirect(id).dict();
+        shape.pair(Name(keys::TYPE), Name(b"Annot")).pair(Name(keys::SUBTYPE), Name(kind));
+        let top = match curve && id == polygon { true => 100.0, false => 50.0 };
+        shape.insert(Name(keys::RECT)).array().items([40.0_f32, 20.0, 80.0, top]);
+        shape.insert(Name(key)).array().items(points);
+        (curve && id == polygon).then(|| {
+            let mut path = shape.insert(Name(b"Path")).array();
+            path.push().array().items([40.0_f32, 20.0]);
+            path.push().array().items([70.0_f32, 20.0, 75.0, 20.0, 80.0, 20.0]);
+            path.push().array().items([80.0_f32, 100.0]);
+        });
+        let mut measure = shape.insert(Name(keys::MEASURE)).dict();
+        measure.pair(Name(keys::SUBTYPE), Name(b"RL"));
+        number_format(&mut measure, keys::X, "m", 0.2);
+        number_format(&mut measure, keys::Y, "m", 0.4);
+    });
+    let document = Document::new(pdf.finish(), None)?;
+    let pages = annotations::read(&document, [0])?;
+    let [annotations] = pages.as_array::<1>().ok_or(Location::caller())?;
+    let [line, polygon] = annotations.as_array::<2>().ok_or(Location::caller())?;
+    let accuracy = PositiveLength::try_new(Length::new::<meter>(1.0e-7))?;
+    let (metric, geometry) = rasm_pdf::measurement::rectilinear::annotation(&document, line)?.ok_or(Location::caller())?;
+    assert_relative_eq!(metric.perimeter(&geometry, accuracy).get::<meter>(), 8.0, epsilon = 1.0e-6);
+    let (metric, geometry) = rasm_pdf::measurement::rectilinear::annotation(&document, polygon)?.ok_or(Location::caller())?;
+    let expected = match curve { true => 128.0, false => 48.0 };
+    assert_relative_eq!(metric.area(&geometry).get::<square_meter>(), expected, epsilon = 1.0e-5);
     Ok(())
 }
 
@@ -237,8 +367,8 @@ fn geospatial_viewport_uses_rotated_crop_and_a_nonrectangular_neatline() -> Resu
 #[test]
 fn adobe_extension_uses_the_projected_crss_geographic_base() -> Result<(), Failure> {
     let source = crate::fixtures::raw_pdf([b""])?;
-    let crs = crs(27700).map_err(GeospatialError::from)?;
     let geodetic = crs(4277).map_err(GeospatialError::from)?;
+    let crs = crs(27700).map_err(GeospatialError::from)?;
     let to_geographic = Transformation::new(crs.clone(), geodetic, Context::default()).map_err(GeospatialError::from)?;
     let controls = [
         (Point::new(0.0, 0.0), Coord { x: 525_000.0, y: 180_000.0 }),
@@ -336,7 +466,7 @@ fn geospatial_fit_uses_redundant_controls_independently_of_order() -> Result<(),
     let refused = geospatial::register(&document, [(0, calibrate(&controls[..3]))]);
     assert_matches!(refused, Err(GeospatialError::Controls));
     let registered = geospatial::register(&document, [(0, calibrate(&controls)), (0, calibrate(&reversed))])?;
-    let [first, second] = geospatial::viewports(&registered, 0)?.into_iter().collect::<Result<Vec<_>, _>>()?.try_into().map_err(|_| Location::caller())?;
+    let [first, second]: [geospatial::Georeference; 2] = geospatial::viewports(&registered, 0)?.into_iter().collect::<Result<Vec<_>, _>>()?.try_into().map_err(|_| Location::caller())?;
     let tolerance = as_const!(PositiveFinite, 6.001);
     let sample = Point::new(20.0, 30.0);
     for reference in [&first, &second] {

@@ -14,6 +14,8 @@ use rasm_site::SiteError;
 use rasm_site::crs::{Context, Crs, Encoding, Transformation};
 use serde_json::Value;
 use typed_floats::tf64::PositiveFinite;
+use uom::si::angle::degree;
+use uom::si::f64::Angle;
 
 use crate::document::frame;
 use crate::extraction::resources::ImagePlacement;
@@ -48,8 +50,12 @@ pub enum GeospatialError {
     Controls,
     #[error("longitude coverage exceeds half a turn and requires a continuous coordinate system")]
     Longitude,
+    #[error("invalid latitude {0} in geospatial controls")]
+    Latitude(f64),
     #[error("the projected coordinate system matrix must define an invertible two-dimensional transformation")]
     Matrix,
+    #[error("the legacy geospatial dictionary declares a PDF 2.0 projected matrix")]
+    LegacyMatrix,
     #[error("control residual {observed} exceeds the tolerance of {tolerance}")]
     Residual { observed: f64, tolerance: PositiveFinite },
 }
@@ -88,8 +94,7 @@ pub fn viewports(document: &Document, page: usize) -> Result<Vec<Result<Georefer
     let engine = document.engine()?;
     let sheet = document.page(page)?;
     let (to_display, size) = frame(sheet);
-    let (id, generation) = page_id(sheet)?;
-    let raw = engine.load_object(ObjectRef::new(id, generation))?;
+    let raw = engine.get_page(page)?;
     let resolve = |node: &object::Object| engine.resolve_object(node).unwrap_or(object::Object::Null);
     let viewports = raw.as_dict().and_then(|page| page.get("VP")).map(resolve);
     let matrices = viewports.as_ref().and_then(object::Object::as_array).into_iter().flatten().filter_map(|viewport| {
@@ -103,7 +108,7 @@ pub fn viewports(document: &Document, page: usize) -> Result<Vec<Result<Georefer
         let Measure::Geospatial(measure) = viewport.measure? else { return None };
         let [x0, y0, x1, y1] = viewport.bbox;
         let bounds = Rect::from_points((x0, y0), (x1, y1));
-        Some(Georeference::new(viewport.name, measure, to_display * unit_to(bounds), size.to_rect(), iso, projected_matrix))
+        Some(Georeference::new(viewport.name, measure, to_display * Affine::map_unit_square(bounds), size.to_rect(), iso, projected_matrix))
     }).collect())
 }
 
@@ -113,7 +118,7 @@ pub fn xobject(document: &Document, page: usize, object: ObjectRef, object_to_pa
 }
 
 pub fn image(document: &Document, placement: &ImagePlacement<'_>) -> Result<Option<Georeference>, GeospatialError> {
-    let Some(id) = placement.source.as_ref().and_then(|source| source.dict().obj_id()) else { return Ok(None) };
+    let Some(id) = placement.source.as_ref().map(hayro_syntax::object::Stream::obj_id) else { return Ok(None) };
     let id = ObjectRef::new(id.obj_number, u16::try_from(id.gen_number).map_err(lopdf::Error::from)?);
     let [width, height] = placement.pixels.map(f64::from);
     let to_pixels = Affine::new([width, 0.0, 0.0, -height, 0.0, height]);
@@ -135,7 +140,7 @@ fn read_object(document: &Document, id: ObjectRef, to_display: Affine, clip: Rec
         }
         _ => return Ok(None),
     };
-    Georeference::new(None, measure, to_display * unit_to(bounds), clip, document.as_ref().version() >= PdfVersion::Pdf20, matrix(&engine, &dict)).map(Some)
+    Georeference::new(None, measure, to_display * Affine::map_unit_square(bounds), clip, document.as_ref().version() >= PdfVersion::Pdf20, matrix(&engine, &dict)).map(Some)
 }
 
 fn number(value: &object::Object) -> Option<f64> {
@@ -168,11 +173,11 @@ impl Georeference {
         Ok(Self { name, measure, neatline, unit_to_display, clip, iso, projected_matrix })
     }
 
-    pub fn display_crs(&self) -> Result<Option<Crs>, GeospatialError> { self.measure.dcs.as_ref().map(system).transpose() }
+    pub fn display_crs(&self) -> Result<Option<Crs>, GeospatialError> { self.measure.dcs.as_ref().map(coordinate_system).transpose() }
 
     pub fn affine(&self, tolerance: PositiveFinite) -> Result<Map<'_>, GeospatialError> {
         let coordinate_system = self.measure.gcs.as_ref().ok_or(GeospatialError::MissingCrs)?;
-        let crs = system(coordinate_system)?;
+        let crs = self::coordinate_system(coordinate_system)?;
         let projected = matches!(coordinate_system.kind.as_str(), "PROJCS");
         let model = description(&crs)?;
         match (coordinate_system.kind.as_str(), projected_kind(&model)?) {
@@ -204,7 +209,7 @@ impl Georeference {
         let controls = local.zip(geographic).map(|([x, y], [first, second])| {
             let (local, geographic) = (Point::new(x, y), !projected || !self.iso);
             let coordinate = match geographic {
-                true => Coord { x: second, y: first },
+                true => geographic_coordinate(Coord { x: second, y: first })?,
                 false => Coord { x: first, y: second },
             };
             let coordinate = transform.as_ref().map_or(Ok(coordinate), |transform| transform.coordinate(coordinate))?;
@@ -247,7 +252,7 @@ pub fn register<'source>(document: &Document, calibrations: impl IntoIterator<It
         let (to_display, _) = frame(page);
         let area = crate::placement::area(calibration.area)?;
         let bounds = crate::placement::area(to_display.inverse().transform_rect_bbox(area))?;
-        let to_unit = (to_display * unit_to(bounds)).inverse();
+        let to_unit = (to_display * Affine::map_unit_square(bounds)).inverse();
         let viewport = viewport(calibration, bounds, to_unit, iso)?;
         Ok::<_, GeospatialError>((page_id(page)?, viewport))
     }).collect::<Result<Vec<_>, _>>()?;
@@ -275,7 +280,10 @@ fn viewport(Calibration { area, crs, controls, neatline, name }: Calibration<'_>
         let wire = transform.as_ref().map_or(Ok(coordinate), |transform| transform.coordinate(coordinate))?;
         let geo = match projected && iso {
             true => Point::new(wire.x, wire.y),
-            false => Point::new(wire.y, wire.x),
+            false => {
+                let Coord { x, y } = geographic_coordinate(wire)?;
+                Point::new(y, x)
+            }
         };
         geo.is_finite().then_some((local, geo)).ok_or(GeospatialError::Controls)
     }).collect::<Result<Vec<_>, _>>()?;
@@ -327,9 +335,39 @@ fn adobe_extension(structure: &lopdf::Document) -> Result<Dictionary, PdfError> 
     Ok(catalog)
 }
 
-// --- [GEOMETRY] ------------------------------------------------------------------------
+pub(crate) fn promote(measure: &mut Dictionary, source: &lopdf::Document) -> Result<(), GeospatialError> {
+    let subtype = entry(source, measure, SUBTYPE)?.map(Object::as_name).transpose()?;
+    let Some(b"GEO") = subtype else { return Ok(()) };
+    let gcs = nested(source, measure, &[b"GCS"])?.ok_or(GeospatialError::MissingCrs)?;
+    let kind = entry(source, gcs, TYPE)?.map(Object::as_name).transpose()?.unwrap_or_default();
+    match kind {
+        b"GEOGCS" => Ok(()),
+        b"PROJCS" => {
+            entry(source, measure, b"PCSM")?.is_none().then_some(()).ok_or(GeospatialError::LegacyMatrix)?;
+            let wkt = entry(source, gcs, b"WKT")?.map(Object::as_str).transpose()?.map(String::from_utf8_lossy);
+            let epsg = entry(source, gcs, b"EPSG")?.map(Object::as_i64).transpose()?;
+            let target = system(wkt.as_deref(), epsg)?;
+            let definition = description(&target)?;
+            projected_kind(&definition)?.then_some(()).ok_or_else(|| GeospatialError::CrsKind(kind.escape_ascii().to_string()))?;
+            let project = Transformation::new(geographic_base(&definition)?, target, Context::default())?;
+            let points = |key: &[u8]| entry(source, measure, key)?.ok_or(GeospatialError::Controls)?.as_array().map_err(GeospatialError::from);
+            let (encoded, local) = (points(b"GPTS")?, points(b"LPTS")?);
+            let (geographic, tail) = encoded.as_chunks::<2>();
+            (encoded.len() == local.len() && tail.is_empty() && !geographic.is_empty()).then_some(()).ok_or(GeospatialError::Controls)?;
+            let decode = |value: &Object| source.dereference(value).and_then(|(_, value)| value.as_float_f64());
+            let projected = geographic.iter().map(|[latitude, longitude]| {
+                let position = geographic_coordinate(Coord { x: decode(longitude)?, y: decode(latitude)? })?;
+                let Coord { x, y } = project.coordinate(position)?;
+                (x.is_finite() && y.is_finite()).then_some([Object::from(x), Object::from(y)]).ok_or(GeospatialError::Controls)
+            }).collect::<Result<Vec<_>, _>>()?;
+            measure.set(b"GPTS", projected.into_iter().flatten().collect::<Vec<_>>());
+            Ok(())
+        }
+        kind => Err(GeospatialError::CrsKind(kind.escape_ascii().to_string())),
+    }
+}
 
-fn unit_to(bounds: Rect) -> Affine { Affine::scale_non_uniform(bounds.width(), bounds.height()).then_translate(bounds.origin().to_vec2()) }
+// --- [GEOMETRY] ------------------------------------------------------------------------
 
 fn valid_affine(affine: Affine) -> Option<Affine> { (affine.is_finite() && affine.determinant().is_normal() && affine.inverse().is_finite()).then_some(affine) }
 
@@ -381,15 +419,23 @@ fn fit(points: &[(Point, Point)]) -> Result<(Affine, f64), GeospatialError> {
 
 fn longitude_extent(projected: bool, longitude: impl Iterator<Item = f64>) -> Result<(), GeospatialError> {
     let (west, east) = longitude.fold((f64::INFINITY, f64::NEG_INFINITY), |(west, east), value| (west.min(value), east.max(value)));
-    (projected || east - west <= 180.0).then_some(()).ok_or(GeospatialError::Longitude)
+    (projected || east - west <= Angle::HALF_TURN.get::<degree>()).then_some(()).ok_or(GeospatialError::Longitude)
 }
 
 // --- [COORDINATE SYSTEMS] ---------------------------------------------------------------
 
-fn system(system: &CoordinateSystem) -> Result<Crs, GeospatialError> {
-    let declared = system.wkt.as_ref().map(|wkt| wkt.trim_start_matches('\u{feff}').to_owned())
-        .or_else(|| system.epsg.map(|code| format!("EPSG:{code}"))).ok_or(GeospatialError::MissingCrs)?;
+fn coordinate_system(system: &CoordinateSystem) -> Result<Crs, GeospatialError> {
+    self::system(system.wkt.as_deref(), system.epsg)
+}
+
+fn system(wkt: Option<&str>, epsg: Option<i64>) -> Result<Crs, GeospatialError> {
+    let declared = wkt.map(|wkt| wkt.trim_start_matches('\u{feff}')).filter(|wkt| !wkt.trim().is_empty()).map(str::to_owned)
+        .or_else(|| epsg.map(|code| format!("EPSG:{code}"))).ok_or(GeospatialError::MissingCrs)?;
     Ok(Crs::try_from(Cow::Owned(declared))?)
+}
+
+fn geographic_coordinate(coordinate: Coord<f64>) -> Result<Coord<f64>, GeospatialError> {
+    (coordinate.y.abs() <= Angle::HALF_TURN.get::<degree>() * 0.5).then_some(coordinate).ok_or(GeospatialError::Latitude(coordinate.y))
 }
 
 fn description(crs: &Crs) -> Result<Value, GeospatialError> { Ok(serde_json::from_str(&crs.encode(Encoding::Projjson)?)?) }

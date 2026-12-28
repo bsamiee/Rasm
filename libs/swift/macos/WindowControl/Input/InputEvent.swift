@@ -148,6 +148,10 @@ struct DragConfirmation: Sendable {
         case (.began, _) where hover.grip.kind == .move:
             stage = .waiting(began: hover, askedAt: nil)
             return []
+        case (.began, _):
+            stage = .confirmed
+            return [hover]
+        case (_, .waiting(let began, _)) where began.grip != hover.grip: return []
         case (.changed, .waiting(_, let askedAt?)) where askedAt.advanced(by: interval) > now: return []
         case (.changed, .waiting(let began, _)), (.ended, .waiting(let began, _)):
             let settled = hover.settled(by: window())

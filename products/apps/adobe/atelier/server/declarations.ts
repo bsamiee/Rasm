@@ -1,40 +1,37 @@
-import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import type { AdobeProduct } from '@rasm/adobe-installation/product';
 import type { CompiledScript } from '@rasm/extendscript/compiled-script';
-import type { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
-import { AutomationClient } from '@rasm/macos-automation/client';
+import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
+import { MediaEncoderProduct } from '@rasm/mediaencoder/product.node';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Declaration } from '@rasm/object-model/declaration';
-import { Array, Cause, Context, Duration, Effect, Exit, Layer, Option, Record, Schema, Struct } from 'effect';
+import { Array, Cache, Cause, Context, Duration, Effect, Exit, Layer, Option, Record, Schema, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { products } from '#/products';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const DECLARED = Record.values(products).filter((product) => 'declarations' in product);
+const HOSTS = Record.fromIterableBy(Record.values(products).filter((product) => 'declarations' in product), Struct.get('host'));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Host = Schema.Literals(Array.map(DECLARED, Struct.get('host')));
+const Host = Schema.Literals(Record.keys(HOSTS));
 
 class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {
-        const [{ installed }, { identify }, server] = yield* Effect.all([AutomationClient, AdobeInstallation, Server]);
-        const catalogs = yield* Effect.forEach(DECLARED, ({ code, host, declarations }) =>
-            Effect.gen(function* () {
-                const { installations } = yield* installed.get;
-                const application = Array.findFirst(yield* identify(installations), ({ product }) => product === code);
-                return yield* declarations(Option.getOrUndefined(application));
-            }).pipe(
-                cacheSuccess,
-                Effect.map((catalog) => [host, catalog] as const),
-            ),
-        ).pipe(Effect.map(Record.fromEntries));
-        const catalogOf = (host: string) => Effect.flatten(Effect.fromOption(Record.get(catalogs, host)));
+        const server = yield* Server;
+        const catalogs = yield* Cache.makeWith(
+            Effect.fnUntraced(function* ({ host, href }: { readonly host: string; readonly href?: string; readonly release?: string }) {
+                const { declarations } = yield* Effect.fromOption(Record.get(HOSTS, host));
+                return yield* declarations(href === undefined ? undefined : { url: new URL(href) });
+            }),
+            { capacity: 16, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) },
+        );
+        const catalogOf = (host: string, application?: typeof ApplicationCatalog.Application.Type) =>
+            Cache.get(catalogs, { host, ...Option.getOrUndefined(Option.fromUndefinedOr(application).pipe(Option.map(({ url, build, version }) => ({ href: url.href, ...Record.getSomes({ release: Option.orElse(build, () => version) }) })))) });
         return {
-            index: (host: string) => Effect.map(catalogOf(host), Struct.get('index')),
-            declaration: (host: string, name: string) => Effect.flatMap(catalogOf(host), (catalog) => catalog.declaration(name)),
+            index: (host: string, application?: typeof ApplicationCatalog.Application.Type) => Effect.map(catalogOf(host, application), Struct.get('index')),
+            declaration: (host: string, name: string, application?: typeof ApplicationCatalog.Application.Type) => Effect.flatMap(catalogOf(host, application), (catalog) => catalog.declaration(name)),
             check: (application: typeof ApplicationCatalog.Application.Type, program: CompiledScript['program']) =>
                 Option.match(
                     Record.get(products, application.product).pipe(
@@ -65,29 +62,29 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
     static readonly layer = Layer.effect(this, this.make);
     static readonly instruction = `Read a host object model before scripting it: atelier://object-model/{host} lists its classes and enumerations, atelier://object-model/{host}/{name} holds one with its members, for host ${Host.literals.join(', ')}.`;
     static readonly typeCheckedHosts: readonly string[] = ['photoshop', 'premierepro', 'indesign'];
-    static readonly resources = Declarations.useSync(({ index, declaration }) => {
+    static readonly resources = Effect.gen(function* () {
+        const [{ index, declaration }, { entries }] = yield* Effect.all([Declarations, ApplicationCatalog]);
+        const applicationFor = (host: string) =>
+            HOSTS[host]?.code === MediaEncoderProduct.code ? Effect.map(entries, (all) => all.find(({ product }) => product === MediaEncoderProduct.code)) : Effect.succeed(undefined);
+        const indexFor = (host: string) => Effect.flatMap(applicationFor(host), (application) => index(host, application));
         const completeHost = () => Effect.succeed([...Host.literals]);
         const indexResource = Server.resource`object-model/${McpSchema.param('host', Host)}`({
             name: 'object-model',
             description: 'Class and enumeration names of one host. illustrator states its ExtendScript model, mediaencoder internal classes too',
             schema: Declaration,
             completion: { host: completeHost },
-            content: (_, host) => index(host),
+            content: (_, host) => indexFor(host),
         });
         const declarationResource = Server.resource`object-model/${McpSchema.param('host', Host)}/${McpSchema.param('name', Schema.String)}`({
             name: 'object-model-declaration',
             description: 'Class with fields and methods, or enumeration with members, name in any case',
             schema: Declaration,
-            completion: { host: completeHost, name: (_, { host }) => Option.fromUndefinedOr(host).pipe(Option.map(index), Effect.transposeOption, Effect.map(Option.match({ onNone: Array.empty, onSome: ({ classes, enumerations }) => [...classes, ...enumerations] }))) },
-            content: (_, host, name) => declaration(host, name),
+            completion: { host: completeHost, name: (_, { host }) => Option.fromUndefinedOr(host).pipe(Option.map(indexFor), Effect.transposeOption, Effect.map(Option.match({ onNone: Array.empty, onSome: ({ classes, enumerations }) => [...classes, ...enumerations] }))) },
+            content: (_, host, name) => Effect.flatMap(applicationFor(host), (application) => declaration(host, name, application)),
         });
         return Layer.merge(indexResource, declarationResource);
     }).pipe(Layer.unwrap);
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const cacheSuccess = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.flatMap(Effect.context<R>(), (services) => Effect.cachedWithTTL(Effect.provideContext(effect, services), (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

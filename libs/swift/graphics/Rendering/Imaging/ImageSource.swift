@@ -156,8 +156,8 @@ public enum ImageSource: Hashable, Sendable {
         }
         switch self {
         case .movie(let url, let time):
-            let frame = try await frame(of: url, at: time, longestSide: region == nil ? maximumPixelDimension : nil, range: range, within: memory)
-            return try await isWhole ? frame : preview(RasterRevision(frame))
+            let image = try await frame(of: url, at: time, longestSide: region == nil ? maximumPixelDimension : nil, range: range, within: memory)
+            return try await isWhole ? image : preview(RasterRevision(image))
         case .file, .data:
             let source = try openSource()
             let index = try index(requestedIndex, in: source)

@@ -4,10 +4,12 @@ internal import Concurrency
 internal import CoreGraphics
 internal import Desktop
 internal import Effects
+internal import IdentifiedCollections
 internal import Interface
 @unsafe @preconcurrency internal import Metal
 internal import Observation
 internal import OverlayLayout
+internal import Processes
 internal import QuartzCore
 internal import SwiftUI
 internal import WindowServer
@@ -153,7 +155,14 @@ private struct ProxyScene {
         switch moving {
         case (let items, let replaced, let connection)?:
             let drawn = animation.isPresented ? replaced : []
-            try connection.performTransaction(items.flatMap { item in drawn.contains(item.id) ? [.transform(item.id, .identity), .alpha(item.id, 0)] : item.at(progress).operations })
+            let listed = try connection.windows(.ids(items.map(\.id)), reading: [])
+            let operations = items.flatMap { item -> [WindowTransactionOperation] in
+                guard let owner = item.restoration, let window = listed[id: item.id], owner.pid == window.ownerPID, owner.process?.hasExited != true,
+                    owner.connection == nil || owner.connection == window.ownerConnection
+                else { return [] }
+                return drawn.contains(item.id) ? [.transform(item.id, .identity), .alpha(item.id, 0)] : item.at(progress).operations
+            }
+            try connection.performTransaction(operations)
         case nil: ()
         }
     }
@@ -172,7 +181,10 @@ private struct ProxyAnimationView: View {
     var body: some View {
         let motion: overlay_flags = motionPolicy.permitsMotion ? [] : .reduce_motion
         let scene = animation.scene
-        let present: @MainActor @Sendable () -> Void = { [animation] in animation.isPresented = animation.scene != nil }
+        let present: @MainActor @Sendable () -> Void = { [weak animation, started = scene?.started] in
+            guard let started, animation?.scene?.started == started else { return }
+            animation?.isPresented = true
+        }
         HUDMetalCanvas(cadence: scene == nil ? .demand : .display, onPresentation: scene == nil || animation.isPresented ? nil : present) { _, context, _ in
             let flags: overlay_flags = [.continuous_corners, motion, context.reduceTransparency ? .reduce_transparency : []]
             return scene?.passes(at: context.frameTiming?.presentationTimestamp ?? CACurrentMediaTime(), flags: flags) ?? []

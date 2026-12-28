@@ -7,7 +7,7 @@ use std::sync::Arc;
 use hayro_syntax::LoadPdfError;
 use krilla::configure::{Accessibility, Archival, ConfigurationError, Validators};
 use krilla::error::KrillaError;
-use kurbo::Rect;
+use kurbo::{Affine, Rect};
 use lopdf::ObjectId;
 use moxcms::CmsError;
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
@@ -169,6 +169,10 @@ pub enum PdfError {
     ProcessingColorant(Vec<u8>),
     #[error("PDF viewports require PDF 1.6, while authoring selected {}", .0.as_str())]
     ViewportVersion(krilla::configure::PdfVersion),
+    #[error("rectilinear measurement cannot represent transform {0:?}")]
+    MeasureGeometry(Affine),
+    #[error("rectilinear measurement requires a rectangular viewport, found a boundary within {0:?}")]
+    MeasureBoundary(Rect),
     #[error("{0} needs output the writer cannot produce")]
     Press(PdfXLevel),
     #[error("unsupported {family} identification {claim}")]
@@ -184,6 +188,9 @@ pub enum PdfError {
     Imprint,
     #[error("raster of {width} by {height} pixels exceeds addressable memory")]
     Raster { width: u64, height: u64 },
+    #[cfg(feature = "separations")]
+    #[error("the native plate grid for page {page} differs from the render plan at {dpi} dpi")]
+    PlateScale { page: usize, dpi: NonZero<u32> },
     #[error("document is encrypted, and the signer appends its signature dictionary unencrypted")]
     Encrypted,
     #[error("changing encryption requires a full rewrite")]

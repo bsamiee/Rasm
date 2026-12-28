@@ -74,17 +74,17 @@ __attribute__((objc_runtime_visible))
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define CA_COLOR_FILTER(name, stem) SPI_WEAK_VALUE(NSString*, ca_filter_color_##name, kCAFilterColor##stem, @"color" #stem)
+#define CA_COLOR_FILTER(name, stem) SPI_WEAK_OBJECT(NSString*, ca_filter_color_##name, kCAFilterColor##stem, @"color" #stem)
 CA_COLOR_FILTER(brightness, Brightness)
 CA_COLOR_FILTER(matrix, Matrix)
 CA_COLOR_FILTER(saturate, Saturate)
 #undef CA_COLOR_FILTER
 
-SPI_WEAK_VALUE(NSString*, ca_filter_gaussian_blur, kCAFilterGaussianBlur, @"gaussianBlur")
-SPI_WEAK_VALUE(NSString*, ca_filter_sdr_normalize, kCAFilterSDRNormalize, @"sdrNormalize")
-SPI_WEAK_VALUE(NSString*, ca_filter_variable_blur, kCAFilterVariableBlur, @"variableBlur")
+SPI_WEAK_OBJECT(NSString*, ca_filter_gaussian_blur, kCAFilterGaussianBlur, @"gaussianBlur")
+SPI_WEAK_OBJECT(NSString*, ca_filter_sdr_normalize, kCAFilterSDRNormalize, @"sdrNormalize")
+SPI_WEAK_OBJECT(NSString*, ca_filter_variable_blur, kCAFilterVariableBlur, @"variableBlur")
 
-#define CA_FILTER_INPUT(name, stem) SPI_WEAK_VALUE(NSString*, ca_filter_input_##name, kCAFilterInput##stem, @"input" #stem)
+#define CA_FILTER_INPUT(name, stem) SPI_WEAK_OBJECT(NSString*, ca_filter_input_##name, kCAFilterInput##stem, @"input" #stem)
 CA_FILTER_INPUT(amount, Amount)
 CA_FILTER_INPUT(mask_image, MaskImage)
 CA_FILTER_INPUT(normalize_edges, NormalizeEdges)
@@ -118,7 +118,7 @@ CA_FILTER_INPUT(radius, Radius)
 
 [[gnu::nothrow]] static inline bool ca_sdf_layer_is_available() { return CASDFLayer.class != Nil; }
 
-[[gnu::nothrow]] static inline bool ca_backdrop_layer_is_available() { return CABackdropLayer.class != Nil && CAFilter.class != Nil; }
+[[gnu::nothrow]] static inline bool ca_backdrop_layer_is_available() { return CABackdropLayer.class != Nil && [CAFilter respondsToSelector:@selector(filterWithType:)]; }
 
 SPI_WEAK_SYMBOL(CGError, sls_set_window_layer_context, SLSSetWindowLayerContext, SInt32 connection, CGWindowID window, CAContext* context);
 

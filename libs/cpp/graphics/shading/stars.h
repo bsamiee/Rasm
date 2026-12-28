@@ -11,7 +11,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum { metal_star_budget = 2048 };
+enum { metal_star_budget = 2048, metal_star_most_spikes = 64 };
 
 typedef struct metal_star_parameters {
     metal_population_parameters population MEANING("Places, core radii and central light of the stars");
@@ -31,7 +31,7 @@ typedef struct metal_star_parameters {
     float spikes PARAMETER("1", 0.0F, 1.0F, "Share of light in the spikes");
     float spike_length PARAMETER("field", 0.0F, __FLT_MAX__, "Distance at which a spike has half its light");
     float spike_width PARAMETER("1", 0.0F, __FLT_MAX__, "Width of a spike over that of the core");
-    float spike_count PARAMETER("1", 0.0F, 64.0F, "Spikes of each star");
+    float spike_count PARAMETER("1", 0.0F, metal_star_most_spikes, "Spikes of each star");
     float spike_angle PARAMETER("rad", -3.1415927F, 3.1415927F, "Turn of the spikes, one for the whole instrument");
     float twinkle PARAMETER("stops", 0.0F, __FLT_MAX__, "Swing of a star's light at the zenith") USUAL(0.0F, 2.0F);
     float twinkle_rate PARAMETER("Hz", 0.0F, __FLT_MAX__, "Swings each second") USUAL(1.0F, 30.0F);
@@ -273,7 +273,7 @@ template <uint Most = metal_star_budget, typename Read, typename Read_cluster, t
         return scatter_tint(elements, level, tint) * (moments.x * moments.y);
     };
     const auto averaged = [&](const float3 held, const float count, const Scatter_lattice lattice, const float3 light) {
-        const float2 values = scatter_values(elements, read, at);
+        const float2 values = metal::max(scatter_values(elements, read, at), 0.0F);
         const float air = air_mass(metal::dot(float3(stars.zenith), float3(at, 1.0F)));
         return held + light * metal::exp(-air * float3(stars.extinction)) * (count * lattice.scale * lattice.scale * star_light(values.x, values.y));
     };

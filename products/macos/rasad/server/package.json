@@ -1,7 +1,7 @@
 {
     "name": "@rasm/rasad",
     "private": true,
-    "description": "MCP server driving Mac applications no dedicated server claims",
+    "description": "MCP server for Mac applications outside the scope of dedicated servers",
     "type": "module",
     "imports": {
         "#/*.json": "./*.json"
