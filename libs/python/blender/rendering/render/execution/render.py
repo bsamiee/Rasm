@@ -346,7 +346,7 @@ def is_private_render(scene: bpy.types.Scene, /) -> bool:
 
 
 @contextmanager
-def render_handlers(scene: bpy.types.Scene, /, *hooks: tuple[list[Callable[..., None]], Callable[[bpy.types.Scene], Outcome[object]]]) -> Generator[list[Fault]]:
+def render_handlers(scene: bpy.types.Scene, /, *hooks: tuple[list[Callable[[bpy.types.Scene], None]], Callable[[bpy.types.Scene], Outcome[object]]]) -> Generator[list[Fault]]:
     """Registers callbacks for this scene until the scope ends. The yielded list collects their faults as Blender dispatches each event."""
     faults: list[Fault] = []
     with ExitStack() as scope:

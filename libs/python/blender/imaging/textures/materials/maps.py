@@ -20,7 +20,7 @@ from typing_extensions import TypeForm
 
 from rasm.rasters.files.images import BandFile
 from rasm.rasters.files.multilayer import Layer, Multilayer
-from rasm.rasters.frames import slope
+from rasm.rasters.frames import slope, unit_vectors
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.progress import portion, run_steps
 from rasm.textures.materials.listing import Channel, Listing, packaged_listing, Plane
@@ -75,11 +75,11 @@ class Window(msgspec.Struct, frozen=True):
         rows, columns = shape
         return tuple(cls(left, top, min(side[1], columns - left), min(side[0], rows - top)) for top in range(0, rows, side[0]) for left in range(0, columns, side[1]))
 
-    def texels(self, step: int = 1, /) -> tuple[slice, slice]:
+    def texels(self, step: int = 1, /) -> "tuple[slice[int, int, int], slice[int, int, int]]":
         """Rows and columns of a raster under this window, or the middle of each square of `step` texels."""
         return slice(self.top + step // 2, self.top + self.height, step), slice(self.left + step // 2, self.left + self.width, step)
 
-    def grown(self, shape: tuple[int, int], margin: int, step: int = 1, /) -> tuple[Self, tuple[slice, slice]]:
+    def grown(self, shape: tuple[int, int], margin: int, step: int = 1, /) -> "tuple[Self, tuple[slice[int, int, None], slice[int, int, None]]]":
         """Adds up to `margin` squares of `step` texels on each side within a raster of `shape`, and tells which of the squares were there before."""
         rooms = (self.left, self.top, shape[1] - self.left - self.width, shape[0] - self.top - self.height)
         left, top, right, below = (min(margin, room // step) for room in rooms)
@@ -329,7 +329,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             fluorescence_band=self["fluorescence_band"] * 1e-6,
             metamerism=self["metamerism"],
             fuzz_normal=beside(lean, numpy.sqrt(numpy.maximum(1.0 - (lean**2).sum(axis=-1, keepdims=True), 0.0))),
-            spread_normal=spread / numpy.linalg.norm(spread, axis=-1, keepdims=True),
+            spread_normal=unit_vectors(spread),
             displacement=self["displacement"] * up,
             retroreflection=self["retroreflection"],
             omitted=tuple(name for name in self.listing.stored if name not in carried and (self.reach(name) != numpy.array(self.listing.channels[name].unformed, numpy.float32)).any()),
@@ -603,7 +603,7 @@ def _flash(maps: MaterialMaps, lights: tuple[tuple[float, tuple[float, float, fl
     def reached(direction: tuple[float, float, float] | None, /) -> Plane:
         """Share escaping total internal reflection after a ray bends in and turns on the leaning fibers."""
         if direction is None:
-            return numpy.exp(-8.0 * square / (1.0 + 2.8 * width**2))
+            return numpy.asarray(numpy.exp(-8.0 * square / (1.0 + 2.8 * width**2)), numpy.float32)
         ray = numpy.asarray(direction, numpy.float32)
         normal = maps["geometry_normal"]
         cosine = numpy.clip((normal @ ray)[..., None], 0.0, 1.0)
@@ -612,13 +612,14 @@ def _flash(maps: MaterialMaps, lights: tuple[tuple[float, tuple[float, float, fl
         rising = numpy.maximum(2.0 * axis * ((across * lean).sum(axis=-1, keepdims=True) + inside * axis) - inside, 0.0)
         beyond = numpy.maximum(index * numpy.sqrt(numpy.maximum(1.0 - rising**2, 0.0)) - 1.0, 0.0)
         escaped = 1.0 - beyond / numpy.maximum(numpy.hypot(2.0 * index * width**2, beyond), numpy.finfo(numpy.float32).tiny)
-        return escaped * numpy.minimum(rising / numpy.maximum(inside, numpy.finfo(numpy.float32).tiny), 1.0) * cosine / numpy.maximum(inside, numpy.finfo(numpy.float32).tiny)
+        depth = numpy.maximum(inside, numpy.finfo(numpy.float32).tiny)
+        return numpy.asarray(escaped * numpy.minimum(rising / depth, 1.0) * cosine / depth, numpy.float32)
 
     level = sum(power for power, _ in lights)
     lit = sum((power / level) * reached(direction) for power, direction in lights) if level > 0.0 else reached(None)
     share = haze[..., 3:] * maps["haze_within"] * leaving * total * lit
     leaned = maps["geometry_normal"] + beside(maps["haze_lean"] * index * numpy.array((1.0, -1.0), numpy.float32), numpy.zeros((1, 1, 1), numpy.float32))
-    return beside(body[..., :3] * body[..., 3:] * haze[..., :3], share, leaned / numpy.linalg.norm(leaned, axis=-1, keepdims=True), through / numpy.where(total > 0.0, total, 1.0))
+    return beside(body[..., :3] * body[..., 3:] * haze[..., :3], share, unit_vectors(leaned), through / numpy.where(total > 0.0, total, 1.0))
 
 
 def _slope(layer: str, maps: MaterialMaps, /) -> Plane:
@@ -636,7 +637,7 @@ def _slope(layer: str, maps: MaterialMaps, /) -> Plane:
 
 def _normal(layer: str, maps: MaterialMaps, /) -> Plane:
     facing = beside(_slope(layer, maps) * numpy.array((-1.0, 1.0), numpy.float32), numpy.ones((1, 1, 1), numpy.float32))
-    return facing / numpy.linalg.norm(facing, axis=-1, keepdims=True)
+    return unit_vectors(facing)
 
 
 def _highlight(roughness: str, moment: str, layer: str, maps: MaterialMaps, /) -> tuple[Plane, Plane]:

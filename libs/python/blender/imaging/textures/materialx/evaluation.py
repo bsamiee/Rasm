@@ -9,13 +9,21 @@ from msgspec import Struct
 import numpy
 from numpy.typing import NDArray
 
+from rasm.rasters.frames import unit_vectors
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.networks import component_count, graph_values, selected_output
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Samples = NDArray[numpy.floating]
+type Samples = NDArray[numpy.float32 | numpy.float64]
 type Read = Samples | str | Input
+type Calculation = (
+    Callable[[Samples], object]
+    | Callable[[Samples, Samples], object]
+    | Callable[[Samples, Samples, Samples], object]
+    | Callable[[Samples, Samples, Samples, Samples], object]
+    | Callable[[Samples, Samples, Samples, Samples, Samples], object]
+)
 
 
 class SampledImage(Struct, frozen=True):
@@ -132,14 +140,16 @@ def _combined(*lanes: Samples) -> Samples:
 
 
 def _dot(first: Samples, second: Samples, /) -> Samples:
-    return numpy.sum(first * second, axis=-1, keepdims=True)
+    return numpy.asarray(numpy.sum(first * second, axis=-1, keepdims=True))
 
 
 def _rotated(value: Samples, degrees: Samples, axis: Samples, /) -> Samples:
     """Turns vectors clockwise about an axis."""
     turn, width = numpy.radians(-degrees), value.shape[-1]
-    vector, unit = _resized(value, 3) if width > 2 else _combined(value[..., [0]], value[..., [1]], numpy.zeros(1)), axis / numpy.linalg.norm(axis, axis=-1, keepdims=True)
-    return (vector * numpy.cos(turn) + numpy.cross(unit, vector) * numpy.sin(turn) + unit * _dot(unit, vector) * (1.0 - numpy.cos(turn)))[..., :width]
+    vector, unit = _resized(value, 3) if width > 2 else _combined(value[..., [0]], value[..., [1]], numpy.zeros(1)), unit_vectors(axis)
+    cosine = numpy.cos(turn)
+    rotated: Samples = vector * cosine + numpy.cross(unit, vector) * numpy.sin(turn) + unit * _dot(unit, vector) * (1.0 - cosine)
+    return rotated[..., :width]
 
 
 def _height_normal(height: Samples, scale: Samples, coordinates: Samples, /) -> Samples:
@@ -151,8 +161,8 @@ def _height_normal(height: Samples, scale: Samples, coordinates: Samples, /) -> 
     raised = _combined(coordinates, height * scale / 16.0)
     down, across = numpy.gradient(raised, axis=(0, 1))
     normal = numpy.cross(across, down)
-    facing = normal * numpy.where(normal[..., 2:] < 0.0, -1.0, 1.0)
-    return facing / numpy.linalg.norm(facing, axis=-1, keepdims=True) * 0.5 + 0.5
+    facing: Samples = normal * numpy.where(normal[..., 2:] < 0.0, -1.0, 1.0)
+    return numpy.asarray(unit_vectors(facing) * 0.5 + 0.5, dtype=facing.dtype)
 
 
 def _mapped_normal(encoded: Samples, scale: Samples, normal: Samples, tangent: Samples, bitangent: Samples, /) -> Samples:
@@ -163,7 +173,7 @@ def _mapped_normal(encoded: Samples, scale: Samples, normal: Samples, tangent: S
 _FRAME: Final[Mapping[str, Samples]] = MappingProxyType({
     name: numpy.array(axis) for names, axis in ((("tangent", "Tworld"), (1.0, 0.0, 0.0)), (("bitangent", "Bworld"), (0.0, 1.0, 0.0)), (("normal", "Nworld"), (0.0, 0.0, 1.0))) for name in names
 })
-_CALCULATIONS: Final[Mapping[str, Callable[..., object]]] = MappingProxyType({
+_CALCULATIONS: Final[Mapping[str, Calculation]] = MappingProxyType({
     **{operation.__name__: operation for operation in (numpy.add, numpy.subtract, numpy.multiply, numpy.divide, numpy.power, numpy.sqrt, numpy.sign, numpy.sin, numpy.cos, numpy.tan, numpy.exp)},
     **{operation.__name__: operation for operation in (numpy.floor, numpy.ceil, numpy.round)},
     **dict.fromkeys(("constant", "dot"), lambda value: value),
@@ -189,7 +199,7 @@ _CALCULATIONS: Final[Mapping[str, Callable[..., object]]] = MappingProxyType({
     "min": numpy.minimum,
     "mix": lambda front, back, share: back + (front - back) * share,
     "modulo": numpy.remainder,
-    "normalize": lambda value: value / numpy.linalg.norm(value, axis=-1, keepdims=True),
+    "normalize": unit_vectors,
     "normalmap": _mapped_normal,
     "remap": lambda value, low, high, least, most: least + (value - low) / (high - low) * (most - least),
     "rotate2d": lambda value, degrees: _rotated(value, degrees, _FRAME["normal"]),

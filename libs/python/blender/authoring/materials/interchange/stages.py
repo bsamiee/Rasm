@@ -135,7 +135,9 @@ def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: 
     return _hook("materialx_export", "MaterialX Export", on_material_export=on_material_export, on_export=on_export)
 
 
-def _hook(name: str, label: str, /, **members: Callable[..., bool]) -> type[bpy.types.USDHook]:
+def _hook(
+    name: str, label: str, /, **members: Callable[[HookContext], bool] | Callable[[HookContext, object], bool] | Callable[[HookContext, bpy.types.Material, object], bool]
+) -> type[bpy.types.USDHook]:
     return type(name, (bpy.types.USDHook,), {"bl_idname": name, "bl_label": label, **{member: staticmethod(function) for member, function in members.items()}})
 
 

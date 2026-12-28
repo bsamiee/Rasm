@@ -54,7 +54,7 @@ from rasm.materials.designs.materials import active_item
 from rasm.materials.designs.trees import NAMESPACE
 from rasm.materials.texture_maps.marks import draw_marks, mark_photograph, MarkChoice, MarkedPhotograph, MARKS, read_photograph_colors
 from rasm.materials.texture_maps.sets import shared_name
-from rasm.rasters.files.buffers import applied, pack_array, srgb_curve, unpack_array
+from rasm.rasters.files.buffers import applied, Coding, Depth, pack_array, srgb_curve, unpack_array
 from rasm.rasters.files.formats import jpeg_decoded, jpeg_encoded
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, present, Reason
 from rasm.records.hashes import ContentHash, file_hash
@@ -245,7 +245,7 @@ class _Order(msgspec.Struct, frozen=True, eq=False, kw_only=True):
     synthesis: Synthesis
     develop: Callable[[Path, SurfacePart], Outcome[Path]]
     pictures: tuple[tuple[tuple[Path, ...], float, SurfacePart], ...]
-    uses: tuple[Callable[..., Exemplar], ...]
+    uses: tuple[partial[Exemplar], ...]
     strokes: Mapping[str, NDArray[numpy.uint8]]
     folder: Path | None
 
@@ -434,7 +434,7 @@ class LaidMaterials:
 def _fitted(plane: NDArray[numpy.uint8], shape: tuple[int, ...], /) -> NDArray[numpy.uint8]:
     """Lays a plane over a raster of another size."""
     down, across = (numpy.arange(count) * size // count for count, size in zip(shape, plane.shape[:2], strict=False))
-    return plane[down[:, None], across]
+    return plane[down[:, None], across, ...]
 
 
 def _references(images: Mapping[str, bpy.types.Image], /) -> dict[str, IdReference[bpy.types.Image]]:
@@ -452,7 +452,9 @@ def _brushed(image: bpy.types.Image, *pictures: NDArray[numpy.uint8]) -> Outcome
     def over(codes: NDArray[numpy.uint8], picture: NDArray[numpy.uint8], /) -> NDArray[numpy.uint8]:
         held = _fitted(codes, picture.shape)
         mask = (held[..., :3] != picture).any(axis=2) & (held[..., 3] > 127)
-        return numpy.dstack((held[..., :3], numpy.full(mask.shape, 255, numpy.uint8))) * mask[..., None]
+        held[..., 3] = 255
+        held[~mask] = 0
+        return held
 
     return _codes(image).map(lambda codes: min((over(codes, picture) for picture in pictures if picture.size), key=lambda plane: float(plane[..., 3].mean())))
 
@@ -574,7 +576,7 @@ def _ordered(
     return order if held else Error(Fault.of(Reason.ABSENT, name, member="photographs"))
 
 
-def _exemplar(developing: Callable[[Path, SurfacePart], Outcome[Path]], picture: tuple[tuple[Path, ...], float, SurfacePart], use: Callable[..., Exemplar], /) -> Outcome[Exemplar]:
+def _exemplar(developing: Callable[[Path, SurfacePart], Outcome[Path]], picture: tuple[tuple[Path, ...], float, SurfacePart], use: partial[Exemplar], /) -> Outcome[Exemplar]:
     """Reads the maps of one picture. What is cut out of it, as a window or a passer-by, or left out by its color gives no pieces."""
     files, width, part = picture
 
@@ -628,7 +630,7 @@ def _forming(order: _Order, chosen: _Chosen, /, *, draft: bool) -> Generator[flo
 
     def displayed(maps: MaterialMaps, /) -> NDArray[numpy.uint8]:
         colors = numpy.ascontiguousarray(numpy.broadcast_to(maps.returned, (*maps.extent, 3)))
-        return numpy.rint(255.0 * applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE), colors).clip(0.0, 1.0)).astype(numpy.uint8)
+        return Coding.ROUNDED.coded(applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE), colors), Depth.UINT8)
 
     picture = yield from portion(plan.at(plan.pitch * longest / _SHOWN).raster(exemplars).reading("base_color"), start=0.0, share=0.1)
     raster = (plan.at(plan.pitch * 2 ** max(0, math.ceil(math.log2(longest / (2 * _SHOWN))))) if draft else plan).raster(exemplars)

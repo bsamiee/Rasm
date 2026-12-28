@@ -373,7 +373,7 @@ class Medium(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def among(plane: Plane, /) -> Plane:
             held, seen = numpy.broadcast_arrays(plane, clear)
-            return held[seen[..., 0]]
+            return numpy.asarray(held[seen[..., 0]], numpy.float32)
 
         body, absorbed, scattered = crossed(maps)
         thick, forward, spread = (float(numpy.median(among(maps[name]))) for name in ("thickness", "transmission_scatter_anisotropy", "dispersion"))

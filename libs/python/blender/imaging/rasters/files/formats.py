@@ -238,7 +238,7 @@ def generations(rgb: NDArray[numpy.uint8], *, quality: int, subsampling: Subsamp
 
 def jpeg_encoded(rgb: NDArray[numpy.uint8], /, *, quality: int = 90) -> bytes:
     """Returns eight-bit RGB as the bytes of a JPEG with full color at every pixel, for a picture a record keeps."""
-    return imagecodecs.jpeg8_encode(numpy.ascontiguousarray(rgb), level=quality, subsampling="444")
+    return bytes(imagecodecs.jpeg8_encode(numpy.ascontiguousarray(rgb), level=quality, subsampling="444"))
 
 
 def jpeg_decoded(data: bytes, /) -> Outcome[NDArray[numpy.uint8]]:

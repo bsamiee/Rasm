@@ -1,7 +1,7 @@
 """The Metal queue libraries compute on together, with textures and buffers from and to NumPy."""
 
-from collections.abc import Callable, Generator, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager
 import ctypes
 from functools import cache
 from importlib import import_module
@@ -31,7 +31,7 @@ type Pixels = NDArray[Scalar]
 class _Object(Protocol):
     """Value of the Objective-C runtime, whose methods PyObjC answers by their selectors."""
 
-    def __getattr__(self, selector: str, /) -> "Callable[..., _Object]": ...
+    def __getattr__(self, selector: str, /) -> "Callable[[*tuple[object, ...]], _Object]": ...
     def __index__(self) -> int: ...
     def __iter__(self) -> "Iterator[_Object]": ...
 
@@ -58,7 +58,7 @@ class Buffer(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     native: int
     backing: object
-    read: "Callable[[], NDArray[numpy.generic]]"
+    read: "Callable[[], NDArray[numpy.generic[object]]]"
 
 
 class Volume(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -95,7 +95,9 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """
 
     metal: ModuleType
-    objc: ModuleType
+    address_of: Callable[[_Object], int]
+    object_at: Callable[[int], _Object]
+    pool: Callable[[], AbstractContextManager[object]]
     device: _Object
     commands: _Object
     copies: _Object
@@ -125,7 +127,19 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         formats = {getattr(metal, f"MTLPixelFormat{order}{name}"): (scalar, len(order)) for name, scalar in kinds for order in ("R", "RG", "RGBA")}
 
         room = None if memory is None else ctypes.CFUNCTYPE(ctypes.c_uint64, ctypes.c_void_p, ctypes.c_uint64)(lambda _context, _bytes: max(memory - int(device.currentAllocatedSize()), 0))
-        return Ok(cls(metal=metal, objc=objc, device=device, commands=commands, copies=device.newCommandQueue(), formats=formats, room=room))
+        return Ok(
+            cls(
+                metal=metal,
+                address_of=objc.pyobjc_id,
+                object_at=lambda address: objc.objc_object(c_void_p=address),
+                pool=objc.autorelease_pool,
+                device=device,
+                commands=commands,
+                copies=device.newCommandQueue(),
+                formats=formats,
+                room=room,
+            )
+        )
 
     @staticmethod
     @cache
@@ -136,7 +150,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @property
     def native(self) -> int:
         """Address of the queue, which a library opens on."""
-        return msgspec.convert(self.objc.pyobjc_id(self.commands), int)
+        return self.address_of(self.commands)
 
     @property
     def name(self) -> str:
@@ -144,12 +158,6 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return str(self.device.name())
 
     # --- [CALLS]
-
-    @contextmanager
-    def pool(self) -> Generator[None]:
-        """Drains what the calls inside leave to the Objective-C runtime."""
-        with self.objc.autorelease_pool():
-            yield
 
     def failure(self, error: object, /) -> Mapping[str, object]:
         """Reads and releases the `NSError` a call left, its domain naming what opens the keys of its details."""
@@ -162,7 +170,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     # --- [RESOURCES]
 
-    def upload(self, values: "NDArray[numpy.generic]", /, *, layered: bool = False) -> Outcome[Texture]:
+    def upload(self, values: "NDArray[numpy.generic[object]]", /, *, layered: bool = False) -> Outcome[Texture]:
         """Copies pixels into a texture, whose number type and lanes are the array's.
 
         Args:
@@ -176,14 +184,14 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         whole = numpy.concatenate((lanes, numpy.ones_like(lanes[..., :1])), axis=-1) if lanes.shape[-1] == 3 else lanes
         return self._made(whole.shape, whole.dtype, numpy.ascontiguousarray(whole), layered=layered)
 
-    def upload_rows(self, values: "NDArray[numpy.generic]", /) -> Outcome[Buffer]:
+    def upload_rows(self, values: "NDArray[numpy.generic[object]]", /) -> Outcome[Buffer]:
         """Copies an array of any kind into a buffer, a fault where memory ran out."""
         rows = numpy.ascontiguousarray(values)
         with self.pool():
-            held = self.device.newBufferWithBytes_length_options_(rows, rows.nbytes, self.metal.MTLResourceStorageModeShared)
+            held: _Object | None = self.device.newBufferWithBytes_length_options_(rows, rows.nbytes, self.metal.MTLResourceStorageModeShared)
         if held is None:
             return Error(Fault.of(NativeReason.OUT_OF_MEMORY, f"buffer of {rows.nbytes} bytes"))
-        return Ok(self._rows(self.objc.pyobjc_id(held), held, held, rows.dtype))
+        return Ok(self._rows(self.address_of(held), held, held, rows.dtype))
 
     def create(self, shape: tuple[int, ...], scalar: "numpy.typing.DTypeLike" = numpy.float16, /) -> Outcome[Texture]:
         """Makes an empty texture of rows, columns and lanes, slices first for a volume, for a library to fill again and again. Three lanes get a fourth."""
@@ -203,7 +211,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         held = self._object(address, keeper)
         return self._texture(held, (held, keeper))
 
-    def buffer(self, address: int, kind: "numpy.dtype[numpy.generic]", /, *, keeper: object) -> Buffer:
+    def buffer(self, address: int, kind: "numpy.dtype[numpy.generic[object]]", /, *, keeper: object) -> Buffer:
         """Reads rows of a kind a library wrote at an address, whose owner `keeper` holds them while the result lives."""
         held = self._object(address, keeper)
         return self._rows(address, held, (held, keeper), kind)
@@ -212,12 +220,12 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def _object(self, address: int, keeper: object | None = None, /) -> _Object:
         """Finds an object a library handed over, and takes over its reference where no `keeper` owns it."""
-        held: _Object = self.objc.objc_object(c_void_p=address)
+        held = self.object_at(address)
         if keeper is None:
             held.release()
         return held
 
-    def _made(self, shape: tuple[int, ...], scalar: "numpy.dtype[numpy.generic]", pixels: "NDArray[numpy.generic] | None", /, *, layered: bool = False) -> Outcome[Texture]:
+    def _made(self, shape: tuple[int, ...], scalar: "numpy.dtype[numpy.generic[object]]", pixels: "NDArray[numpy.generic[object]] | None", /, *, layered: bool = False) -> Outcome[Texture]:
         *slices, rows, columns, lanes = shape
         solid, count, row = bool(slices) and not layered, slices[0] if slices else 1, columns * lanes * scalar.itemsize
         layers, depth = (1, count) if solid else (count, 1)
@@ -234,7 +242,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             descriptor.setArrayLength_(layers)
             descriptor.setStorageMode_(self.metal.MTLStorageModeShared)
             descriptor.setUsage_(self.metal.MTLTextureUsageShaderRead | self.metal.MTLTextureUsageShaderWrite | (0 if solid else self.metal.MTLTextureUsageRenderTarget))
-            texture = self.device.newTextureWithDescriptor_(descriptor)
+            texture: _Object | None = self.device.newTextureWithDescriptor_(descriptor)
             if texture is None:
                 return Error(Fault.of(NativeReason.OUT_OF_MEMORY, f"texture of {' x '.join(map(str, shape))}"))
             region = self.metal.MTLRegionMake3D(0, 0, 0, columns, rows, depth)
@@ -242,7 +250,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 texture.replaceRegion_mipmapLevel_slice_withBytes_bytesPerRow_bytesPerImage_(region, 0, layer, picture, row, row * rows if solid else 0)
         return self._texture(texture, texture, version=0 if pixels is None else next(_VERSIONS))
 
-    def _rows(self, address: int, held: _Object, backing: object, kind: "numpy.dtype[numpy.generic]", /) -> Buffer:
+    def _rows(self, address: int, held: _Object, backing: object, kind: "numpy.dtype[numpy.generic[object]]", /) -> Buffer:
         size = int(held.length()) // kind.itemsize * kind.itemsize
 
         def copy(encoder: _Object, target: _Object, /) -> object:
@@ -270,7 +278,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def read() -> Pixels:
             return numpy.frombuffer(self._copied(row * rows * layers * depth, copy), scalar).reshape(shape)
 
-        return Ok(Texture(native=self.objc.pyobjc_id(texture), backing=backing, shape=shape, layered=layered, version=version, read=read))
+        return Ok(Texture(native=self.address_of(texture), backing=backing, shape=shape, layered=layered, version=version, read=read))
 
     def _copied(self, size: int, copy: Callable[[_Object, _Object], object], /) -> bytearray:
         """Copies memory of the GPU a library keeps to itself, on a queue of its own as every library has finished when its call returns."""

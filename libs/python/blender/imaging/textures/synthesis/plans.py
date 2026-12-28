@@ -16,6 +16,7 @@ from scipy.sparse import coo_array
 from scipy.sparse.linalg import splu, SuperLU
 
 from rasm.rasters.files.buffers import map_row_bands
+from rasm.rasters.frames import unit_vectors
 from rasm.records.faults import Outcome
 from rasm.records.progress import portion
 from rasm.textures.materials.listing import Channel, Plane, Transform
@@ -228,7 +229,7 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
             kept = {name: taken(shift) for name, shift in before.shifts.items()}
 
         @cache
-        def system(fading: float, /) -> SuperLU:
+        def system(fading: float, /) -> "SuperLU[numpy.float64]":
             screen = cells.area / fading**2
             screen[stays] = 1e6
             matrix = coo_array((numpy.concatenate((-weights, -weights, weights, weights, screen)), places), shape=(count, count)).tocsc()
@@ -253,7 +254,8 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
             def rise(down: int, across: int, length: float, /) -> Plane:
                 ends = [cells.beside(way * down, way * across) for way in (1, -1)]
                 ahead, behind = (numpy.where(part[:, None] >= 0, shift[part], shift) for part in ends)
-                return (ahead - behind) / (length * numpy.maximum(1, sum((part >= 0).astype(int) for part in ends)))[:, None]
+                distance = length * numpy.maximum(1, numpy.count_nonzero(numpy.stack(ends) >= 0, axis=0))
+                return numpy.asarray((ahead - behind) / distance[:, None], numpy.float32)
 
             sides = rise(0, 1, self.plan.period[0] / cells.grid[1]), rise(1, 0, self.plan.period[1] / cells.grid[0])
             return numpy.concatenate((shift, *sides), axis=1, dtype=numpy.float32)
@@ -374,7 +376,7 @@ def _shifted(values: Plane, channel: Channel, shift: Plane, /) -> Plane:
             return values + shift[:, 1:]
         case Transform.DIRECTION_UP:
             tipped = numpy.concatenate((values[:, :2] + values[:, 2:] * shift[:, 1:] * numpy.asarray((-1.0, 1.0), numpy.float32), values[:, 2:]), axis=1)
-            return tipped / numpy.maximum(numpy.linalg.norm(tipped, axis=1, keepdims=True), 1e-12)
+            return unit_vectors(tipped, minimum=1e-12)
         case _:
             tone = numpy.concatenate((values[:, :3] * numpy.exp(shift[:, :3]), values[:, 3:] + shift[:, 3:]), axis=1) if channel.color else values + shift
             return numpy.clip(tone, channel.least, channel.most)

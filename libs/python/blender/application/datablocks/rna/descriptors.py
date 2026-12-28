@@ -452,8 +452,8 @@ def _alike(held: Value | BpyStruct, desired: object, /) -> bool:
 @overload
 def member_values(owner: BpyStruct, collection: str, member: str | None = None, /) -> NDArray[numpy.float32 | numpy.int32 | numpy.bool_]: ...
 @overload
-def member_values[T: numpy.generic](owner: BpyStruct, collection: str, member: str, dtype: type[T], /) -> NDArray[T]: ...
-def member_values(owner: BpyStruct, collection: str, member: str | None = None, dtype: type[numpy.generic] | None = None, /) -> NDArray[numpy.generic]:
+def member_values[T: numpy.generic[object]](owner: BpyStruct, collection: str, member: str, dtype: type[T], /) -> NDArray[T]: ...
+def member_values(owner: BpyStruct, collection: str, member: str | None = None, dtype: "type[numpy.generic[object]] | None" = None, /) -> "NDArray[numpy.generic[object]]":
     """Copies one numeric member of every item in a struct's collection at once.
 
     `mesh, "vertices", "co", numpy.float32` reads vertices, and `attribute, "data"` the values of an attribute in the type Blender keeps them in.

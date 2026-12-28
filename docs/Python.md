@@ -183,8 +183,8 @@ Settings in force that depart from tool defaults, root meaning `pyproject.toml`,
 |  [13]   | `default-groups = ["dev", "test"]`                         | Both roots             | Checkers and test plugins in every `.venv`       |
 |  [14]   | `constraint-dependencies`                                  | Blender root           | Versions Blender bundles, wherever requested     |
 |  [15]   | `[tool.uv.workspace] exclude`                              | Root                   | Blender members outside the outer workspace      |
-|  [16]   | `strict`, `disallow_any_*`, `warn_unreachable`             | Root `[tool.mypy]`     | Strict checks ty lacks                           |
-|  [17]   | `disable_error_code`, `enable_error_code`                  | Root `[tool.mypy]`     | Codes ty or Ruff own off                         |
+|  [16]   | `strict`, `disallow_any_*`                                 | Root `[tool.mypy]`     | Strict checks ty lacks                           |
+|  [17]   | `disable_error_code`, `enable_error_code`                  | Root `[tool.mypy]`     | Omit overlaps and faulty inferences              |
 |  [18]   | `num_workers = "auto"`, `platform = "darwin"`              | Root `[tool.mypy]`     | Parallel mypy, one judged platform on every host |
 |  [19]   | `enable_all`, `mypy_args = ["-n0"]`                        | Root `[tool.refurb]`   | Every FURB check over a serial mypy build        |
 |  [20]   | `preview`, `select = ["ALL"]`                              | Root `[tool.ruff]`     | Every rule, preview rules included               |
@@ -214,7 +214,10 @@ Tool behavior that decides where each setting sits:
 - `@rasm/nx-python` starts mypy, refurb and vulture in the folder of a member's nearest settings, and names refurb's manifest
 - Ruff reads `requires-python` beside the `[tool.ruff]` it reads, so root `per-file-target-version` names each folder on an older minor than the root
 - `@rasm/nx-python` passes mypy and refurb `--python-version` from the lowest minor of a member's `requires-python`, else its root's
+- `ty` judges comparisons, callbacks and generics. `mypy` keeps the checks for `Any` in declarations, imports and returns, untyped calls and unused ignores
+- `warn_unreachable` stays off because mypy treats live Blender lookups and the right operand of boolean expressions in result callbacks as unreachable
 - `disable_error_code` names `import-not-found` over parent code `import`, leaving `import-untyped` active
+- `follow_untyped_imports` reads Python packages that ship without `py.typed`. `untyped_calls_exclude` names unannotated dependencies, including the `pypdfium2` document constructor
 - Settings name paths relative to their config folder (`.cache/.build/pytest`, `.cache/.build/ruff`), never a variable only the shell exports
 
 ## [05]-[TARGETS]

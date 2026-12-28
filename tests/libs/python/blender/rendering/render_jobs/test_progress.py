@@ -1,7 +1,7 @@
 """Finished frames of a run, how it stands and its forecast, and what machines share of it."""
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, UTC
 from random import Random
 import time
@@ -27,7 +27,7 @@ def _marks(*frames: tuple[int, float]) -> tuple[Rendered, ...]:
 # --- [READING]
 
 
-def test_progress_done_remaining_and_elapsed_count_the_marks_of_the_queue(make_queue: Callable[..., RenderQueue]) -> None:
+def test_progress_done_remaining_and_elapsed_count_the_marks_of_the_queue(make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue]) -> None:
     """Done and remaining ignore marks out of range and of other jobs, and elapsed sums every duration."""
     queue = make_queue({"frames": Frames(start=1, end=4, step=1)})
     progress = Progress(finished={queue.keys[0]: _marks((1, 2), (3, 4), (99, 1)), "0" * 32: _marks((1, 1))})
@@ -36,7 +36,7 @@ def test_progress_done_remaining_and_elapsed_count_the_marks_of_the_queue(make_q
     assert progress.done(queue) == pytest.approx(2 / 4)
 
 
-def test_a_run_is_stopped_once_its_machines_are_silent_and_ended_whatever_they_do(make_queue: Callable[..., RenderQueue]) -> None:
+def test_a_run_is_stopped_once_its_machines_are_silent_and_ended_whatever_they_do(make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue]) -> None:
     """A run heard of within the limit renders, one past it has stopped, and an ending outlasts both."""
     queue, now = make_queue(), time.monotonic()
 
@@ -54,7 +54,7 @@ def test_a_machine_is_silent_once_its_beat_stands_still_on_the_clock_of_the_one_
     assert (heard.silent(limit, 129.0), heard.silent(limit, 130.0), heard.silent(limit, 150.0)) == (frozenset(), {"B"}, {"A", "B"})
 
 
-def test_progress_forecast_drops_warmup_frame_scales_unmeasured_jobs_and_handles_overflow(make_queue: Callable[..., RenderQueue]) -> None:
+def test_progress_forecast_drops_warmup_frame_scales_unmeasured_jobs_and_handles_overflow(make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue]) -> None:
     """Forecast drops the first warm-up frame once 2+ frames are measured, scales unmeasured jobs by weight, and handles overflow."""
     measured = {"frames": Frames(start=1, end=4, step=1), "pixels": (10, 10), "samples": 1}
     queue = make_queue(measured, {"scene": "Big", "frames": Frames(start=1, end=2, step=1), "pixels": (20, 20), "samples": 1})
@@ -72,7 +72,7 @@ def test_progress_forecast_drops_warmup_frame_scales_unmeasured_jobs_and_handles
 
 
 @given(chance=strategies.randoms(use_true_random=True))
-def test_machines_that_come_and_go_finish_every_task_and_never_hold_one_twice(make_queue: Callable[..., RenderQueue], chance: Random) -> None:
+def test_machines_that_come_and_go_finish_every_task_and_never_hold_one_twice(make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue], chance: Random) -> None:
     """Whatever order machines write in, however many die, a task starts after all it reads and only a lost one is rendered again."""
     queue = make_queue({"scene": "Tiled", "pixels": (300, 100), "tile": 100}, {"scene": "Movie", "whole_output": True, "pixels": (200, 100), "tile": 100}, {"scene": "After", "prerequisites": (0,)})
     progress, running, dead = Progress(), {name: tuple[Task, ...]() for name in "ABC"}, set[str]()

@@ -1,6 +1,6 @@
 """Queue notice fields, endpoint validation, and delivery through an ntfy listener."""
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack
 from datetime import datetime, timedelta, UTC
 from email.utils import format_datetime
@@ -95,7 +95,7 @@ def test_every_notice_variant_posts_its_ntfy_json_publish(hosted: Hosted, notice
     assert msgspec.json.decode(request.body, type=dict[str, str | int | list[str]]) == {"topic": "studio", "title": title, "message": message, "priority": priority, "tags": tags}
 
 
-def test_estimated_notice_formats_local_finish_clock_time(make_queue: Callable[..., RenderQueue]) -> None:
+def test_estimated_notice_formats_local_finish_clock_time(make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue]) -> None:
     """The first forecast over every job appends its local HH:MM clock time."""
     queue, waiting, now = make_queue(), Progress(), datetime(2026, 6, 15, 14, 36, 15, tzinfo=UTC)
     measured = Progress(finished={queue.keys[0]: (Rendered(frame=1, tile=None, elapsed=timedelta(seconds=45, microseconds=250_000), machine="A"),)})

@@ -279,7 +279,7 @@ def reduced[P: (numpy.uint8, numpy.uint16, numpy.float32)](plane: NDArray[P], re
     return Ok(out)
 
 
-def _area_means(plane: NDArray[numpy.integer | numpy.floating], edges: NDArray[numpy.float64], axis: int, /) -> NDArray[numpy.float64]:
+def _area_means(plane: NDArray[Coded | numpy.float64], edges: NDArray[numpy.float64], axis: int, /) -> NDArray[numpy.float64]:
     """Averages between consecutive fractional positions along an axis, each the difference of the running sum there."""
     total = numpy.cumulative_sum(plane, axis=axis, dtype=numpy.float64, include_initial=True)
     below = numpy.minimum(numpy.floor(edges).astype(numpy.intp), plane.shape[axis] - 1)
@@ -441,7 +441,7 @@ def pack_array(values: object, /) -> tuple[tuple[int, ...], str, bytes]:
             raise NotImplementedError(type(values))
 
 
-def unpack_array(_kind: type, held: object, /) -> NDArray[numpy.generic]:
+def unpack_array(_kind: type, held: object, /) -> "NDArray[numpy.generic[object]]":
     """Reads an array back that `pack_array` packed, as the `dec_hook` of such a record.
 
     Returns:

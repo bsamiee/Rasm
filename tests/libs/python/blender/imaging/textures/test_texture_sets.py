@@ -19,7 +19,7 @@ from rasm.textures.materials.texture_sets import texture_files, TextureSet
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def written(folder: Path, planes: Mapping[str, NDArray[numpy.floating]]) -> list[Path]:
+def written(folder: Path, planes: Mapping[str, NDArray[numpy.float32 | numpy.float64]]) -> list[Path]:
     """Writes pictures of 16 bits, the last of two or four channels an alpha the others are not multiplied by."""
     for name, plane in planes.items():
         image = OpenImageIO.ImageBuf(numpy.ascontiguousarray(plane, numpy.float32))

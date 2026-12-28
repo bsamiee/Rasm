@@ -130,7 +130,7 @@ class Texture(ArrayRecord, frozen=True, kw_only=True, eq=False):
     def value(self, measure: Measure, /) -> float:
         """Returns the one number that tells which way the patch lies from another in a measure, larger for more of it, NaN where it has no such map."""
 
-        def told(channel: Channel | None, statistic: Callable[[Channel], numpy.floating], /) -> float:
+        def told(channel: Channel | None, statistic: Callable[[Channel], numpy.float64], /) -> float:
             return math.nan if channel is None else float(statistic(channel))
 
         match measure:

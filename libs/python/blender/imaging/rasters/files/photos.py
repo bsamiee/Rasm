@@ -153,9 +153,9 @@ def _attributes(exif: bytes) -> Iterator[tuple[str, OpenImageIO.TypeDesc, object
                 yield name, OpenImageIO.TypeString, text
             case int():
                 yield name, OpenImageIO.TypeInt, value
-            case Rational(numerator=over, denominator=under) | (int(over), int(under)) if under:
+            case Rational(numerator=over, denominator=under) | (int(over), int(under)) if under != 0:
                 yield name, OpenImageIO.TypeFloat, over / under
-            case (Rational() as degrees, Rational() as minutes, Rational() as seconds) if degrees.denominator and minutes.denominator and seconds.denominator:
+            case (Rational() as degrees, Rational() as minutes, Rational() as seconds) if degrees.denominator != 0 and minutes.denominator != 0 and seconds.denominator != 0:
                 yield name, OpenImageIO.TypeDesc("float[3]"), (float(degrees), float(minutes), float(seconds))
             case _:
                 pass

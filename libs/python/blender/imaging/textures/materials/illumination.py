@@ -1,8 +1,8 @@
 """The light reflected and given off by a material in a known mixture of lamps."""
 
-from collections.abc import Callable
 import ctypes
 from functools import cache, reduce
+from typing import Protocol
 
 import msgspec
 import numpy
@@ -17,6 +17,13 @@ from rasm.textures.materials.maps import beside, MaterialMaps, OpenPBR
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+class LampResponse(Protocol):
+    """Native operation that writes material gains and a color matrix for a lamp."""
+
+    def __call__(self, temperature: float, count: int, bodies: "ctypes._Pointer[ctypes.c_float]", gains: "ctypes._Pointer[ctypes.c_float]", colors: "ctypes._Pointer[ctypes.c_float]", /) -> object:
+        """Fills the response for `count` fluorescent bodies at one temperature."""
+
+
 class Lamp(msgspec.Struct, frozen=True):
     """Linear Rec.709 irradiance at the subject, with a blackbody temperature in kelvin for thermal light, and direction in the surface frame for a local source."""
 
@@ -29,7 +36,7 @@ class Illumination(msgspec.Struct, frozen=True):
     """Lamp mixture at the surface. Without a stated light the three primaries filter daylight."""
 
     lamps: tuple[Lamp, ...] = ()
-    response: Callable[..., object] | None = None
+    response: LampResponse | None = None
 
     def colors(self, maps: MaterialMaps, surface: OpenPBR, /, *, primaries: Plane | None = None) -> dict[str, Plane]:
         """Gives excitation and diffuse weights for the renderer's primaries, one row per Rec.709 primary. Material colors stay in Rec.709."""
@@ -69,7 +76,7 @@ class Illumination(msgspec.Struct, frozen=True):
             return glow
 
         def reflected(color: Plane, /) -> Plane:
-            return numpy.maximum(beside(color, surface.metamerism * color.mean(axis=-1, keepdims=True)) @ mixture, 0.0)
+            return (beside(color, surface.metamerism * color.mean(axis=-1, keepdims=True)) @ mixture).clip(0.0)
 
         return {
             **(glow if glowing else {}),
@@ -82,7 +89,7 @@ class Illumination(msgspec.Struct, frozen=True):
 
 
 @cache
-def _response() -> Callable[..., object]:
+def _response() -> LampResponse:
     """Opens the native library beside the installed listing for a bake read back from files."""
     library = unwrap(MaterialLibrary.open())
     return library.native.functions["material_lamp_response"]

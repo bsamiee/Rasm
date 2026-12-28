@@ -142,7 +142,7 @@ class Meter(msgspec.Struct, frozen=True, kw_only=True):
 
         return basis(config, working).map(metered)
 
-    def counted_stops(self, counts: NDArray[numpy.integer], levels: NDArray[numpy.float64], /, *, middle: NDArray[numpy.integer] | None = None) -> Option[float]:
+    def counted_stops(self, counts: NDArray[numpy.uint32 | numpy.intp], levels: NDArray[numpy.float64], /, *, middle: NDArray[numpy.uint32 | numpy.intp] | None = None) -> Option[float]:
         """Returns stops to scene gray from pixel counts at ascending log2 luminance `levels`, `middle` the counts inside the middle region, or absence without weighted samples."""
         upper = numpy.cumsum(counts, dtype=numpy.float64)
         total = int(upper[-1])
@@ -167,7 +167,7 @@ class Meter(msgspec.Struct, frozen=True, kw_only=True):
         least, most = numpy.partition(values, (start, stop - 1))[[start, stop - 1]]
 
         def share(end: float, /) -> float:
-            below, level = numpy.count_nonzero(values < end), numpy.count_nonzero(values == end)
+            below, level = int(numpy.count_nonzero(values < end)), int(numpy.count_nonzero(values == end))
             return (min(below + level, stop) - max(below, start)) / level
 
         ends = share(least), share(most)

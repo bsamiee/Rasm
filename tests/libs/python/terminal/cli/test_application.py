@@ -10,7 +10,7 @@ import signal
 import subprocess
 import sys
 from textwrap import dedent
-from typing import override
+from typing import override, Protocol
 
 import anyio
 from cyclopts import App
@@ -31,6 +31,14 @@ pytestmark = pytest.mark.usefixtures("quiet_telemetry")
 _ELSEWHERE = Folders.of("elsewhere")
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+type _Run = Callable[[*tuple[str, ...]], object]
+
+
+class _Script(Protocol):
+    """Starts a program with command arguments and a chosen output stream."""
+
+    def __call__(self, body: str, *tokens: str, stdout: int = ...) -> subprocess.Popen[bytes]: ...
 
 
 class _Report(msgspec.Struct, frozen=True, kw_only=True):
@@ -58,7 +66,7 @@ def app() -> App:
 
 
 @pytest.fixture
-def ran(app: App, tmp_path: Path) -> Callable[..., object]:
+def ran(app: App, tmp_path: Path) -> _Run:
     """Runs a command line of the program with its log and settings under the test's folder, and returns its exit status."""
     return lambda *tokens: app.meta((*tokens, "--output-dir", str(tmp_path / "out"), "--config-dir", str(tmp_path)), result_action="return_value")
 
@@ -70,7 +78,7 @@ def logged(tmp_path: Path) -> Callable[[], list[_Line]]:
 
 
 @pytest.fixture
-def script(tmp_path: Path) -> Iterator[Callable[..., subprocess.Popen[bytes]]]:
+def script(tmp_path: Path) -> Iterator[_Script]:
     """Starts a program of its own named `probe`, from the lines registering its command, and ends it with the test."""
     with ExitStack() as started:
 
@@ -120,7 +128,7 @@ def script(tmp_path: Path) -> Iterator[Callable[..., subprocess.Popen[bytes]]]:
     ],
 )
 def test_results_and_distinct_faults_go_to_their_streams_and_decide_the_status(
-    app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], returned: object, status: int, results: list[str], faults: list[str]
+    app: App, ran: _Run, capsys: pytest.CaptureFixture[str], returned: object, status: int, results: list[str], faults: list[str]
 ) -> None:
     """Success prints one JSON line per result, a file name that is no UTF-8 among them, and an integer is the status. Refusal prints distinct faults in first-seen order and ends with the first reason's status."""
     app.default(lambda: returned)
@@ -129,7 +137,7 @@ def test_results_and_distinct_faults_go_to_their_streams_and_decide_the_status(
     assert (captured.out.splitlines(), captured.err.splitlines()) == (results, faults)
 
 
-def test_text_escapes_what_the_terminal_has_no_code_for(app: App, ran: Callable[..., object], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_text_escapes_what_the_terminal_has_no_code_for(app: App, ran: _Run, monkeypatch: pytest.MonkeyPatch) -> None:
     """`--format text` writes `str` of each record, and one the terminal cannot show costs no later one."""
     written = io.BytesIO()
     monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(written, encoding="ascii"))
@@ -141,9 +149,7 @@ def test_text_escapes_what_the_terminal_has_no_code_for(app: App, ran: Callable[
 # --- [STATUSES]
 
 
-def test_a_step_that_raises_beside_others_is_the_error_reported(
-    app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, logged: Callable[[], list[_Line]]
-) -> None:
+def test_a_step_that_raises_beside_others_is_the_error_reported(app: App, ran: _Run, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, logged: Callable[[], list[_Line]]) -> None:
     """A command yielding from inside its task group keeps the result it had and ends with the traceback of the step that raised, which the log holds and closes with its status."""
 
     async def fail(started: anyio.Event) -> None:
@@ -170,7 +176,7 @@ def test_a_step_that_raises_beside_others_is_the_error_reported(
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a process without asking it")
 @pytest.mark.parametrize("wait", ["await anyio.sleep_forever()", "threading.Event().wait()"], ids=["event-loop", "plain-code"])
-def test_a_signal_stops_the_command_once_it_has_cleaned_up(script: Callable[..., subprocess.Popen[bytes]], logged: Callable[[], list[_Line]], wait: str) -> None:
+def test_a_signal_stops_the_command_once_it_has_cleaned_up(script: _Script, logged: Callable[[], list[_Line]], wait: str) -> None:
     """A program told to terminate, twice as schedulers do, releases what its command holds, keeps the results it wrote, and says in its log and status what stopped it."""
     program = script(
         f"""
@@ -204,7 +210,7 @@ def test_a_signal_stops_the_command_once_it_has_cleaned_up(script: Callable[...,
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a process without asking it")
 @pytest.mark.parametrize("command", ["app.default(itertools.count)", "@app.default\nasync def draw(): return 'x' * 2**20"], ids=["between-results", "blocked-in-an-event-loop"])
-def test_a_stopped_command_counts_the_results_its_reader_has(script: Callable[..., subprocess.Popen[bytes]], logged: Callable[[], list[_Line]], command: str) -> None:
+def test_a_stopped_command_counts_the_results_its_reader_has(script: _Script, logged: Callable[[], list[_Line]], command: str) -> None:
     """Wherever a signal lands, the log counts the whole lines that went out, and a reader that has stopped reading keeps nobody from stopping the program."""
     program = script(f"import itertools\n{command}")
     assert program.stdout is not None
@@ -216,7 +222,7 @@ def test_a_stopped_command_counts_the_results_its_reader_has(script: Callable[..
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a process without asking it")
-def test_a_stopped_command_logs_every_fault_it_counts(script: Callable[..., subprocess.Popen[bytes]], logged: Callable[[], list[_Line]]) -> None:
+def test_a_stopped_command_logs_every_fault_it_counts(script: _Script, logged: Callable[[], list[_Line]]) -> None:
     """Wherever a signal lands, each fault counted is an entry of the log, and only the line being written can be missing from standard error."""
     program = script("""
         import itertools
@@ -236,7 +242,7 @@ def test_a_stopped_command_logs_every_fault_it_counts(script: Callable[..., subp
     assert counted - shown.count(b"\n") in {0, 1}
 
 
-def test_a_reader_that_leaves_ends_the_command_quietly(script: Callable[..., subprocess.Popen[bytes]], logged: Callable[[], list[_Line]]) -> None:
+def test_a_reader_that_leaves_ends_the_command_quietly(script: _Script, logged: Callable[[], list[_Line]]) -> None:
     """A program whose standard output closes stops its iterator, prints nothing, and ends with the status of a closed pipe, which its log names."""
     program = script("import itertools\napp.default(itertools.count)")
     assert program.stdout is not None
@@ -248,7 +254,7 @@ def test_a_reader_that_leaves_ends_the_command_quietly(script: Callable[..., sub
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no pipe a program can share without blocking")
-def test_a_slow_reader_that_shares_its_pipe_without_blocking_gets_every_result(script: Callable[..., subprocess.Popen[bytes]]) -> None:
+def test_a_slow_reader_that_shares_its_pipe_without_blocking_gets_every_result(script: _Script) -> None:
     """Standard output a parent opened to never block, as Node does, takes what the command printed itself and each result once its reader has caught up, and the program waits until then."""
     program = script("""
         import os, sys
@@ -274,7 +280,7 @@ def test_a_slow_reader_that_shares_its_pipe_without_blocking_gets_every_result(s
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows limits no file size")
-def test_results_that_no_longer_fit_end_the_command_with_a_fault(script: Callable[..., subprocess.Popen[bytes]], tmp_path: Path) -> None:
+def test_results_that_no_longer_fit_end_the_command_with_a_fault(script: _Script, tmp_path: Path) -> None:
     """Standard output going to a drive that fills up keeps the results it took and counts the whole ones, and the refusal is one line and the status of an unwritable file."""
     limited = "import resource, sys\nsys.dont_write_bytecode = True\nresource.setrlimit(resource.RLIMIT_FSIZE, (6, 6))\napp.default(lambda: ('a', 'b'))"
     with (tmp_path / "results.jsonl").open("wb") as output:
@@ -290,7 +296,7 @@ def test_results_that_no_longer_fit_end_the_command_with_a_fault(script: Callabl
 
 @pytest.mark.parametrize("command,label,relative", [("emit", "alpha", "cache"), ("fetch", "beta", "out/image")])
 def test_a_command_runs_in_its_own_span_with_the_folders_the_options_choose(
-    app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], logged: Callable[[], list[_Line]], tmp_path: Path, command: str, label: str, relative: str
+    app: App, ran: _Run, capsys: pytest.CaptureFixture[str], logged: Callable[[], list[_Line]], tmp_path: Path, command: str, label: str, relative: str
 ) -> None:
     """Both sync and async commands receive their folders, one behind a positional argument left out as well, write JSON results, and record their lifecycle and span."""
     spans = list[trace.Span]()
@@ -315,7 +321,7 @@ def test_a_command_runs_in_its_own_span_with_the_folders_the_options_choose(
     assert [(line.scope, line.body, line.attributes.get("status")) for line in logged()] == [("probe", "Command started", None), ("probe", "Command ended", 0)]
 
 
-def test_a_variable_fills_an_option_of_a_command_and_one_every_command_shares(app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_variable_fills_an_option_of_a_command_and_one_every_command_shares(app: App, ran: _Run, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
     """`PROBE_<OPTION>` reaches both the app of the shared options and the app of the commands, which are two to cyclopts."""
     monkeypatch.setenv("PROBE_FACE", "granite")
     monkeypatch.setenv("PROBE_FORMAT", "text")
@@ -323,7 +329,7 @@ def test_a_variable_fills_an_option_of_a_command_and_one_every_command_shares(ap
     assert (ran(), capsys.readouterr().out) == (0, "granite\n")
 
 
-def test_a_refused_command_line_is_one_line_and_leaves_nothing(app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+def test_a_refused_command_line_is_one_line_and_leaves_nothing(app: App, ran: _Run, capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     """An option nobody declared ends with cyclopts' status 2 before any folder or log exists, its message whole and on one line."""
     app.default(lambda: None)
     unknown = f"--{'long' * 40}[red]"
@@ -359,7 +365,7 @@ def test_a_log_that_cannot_open_ends_the_program_before_its_command(
     assert (captured.out, captured.err.startswith(prefix.format(folder=tmp_path / folder)), captured.err.count("\n")) == ("", True, 1)
 
 
-def test_a_refused_command_logs_each_fault_and_marks_its_span_with_the_first(app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], logged: Callable[[], list[_Line]]) -> None:
+def test_a_refused_command_logs_each_fault_and_marks_its_span_with_the_first(app: App, ran: _Run, capsys: pytest.CaptureFixture[str], logged: Callable[[], list[_Line]]) -> None:
     """A refused command writes faults to standard error, logs each one, marks the span `ERROR` with `error.type`, and ends with the first fault's status."""
     spans = list[trace.Span]()
 
@@ -382,7 +388,7 @@ def test_a_refused_command_logs_each_fault_and_marks_its_span_with_the_first(app
     ]
 
 
-def test_an_unknown_log_level_is_a_warning_in_the_log_and_leaves_the_default(app: App, ran: Callable[..., object], logged: Callable[[], list[_Line]]) -> None:
+def test_an_unknown_log_level_is_a_warning_in_the_log_and_leaves_the_default(app: App, ran: _Run, logged: Callable[[], list[_Line]]) -> None:
     """A level nobody knows is named with the levels accepted, and the program's own entries stay in its log."""
     app.default(lambda: None)
     assert ran("--log-level", "bogus") == 0
@@ -391,7 +397,7 @@ def test_an_unknown_log_level_is_a_warning_in_the_log_and_leaves_the_default(app
     assert (started.body, ended.body) == ("Command started", "Command ended")
 
 
-def test_a_log_on_standard_error_makes_no_file(app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+def test_a_log_on_standard_error_makes_no_file(app: App, ran: _Run, capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     """`--log-target stderr` writes the entries there and creates no folder."""
     app.default(lambda: None)
     assert ran("--log-target", "stderr") == 0

@@ -162,10 +162,12 @@ class Atlas(Domain, frozen=True, eq=False, dict=True, weakref=True):
         first, second, both = slice(None, -1, every), slice(1, None, every), slice(None, None, every)
         charts = numpy.broadcast_to(numpy.uint32(1), self.shape) if self.charts is None else self.charts.reshape(self.shape)
 
-        def distances(near: tuple[slice, slice], far: tuple[slice, slice], /) -> Plane:
+        def distances(
+            near: "tuple[slice[int | None, int | None, int], slice[int | None, int | None, int]]", far: "tuple[slice[int | None, int | None, int], slice[int | None, int | None, int]]", /
+        ) -> Plane:
             start, end = self.positions[near], self.positions[far]
             joined = (charts[near] == charts[far]) & (charts[near] > 0) & _covered(start) & _covered(end)
-            return numpy.linalg.vector_norm(end[joined][:, :3] - start[joined][:, :3], axis=-1)
+            return numpy.asarray(numpy.linalg.vector_norm(end[joined, :3] - start[joined, :3], axis=-1), numpy.float32)
 
         steps = numpy.concatenate((distances((first, both), (second, both)), distances((both, first), (both, second))))
         usable = steps[numpy.isfinite(steps) & (steps > 0.0)]

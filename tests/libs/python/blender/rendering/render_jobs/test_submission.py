@@ -1,7 +1,7 @@
 """Queues sent to machines and other programs, and how programs are launched."""
 
 import base64
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import logging
 from pathlib import Path
 import subprocess
@@ -49,7 +49,7 @@ def supervisor(host: HostCommands) -> HostCommands:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
-def test_a_queue_starts_on_every_machine_that_can_be_reached(supervisor: HostCommands, make_queue: Callable[..., RenderQueue], tmp_path: Path) -> None:
+def test_a_queue_starts_on_every_machine_that_can_be_reached(supervisor: HostCommands, make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue], tmp_path: Path) -> None:
     """Each gets the same run over paths with spaces, another machine from its own folder, in the trace and environment of the sender, and one that is away is named with what it said."""
     queue, folder = make_queue(), tmp_path / "shared drive"
     target = MachinePool(
@@ -73,7 +73,7 @@ def test_a_queue_starts_on_every_machine_that_can_be_reached(supervisor: HostCom
 # --- [PROGRAMS]
 
 
-def test_renderon_writes_jsonl_lines_for_unit_and_strided_steps(make_queue: Callable[..., RenderQueue], host: HostCommands) -> None:
+def test_renderon_writes_jsonl_lines_for_unit_and_strided_steps(make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue], host: HostCommands) -> None:
     """B-Renderon accepts contiguous ranges, with separate jobs for strided frames."""
     queue = make_queue(
         {"file": "/shots/a.blend", "scene": "Intro", "frames": Frames(start=1, end=10, step=1)},
@@ -90,7 +90,7 @@ def test_renderon_writes_jsonl_lines_for_unit_and_strided_steps(make_queue: Call
     ]
 
 
-def test_renderon_refuses_prerequisites_and_negative_frames_and_accumulates_both(make_queue: Callable[..., RenderQueue], host: HostCommands) -> None:
+def test_renderon_refuses_prerequisites_and_negative_frames_and_accumulates_both(make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue], host: HostCommands) -> None:
     """Renderon refuses queues with prerequisites or negative start frames and reports both faults together without writing."""
     queue = make_queue({"frames": Frames(start=-5, end=-1, step=1)}, {"frames": Frames(start=1, end=2, step=1), "prerequisites": (0,)})
     faults = refused(Renderon().submit(queue, host), Reason.OUTSIDE)
@@ -99,7 +99,7 @@ def test_renderon_refuses_prerequisites_and_negative_frames_and_accumulates_both
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
-def test_renderon_launches_its_program_when_executable_is_set(make_queue: Callable[..., RenderQueue], host: HostCommands, tmp_path: Path) -> None:
+def test_renderon_launches_its_program_when_executable_is_set(make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue], host: HostCommands, tmp_path: Path) -> None:
     """A configured executable starts on the written Renderon queue, its output added to the run's log."""
     program = tmp_path / "b-renderon"
     program.write_text('#!/bin/sh\necho "$@"\n', encoding="utf-8")
@@ -109,7 +109,7 @@ def test_renderon_launches_its_program_when_executable_is_set(make_queue: Callab
     assert _printed(host.files.queue(queue.key).log(host.machine), 1) == [["-sq", sent.file]]
 
 
-def test_job_file_writes_into_override_folder_and_logs_command_output(make_queue: Callable[..., RenderQueue], host: HostCommands, tmp_path: Path) -> None:
+def test_job_file_writes_into_override_folder_and_logs_command_output(make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue], host: HostCommands, tmp_path: Path) -> None:
     """JobFile writes the queue JSON into its folder override, runs the submission command, and surfaces nonzero exit faults."""
     queue = make_queue()
     submit = JobFile(folder=str(tmp_path / "exports"), command=sys.executable, arguments=("-c", "import sys; print(sys.argv[-1])"))

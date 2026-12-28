@@ -256,7 +256,7 @@ def _read_page[T](path: pathlib.Path, decode: Callable[[tifffile.TiffPage, bytes
         return Error(Fault.of(RasterReason.CORRUPT_IMAGE, path, error))
 
 
-def typed_plane(array: "NDArray[numpy.generic]") -> NDArray[Coded] | None:
+def typed_plane(array: "NDArray[numpy.generic[object]]") -> NDArray[Coded] | None:
     """Narrows a decoded TIFF or big-endian PSD channel array to a native-endian `Coded` dtype or returns None."""
     match (array.dtype.kind, array.dtype.itemsize):
         case ("u", 1):

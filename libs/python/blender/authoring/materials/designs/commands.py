@@ -170,7 +170,7 @@ def add_design_step(call: Call[StageChoice]) -> Outcome[OperatorResult]:
         return Ok(tree.add(name, base, after=behind) if laid is None else tree.lay(laid, after=behind)).map(lambda _: Finished())
 
     shipped = offered_listing().map(lambda listing: form.step in listing.chains).default_value(value=False)
-    step = Ok(shared) if shared is not None else LIBRARY[call.addon]().bind(opened) if shipped else _known(name).map(lambda _: None)
+    step: Outcome[DesignTree | None] = Ok(shared) if shared is not None else LIBRARY[call.addon]().bind(opened) if shipped else _known(name).map(lambda _: None)
     return step.bind(lambda laid: _grown(call.context, label(name) if laid is None else laid.name).bind(partial(added, laid)))
 
 

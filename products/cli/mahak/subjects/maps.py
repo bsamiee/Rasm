@@ -54,7 +54,7 @@ def mapped(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], ...]:
         name, (columns, rows) = f"{place.path.parent.name}/{place.path.name}", textures.extents[next(iter(textures.files))]
         lone = None if supplied.width_m is None else (supplied.width_m, supplied.width_m * rows / columns)
         own, asked = supplied.size_m or lone or textures.size, known.across(columns)
-        usual, guessed = asked or 1.0, frozenset((Factor.WIDTH,) if asked is own is None else ())
+        usual, guessed = asked or 1.0, frozenset((Factor.WIDTH,) if asked is None and own is None else ())
         wide, high = own or (usual, usual * rows / columns)
         across = asked or wide
         sized = copy.replace(textures, size=(across, high * across / wide))

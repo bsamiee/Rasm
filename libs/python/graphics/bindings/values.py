@@ -1,6 +1,6 @@
 """Native records from plain values and back, on any machine that has the listing of a library."""
 
-from collections.abc import Buffer, Callable, Mapping, Sequence
+from collections.abc import Buffer, Callable, Mapping, Sequence, Sized
 import ctypes
 from dataclasses import dataclass, field
 from functools import cache, cached_property, partial, reduce
@@ -8,7 +8,7 @@ from itertools import batched, chain, count, groupby, starmap, takewhile
 import math
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Protocol, runtime_checkable, Self
+from typing import Protocol, runtime_checkable, Self
 
 from expression import Error, Ok
 import msgspec
@@ -27,6 +27,12 @@ class Native(Protocol):
     @property
     def native(self) -> object:
         """Address, handle or record that fills the member, valid while this value lives."""
+
+
+class _Rows(Buffer, Sized, Protocol):
+    """An array of native values addressed by row number."""
+
+    def __getitem__(self, index: int, /) -> object: ...
 
 
 @dataclass(slots=True, eq=False)
@@ -134,7 +140,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """
         return self._record(kind, values, _Place(place))
 
-    def rows(self, kind: str, /) -> "numpy.dtype[numpy.generic]":
+    def rows(self, kind: str, /) -> "numpy.dtype[numpy.generic[object]]":
         """Type of an array whose rows are records or numbers of a kind, each vector of a record one member with its lanes."""
         layout = self.listing.interface.records.get(kind)
         if layout is None:
@@ -288,7 +294,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         layout = self.listing.interface.records.get(kind)
         return tuple(batched(rows, len(layout.fields))) if layout is not None and layout.fields and rows and isinstance(rows[0], int | float) else tuple(rows)
 
-    def _rows(self, member: Field, entries: Mapping[int, object], at: _Place, present: ctypes.Array[Any] | None = None, /) -> Outcome[ctypes.Array[Any]]:
+    def _rows(self, member: Field, entries: Mapping[int, object], at: _Place, present: _Rows | None = None, /) -> Outcome[_Rows]:
         """Builds the entries of a list as one array, or fills those of a preset where they stand."""
         if not member.pointer and max(entries, default=-1) >= member.count:
             return Error(Fault.of(Reason.OUTSIDE, at.text, len(entries), member=f"{member.count} entries"))
@@ -302,7 +308,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
         return accumulated(starmap(placed, entries.items())).map(lambda _: held)
 
-    def _fits(self, value: "numpy.typing.NDArray[numpy.generic]", kind: str, /) -> bool:
+    def _fits(self, value: "numpy.typing.NDArray[numpy.generic[object]]", kind: str, /) -> bool:
         """Whether the rows of an array are the entries a pointer reads, member by member or lane by lane."""
         interface = self.listing.interface
         if kind not in interface.records and kind not in interface.scalars:
@@ -427,7 +433,7 @@ def _within(control: Control | None, value: object, place: str, /) -> Outcome[No
     return Error(Fault.of(Reason.OUTSIDE, place, found, member=f"{limits} {control.code}" if control.code != "1" else limits))
 
 
-def _assigned(owner: ctypes.Structure | ctypes.Array[Any], step: str | int, member: NativeType, place: str, held: object, /) -> Outcome[None]:
+def _assigned(owner: Buffer, step: str | int, member: NativeType, place: str, held: object, /) -> Outcome[None]:
     """Writes a value where the C type takes it, and nothing for `None`."""
     try:
         if held is not None and isinstance(owner, ctypes.Array) and isinstance(step, int):
@@ -439,7 +445,7 @@ def _assigned(owner: ctypes.Structure | ctypes.Array[Any], step: str | int, memb
     return Ok(None)
 
 
-def _numbers(rows: "numpy.dtype[numpy.generic]", /) -> "set[numpy.dtype[numpy.generic]]":
+def _numbers(rows: "numpy.dtype[numpy.generic[object]]", /) -> "set[numpy.dtype[numpy.generic[object]]]":
     """Lists the number types a row is made of."""
     fields = () if rows.fields is None else tuple(held for held, *_ in rows.fields.values())
     return {rows.base} if not fields else set(chain.from_iterable(map(_numbers, fields)))

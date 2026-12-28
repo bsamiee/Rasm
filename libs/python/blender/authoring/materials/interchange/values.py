@@ -413,8 +413,8 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[C
         graph = document.addNodeGraph(f"NG_{name}")
         graph.setNodeDefString(made.getName())
         inside = Network(graph)
-        held = scoped(inside, entries)(body, record.shape)
-        graph.addOutput("out", record.shape).setConnectedNode(held if isinstance(held, Node) else inside.node("dot", record.shape, **{"in": held}))
+        output = scoped(inside, entries)(body, record.shape)
+        graph.addOutput("out", record.shape).setConnectedNode(output if isinstance(output, Node) else inside.node("dot", record.shape, **{"in": output}))
         remember(made, record)
         return made
 

@@ -9,7 +9,7 @@ import subprocess
 import sys
 import sysconfig
 from tempfile import TemporaryDirectory
-from typing import Any, override
+from typing import override
 
 from hatchling.builders.config import BuilderConfig
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
@@ -33,7 +33,7 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
     """
 
     @override
-    def initialize(self, version: str, build_data: dict[str, Any]) -> None:
+    def initialize(self, version: str, build_data: dict[str, object]) -> None:
         """Packages the libraries built for this platform as its wheel, and the listing alone in anything that fits every platform.
 
         A checkout makes the wheel of a platform. A source distribution holds the listing and no library, so what is built from it is the wheel for any,
@@ -44,7 +44,8 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
             OSError: No build wrote a file that is packed.
             CalledProcessError: The declarations of the library cannot be listed.
         """
-        build_data["force_include"] = {str(Path(source).resolve()): place for source, place in build_data["force_include"].items()}
+        if isinstance(included := build_data["force_include"], dict):
+            build_data["force_include"] = {str(Path(str(source)).resolve()): place for source, place in included.items()}
         projects, platforms = tuple(self.config["projects"]), self.config.get("platforms", ())
         listing, listed = f"{projects[0]}.json", "headers" in self.config
         root = next((root for root in Path(self.root).parents if (root / "CMakePresets.json").is_file()), None)

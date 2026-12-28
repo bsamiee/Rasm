@@ -86,7 +86,7 @@ class Piece(msgspec.Struct, frozen=True, kw_only=True):
             return copy_files((path, file) for _, path, file in files.values()).map(lambda _: tuple(fitting.bind(picture) for fitting in asked))
 
         evidence = await renderer.drawn(self.drawing, windows)
-        return (await to_thread.run_sync(evidence.bind, kept)).default_with(lambda faults: (Error(faults),))
+        return (await evidence.abind(lambda held: to_thread.run_sync(kept, held))).default_with(lambda faults: (Error(faults),))
 
     def _fitting(self, frame: Frame, /) -> Outcome[Frame]:
         match self.drawing.bounds:

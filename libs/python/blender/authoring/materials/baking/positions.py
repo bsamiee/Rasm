@@ -520,7 +520,7 @@ class UnwrappedObject:
     def _after(self, earlier: Self, /) -> Self:
         """Takes over the tiles an earlier reading measured where every texel still has its place, chart and slot, both of them sheltered or neither."""
 
-        def lying(held: Self, /) -> tuple[NDArray[numpy.generic] | None, ...]:
+        def lying(held: Self, /) -> "tuple[NDArray[numpy.generic[object]] | None, ...]":
             return (*msgspec.structs.astuple(held._mesh), *(() if held._space is Space.BODY else (held._placed, held._origin)))
 
         if not earlier._tiles and not earlier._earlier:
@@ -535,10 +535,9 @@ class UnwrappedObject:
     def _there(self, tile: int, /) -> NDArray[numpy.bool_]:
         """Finds the triangles that reach into a tile, and those beside them, which it shows past the borders of its charts."""
         local = self._mesh.coordinates - numpy.asarray(_corner(tile), numpy.float32)
-        there = (local.min(axis=1) < 1.0).all(axis=1) & (local.max(axis=1) > 0.0).all(axis=1)
-        beside = numpy.zeros_like(there)
-        beside[self._pairs[there[self._pairs].any(axis=1)]] = True
-        return there | beside
+        there: NDArray[numpy.bool_] = (local.min(axis=1) < 1.0).all(axis=1) & (local.max(axis=1) > 0.0).all(axis=1)
+        there[self._pairs[there[self._pairs].any(axis=1)]] = True
+        return there
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -670,7 +669,7 @@ def uv_density(context: bpy.types.Context, receiver: bpy.types.Object, uv_map: s
 def uv_densities(mesh: bpy.types.Mesh, /, *, stretch: NDArray[numpy.float64] | None = None) -> dict[str, float]:
     """Repeats of each UV map along one unit of the mesh, or of the space a 3 by 3 `stretch` maps it into, taken over its whole area."""
 
-    def spread(corners: NDArray[numpy.floating], /) -> float:
+    def spread(corners: NDArray[numpy.float32 | numpy.float64], /) -> float:
         first, second = (numpy.pad(corners[:, end] - corners[:, 0], ((0, 0), (0, 3 - corners.shape[-1]))) for end in (1, 2))
         return float(numpy.linalg.norm(numpy.cross(first, second), axis=-1).sum(dtype=numpy.float64))
 

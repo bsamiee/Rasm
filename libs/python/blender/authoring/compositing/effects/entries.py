@@ -7,7 +7,7 @@ from contextlib import AbstractContextManager, ExitStack
 from enum import Enum
 from functools import partial
 from types import GenericAlias
-from typing import Final, override, Self
+from typing import Final, override, Protocol, Self
 
 import bpy
 from expression import Error, Ok
@@ -46,6 +46,12 @@ VIEWER: Final[Identifier] = "viewer"
 _STAGED: Final = Counter[int]()
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class _Definition[R: CompositorRecord](Protocol):
+    """Builds a group within the scope that places it."""
+
+    def __call__(self, effect: CompositorEffect[R], entry: Entry[R], context: GroupContext, /, *, scope: ExitStack) -> Outcome[NodeGroup]: ...
 
 
 class Toward(Enum):
@@ -391,7 +397,7 @@ def place_group[R: CompositorRecord](
     attach: Callable[[bpy.types.NodeTree, ExitStack], Outcome[PlacedEffect[R]]],
     /,
     *,
-    define: Callable[..., Outcome[NodeGroup]] = effect_group,
+    define: _Definition[R] = effect_group,
     scope: ExitStack | None = None,
 ) -> Outcome[PlacedEffect[R]]:
     """Builds a group for an effect by `define`, hands it to `attach` for what runs it, and enters the values of the entry."""

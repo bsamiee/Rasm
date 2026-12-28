@@ -18,7 +18,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.materials.forming.aggregates import Fractures, trace_distances
 from rasm.materials.forming.fields import LENGTHS, Place
-from rasm.materials.forming.processes import Process, Stock
+from rasm.materials.forming.processes import Process, Step, Stock
 from rasm.materials.forming.recipes import PROCESSES
 from rasm.materials.forming.shading import shade_surface
 from rasm.materials.slots import assign_material
@@ -79,7 +79,7 @@ class Placed(msgspec.Struct, frozen=True, kw_only=True):
     shape: Mapping[str, object]
 
     @classmethod
-    def of(cls, item: Process | GroupFunction[...], /) -> "Placed":
+    def of(cls, item: Step, /) -> "Placed":
         """States where a process or a node function comes from, by its module and name."""
         named, module = (type(item), type(item).__module__) if isinstance(item, Process) else (item.body.__name__, item.body.__module__)
         shape = _shape(item) if isinstance(item, Process) else {}
@@ -107,15 +107,13 @@ class _Placement(msgspec.Struct, frozen=True):
     tree: bpy.types.ShaderNodeTree
     meters_per_unit: float
 
-    def run(
-        self, material: bpy.types.Material, given: tuple[Process | GroupFunction[...], ...], after: bpy.types.Node | None, before: bpy.types.Node | bpy.types.NodeSocket | None, /
-    ) -> Outcome[tuple[bpy.types.Node, ...]]:
+    def run(self, material: bpy.types.Material, given: tuple[Step, ...], after: bpy.types.Node | None, before: bpy.types.Node | bpy.types.NodeSocket | None, /) -> Outcome[tuple[bpy.types.Node, ...]]:
         """Places items behind each other, on stock of their own where the tree shades no surface yet."""
 
         def lead(nodes: tuple[bpy.types.Node, ...], /) -> bpy.types.Node | None:
             return next((node for node in reversed(nodes) if SURFACE_CHAIN.socket(node, output=True) is not None), None)
 
-        def added(done: Outcome[tuple[bpy.types.Node, ...]], item: Process | GroupFunction[...], /) -> Outcome[tuple[bpy.types.Node, ...]]:
+        def added(done: Outcome[tuple[bpy.types.Node, ...]], item: Step, /) -> Outcome[tuple[bpy.types.Node, ...]]:
             return done.bind(lambda nodes: self.joined(item, lead(nodes) or after, None if lead(nodes) else before).map(lambda node: (*nodes, node)))
 
         if _shaded(self.tree) is not None:
@@ -123,7 +121,7 @@ class _Placement(msgspec.Struct, frozen=True):
         opening, further = (given[0], given[1:]) if given and isinstance(given[0], Stock) else (Stock(), given)
         return reduce(added, further, self.opened(material, opening).map(lambda stock: (stock,)))
 
-    def opened(self, material: bpy.types.Material, opening: Process | GroupFunction[...], /) -> Outcome[bpy.types.Node]:
+    def opened(self, material: bpy.types.Material, opening: Step, /) -> Outcome[bpy.types.Node]:
         """Starts a chain below whatever the tree holds: stock, the node that shades it, and the material output, relief kept in the shading until a mesh is divided for it."""
         corner = (0.0, min((node.location_absolute.y for node in self.tree.nodes), default=600.0) - 600.0)
 
@@ -140,7 +138,7 @@ class _Placement(msgspec.Struct, frozen=True):
 
         return write(material, {"displacement_method": "BUMP"}, scope=self.rollback).bind(lambda _: self.added(opening, None, corner)).bind(closed)
 
-    def joined(self, item: Process | GroupFunction[...], after: bpy.types.Node | None, before: bpy.types.Node | bpy.types.NodeSocket | None, /) -> Outcome[bpy.types.Node]:
+    def joined(self, item: Step, after: bpy.types.Node | None, before: bpy.types.Node | bpy.types.NodeSocket | None, /) -> Outcome[bpy.types.Node]:
         """Adds a node and joins it to the chain: one that hands a surface on goes into it, and one that only reads takes the surface there."""
         lead = after or next(reversed(SURFACE_CHAIN.nodes(self.tree)), None)
 
@@ -157,7 +155,7 @@ class _Placement(msgspec.Struct, frozen=True):
 
         return self.added(item, lead).bind(lambda node: linked(node).map(lambda _: node))
 
-    def added(self, item: Process | GroupFunction[...], beside: bpy.types.Node | None, corner: tuple[float, float] = (0.0, 0.0), /) -> Outcome[bpy.types.Node]:
+    def added(self, item: Step, beside: bpy.types.Node | None, corner: tuple[float, float] = (0.0, 0.0), /) -> Outcome[bpy.types.Node]:
         """Adds the node of a process or a node function with the values it holds, at the scale of the scene and a process under a seed no other of its kind has."""
         term = item()
         composed = tuple(address for address, value in term.inputs if isinstance(value, Expr))
@@ -219,7 +217,7 @@ def _reshaped[T](held: T, shape: object, annotation: object = None, /) -> T:
 
 def place_processes(
     holder: bpy.types.Object | bpy.types.Material,
-    processes: Iterable[Process | GroupFunction[...]],
+    processes: Iterable[Step],
     /,
     *,
     name: str | None = None,
@@ -308,12 +306,7 @@ def control_socket(node: bpy.types.Node, control: Identifier, /, *, output: bool
 
 
 def update_processes(
-    holder: bpy.types.Material | bpy.types.NodeTree,
-    processes: Mapping[str, Mapping[str, tuple[Process | GroupFunction[...], ...]]] = PROCESSES,
-    /,
-    *,
-    meters_per_unit: float = 1.0,
-    scope: ExitStack | None = None,
+    holder: bpy.types.Material | bpy.types.NodeTree, processes: Mapping[str, Mapping[str, tuple[Step, ...]]] = PROCESSES, /, *, meters_per_unit: float = 1.0, scope: ExitStack | None = None
 ) -> Outcome[tuple[bpy.types.Node, ...]]:
     """Moves the nodes of a material to the definitions this release has, every value, link and keyframe staying on its control.
 
@@ -324,7 +317,7 @@ def update_processes(
         The nodes that changed.
     """
     offered = (item for group in processes.values() for start in group.values() for item in start)
-    current: dict[Identifier, Process | GroupFunction[...]] = {Placed.of(item).source: item for item in (*offered, shade_surface, object_value)}
+    current: dict[Identifier, Step] = {Placed.of(item).source: item for item in (*offered, shade_surface, object_value)}
 
     def renewed(rollback: ExitStack, node: bpy.types.Node, /) -> Outcome[tuple[bpy.types.Node, ...]]:
         match Placed.read(node):
@@ -521,8 +514,8 @@ def _free(receiver: bpy.types.Object, stem: str, /) -> str:
     return next(name for name in chain((stem,), (f"{stem}_{index}" for index in count(2))) if name not in taken)
 
 
-def _written(
-    receiver: bpy.types.Object, group: GroupFunction[...], inputs: Mapping[Identifier, Value | bpy.types.ID], reading: Process, meters_per_unit: float, scope: ExitStack | None, /
+def _written[**P](
+    receiver: bpy.types.Object, group: GroupFunction[P], inputs: Mapping[Identifier, Value | bpy.types.ID], reading: Process, meters_per_unit: float, scope: ExitStack | None, /
 ) -> Outcome[tuple[bpy.types.NodesModifier, tuple[Fault, ...]]]:
     """Gives an object a modifier that writes an attribute, before those whose divided mesh would hold water apart, and every material that processes form the one that reads it."""
     materials = tuple(dict.fromkeys(slot.material for slot in receiver.material_slots if slot.material is not None))

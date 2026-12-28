@@ -365,8 +365,8 @@ class Reduction:
 
         def extent(image: SampledImage, lying: Placement | None, /) -> NDArray[numpy.float64]:
             """Columns and rows that keep the texels of an image, two for one where another image lies differently."""
-            size = numpy.max([(spec.width, spec.height) for spec in map(self.pictures.header, self.pictures.tiles(image.file).values())], axis=0)
-            return size if shared or lying is None else 2.0 * numpy.abs(lying.linear @ numpy.linalg.inv(frame.linear) * size[:, None]).sum(axis=0)
+            size: NDArray[numpy.float64] = numpy.asarray([(spec.width, spec.height) for spec in map(self.pictures.header, self.pictures.tiles(image.file).values())], numpy.float64).max(axis=0)
+            return size if shared or lying is None else numpy.asarray(2.0 * size @ abs(lying.linear @ numpy.linalg.inv(frame.linear)), numpy.float64)
 
         columns, height = numpy.clip(numpy.ceil(numpy.max(list(starmap(extent, involved)) or [(1024, 1024)], axis=0)), 2, 8192).astype(int)
         outside = self.shown({}, lambda image, _: numpy.array(image.border)) if "black" in wrap else {}
@@ -430,11 +430,11 @@ def author_preview(prim: object, document: Document, meshes: BoundMeshes, told: 
             added(partial(_surface, surface), _losses(surface))
         except MaterialXError as cause:
             told("its surface", str(cause), TextureReason.OMITTED)
-    if (moved := worn.getConnectedNode("displacementshader")) is not None and scale is None:
-        told("its displacement", "The objects that wear it differ in scale", TextureReason.OMITTED)
-    elif moved is not None:
+    if (moved := worn.getConnectedNode("displacementshader")) is not None and scale is not None:
         sideways = (port := moved.getInput("displacement")) is not None and port.getType() == "vector3"
         added(lambda read: {"displacement": read(moved, "displacement")[..., [-1]] * read(moved, "scale") * scale}, ((TextureReason.APPROXIMATED, "how it moves sideways"),) if sideways else ())
+    elif moved is not None:
+        told("its displacement", "The objects that wear it differ in scale", TextureReason.OMITTED)
     _connected(prim, values, meshes)
 
 

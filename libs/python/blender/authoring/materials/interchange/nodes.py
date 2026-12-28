@@ -101,11 +101,11 @@ def _truncated(value: Input[float], /) -> Input[float]:
 
 
 def _smooth_minimum(a: Input[float], b: Input[float], distance: Input[float], /) -> Input[float]:
-    share = arithmetic("DIVIDE", arithmetic("MAXIMUM", arithmetic("SUBTRACT", distance, abs(arithmetic("SUBTRACT", a, b))), 0.0), distance)
-    return arithmetic("MINIMUM", a, b) - share * share * share * product(distance, 1.0 / 6.0)
+    share: Input[float] = arithmetic("DIVIDE", arithmetic("MAXIMUM", arithmetic("SUBTRACT", distance, abs(arithmetic("SUBTRACT", a, b))), 0.0), distance)
+    return arithmetic("SUBTRACT", arithmetic("MINIMUM", a, b), product(share * share * share, product(distance, 1.0 / 6.0)))
 
 
-_ARITHMETIC: Final[Mapping[str, Callable[..., Input]]] = MappingProxyType({
+_ARITHMETIC: Final[Mapping[str, Callable[[Input[float]], Input] | Callable[[Input[float], Input[float]], Input] | Callable[[Input[float], Input[float], Input[float]], Input]]] = MappingProxyType({
     "MULTIPLY_ADD": lambda a, b, c: arithmetic("ADD", product(a, b), c),
     "LESS_THAN": lambda a, b: math("GREATER_THAN", b, a),
     "LOGARITHM": lambda a, b: math("LOGARITHM", a, e) / math("LOGARITHM", b, e),
@@ -162,7 +162,7 @@ def _ranged(given: Given, expr: Expr, /) -> Input:
     return _bounded(result, arithmetic("MINIMUM", start, end), arithmetic("MAXIMUM", start, end)) if clamps else result
 
 
-_BLENDS: Final[Mapping[str, Callable[..., Input]]] = MappingProxyType({
+_BLENDS: Final[Mapping[str, Callable[[Input[float], Input[float]], Input]]] = MappingProxyType({
     "MIX": lambda _, b: b,
     **{name: partial(vector_math, name) for name in ("ADD", "SUBTRACT", "MULTIPLY", "DIVIDE")},
     "DARKEN": partial(vector_math, "MINIMUM"),

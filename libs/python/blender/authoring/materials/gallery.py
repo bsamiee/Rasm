@@ -8,7 +8,7 @@ from itertools import chain, islice
 import math
 from pathlib import Path
 import time
-from typing import Annotated, Final, override, Self
+from typing import Annotated, Final, override, Protocol, Self
 
 import bpy
 from expression import Error, identity, Ok, option
@@ -186,6 +186,12 @@ class OwnMaterial(SearchEntry, frozen=True, eq=False, kw_only=True):
 type _Source = tuple[IdReference[bpy.types.Material], str, str, int] | tuple[LibraryFile, str, int]
 
 
+class _Measure(Protocol):
+    """Measures a selected part of a photograph at its physical width."""
+
+    def __call__(self, library: MaterialLibrary, file: Path, /, *, part: SurfacePart | None, width: float) -> Outcome[Appearance]: ...
+
+
 @dataclass(slots=True, eq=False)
 class MaterialGallery:
     """What was found last, with a picture of each on the page shown, and which one a press gave last. A question is answered in steps on the main loop, which give way to those of the next."""
@@ -200,8 +206,8 @@ class MaterialGallery:
     _files: tuple[_Source, ...] | None = None
     _own: dict[_Source, tuple[OwnMaterial, ...]] = field(default_factory=dict)
     _formed: dict[str | None, Look] = field(default_factory=dict)
-    _measured: Callable[..., Outcome[Appearance]] = field(default_factory=lambda: lru_cache(maxsize=1)(Appearance.of))
-    _gathered: Callable[..., Outcome[MaterialSearch]] = field(default_factory=lambda: lru_cache(maxsize=1)(_searched))
+    _measured: _Measure = field(default_factory=lambda: lru_cache(maxsize=1)(Appearance.of))
+    _gathered: Callable[[Addon, MaterialLibrary, tuple[OwnMaterial, ...], Path | None], Outcome[MaterialSearch]] = field(default_factory=lambda: lru_cache(maxsize=1)(_searched))
 
     def ask(self, question: Question, unit: float, looks: Path | None, photographs: Photographs, /) -> None:
         """Looks for what a person asks, `unit` the meters of one unit of the scene."""

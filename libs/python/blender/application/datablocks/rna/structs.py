@@ -1,6 +1,6 @@
 """Live RNA structs and collections: what the context holds, what a path reaches, and what holds them."""
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from functools import cache, partial
 from itertools import pairwise
 from typing import Final, overload, TypeIs
@@ -236,7 +236,10 @@ def target_type(prop: bpy.types.CollectionProperty | bpy.types.PointerProperty, 
 
 def bpy_type[T: BpyStruct](base: type[T], identifier: str) -> Outcome[type[T]]:
     """Finds a native class by name or a registered Python subclass by its RNA identifier."""
-    kind: object = getattr(bpy.types, identifier, None) or base.bl_rna_get_subclass_py(identifier)
+    kind: object = getattr(bpy.types, identifier, None)
+    if kind is None:
+        lookup: Callable[[str], type | None] | None = getattr(base, "bl_rna_get_subclass_py", None)
+        kind = None if lookup is None else lookup(identifier)
     return present(f"bpy.types.{base.__name__}", identifier, kind if isinstance(kind, type) and issubclass(kind, base) and kind is not base else None)
 
 

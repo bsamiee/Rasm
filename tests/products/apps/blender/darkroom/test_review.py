@@ -18,7 +18,7 @@ from rasm.records.faults import Reason
 from rasm.render.compositor_effects import Enabled
 from rasm.render.execution.render import RenderCall
 from rasm.review.exposure import Reading
-from rasm.review.frames import FrameSource
+from rasm.review.frames import Frames, FrameSource
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -29,7 +29,8 @@ def test_each_render_slot_shows_its_own_light_and_the_codes_it_clips(
 ) -> None:
     """A stop more in a second slot clips blue there and nothing in the first, with the history off as well. A changed exposure of the view brightens a frame already read and asks for no other. Before its effects the picture is as bright as with them."""
     review, chain = extension.module("review"), extension.module("catalog").effect_chain
-    frames, history = review.frames, review.history
+    frames: Frames = review.frames
+    history = review.history
     renders = extension.module("rasm.render.capture.results").RENDERS[addon]
     camera, light = camera_scene.camera, (0.18, 0.32, 0.56)
     assert camera is not None

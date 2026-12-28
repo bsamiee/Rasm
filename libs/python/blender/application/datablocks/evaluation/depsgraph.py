@@ -86,7 +86,7 @@ class ObjectInstances(ArrayRecord, frozen=True, kw_only=True, eq=False):
         objects = {source: index for index, source in enumerate(dict.fromkeys(source for source, _ in chosen if source is not None))}
         instancers = {maker: index for index, maker in enumerate(dict.fromkeys(maker for _, maker in chosen if maker is not None))}
 
-        def column[T: numpy.generic](name: str, dtype: type[T], /) -> NDArray[T]:
+        def column[T: numpy.generic[object]](name: str, dtype: type[T], /) -> NDArray[T]:
             return member_values(depsgraph, "object_instances", name, dtype)[kept]
 
         return cls(

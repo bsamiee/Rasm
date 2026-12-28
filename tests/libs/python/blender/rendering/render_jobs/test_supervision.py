@@ -1,7 +1,7 @@
 """Recovery, cancellation and shutdown of the supervisors that render a saved queue, each with a worker process of its own."""
 
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import timedelta
 from functools import partial
 import os
@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 from textwrap import dedent, indent
 from threading import Event
+from typing import Protocol
 
 from anyio import to_thread
 from anyio.from_thread import start_blocking_portal
@@ -27,8 +28,17 @@ from rasm.testing.outcomes import refused, settled
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Join = Callable[..., Callable[[], Outcome[Progress]]]
-type Saved = Callable[..., QueueFile]
+type Saved = Callable[[*tuple[Mapping[str, object], ...]], QueueFile]
+
+
+class Join(Protocol):
+    """Starts one machine with optional worker code and supervision settings."""
+
+    def __call__(
+        self, file: QueueFile, body: str = ..., /, *, machine: str = ..., changed: Callable[[RenderQueue, Update[Progress]], None] = ..., power_off: PowerOff | None = ..., **settings: object
+    ) -> Callable[[], Outcome[Progress]]:
+        """Returns the operation that waits for the machine to finish."""
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -63,7 +73,7 @@ def _power_off(calls: list[None], /, *, delay: timedelta = timedelta()) -> Power
 
 
 @pytest.fixture
-def saved(host: HostCommands, make_queue: Callable[..., RenderQueue]) -> Saved:
+def saved(host: HostCommands, make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue]) -> Saved:
     """Saves a queue of the jobs given and opens its run."""
     return lambda *changes: settled(host.files.record(make_queue(*changes)))
 

@@ -54,7 +54,7 @@ def write_grids(path: Path, grids: Mapping[str, Grid], origin: NDArray[numpy.flo
         Path of the file, or a fault for a drive that refuses it.
     """
 
-    def placed(name: str, grid: Grid) -> openvdb.GridBase:
+    def placed(name: str, grid: Grid) -> object:
         cells = numpy.swapaxes(grid.values, 0, 2)
         step = size / cells.shape[:3]
         made = openvdb.Vec3SGrid((grid.outside,) * 3) if cells.ndim == 4 else openvdb.FloatGrid(grid.outside)
@@ -76,7 +76,7 @@ def write_grids(path: Path, grids: Mapping[str, Grid], origin: NDArray[numpy.flo
 def grid_mark(path: Path, /) -> Option[str]:
     """Reads what a frame was solved from, nothing for a file cut short or of somebody else."""
     try:
-        held = openvdb.readMetadata(str(path))
+        held: Mapping[str, object] = openvdb.readMetadata(str(path))
     except (OSError, RuntimeError, ValueError):
         return NOTHING
     return option.of_optional(held.get(_MARK)).map(str)
@@ -107,7 +107,7 @@ def mesh_distances(
 
 def _placement(step: NDArray[numpy.float64], first: NDArray[numpy.float64], /) -> list[list[float]]:
     """Rows of the matrix from cells to units, the place of the first cell last, as the library takes it."""
-    matrix = numpy.diag((*step, 1.0))
+    matrix: numpy.ndarray[tuple[int, int], numpy.dtype[numpy.float64]] = numpy.diag((*step, 1.0))
     matrix[3, :3] = first
     return matrix.tolist()
 

@@ -260,6 +260,12 @@ def _projected(matrix: NDArray[numpy.float64], samples: NDArray[numpy.float64]) 
     return numpy.concatenate((numpy.where(covered, planar, 0.0), numpy.where(covered, samples[..., 2:], 0.0)), axis=-1)
 
 
+def unit_vectors[V: numpy.float32 | numpy.float64](vectors: NDArray[V], /, *, minimum: float = 0.0) -> NDArray[V]:
+    """Normalizes vectors along the last axis, scaling lengths below `minimum` by its reciprocal."""
+    lengths = numpy.linalg.vector_norm(vectors, axis=-1, keepdims=True)
+    return numpy.asarray(vectors / (numpy.maximum(lengths, minimum) if minimum else lengths), dtype=vectors.dtype)
+
+
 def slope[P: (numpy.float32, numpy.float64)](
     plane: NDArray[P], step: "tuple[float, float] | NDArray[numpy.float64]", /, *, covered: NDArray[numpy.bool] | None = None, periodic: tuple[bool, bool] = (False, False)
 ) -> NDArray[P]:
@@ -284,7 +290,8 @@ def slope[P: (numpy.float32, numpy.float64)](
             return way * (numpy.take(plane, places + way, axis=axis, mode="wrap") - plane), numpy.take(held, places + way, axis=axis, mode="wrap") & inside
 
         (ahead, reached), (behind, left) = beside(1), beside(-1)
-        return (ahead * reached + behind * left) / (float(step[1 - axis]) * numpy.maximum(1.0, reached.astype(plane.dtype) + left))
+        distance = float(step[1 - axis]) * numpy.maximum(1.0, reached.astype(plane.dtype) + left)
+        return numpy.asarray((ahead * reached + behind * left) / distance, dtype=plane.dtype)
 
     return numpy.stack((risen(1), risen(0)), axis=-1, dtype=plane.dtype)
 
@@ -307,4 +314,4 @@ def resampled(plane: NDArray[numpy.float32], source: Raster, target: Raster, /, 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Homography", "Quad", "Raster", "Rectangle", "StMap", "resampled", "slope", "tapped"]
+__all__ = ["Homography", "Quad", "Raster", "Rectangle", "StMap", "resampled", "slope", "tapped", "unit_vectors"]

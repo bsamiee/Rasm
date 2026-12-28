@@ -12,7 +12,7 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, xyz_to_oklab
-from rasm.rasters.files.buffers import applied, srgb_curve
+from rasm.rasters.files.buffers import applied, Coding, Depth, srgb_curve
 from rasm.rasters.files.images import DisplayPart, read_display, read_display_part, write_codes
 from rasm.rasters.frames import Homography, Quad, Raster, Rectangle, StMap
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
@@ -129,7 +129,7 @@ def _codes(lit: NDArray[numpy.float32], /) -> NDArray[numpy.uint8]:
     """Encodes light that is multiplied by the coverage in its fourth lane."""
     covers = lit[..., 3:]
     color = applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE), lit[..., :3] / numpy.where(covers > 0.0, covers, 1.0))
-    return numpy.rint(255.0 * numpy.concatenate((color, covers), axis=2).clip(0.0, 1.0)).astype(numpy.uint8)
+    return Coding.ROUNDED.coded(numpy.concatenate((color, covers), axis=2), Depth.UINT8)
 
 
 def _straightened(codes: NDArray[numpy.uint8], seen: Homography, shorter: int | None, relative_focal_length: float | None, /) -> Outcome[NDArray[numpy.uint8]]:

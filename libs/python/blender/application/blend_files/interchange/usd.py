@@ -38,8 +38,8 @@ def register_hook(scope: ExitStack, factory: UsdHookFactory, scene: bpy.types.Sc
     """Builds a hook and holds it registered until the scope closes."""
 
     def registered(kind: type[bpy.types.USDHook]) -> None:
-        bpy.utils.register_class(kind)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
-        scope.callback(bpy.utils.unregister_class, kind)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+        bpy.utils.register_class(kind)  # ty: ignore[invalid-argument-type]
+        scope.callback(bpy.utils.unregister_class, kind)  # ty: ignore[invalid-argument-type]
 
     return bpy_call(factory, factory, scene, settings, report).bind(lambda kind: bpy_call(kind, registered, kind))
 

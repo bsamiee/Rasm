@@ -292,7 +292,7 @@ class TreeEdit:
         yield from (self._tagged(node, msgspec.structs.replace(mark, key=key)) for key, node in renamed for mark in OwnershipTag.read(edit.namespace, node).to_list())
         yield write(tree, {**native_defaults(tree, withdrawn(tree, said, graph.members)), **restated(tree, said, graph.members)}, scope=rollback).map(bool)
 
-        ports = Ok(None) if self.interface is None else edited_interface(self.keys, self.interface, rollback, self._watch_users)
+        ports: Outcome[InterfaceEdit | None] = Ok(None) if self.interface is None else edited_interface(self.keys, self.interface, rollback, self._watch_users)
         yield ports.map(lambda held: held is not None and held.changed)
         edited = ports.default_value(None)
         if edited is not None and edited.retiring:

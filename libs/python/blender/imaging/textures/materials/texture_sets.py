@@ -22,6 +22,7 @@ from rasm.rasters.files.buffers import applied, Depth, reduced
 from rasm.rasters.files.formats import Format
 from rasm.rasters.files.images import opened, read_file
 from rasm.rasters.files.multilayer import Multilayer
+from rasm.rasters.frames import unit_vectors
 from rasm.records.faults import accumulated, completed, Fault, keyed, named, Outcome, present, Reason
 from rasm.records.iterables import grouped
 from rasm.records.names import words
@@ -623,12 +624,14 @@ def _unit(directions: Plane, /) -> Plane:
     sideways = directions[..., :2]
     outward = directions[..., 2:3] if directions.shape[-1] > 2 else numpy.sqrt(numpy.maximum(1.0 - (sideways**2).sum(axis=-1, keepdims=True), 0.0))
     normal = numpy.concatenate((sideways, outward), axis=-1)
-    return normal / numpy.maximum(numpy.linalg.norm(normal, axis=-1, keepdims=True), numpy.finfo(numpy.float32).tiny)
+    return unit_vectors(normal, minimum=float(numpy.finfo(numpy.float32).tiny))
 
 
 def _slopes(normal: Plane, /) -> Plane:
     """Rise to the right and down of a surface that faces some way, y up."""
-    return normal[..., :2] * numpy.array((-1.0, 1.0), numpy.float32) / numpy.maximum(normal[..., 2:], 0.05)
+    rise: Plane = normal[..., :2] * numpy.array((-1.0, 1.0), numpy.float32)
+    rise /= numpy.maximum(normal[..., 2:], 0.05)
+    return rise
 
 
 def _surface(lanes: Mapping[Lane, Plane], planes: Mapping[str, Plane], brightness: float, listing: Listing, /) -> dict[str, Plane]:

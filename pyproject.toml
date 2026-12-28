@@ -16,7 +16,7 @@ dev   = [
 
     # --- [CHECKERS]
 
-    "mypy",                                                 # Type checker owning the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
+    "mypy",                                                 # Type checker owning the `disallow_any_*` flags, `no-any-return` and unused `type: ignore` comments
     "refurb",                                               # FURB checks Ruff lacks, over a mypy build
     "refurb-taraz",                                         # Typed functional and expression-oriented Python checks
     "ty",                                                   # Type checker of every project
@@ -459,12 +459,11 @@ platform               = "darwin"                                   # Judged ali
 
 # --- [STRICTNESS]
 
-disallow_any_explicit    = true
-disallow_any_unimported  = true
-strict                   = true
-strict_equality_for_none = true
-warn_unreachable         = true
-warn_unused_configs      = true
+disallow_any_explicit   = true
+disallow_any_unimported = true
+strict                  = true
+warn_unreachable        = false # mypy loses branches in Result and Option callbacks and treats populated RNA collections as empty
+warn_unused_configs     = true
 
 # --- [ERROR_CODES]
 
@@ -477,12 +476,16 @@ disable_error_code = [
     "await-not-async",
     "call-arg",
     "call-overload",
+    "comparison-overlap",                                                  # ty judges disjoint comparisons. mypy rejects set equality across frozen and mutable sets, live RNA values and pytest.approx
     "dict-item",
     "empty-body",
+    "func-returns-value",                                                  # A call returning None can supply the value of Ok(None). Blender also declares screenshot and keymap helpers as returning None
+    "has-type",                                                            # mypy loses vector components and values captured before recursive callbacks finish binding
     "import-not-found",
     "index",
     "list-item",
     "metaclass",                                                           # mypy also refuses dynamic metaclasses
+    "misc",                                                                # mypy cannot infer defaulted lambda captures, generic Final fields, Blender vector iteration or variadic tuple unpacking
     "name-defined",
     "name-match",
     "narrowed-type-not-subtype",                                           # ty owns `disjoint-type-is-narrowing` and `suspicious-type-is-narrowing`
@@ -497,6 +500,7 @@ disable_error_code = [
     "str-format",                                                          # Ruff UP031 and UP032 cover `%` and `format` calls
     "truthy-function",
     "type-arg",
+    "type-var",                                                            # ty checks bounds and constraints. mypy rejects Self returned by a local function closing over cls
     "typeddict-item",
     "typeddict-unknown-key",
     "union-attr",
@@ -510,10 +514,10 @@ enable_error_code  = ["redundant-self", "truthy-bool", "unused-awaitable"] # ty 
 
 # --- [MODULES]
 
-untyped_calls_exclude = ["flip_evaluator", "fontTools", "OpenImageIO.ColorConfig", "opentelemetry.distro", "opentelemetry.sdk._configuration", "ots", "pvlib", "pygit2.repository.Repository.checkout_tree", "ufo2ft"] # Definitions these packages ship unannotated, OpenImageIO types `ColorConfig.get_cicp` only in releases newer than the one Blender bundles
+untyped_calls_exclude = ["flip_evaluator", "fontTools", "OpenImageIO.ColorConfig", "opentelemetry.distro", "opentelemetry.sdk._configuration", "ots", "pvlib", "pygit2.repository.Repository.checkout_tree", "pypdfium2._helpers.document.PdfDocument", "ufo2ft"] # Definitions these packages ship unannotated, OpenImageIO types `ColorConfig.get_cicp` only in releases newer than the one Blender bundles
 
 [[tool.mypy.overrides]]
-module                 = ["bidi.*", "flip_evaluator.*", "fontTools.*", "ots.*", "pathops.*", "pvlib.*", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*", "uniseg.*"]
+module                 = ["bidi.*", "flip_evaluator.*", "fontTools.*", "ots.*", "pathops.*", "pvlib.*", "pypdfium2.*", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*", "uniseg.*"]
 follow_untyped_imports = true
 
 [[tool.mypy.overrides]]

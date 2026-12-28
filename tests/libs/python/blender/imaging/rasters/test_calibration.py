@@ -1,5 +1,6 @@
 """Published color charts, perspective chart sampling, diagnostic findings, and Cheung 2004 calibration fits."""
 
+from collections.abc import Callable
 import math
 from typing import Literal
 
@@ -11,7 +12,7 @@ import pytest
 
 from rasm.rasters.camera.panoramas import Equirectangular, PanoramaView, Rectilinear
 from rasm.rasters.color.calibration import Calibration, CalibrationReport, converted_colors, PolynomialCalibration
-from rasm.rasters.color.charts import ChartPlacement, Clipped, PublishedChart, Reversed, Skewed, Wide
+from rasm.rasters.color.charts import ChartPlacement, Clipped, Finding, PublishedChart, Reversed, Skewed, Wide
 from rasm.rasters.color.processors import converted, REC709_SCENE, WorkingSpace
 from rasm.rasters.errors import RasterReason
 from rasm.rasters.frames import Quad
@@ -40,14 +41,14 @@ def test_chart_placement_findings_detect_reversed_skewed_wide_and_clipped_geomet
     clean = ChartPlacement(quad=Quad(corners=((0.2, 0.8), (0.8, 0.8), (0.8, 0.2), (0.2, 0.2))))
     assert settled(clean.findings(1.0)).to_list() == [()]
 
-    cases = (
-        (((0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8)), lambda item: isinstance(item, Reversed) and item.area == pytest.approx(0.36)),
-        (((0.45, 0.6), (0.55, 0.6), (0.95, 0.2), (0.05, 0.2)), lambda item: isinstance(item, Skewed) and (item.narrowest < math.radians(60.0) or item.widest > math.radians(120.0))),
-        (((-0.2, 0.8), (0.8, 0.8), (0.8, 0.2), (-0.2, 0.2)), lambda item: isinstance(item, Clipped) and bool(item.patches)),
+    cases: tuple[tuple[Quad, Callable[[Finding], bool]], ...] = (
+        (Quad(corners=((0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8))), lambda item: isinstance(item, Reversed) and item.area == pytest.approx(0.36)),
+        (Quad(corners=((0.45, 0.6), (0.55, 0.6), (0.95, 0.2), (0.05, 0.2))), lambda item: isinstance(item, Skewed) and (item.narrowest < math.radians(60.0) or item.widest > math.radians(120.0))),
+        (Quad(corners=((-0.2, 0.8), (0.8, 0.8), (0.8, 0.2), (-0.2, 0.2))), lambda item: isinstance(item, Clipped) and bool(item.patches)),
     )
-    for corners, describes in cases:
-        ((finding,),) = settled(ChartPlacement(quad=Quad(corners=corners)).findings(1.0)).to_list()
-        assert describes(finding), corners
+    for quad, describes in cases:
+        ((finding,),) = settled(ChartPlacement(quad=quad).findings(1.0)).to_list()
+        assert describes(finding), quad.corners
 
     wide_view = PanoramaView(source=Equirectangular(), view=Rectilinear(aspect=1.5, field_of_view=math.radians(135.0)))
     pano_quad = Quad.of(wide_view.to_panorama(clean.quad.samples))

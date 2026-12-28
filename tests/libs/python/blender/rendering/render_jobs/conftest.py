@@ -1,6 +1,6 @@
 """Queues that differ from a plain one where a case says so, and a host that keeps them in the case's folder."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import logging
 from pathlib import Path
 import sys
@@ -16,7 +16,7 @@ from rasm.render_jobs.workers.supervision import HostCommands
 
 
 @pytest.fixture(scope="session")
-def make_queue() -> Callable[..., RenderQueue]:
+def make_queue() -> Callable[[*tuple[Mapping[str, object], ...]], RenderQueue]:
     """Builds a queue with one job for each set of fields given, three whole frames of one scene where they say nothing else."""
     job = Job(
         file="/renders/shot.blend",
@@ -41,7 +41,7 @@ def host(tmp_path: Path) -> HostCommands:
 
 
 @pytest.fixture
-def snapshot_queue(tmp_path: Path, make_queue: Callable[..., RenderQueue]) -> RenderQueue:
+def snapshot_queue(tmp_path: Path, make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue]) -> RenderQueue:
     """Queue of one job whose blend file and stored frames exist on disk."""
     file = tmp_path / "snapshots" / ("1" * 32) / "0_Scene.blend"
     file.with_suffix(".raw").mkdir(parents=True)

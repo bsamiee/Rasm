@@ -28,6 +28,7 @@ from rasm.nodes.expressions.values import combine_transform, Expr
 from rasm.nodes.geometry.evaluation import attach_modifier
 from rasm.nodes.geometry.fields import named_attribute, object_geometry
 from rasm.nodes.groups.definitions import node_group, NodeGroup
+from rasm.rasters.frames import unit_vectors
 from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.records.names import label
 from rasm.textures.materials.listing import Plane
@@ -251,7 +252,7 @@ def _trimmed(run: NDArray[numpy.float64], ends: tuple[float, float], /) -> NDArr
 def _placed(curves: GeometryComponent, frame: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
     """Moves the points of curves into a space."""
     points = numpy.asarray(curves.attributes["position"].values, numpy.float64)
-    return (numpy.c_[points, numpy.ones(len(points))] @ frame.T)[:, :3]
+    return points @ frame[:3, :3].T + frame[:3, 3]
 
 
 def _column(curves: GeometryComponent, name: str, usual: float, count: int, /) -> NDArray[numpy.float64]:
@@ -259,7 +260,7 @@ def _column(curves: GeometryComponent, name: str, usual: float, count: int, /) -
     return numpy.full(count, usual) if held is None or isinstance(held.values, tuple) else numpy.asarray(held.values, numpy.float64)
 
 
-def _stated(rows: NDArray[numpy.float64], offsets: NDArray[numpy.integer], closed: NDArray[numpy.float64], /) -> tuple[Mapping[str, object], ...]:
+def _stated(rows: NDArray[numpy.float64], offsets: NDArray[numpy.int32 | numpy.intp], closed: NDArray[numpy.float64], /) -> tuple[Mapping[str, object], ...]:
     """States columns of places, half widths, normals and pressure as strokes, a closed one back to where it begins."""
     begins = numpy.iinfo(numpy.uint32).max
     order = [
@@ -290,9 +291,8 @@ def _facing(receiver: Receiver, places: NDArray[numpy.float64], /) -> NDArray[nu
         return numpy.zeros_like(places)
     inverse = numpy.linalg.inv(numpy.array(item.matrix_world, numpy.float64))
     local = (numpy.c_[places, numpy.ones(len(places))] @ (inverse @ numpy.linalg.inv(receiver.frame)).T)[:, :3]
-    normals = numpy.array([item.closest_point_on_mesh(point, depsgraph=graph)[2][:] for point in local.tolist()])
-    turned = normals @ inverse[:3, :3] @ receiver.frame[:3, :3].T
-    return turned / numpy.maximum(numpy.linalg.vector_norm(turned, axis=1, keepdims=True), numpy.finfo(numpy.float32).tiny)
+    normals = numpy.array([item.closest_point_on_mesh(point, depsgraph=graph)[2][:] for point in local.tolist()], dtype=numpy.float64)
+    return unit_vectors(normals @ inverse[:3, :3] @ receiver.frame[:3, :3].T, minimum=float(numpy.finfo(numpy.float32).tiny))
 
 
 def draw_strokes(rows: object, name: str, unit: float, scope: ExitStack, /) -> Outcome[bpy.types.Object]:

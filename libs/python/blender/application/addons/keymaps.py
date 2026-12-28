@@ -219,7 +219,7 @@ def nesting(name: str, /) -> Outcome[tuple[Location, ...]]:
     def walked(nodes: list[_HierarchyNode]) -> Iterator[Location]:
         return chain.from_iterable(chain(((label, space, region),) if label == name else (), walked(children)) for label, space, region, children in nodes)
 
-    found = tuple(dict.fromkeys(walked(keymap_hierarchy.generate())))  # type: ignore[func-returns-value]  # ty: ignore[invalid-argument-type]
+    found = tuple(dict.fromkeys(walked(keymap_hierarchy.generate())))  # ty: ignore[invalid-argument-type]
     return Ok(found).filter_with(bool, lambda _: Fault.of(Reason.ABSENT, "bl_keymap_utils.keymap_hierarchy", member=name))
 
 
@@ -228,7 +228,7 @@ def resolved(addon: Addon, bindings: Bindings, /) -> Outcome[tuple[Row, ...]]:
 
     def mac_bindings(rows: list[Row]) -> tuple[Row, ...]:
         data: _Keyconfig = [("", {}, {"items": rows})]
-        expanded: _Keyconfig = platform_helpers.keyconfig_data_oskey_from_ctrl_for_macos(data)  # type: ignore[func-returns-value]  # ty: ignore[invalid-assignment]
+        expanded: _Keyconfig = platform_helpers.keyconfig_data_oskey_from_ctrl_for_macos(data)  # ty: ignore[invalid-assignment]
         return tuple(item for _, _, block in expanded for item in block["items"])
 
     def rows(params: _Parameters | None) -> tuple[Row, ...]:

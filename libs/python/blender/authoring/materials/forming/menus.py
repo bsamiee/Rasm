@@ -23,9 +23,8 @@ from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import struct_at
 from rasm.datablocks.rna.values import length_scale
 from rasm.materials.forming.placement import crack_along, displace, place_processes, rain_on, SURFACE_CHAIN, update_processes, vary_by_object
-from rasm.materials.forming.processes import Process, summary
+from rasm.materials.forming.processes import Process, Step, summary
 from rasm.materials.forming.recipes import PROCESSES, RECIPES
-from rasm.nodes.groups.definitions import GroupFunction
 from rasm.records.faults import combined, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.records.names import label
@@ -85,7 +84,7 @@ class ProcessMenu(msgspec.Struct, frozen=True, kw_only=True):
     {"render": (Render(),)}})`, or offers them alone under a key of their own.
     """
 
-    processes: Mapping[Identifier, Mapping[Identifier, tuple[Process | GroupFunction[...], ...]]] = PROCESSES
+    processes: Mapping[Identifier, Mapping[Identifier, tuple[Step, ...]]] = PROCESSES
     recipes: Mapping[Identifier, tuple[Process, ...]] = RECIPES
     key: Identifier = "material_processes"
 

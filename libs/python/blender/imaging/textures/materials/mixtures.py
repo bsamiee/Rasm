@@ -242,7 +242,7 @@ class Mixture[V: Elementwise, B](msgspec.Struct, frozen=True):
         if _same(roughness):
             return one, one, (white, none)
         width = tuple(_square(self._unit(rough)) for rough in roughness)
-        seen, spread = _sum(weight), _sum(map(mul, weight, width))
+        seen, spread = _sum(weight), _sum(_each(mul, weight, width))
 
         def kept(values: tuple[V, ...], border: V, /) -> tuple[V, ...]:
             return tuple(ns.where(ns.less_equal(wide, border), value, 0.0) for value, wide in zip(values, width, strict=True))
@@ -250,7 +250,7 @@ class Mixture[V: Elementwise, B](msgspec.Struct, frozen=True):
         def apart(border: V, /) -> V:
             """How far the highlights up to a width lie from the wider ones."""
             near = kept(weight, border)
-            count, first = _sum(near), _sum(map(mul, near, width))
+            count, first = _sum(near), _sum(_each(mul, near, width))
             return _square(first) / ns.maximum(count, _TINY) + _square(spread - first) / ns.maximum(seen - count, _TINY)
 
         def farther(best: tuple[V, V], row: tuple[V, V], /) -> tuple[V, V]:
@@ -279,7 +279,7 @@ def _same(values: tuple[object, ...], /) -> bool:
     return all(value is values[0] for value in values)
 
 
-def _each[V](compute: Callable[..., V], /, *rows: tuple[V, ...]) -> tuple[V, ...]:
+def _each[V, *Ts](compute: Callable[[*Ts], V], /, *rows: tuple[V, ...]) -> tuple[V, ...]:
     """Computes a value for every part, once where all of them hold the same."""
     return (compute(*(row[0] for row in rows)),) * len(rows[0]) if all(map(_same, rows)) else tuple(starmap(compute, zip(*rows, strict=True)))
 

@@ -1,7 +1,7 @@
 """Rain, snow, sparks, dust and stars drifting between the lens and the scene."""
 
 from functools import partial
-from math import cos, exp2, floor, pi, sin, sqrt
+import math
 from typing import Annotated, Final, override
 
 import bpy
@@ -75,7 +75,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
     """Rain, snow, sparks, dust or stars in layers of depth, blurred by the lens and by their own motion."""
 
     population: Annotated[Population, msgspec.Meta(description="Number, spacing and size of the particles")] = Population()
-    direction: Annotated[Finite, msgspec.Meta(description="Way they travel, counterclockwise from the right", extra={"unit": "rad"})] = -pi / 2.0
+    direction: Annotated[Finite, msgspec.Meta(description="Way they travel, counterclockwise from the right", extra={"unit": "rad"})] = -math.pi / 2.0
     layers: Annotated[int, msgspec.Meta(ge=1, description="Layers from near to far")] = 3
     depth: Annotated[AtLeastOne, msgspec.Meta(description="Distance of the farthest layer over the nearest")] = 4.0
     depth_variation: Annotated[Unit, msgspec.Meta(description="How far particles stray from their layer toward the next")] = 0.0
@@ -126,12 +126,12 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
     @property
     def heading(self) -> NDArray[numpy.float64]:
         """Unit travel direction."""
-        return numpy.array((cos(self.direction), sin(self.direction)))
+        return numpy.array((math.cos(self.direction), math.sin(self.direction)))
 
     def _blur(self, scales: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         if self.nearest and self.lens.focus > self.lens.focal_length:
             return self.lens.confusion(self.nearest / scales, ARRAYS)
-        return self.defocus * numpy.abs(scales - self.depth ** (-self.focus))
+        return self.defocus * abs(scales - math.pow(self.depth, -self.focus))
 
     def moment(self, scene: bpy.types.Scene, /) -> Moment:
         """The scene's current frame, under its frame rate and shutter."""
@@ -159,7 +159,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             support, sway = numpy.array((extent / self.squeeze, extent)), self.turbulence * near * reach
             travel = numpy.outer((near, far), traveled).reshape(-1, 1) * self.heading
             limits = (crop - (travel.max(axis=0) + sway + support, travel.min(axis=0) - sway - support)) / spacing
-            columns, rows = (numpy.arange(floor(start) - 1, floor(stop) + 1, dtype=numpy.int64) for start, stop in limits.T)
+            columns, rows = (numpy.arange(math.floor(start) - 1, math.floor(stop) + 1, dtype=numpy.int64) for start, stop in limits.T)
             places = numpy.stack(numpy.meshgrid(columns, rows), axis=-1).reshape(-1, 2)
             keys = numpy.column_stack((places, numpy.full(len(places), index, dtype=numpy.int64)))
             draws = uniforms(keys, stream(Particles), 7, seed=self.seed)
@@ -212,12 +212,12 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         emitted, emission = numpy.zeros_like(light), self.light
         if emission is not None and len(keys):
             unit_area, _ = self.iris.integral(self.population.softness, epsabs=stage.precision.absolute, epsrel=stage.precision.relative)
-            flux = exp2(emission[1]) * coverage[:, None] * (pi * self.squeeze / unit_area)
+            flux = math.exp2(emission[1]) * coverage[:, None] * (math.pi * self.squeeze / unit_area)
             numpy.divide(flux * light * (1.0 - self.incandescence + self.incandescence * thermal), numpy.square(channels), out=emitted, where=channels > 0.0)
         splats = Splats(
             keys=keys,
             centers=rest + moment.traveled * heading * scales[:, None],
-            extents=aperture * max(1.0, 1.0 / self.squeeze) + scales * (speed * max(abs(opening), abs(closing))) + sqrt(2.0) * self.turbulence * reach * scales,
+            extents=aperture * max(1.0, 1.0 / self.squeeze) + scales * (speed * max(abs(opening), abs(closing))) + math.sqrt(2.0) * self.turbulence * reach * scales,
             radii=aperture,
             gains=coverage,
             cover=coverage[:, None] * numpy.column_stack((coating, numpy.full(len(coating), float(self.coating is not None)))),

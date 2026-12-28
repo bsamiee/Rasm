@@ -405,7 +405,7 @@ def chromaticity(frame: Frame, view: DisplayView, /, *, cells: tuple[int, int] =
     return Chromaticity.of(frame.config, frame.linear, view, cells, extent, working=frame.working).map(charted)
 
 
-def _density(points: NDArray[numpy.floating], weights: NDArray[numpy.float32], /) -> tuple[Geometry, ...]:
+def _density(points: NDArray[numpy.float32 | numpy.float64], weights: NDArray[numpy.float32], /) -> tuple[Geometry, ...]:
     """Draws points as strong as their weights, nothing where a picture gives none."""
     red, green, blue, alpha = Plot.trace_color
     colors = numpy.column_stack((numpy.broadcast_to((red, green, blue), (weights.size, 3)), alpha * weights))

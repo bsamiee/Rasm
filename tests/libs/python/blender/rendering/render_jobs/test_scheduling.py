@@ -1,7 +1,7 @@
 """Frame dependencies, camera selection and the order of tasks."""
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from graphlib import CycleError
 from itertools import chain, combinations, pairwise
 
@@ -53,7 +53,7 @@ def test_a_marker_that_names_the_camera_already_shown_cuts_nothing() -> None:
 # --- [JOBS]
 
 
-def test_render_queue_refuses_out_of_range_cyclic_and_orphan_raw_prerequisites(make_queue: Callable[..., RenderQueue]) -> None:
+def test_render_queue_refuses_out_of_range_cyclic_and_orphan_raw_prerequisites(make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue]) -> None:
     """RenderQueue enforces valid prerequisite indices, DAG acyclicity, and producer raw_frames for raw_source."""
     with pytest.raises(ValueError, match="1"):
         make_queue({"prerequisites": (1,)})
@@ -67,7 +67,7 @@ def test_render_queue_refuses_out_of_range_cyclic_and_orphan_raw_prerequisites(m
         make_queue({"raw_frames": ()}, {"prerequisites": (0,), "raw_source": 0})
 
 
-def test_render_queue_key_changes_with_temporal_fields(make_queue: Callable[..., RenderQueue]) -> None:
+def test_render_queue_key_changes_with_temporal_fields(make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue]) -> None:
     """Adding raw frames changes the queue key."""
     assert make_queue().key != make_queue({"raw_frames": (1, 2, 3)}).key
 
@@ -75,7 +75,7 @@ def test_render_queue_key_changes_with_temporal_fields(make_queue: Callable[...,
 # --- [TASKS]
 
 
-def test_tasks_distinguish_scouted_and_sequential_order(make_queue: Callable[..., RenderQueue]) -> None:
+def test_tasks_distinguish_scouted_and_sequential_order(make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue]) -> None:
     """Two scout frames per ready job go before the rest of any, and without them the queue runs job by job."""
     queue = make_queue(
         {"scene": "First", "frames": Frames(start=1, end=4, step=1)},
@@ -86,14 +86,16 @@ def test_tasks_distinguish_scouted_and_sequential_order(make_queue: Callable[...
     assert _listed(queue, 2) == ((0, 1), (0, 2), (1, 10), (1, 11), (0, 3), (0, 4), (2, 20), (2, 21), (1, 12), (1, 13))
 
 
-def test_scouted_order_uses_the_given_frame_count_and_keeps_a_movie_together(make_queue: Callable[..., RenderQueue]) -> None:
+def test_scouted_order_uses_the_given_frame_count_and_keeps_a_movie_together(make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue]) -> None:
     """One scout frame of each ready job goes first, and a movie is one task under its first frame."""
     queue = make_queue({"scene": "First"}, {"scene": "Second"}, {"scene": "Movie", "whole_output": True}, {"scene": "After", "prerequisites": (0,)})
     assert _listed(queue, 1) == ((0, 1), (1, 1), (2, 1), (0, 2), (0, 3), (3, 1), (1, 2), (1, 3), (3, 2), (3, 3))
 
 
 @given(data=strategies.data(), specs=strategies.lists(strategies.tuples(strategies.integers(1, 8), strategies.booleans()), min_size=2, max_size=6), scout_frames=strategies.integers(0, 8))
-def test_tasks_preserve_dependencies_frame_order_and_whole_outputs(make_queue: Callable[..., RenderQueue], data: strategies.DataObject, specs: list[tuple[int, bool]], scout_frames: int) -> None:
+def test_tasks_preserve_dependencies_frame_order_and_whole_outputs(
+    make_queue: Callable[[*tuple[Mapping[str, object], ...]], RenderQueue], data: strategies.DataObject, specs: list[tuple[int, bool]], scout_frames: int
+) -> None:
     """Permuting job IDs makes a job's position independent of its prerequisites."""
     order = data.draw(strategies.permutations(range(len(specs))))
     edges = data.draw(strategies.sets(strategies.sampled_from(tuple(combinations(order, 2)))))

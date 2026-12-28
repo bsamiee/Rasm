@@ -23,7 +23,7 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.rasters.color.processors import interop_space, named_space, space_processor
-from rasm.rasters.files.buffers import applied, channel_indices, channel_selection, checked, Depth, map_row_bands, pixels, premultiplied, rgba, srgb_curve
+from rasm.rasters.files.buffers import applied, channel_indices, channel_selection, checked, Coding, Depth, map_row_bands, pixels, premultiplied, rgba, srgb_curve
 from rasm.rasters.files.formats import Codec, Deflate, Format, Plain, Storage
 from rasm.records.faults import combined, completed, Fault, Outcome, present, Reason
 from rasm.records.files import atomic_write, make_folder
@@ -117,7 +117,8 @@ class DisplayPart(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @property
     def frame(self) -> OpenImageIO.ROI:
         """Display window of a rendered picture, and the stored pixels of any other, whose offsets place it on a page."""
-        return self.spec.roi_full if self.spec.channelformat(self.colors[0]).basetype in LIGHT else self.spec.roi
+        window: OpenImageIO.ROI = self.spec.roi_full if self.spec.channelformat(self.colors[0]).basetype in LIGHT else self.spec.roi
+        return window
 
     @property
     def size(self) -> tuple[int, int]:
@@ -149,7 +150,7 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Displayed pixel width over height under the written pixel aspect."""
         window = self.header.roi_full
         width, height = (window.width, window.height) if self._positioned else (self.pixels.shape[-2], self.pixels.shape[-3])
-        return width * self.header.get_float_attribute("PixelAspectRatio", 1.0) / height
+        return float(width * self.header.get_float_attribute("PixelAspectRatio", 1.0) / height)
 
     @property
     def _positioned(self) -> bool:
@@ -489,7 +490,7 @@ def read_display_part(path: pathlib.Path, /, *, window: tuple[int, int, int, int
         codes, convert = numpy.zeros((rows, columns, 3), numpy.uint8), _light(spec, sources)
         lit, ground = _srgb_light if convert is None else convert, _srgb_light(numpy.full((1, 1, 1), background, numpy.float32))
 
-        def shown(samples: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
+        def shown(samples: NDArray[numpy.float32]) -> NDArray[numpy.uint8]:
             color, coverage = samples[..., : len(sources)], samples[..., len(sources) :]
             match part.alpha:
                 case -1:
@@ -499,7 +500,7 @@ def read_display_part(path: pathlib.Path, /, *, window: tuple[int, int, int, int
                 case _:
                     weight = numpy.where(coverage > 0.0, coverage, 1.0)
                     blended = lit(color / weight) * weight + ground * (1.0 - coverage)
-            return numpy.rint(applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE), blended, alpha_channel=-1).clip(0.0, 1.0) * numpy.iinfo(numpy.uint8).max)
+            return Coding.ROUNDED.coded(applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE), blended, alpha_channel=-1), Depth.UINT8)
 
         def fill(start: int) -> Outcome[None]:
             band = codes[start : start + step]

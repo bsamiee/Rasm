@@ -19,6 +19,7 @@ from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_oetf, xyz_to_o
 from rasm.rasters.files.buffers import reduced
 from rasm.records.transactions import unwrap
 from rasm.textures.geometry import MeshPlacement, MeshScene, MeshShape, Openness, Rain
+from rasm.textures.materials.illumination import LampResponse
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import MaterialMaps, OpenPBR, Window
 from rasm.textures.materials.programs import Atlas, Program, Raster, Supply, Tile
@@ -47,7 +48,7 @@ class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     shape: tuple[int, int]
     covered: tuple[float, float]
-    response: Callable[..., object] | None = None
+    response: LampResponse | None = None
     tiled: bool = False
     body: Body | None = None
     back: Callable[[], MaterialMaps] | None = None

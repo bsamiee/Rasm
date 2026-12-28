@@ -62,7 +62,7 @@ class Histogram(ArrayRecord, frozen=True, kw_only=True, eq=False):
     @staticmethod
     def stops(low: float = -8.0, high: float = 6.0, bins: int = 112) -> NDArray[numpy.float64]:
         """Returns edges at even exposure stops from scene gray."""
-        return GRAY * numpy.exp2(numpy.linspace(low, high, bins + 1))
+        return GRAY * numpy.logspace(low, high, bins + 1, base=2.0)
 
     @staticmethod
     def linear(headroom: int = 4, resolution: int = 256) -> NDArray[numpy.float64]:
@@ -77,8 +77,8 @@ class Histogram(ArrayRecord, frozen=True, kw_only=True, eq=False):
 
     def mask(self, values: NDArray[numpy.float32 | numpy.float64], first: int, last: int, /) -> NDArray[numpy.bool]:
         """Marks the values the bins from `first` through `last` count."""
-        bins = numpy.searchsorted(self.edges[1:-1], values, side="right")
-        return (bins >= first) & (bins <= last) & ~numpy.isnan(values)
+        bins: NDArray[numpy.intp] = numpy.searchsorted(self.edges[1:-1], values, side="right")
+        return numpy.asarray((bins >= first) & (bins <= last) & ~numpy.isnan(values), dtype=numpy.bool)
 
 
 class Waveform(ArrayRecord, frozen=True, kw_only=True, eq=False):
@@ -193,7 +193,7 @@ class Clipping(ArrayRecord, frozen=True, kw_only=True, eq=False):
 
     def percent(self, clipped: NDArray[numpy.bool]) -> float:
         """Share of covered pixels a mask holds, in percent."""
-        return 100.0 * numpy.count_nonzero(clipped) / max(1, numpy.count_nonzero(self.covered))
+        return 100.0 * int(numpy.count_nonzero(clipped)) / max(1, int(numpy.count_nonzero(self.covered)))
 
 
 class Bands(ArrayRecord, frozen=True, kw_only=True, eq=False):
@@ -259,8 +259,8 @@ class Chromaticity(ArrayRecord, frozen=True, kw_only=True, eq=False):
 def stop_contours(samples: Samples) -> NDArray[numpy.bool]:
     """Marks covered pixels whose right or lower neighbor lies in another whole stop from middle gray."""
     stops, held = numpy.floor(Samples.exposures(samples.luminance)), samples.finite
-    down = numpy.pad(held[:-1] & held[1:] & (stops[1:] != stops[:-1]), ((0, 1), (0, 0)))
-    across = numpy.pad(held[:, :-1] & held[:, 1:] & (stops[:, 1:] != stops[:, :-1]), ((0, 0), (0, 1)))
+    down: NDArray[numpy.bool] = numpy.pad(held[:-1] & held[1:] & (stops[1:] != stops[:-1]), ((0, 1), (0, 0)))
+    across: NDArray[numpy.bool] = numpy.pad(held[:, :-1] & held[:, 1:] & (stops[:, 1:] != stops[:, :-1]), ((0, 0), (0, 1)))
     return down | across
 
 

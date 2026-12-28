@@ -45,7 +45,7 @@ class Draft(msgspec.Struct, frozen=True, eq=False):
     """
 
     raised: NDArray[numpy.bool]
-    squares: Lines
+    squares: numpy.ndarray[tuple[int, int], numpy.dtype[numpy.int32]]
     through: tuple[Lines, Lines]
 
     @classmethod

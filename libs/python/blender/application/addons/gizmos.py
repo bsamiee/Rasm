@@ -64,12 +64,12 @@ class TargetHandler[S, V: (float, tuple[float, ...])](msgspec.Struct, frozen=Tru
 
     def bound(self, gizmo: bpy.types.Gizmo, name: str, addon: Addon, /) -> Binding[S]:
         """Returns what shows a new state on the gizmo's target."""
-        held: tuple[S, V, Option[object]] | None = None
+        held: tuple[S, V, Option[object]]
         shown: V | None = None
 
         def moved(changed: float | tuple[float, ...]) -> None:
             nonlocal held, shown
-            if held is None or held[2] != _DATA.get(addon):
+            if held[2] != _DATA.get(addon):
                 return
             if not _like(changed, held[1]):
                 addon.log.record(Fault.of(Reason.OUTSIDE, name, changed, member=type(held[1])))
@@ -78,7 +78,7 @@ class TargetHandler[S, V: (float, tuple[float, ...])](msgspec.Struct, frozen=Tru
             addon.log.faults(self.set(held[0], changed))
 
         def extent() -> tuple[float, float]:
-            return (0.0, 0.0) if held is None or self.range is None else self.range(held[0])
+            return (0.0, 0.0) if self.range is None else self.range(held[0])
 
         def show(state: Option[S]) -> Outcome[None]:
             nonlocal held, shown
@@ -87,7 +87,7 @@ class TargetHandler[S, V: (float, tuple[float, ...])](msgspec.Struct, frozen=Tru
                 held = holder, value, _DATA.get(addon)
                 if shown != value:
                     shown = value
-                    return bpy_call(name, gizmo.target_set_handler, name, get=lambda: value if held is None else held[1], set=moved, range=None if self.range is None else extent)
+                    return bpy_call(name, gizmo.target_set_handler, name, get=lambda: held[1], set=moved, range=None if self.range is None else extent)
             return Ok(None)
 
         return show

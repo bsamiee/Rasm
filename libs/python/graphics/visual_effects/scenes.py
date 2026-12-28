@@ -396,7 +396,7 @@ class Scene(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     # --- [DRAWING]
 
-    def play(self, effects: EffectLibrary, solvers: SolverLibrary | None, read: Callable[[Path], Outcome["NDArray[numpy.generic]"]], /) -> Outcome["Playback"]:
+    def play(self, effects: EffectLibrary, solvers: SolverLibrary | None, read: Callable[[Path], Outcome["NDArray[numpy.generic[object]]"]], /) -> Outcome["Playback"]:
         """Opens the scene for drawing.
 
         Args:
@@ -439,7 +439,7 @@ class Playback:
     scene: Scene
     effects: EffectLibrary
     solvers: SolverLibrary | None
-    read: Callable[[Path], Outcome["NDArray[numpy.generic]"]]
+    read: Callable[[Path], Outcome["NDArray[numpy.generic[object]]"]]
     _pictures: Mapping[Path, Texture] = dataclasses.field(default_factory=dict, init=False)
     _targets: Mapping[tuple[tuple[int, ...], LayerOutput], Texture] = dataclasses.field(default_factory=dict, init=False)
     _drawn: Mapping[tuple[int, ...], _Drawn] = dataclasses.field(default_factory=dict, init=False)

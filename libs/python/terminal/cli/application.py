@@ -160,6 +160,7 @@ def _run(app: App, packages: tuple[str, ...], tokens: tuple[str, ...], settings:
         interrupt = received[0] if received else signal.SIGINT if _interrupted(ended) else None
         if isinstance(ended, Exception):
             sys.excepthook(type(ended), ended, ended.__traceback__)
+        cut: str | None
         match ended:
             case _ if interrupt is not None:
                 status, cut = 128 + interrupt, interrupt.name

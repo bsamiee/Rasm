@@ -101,13 +101,15 @@ class _Target:
 
     def aside(self, place: tuple[NDArray[numpy.intp], ...], index: NDArray[numpy.intp], /) -> Plane:
         """What it costs that oriented texels are not what a guide asks there, a bare one nothing."""
-        return self.candidates.strength * (self.painted[place] * numpy.square(self.wanted[place] - self.candidates.guides(index))).sum(axis=2) * (index >= 0)
+        difference = self.wanted[place] - self.candidates.guides(index)
+        cost = (self.painted[place] * numpy.square(difference)).sum(axis=2)
+        return numpy.asarray(self.candidates.strength * cost * (index >= 0), numpy.float32)
 
-    def joints(self, place: tuple[NDArray[numpy.intp], ...], old: Plane, new: Plane, /) -> NDArray[numpy.floating]:
+    def joints(self, place: tuple[NDArray[numpy.intp], ...], old: Plane, new: Plane, /) -> Plane:
         """Cost between `neighbors` of a window, `(3, pairs)`: as they are, with the second one new, and with the first one new. A bare side costs nothing."""
         shown, raised, laid = self.shown[place], self.raised[place], self.plan.owners[place] >= 0
 
-        def along(first: tuple[slice, ...], second: tuple[slice, ...], step: int, /) -> NDArray[numpy.floating]:
+        def along(first: "tuple[slice[int | None, int | None, None], ...]", second: "tuple[slice[int | None, int | None, None], ...]", step: int, /) -> Plane:
             (beyond, goes), (before, came) = self.seen(shown[first] + step, raised[first]), self.seen(shown[second] - step, raised[second])
             kept = (distance(old[first], before, came) + distance(beyond, old[second], goes)) * (laid[first] & laid[second])
             entering = (distance(old[first], new[first]) + distance(beyond, new[second], goes)) * laid[first]
@@ -435,7 +437,13 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def cut(
-    new: NDArray[numpy.bool], old: NDArray[numpy.bool], begins: NDArray[numpy.intp], ends: NDArray[numpy.intp], costs: NDArray[numpy.floating], lean: NDArray[numpy.floating], /
+    new: NDArray[numpy.bool],
+    old: NDArray[numpy.bool],
+    begins: NDArray[numpy.intp],
+    ends: NDArray[numpy.intp],
+    costs: NDArray[numpy.float32 | numpy.float64],
+    lean: NDArray[numpy.float32 | numpy.float64],
+    /,
 ) -> NDArray[numpy.bool]:
     """Finds the texels a new patch takes so that everything it costs is least.
 
@@ -471,7 +479,9 @@ def cut(
     return chosen
 
 
-def cut_window(shape: tuple[int, int], new: NDArray[numpy.bool], old: NDArray[numpy.bool], costs: NDArray[numpy.floating], lean: NDArray[numpy.floating], /) -> NDArray[numpy.bool]:
+def cut_window(
+    shape: tuple[int, int], new: NDArray[numpy.bool], old: NDArray[numpy.bool], costs: NDArray[numpy.float32 | numpy.float64], lean: NDArray[numpy.float32 | numpy.float64], /
+) -> NDArray[numpy.bool]:
     """Cuts a window whose pairs are its `neighbors`, a large one at half its size first and then within a few texels of that line."""
     begins, ends = neighbors(shape)
     if math.prod(shape) <= 48 * 48:
@@ -521,11 +531,11 @@ def _guided(
 ) -> Outcome[tuple[Plane, Plane, list[Plane]]]:
     """Lays a guide over the coarse target: what it asks, how much, and the same measures of each exemplar, each spread as far as a compared feature is."""
     grain = [_grain(plane, scan.usable, min(patch) / 6.0) for plane, scan in zip(values, scans, strict=True)]
-    told: list[tuple[NDArray[numpy.generic], NDArray[numpy.generic], Sequence[NDArray[numpy.generic]]]] = [
+    told: list[tuple[NDArray[numpy.float32 | numpy.float64], NDArray[numpy.bool | numpy.float32 | numpy.float64], Sequence[NDArray[numpy.float32 | numpy.float64]]]] = [
         (numpy.zeros((*shape, 0)), numpy.zeros((*shape, 0)), [numpy.zeros((*scan.usable.shape, 0)) for scan in scans])
     ]
 
-    def ask(sought: Plane, shown: list[Plane], /) -> None:
+    def ask(sought: Plane, shown: Sequence[NDArray[numpy.float32 | numpy.float64]], /) -> None:
         unit = numpy.maximum(numpy.concatenate([plane.reshape(-1, sought.shape[2]) for plane in shown]).std(axis=0), 1e-6)
         told.append((sought / unit, numpy.isfinite(sought), [plane / unit for plane in shown]))
 

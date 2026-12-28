@@ -44,12 +44,10 @@ class DescribedEnum(enum.StrEnum):
 
 
 @overload
-def enum_items(source: type[enum.Enum] | TypeAliasType | Iterable[bpy.types.EnumPropertyItem | enum.Enum | tuple[str, str, str | None] | EnumItem]) -> tuple[EnumItem, ...]: ...
+def enum_items(source: TypeAliasType | Iterable[bpy.types.EnumPropertyItem | enum.Enum | tuple[str, str, str | None] | EnumItem]) -> tuple[EnumItem, ...]: ...
 @overload
 def enum_items(source: Iterable[EnumItem[int]]) -> tuple[EnumItem[int], ...]: ...
-def enum_items(
-    source: type[enum.Enum] | TypeAliasType | Iterable[bpy.types.EnumPropertyItem | enum.Enum | tuple[str, str, str | None] | EnumItem | EnumItem[int]],
-) -> tuple[EnumItem | EnumItem[int], ...]:
+def enum_items(source: TypeAliasType | Iterable[bpy.types.EnumPropertyItem | enum.Enum | tuple[str, str, str | None] | EnumItem | EnumItem[int]]) -> tuple[EnumItem | EnumItem[int], ...]:
     """Returns enum property items for an enum class, a tagged union of records, or rows, members of an enum among them.
 
     A member gives its name in words, a `DescribedEnum` member its description, a flag member its bits, and a union case its class name and docstring. A row without a value takes the

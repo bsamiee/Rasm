@@ -47,7 +47,7 @@ class StreamResource(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     pair: int
     role: int
     identity: int
-    values: NDArray[numpy.generic]
+    values: "NDArray[numpy.generic[object]]"
     layered: bool = False
 
 

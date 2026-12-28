@@ -58,7 +58,8 @@ class Placement(msgspec.Struct, frozen=True, kw_only=True):
         """Meters right and down on the exemplar under texels of the target `pitch` meters apart, by the shortest way round a target repeating after `period` meters right and down."""
         span = numpy.asarray(period)[:, None]
         step = (numpy.stack((columns, rows)) + 0.5) * pitch - numpy.asarray(self.at)[:, None]
-        return self.jacobian @ ((step + span / 2.0) % span - span / 2.0) + numpy.asarray(self.of)[:, None]
+        wrapped = (step + span / 2.0) % span - span / 2.0
+        return numpy.asarray(self.jacobian @ wrapped + numpy.asarray(self.of)[:, None], numpy.float64)
 
     def carried(self, transform: Transform, values: Plane, /) -> Plane:
         """Values of a property, `(texels, lanes)`, as the patch holds them, raised, turned and moved with it."""
@@ -66,7 +67,7 @@ class Placement(msgspec.Struct, frozen=True, kw_only=True):
         def axis(angle: Plane, /) -> Plane:
             """Angle on the target of a line at an angle on the exemplar, both from right toward down."""
             right, down = numpy.linalg.solve(self.jacobian, numpy.stack((numpy.cos(angle), numpy.sin(angle))))
-            return numpy.arctan2(down, right)
+            return numpy.asarray(numpy.arctan2(down, right), numpy.float32)
 
         match transform:
             case Transform.HEIGHT:
@@ -84,7 +85,9 @@ class Placement(msgspec.Struct, frozen=True, kw_only=True):
                 return turned if transform is Transform.GRADIENT else turned * numpy.divide(*lengths, where=turned.any(axis=1, keepdims=True), out=numpy.zeros((len(values), 1)))
             case Transform.MOMENT:
                 angle = 2.0 * axis(numpy.arctan2(values[:, 1], values[:, 0]) / 2.0)
-                return numpy.hypot(values[:, :1], values[:, 1:]) * numpy.stack((numpy.cos(angle), numpy.sin(angle)), axis=1)
+                direction = numpy.stack((numpy.cos(angle), numpy.sin(angle)), axis=1, dtype=numpy.float32)
+                direction *= numpy.hypot(values[:, :1], values[:, 1:])
+                return direction
             case Transform.AXIS:
                 angle = -axis(-values[:, 1])
                 return numpy.stack((values[:, 0], angle - numpy.pi * numpy.rint(angle / numpy.pi)), axis=1)
@@ -189,7 +192,7 @@ class Scan(msgspec.Struct, frozen=True, eq=False):
             elif plane.shape[:2] != (1, 1) and self.channels[name].transform not in {Transform.IDENTITY, Transform.AXIS}:
                 return _splined(plane, numpy.where(wraps, at % size[:, None], at) if order == 1 else at, self.periodic, order)
             down, across = nearest(plane, at)
-            return plane[down, across]
+            return plane[down, across, ...]
 
         down, across = nearest(self.usable, share * numpy.asarray(self.usable.shape)[:, None] - 0.5)
         usable = self.usable[down, across] & (wraps | ((share >= 0.0) & (share < 1.0))).all(axis=0)
@@ -323,8 +326,8 @@ class Candidates(msgspec.Struct, frozen=True, eq=False, dict=True):
 
     def window(self, number: int, row: int, column: int, shape: tuple[int, int], /) -> NDArray[numpy.intp]:
         """Oriented texels of a window whose top left one lies at a row and column."""
-        rows, columns = numpy.ogrid[: shape[0], : shape[1]]
-        return (number * self.shape[0] + row + rows) * self.shape[1] + column + columns
+        rows, columns = (numpy.arange(size, dtype=numpy.intp) for size in shape)
+        return (number * self.shape[0] + row + rows[:, None]) * self.shape[1] + column + columns
 
     def placed(self, number: int, row: int, column: int, shape: tuple[int, int], origin: tuple[int, int], datum: float, /) -> Placement:
         """Lays the middle of a window of a raster on that of a window of the target."""
@@ -378,7 +381,7 @@ class Candidates(msgspec.Struct, frozen=True, eq=False, dict=True):
                 spectrum = self.spectra(number, times)
                 apart, height = irfft2(numpy.stack(((seen * spectrum).sum(axis=0), seen[first] * spectrum[0])), s=size, workers=-1)
                 rows, columns = (extent // times - edge + 1 for extent, edge in zip(self.extents[number], shares.shape[:2], strict=True))
-                return numpy.maximum(0.0, apart + own - self.relief * numpy.square(height - level))[:rows, :columns]
+                return numpy.asarray(numpy.maximum(0.0, apart + own - self.relief * numpy.square(height - level))[:rows, :columns], numpy.float32)
 
             return {number: cost(number) for number in numbers if all(extent // times >= edge for extent, edge in zip(self.extents[number], shares.shape[:2], strict=True))}
 
@@ -406,7 +409,7 @@ def _splined(plane: Plane, at: NDArray[numpy.float64], periodic: tuple[bool, boo
 def stretched[V: (numpy.bool, numpy.float32, numpy.int32)](plane: NDArray[V], shape: tuple[int, int], rows: "slice[int, int, None] | None" = None, /) -> NDArray[V]:
     """Lays a plane of any resolution over a raster of `shape`, or over some of its rows, each texel with what lies under its middle."""
     down, across = (((numpy.arange(count) + 0.5) * size / count).astype(numpy.intp) for count, size in zip(shape, plane.shape[:2], strict=True))
-    return plane[down[rows or slice(None), None], across]
+    return plane[down[rows or slice(None), None], across, ...]
 
 
 def all_hold(sources: tuple[Exemplar, ...], name: str, /) -> bool:
@@ -420,7 +423,7 @@ def distance(one: Plane, other: Plane, both: NDArray[numpy.bool] | None = None, 
     return apart if both is None else numpy.where(both, apart, 4.0)
 
 
-def summed(places: NDArray[numpy.intp], shares: NDArray[numpy.generic], count: int, /) -> NDArray[numpy.float64]:
+def summed(places: NDArray[numpy.intp], shares: NDArray[numpy.bool | numpy.intp | numpy.float32 | numpy.float64], count: int, /) -> NDArray[numpy.float64]:
     """Adds up shares by the place each one goes to."""
     return numpy.bincount(places, shares, count).astype(numpy.float64, copy=False)
 

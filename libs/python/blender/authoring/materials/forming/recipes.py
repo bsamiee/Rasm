@@ -14,12 +14,11 @@ from rasm.materials.forming.fields import Coverage, Fronts, Population, Relief, 
 from rasm.materials.forming.finishes import Abrasion, Blows, Machined, Scratches
 from rasm.materials.forming.layouts import Bond, Breaks, EdgeSection, Joint, Mortar, Pointing, Tolerance, Units
 from rasm.materials.forming.metals import Alloy, Corroding, Corrosion, Metal, Tarnish
-from rasm.materials.forming.processes import Coating, Crust, Process, Solid, Stock
+from rasm.materials.forming.processes import Coating, Crust, Process, Solid, Step, Stock
 from rasm.materials.forming.shading import blend_surfaces, surface_properties, surroundings
 from rasm.materials.forming.stone import Attitude, Banded, Beds, Crystals, Mineral, Shells, Veined
 from rasm.materials.weathering.deposits import Dust, Erosion, Growth, Leaks, Preference
 from rasm.materials.weathering.storms import Water
-from rasm.nodes.groups.definitions import GroupFunction
 from rasm.nodes.interfaces.controls import item_key
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -68,7 +67,7 @@ _GRANITE: Final = Crystals(
         Mineral(weight=0.35, color=(0.24, 0.23, 0.225, 1.0), shade=0.22, roughness=0.06, hardness=0.7, scattering=0.3),
     ),
 )
-PROCESSES: Final[Mapping[str, Mapping[str, tuple[Process | GroupFunction[...], ...]]]] = MappingProxyType({
+PROCESSES: Final[Mapping[str, Mapping[str, tuple[Step, ...]]]] = MappingProxyType({
     "bodies": _named(Stock, Matrix, Aggregate, Spots, Patches, Fractures),
     "layouts": _named(Units, Breaks, Pointing),
     "ceramics": {**_named(Forming, Firing, Glaze), "glaze_speckle": (speckle(0.02),)},

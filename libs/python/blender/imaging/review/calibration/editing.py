@@ -490,7 +490,8 @@ def _published(chart: PublishedChart, view: DisplayView, _version: str, /) -> Ou
 def _patch_layers(corners: NDArray[numpy.float64], edges: NDArray[numpy.float32], fills: Option[NDArray[numpy.float32]], opacity: float, /) -> tuple[Geometry, ...]:
     """Builds the edges of each patch in one color, over its fill in another where there is one."""
     count, vertices, _ = corners.shape
-    positions, starts = corners.reshape(-1, 2), (numpy.arange(count, dtype=numpy.uint32) * vertices)[:, None, None]
+    positions = corners.reshape(-1, 2)
+    starts = numpy.arange(0, len(positions), vertices, dtype=numpy.uint32)[:, None, None]
 
     def shaded(colors: NDArray[numpy.float32], alpha: float) -> NDArray[numpy.float32]:
         return numpy.repeat(numpy.column_stack((colors, numpy.full(count, alpha, numpy.float32))), vertices, axis=0)

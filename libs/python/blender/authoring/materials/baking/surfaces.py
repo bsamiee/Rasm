@@ -338,13 +338,10 @@ def _targets(
     """Groups the slots that show some maps by the material each wears then, a new one under its name."""
 
     def shown(slot: int, held: bpy.types.Material | None, /) -> bpy.types.Material | str:
-        match into:
-            case bpy.types.Material() | str() as stated:
-                return stated
-            case Mapping() as stated if slot in stated:
-                return stated[slot]
-            case _:
-                return name if held is None else held
+        if isinstance(into, bpy.types.Material | str):
+            return into
+        fallback = name if held is None else held
+        return fallback if into is None else into.get(slot, fallback)
 
     targets = {slot: shown(slot, held) for slot, held in wearing.items()}
     return {target: tuple(slot for slot, found in targets.items() if found == target) for target in dict.fromkeys(targets.values())}

@@ -8,7 +8,7 @@ from contextlib import ExitStack
 from typing import Literal
 
 import bpy
-from expression import Ok, option
+from expression import Ok
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -72,12 +72,8 @@ class DeclaredNode(msgspec.Struct, frozen=True, omit_defaults=True):
 
 def read_declaration[T](holder: bpy.types.ID | bpy.types.Node, namespace: str, form: type[T], /, *, slot: str = "declared") -> T | None:
     """Reads the declaration stored under `namespace` and `slot`. Returns `None` if it is missing or cannot be decoded as `form`."""
-    return (
-        option
-        .of_optional(holder.get(property_identifier(namespace, slot)))
-        .bind(lambda held: catch(msgspec.msgpack.Decoder(form).decode, exception=msgspec.DecodeError)(held).to_option())
-        .to_optional()
-    )
+    held: object = holder.get(property_identifier(namespace, slot))
+    return catch(msgspec.msgpack.Decoder(form).decode, exception=msgspec.DecodeError)(held).to_option().to_optional() if isinstance(held, bytes) else None
 
 
 def write_declaration(holder: bpy.types.ID | bpy.types.Node, namespace: str, record: object, rollback: ExitStack | None, /, *, slot: str = "declared") -> Outcome[bool]:

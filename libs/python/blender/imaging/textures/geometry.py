@@ -6,7 +6,7 @@ from enum import IntEnum
 from functools import cache
 import math
 from pathlib import Path
-from typing import Any, Final, Self
+from typing import Final, Self
 
 from expression import Error, Ok
 import msgspec
@@ -360,7 +360,7 @@ class MeshShape(msgspec.Struct, frozen=True, eq=False):
         """
         edges, sides, count = ctypes.POINTER(self.library.records.types.structure("mesh_edge"))(), ctypes.POINTER(ctypes.c_uint32)(), ctypes.c_size_t()
         read = self.library.call("mesh_shape_edges_read", "edges", self.native, **(progress or Progress()).members, edges=edges, count=count, sides=sides)
-        return read.map(lambda _: (_copied(edges, count.value, EDGE), _copied(sides, 3 * self.triangles, numpy.uint32).reshape(-1, 3)))
+        return read.map(lambda _: (_copied(edges, _records(count.value, EDGE)), _copied(sides, numpy.empty((self.triangles, 3), numpy.uint32))))
 
     def tiles(self, *, slot: int = EVERY) -> Outcome[tuple[tuple[float, float], ...]]:
         """Lists the lower left corners of the UV tiles the mapping of a material slot covers."""
@@ -485,11 +485,13 @@ def _records(shape: int | tuple[int, ...], kind: "numpy.typing.DTypeLike", /) ->
     return numpy.empty(shape, kind)
 
 
-def _copied(rows: "ctypes._Pointer[ctypes.Structure] | ctypes._Pointer[ctypes.c_uint32]", count: int, kind: "numpy.typing.DTypeLike", /) -> NDArray[Any]:
-    return numpy.frombuffer(ctypes.string_at(rows, count * numpy.dtype(kind).itemsize), kind) if count else numpy.empty(0, kind)
+def _copied[T: numpy.generic[object]](rows: "ctypes._Pointer[ctypes.Structure] | ctypes._Pointer[ctypes.c_uint32]", target: NDArray[T], /) -> NDArray[T]:
+    if target.size:
+        ctypes.memmove(target.ctypes.data, rows, target.nbytes)
+    return target
 
 
-def _packed(values: "NDArray[numpy.generic]", kind: "numpy.typing.DTypeLike", /) -> "NDArray[numpy.generic]":
+def _packed[T: numpy.generic[object]](values: "NDArray[numpy.generic[object]]", kind: numpy.dtype[T] | type[T], /) -> NDArray[T]:
     return numpy.require(values, dtype=kind, requirements=("C", "A"))
 
 

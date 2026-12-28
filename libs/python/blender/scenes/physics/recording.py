@@ -484,7 +484,7 @@ def _recording(addon: Addon, reader: _Reader, /) -> Generator[float, None, Outco
 def _burner(height: float, extent: Vector, /) -> float:
     """Watts of a fire whose flames stand so high on average over a bed so wide, after Heskestad (1983)."""
     width = math.sqrt(16.0 * extent.x * extent.y / math.pi)
-    return 1000.0 * ((height + 1.02 * width) / 0.235) ** 2.5
+    return 1000.0 * math.pow((height + 1.02 * width) / 0.235, 2.5)
 
 
 def _motion(before: Matrix | None, now: Matrix, about: Vector, interval: float, /) -> tuple[Vector, Vector]:
