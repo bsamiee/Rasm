@@ -54,8 +54,8 @@ auto clustered(float size) -> metal_population_parameters {
 }
 
 auto emitted(const imaging::Image& image, const metal_population_parameters& population, std::uint32_t tiles, float contact = 0) -> std::vector<population_element> {
-    const auto emission =
-        image.uniform(population_emission{.population = population, .within = centered, .origin = {-1, -1}, .tile = 2.0F / static_cast<float>(tiles), .clearance = 0, .contact = contact});
+    const auto emission = image.uniform(
+        population_emission{.population = population, .within = centered, .origin = {-1, -1}, .tile = 2.0F / static_cast<float>(tiles), .clearance = 0, .contact = contact, .tiles = tiles});
     const auto grid = MTLSizeMake(tiles, tiles, (population.elements.levels * population.elements.layers) + 1);
     const auto threads = grid.width * grid.height * grid.depth;
     const auto ranks = test::metal::checked(image.gpu.buffer((threads + 1) * sizeof(std::uint32_t)));
@@ -67,10 +67,12 @@ auto emitted(const imaging::Image& image, const metal_population_parameters& pop
     const auto total = counts.back();
     REQUIRE(total > population_batch);
     const auto elements = test::metal::checked(image.gpu.buffer(total * sizeof(population_element)));
-    const auto draw = image.uniform(population_draw{.count = 0, .capacity = total, .groups = {0, 1, 1}});
+    const auto draw = image.uniform(population_draw{});
+    run("population_drawn",
+        MTLSizeMake(1, 1, 1),
+        {{.index = 0, .buffer = draw}, {.index = 1, .buffer = ranks, .offset = threads * sizeof(std::uint32_t)}, {.index = 2, .buffer = image.uniform(total)}});
     run("population_emit", grid, {{.index = 0, .buffer = elements}, {.index = 1, .buffer = emission}, {.index = 2, .buffer = draw}, {.index = 3, .buffer = ranks}});
     run("population_part", MTLSizeMake(total, 1, 1), {{.index = 0, .buffer = elements}, {.index = 1, .buffer = emission}, {.index = 2, .buffer = draw}});
-    run("population_drawn", MTLSizeMake(1, 1, 1), {{.index = 0, .buffer = draw}, {.index = 1, .buffer = ranks, .offset = threads * sizeof(std::uint32_t)}});
     const auto drawn = test::metal::buffer_span<const population_draw>(draw).front();
     CHECK(drawn.count == total);
     CHECK(drawn.groups[0] == (total + population_batch - 1) / population_batch);
