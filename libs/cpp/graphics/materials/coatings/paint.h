@@ -312,9 +312,9 @@ inline auto material_coating::worked(const Surface_location at, const Pattern_pe
     const auto tool = with<&material_application::marks, &material_application::relief, &material_application::bead, &material_application::lip>(
         strokes, marks, held(strokes.relief), held(strokes.bead), held(strokes.lip));
     const float buried = 1.0F - (1.0F - film.shrinkage) * (1.0F - leveling_response(film.leveling, 2.0F * strokes.marks.width));
+    const uint own = branch(strokes.seed, seed);
     const auto built = fold(Steps<material_film_coats>(film.count()), Application_sample{.load = 0.0F, .cover = 0.0F}, [&](const uint index, const Application_sample below) {
-        const auto turned =
-            with<&material_application::direction, &material_application::seed>(tool, strokes.direction + float(index) * crossing, index > 0U ? branch(strokes.seed, index) : strokes.seed);
+        const auto turned = with<&material_application::direction, &material_application::seed>(tool, strokes.direction + float(index) * crossing, index > 0U ? branch(own, index) : own);
         const Application_sample coat = turned.laid(at, film.leveling, 0.0F, period, ground);
         return with<&Application_sample::rise, &Application_sample::load, &Application_sample::cover>(
             coat, below.rise * buried + coat.rise * coat.cover, below.load + coat.load * coat.cover, below.cover + (1.0F - below.cover) * coat.cover);
@@ -640,7 +640,8 @@ template <typename Body, typename Top>
     const Steps<field_rows_limit> laid(coats.count);
     const auto covering = [&](const uint index) { return fold(laid, 0.0F, [&](const uint next, const float held) { return next > index ? held + coats.first[next].film.total() : held; }); };
     const Painted all = fold(laid, Painted{bare, bare, through, through}, [&](const uint index, const Painted below) -> Painted {
-        const material_coating coat = coats.first[index];
+        const material_coating stated = coats.first[index];
+        const auto coat = with<&material_coating::seed>(stated, branch(stated.seed, index));
         const auto coated = [&]() -> Painted {
             const Layer_loss gone = torn(top, coats.count - 1U - index);
             const Film_laying flowed = index > 0U ? laid_over(below.sealed, coat.film) : laying;
