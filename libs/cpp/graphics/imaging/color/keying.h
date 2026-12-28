@@ -4,7 +4,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "grading.h"
+#include "graphics/imaging/color/grading.h"
 #include "graphics/shading/color.h"
 #endif
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "dehazing.h"
+#include "graphics/imaging/filters/dehazing.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 

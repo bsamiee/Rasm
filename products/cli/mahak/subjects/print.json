@@ -147,7 +147,7 @@
         "seen": 75,
         "look": "Grids, lines and dots of 2 to 8 pixels, black or white",
         "design": { "lines": { "print_screen": { "mark": "line" } }, "grid": { "print_screen": { "mark": { "base": "crossed_lines", "crossing": 1 } } }, "dots": { "print_screen": { "mark": "square" } } },
-        "missing": "Lines of a display belong to imaging/media/displays"
+        "missing": "Lines of a display belong to imaging/video/displays"
     },
     {
         "name": "00.Print Scanned Effects",

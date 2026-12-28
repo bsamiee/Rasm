@@ -19,12 +19,12 @@
 #include "surfaces.hpp"
 
 extern "C" {
+#include "graphics/imaging/camera/sensors.h"
 #include "graphics/imaging/color/dither.h"
-#include "graphics/imaging/media/film_damage.h"
-#include "graphics/imaging/media/grain.h"
-#include "graphics/imaging/media/jpeg.h"
-#include "graphics/imaging/media/sensors.h"
-#include "graphics/imaging/media/video_signals.h"
+#include "graphics/imaging/film/damage.h"
+#include "graphics/imaging/film/grain.h"
+#include "graphics/imaging/video/jpeg.h"
+#include "graphics/imaging/video/signals.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
 }
@@ -178,11 +178,11 @@ auto register_finish(const std::expected<std::shared_ptr<Bench_context>, std::st
     register_workload(context, "imaging/finish/uniform_diffusion", std::bind_back(diffusion, false));
     register_workload(context, "imaging/finish/palette/diffusion", std::bind_back(diffusion, true), colors);
     register_workload(context, "imaging/finish/palette/dispersed", palette_mapped, colors);
-    register_workload(context, "imaging/media/picture_damage", picture_damage);
-    register_workload(context, "imaging/media/jpeg", jpeg);
+    register_workload(context, "imaging/video/picture_damage", picture_damage);
+    register_workload(context, "imaging/video/jpeg", jpeg);
     register_workload(context, "imaging/finish/camera_noise", camera_noise);
-    register_workload(context, "imaging/media/tape_play", signal("tape_play"));
-    register_workload(context, "imaging/media/video_demodulate", signal("video_demodulate"));
+    register_workload(context, "imaging/video/tape_play", signal("tape_play"));
+    register_workload(context, "imaging/video/video_demodulate", signal("video_demodulate"));
 }
 
 }

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "edges.h"
+#include "graphics/imaging/filters/edges.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"

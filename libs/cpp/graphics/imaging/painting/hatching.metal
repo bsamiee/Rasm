@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/filters/structure_tensor.h"
+#include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/painting/hatching.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"

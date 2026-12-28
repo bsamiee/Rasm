@@ -2,6 +2,7 @@
 
 #include "effect.h"
 #include "graphics/effects/color.h"
+#include "graphics/imaging/camera/vignetting.h"
 #include "graphics/imaging/color/channels.h"
 #include "graphics/imaging/color/composite.h"
 #include "graphics/imaging/color/gamuts.h"
@@ -12,9 +13,8 @@
 #include "graphics/imaging/color/steps.h"
 #include "graphics/imaging/color/tone.h"
 #include "graphics/imaging/color/transfers.h"
+#include "graphics/imaging/film/emulsions.h"
 #include "graphics/imaging/filters/edges.h"
-#include "graphics/imaging/lens/vignetting.h"
-#include "graphics/imaging/media/emulsions.h"
 #include "views.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
