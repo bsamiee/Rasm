@@ -2,7 +2,6 @@
 
 import math
 
-import msgspec
 import numpy
 from numpy.typing import NDArray
 import pytest
@@ -11,7 +10,7 @@ from rasm.records.faults import Reason
 from rasm.records.progress import run_steps
 from rasm.testing.outcomes import refused, settled
 from rasm.textures.materials.listing import Listing, Plane, Transform
-from rasm.textures.materials.maps import MaterialMaps
+from rasm.textures.materials.maps import COVERAGE, MaterialMaps, Window
 from rasm.textures.synthesis.cuts import cut
 from rasm.textures.synthesis.exemplars import Exemplar, Placement
 from rasm.textures.synthesis.plans import PatchPlan
@@ -152,28 +151,26 @@ def test_a_painted_label_puts_that_label_where_it_was_painted(listing: Listing) 
     assert left > right + 0.3
 
 
-def test_a_window_shows_what_the_whole_target_shows_there() -> None:
-    """Every property of a window is that part of the whole, seams that mix across its edge included."""
-    raster = settled(run_steps(Synthesis(size=(0.36, 0.36), effort=0.5, feather=0.01).solve((Exemplar(maps=surface()),)))).raster()
+def test_a_window_shows_what_the_whole_target_shows_there(listing: Listing) -> None:
+    """Every property of a window is that part of the whole, where patches mix across its edge too."""
+    raster = settled(run_steps(Synthesis(size=(0.36, 0.36), effort=0.5, feather=0.01).solve((Exemplar(maps=surface(listing)),)))).raster()
     whole, part = settled(raster.maps()), settled(raster.maps(window=Window(37, 51, 90, 70)))
-    for name in LISTING.stored:
-        numpy.testing.assert_array_equal(part[name], numpy.broadcast_to(whole[name], (*whole.extent, whole[name].shape[2]))[51:121, 37:127], err_msg=name)
+    for name in whole.varying:
+        numpy.testing.assert_array_equal(part[name], whole[name][51:121, 37:127], err_msg=name)
 
 
-def test_a_stopped_solve_is_taken_up_under_another_guide() -> None:
-    """Closing a solve returns its plan so far, bare texels uncovered, and the next one covers the rest by its own guide."""
-    exemplar, synthesis = Exemplar(maps=surface()), Synthesis(size=(0.4, 0.4), patch=(0.05, 0.05), effort=1.0)
+def test_a_stopped_solve_is_taken_up_under_another_guide(listing: Listing) -> None:
+    """Closing a solve returns its plan so far, bare texels uncovered, and the next one goes on from it by its own guide."""
+    exemplar, synthesis = Exemplar(maps=surface(listing)), Synthesis(size=(0.4, 0.4), patch=(0.05, 0.05), effort=1.0)
     steps = synthesis.solve((exemplar,))
     while next(steps) < 0.15:
         pass
-    stopped = settled(steps.close())
-    bare = stopped.owners < 0
-    assert bare.any()
-    numpy.testing.assert_array_equal(settled(stopped.raster().maps())[COVERAGE][..., 0] == 0.0, bare)
-    high = label(numpy.ones((1, 1, 1), numpy.float32))
-    made = shown(synthesis.solve((exemplar,), guide=Guide(wanted={"element": high}), held=(stopped, numpy.zeros((1, 1), numpy.bool))))
-    before = settled(settled(run_steps(synthesis.solve((exemplar,)))).raster().maps())
-    assert (made["element"] == high).mean() > (before["element"] == high).mean() + 0.2
+    stopped, high = settled(steps.close()), label(numpy.ones((1, 1, 1), numpy.float32))
+    assert (stopped.owners < 0).any()
+    numpy.testing.assert_array_equal(settled(stopped.raster().maps(COVERAGE))[COVERAGE][..., 0] > 0.0, stopped.owners >= 0)
+    made = settled(run_steps(synthesis.solve((exemplar,), guide=Guide(wanted={"element": high}), held=(stopped, numpy.zeros((1, 1), numpy.bool)))))
+    shares = tuple((settled(plan.raster().maps("element"))["element"] == high)[plan.owners >= 0].mean() for plan in (stopped, made))
+    assert shares[1] > shares[0] + 0.2
 
 
 def test_an_exemplar_of_unknown_size_is_refused(listing: Listing) -> None:
