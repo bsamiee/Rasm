@@ -17,6 +17,7 @@
 #include <variant>
 #include <vector>
 
+#include "data/outcomes/traversal.hpp"
 #include "engine.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "pixels.hpp"
@@ -24,6 +25,8 @@
 #include "rhino/errors.hpp"
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
+
+using data::outcomes::iterate;
 
 namespace rhino::shading {
 
@@ -58,11 +61,12 @@ struct Triangulation {
 auto fragments_of(const ON_SubDMesh& mesh) -> std::vector<std::reference_wrapper<const ON_SubDMeshFragment>> {
     std::vector<std::reference_wrapper<const ON_SubDMeshFragment>> fragments;
     fragments.reserve(mesh.FragmentCount());
-    values::exhaust(
-        values::borrowed(mesh.FirstFragment()).transform([](const ON_SubDMeshFragment& first) static { return std::ref(first); }), [&](std::reference_wrapper<const ON_SubDMeshFragment> fragment) {
+    std::ranges::for_each(values::borrowed(mesh.FirstFragment()), [&fragments](const ON_SubDMeshFragment& first) {
+        iterate(std::cref(first), [&fragments](std::reference_wrapper<const ON_SubDMeshFragment> fragment) {
             fragments.push_back(fragment);
-            return values::borrowed(static_cast<const ON_SubDMeshFragment*>(fragment.get().m_next_fragment)).transform([](const ON_SubDMeshFragment& next) static { return std::ref(next); });
+            return values::borrowed(static_cast<const ON_SubDMeshFragment*>(fragment.get().m_next_fragment)).transform([](const ON_SubDMeshFragment& next) static { return std::cref(next); });
         });
+    });
     return fragments;
 }
 

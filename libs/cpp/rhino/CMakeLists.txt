@@ -13,9 +13,6 @@ find_package(unordered_dense CONFIG REQUIRED GLOBAL)
 file(GLOB_RECURSE units CONFIGURE_DEPENDS "*.cpp" "*.mm")
 file(GLOB_RECURSE public_headers CONFIGURE_DEPENDS "*.h")
 file(GLOB_RECURSE private_headers CONFIGURE_DEPENDS "*.hpp")
-foreach(files IN ITEMS units public_headers private_headers)
-    list(FILTER ${files} EXCLUDE REGEX "/rhino/shading/")
-endforeach()
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -29,7 +26,7 @@ target_sources(${PROJECT_NAME}-objects PUBLIC FILE_SET HEADERS BASE_DIRS .. FILE
 target_link_libraries(
     ${PROJECT_NAME}-objects
     PUBLIC rhino_sdk_cpp::RhCore Boost::scope magic_enum::magic_enum unordered_dense::unordered_dense
-    PRIVATE rasm-shading rhino_sdk_cpp::RhCommon rhino_sdk_cpp::RhMaterialEditor
+    PRIVATE rasm-scheduling rasm-shading rhino_sdk_cpp::RhCommon rhino_sdk_cpp::RhMaterialEditor
 )
 target_frameworks(
     ${PROJECT_NAME}-objects
@@ -103,8 +100,14 @@ target_precompile_headers(${PROJECT_NAME}-objects PRIVATE ${precompiled_headers}
 
 # --- [SHADERS]
 
-target_metallib(${PROJECT_NAME}-objects SOURCES widgets/drawing/effects.metal INCLUDE_TARGETS rasm-shading EMBEDDED_IN widgets/drawing/shaders.mm)
-set_property(SOURCE widgets/drawing/shaders.mm APPEND PROPERTY COMPILE_OPTIONS "--embed-dir=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+target_metallib(
+    ${PROJECT_NAME}-objects
+    SOURCES shading/surfaces.metal widgets/drawing/effects.metal
+    INCLUDE_TARGETS rasm-shading
+    OPTIONS -mllvm -inline-threshold=1000000
+    EMBEDDED_IN viewport/passes.mm
+)
+set_property(SOURCE viewport/passes.mm APPEND PROPERTY COMPILE_OPTIONS "--embed-dir=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 
 # --- [SHARED_LIBRARY]
 

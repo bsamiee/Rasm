@@ -34,6 +34,10 @@ namespace {
 
 constexpr auto inline_bytes = 4096UZ;
 
+constexpr auto archive = std::to_array<std::uint8_t>({
+#embed "rasm-rhino-objects.metallib"
+});
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Made>
@@ -172,7 +176,7 @@ auto draw_in_pass(CRhinoDisplayPipeline& pipeline, const std::function<std::expe
 
 // --- [RESOURCES]
 
-auto load_library(id<MTLDevice> device, std::span<const std::uint8_t> archive) -> std::expected<id<MTLLibrary>, values::Rhino_error> {
+auto library_of(id<MTLDevice> device) -> std::expected<id<MTLLibrary>, values::Rhino_error> {
     const dispatch_data_t data = dispatch_data_create(archive.data(), archive.size(), nullptr, ^{});
     NSError* error = nil;
     const id<MTLLibrary> library = data != nil ? [device newLibraryWithData:data error:&error] : nil;

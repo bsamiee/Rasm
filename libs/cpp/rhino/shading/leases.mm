@@ -39,10 +39,6 @@ namespace rhino::shading {
 
 namespace {
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr std::uint8_t no_channel{0xFFU};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [RASTER]
@@ -122,11 +118,11 @@ auto areas_of(const Sight& sight, std::span<const rhino_shading_bound> bounds) -
         const bool seen = bound.pixels > 0U;
         return rhino_shading_area{
             .slot = slot,
-            .x = seen ? bound.left : 0U,
-            .y = seen ? bound.top : 0U,
-            .width = seen ? bound.right - bound.left : 0U,
-            .height = seen ? bound.bottom - bound.top : 0U,
-            .pixels = bound.pixels,
+            .first_pixel_x = seen ? bound.left : 0U,
+            .first_pixel_y = seen ? bound.top : 0U,
+            .pixel_width = seen ? bound.right - bound.left : 0U,
+            .pixel_height = seen ? bound.bottom - bound.top : 0U,
+            .visible_pixels = bound.pixels,
             .status = extent.status
         };
     }) | std::ranges::to<std::vector>();
@@ -191,7 +187,7 @@ auto Pixels::of(Engine& engine, std::shared_ptr<const Sight> sight) -> std::expe
 
 auto Pixels::read(Engine& engine, const rhino_shading_pixels& wanted) const -> std::expected<void, values::Rhino_error> {
     const auto texture = [](void* held) static { return (__bridge id<MTLTexture>)held; };
-    const std::array outputs{texture(wanted.place), texture(wanted.slot), texture(wanted.step), texture(wanted.frame)};
+    const std::array outputs{texture(wanted.place_meters_rgba32float), texture(wanted.slot_r32uint), texture(wanted.step_meters_per_pixel_rgba16float), texture(wanted.frame_rgba16snorm)};
     static constexpr std::array formats{MTLPixelFormatRGBA32Float, MTLPixelFormatR32Uint, MTLPixelFormatRGBA16Float, MTLPixelFormatRGBA16Snorm};
     const auto given = std::ranges::find_if(outputs, [](id<MTLTexture> output) static { return output != nil; });
     const id<MTLTexture> first = given != outputs.end() ? *given : nil;
@@ -208,11 +204,13 @@ auto Pixels::read(Engine& engine, const rhino_shading_pixels& wanted) const -> s
         .arguments =
             {{.slot = 0U, .value = graphics::scheduling::Range{.buffer = draws}},
                 {.slot = 1U,
-                    .value = graphics::scheduling::bytes(rhino_shading_grid{.x = wanted.x, .y = wanted.y, .spacing = wanted.spacing, .draw_count = static_cast<std::uint32_t>(records.size())})}},
+                    .value = graphics::scheduling::bytes(
+                        rhino_shading_grid{.x = wanted.first_pixel_x, .y = wanted.first_pixel_y, .spacing = wanted.pixels_per_texel, .draw_count = static_cast<std::uint32_t>(records.size())})}},
         .reached = sight->allocations()
     };
-    return values::all(
-        values::require(first != nil, values::Rhino_error::invalid), values::require(wanted.spacing > 0U, values::Rhino_error::out_of_range), values::require(fits, values::Rhino_error::mismatched))
+    return values::all(values::require(first != nil, values::Rhino_error::invalid),
+        values::require(wanted.pixels_per_texel > 0U, values::Rhino_error::out_of_range),
+        values::require(fits, values::Rhino_error::mismatched))
         .and_then([&] {
             auto schedule = engine.schedule();
             return schedule.finish([&] { return schedule.run(pass); }).transform_error(refusal_of);
@@ -229,25 +227,35 @@ auto Finish::of(std::shared_ptr<const Pixels> pixels, const rhino_shading_finish
     };
     const auto made = [&](const material_texel& texel, std::span<const rhino_shading_map> rows) {
         const auto maps = rows | std::views::transform([](const rhino_shading_map& row) static { return (__bridge id<MTLTexture>)row.texture; }) | std::ranges::to<std::vector>();
+        const auto filters = [device](MTLPixelFormat format) {
+            static constexpr std::array wide{MTLPixelFormatR32Float, MTLPixelFormatRG32Float, MTLPixelFormatRGBA32Float};
+            return device.supports32BitFloatFiltering || !std::ranges::contains(wide, format);
+        };
         const auto usable = [&](id<MTLTexture> map) {
-            return map != nil && map.device == device && (map.usage & MTLTextureUsageShaderRead) != 0U && map.width == maps.front().width && map.height == maps.front().height;
+            return map != nil && map.device == device && map.textureType == MTLTextureType2D && (map.usage & MTLTextureUsageShaderRead) != 0U && filters(map.pixelFormat)
+                   && map.width == maps.front().width && map.height == maps.front().height;
         };
         const auto writes = [](const rhino_shading_map& row) static {
-            return std::ranges::all_of(row.channels, [](std::uint8_t channel) static { return channel == no_channel || channel < sizeof(material_texel) / sizeof(float); });
+            return std::ranges::all_of(row.texel_float_of_lane, [](std::uint8_t channel) static { return channel == rhino_shading_unused_lane || channel < sizeof(material_texel) / sizeof(float); });
         };
-        Appearance appearance{.channels = {}, .cut = false, .translucent = translucent(), .finished = stated.finished};
+        Appearance appearance{.channels = {}, .cut = false, .translucent = translucent(), .finished = stated.unlit};
         std::ranges::fill(appearance.channels, rhino_shading_absent);
-        return values::all(values::require(stated.spacing > 0U, values::Rhino_error::out_of_range),
+        return values::all(values::require(stated.pixels_per_texel > 0U, values::Rhino_error::out_of_range),
             values::require(rows.size() <= appearance.channels.size() && std::ranges::all_of(rows, writes), values::Rhino_error::out_of_range),
             values::require(std::ranges::all_of(maps, usable), values::Rhino_error::mismatched))
             .transform([&] {
-                std::ranges::transform(rows, appearance.channels.begin(), [](const rhino_shading_map& row) static { return std::bit_cast<std::uint32_t>(std::to_array(row.channels)); });
+                std::ranges::transform(rows, appearance.channels.begin(), [](const rhino_shading_map& row) static { return std::bit_cast<std::uint32_t>(std::to_array(row.texel_float_of_lane)); });
                 return Finish{
-                    .pixels = pixels, .texel = texel, .maps = maps, .appearance = appearance, .grid = {.x = stated.x, .y = stated.y, .spacing = stated.spacing, .draw_count = 0U}, .slot = stated.slot
+                    .pixels = pixels,
+                    .texel = texel,
+                    .maps = maps,
+                    .appearance = appearance,
+                    .grid = {.x = stated.first_pixel_x, .y = stated.first_pixel_y, .spacing = stated.pixels_per_texel, .draw_count = 0U},
+                    .slot = stated.slot
                 };
             });
     };
-    return values::build_from(made, values::present(stated.texel, values::Rhino_error::invalid), values::elements_of(stated.maps, stated.map_count));
+    return values::build_from(made, values::present(stated.mean_texel, values::Rhino_error::invalid), values::elements_of(stated.maps, stated.map_count));
 }
 
 }

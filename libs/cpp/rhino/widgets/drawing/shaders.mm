@@ -33,6 +33,7 @@
 #include "rhino/boundary.hpp"
 #include "rhino/errors.h"
 #include "rhino/viewport/frames.h"
+#include "rhino/viewport/passes.hpp"
 
 namespace rhino::widgets {
 
@@ -207,25 +208,6 @@ auto Render_pass::bound(std::variant<Fragment, id<MTLFunction>> source, Occlusio
     return program != nil ? activate() : std::nullopt;
 }
 
-namespace {
-
-auto library_of(id<MTLDevice> device) -> id<MTLLibrary> {
-    static constexpr auto archive = std::to_array<std::uint8_t>({
-#embed "rasm-rhino-objects.metallib"
-    });
-    const dispatch_data_t data = dispatch_data_create(archive.data(), archive.size(), nullptr, ^{});
-    NSError* error = nil;
-    const id<MTLLibrary> library = data != nil ? [device newLibraryWithData:data error:&error] : nil;
-    const auto outcome = library != nil ? std::expected<id<MTLLibrary>, NSError*>{library} : std::unexpected{error};
-    const auto report = [](NSError* cause) static {
-        os_log_error(OS_LOG_DEFAULT, "viewport Metal library: %{public}@", cause);
-        return cause;
-    };
-    return outcome.transform_error(report).value_or(nil);
-}
-
-}
-
 auto draw_in_pass(Scene& state, CRhinoDisplayPipeline& pipeline, const std::function<bool(const Render_pass&)>& draw) -> bool {
     struct Drawing {
         std::reference_wrapper<Scene> state;
@@ -240,7 +222,7 @@ auto draw_in_pass(Scene& state, CRhinoDisplayPipeline& pipeline, const std::func
             const __unsafe_unretained auto encoder = (__bridge id<MTLRenderCommandEncoder>)frame->render_encoder;
             const auto device = encoder.device;
             const auto submit = [&] {
-                const Render_pass borrowed{shaders && shaders->device == device ? shaders : (shaders = std::make_shared<Shaders>(device, library_of(device))), *frame, *pass};
+                const Render_pass borrowed{shaders && shaders->device == device ? shaders : (shaders = std::make_shared<Shaders>(device, viewport::library_of(device).value_or(nil))), *frame, *pass};
                 return target.draw.get()(borrowed) ? rhino_status_done : rhino_status_declined;
             };
             return device != nil && device == (__bridge id<MTLDevice>)frame->device && pass->attachments != rhino_frame_attachment_source_unavailable ? submit() : rhino_status_unsupported;

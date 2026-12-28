@@ -26,7 +26,7 @@
 #include "engine.hpp"
 #include "graphics/materials/texel.h"
 #include "graphics/scheduling/transients.hpp"
-#include "graphics/shading/lights.h"
+#include "graphics/shading/light/sources.h"
 #include "leases.hpp"
 #include "pixels.hpp"
 #include "rhino/arguments.hpp"
@@ -126,8 +126,8 @@ auto lighting_of(const CRhinoDisplayPipeline& pipeline, const Sight& sight, cons
         }) | std::ranges::to<std::vector>();
         const auto handle = [](id<MTLTexture> texture) static { return metal_filtered_texture{.handle = std::bit_cast<std::uint64_t>(texture.gpuResourceID)}; };
         const auto around = surroundings.transform([&](const Surroundings& held) {
-            const auto& [x, y, z, w] = held.stated.turn;
-            const auto& [red, green, blue] = held.stated.gain;
+            const auto& [x, y, z, w] = held.stated.document_to_map_quaternion;
+            const auto& [red, green, blue] = held.stated.gain_rgb;
             return metal_environment{.radiance = handle(held.radiance), .filtered = handle(held.filtered), .turn = {x, y, z, w}, .gain = {.x = red, .y = green, .z = blue}, .reserved = 0U};
         });
         const auto sine = std::sin(sun_radius);
@@ -143,7 +143,7 @@ auto lighting_of(const CRhinoDisplayPipeline& pipeline, const Sight& sight, cons
                 .distant = distant,
                 .environment = around.value_or(metal_environment{}),
                 .ambient = ambient,
-                .white = surroundings.transform([](const Surroundings& held) static { return held.stated.white; }).value_or(usual_white),
+                .white = surroundings.transform([](const Surroundings& held) static { return held.stated.white_nits; }).value_or(usual_white),
                 .toward = packed(sight.toward),
                 .perspective = sight.perspective ? 1.0F : 0.0F,
                 .lamp_count = count,
@@ -187,10 +187,10 @@ auto output_pass(const viewport::Pass& pass) -> rhino_frame_flags {
 }
 
 auto Surroundings::of(const rhino_shading_environment& stated) -> std::expected<Surroundings, values::Rhino_error> {
-    const id<MTLTexture> radiance = (__bridge id<MTLTexture>)stated.radiance;
-    const id<MTLTexture> filtered = (__bridge id<MTLTexture>)stated.filtered;
-    return values::all(
-        values::require(radiance != nil && filtered != nil, values::Rhino_error::invalid), values::require(filtered.mipmapLevelCount > 1U && stated.white > 0.0F, values::Rhino_error::out_of_range))
+    const id<MTLTexture> radiance = (__bridge id<MTLTexture>)stated.radiance_texture;
+    const id<MTLTexture> filtered = (__bridge id<MTLTexture>)stated.filtered_texture;
+    return values::all(values::require(radiance != nil && filtered != nil, values::Rhino_error::invalid),
+        values::require(filtered.mipmapLevelCount > 1U && stated.white_nits > 0.0F, values::Rhino_error::out_of_range))
         .transform([&] { return Surroundings{.radiance = radiance, .filtered = filtered, .stated = stated}; });
 }
 
@@ -254,7 +254,7 @@ auto Shading::shade(CRhinoDisplayPipeline& pipeline, bool translucent) -> std::e
             };
             const auto awaited = [&] {
                 awaited_ = translucent ? std::move(awaited_) : std::optional{View{}};
-                return values::require(awaited_.has_value(), values::Rhino_error::missing).and_then([&] { return seen(*awaited_, rhino_shading_event_kind_awaited); }).and_then([&] {
+                return values::require(awaited_.has_value(), values::Rhino_error::missing).and_then([&] { return seen(*awaited_, rhino_shading_event_kind_finish_before_return); }).and_then([&] {
                     return drawn(*awaited_);
                 });
             };
@@ -455,9 +455,9 @@ auto open_lease(const Shadings& shadings, rhino_handle shading, const rhino_uuid
             view = {
                 .viewport = viewport,
                 .generation = lease->sight->generation,
-                .device = (__bridge void*)lease->engine->device(),
-                .width = static_cast<std::uint32_t>(lease->sight->size.cx),
-                .height = static_cast<std::uint32_t>(lease->sight->size.cy)
+                .metal_device = (__bridge void*)lease->engine->device(),
+                .pixel_width = static_cast<std::uint32_t>(lease->sight->size.cx),
+                .pixel_height = static_cast<std::uint32_t>(lease->sight->size.cy)
             };
             return lease;
         });

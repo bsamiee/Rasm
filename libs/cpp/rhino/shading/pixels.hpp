@@ -5,7 +5,7 @@
 #endif
 
 #include "graphics/materials/texel.h"
-#include "graphics/shading/lights.h"
+#include "graphics/shading/light/sources.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -123,7 +123,8 @@ static_assert(__builtin_offsetof(rhino_shading_draw, first) == 216U && __builtin
 static_assert(sizeof(rhino_shading_grid) == 16U && sizeof(rhino_shading_bound) == 20U);
 static_assert(sizeof(rhino_shading_lamp) == 64U && alignof(rhino_shading_lamp) == 4U);
 static_assert(sizeof(rhino_shading_room) == 192U && __builtin_offsetof(rhino_shading_room, environment) == 96U && __builtin_offsetof(rhino_shading_room, lamp_count) == 176U);
-static_assert(sizeof(rhino_shading_result) == 528U && __builtin_offsetof(rhino_shading_result, to_shown) == 432U && __builtin_offsetof(rhino_shading_result, first) == 512U);
+static_assert(sizeof(rhino_shading_result) == sizeof(material_texel) + 96U && __builtin_offsetof(rhino_shading_result, to_shown) == sizeof(material_texel));
+static_assert(__builtin_offsetof(rhino_shading_result, first) == sizeof(material_texel) + 80U);
 
 #undef SHADING_ROWS
 
