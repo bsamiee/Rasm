@@ -21,12 +21,10 @@ from rasm.addons.drawing.overlays import RedrawSignal
 from rasm.addons.icons import PreviewKey, PREVIEWS
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.screens.areas import EditorArea
-from rasm.addons.screens.arrangements import EditorState
-from rasm.addons.screens.image_editor import image_editors, reveal_render, shown_image
+from rasm.addons.screens.image_editor import image_editors, show_image, shown_image
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
@@ -110,6 +108,17 @@ class RenderHistory:
         origin = RenderOrigin.of(scene)
         return option.of_optional(next((render for render in self.stored.latest(self._named(scene.session_uid), origin) if render.origin.camera_name == origin.camera_name), None))
 
+    def versions(self, scene: bpy.types.Scene, /) -> tuple[tuple[str, ContentHash | int], ...]:
+        """Names every render of a scene's frame through its camera: the stored ones by key, newest first, then those a slot alone holds by number."""
+        session, origin, held = self._named(scene.session_uid), RenderOrigin.of(scene), RENDERS[self.addon].held
+
+        def alike(made: RenderOrigin) -> bool:
+            return made.camera_name == origin.camera_name and made.sample in {None, origin.sample}
+
+        stored = ((render.title, render.key) for render in self.stored.renders if render.shares_scene(session, origin) and alike(render.origin))
+        slots = ((f"Render {number}", number) for number, made in held.items() if number not in self._keys and made.scene_name == origin.scene_name and alike(made))
+        return (*stored, *slots)
+
     def displayed(self, context: bpy.types.Context, /) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
         """Returns the editor's image and its stored render for drawing over it. Commands writing or measuring the picture read `selected`."""
         missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="stored render")
@@ -160,12 +169,7 @@ class RenderHistory:
             fill=lambda image: bpy_call(image, image.rename, render.title).map(lambda _: image),
             content=render.key,
         )
-
-        def shown(image: bpy.types.Image) -> Outcome[bpy.types.Image]:
-            editor = context_member(context, bpy.types.SpaceImageEditor).bind(lambda _: EditorArea.current(context)).or_else_with(lambda _: reveal_render(context))
-            return combined(EditorState.of(bpy.types.SpaceImageEditor, {"image": IdName.of(image)}), editor).bind(EditorState.applied).map(lambda _: image)
-
-        return opened.bind(shown)
+        return opened.bind(partial(show_image, context))
 
     def follow(self) -> Outcome[None]:
         """Shows each editor of renders the latest one of the scene in its window, nothing while that scene has none."""

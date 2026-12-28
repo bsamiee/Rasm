@@ -1,15 +1,15 @@
-"""Scene-linear pixels of the pictures Image Editors show, with the readings taken from them."""
+"""Pictures Image Editors show, decoded once into the working space, and what is made of them between draws."""
 
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Hashable, Mapping
 from contextlib import contextmanager
 from functools import cached_property, partial
 from itertools import chain
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Final
+from typing import Final, Self
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import identity, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import gpu
 import msgspec
@@ -18,21 +18,23 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.overlays import RedrawSignal
 from rasm.addons.drawing.textures import uploaded
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.areas import EditorArea
-from rasm.addons.screens.image_editor import image_editors, shown_image
+from rasm.addons.screens.image_editor import image_editors, image_shown, shown_image
 from rasm.image_data.color import image_editor_view, working_space
 from rasm.image_data.images import source_file
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.analysis.scopes import Clipping, stop_contours
 from rasm.rasters.color.processors import basis
 from rasm.rasters.color.viewing import captured_scene_source, converted_image, DisplayView
-from rasm.rasters.files.buffers import rgba
+from rasm.rasters.files.buffers import fitted, rgba
 from rasm.rasters.files.images import ImageFile, read_codes, read_file
+from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.files import make_folder, remove_folder
+from rasm.records.files import make_folder, read_with, remove_folder
 from rasm.records.hashes import ContentHash
 from rasm.render.capture.frames import CompletedRender
 from rasm.render.capture.results import RENDERS, ResultRead
@@ -43,6 +45,7 @@ from rasm.review.stored_renders import RenderFiles
 # --- [VALUES] ---------------------------------------------------------------------------
 
 IMAGE_AREA: Final = image_editors()
+PICTURE: Final = image_shown("RENDER_RESULT", "IMAGE", "MULTILAYER")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -63,30 +66,54 @@ class Plane(msgspec.Struct, frozen=True, eq=False, dict=True):
 class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Pixels of one picture in the working space, before its effects as well where they changed it, with the codes its file holds.
 
-    `finished` are the display colors of a picture an effect formed, which no view changes any more.
+    `light` tells light of the scene, which a view still shows, from the colors of a file made for a display. `finished` are the display colors of a render an effect formed, which no view changes any more.
     """
 
     linear: NDArray[numpy.float32]
-    before: NDArray[numpy.float32] | None
     working: str
     basis: NDArray[numpy.float64]
     config: PyOpenColorIO.Config
-    codes: NDArray[numpy.uint8 | numpy.uint16] | None
+    light: bool = True
+    before: NDArray[numpy.float32] | None = None
+    codes: NDArray[numpy.uint8 | numpy.uint16] | None = None
     finished: ImageFile | None = None
 
+    @classmethod
+    def of(cls, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], working: str = PyOpenColorIO.ROLE_SCENE_LINEAR, /) -> Outcome[Self]:
+        """Takes scene-linear pixels, the top row first."""
+        return basis(config, working).map(lambda matrix: cls(linear=plane, working=working, basis=matrix, config=config))
+
     @property
-    def size(self) -> int:
+    def size(self) -> tuple[int, int]:
+        """Width and height in pixels."""
+        height, width = self.linear.shape[:2]
+        return width, height
+
+    @property
+    def memory(self) -> int:
         """Bytes of every array the frame holds."""
         finished = None if self.finished is None else self.finished.pixels
         return sum(held.nbytes for held in (self.linear, self.before, self.codes, finished) if held is not None)
 
-    def shown(self, view: DisplayView, /) -> Outcome[ImageFile]:
-        """Returns the picture in display colors, as an editor shows it through a view."""
-        return Ok(self.finished) if self.finished is not None else view.image(self.config, rgba(self.linear), self.working)
+    def sized(self, size: tuple[int, int], /) -> Outcome[Self]:
+        """Returns the picture at a width and height, resampled in linear light and without the codes of its file."""
 
-    def without_effects(self, view: DisplayView, /) -> Outcome[ImageFile]:
-        """Returns the picture as a view shows it ahead of its effects."""
-        return view.image(self.config, rgba(self.linear if self.before is None else self.before), self.working)
+        def plane(held: NDArray[numpy.float32] | None) -> Outcome[NDArray[numpy.float32] | None]:
+            return Ok(None) if held is None else fitted(held, size, exact=True)
+
+        def joined(linear: NDArray[numpy.float32], before: NDArray[numpy.float32] | None, colors: NDArray[numpy.float32] | None) -> Self:
+            finished = None if self.finished is None or colors is None else msgspec.structs.replace(self.finished, pixels=colors)
+            return msgspec.structs.replace(self, linear=linear, before=before, finished=finished, codes=None)
+
+        if size == self.size:
+            return Ok(self)
+        return combined(fitted(self.linear, size, exact=True), plane(self.before), plane(None if self.finished is None else self.finished.pixels)).map(joined)
+
+    def shown(self, view: DisplayView, /, *, effects: bool = True) -> Outcome[ImageFile]:
+        """Returns the picture in display colors, as an editor shows it through a view, or ahead of its effects."""
+        if effects and self.finished is not None:
+            return Ok(self.finished)
+        return view.image(self.config, rgba(self.linear if effects or self.before is None else self.before), self.working)
 
     def clipping(self) -> Option[Clipping]:
         """Finds the pixels with a channel at the lowest or highest code of the file, Nothing for a file without integer codes."""
@@ -98,12 +125,11 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def reading(self, across: float, up: float, /) -> tuple[str, ...]:
         """Returns the exposure, scene-linear color and file code of the pixel at a share of the width and height."""
-        height, width = self.linear.shape[:2]
+        width, height = self.size
         row, column = height - 1 - int(up * height), int(across * width)
-        pixel = slice(row, row + 1), slice(column, column + 1)
 
         def stops(plane: NDArray[numpy.float32]) -> tuple[float, NDArray[numpy.float32]]:
-            sample = Samples.in_basis(plane[pixel], self.basis)
+            sample = Samples.in_basis(plane[row : row + 1, column : column + 1], self.basis)
             return float(Samples.exposures(sample.luminance)[0, 0]), sample.color[0, 0]
 
         exposure, color = stops(self.linear)
@@ -120,23 +146,35 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 class PictureFile(msgspec.Struct, frozen=True, kw_only=True):
-    """Image file an editor shows, as it was last written."""
+    """Image file as it was last written, its colors in `space`, or in the one its tags and name state."""
 
     path: Path
     modified: int
     size: int
-    space: str
+    space: str | None = None
+
+    @classmethod
+    def of(cls, path: Path, space: str | None = None, /) -> Outcome[Self]:
+        """Names a file with the time and size that tell one written again."""
+        return read_with(Path.stat, path).map(lambda status: cls(path=path, modified=status.st_mtime_ns, size=status.st_size, space=space))
+
+
+type Picture = ContentHash | int | PictureFile
+type Place = tuple[int, int | None, int]
 
 
 class FrameSource(msgspec.Struct, frozen=True, kw_only=True):
     """What a frame is made from: a stored render by its key, a render in a slot by its number, or a file."""
 
-    picture: ContentHash | int | PictureFile
+    picture: Picture
     working: str
     config: str
 
-
-type Place = tuple[int, int, int]
+    @classmethod
+    def of(cls, picture: Picture, /) -> Outcome[Self]:
+        """Names a picture under the working space and color definitions of the moment."""
+        config = PyOpenColorIO.GetCurrentConfig()
+        return working_space().space_name(config).map(lambda working: cls(picture=picture, working=working, config=config.getCacheID(config.getCurrentContext())))
 
 
 class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -150,18 +188,51 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def pictures(self) -> PictureFeed[Place, FrameSource, Frame]:
         """Frames by the picture on screen."""
-        return PictureFeed(wanted=self.sources, make=lambda addon, _place, source: self.decoded(addon, source), limit=self.limit, size=lambda frame: frame.size)
+
+        def wanted(addon: Addon, context: bpy.types.Context) -> Outcome[Mapping[Place, FrameSource]]:
+            return _in_editors(context, partial(self.source, addon))
+
+        return PictureFeed(wanted=wanted, make=lambda addon, _place, source: self.decoded(addon, source), limit=self.limit, size=lambda frame: frame.memory)
+
+    def feed[R: Hashable, V](
+        self,
+        asked: Callable[[Addon, bpy.types.Context, FrameSource, Frame], Outcome[R | None]],
+        make: Callable[[Addon, R], Outcome[V]],
+        /,
+        *,
+        limit: int = 0,
+        size: Callable[[V], int] = lambda _result: 1,
+        follows: tuple[Callable[[Addon], RedrawSignal], ...] = (),
+    ) -> PictureFeed[Place, R, V]:
+        """Returns a feed made of the pictures on screen, `asked` once one is read, in the context of its editor, for the request it needs or nothing."""
+
+        def wanted(addon: Addon, context: bpy.types.Context) -> Outcome[Mapping[Place, R]]:
+            def answered(editor: bpy.types.Context) -> Outcome[Option[tuple[Place, R]]]:
+                def requested(place: Place, source: FrameSource, frame: Frame) -> Outcome[Option[tuple[Place, R]]]:
+                    return asked(addon, editor, source, frame).map(lambda request: NOTHING if request is None else Some((place, request)))
+
+                return self.shown(addon, editor).map(lambda held: requested(*held)).default_value(Ok(NOTHING))
+
+            return _in_editors(context, answered)
+
+        return PictureFeed(wanted=wanted, make=lambda addon, _place, request: make(addon, request), limit=limit, size=size, follows=(self.pictures.changed, *follows))
 
     # --- [READS]
 
     @staticmethod
     def place(addon: Addon, context: bpy.types.Context, /) -> Option[Place]:
-        """Names the picture the context's Image Editor shows, in its scene: the image and its frame, or the number of a render."""
+        """Names the picture the context's Image Editor shows, in its scene: the image and its frame, or no image and the number of a render. Another layer or pass than the finished one is none."""
         match context.scene, context.space_data:
-            case bpy.types.Scene() as scene, bpy.types.SpaceImageEditor(is_render_viewer=False, image=bpy.types.Image(type="IMAGE") as image) as editor:
-                return Some((scene.session_uid, image.session_uid, editor.image_user.frame_current))
+            case (
+                bpy.types.Scene() as scene,
+                bpy.types.SpaceImageEditor(is_render_viewer=False, image=bpy.types.Image(type="IMAGE") as image, image_user=user)
+                | bpy.types.SpaceImageEditor(
+                    is_render_viewer=False, image=bpy.types.Image(type="MULTILAYER") as image, image_user=bpy.types.ImageUser(layer_name="" | "Composite", pass_name="" | "Combined") as user
+                ),
+            ):
+                return Some((scene.session_uid, image.session_uid, user.frame_current))
             case bpy.types.Scene() as scene, bpy.types.SpaceImageEditor() as editor:
-                return option.of_optional(RENDERS[addon].shown(scene, editor)).map(lambda number: (scene.session_uid, 0, number))
+                return option.of_optional(RENDERS[addon].shown(scene, editor)).map(lambda number: (scene.session_uid, None, number))
             case _:
                 return NOTHING
 
@@ -171,108 +242,97 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         image = shown_image(context.space_data).to_result_with(partial(Fault.of, Reason.ABSENT, context.space_data, member="image"))
         return image.bind(lambda held: image_editor_view(context, held, PyOpenColorIO.GetCurrentConfig()))
 
-    def shown(self, addon: Addon, context: bpy.types.Context, /) -> Option[Frame]:
-        """Returns the frame of the picture the context's editor shows, once it is read."""
-        return self.place(addon, context).bind(partial(self.pictures.shown, addon)).bind(lambda made: made.to_option())
+    def shown(self, addon: Addon, context: bpy.types.Context, /) -> Option[tuple[Place, FrameSource, Frame]]:
+        """Returns the picture the context's editor shows, with its place and source, once it is read."""
 
-    def read(self, addon: Addon, source: FrameSource, /) -> Outcome[Frame]:
-        """Returns a frame an editor shows, or reads it again."""
-        return self.pictures.result(addon, source).default_with(lambda: self.decoded(addon, source))
+        def held(place: Place, source: FrameSource) -> Option[tuple[Place, FrameSource, Frame]]:
+            return self.pictures.result(addon, source).bind(lambda made: made.to_option()).map(lambda frame: (place, source, frame))
 
-    def each[R](self, addon: Addon, context: bpy.types.Context, asked: Callable[[bpy.types.Context, FrameSource], Outcome[Option[R]]], /) -> Outcome[Mapping[Place, R]]:
-        """Asks something of each picture on screen that is read, in the context of its editor, as the `wanted` of a feed made from frames does."""
+        return self.place(addon, context).bind(lambda place: self.pictures.asked(addon, place).bind(partial(held, place)))
 
-        def answered(at: EditorArea) -> Outcome[tuple[tuple[Place, R], ...]]:
-            with at.override:
-                place = self.place(addon, bpy.context).to_optional()
-                source = None if place is None else self.pictures.asked(addon, place).to_optional()
-                if place is None or source is None or self.pictures.result(addon, source).filter(lambda made: made.is_ok()).is_none():
-                    return Ok(())
-                return asked(bpy.context, source).map(lambda found: tuple((place, request) for request in found.to_list()))
+    def made[R: Hashable, V](self, feed: PictureFeed[Place, R, V], addon: Addon, context: bpy.types.Context, /) -> Option[V]:
+        """Returns what a feed made of the picture the context's editor shows, Nothing until it is ready or where it failed."""
+        return self.place(addon, context).bind(partial(feed.shown, addon)).bind(lambda made: made.to_option())
 
-        return accumulated(map(answered, _editors(context))).map(lambda rows: dict(chain.from_iterable(rows)))
-
-    # --- [WORK]
+    def read(self, addon: Addon, source: FrameSource, /, *, codes: bool = True) -> Outcome[Frame]:
+        """Returns a frame an editor shows, or reads it again, without the integer codes of its file when told so."""
+        return self.pictures.result(addon, source).default_with(lambda: self.decoded(addon, source, codes=codes))
 
     def source(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[tuple[Place, FrameSource]]]:
         """Finds what to read for the picture the context's Image Editor shows, Nothing for one no render or file holds."""
-        config = PyOpenColorIO.GetCurrentConfig()
 
-        def found(working: str) -> Option[tuple[Place, FrameSource]]:
-            place, stored = self.place(addon, context).to_optional(), HISTORY[addon].shown(context).to_optional()
-            match context.space_data:
-                case bpy.types.SpaceImageEditor(image=bpy.types.Image() as image, image_user=user) if place is not None:
-                    picture = stored.key if stored is not None else place[2] if place[1] == 0 else _picture_file(image, user, config)
-                case _:
-                    return NOTHING
-            current = config.getCacheID(config.getCurrentContext())
-            return NOTHING if place is None or picture is None else Some((place, FrameSource(picture=picture, working=working, config=current)))
+        def held(place: Place) -> Outcome[Picture | None]:
+            match HISTORY[addon].shown(context), context.space_data, place:
+                case Some(render), _, _:
+                    return Ok(render.key)
+                case _, bpy.types.SpaceImageEditor(image=bpy.types.Image() as image, image_user=user), (_, int(), _):
+                    return _picture_file(image, user)
+                case _, _, (_, _, number):
+                    return Ok(number)
 
-        return working_space().space_name(config).map(found)
+        def sourced(place: Place) -> Outcome[Option[tuple[Place, FrameSource]]]:
+            return held(place).bind(lambda picture: Ok(NOTHING) if picture is None else FrameSource.of(picture).map(lambda source: Some((place, source))))
 
-    def sources(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[Mapping[Place, FrameSource]]:
-        """Finds what to read for each picture on screen."""
+        return self.place(addon, context).map(sourced).default_value(Ok(NOTHING))
 
-        def found(at: EditorArea) -> Outcome[Option[tuple[Place, FrameSource]]]:
-            with at.override:
-                return self.source(addon, bpy.context)
-
-        return accumulated(map(found, _editors(context))).map(lambda rows: dict(pair for row in rows for pair in row.to_list()))
+    # --- [WORK]
 
     @staticmethod
-    def decoded(addon: Addon, source: FrameSource, /) -> Outcome[Frame]:
-        """Decodes a picture into the working space."""
+    def decoded(addon: Addon, source: FrameSource, /, *, codes: bool = True) -> Outcome[Frame]:
+        """Decodes a picture into the working space, with the integer codes of its file or without."""
         config = PyOpenColorIO.GetCurrentConfig()
 
-        def framed(linear: ImageFile, before: NDArray[numpy.float32] | None, finished: ImageFile | None, codes: Path | None) -> Outcome[Frame]:
-            held = NOTHING if codes is None else addon.log.to_option(read_codes(codes)).bind(lambda found: found)
-            changed = before is not None and not numpy.array_equal(before, linear.pixels)
-            return basis(config, linear.colorspace).map(
-                lambda matrix: Frame(linear=linear.pixels, before=before if changed else None, working=linear.colorspace, basis=matrix, config=config, codes=held.to_optional(), finished=finished)
-            )
+        def framed(linear: ImageFile, coded: Path | None, *, before: ImageFile | None = None, finished: ImageFile | None = None, light: bool = True) -> Outcome[Frame]:
+            levels = NOTHING if coded is None or not codes else addon.log.to_option(read_codes(coded)).bind(identity)
+            changed = None if before is None or numpy.array_equal(before.pixels, linear.pixels) else before.pixels
+            return Frame.of(config, linear.pixels, linear.colorspace).map(lambda frame: msgspec.structs.replace(frame, light=light, before=changed, codes=levels.to_optional(), finished=finished))
+
+        def linear(file: ImageFile, encoding: Option[PyOpenColorIO.Processor]) -> Outcome[ImageFile]:
+            return converted_image(config, source.working, file, source=encoding)
 
         def rendered(completed: CompletedRender) -> Outcome[Frame]:
-            def decode(file: ImageFile, encoding: Option[PyOpenColorIO.Processor]) -> Outcome[ImageFile]:
-                return converted_image(completed.config, source.working, file, source=encoding)
+            def joined(finished: ImageFile, light: ImageFile) -> Outcome[Frame]:
+                before = combined(completed.source(), completed.source_encoding).bind(linear).to_option().to_optional()
+                return framed(light, addon.log.to_option(completed.codes).to_optional(), before=before, finished=None if scene_referred(config, finished.colorspace) else finished)
 
-            def joined(finished: ImageFile, linear: ImageFile, codes: Path | None) -> Outcome[Frame]:
-                before = combined(completed.source(), completed.source_encoding).bind(decode).to_option().map(lambda file: file.pixels).to_optional()
-                return framed(linear, before, None if scene_referred(config, finished.colorspace) else finished, codes)
-
-            return completed.read().bind(
-                lambda finished: combined(Ok(finished), completed.encoding.bind(partial(decode, finished)), Ok(addon.log.to_option(completed.codes).to_optional())).bind(joined)
-            )
+            return completed.read().bind(lambda finished: completed.encoding.bind(partial(linear, finished)).bind(partial(joined, finished)))
 
         def filed(file: PictureFile) -> Outcome[Frame]:
-            pixels = combined(read_file(file.path, config, colorspace=file.space), captured_scene_source(config, file.space))
-            linear = pixels.bind(lambda held, encoding: converted_image(config, source.working, held, source=encoding))
-            return linear.bind(lambda held: framed(held, None, None, file.path))
+            def read(held: Multilayer) -> Outcome[ImageFile]:
+                if any(layer.name for layer in held.layers):
+                    return CompletedRender.stored(held, config, space=Some(file.space or PyOpenColorIO.ROLE_SCENE_LINEAR)).read()
+                return read_file(file.path, config, colorspace=file.space)
+
+            def opened(held: ImageFile) -> Outcome[Frame]:
+                return captured_scene_source(config, held.colorspace).bind(partial(linear, held)).bind(lambda plane: framed(plane, file.path, light=scene_referred(config, held.colorspace)))
+
+            return Multilayer.read(file.path).bind(read).bind(opened)
 
         match source.picture:
             case PictureFile() as file:
                 return filed(file)
             case int() as number:
-                with RENDERS[addon].read(number) as opened:
-                    codes = Ok(_written_codes(addon, number).codes.to_optional())
-                    return opened.map(lambda completed: msgspec.structs.replace(completed, codes=codes)).bind(rendered)
+                with RENDERS[addon].read(number) as slot:
+                    written = Ok(_written_codes(addon, number).codes.to_optional())
+                    return slot.map(lambda completed: msgspec.structs.replace(completed, codes=written)).bind(rendered)
             case key:
-                stored = HISTORY[addon].stored.get(key).to_result_with(partial(Fault.of, Reason.ABSENT, "Render history", member="that render"))
-                return stored.bind(lambda render: HISTORY[addon].completed(render, config)).bind(rendered)
+                missing = partial(Fault.of, Reason.ABSENT, "Render history", member="that render")
+                return HISTORY[addon].stored.get(key).to_result_with(missing).bind(lambda render: HISTORY[addon].completed(render, config)).bind(rendered)
 
     # --- [REGISTRATION]
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
-        """The renders and their history, the files a slot cannot give back, and the frames."""
-        return (RENDERS, HISTORY, WRITTEN_CODES, self.pictures)
+        """The history with the renders in it, the files a slot cannot give back, and the frames."""
+        return (HISTORY, WRITTEN_CODES, self.pictures)
 
     @staticmethod
     def declarations(addon: Addon) -> Declarations:
-        """Returns the reader that keeps the integer file of each finished render."""
+        """Returns the reader that keeps the integer file of each finished render for as long as a slot holds it."""
 
         def kept(completed: CompletedRender) -> Outcome[None]:
-            gone = tuple(folder for folder in WRITTEN_CODES[addon].iterdir() if not folder.name.isdecimal() or int(folder.name) not in RENDERS[addon].held)
-            seq.iter(lambda folder: addon.log.faults(remove_folder(folder)))(gone)
+            held = frozenset(map(str, RENDERS[addon].held))
+            seq.iter(lambda folder: addon.log.faults(remove_folder(folder)))(tuple(folder for folder in WRITTEN_CODES[addon].iterdir() if folder.name not in held))
 
             def stored(number: int, path: Path) -> Outcome[Path]:
                 files = _written_codes(addon, number)
@@ -280,29 +340,30 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             return completed.codes.bind(lambda path: Ok(None) if path is None or completed.number is None else stored(completed.number, path).map(lambda _: None))
 
-        def read(_scene: bpy.types.Scene, _config: PyOpenColorIO.Config) -> Outcome[Callable[[CompletedRender], Outcome[None]]]:
-            return Ok(kept)
-
-        return (ResultRead(capture=read, codes=True),)
+        return (ResultRead(capture=lambda _scene, _config: Ok(kept), codes=True),)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _editors(context: bpy.types.Context, /) -> tuple[EditorArea, ...]:
-    manager = context.window_manager
-    return () if manager is None else IMAGE_AREA.areas(manager.windows)
+def _in_editors[R](context: bpy.types.Context, ask: Callable[[bpy.types.Context], Outcome[Option[tuple[Place, R]]]], /) -> Outcome[Mapping[Place, R]]:
+    """Asks for the picture of every open Image Editor in the editor's own context."""
+
+    def answered(at: EditorArea) -> Outcome[Option[tuple[Place, R]]]:
+        with at.override:
+            return ask(bpy.context)
+
+    editors = () if context.window_manager is None else IMAGE_AREA.areas(context.window_manager.windows)
+    return accumulated(map(answered, editors)).map(lambda rows: dict(chain.from_iterable(row.to_list() for row in rows)))
 
 
-def _picture_file(image: bpy.types.Image, user: bpy.types.ImageUser, config: PyOpenColorIO.Config, /) -> PictureFile | None:
+def _picture_file(image: bpy.types.Image, user: bpy.types.ImageUser, /) -> Outcome[PictureFile | None]:
     """Finds the color file that holds what an editor shows of an image, `None` for painted, packed and data images."""
-    space = option.of_optional(config.getColorSpace(image.colorspace_settings.name)).filter(lambda held: not held.isData()).map(PyOpenColorIO.ColorSpace.getName)
-
-    def stated(path: Path, name: str) -> PictureFile:
-        status = path.stat()
-        return PictureFile(path=path, modified=status.st_mtime_ns, size=status.st_size, space=name)
-
-    return source_file(image, image_user=user).bind(lambda path: space.map(partial(stated, path))).to_optional()
+    if image.type == "MULTILAYER":
+        path = Path(image.filepath_from_user(image_user=user))
+        return PictureFile.of(path) if path.is_file() and not image.packed_files else Ok(None)
+    settings = image.colorspace_settings
+    return Ok(None) if settings.is_data else source_file(image, image_user=user).map(lambda held: PictureFile.of(held, settings.name)).default_value(Ok(None))
 
 
 def _written_codes(addon: Addon, number: int, /) -> RenderFiles:
@@ -321,4 +382,4 @@ WRITTEN_CODES: Final = Resource[Path](made=_codes_folder)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Frames"]
+__all__ = ["PICTURE", "Frame", "FrameSource", "Frames", "PictureFile"]

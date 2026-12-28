@@ -36,9 +36,9 @@ def test_image_loupe_moved(benchmark: BenchmarkFixture, addon: Addon, extension:
     space = area.spaces.active
     assert isinstance(space, bpy.types.SpaceImageEditor)
     shown = window.native
-    readings, scopes = extension.module("rasm.review.readings"), extension.module("review").scopes
-    switches = settled(readings.SETTINGS.bound(addon)).struct(shown.screen)
-    overlay = extension.vendored(Overlay)(area=readings.IMAGE_AREA, read=lambda _addon, _context: scopes.magnified(addon, switches), draw=readings.LoupeState.drawn)
+    module = extension.module("rasm.review.scopes")
+    switches = settled(module.SETTINGS.bound(addon)).struct(shown.screen)
+    overlay = extension.vendored(Overlay)(area=module.IMAGE_AREA, read=extension.module("review").scopes.magnified, draw=module.LoupeState.drawn)
     _, draw = overlay.acquired(addon, region="WINDOW")
 
     width, height = 3840, 2160
@@ -53,7 +53,7 @@ def test_image_loupe_moved(benchmark: BenchmarkFixture, addon: Addon, extension:
         del plate
         image.update()
         unwrap(write(space, {"image": image}, scope=editor))
-        unwrap(write(switches, {"loupe": True, "loupe_zoom": readings.LoupeZoom.X2.name}, scope=editor))
+        unwrap(write(switches, {"loupe": True, "loupe_zoom": module.LoupeZoom.X2.name}, scope=editor))
         with bpy.context.temp_override(window=shown, area=area, region=region):
             bpy.ops.image.view_all(fit_view=True)
         area.tag_redraw()

@@ -20,14 +20,15 @@ from rasm.nodes.interfaces.controls import item_key
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Depth
 from rasm.records.faults import combined, Outcome
+from rasm.review.browser import HistoryBrowser
 from rasm.review.calibration.charts import ChartCalibration
 from rasm.review.calibration.editing import ChartEditing
-from rasm.review.comparison import ComparisonLayout, EffectComparison
+from rasm.review.comparison import ComparisonLayout, hold_original
 from rasm.review.exposure import AutoExposure
 from rasm.review.frames import Frames
 from rasm.review.proof import SoftProof
-from rasm.review.readings import Scopes
-from rasm.review.viewer import HistoryBrowser, hold_original
+from rasm.review.scopes import Scopes
+from rasm.review.slices import EffectComparison
 
 from .catalog import effect_chain
 from .export import delivery
