@@ -74,7 +74,7 @@ public sealed record MaterialInfluence(SurfaceTexture Steps, MapPlacement Placem
 public sealed class InfluenceProbe(MaterialRaster raster, VisibleStep? least = null) : IDisposable {
     private static readonly NodaTime.Duration s_rest = NodaTime.Duration.FromMilliseconds(200);
 
-    private readonly Atom<HashMap<string, MaterialInfluence>> _kept = Atom(HashMap<string, MaterialInfluence>());
+    private readonly Ref<HashMap<string, MaterialInfluence>> _kept = Ref(HashMap<string, MaterialInfluence>());
     private CancellationTokenSource _visit = new();
 
     [Description("None where another control was asked for before this one was answered. An answer that is kept comes at once. The caller disposes it")]
@@ -104,14 +104,12 @@ public sealed class InfluenceProbe(MaterialRaster raster, VisibleStep? least = n
         return token;
     }
 
-    private Unit Emptied() {
-        HashMap<string, MaterialInfluence> held = _kept.Value;
-        _ = _kept.Swap(static _ => HashMap<string, MaterialInfluence>());
-        return held.Values.Iter(static influence => influence.Dispose());
-    }
+    private Unit Emptied()
+        => atomic(() => (Held: _kept.Value, Next: _kept.Swap(static _ => HashMap<string, MaterialInfluence>())).Held)
+            .Values.Iter(static influence => influence.Dispose());
 
     private IO<MaterialInfluence> Found(MaterialDesign design, string place, NodaTime.Duration after)
-        => IO.lift(() => raster.Design == design ? _kept.Value.Find(place).Bind(static held => held.Retain()) : None).Bind(kept => kept.Match(
+        => IO.lift(() => raster.Design == design ? atomic(() => _kept.Value.Find(place)).Bind(static held => held.Retain()) : None).Bind(kept => kept.Match(
             Some: IO.pure,
             None: () => from rested in IO.yieldFor(after.ToTimeSpan())
                         from edited in raster.Design == design ? unitIO : raster.Edit(design).Bind(_ => IO.lift(Emptied))
@@ -120,6 +118,7 @@ public sealed class InfluenceProbe(MaterialRaster raster, VisibleStep? least = n
 
     private IO<MaterialInfluence> Searched(string place)
         => (from influence in use(MaterialInfluence.Of(raster, place, least))
-            from kept in IO.lift(() => influence.Retain().Iter(held => ignore(_kept.Swap(rows => rows.AddOrUpdate(place, held)))))
+            from kept in IO.lift(() => influence.Retain().Iter(held =>
+                ignore(atomic(() => (Prior: _kept.Value.Find(place), Next: _kept.Swap(rows => rows.AddOrUpdate(place, held))).Prior).Iter(static prior => prior.Dispose()))))
             select influence).BracketFail();
 }
