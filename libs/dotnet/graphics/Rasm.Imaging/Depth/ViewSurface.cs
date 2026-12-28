@@ -82,7 +82,7 @@ public sealed record ViewSurface(Camera Camera, [property: Description("Meters t
         => work switch {
             DepthRelight relight => scene.Map(input => relight.Lit(input, this)).IfNone(() => Field(work)),
             SurfaceReading.Shade => (this with { Points = Distances, Located = false, Frame = 0u }).Field(work),
-            SurfaceTexture { Picture.Content: PixelContent.Colors { Alpha: var alpha } } texture when alpha == AlphaConvention.Associated =>
+            TriplanarTexture { Picture.Content: PixelContent.Colors { Alpha: var alpha } } texture when alpha == AlphaConvention.Associated =>
                 Drawn(texture with { Picture = new Picture.Positional(texture.Picture, new PositionalOperation.Alpha(AlphaConvention.Straight)) }, scene),
             AmbientOcclusion or SunShadow when Before.IsSome => scene.Match(Some: input => input.Weighed(Gathered(work), start: 1f, red: -1f), None: () => Gathered(work)),
             AmbientOcclusion or SunShadow => Field(work, scene),
@@ -102,14 +102,14 @@ public sealed record ViewSurface(Camera Camera, [property: Description("Meters t
 }
 
 [Description("What a view of surfaces can show. An effect among them draws the same over the picture of a chain")]
-public readonly union SurfaceWork(AmbientOcclusion, SunShadow, SurfaceReflection, SurfaceRelief, SurfaceTones, SurfaceTexture, DepthRelight, SurfacePrint, SurfaceReading);
+public readonly union SurfaceWork(AmbientOcclusion, SunShadow, SurfaceReflection, SurfaceRelief, SurfaceTones, TriplanarTexture, DepthRelight, SurfacePrint, SurfaceReading);
 
 public sealed record SurfacePicture(ViewSurface View, SurfaceWork Work) : ProceduralField {
     public Option<Picture> Scene { get; init; }
     public Option<Picture> Table { get; init; }
 
     [Description("Whether the picture holds numbers in place of colors")]
-    internal bool Counts => Work is SurfaceReading or SurfaceTexture { Relief.IsSome: true } || (Scene.IsNone && Work is AmbientOcclusion or SunShadow);
+    internal bool Counts => Work is SurfaceReading or TriplanarTexture { Relief.IsSome: true } || (Scene.IsNone && Work is AmbientOcclusion or SunShadow);
 }
 
 [Description("A number read from each pixel of a surface, in red with its coverage in green")]

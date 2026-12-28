@@ -238,23 +238,11 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
             (_, Quaternion, _) => values is [var a, var b, var c, var d] && values.ForAll(double.IsFinite)
                 && new Quaternion(a, b, c, d) is { IsValid: true, IsZero: false } turn
                 ? Conversions.Cast<T>(turn) : Fault.Of(RhinoReason.Invalid, Key),
-            (_, Transform, _) => values is [var m00, var m01, var m02, var m03, var m10, var m11, var m12, var m13, var m20, var m21, var m22, var m23]
-                && values.ForAll(double.IsFinite)
-                && (Transform.Identity with {
-                    M00 = m00,
-                    M01 = m01,
-                    M02 = m02,
-                    M03 = m03,
-                    M10 = m10,
-                    M11 = m11,
-                    M12 = m12,
-                    M13 = m13,
-                    M20 = m20,
-                    M21 = m21,
-                    M22 = m22,
-                    M23 = m23,
-                }) is { IsValid: true, IsAffine: true } affine
-                ? Conversions.Cast<T>(affine) : Fault.Of(RhinoReason.Invalid, Key),
+            (_, Transform, _) => values.Count is 12 && values.ForAll(double.IsFinite)
+                && toSeq(values.AsEnumerable().Index()).Fold(Transform.Identity, static (motion, row) => {
+                    motion[row.Index / 4, row.Index % 4] = row.Item;
+                    return motion;
+                }) is { IsValid: true, IsAffine: true } affine ? Conversions.Cast<T>(affine) : Fault.Of(RhinoReason.Invalid, Key),
             _ => BoundComponents.With(held, values),
         });
 

@@ -86,7 +86,7 @@ internal static class Fills {
         StrokeLine line = stroke.Line(width, ordinal, held.Clock);
         return Painted(held, stroke.Paint, line, alpha).Iter(paint => {
             if (line.Fits)
-                canvas.DrawPath(held.Pass.Cache.Dashes.GetOrAdd(held.Pass.Resources, (shape, line), () => shape.Dashed(line)), paint);
+                canvas.DrawPath(held.Pass.Cache.Dashes.GetOrAdd(held.Pass.Resources, (shape, line), () => line.Fitted(shape.Path)), paint);
             else
                 shape.Draw(canvas, paint);
         });

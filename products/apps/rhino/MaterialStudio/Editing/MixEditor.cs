@@ -156,19 +156,19 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
 
     // --- [CLAYS]
 
-    private Command<StudioState>.Choose<MaterialPreset> Clay(MaterialRows fired, MaterialRows clays)
-        => Row.Choose<StudioState, MaterialPreset>("Add a clay",
+    private Command<StudioState>.Choose<MaterialPreset<material_clay>> Clay(MaterialRows fired, MaterialRows clays)
+        => Row.Choose<StudioState, MaterialPreset<material_clay>>("Add a clay",
             _ => MaterialListing.Current.Presets<material_clay>()
                 .Filter(preset => !Names.Exists(name => string.Equals(name.Entry, preset.Title, StringComparison.OrdinalIgnoreCase))),
             (state, clay) => Added(state, clay, fired, clays)) with {
-            Face = static (_, preset) => new Item<MaterialPreset>(preset.Title) { Section = preset.Family, Terms = preset.Synonyms, Note = preset.Source },
+            Face = static (_, preset) => new Item<MaterialPreset<material_clay>>(preset.Title) { Section = preset.Family, Terms = preset.Synonyms, Note = preset.Source },
             Help = "The new lot starts at a tenth of the mix.",
         };
 
-    private Fin<StudioState> Added(StudioState state, MaterialPreset clay, MaterialRows fired, MaterialRows clays)
+    private Fin<StudioState> Added(StudioState state, MaterialPreset<material_clay> clay, MaterialRows fired, MaterialRows clays)
         => from held in Read(state).ToFin(Fault.Of(RhinoReason.Missing, Lots.Step))
            from shares in held.Added(Started)
-           from next in Edited(state, clays.Add(clay.Title, new MaterialPreset<material_clay>(clay.Name))
+           from next in Edited(state, clays.Add(clay.Title, clay)
                + fired.Add(clay.Title, new material_fired_lot()) + fired.Row<material_fired_lot>(clay.Title).Control(static (ref material_fired_lot held) => ref held.clay).Set(clay.Title)
                + Lots.Add(clay.Title, new material_lot { gathered = Sorted(state) ? 1f : 0f }) + Lots.Weigh(shares))
            select next;

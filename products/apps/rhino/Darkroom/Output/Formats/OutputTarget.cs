@@ -281,7 +281,7 @@ internal closed record OutputTarget {
                from written in Write(print, stack, resolution.Paper(print.Camera.Pixels).Map(static paper => paper.Width), metadata, stream)
                select written));
 
-    private static IO<PrintResolution> Resolution(RhinoDoc doc) => RenderSettingsSource.Read(doc, static settings => IO.lift(() => PrintResolution.Of(settings)));
+    internal static IO<PrintResolution> Resolution(RhinoDoc doc) => RenderSettingsSource.Read(doc, static settings => IO.lift(() => PrintResolution.Of(settings)));
 
     private bool Transparent => this is Layered or Png { Alpha: true } or Tiff { Alpha: true } or Exr { Alpha: true } or Avif { Alpha: true } or Bmp { Alpha: true } or Targa { Alpha: true };
 

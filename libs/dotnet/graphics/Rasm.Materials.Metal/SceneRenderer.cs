@@ -330,8 +330,10 @@ internal sealed unsafe class NativeScene : IDisposable {
     private readonly MaterialLibrary _library;
     private readonly NativeResource _native;
 
-    private NativeScene(MetalMaterials library, nint scene)
-        => (_library, _native) = (library, new NativeResource(scene, static address => MetalMaterials.Interface->scene_destroy((material_scene*)address), library.Native));
+    private NativeScene(MetalMaterials library, nint scene) {
+        _library = library;
+        _native = new(scene, static address => MetalMaterials.Interface->scene_destroy((material_scene*)address), library.Native);
+    }
 
     public void Dispose() => _native.Dispose();
 

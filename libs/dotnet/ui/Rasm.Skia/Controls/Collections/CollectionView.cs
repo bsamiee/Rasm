@@ -395,7 +395,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     internal Option<IO<Unit>> Toggling(Key key)
         => Open.Map(open => Keyed.Toggled(open, key))
-            .IfNone(() => Layout.Map(layout => layout.Unfolded(Unfolding(key))).Map(static unfolded => unfolded.Write(EditPhase.Commit, !unfolded.Value.IfNone(false))));
+            .IfNone(() => Layout.Map(layout => layout.Unfolded(Unfolding(key))).Map(static unfolded => unfolded.Write(EditPhase.Commit, !unfolded.Value.IfNone(noneValue: false))));
 
     internal Key Unfolding(Key key) => Key.Map(key.Under).IfNone(key);
 }

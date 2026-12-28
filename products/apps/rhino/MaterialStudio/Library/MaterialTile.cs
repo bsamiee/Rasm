@@ -26,7 +26,7 @@ namespace MaterialStudio.Library;
 internal sealed record MaterialTile(Key Key, string Name, string Source, object Content) {
     private const int LookPixels = 512;
 
-    internal static Seq<MaterialTile> Stock { get; } = MaterialCandidate.Of(MaterialListing.Current).Filter(static material => material.Role == Some(material_role.substance)).Map(Of).Strict();
+    internal static Seq<MaterialTile> Stock { get; } = MaterialListing.Current.Materials.Filter(static material => material.Role == Some(material_role.substance)).Map(Of).Strict();
 
     public Seq<string> Terms { get; init; }
     public Option<MaterialEntry> Entry { get; init; }
@@ -56,23 +56,14 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
             Terms = [SavedDesigns.Source(preset)], Kept = Some(preset), Id = preset.Id, Read = Some(new Lazy<Fin<MaterialDesign>>(() => SavedDesigns.Read(preset))),
         };
 
-    private static MaterialTile Of(MaterialCandidate material) {
-        (string shelf, Seq<string> terms) = material switch {
-            MaterialCandidate.Preset { Record.Title: var title, Look: { Synonyms: var synonyms, Source: var source } } => (title, title.Cons(synonyms + source.ToSeq())),
-            MaterialCandidate.Chain { Stages: { Synonyms: var synonyms, Source: var source } } => ("Several Layers", synonyms + source.ToSeq()),
-            MaterialCandidate.Own { Title: var title, Terms: var own } => (title, own),
-        };
+    private static MaterialTile Of(ListedMaterial material) {
+        (string shelf, Seq<string> kind) = material.Kind.Length > 0 ? (material.Kind, Seq(material.Kind)) : ("Several Layers", Seq<string>());
         return new(KeyOf(material), material.Title, $"Library: {shelf}", KeyOf(material)) {
-            Terms = terms, Given = material.Appearance, IsListed = true, Read = Some(new Lazy<Fin<MaterialDesign>>(() => material.Open())),
+            Terms = kind + material.Terms + material.Source.ToSeq(), Given = material.Appearance, IsListed = true, Read = Some(new Lazy<Fin<MaterialDesign>>(() => material.Open())),
         };
     }
 
-    internal static Key KeyOf(MaterialCandidate material)
-        => material switch {
-            MaterialCandidate.Own { Id: var id } => new Key.Named(id),
-            MaterialCandidate.Preset { Record.Name: var record, Look.Name: var look } => new Key.Named(look).Under(new Key.Named(record)),
-            MaterialCandidate.Chain { Name: var chain } => new Key.Named(chain),
-        };
+    internal static Key KeyOf(ListedMaterial material) => new Key.Named(material.Name);
 
     internal static MaterialTile Laid(Key body, string title, string source, object content, Seq<string> layers, Func<Fin<MaterialDesign>> made)
         => new(layers.Fold(body, static (key, layer) => new Key.Named(layer).Under(key)), string.Join(", ", title.Cons(layers)), source, content) {

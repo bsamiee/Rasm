@@ -5,7 +5,7 @@ namespace Rasm.Editing.Tests.Values;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class DistributionTests {
+public sealed class EmpiricalDistributionTests {
     [Fact]
     public void AShareCountsTheWeightOfTheSamplesItCovers() {
         EmpiricalDistribution exposed = EmpiricalDistribution.Of([(0d, 3d), (10d, 1d)]).ThrowIfFail();

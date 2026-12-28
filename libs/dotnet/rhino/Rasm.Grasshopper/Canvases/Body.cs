@@ -229,8 +229,9 @@ internal sealed class BodyLayout {
 
     [Description("Return on the one selected object. Grasshopper leaves that key free on its canvas, where Tab goes on through its window")]
     private bool Entered(Canvas canvas)
-        => canvas is { FocusObject: null or ResponseHooks, Document: { } document, AllowedActions.AllowObjectResponse: true }
-            && toSeq(document.Objects.SelectedObjects.Take(2)) is [var only] && ReferenceEquals(only, _attributes.Owner.FoundingObject)
+        => _attributes.Owner.FoundingObject is { Selected: true } owner
+            && canvas is { FocusObject: null or ResponseHooks, Document: { } document, AllowedActions.AllowObjectResponse: true }
+            && toSeq(document.Objects.SelectedObjects.Take(2)) is [var only] && ReferenceEquals(only, owner)
             && Session.Run(IO.lift(() => Active(canvas) is null && Opened(canvas))).IfFail(alternative: false);
 
     private bool Opened(Canvas canvas) {

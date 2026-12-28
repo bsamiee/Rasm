@@ -176,7 +176,7 @@ internal static class MaterialReading {
 
         private bool Levelled
             => (maps.Plane(material_property.coat_height), maps.Plane(material_property.height)) switch {
-                ( { IsSome: true } outer, { IsSome: true } inner) => (outer, inner).Apply(static (above, below) => above.Matches(below)).As().IfNone(false),
+                ( { IsSome: true } outer, { IsSome: true } inner) => (outer, inner).Apply(static (above, below) => above.Matches(below)).As().IfNone(noneValue: false),
                 ( { IsNone: true }, { IsNone: true }) => maps.Range(material_property.coat_height).Least == maps.Range(material_property.height).Least,
                 _ => false,
             };

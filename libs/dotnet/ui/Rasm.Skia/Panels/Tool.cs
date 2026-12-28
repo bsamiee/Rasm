@@ -116,7 +116,7 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
 
         internal View Panel() {
             Seq<(bool Divides, View View)> lines = Layout.Lines.Choose(parts => Line(parts).Map(view => (Divides: parts.ForAll(PanelPart.Divider.Equals), view))).Strict();
-            View page = new Flex(PhysicalAxis.Vertical, lines.Zip(lines.Tail.Map(static next => !next.Divides).Add(false), static (line, continues) => (line.View, Kept: !line.Divides || continues))
+            View page = new Flex(PhysicalAxis.Vertical, lines.Zip(lines.Tail.Map(static next => !next.Divides).Add(value: false), static (line, continues) => (line.View, Kept: !line.Divides || continues))
                 .Filter(static line => line.Kept).Map(static line => line.View)) { Gap = Layout.Gap }.Grown();
             bool narrow = Context.Width > 0f && Context.Width < Context.Theme.Control * 10f;
             Option<View> sided = from stated in Layout.SwitcherSide

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Darkroom.Queue;
@@ -216,8 +217,10 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
 
 internal static class DeliveryJournals {
     private static readonly FileExtension s_json = FileExtension.Create(".json");
+    private static readonly NamePart s_deliveries = NamePart.Create("Deliveries");
 
-    private static IO<FolderPath> Folder => IO.lift(static () => Session.PlugIn.Bind(static plugIn => FolderPath.From(Path.Join(plugIn.SettingsDirectory, "Deliveries"))));
+    [Description("Beside the queue, so a Mac that takes up a delivery sees what another one wrote")]
+    private static IO<FolderPath> Folder => QueueSettings.Read.Bind(static settings => settings.Location).Bind(static folder => IO.lift(() => folder.Subfolder([s_deliveries])));
 
     private static IO<Seq<FilePath>> Files => Folder.Bind(static folder => folder.Files([s_json]));
 

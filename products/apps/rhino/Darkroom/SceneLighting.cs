@@ -271,7 +271,7 @@ internal static class SceneLighting {
 
     // --- [ROWS]
 
-    internal static Rasm.Editing.Fields.Group<Workspace> Rows { get; } = new(
+    internal static Group<Workspace> Rows { get; } = new(
         Row.Each(Property.Of(static (Workspace workspace) => workspace.SceneLights, Edited))
             .Styled(arrangement: new Arrangement.List { ExpandSelection = true }) with {
             Ordered = false,
@@ -313,7 +313,7 @@ internal static class SceneLighting {
             Note = Some(Word(light.Editable ? light.Spec.Shape.Style.ToString() : "ReadOnly")),
             On = Some(s_enabled),
             Value = Some<Field<LightState>>(s_intensity),
-            Body = light.Editable ? [new Rasm.Editing.Fields.Group<LightState>(s_fields) {
+            Body = light.Editable ? [new Group<LightState>(s_fields) {
                 Actions = [
                     .. s_edits.Map(edit => Row.Run<LightState>(Word(edit.Name), held => Clicked(workspace.Document, Placed(workspace.Document, edit, held))) with { Shown = edit.Fits }),
                     .. s_steps.Map(step => Row.Run<LightState>(Word(step.Name), held => Stepped(workspace.Document, step, held))),

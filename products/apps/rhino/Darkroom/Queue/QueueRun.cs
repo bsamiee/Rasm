@@ -148,40 +148,45 @@ internal static partial class QueueRun {
            from selected in panel.Arrange(static layout => layout with { Tool = PanelInterface.Views })
            select unit;
 
-    internal static IO<Unit> Retry(RhinoDoc doc, Guid entry)
+    [Description("Renders views again that failed or lost their pictures. One goes on from the frame it stopped at while its settings and the model are as they were, and else starts over")]
+    internal static IO<Unit> Retry(RhinoDoc doc, params Seq<Guid> entries)
         => from reading in Read(doc)
-           from run in IO.lift(reading.Work.Filter(_ => reading.CanRetry(entry)).ToFin(Fault.Of(FinishingReason.Missing, entry)))
-           from job in IO.lift(run.Find(entry).ToFin(Fault.Of(FinishingReason.Missing, entry)))
+           from run in IO.lift(reading.Work.Filter(_ => entries.Exists(reading.CanRetry)).ToFin(Fault.Of(FinishingReason.Missing, entries)))
            from views in ViewList.Read(doc)
-           from started in job.Unfinished ? ViewRendering.Resume(run with { Jobs = [job] })
-               : Started(doc, views with { Entries = [views.Entries.Find(held => held.Id == entry).IfNone(job.Entry) with { Active = true }], Starts = None }, new QueueTarget.Here(), Some(run.Id))
+           from model in DocumentStamp.Of(doc)
+           let asked = run.Jobs.Filter(job => entries.Exists(id => id == job.Entry.Id) && reading.CanRetry(job.Entry.Id))
+               .Map(job => (Job: job, Entry: views.Entries.Find(held => held.Id == job.Entry.Id).IfNone(job.Entry)))
+               .Partition(row => row.Job.Unfinished && row.Job.Renders(row.Entry) && row.Job.Renders(model))
+           from resumed in unless(asked.First.IsEmpty, ViewRendering.Resume(run with { Jobs = asked.First.Map(static row => row.Job).Strict() })).As()
+           from started in unless(asked.Second.IsEmpty, Started(doc, views with {
+               Entries = asked.Second.Map(static row => row.Entry with { Active = true }).Strict(),
+               Starts = None,
+               Target = new QueueTarget.Here(),
+           }, Some(run.Id))).As()
            select unit;
 
     // --- [STARTS]
 
-    internal static IO<Unit> Start(RhinoDoc doc, QueueTarget target) => ViewList.Read(doc).Bind(views => Started(doc, views, target));
+    internal static IO<Unit> Start(RhinoDoc doc, QueueTarget target) => ViewList.Read(doc).Bind(views => Started(doc, views with { Target = target }));
 
-    private static IO<Unit> Started(RhinoDoc doc, ViewList views, QueueTarget target, Option<Guid> run = default)
+    private static IO<Unit> Started(RhinoDoc doc, ViewList views, Option<Guid> run = default)
         => from camera in CameraNavigation.Stop(doc)
            from settings in QueueSettings.Read
            from draft in ViewSet.Of(doc, views)
-           from placed in IO.lift(target is QueueTarget.JobFile ? draft.Output.Folder.Of(draft.Document).Map(folder => draft.Output with { Folder = new OutputFolder.Absolute(folder) }) : draft.Output)
-           let set = draft with { Output = placed, Delivers = target is QueueTarget.JobFile }
+           from folder in IO.lift(!draft.Output.Delivers ? draft.Output.Folder : draft.Output.Folder.Of(draft.Document).Map<OutputFolder>(static held => new OutputFolder.Absolute(held)))
+           let set = draft with { Output = draft.Output with { Folder = folder } }
            from shared in settings.Queue
            from running in RenderWorker.Running
-           let busy = target is not QueueTarget.OtherRhino { Quits: true } && !running.IsEmpty
+           let busy = views.Target is not QueueTarget.OtherRhino { Quits: true } && !running.IsEmpty
            from plan in QueuePlan.Inspect(doc, set, settings)
-           from findings in QueueChecks.Find(plan, set, target, settings, busy ? Seq(RenderCheck.RhinoIdle) : [])
+           from findings in QueueChecks.Find(plan, set, views.Target, settings, busy ? Seq(RenderCheck.RhinoIdle) : [])
            let refused = QueueChecks.Refused(findings.Found)
-           let ready = plan.Without(refused)
-           from accepted in IO.lift(ready.Entries.IsEmpty ? findings.Accepted : QueueChecks.Global(findings).Accepted)
-           from nonempty in IO.lift(() => Fault.Unless(!ready.Entries.IsEmpty, FinishingReason.NoActiveEntries, doc.Name)).OnMainThread
+           from accepted in IO.lift((plan.Without(refused).Entries.IsEmpty ? findings : QueueChecks.Global(findings)).Accepted)
            from cautioned in IO.lift(() => Session.Logger.Iter(logger => findings.Found.Iter(found => Cautioned(logger, found.Reason.Message))))
-           let id = run.IfNone(static () => Guid.CreateVersion7())
-           from weighed in ready.Entries.MapM(row => ready.Extent(row).Map(size => (Work: row.Work(id, set), Weight: (double)size.Width * size.Height)))
+           from works in plan.Works(run.IfNone(static () => Guid.CreateVersion7()), set, refused)
            from now in IO.lift(static () => DarkroomPlugIn.Now)
-           let submitted = fun((RenderQueue queue) => ViewRendering.Submit(doc, queue, weighed, views.Priority, Delay(views.Starts, now)).Uninterrupted)
-           from ran in target switch {
+           let submitted = fun((RenderQueue queue) => ViewRendering.Submit(doc, queue, works, views.Priority, Delay(views.Starts, now)).Uninterrupted)
+           from ran in views.Target switch {
                QueueTarget.Here => submitted(shared) >> ViewRendering.Start(shared.Folder),
                QueueTarget.JobFile file => Packed(doc, set, file, submitted),
                QueueTarget.OtherRhino other => HandedOver(shared, other, submitted(shared)),

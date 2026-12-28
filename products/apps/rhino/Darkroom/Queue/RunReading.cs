@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using Darkroom.Looks;
 using Darkroom.Output.Delivery;
@@ -11,7 +12,6 @@ using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Queues;
 using Rasm.RhinoCommon.UI;
 using Rasm.Storage.Files;
-using Rasm.Storage.Serialization;
 
 namespace Darkroom.Queue;
 
@@ -68,6 +68,9 @@ internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings,
 
     public bool CanRetry(Guid entry) => JobOf(entry).Exists(job => job.Unfinished || (job.Job.State is JobState.Finished && !HasKept(entry)));
 
+    [Description("The views to render again: those that failed or were cancelled, and those whose pictures are gone")]
+    internal Seq<QueuedRender> Failed => Entries.Filter(entry => CanRetry(entry.Id)).Strict();
+
     public bool CanMove(Guid entry) => JobOf(entry).Exists(static job => !job.Job.Ended && !job.Active);
 
     public bool CanCancel(Guid entry) => JobOf(entry).Exists(static job => !job.Job.Ended);
@@ -82,7 +85,7 @@ internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings,
             }));
 
     public Option<NodaTime.Duration> Time(QueuedRender entry)
-        => JobOf(entry.Id).Filter(job => (job.Entry.RenderIdentity() with { Name = entry.Name, Active = entry.Active }) == entry.RenderIdentity()).Bind(static job => job.Time);
+        => JobOf(entry.Id).Filter(job => job.Renders(entry)).Bind(static job => job.Time);
 
     public Option<string> Wait(Guid entry, DateTimeZone zone, CultureInfo culture) {
         string Clock(Instant at) => Wording.FormatClock(at, zone, culture);
@@ -116,19 +119,19 @@ internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings,
 
     public Option<KeptGeneration> Generation(Guid entry, int moment) => Committed.Find(entry).Bind(frames => frames.Find(moment));
 
-    public HashMap<Guid, EncodedBytes> Grades => toHashMap(Work.ToSeq().Bind(static run => run.Jobs).Map(static job => (job.Entry.Id, job.Work.Grade)));
-
     public Fin<EffectChain> Grade(QueuedRender entry, LookLibrary looks, EffectChain stack)
-        => JobOf(entry.Id).Match(Some: static job => ViewWork.Decoded(job.Work.Grade), None: () => entry.Stack(looks, stack));
+        => JobOf(entry.Id).Bind(static job => job.Work.Grade).Match(Some: ViewWork.Decoded, None: () => entry.Stack(looks, stack));
 
-    internal HashMap<FileIdentity, (FolderPath Folder, OutputTarget Output, FileReceipt Receipt)> Published
+    internal HashMap<FileIdentity, (FolderPath Folder, Option<OutputTarget> Output, FileReceipt Receipt)> Published
         => toHashMap(from run in Work.ToSeq()
                      from job in run.Jobs
                      from destination in job.Job.Destination.ToSeq()
                      from shot in job.Job.Rendered
                      from kept in job.Frames.Find(shot.Number.To()).ToSeq()
-                     from pair in job.Work.Output.Targets.Zip(shot.Files)
-                     select ((FileIdentity)new FileIdentity.Print(kept, pair.First.Recipe), (destination.Folder, pair.First, pair.Second)));
+                     let targets = job.Work.Output.Targets
+                     from file in targets.Zip(shot.Files).Map(row => (File: (FileIdentity)new FileIdentity.Print(kept, row.First.Recipe), Output: Some(row.First), Receipt: row.Second))
+                         + shot.Files.Skip(targets.Count).Map(receipt => (File: (FileIdentity)new FileIdentity.Companion(new OutputExport.StMap(), Some(kept), None), Output: Option<OutputTarget>.None, Receipt: receipt))
+                     select (file.File, (destination.Folder, file.Output, file.Receipt)));
 
     // --- [CHECKS]
 

@@ -35,6 +35,12 @@ internal sealed record ViewJob(QueuedJob Job, ViewWork Work, HashMap<int, KeptGe
 
     internal bool Unfinished => Job.State is JobState.Failed or JobState.Cancelled;
 
+    [Description("Whether it renders the view as it is set now, apart from its name")]
+    internal bool Renders(QueuedRender entry) => (Entry.RenderIdentity() with { Name = entry.Name, Active = entry.Active }) == entry.RenderIdentity();
+
+    [Description("Whether the model is as it was when the view was queued with its look")]
+    internal bool Renders(DocumentStamp model) => Work.Grade.IsSome && Work.Key(model).Exists(key => Job.Key == Some(key));
+
     internal Option<Instant> EndedAt
         => Job.State switch {
             JobState.Finished finished => Some(finished.At),
@@ -77,7 +83,8 @@ internal sealed record ViewRun(Guid Id, Seq<ViewJob> Jobs) {
     internal static Option<Instant> Latest(Seq<Instant> times) => times.Fold(Option<Instant>.None, static (last, at) => Some(last.Map(held => Instant.Max(held, at)).IfNone(at)));
 
     internal static Seq<ViewRun> Of(Seq<QueuedJob> jobs)
-        => toSeq(jobs.Choose(static job => ViewRendering.Program.Read(job).ToOption().Map(held => new ViewJob(job, held.Work, held.Kept.Map(static kept => kept.Frames).IfNone([]))))
+        => toSeq(jobs.Choose(static job => ViewRendering.Program.Read(job).ToOption().Map(held => new ViewJob(job,
+                held.Work with { Grade = held.Work.Grade || held.Kept.Bind(static kept => kept.Grade) }, held.Kept.Map(static kept => kept.Frames).IfNone([]))))
             .OrderBy(static job => job.Job.Id).GroupBy(static job => job.Work.Run).OrderBy(static run => run.Key)
             .Select(static run => new ViewRun(run.Key, toSeq(run.GroupBy(static job => job.Entry.Id).Select(static tries => tries.Last())).Strict()))).Strict();
 }
@@ -160,31 +167,29 @@ internal static partial class ViewRendering {
            from found in QueueChecks.Find(draft, view, new QueueTarget.Here(), settings)
            from accepted in IO.lift(found.Accepted)
            from planned in IO.lift(draft.Entries.Head.ToFin(Fault.Of(FinishingReason.Missing, turn.Work.Entry.Id)))
+           from graded in when(turn.Work.Grade.IsNone, turn.Keep(held => held.IfNone(static () => new ViewFrames([])) with { Grade = Some(planned.FrozenGrade) })).As()
            select planned.Job;
 
+    [Description("Writes what belongs to the whole run once its last view has ended, and keeps a picture for the notice")]
     private static IO<Unit> Finished(RenderQueue queue, RhinoDoc doc, RenderTurn<ViewWork, ViewFrames> turn)
         => from settings in QueueSettings.Read
            from jobs in queue.Read(Program)
-           from kept in turn.Kept
-           let job = new ViewJob(turn.Job, turn.Work, kept.Map(static held => held.Frames).IfNone([]))
-           let views = Run(jobs, turn.Job).Map(run => run.Jobs.Map(held => held.Job.Id == turn.Job.Id ? job : held)).IfNone([job]).Strict()
-           from closed in when(views.ForAll(static view => view.Job.Ended || view.Job.Saved >= view.Job.Frames),
-               Delivered(doc, turn.Work.Alone, views.Filter(static view => !view.Completed.IsEmpty)) >> Pictured(doc, settings, views)).As()
+           from closed in Run(jobs, turn.Job).Filter(static run => run.Finished).Traverse(run =>
+               Delivered(doc, turn.Work) >> Pictured(doc, settings, run.Jobs)).As()
            select unit;
 
-    private static IO<Unit> Delivered(RhinoDoc doc, ViewSet set, Seq<ViewJob> views)
-        => !set.HasSidecars ? unitIO :
+    private static IO<Unit> Delivered(RhinoDoc doc, ViewWork work)
+        => when(work.Output.Delivers && work.Output.ExportLut,
             from current in LookLibrary.ReadWithGrade(doc)
-            from request in DeliveryRequest.Of(doc, set.Output with { Targets = [] }, current.Looks, current.Grade.ActiveLook, current.Grade.Stack, views.Map(static view => view.Entry),
-                Some(toHashMap(views.Map(static view => (view.Entry.Id, new RenderedFrames(view.Work.Grade, view.Committed))))), set.Date, set.Document)
+            from request in DeliveryRequest.Of(doc, work.Output with { Targets = [], ExportStMap = false }, current.Looks, current.Grade.ActiveLook, current.Grade.Stack, [], date: work.Date, document: work.Document)
             from plan in DeliveryPlan.Of(request)
             from published in DeliveryReading.Publish(doc, plan)
-            select unit;
+            select unit).As();
 
     private static IO<Unit> Pictured(RhinoDoc doc, QueueSettings settings, Seq<ViewJob> views)
         => views.Filter(_ => settings.Notices.Phone && settings.Notices.Topic.IsSome)
-            .Choose(static view => toSeq(view.Committed.Values.OrderBy(static frame => frame.Moment.To())).Head.Map(print => (view.Work, Print: print))).Head
-            .Traverse(row => (from grade in IO.lift(ViewWork.Decoded(row.Work.Grade)) from picture in KeptFrames.PhonePicture(doc, row.Print, grade) select picture)
+            .Choose(static view => from print in toSeq(view.Committed.Values.OrderBy(static frame => frame.Moment.To())).Head from grade in view.Work.Grade select (Print: print, Grade: grade)).Head
+            .Traverse(row => (from grade in IO.lift(ViewWork.Decoded(row.Grade)) from picture in KeptFrames.PhonePicture(doc, row.Print, grade) select picture)
                 | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<PushAttachment>.None))).As()
             .Bind(static found => s_picture.SwapIO(_ => found.Flatten())).Map(unit);
 
@@ -217,7 +222,10 @@ internal static partial class ViewRendering {
               from told in Told(settings, settled.Job, Some<QueueNotice>(new QueueNotice.Complete(run.Jobs.Count(static job => job.Job.State is JobState.Finished), run.Jobs.Count,
                       run.Jobs.Choose(static job => job.LeftOut.Map(reason => (job.Job.Title, reason))).Strict(), picture)),
                   armed.Map(static _ => (Caption: Wording.Write(LocalText.Culture, "Picture.Cancel"), Run: After(None)))
-                      || settled.Job.Origin.Map(static doc => (Caption: Wording.Write(LocalText.Culture, "Results.Review"), Run: QueueSession.Review(doc))))
+                      || settled.Job.Origin.Map(doc => run.Jobs.Filter(static job => job.Unfinished).Map(static job => job.Entry.Id).Strict() switch {
+                          [] => (Caption: Wording.Write(LocalText.Culture, "Results.Review"), Run: QueueSession.Review(doc)),
+                          var failed => (Caption: Wording.Write(LocalText.Culture, "Results.Retry"), Run: QueueRun.Retry(doc, failed)),
+                      }))
                   .Bind(_ => armed.Traverse(enable => queue.Read(Program).Bind(jobs => IO.lift(() => ignore(enable.TrySetResult(jobs.ForAll(static job => job.Ended)))))).As())
                   .Ensuring(IO.lift(() => armed.Iter(static enable => ignore(enable.TrySetResult(result: false)))))
               from cleared in s_picture.SwapIO(static _ => None)

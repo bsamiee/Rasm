@@ -110,6 +110,9 @@ internal static class FileRows {
             Clause("Files.Existing", files.Overwrite, [false, true],
                 static replace => Wording.Write(LocalText.Culture, replace ? "Files.Overwrite.Replace" : "Files.Overwrite.Keep"),
                 static (capture, replace) => capture with { Overwrite = replace }),
+            Clause("Files.Write", files.Delivers, [false, true],
+                static rendered => Wording.Write(LocalText.Culture, rendered ? "Files.Write.Rendered" : "Files.Write.Asked"),
+                static (capture, rendered) => capture with { Delivers = rendered }),
             PanelLayout.Setting(Wording.Write(LocalText.Culture, "Files.Folder"), Some(files.Folder), busy ? [] : delivery.Recent.Map(static held => Some<OutputFolder>(new OutputFolder.Absolute(held)))
                     .Add(Some<OutputFolder>(new OutputFolder.BesideDocument([]))).Add(None),
                 option => option.Match(Some: path => path switch {

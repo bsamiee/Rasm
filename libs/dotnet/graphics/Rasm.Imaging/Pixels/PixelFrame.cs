@@ -122,7 +122,7 @@ public closed record PixelContent {
             : Encoded(target);
 
     public XxHash128 AppendDigest(XxHash128 hash)
-        => (this is Values { Whole: true } ? hash.Flag(true) : hash).Optional(this is Colors colors ? Some(colors) : None, static (digest, color) =>
+        => (this is Values { Whole: true } ? hash.Flag(value: true) : hash).Optional(this is Colors colors ? Some(colors) : None, static (digest, color) =>
             digest.Text(color.Alpha.Key).Single(color.Headroom).Optional(color.Stated, static (current, encoding) => encoding.AppendDigest(current)));
 
     internal PixelContent WithAlpha(AlphaConvention alpha)

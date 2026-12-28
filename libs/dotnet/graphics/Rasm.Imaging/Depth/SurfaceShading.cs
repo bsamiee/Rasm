@@ -353,7 +353,7 @@ public sealed record SurfaceTones(
 }
 
 [Description("A picture laid over surfaces again and again from the planes they face. It gives a color, over the picture drawn on, or the normals of its relief")]
-public sealed record SurfaceTexture(
+public sealed record TriplanarTexture(
     [property: Description("Linear color, or directions with right in red and up in green, its first row at the top")] Picture Picture,
     [property: Description("Width and height of one repeat")] UnitsNet.Length Tile) {
     [Description("Plane it starts on, upright along its up. It lies on the planes square to that one as well")]

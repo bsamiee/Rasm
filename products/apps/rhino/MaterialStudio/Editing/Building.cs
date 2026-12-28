@@ -42,7 +42,7 @@ internal sealed record WallMeasure(material_property Property, string Name, Scal
     public int Lane { get; init; }
 }
 
-internal sealed record BuildingReading(Seq<MeasuredObject> Walls, HashMap<WallMeasure, AreaDistribution> Spreads) {
+internal sealed record BuildingReading(Seq<MeasuredObject> Walls, HashMap<WallMeasure, EmpiricalDistribution> Spreads) {
     internal static BuildingReading Empty { get; } = new([], []);
 
     public bool IsMeasuring { get; init; }
@@ -50,16 +50,11 @@ internal sealed record BuildingReading(Seq<MeasuredObject> Walls, HashMap<WallMe
     public Option<ColorScale> Colors { get; init; }
 
     internal static BuildingReading Of(Seq<MeasuredObject> walls)
-        => new(walls, toHashMap(WallMeasure.All.Choose(measure => walls
-            .Traverse(wall => wall.Surface.Plane(measure.Property).Map(plane => (wall.Surface, Plane: plane))).As()
-            .Bind(rows => AreaDistribution.Of(rows, measure.Lane).ToOption()).Map(spread => (measure, spread)))));
+        => new(walls, toHashMap(WallMeasure.All.Choose(measure =>
+            MeasuredSurface.Spread(walls.Map(static wall => wall.Surface), measure.Property, measure.Lane).ToOption().Map(spread => (measure, spread)))));
 
-    internal Option<IDistribution> Behind(MaterialDesign design, string field, field_lane lane)
-        => from step in design.Step(field)
-           from reading in step.Record<material_reading>()
-           from measure in WallMeasure.All.Find(measure => measure.Property == reading.property && measure.Lane == (int)lane)
-           from spread in Spreads.Find(measure)
-           select (IDistribution)spread;
+    internal Option<EmpiricalDistribution> Behind(material_property property, int lane)
+        => WallMeasure.All.Find(measure => measure.Property == property && measure.Lane == lane).Bind(measure => Spreads.Find(measure));
 
     internal bool Covers(Seq<ReachedSurface> reached)
         => Walls.Map(static wall => (wall.Path, wall.Faces)) == reached.Map(static row => (row.Placed.Path, row.Faces));
@@ -141,7 +136,7 @@ internal sealed class Building {
                None: () => Scopes.Clear(_colors) >> when(reading.Colors.IsSome, Told(static now => now with { Colors = None })).As())
            select unit;
 
-    private IO<Unit> Shown(Seq<MeasuredObject> walls, WallMeasure measure, AreaDistribution spread)
+    private IO<Unit> Shown(Seq<MeasuredObject> walls, WallMeasure measure, EmpiricalDistribution spread)
         => from colors in walls.Show(_document, measure.Property,
                new ColorScale.Continuous(measure.Scale, new ColorRamp.Mapped(Colourmaps.Viridis)).Fitted(new Interval(spread.ValueAt(Extremes), spread.ValueAt(1d - Extremes))), measure.Lane)
            from told in Told(now => now with { Colors = Some(colors) })

@@ -92,18 +92,8 @@ internal static class SkiaColors {
         }
         """, out _);
 
-    internal static bool ExceedsSrgb(Configuration gamut) {
-        RgbConfiguration standard = RgbConfiguration.StandardRgb;
-        RgbConfiguration rgb = gamut.Rgb;
-        return Outside(rgb.ChromaticityR) || Outside(rgb.ChromaticityG) || Outside(rgb.ChromaticityB);
-
-        bool Outside(Chromaticity at) => Side(standard.ChromaticityR, standard.ChromaticityG, at) < 0d
-            || Side(standard.ChromaticityG, standard.ChromaticityB, at) < 0d
-            || Side(standard.ChromaticityB, standard.ChromaticityR, at) < 0d;
-
-        static double Side(Chromaticity start, Chromaticity end, Chromaticity at)
-            => (end.X - start.X) * (at.Y - start.Y) - (end.Y - start.Y) * (at.X - start.X);
-    }
+    internal static bool ExceedsSrgb(Configuration gamut)
+        => System.Array.Exists(SKColorSpaceXyz.Concat(SKColorSpaceXyz.Srgb.Invert(), SpaceOf(gamut).ToColorSpaceXyz()).Values, static share => share < -1e-3f);
 
     internal static bool Matches(SKColorSpace space, SKColorSpaceXyz primaries, SKColorSpace profile)
         => SKColorSpace.Equal(space, profile) || (space.GammaIsLinear && profile.ToColorSpaceXyz() == primaries);

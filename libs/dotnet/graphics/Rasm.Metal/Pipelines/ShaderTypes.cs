@@ -212,9 +212,6 @@ public static partial class ShaderTypes {
 
     private static partial metal_attitude_parameters Parameters(this Attitude source);
 
-    [MapProperty(nameof(ClusterShape.KnotCount), nameof(metal_cluster_parameters.knot_count), Use = nameof(UnsignedCount))]
-    private static partial metal_cluster_parameters Parameters(this ClusterShape source);
-
     internal static metal_scatter_parameters Parameters(this PointScatter source, Func<Picture, metal_table_texture> bind) {
         Scatter places = source.Places;
         return new() {
@@ -234,9 +231,6 @@ public static partial class ShaderTypes {
     internal static metal_population_parameters Parameters(this PointPopulation source, Func<Picture, metal_table_texture> bind)
         => source.Clusters.Fold(new metal_population_parameters { elements = source.Elements.Parameters(bind) },
             (held, clusters) => held with { clusters = clusters.Places.Parameters(bind), cluster = clusters.Shape.Parameters() });
-
-    [UserMapping(Default = false)]
-    private static uint UnsignedCount(int value) => uint.CreateSaturating(value);
 
     [Description("A glitch with the fields its blocks follow, each read at the middle of a block in pixels")]
     internal static Fin<FieldChain<Picture>> Followed(this ProceduralField.DamagedSignal source, PixelExtent extent) {

@@ -129,7 +129,7 @@ public sealed record BackdropShape(Backdrop Backdrop, SKRect Frame, Corners Corn
                from visible in Visible(clip)
                let padded = padding is > 0f and < float.PositiveInfinity
                    && SKRect.Inflate(visible, padding, padding) is var reach && SpatialIndex.Finite(reach) ? reach : visible
-               let expanded = Filter.ExpandInput(Backdrop.Effects, padded)
+               let expanded = FilterEffect.ExpandInput(Backdrop.Effects, padded)
                select SpatialIndex.Finite(expanded) ? expanded : padded;
     }
 }
