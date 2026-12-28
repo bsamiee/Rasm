@@ -121,7 +121,7 @@ struct Piece {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto caches_of(id<MTL4CommandQueue> queue) -> NSMutableArray<NSMutableData*>* {
-    const SEL key = sel_registerName("schedulingCachesV2");
+    const SEL key = sel_registerName("schedulingCachesV3");
     @synchronized(queue) {
         NSMutableArray<NSMutableData*>* const found = objc_getAssociatedObject(queue, key);
         NSMutableArray<NSMutableData*>* const caches = found != nil ? found : [NSMutableArray new];
@@ -462,8 +462,11 @@ private:
             const auto frame = sent_.front();
             const auto left = frame->turn->left();
             const bool waits = behind >= remaining;
-            const auto until = waits && left > 0.0 ? deadline_after(left) : DISPATCH_TIME_NOW;
-            const bool completed = dispatch_group_wait(frame->returned, until) == 0 && (!frame->commit || dispatch_semaphore_wait(frame->ended, until) == 0);
+            const auto ready = [&](double seconds) {
+                const auto until = seconds > 0.0 ? deadline_after(seconds) : DISPATCH_TIME_NOW;
+                return dispatch_group_wait(frame->returned, until) == 0 && (!frame->commit || dispatch_semaphore_wait(frame->ended, until) == 0);
+            };
+            const bool completed = ready(waits ? left : 0.0) || (waits && ready(frame->turn->left()));
             std::ranges::for_each(std::views::repeat(frame, completed ? 1 : 0), land);
             return !completed && (waits || left <= 0.0)
                        ? failure(Cause::timed_out, std::format("the queue has not ended a command of this work after {} s, held by it or by what stands before it", pace_.timeout))
