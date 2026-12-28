@@ -256,6 +256,13 @@ internal static class ComparisonStrip {
 
     // --- [BANDS]
 
+    [Description("Grade of the band a person points at in the picture or among its buttons, or else of the one that is worn")]
+    internal static Option<EffectChain> Pointed(Workspace workspace, TestStrip strip, Option<Key> hovered) {
+        Key scope = Scope(strip.Comparison);
+        Seq<TestBand> bands = strip.Bands(workspace).Strict();
+        return (hovered.Bind(key => bands.Find(band => band.Id.Under(scope) == key)) || bands.Find(static band => band.Current)).Bind(static band => band.Chain);
+    }
+
     public static Option<Widget> Shown(WidgetState<Workspace> workspace, ViewportComparison styles)
         => from camera in workspace.Value.Picture.Viewer.Filter(_ => styles.Stands(workspace.Value)).Map(static viewer => viewer.Camera)
            from theme in workspace.Theme

@@ -9,7 +9,6 @@ using Darkroom.Output.Proofs;
 using Darkroom.Queue;
 using Darkroom.Styles;
 using Metal;
-using Rasm.Diagnostics;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Effects;

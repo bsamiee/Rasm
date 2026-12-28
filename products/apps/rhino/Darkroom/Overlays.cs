@@ -133,7 +133,7 @@ internal static class Overlays {
     public static Pane<Workspace> Focus { get; } = new(nameof(Focus), new Place.Floating(UnitPoint.Center) { Overlaps = true },
         static (workspace, _, session, theme) =>
             from proof in Proof(workspace, session)
-            from staged in Staged(workspace, session, theme, proof.Spot)
+            from staged in Staged(workspace, theme, session.Stage.Bounds, session.Stage.Regions.Filter(static region => region.Window.IsNone), proof.Spot)
             select Lead(staged.Bounds, proof.Edge, proof.Frame, staged.At, theme.Control / 2f)) {
         Width = Sizing.Fill,
         Height = Sizing.Fill,
@@ -149,12 +149,11 @@ internal static class Overlays {
            from spot in effect.Kind.Fine ? Some(workspace.View.Spot) : workspace.Picture.Reached(effect.Id)
            select (panel.Edge, control.Frame, spot);
 
-    [Description("Where a place of the picture stands in a viewport attached to the stage")]
-    private static Option<(SKRect Bounds, Vector2 At)> Staged(Workspace workspace, SessionView session, SolvedTheme theme, UnitPoint place)
-        => from at in session.Stage.Regions.Filter(static region => region.Window.IsNone).Choose(region =>
-               workspace.Picture.Projected(region.Key, place).Map(point => new Vector2(region.Frame.Left, region.Frame.Top)
-                   + point.Vector * new Vector2(region.Frame.Width, region.Frame.Height))).Head
-           let bounds = SKRect.Inflate(session.Stage.Bounds, -theme.Points(Gap.Float), -theme.Points(Gap.Float))
+    [Description("Where a place of the picture stands in the first of these viewports that shows it")]
+    private static Option<(SKRect Bounds, Vector2 At)> Staged(Workspace workspace, SolvedTheme theme, SKRect room, Seq<StageRegion> regions, UnitPoint place)
+        => from at in regions.Choose(region => workspace.Picture.Projected(region.Key, place).Map(point => new Vector2(region.Frame.Left, region.Frame.Top)
+               + point.Vector * new Vector2(region.Frame.Width, region.Frame.Height))).Head
+           let bounds = SKRect.Inflate(room, -theme.Points(Gap.Float), -theme.Points(Gap.Float))
            where bounds.Contains(at.X, at.Y)
            select (bounds, at);
 
@@ -223,7 +222,7 @@ internal static class Overlays {
         };
 
     public static Pane<Workspace> Loupe { get; } = new(nameof(Loupe), new Place.Pointer { Offset = new StyleLength(18f) },
-        static (workspace, state, session, _) => session.Spot.Bind(workspace.Picture.Projected).Bind(center => Lens(workspace, session, center, state.Format.Culture))) {
+        static (workspace, state, session, _) => session.Spot.Bind(workspace.Picture.Projected).Bind(center => Lens(workspace, session, state, center))) {
         Tier = Tier.Card,
         Width = s_lens.Width,
         Height = s_lens.Height,
@@ -231,11 +230,12 @@ internal static class Overlays {
     };
 
     [Description("The loupe over the place that is held, while the pointer is on a control or a control is dragged")]
-    public static Pane<Workspace> HeldLoupe { get; } = new(nameof(HeldLoupe), new Place.Floating(UnitPoint.Center) { Overlaps = true },
+    public static Pane<Workspace> HeldLoupe { get; } = new(nameof(HeldLoupe), new Place.Floating(UnitPoint.Center) { Region = Region.Active, Overlaps = true },
         static (workspace, state, session, theme) =>
             from away in Conversions.Present(session.Spot.Bind(workspace.Picture.Projected).IsNone, unit)
-            from staged in Staged(workspace, session, theme, workspace.View.Spot)
-            from lens in Lens(workspace, session, workspace.View.Spot, state.Format.Culture)
+            from region in session.Stage.Active
+            from staged in Staged(workspace, theme, SKRect.Intersect(region.Frame, region.Window.IfNone(session.Stage.Bounds)), Seq(region), workspace.View.Spot)
+            from lens in Lens(workspace, session, state, workspace.View.Spot)
             let apart = theme.Points(Gap.Group) + LensSide / 2f
             let right = staged.At.X + apart + LensSide / 2f <= staged.Bounds.Right
             let below = staged.At.Y + apart + LensSide / 2f <= staged.Bounds.Bottom
@@ -311,17 +311,18 @@ internal static class Overlays {
         };
     }
 
-    private static Option<View> Lens(Workspace workspace, SessionView session, UnitPoint center, CultureInfo culture)
+    [Description("A place of the picture in its own pixels. Over a strip it shows the band a person points at, there or among the buttons")]
+    private static Option<View> Lens(Workspace workspace, SessionView session, Snapshot<Workspace> state, UnitPoint center)
         => workspace.Picture.Frame.Map(frame => workspace.StackFor(session).Match<View>(
-            Succ: stack => {
-                PictureKind kind = workspace.Shown(session, stack);
-                return workspace.View.ViewportComparison.IsSome || workspace.View.CornerHeld || workspace.ShowsModel(session) || kind is PictureKind.Keyed { Against: CompareSide.Model }
-                    || (session.Tool == PanelInterface.Picture && !workspace.View.Plain && (workspace.View.Proof.Exists(static proof => proof is PicturePreview.Layer { Mode: LayerProof.Difference })
-                        || workspace.View.Tool.Exists(static tool => tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary)))
-                    ? new View.Text(Wording.Write(culture, "Rail.LoupeSingle")) { Role = TypeRole.Body, Style = StyleRole.Caption }
-                    : Magnified(workspace, frame, kind, center);
-            },
-            Fail: error => GradeRefusal(workspace, error, culture)));
+            Succ: stack => workspace.View.Held<PictureTool.Strip>().Filter(_ => session.Tool == PanelInterface.Picture).Match(
+                    Some: strip => ComparisonStrip.Pointed(workspace, strip.Bands, state.Hovered).Map<PictureKind>(static shown => new PictureKind.Graded(shown)),
+                    None: () => Some(workspace.Shown(session, stack)).Filter(kind => workspace.View.ViewportComparison.IsNone && !workspace.View.CornerHeld && !workspace.ShowsModel(session)
+                        && kind is not PictureKind.Keyed { Against: CompareSide.Model }
+                        && (session.Tool != PanelInterface.Picture || workspace.View.Plain || (!workspace.View.Proof.Exists(static proof => proof is PicturePreview.Layer { Mode: LayerProof.Difference })
+                            && !workspace.View.Tool.Exists(static tool => tool is PictureTool.Part or PictureTool.Vary)))))
+                .Map<View>(kind => Magnified(workspace, frame, kind, center))
+                .IfNone(() => new View.Text(Wording.Write(state.Format.Culture, "Rail.LoupeSingle")) { Role = TypeRole.Body, Style = StyleRole.Caption }),
+            Fail: error => GradeRefusal(workspace, error, state.Format.Culture)));
 
     private static View.Layers Magnified(Workspace workspace, GradedFrame frame, PictureKind kind, UnitPoint center) {
         Vector2 at = frame.Extent.Point(center.Vector);
