@@ -34,10 +34,10 @@ from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.transactions import unwrap
 from rasm.render.capture.color_origins import origin_space, output_origin
-from rasm.render.capture.files import exr_format
 from rasm.render.compositor_effects import Enabled
 from rasm.render.execution.render import RenderCall
 from rasm.render.execution.replay import COLOR_PASS, LayerPasses, Tile
+from rasm.render.formats import OutputFormat
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -154,7 +154,7 @@ def _graded(
             "render.compositor_precision": "FULL",
             "render.use_file_extension": False,
             "render.filepath": os.fsdecode(bpy.path.template_escape(str(target))),
-            **exr_format().members("render.image_settings"),
+            **OutputFormat.lossless().members("render.image_settings"),
         }
 
         def placed() -> Outcome[object]:

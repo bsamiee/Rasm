@@ -19,7 +19,6 @@ from rasm.compositing.operations.masks import luminance_group
 from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, effects_key, LayerStack, NodeSource, OWNERSHIP, RenderPass, settings, StackLayer, TITLE
 from rasm.compositing.stacks.recombination import Recombined, TermFilter
 from rasm.datablocks.rna.structs import bpy_type
-from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.conditions import switch
 from rasm.nodes.expressions.values import Expr, math, set_alpha
 from rasm.nodes.groups.definitions import group_input, NodeGroup
@@ -32,7 +31,7 @@ from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.files.nodes import FileItem, FileItems, OutputPorts, render_layer
 from rasm.render.formats import OutputFormat
-from rasm.render.view_layers.passes import lobe_group, PassFlags
+from rasm.render.view_layers.passes import PassFlags
 from rasm.render_jobs.outputs import Output
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -78,11 +77,11 @@ def stack_group(
         inside = msgspec.structs.replace(context, view_layer=view_layer)
         return catalog.find(type(entry.record)).bind(lambda effect: effect_group(effect, entry, inside, scope=scope).map(lambda group: (entry, effect, group)))
 
-    def built(groups: tuple[tuple[Grouped, ...], ...], luminance: NodeGroup, lobe: NodeGroup) -> Outcome[NodeGroup]:
+    def built(groups: tuple[tuple[Grouped, ...], ...], luminance: NodeGroup) -> Outcome[NodeGroup]:
         interface = Interface(inputs=(COLOR_INPUT, *FRAME_SOCKETS), outputs=(COLOR_RESULT,), panels=tuple(map(layer_panel, stack.layers, groups)))
-        return interface.resolved().bind(lambda resolved: _composed(stack, groups, context, offered, luminance, lobe, resolved, stack_file(uid) if files else None))
+        return interface.resolved().bind(lambda resolved: _composed(stack, groups, context, offered, luminance, resolved, stack_file(uid) if files else None))
 
-    return combined(accumulated(accumulated(grouped(layer, entry) for entry in layer.effects) for layer in stack.layers), luminance_group(context.config), lobe_group()).bind(built)
+    return combined(accumulated(accumulated(grouped(layer, entry) for entry in layer.effects) for layer in stack.layers), luminance_group(context.config)).bind(built)
 
 
 def layer_panel(layer: StackLayer, groups: tuple[Grouped, ...], /) -> InterfacePanel:
@@ -98,15 +97,7 @@ def layer_panel(layer: StackLayer, groups: tuple[Grouped, ...], /) -> InterfaceP
 
 
 def _composed(
-    stack: LayerStack,
-    groups: tuple[tuple[Grouped, ...], ...],
-    context: GroupContext,
-    offered: Mapping[Identifier, OutputPorts],
-    luminance: NodeGroup,
-    lobe: NodeGroup,
-    interface: Interface,
-    file: str | None,
-    /,
+    stack: LayerStack, groups: tuple[tuple[Grouped, ...], ...], context: GroupContext, offered: Mapping[Identifier, OutputPorts], luminance: NodeGroup, interface: Interface, file: str | None, /
 ) -> Outcome[NodeGroup]:
     scene, config, flags = context.scene, context.config, PassFlags.of()
     reads = {socket.key: group_input(socket) for socket in interface.input_sockets()}
@@ -134,7 +125,7 @@ def _composed(
                 return combined(port, source_node(layer, scene)).map(lambda port, node: node.at(*port))
             case Recombined(recombination=recombination) as source:
                 gained = msgspec.structs.replace(source, recombination=replace_controls(recombination, reads, layer.node))
-                return combined(filtered(gained), source_node(layer, scene)).bind(lambda terms, node: gained.recombined(node, ports, flags, lobe, terms, transparent=scene.render.film_transparent))
+                return combined(filtered(gained), source_node(layer, scene)).bind(lambda terms, node: gained.recombined(node, ports, flags, terms, transparent=scene.render.film_transparent))
 
     def through_effects(source: Expr, layer: StackLayer, held: tuple[Grouped, ...]) -> Expr:
         def step(color: Expr, row: Grouped) -> Expr:
@@ -188,18 +179,16 @@ def _composed(
             return msgspec.structs.replace(made, single=OWNERSHIP.single, saved=OWNERSHIP.persistence, graph=msgspec.structs.replace(made.graph, nodes={**frames, **nodes}))
 
         def filed(output: OutputFormat, name: str) -> Expr:
-
             parts = (
                 (COMPOSITE_PART, composite),
                 *(part for held in units for part in held.parts),
                 *((layer.composite_part, composite if held.composite is None else held.composite) for layer, held in zip(stack.layers, units, strict=True)),
             )
-            members: Mapping[str, Value] = {"directory": bpy.app.tempdir, "file_name": name, **output.members(("format",))}
             items = {str(index): part for index, part in enumerate(parts)}
             return Expr(
                 kind=bpy.types.CompositorNodeOutputFile,
                 inputs=tuple((key, term) for key, (_, term) in items.items()),
-                members=members,
+                members=output.file_output(bpy.app.tempdir, name),
                 content=Some(FileItems(items={key: FileItem(name=label, socket_type=DATA_TYPES[term.socket_type]) for key, (label, term) in items.items()})),
             )
 

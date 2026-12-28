@@ -9,14 +9,13 @@ import msgspec
 
 from rasm.compositing.operations.blending import keyed
 from rasm.nodes.expressions.values import Expr, Input, math, mix, set_alpha
-from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier, Unit
 from rasm.records.structs import Case
 from rasm.render.files.nodes import OutputPorts
-from rasm.render.view_layers.passes import EMISSION, ENVIRONMENT, Family, lobed, OCCLUSION, PassFlags, PassRequest
+from rasm.render.view_layers.passes import Family, PassFlags, PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -90,11 +89,11 @@ class Recombined(Case, frozen=True, kw_only=True):
         """Asks for every pass the sum reads, or for Cycles with light groups."""
         match self.recombination:
             case Lobes():
-                return PassRequest(layer=self.layer, passes=frozenset(flag.path for flag in flags.lobes | {EMISSION, ENVIRONMENT, OCCLUSION}))
+                return PassRequest(layer=self.layer, passes=frozenset(flag.path for flag in flags.lobes | {flags.emission, flags.environment, flags.occlusion}))
             case LightGroups():
                 return PassRequest(layer=self.layer, engines=frozenset({"CYCLES"}))
 
-    def recombined(self, render: Expr, offered: OutputPorts, flags: PassFlags, lobe: NodeGroup, filtered: TermFilter | None = None, *, transparent: bool = False) -> Outcome[Expr]:
+    def recombined(self, render: Expr, offered: OutputPorts, flags: PassFlags, filtered: TermFilter | None = None, *, transparent: bool = False) -> Outcome[Expr]:
         """Adds the terms up, each filtered before its gain, every control of the recombination reading its socket.
 
         Returns:
@@ -113,16 +112,18 @@ class Recombined(Case, frozen=True, kw_only=True):
             return Ok(sum(terms[1:], terms[0])) if terms else Error(Fault.of(Reason.ABSENT, tuple(offered), member=requested))
 
         def surfaces(held: Lobes) -> Outcome[Expr]:
-            families = {member: item_key(member.label.lower()) for member in Family}
-            lit = tuple(getattr(held, key).gained(cleaned(key, source, member)) for member, key in families.items() for source in lobed(flags.families[member], sockets, lobe).to_list())
-            direct = (("emission", EMISSION, held.emission), *(() if transparent else (("environment", ENVIRONMENT, held.environment),)))
+            families = {item_key(member.label.lower()): member for member in Family}
+            lit = accumulated(flags.lobed(member, sockets) for member in families.values()).map(
+                lambda found: tuple(getattr(held, key).gained(cleaned(key, light, member)) for (key, member), lobe in zip(families.items(), found, strict=True) for light in lobe.to_list())
+            )
+            direct = (("emission", flags.emission, held.emission), *(() if transparent else (("environment", flags.environment, held.environment),)))
             seen = accumulated(socket(flag.prop.name).map(lambda source: term.gained(cleaned(key, source))) for key, flag, term in direct)
 
             def occluded(light: Expr, others: tuple[Expr, ...], cover: Expr) -> Expr:
                 strength = math("MULTIPLY", held.occlusion.use, held.occlusion.strength)
                 return sum(others, mix(strength, light, cover, blend="MULTIPLY"))
 
-            return combined(total(lit, ", ".join(families.values())), seen, socket(OCCLUSION.prop.name).map(functools.partial(cleaned, "occlusion"))).map(occluded)
+            return combined(lit.bind(functools.partial(total, requested=", ".join(families))), seen, socket(flags.occlusion.prop.name).map(functools.partial(cleaned, "occlusion"))).map(occluded)
 
         match self.recombination:
             case Lobes() as lobes:

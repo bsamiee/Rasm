@@ -285,4 +285,4 @@ def rendered_as(scope: ExitStack, source: bpy.types.Scene, scene: bpy.types.Scen
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FrameFinished", "RenderCall", "private", "private_scenes", "render", "render_scope"]
+__all__ = ["FrameFinished", "RenderCall", "listening", "private", "private_scenes", "render", "render_scope", "rendered_as", "rendered_scenes"]

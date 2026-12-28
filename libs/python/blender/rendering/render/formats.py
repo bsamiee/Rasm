@@ -2,6 +2,8 @@
 
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager, ExitStack
+import os
+from pathlib import Path
 from types import MappingProxyType
 from typing import Final, Self
 
@@ -67,6 +69,22 @@ class OutputFormat(msgspec.Struct, frozen=True):
                 )
 
     @classmethod
+    def lossless(cls, space: str | None = None, /, *, layered: bool = False) -> Self:
+        """Returns the EXR that keeps every pixel as it is, with alpha and every view, in the working space of the scene or a linear space."""
+        return cls({
+            "media_type": "MULTI_LAYER_IMAGE" if layered else "IMAGE",
+            "file_format": "OPEN_EXR_MULTILAYER" if layered else "OPEN_EXR",
+            "color_mode": "RGBA",
+            "color_depth": "32",
+            "exr_codec": "ZIP",
+            "use_exr_interleave": False,
+            "use_preview": False,
+            "views_format": "MULTIVIEW",
+            "color_management": "FOLLOW_SCENE" if space is None else "OVERRIDE",
+            **({} if space is None else {"linear_colorspace_settings.name": space}),
+        })
+
+    @classmethod
     def stored(cls, settings: bpy.types.ImageFormatSettings, /) -> Self:
         """Reads every setting. A scene's linear color space is left out until Blender has set it up."""
         ready = (
@@ -125,6 +143,11 @@ class OutputFormat(msgspec.Struct, frozen=True):
     def members(self, owner: str, /) -> Mapping[str, Value]:
         """Returns the settings by data path from a struct that holds them at `owner`, such as `format` of a File Output node."""
         return {joined(owner, path): value for path, value in self.values.items()}
+
+    def file_output(self, folder: str | Path, name: str = "", /) -> Mapping[str, Value]:
+        """Returns the settings of a File Output node that writes this format to a folder, its file names starting with `name`. Braces in both stay as they are."""
+        directory, stem = (os.fsdecode(bpy.path.template_escape(os.fspath(part))) for part in (folder, name))
+        return {"directory": directory, "file_name": stem, **self.members("format")}
 
     @contextmanager
     def held(self, settings: bpy.types.ImageFormatSettings, /) -> Generator[Outcome[None]]:

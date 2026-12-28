@@ -38,9 +38,6 @@ from rasm.render.view_layers.selection import layer_of, rendered_layers
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-EMISSION, ENVIRONMENT, OCCLUSION, DEPTH = (
-    Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties[f"use_pass_{name}"]) for name in ("emit", "environment", "ambient_occlusion", "z")
-)
 ENGINE: Final = Descriptor.of(bpy.types.Scene, "render.engine", bpy.types.EnumProperty)
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -137,8 +134,11 @@ class CryptomatteKind(PassFlag):
 
 
 class PassFlags(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Writable pass flags with their defining RNA classes."""
+    """Pass flags a view layer has under the render engines installed, each with the RNA class that states it."""
 
+    emission, environment, occlusion, depth = (
+        Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties[f"use_pass_{name}"]) for name in ("emit", "environment", "ambient_occlusion", "z")
+    )
     every: tuple[tuple[type[BpyStruct], Descriptor], ...]
 
     @classmethod
@@ -174,12 +174,23 @@ class PassFlags(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Every family flag."""
         return frozenset(flag for slots in self.families.values() for flags in slots.values() for flag in flags)
 
+    def lobed(self, family: Family, offered: Mapping[str, Input], /, *, lighting: frozenset[LightSlot] = frozenset(LightSlot)) -> Outcome[Option[Expr]]:
+        """Adds up the light of a family from the passes a render offers by name, nothing where it offers neither direct nor indirect light."""
+        linked: dict[Identifier, Input] = {
+            slot: offered[name]
+            for slot, flags in self.families[family].items()
+            if slot in lighting or slot is LightSlot.COLOR
+            for names in (sorted({label(flag.prop.identifier.removeprefix("use_pass_")) for flag in flags}) + sorted({flag.prop.name for flag in flags}),)
+            if (name := next((candidate for candidate in names if candidate in offered), None)) is not None
+        }
+        return lobe_group().map(lambda group: Some(group.node(linked, "total"))) if linked.keys() & {LightSlot.DIRECT, LightSlot.INDIRECT} else Ok(NOTHING)
+
     def request(self, totals: Family, derived: Derived, ids: CryptomatteKind) -> "PassRequest":
         """Passes that the summed families, the derived layers and the ID kinds are built from."""
         lighting = derived.lighting
         flags = frozenset(kind.flag for kind in ids).union(
             *(flags for family, slots in self.families.items() for slot, flags in slots.items() if family in totals or slot in lighting or (lighting and slot is LightSlot.COLOR)),
-            {DEPTH} if derived & (Derived.DEPTH_MAP | Derived.INVERSE_DEPTH) else (),
+            {self.depth} if derived & (Derived.DEPTH_MAP | Derived.INVERSE_DEPTH) else (),
         )
         return PassRequest(passes=frozenset(flag.path for flag in flags))
 
@@ -248,18 +259,6 @@ def lobe_group() -> Outcome[NodeGroup]:
     )
     terms = {slot: group_input(slot, bpy.types.NodeSocketColor) for slot in LightSlot}
     return NodeGroup.of("lobe_total", interface, {"total": (terms[LightSlot.DIRECT] + terms[LightSlot.INDIRECT]) * terms[LightSlot.COLOR]}, bpy.types.CompositorNodeTree)
-
-
-def lobed(slots: Mapping[LightSlot, frozenset[Descriptor]], offered: Mapping[str, Input], group: NodeGroup, *, lighting: frozenset[LightSlot] = frozenset(LightSlot)) -> Option[Expr]:
-    """Places the lobe group over offered pass sockets, absent without a selected direct or indirect output."""
-    linked: dict[Identifier, Input] = {
-        slot: offered[name]
-        for slot, flags in slots.items()
-        if slot in lighting or slot is LightSlot.COLOR
-        for names in (sorted({label(flag.prop.identifier.removeprefix("use_pass_")) for flag in flags}) + sorted({flag.prop.name for flag in flags}),)
-        if (name := next((candidate for candidate in names if candidate in offered), None)) is not None
-    }
-    return Some(group.node(linked, "total")) if linked.keys() & {LightSlot.DIRECT, LightSlot.INDIRECT} else NOTHING
 
 
 def _engine_groups() -> dict[str, str]:
@@ -404,4 +403,4 @@ def located_matte(scene: bpy.types.Scene, matte: Matte, layer: Option[str] = NOT
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["EMISSION", "ENVIRONMENT", "OCCLUSION", "CryptomatteKind", "Derived", "Family", "PassFlags", "PassRequest", "add_used_passes", "denoising_guides", "enable_passes"]
+__all__ = ["CryptomatteKind", "Derived", "Family", "PassFlags", "PassRequest", "add_used_passes", "denoising_guides", "enable_passes"]

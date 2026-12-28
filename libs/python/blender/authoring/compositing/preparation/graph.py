@@ -42,11 +42,11 @@ from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit, unwrap
-from rasm.render.capture.files import exr_format, file_output
 from rasm.render.capture.slots import private_slot
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.execution.render import private, rendered_scenes
 from rasm.render.files.nodes import FileItem, FileItems
+from rasm.render.formats import OutputFormat
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -145,13 +145,13 @@ class StagedScene:
             Expr(
                 kind=bpy.types.CompositorNodeOutputFile,
                 inputs=(("image", neutral),),
-                members=file_output(directory, "", exr_format(linear.getName())),
+                members=OutputFormat.lossless(linear.getName()).file_output(directory),
                 content=Some(FileItems(items={"image": FileItem(name=name, socket_type="RGBA")})),
             ).keyed("capture_file"),
             Expr(
                 kind=bpy.types.CompositorNodeOutputFile,
                 inputs=tuple(terms.items()),
-                members=file_output(directory, f"{name}_geometry", exr_format(data.getName(), layered=True)),
+                members=OutputFormat.lossless(data.getName(), layered=True).file_output(directory, f"{name}_geometry"),
                 content=Some(FileItems(items={key: FileItem(name=key, socket_type="RGBA") for key in terms})),
             ).keyed("capture_file_geometry"),
         )
@@ -342,7 +342,7 @@ def captured_input(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffec
                 return (
                     FileItems(items={path.stem: FileItem(name=path.stem, socket_type="RGBA")})
                     .apply(target, namespace, None, selected)
-                    .bind(lambda _: write(target, file_output(path.parent, "", exr_format(linear.getName()))))
+                    .bind(lambda _: write(target, OutputFormat.lossless(linear.getName()).file_output(path.parent)))
                     .bind(lambda _: socket_at(target.inputs, 0))
                     .bind(lambda inlet: new_link(tree, socket, inlet))
                     .map(lambda _: None)
