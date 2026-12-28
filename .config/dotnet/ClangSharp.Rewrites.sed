@@ -1,3 +1,5 @@
+1s/^/#pragma warning disable CS1718\
+/
 /^ *\[DllImport\("",/,/;$/d
 /^ *\[DllImport\(/,/;$/s/^( *)public static extern /\1internal static extern /
 s/^( *(public|internal) static )(partial class )/\1unsafe \3/
