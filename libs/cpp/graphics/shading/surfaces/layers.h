@@ -46,15 +46,15 @@ struct Inner_wall {
 
 struct Shading_context {
     float3 view;
-    float ior = 1.0F;
-    metal::float3x3 variance = metal::float3x3(0.0F);
-    bool within = false;
-    bool walked = false;
-    Glints glints = {};
     float3 softened = float3(0.0F);
     Inner_wall inner = {};
-    shading_spectrum_samples spectrum = wavelength_bundle();
+    metal::float3x3 variance = metal::float3x3(0.0F);
+    Glints glints = {};
+    float ior = 1.0F;
     uint lane = wavelength_lanes;
+    shading_spectrum_samples spectrum = wavelength_bundle();
+    bool within = false;
+    bool walked = false;
 
     auto observer() const -> Seen_bundle {
         const auto sample = spectrum(0U);
@@ -869,7 +869,7 @@ private:
         [[gnu::always_inline]] auto lit(const Around around) const -> Seen_light {
             const auto covered = [&]() -> Seen_light {
                 const float3 normal = top.frame[2];
-                const auto received = [&](const Mirror_lobe lobe, const auto response) { return metal::any(response.color > 0.0F) ? around.received(lobe, response).radiance : float3(0.0F); };
+                const auto received = [&](const Mirror_lobe& lobe, const auto& response) { return metal::any(response.color > 0.0F) ? around.received(lobe, response).radiance : float3(0.0F); };
                 const auto turned = [&](const Incidence at) { return coverage * top.underside * top.lobe.evaluate(view * top.frame, at.inside * top.frame, at.radius).value; };
                 const auto again = [&](const Incidence at) { return at.density * repeating(at.inside * top.frame, refracted(at.inside, normal, index)); };
                 const float3 shown = received(top.lobe.shown(view * top.frame, top.frame), Light_response{own.reflected(), turned, float4(0.0F), 4.0F});

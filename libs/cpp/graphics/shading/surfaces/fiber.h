@@ -206,7 +206,7 @@ private:
 
             const float nearer = metal::precise::tanh(0.5F * M_PI_F / logistic_width());
             const float front = 0.5F + 0.5F * nearer * nearer;
-            const auto look = [&](const Look sum, const Mirror_lobe lobe, const float3 share) {
+            const auto look = [&](const Look& sum, const Mirror_lobe& lobe, const float3 share) {
                 const float3 through = share * passed(lobe.axis);
                 return Look{sum.radiance + contribution(through, [&] { return around.arriving(lobe); }), sum.through + through};
             };

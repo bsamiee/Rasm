@@ -893,7 +893,7 @@ struct Surroundings {
     }
 
     template <typename Response>
-    auto received(const Mirror_lobe lobe, const Response& response, const shading_fluorescence body = {}) const -> Received {
+    auto received(const Mirror_lobe& lobe, const Response& response, const shading_fluorescence body = {}) const -> Received {
         const Mirror_lobe shown = lobe.leaving();
         const auto around = [&] {
             const float3 mirrored = arriving(shown);
@@ -930,7 +930,7 @@ struct Occluded_surroundings {
     }
 
     template <typename Response>
-    auto received(const Mirror_lobe lobe, const Response& response, const shading_fluorescence body = {}) const -> Received {
+    auto received(const Mirror_lobe& lobe, const Response& response, const shading_fluorescence body = {}) const -> Received {
         const Foreground seen = front(lobe);
         const auto passed = [&](const Incidence at) { return seen.transmittance * response.value(at); };
         const Light_response passing{seen.transmittance * response.color, passed, response.metamerism, response.fewest, response.flashing};

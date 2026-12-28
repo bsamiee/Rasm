@@ -57,20 +57,20 @@ struct Surface_relief {
     Slope_moments base;
     Slope_moments coat;
     float2 spread_slope = float2(0.0F);
+    float2 drop_slope = float2(0.0F);
     float3 sky = float3(0.0F, 0.0F, 1.0F);
+    float4 wall = float4(0.0F);
+    float4 second_wall = float4(0.0F);
     float visibility = 1.0F;
     float coat_depth = 0.0F;
-    float4 wall = float4(0.0F);
     float wall_depth = 0.0F;
     float wall_share = 1.0F;
     float wall_from = 0.0F;
-    float4 second_wall = float4(0.0F);
     float second_wall_depth = 0.0F;
     float second_wall_share = 1.0F;
     float second_wall_from = 0.0F;
     float cavity = 0.0F;
     float front_glass = 0.0F;
-    float2 drop_slope = float2(0.0F);
     float drop_index = 1.0F;
 };
 
@@ -246,7 +246,7 @@ struct Lit_surface {
     }
 
     [[gnu::always_inline]] auto context(const float3 toward, const float exterior_ior) const -> Shading_context {
-        return {.view = toward, .ior = exterior_ior, .within = !front && !is_pane(), .walked = front && walks, .glints = glints, .softened = softened, .inner = inner};
+        return {.view = toward, .softened = softened, .inner = inner, .glints = glints, .ior = exterior_ior, .within = !front && !is_pane(), .walked = front && walks};
     }
 
     auto variance() const -> float {
