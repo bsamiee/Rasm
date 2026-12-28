@@ -52,6 +52,7 @@ struct Drawn_outlines {
         };
 
         const Path_tree outlines{tree};
+        const float seam = tree->seam;
         const Surface_location upright = place * float3(1.0F, -1.0F, 1.0F);
         const float2 squared(metal::length_squared(repeat[0]), metal::length_squared(repeat[1]));
         const bool2 repeated = squared > 0.0F;
@@ -62,13 +63,14 @@ struct Drawn_outlines {
             const int2 step = int2(uint2(middle % 3U, middle / 3U)) - 1;
             const float2 copy = repeat * (float2(step) - turns);
             const auto image = [&] {
-                const Path_place edge = outlines.nearest(moved(copy), Path_search{}, held.edge);
-                return edge.distance < held.edge.distance ? Image{copy, edge} : held;
+                const Path_place edge = outlines.nearest(moved(copy), Path_search{}, Path_place::beyond(held.edge.distance + seam));
+                const bool tied = metal::abs(edge.distance - held.edge.distance) <= seam;
+                return edge.found() && (tied ? edge.side < held.edge.side : edge.distance < held.edge.distance) ? Image{copy, edge} : held;
             };
             return metal::any(step != 0 && !repeated) ? held : image();
         });
         const field_nearest found = outlines.answer(moved(nearest.copy), nearest.edge);
-        return {Dual<2>(metal::min(found.distance, FLT_MAX), upright.differential(float3(found.direction))), found.distance < 0.0F ? found.source : uint(field_none), nearest.copy};
+        return {Dual<2>(metal::min(found.distance, FLT_MAX), upright.differential(float3(found.direction))), found.distance <= seam ? found.source : uint(field_none), nearest.copy};
     }
 };
 
