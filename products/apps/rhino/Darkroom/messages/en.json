@@ -128,6 +128,7 @@
     "Picture.Dimensions": "{width} × {height}",
     "Picture.EmptyHint": "Render this view to adjust its light and try a look.",
     "Picture.Opening": "Opening the picture…",
+    "Picture.View": "View",
     "Picture.OwnLook": "{view} prints with {look}. Changes here are for this view alone",
     "Picture.RenderHint": "Render this camera to see a source image and its render time.",
     "Picture.Materials": "Open Material Studio",

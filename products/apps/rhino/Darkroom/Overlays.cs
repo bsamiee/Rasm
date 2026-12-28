@@ -9,6 +9,7 @@ using Darkroom.Pictures;
 using Darkroom.Queue;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Commands;
@@ -372,13 +373,25 @@ internal static class Overlays {
 
     [Description("How the picture is looked at and what opens over it, stated once for the keyboard, the search and a macro")]
     internal static Seq<Row<Workspace>> Commands => [
-        Row.Of(static (Workspace workspace) => workspace.View.Plain).Styled(keys: Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None })),
+        Entry, Row.Of(static (Workspace workspace) => workspace.View.Plain).Styled(keys: Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None })),
         Row.Of(static (Workspace workspace) => workspace.View.Loupe).Styled(keys: Some<Shortcut>(new Shortcut.Held('z') { Modifiers = KeyModifiers.Option })),
         Row.Of<Workspace, Fraction>("Across", static workspace => Some(workspace.View.Spot.X), static (workspace, share) => At(workspace, new UnitPoint(share, workspace.View.Spot.Y))),
         Row.Of<Workspace, Fraction>("Down", static workspace => Some(workspace.View.Spot.Y), static (workspace, share) => At(workspace, new UnitPoint(workspace.View.Spot.X, share))),
         Row.Of(static (Workspace workspace) => workspace.View.Scope),
         Light.Row, Compare.Row, Levels.Row, Layers.Row, Frame.Row, .. Filmstrip.Commands, Done(LocalText.Culture) with { Shown = static workspace => workspace.View.Tool.IsSome },
     ];
+
+    [Description("The view a person works on, so a macro can grade one view alone")]
+    private static Field<Workspace, Option<Guid>> Entry
+        => new Field<Workspace, Option<Guid>>(new Property<Workspace, Option<Guid>>(new Key.Named(nameof(QueuedRender.View)), Wording.Write(LocalText.Culture, "Picture.View"), static workspace => Some(workspace.View.Entry)) {
+            Write = Some<Func<Workspace, Option<Guid>, Fin<Workspace>>>(static (workspace, entry) => workspace with {
+                View = entry.Match(Some: id => workspace.View.At(id, 0, atFrame: false), None: () => workspace.View with { Entry = None }) with { Pinned = None },
+            }),
+            Domain = static workspace => new Domain<Option<Guid>>.Offered([None, .. workspace.Queue.Entries.Map(static entry => Some(entry.Id))]),
+        }) {
+            Face = static (workspace, held) => new Item<Option<Guid>>(held.Bind(id => workspace.Queue.Entries.Find(entry => entry.Id == id)).Map(static entry => entry.Label)
+                .IfNone(static () => Wording.Write(LocalText.Culture, "Camera.Active"))),
+        }.Styled(control: ControlKind.Menu);
 
     [Description("Moves the held place by a pixel, or with Shift by all the loupe shows")]
     internal static Seq<Row<Workspace>> Steps => Seq((ConsoleKey.LeftArrow, "Rail.StepLeft", -Vector2.UnitX), (ConsoleKey.RightArrow, "Rail.StepRight", Vector2.UnitX),
