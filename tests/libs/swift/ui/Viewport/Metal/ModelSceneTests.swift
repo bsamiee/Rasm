@@ -56,17 +56,17 @@ private struct Stage {
         }
     }
 
-    func settled(_ scene: ModelScene, as style: ModelStyle, from eye: CameraPose? = nil) async throws -> (picture: any MTLTexture, frames: Int) {
-        let (session, ring, pose) = (ComputeEffectSession(device: device), try FrameRing(device: device, depth: .double), try eye ?? pose())
+    func settled(_ scene: ModelScene, as style: ModelStyle, from poses: [CameraPose]) async throws -> (picture: any MTLTexture, frames: Int) {
+        let (session, ring) = (ComputeEffectSession(device: device), try FrameRing(device: device, depth: .double))
         let output = try device.output(.rgba32, Self.pixels, Self.pixels)
         func drawn(after frames: Int) async throws -> Int {
-            var isRefining = false
+            var refining: [Bool] = []
             let ticket = try await ring.submit { graph throws(RenderingError) in
                 let frame = EffectFrame(covering: output, context: EffectContext(time: 0, destination: .extendedLinearSRGB))
-                isRefining = try scene.encode(style, from: pose, into: EffectTextures(destination: output, session: session), in: frame, graph: &graph)
+                refining = try poses.map { pose throws(RenderingError) in try scene.encode(style, from: pose, into: EffectTextures(destination: output, session: session), in: frame, graph: &graph) }
             }
             _ = try await ticket.completion()
-            return try await isRefining && frames < 64 ? drawn(after: frames + 1) : frames + 1
+            return try await refining.contains(true) && frames < 64 ? drawn(after: frames + 1) : frames + 1
         }
         return (output, try await drawn(after: 0))
     }
@@ -154,6 +154,17 @@ private func hours(of suns: Int) -> SurfaceAppearance {
         let (pipe, pane) = (try await stage.boxes([.zero]), try await stage.boxes([SIMD3(-1, 0, 2)], size: SIMD3(2, 1, 0.1)))
         let hits = try await stage.hits([ModelObject(id: 1, mesh: pipe), ModelObject(id: 2, mesh: pane)], at: x, through: ModelStyle(layers: [SurfaceLayers(objects: [2])]))
         #expect(hits.map(\.object) == seen)
+    }
+
+    @Test(arguments: [(-1.45, [.boundary], 0, 3), (-1.45, [], 0, 1), (-1.45, [.boundary], 2, 1), (-1, [.boundary], 0, nil)] as [(Double, viewport_line_flags, Double, Int?)])
+    func aClickNamesALineOfItsOwnWhereItIsDrawnAndInView(y: Double, kinds: viewport_line_flags, height: Double, object: Int?) async throws {
+        let stage = try Stage()
+        let wall = try await stage.boxes([SIMD3(-1, -2, -1.5)], size: SIMD3(2, 0.8, 1))
+        let grid = try await SurfaceMesh(positions: .double([SIMD3(-2, -1.5, 0), SIMD3(2, -1.5, 0)]), triangles: [], lines: [SIMD2(0, 1)], on: stage.device)
+        let objects = [ModelObject(id: 1, mesh: wall, transform: .moved(0, 0, height)), ModelObject(id: 3, mesh: grid)]
+        let hit = try await stage.hits(objects, at: 0.3, y, through: ModelStyle(lines: ModelLines([ModelPen(kinds)]))).first
+        #expect(hit?.object == object)
+        #expect(hit?.object != 3 || hit?.face == .line && simd_distance(hit?.position ?? .zero, SIMD3(0.3, -1.5, 0)) < 1e-6)
     }
 
     // --- [CUTS]
@@ -287,11 +298,12 @@ private func hours(of suns: Int) -> SurfaceAppearance {
         #expect(throws: RenderingError.self) { try refused.get() }
     }
 
-    @Test func twoCamerasInOneFrameEachShowTheirOwnView() async throws {
+    @Test(arguments: [2.0, 4_000_000]) func twoCamerasInOneFrameEachShowTheirOwnPlace(away: Double) async throws {
         let stage = try Stage()
-        let scene = ModelScene([ModelObject(id: 1, mesh: try await stage.boxes([.zero]), materials: [50])], materials: paints)
+        let box = try await stage.boxes([.zero])
+        let scene = ModelScene([ModelObject(id: 1, mesh: box, materials: [50]), ModelObject(id: 2, mesh: box, transform: .moved(away, 0, 0), materials: [60])], materials: paints)
         let (session, ring) = (ComputeEffectSession(device: stage.device), try FrameRing(device: stage.device, depth: .double))
-        let views = try [SIMD3<Double>.zero, SIMD3(2, 0, 0)].map { center in (pose: try stage.pose(around: center), output: try stage.device.output(.rgba32, Stage.pixels, Stage.pixels)) }
+        let views = try [SIMD3<Double>.zero, SIMD3(away, 0, 0)].map { center in (pose: try stage.pose(around: center), output: try stage.device.output(.rgba32, Stage.pixels, Stage.pixels)) }
         let ticket = try await ring.submit { graph throws(RenderingError) in
             _ = try views.map { pose, output throws(RenderingError) in
                 let frame = EffectFrame(covering: output, context: EffectContext(time: 0, destination: .extendedLinearSRGB))
@@ -300,8 +312,7 @@ private func hours(of suns: Int) -> SurfaceAppearance {
         }
         _ = try await ticket.completion()
         #expect(simd_distance(try stage.color(views[0].output, at: 0.56), SIMD3(1, 0, 0)) < 0.01)
-        #expect(simd_distance(try stage.color(views[1].output, at: -1.44), SIMD3(1, 0, 0)) < 0.01)
-        #expect(simd_distance(try stage.color(views[1].output, at: 0.56), .zero) < 0.01)
+        #expect(simd_distance(try stage.color(views[1].output, at: 0.56), SIMD3(0, 0, 1)) < 0.01)
     }
 
     @Test func aResizedViewFollowsAnObjectThatMovesChangesItsMaterialAndHides() async throws {
@@ -369,11 +380,12 @@ private func hours(of suns: Int) -> SurfaceAppearance {
 
     // --- [LIGHT]
 
-    @Test(arguments: [false, true]) func aStudyAsksForFramesUntilEverySunIsSpent(isWide: Bool) async throws {
+    @Test(arguments: [[true], [false], [true, false], [false, false]]) func aStudyAsksForFramesUntilEverySunIsSpentInEachView(areWide: [Bool]) async throws {
         let stage = try Stage()
         let floor = try await stage.boxes([SIMD3(-3.5, -3.5, -1)], size: SIMD3(7, 7, 1))
         let above = try #require(CameraPose(eye: SIMD3(0, 0, 3), target: .zero, up: SIMD3(0, 1, 0), lens: .fisheye(height: .pi)))
-        let study = try await stage.settled(ModelScene([ModelObject(id: 1, mesh: floor)]), as: ModelStyle(surface: hours(of: 20)), from: isWide ? above : nil)
+        let poses = try areWide.map { isWide in try isWide ? above : stage.pose() }
+        let study = try await stage.settled(ModelScene([ModelObject(id: 1, mesh: floor)]), as: ModelStyle(surface: hours(of: 20)), from: poses)
         #expect(study.frames == 3)
         #expect(simd_distance(try stage.color(study.picture, at: 0.06, 0.06), SIMD3(0, 0, 1)) < 0.01)
     }

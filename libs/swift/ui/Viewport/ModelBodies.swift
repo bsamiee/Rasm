@@ -61,11 +61,9 @@ struct ModelBodies: Sendable {
 
     var isOutlined: Bool { scene.objects.contains { object in !object.isHidden && object.mesh.edgeCount > 0 } }
 
-    func outlined() -> (rows: [viewport_body], topologies: [viewport_topology], totals: SIMD3<Int>) {
-        let drawn = zip(scene.objects, numbering.members).filter { object, _ in !object.isHidden && object.mesh.edgeCount > 0 }
-        let starts = drawn.map { object, _ in SIMD3(object.mesh.edgeCount, object.mesh.triangleCount, object.mesh.vertexCount) }.reductions(SIMD3<Int>.zero) { start, own in start &+ own }
-        let rows = drawn.map { object, member in Self.row(of: object, as: member, showing: nil, cut: object.cutMaterial.flatMap(scene.number) ?? UInt32(viewport_none), from: origin) }
-        return (rows, zip(drawn, starts).map { member, start in member.0.mesh.topology(after: start) }, starts[drawn.count])
+    func outline(of index: Int) -> viewport_body {
+        let object = scene.objects[index]
+        return Self.row(of: object, as: numbering.members[index], showing: nil, cut: object.cutMaterial.flatMap(scene.number) ?? UInt32(viewport_none), from: origin)
     }
 
     // --- [CHANGES]
@@ -83,8 +81,10 @@ struct ModelBodies: Sendable {
         }
     }
 
+    func moved(since earlier: Self) -> [Int]? { earlier.numbering == numbering && earlier.origin == origin ? Self.moved(from: earlier.scene, to: scene) : nil }
+
     func rows(changedSince earlier: Self?) -> Range<Int>? {
-        let moved = earlier.flatMap { earlier in earlier.numbering == numbering && earlier.origin == origin ? Self.moved(from: earlier.scene, to: scene) : nil }
+        let moved = earlier.flatMap { earlier in moved(since: earlier) }
         return switch (moved, moved?.first, moved?.last) {
         case (_, let first?, let last?):
             numbering.members[first].rows.lowerBound == numbering.members[last].rows.upperBound ? nil : numbering.members[first].rows.lowerBound..<numbering.members[last].rows.upperBound

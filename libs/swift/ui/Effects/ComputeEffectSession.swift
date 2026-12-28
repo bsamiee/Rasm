@@ -240,10 +240,9 @@ public final class ComputeEffectSession: Sendable {
         set { storage.held.withLock { state in storage.change(&state) { $0.isResident = newValue } } }
     }
 
-    public var needsFrame: Bool {
-        get { storage.held.withLock(\.needsFrame) }
-        set { storage.held.withLock { state in state.needsFrame = newValue } }
-    }
+    public func requestFrame() { storage.held.withLock { state in state.needsFrame = true } }
+
+    func takeFrameRequest() -> Bool { storage.held.withLock { state in exchange(&state.needsFrame, with: false) } }
 
     public var history: Int {
         get { storage.held.withLock(\.history) }
@@ -419,7 +418,7 @@ public final class ComputeEffectSession: Sendable {
 
     private var evolved: [Progress] { storage.held.withLock { state in state.evolved.compactMap { entry in entry.scope.starts(with: scope) ? entry.progress : nil } } }
 
-    public var isBehind: Bool { needsFrame || evolved.contains(where: \.isBehind) }
+    public var isBehind: Bool { evolved.contains(where: \.isBehind) }
 
     public func nextStep(before time: Double) -> Double? { evolved.compactMap { progress in progress.next(before: time) }.min() }
 

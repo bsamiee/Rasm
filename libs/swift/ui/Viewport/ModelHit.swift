@@ -12,6 +12,7 @@ public import simd
     public enum Face: Equatable, Sendable {
         case surface(slot: Int)
         case cut(plane: Int)
+        case line
     }
 
     public let object: ModelObject.ID
@@ -40,6 +41,38 @@ private struct Look {
             case nil: return nil
             }
         }
+    }
+}
+
+private struct Sightline {
+    private let start: SIMD3<Double>
+    private let pose: CameraPose
+    private let spread: Double
+    let toward: SIMD3<Double>
+
+    init(through look: Look, across pixels: Int) {
+        let middle = look.pose.point(at: look.corner + look.share / 2, aspect: Double(look.width) / Double(look.height))
+        let isParallel = look.pose.lens.isParallel
+        pose = look.pose
+        start = isParallel ? middle : look.pose.eye
+        toward = isParallel ? look.pose.forward : simd_normalize(middle - look.pose.eye)
+        spread = look.pose.lens.height * look.share.y / Double(pixels)
+    }
+
+    func depth(of place: SIMD3<Double>) -> Double { simd_dot(place - pose.eye, pose.forward) }
+
+    func pixels(to place: SIMD3<Double>) -> Double {
+        let offset = place - start
+        let pixel = spread * (pose.lens.isParallel ? 1 : depth(of: place))
+        return pixel > 0 ? simd_length(offset - toward * simd_dot(offset, toward)) / pixel : .infinity
+    }
+
+    func nearest(from first: SIMD3<Double>, to last: SIMD3<Double>) -> SIMD3<Double> {
+        let (line, offset) = (last - first, first - start)
+        let along = simd_dot(line, toward)
+        let square = simd_length_squared(line) - along * along
+        let share = square > 1e-12 * simd_length_squared(line) ? (along * simd_dot(toward, offset) - simd_dot(line, offset)) / square : 0
+        return first + line * min(max(share, 0), 1)
     }
 }
 
@@ -169,11 +202,32 @@ extension ModelScene {
                 _ = try await submission.completion()
                 let picked = planes.map { planes in PickedSamples(of: planes, from: pose, through: camera).nearest }
                 let isClearNearer = picked[1]?.depth ?? .infinity < picked[0]?.depth ?? .infinity
-                return [picked[0], isClearNearer ? picked[1] : nil].compactMap(\.self).compactMap { sample in
+                let solid = picked[0]?.depth ?? .infinity
+                let line = style.lines?.drawsLoose == true ? Self.line(among: found, in: look, across: side / PickedSamples.density, within: region) : nil
+                let drawn = line.flatMap { line in line.depth <= solid + 0.002 * abs(solid) ? line.hit : nil }
+                let faces = [picked[0], isClearNearer ? picked[1] : nil].compactMap(\.self).compactMap { sample in
                     bodies.object(holding: sample.identity.object).map { object, part in Self.hit(object, part: part, sample.identity, at: camera.world(sample.position), facing: sample.normal) }
                 }
+                return [drawn].compactMap(\.self) + faces
             }
         case nil: return []
+        }
+    }
+
+    private static func line(among objects: [ModelObject], in look: Look, across pixels: Int, within region: VisibleRegion) -> (hit: ModelHit, depth: Double)? {
+        let sight = Sightline(through: look, across: pixels)
+        let places = objects.filter { object in object.mesh.triangleCount == 0 }.flatMap { object in
+            object.mesh.segments.map { segment in
+                let (first, last) = (object.transform * SIMD4(segment.start, 1), object.transform * SIMD4(segment.end, 1))
+                return (object: object, place: sight.nearest(from: simd_make_double3(first), to: simd_make_double3(last)))
+            }
+        }
+        let nearest = places.filter { row in region.shows(BoundingBox([row.place])) }.map { row in (object: row.object, place: row.place, pixels: sight.pixels(to: row.place)) }.min { former, latter in
+            former.pixels < latter.pixels
+        }
+        return nearest.flatMap { row in
+            let hit = ModelHit(object: row.object.id, part: 0, face: .line, material: row.object.material(at: 0), position: row.place, normal: -sight.toward)
+            return row.pixels <= Double(pixels) / 2 - 1 ? (hit: hit, depth: sight.depth(of: row.place)) : nil
         }
     }
 

@@ -224,10 +224,11 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
     private func finish(_ draft: Draft, _ submission: GPUSubmission?) {
         let (active, attempt) = (draft.snapshot, draft.attempt)
         submission.map { submission in
+            let isUnfinished = session.takeFrameRequest() || session.isBehind
             let accepted = held.withLock { current in
                 requests.claim(attempt, during: current.schedule.encoding, for: active.content.cadence).map { claimed in
                     current.clock = draft.clock
-                    switch session.isBehind {
+                    switch isUnfinished {
                     case true: ()
                     case false: current.schedule.accept(claimed)
                     }
