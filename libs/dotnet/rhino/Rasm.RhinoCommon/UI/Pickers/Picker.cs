@@ -35,8 +35,8 @@ public static class Picker {
             .Use(doc => (StockDialog.Attended >> pick(bound, doc)).OnMainThread)
             .Map(static chosen => Some(chosen))
             | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<T>.None))) with {
-                Face = named is null ? Item.Of : held => new Item<T>(named(held)),
-            });
+            Face = named is null ? Item.Of : held => new Item<T>(named(held)),
+        });
 
     public static Field<TState, Picked<T>> InViewport<TState, T>(Expression<Func<TState, Picked<T>>> member, Func<RhinoDoc, IO<Picked<T>>> pick) where TState : notnull where T : notnull
         => Of(member, (_, doc) => IO.lift(() => Optional(EtoExtensions.WindowsFromDocument<Window>(doc).FirstOrDefault(static window => window.HasFocus)))

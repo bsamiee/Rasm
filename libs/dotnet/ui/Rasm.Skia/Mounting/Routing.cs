@@ -368,8 +368,10 @@ internal static class Routing {
         internal Mount Toggled(HitMap map, OpenedView view, Option<SKPoint> at) {
             (Openings next, Seq<IO<Unit>> dismissed) = mount.Laid.Openings.Toggled(mount.Laid.Openings.Layers(map), view, at);
             Mount focused = next.Open.ContainsKey(view.Anchor) switch {
-                true => mount with { Keys = mount.Keys.Refocused(Element(map, view.Anchor, view.Anchor)
-                    | (mount.Keys.Focused.Exists(focus => focus.StartsWith(view.Anchor)) ? Some(new Focus(view.Anchor)) : mount.Keys.Focus)) },
+                true => mount with {
+                    Keys = mount.Keys.Refocused(Element(map, view.Anchor, view.Anchor)
+                        | (mount.Keys.Focused.Exists(focus => focus.StartsWith(view.Anchor)) ? Some(new Focus(view.Anchor)) : mount.Keys.Focus))
+                },
                 false => mount,
             };
             return (focused with { Laid = focused.Laid with { Openings = next } }).WithEffects(dismissed).Handled;
