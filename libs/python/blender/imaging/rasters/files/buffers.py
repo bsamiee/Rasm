@@ -436,7 +436,7 @@ def pack_array(values: object, /) -> tuple[tuple[int, ...], str, bytes]:
     """
     match values:
         case numpy.ndarray():
-            return values.shape, values.dtype.str, imagecodecs.blosc2_encode(numpy.ascontiguousarray(values), typesize=values.itemsize)
+            return values.shape, values.dtype.str, bytes(imagecodecs.blosc2_encode(numpy.ascontiguousarray(values), typesize=values.itemsize))
         case _:
             raise NotImplementedError(type(values))
 

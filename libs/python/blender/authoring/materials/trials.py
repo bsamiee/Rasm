@@ -8,6 +8,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from functools import partial
 import math
+from pathlib import Path
 from typing import Final
 
 import bpy
@@ -305,7 +306,7 @@ def _repeated(look: Look, /) -> Outcome[_Laid]:
     def pictured(plane: Plane, /) -> Outcome[_Laid]:
         return repeating_texture(rgba(plane)).map(lambda texture: _Laid(texture, look.extent))
 
-    return (Ok(look.picture) if isinstance(look.picture, numpy.ndarray) else read_plane(look.picture, color=True)).bind(pictured)
+    return read_plane(look.picture, color=True).bind(pictured) if isinstance(look.picture, Path) else pictured(look.picture)
 
 
 def _draw_trial(state: tuple[_Laid, tuple[tuple[Matrix, TexturedTriangles], ...]], canvas: Canvas, /) -> None:

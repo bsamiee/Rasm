@@ -61,14 +61,17 @@ class PhotographColor(bpy.types.PropertyGroup):
     counts: Annotated[bool, bpy.props.BoolProperty(name="Counts", description="Belongs to the surface. Off leaves out what shows this color, as mortar, a car or the sky", default=True)]
 
 
+def _points(points: tuple[tuple[float, float], ...], definition: bpy.props._PropertyDeferred, /) -> bpy.props._PropertyDeferred:
+    """Declares a row of points on a photograph, each with two coordinates."""
+    definition.keywords.update(size=(len(points), 2), default=points, min=0.0, max=1.0)
+    return definition
+
+
 class MarkedPhotograph:
     """What of a photograph is the surface."""
 
     corners: Annotated[
-        tuple[tuple[float, float], ...],
-        bpy.props.FloatVectorProperty(
-            name="Surface", description="Corners of a rectangle on the surface", size=(4, 2), min=0.0, max=1.0, default=SurfacePart().corners, update=lambda held, _context: held.measure()
-        ),
+        Corners, _points(SurfacePart().corners, bpy.props.FloatVectorProperty(name="Surface", description="Corners of a rectangle on the surface", update=lambda held, _context: held.measure()))
     ]
     use_line: Annotated[
         bool,
@@ -77,8 +80,8 @@ class MarkedPhotograph:
         ),
     ]
     line: Annotated[
-        tuple[tuple[float, float], ...],
-        bpy.props.FloatVectorProperty(name="Line", size=(2, 2), min=0.0, max=1.0, default=((0.35, 0.5), (0.65, 0.5)), options={"HIDDEN"}, update=lambda held, _context: held.measure()),
+        tuple[tuple[float, float], tuple[float, float]],
+        _points(((0.35, 0.5), (0.65, 0.5)), bpy.props.FloatVectorProperty(name="Line", options={"HIDDEN"}, update=lambda held, _context: held.measure())),
     ]
     length: Annotated[
         float,

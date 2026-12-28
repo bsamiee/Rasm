@@ -276,8 +276,9 @@ def textured_program(*, clipped: bool) -> gpu.types.GPUShader:
     stage.smooth("VEC2", "place")
     stage.smooth("FLOAT", "lit")
     info = gpu.types.GPUShaderCreateInfo()
-    for slot, (kind, name) in enumerate((("VEC3", "position"), ("VEC2", "spot"), ("FLOAT", "light"))):
-        info.vertex_in(slot, kind, name)
+    info.vertex_in(0, "VEC3", "position")
+    info.vertex_in(1, "VEC2", "spot")
+    info.vertex_in(2, "FLOAT", "light")
     info.vertex_out(stage)
     info.fragment_out(0, "VEC4", "fragColor")
     for kind, name in (("MAT4", "ModelViewProjectionMatrix"), ("VEC2", "span"), ("FLOAT", "nearer"), ("BOOL", "srgbTarget")):
@@ -342,7 +343,10 @@ def textured_batch(faces: TexturedTriangles, /) -> gpu.types.GPUBatch:
     copies = textured_uploads()
     if (held := copies.get(faces)) is not None:
         return held
-    return copies.setdefault(faces, batch_for_shader(textured_program(clipped=False), "TRIS", {"position": faces.positions, "spot": faces.texture_coordinates, "light": faces.light}))
+    vertices = gpu.types.GPUVertBuf(textured_program(clipped=False).format_calc(), len(faces.positions))
+    for name, values in (("position", faces.positions), ("spot", faces.texture_coordinates), ("light", faces.light)):
+        vertices.attr_fill(name, memoryview(numpy.ascontiguousarray(values, numpy.float32)))
+    return copies.setdefault(faces, gpu.types.GPUBatch(type="TRIS", buf=vertices))
 
 
 def on_gpu(geometry: Geometry, /) -> tuple[gpu.types.GPUStorageBuf, int] | None:

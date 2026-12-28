@@ -427,8 +427,7 @@ class LaidMaterials:
 
     def save(self) -> Outcome[None]:
         """Keeps what was painted since with every material, for a file about to be saved, and gives a copy a record that names no image of its original."""
-        seq.iter(self.find)(bpy.data.materials)
-        return self._saved(None)
+        return accumulated(self.keep(material, laid.painted()) for material in bpy.data.materials if (laid := self.find(material)) is not None).map(lambda _: None)
 
     def notice(self, updates: tuple[bpy.types.DepsgraphUpdate, ...], /) -> Outcome[None]:
         """Hears a brush on any layer. Its strokes are kept once it rests, as a file saved by itself asks nobody."""
@@ -445,14 +444,11 @@ class LaidMaterials:
         if left > 0.0:
             return Ok(left)
         brushed, self._brushed = self._brushed, set()
-        return self._saved(brushed).map(lambda _: None)
+        touched = ((material, laid) for material, laid in self._live() if any(held in brushed for held in laid.layers.values()))
+        return accumulated(self.keep(material, laid.painted(brushed)) for material, laid in touched).map(lambda _: None)
 
     def _live(self) -> tuple[tuple[bpy.types.Material, _Laid], ...]:
         return tuple((material, self.held[material.session_uid]) for material in bpy.data.materials if material.session_uid in self.held)
-
-    def _saved(self, brushed: Container[IdReference[bpy.types.Image]] | None, /) -> Outcome[None]:
-        touched = ((material, laid) for material, laid in self._live() if brushed is None or any(held in brushed for held in laid.layers.values()))
-        return accumulated(self.keep(material, laid.painted(brushed)) for material, laid in touched).map(lambda _: None)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

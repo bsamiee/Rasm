@@ -307,7 +307,7 @@ def rig_place(call: Call) -> Outcome[Finished]:
 
     def lacking(lights: tuple[tuple[bpy.types.Object, Light], ...]) -> Iterator[tuple[Literal["WARNING"], str]]:
         """Tells what EEVEE leaves out of each light where the scene renders with it."""
-        shown = lights if call.context.scene is not None and call.context.scene.render.engine == "BLENDER_EEVEE" else ()
+        shown = lights if call.context.scene is not None and call.context.engine == "BLENDER_EEVEE" else ()
         return (("WARNING", f"EEVEE shows {item.name} without its {' and '.join(parts)}") for item, lamp in shown if (parts := eevee_omissions(lamp)))
 
     def placed(target: bpy.types.Object) -> Outcome[Finished]:
