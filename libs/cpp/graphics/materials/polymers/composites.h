@@ -126,7 +126,7 @@ struct Tow_lay {
         return cloth.ground(cell) ? !within.x : within.y;
     }
 
-    auto gaps(const Surface_location at) const -> Dual<2> {
+    auto gaps(const Surface_location& at) const -> Dual<2> {
         const auto along = [&](const int axis) __attribute__((always_inline)) {
             const Dual<2> turns = in_plane(at)[axis] / pitch[axis];
             const float width = metal::length(turns.slope);

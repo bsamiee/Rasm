@@ -680,13 +680,13 @@ MEANING("Section of a yarn at the place its path is measured from, or its mean o
     return by_reference([&]() __attribute__((always_inline)) -> Yarn_section {
         constexpr float thinnest = 0.1F;
         const Dual<2> seen = shown * smoothstep(0.0F, metal::max(thinnest * thickness, FLT_EPSILON), limit - path.lift + 0.5F * thickness);
-        const auto worn = [&] {
+        const auto worn = [&]() __attribute__((always_inline)) {
             const auto loosened = with<&material_yarn::looseness>(yarn, yarn.fiber.diameter > 0.0F ? metal::mix(yarn.looseness, 1.0F, loose.value) : yarn.looseness);
             const auto placed = with<&Yarn_path::radius, &Yarn_path::across, &Yarn_path::lift, &Yarn_path::limit>(
                 path, path.radius * (1.0F + splay * loose), path.across - metal::sign(yarn.twist) * swung, path.lift + sprung, limit);
             return yarn_section(loosened, placed, footprint, strip).covered(strip > 0.0F ? Dual<2>(seen.value) : seen);
         };
-        return seen.value > 0.0F ? worn() : Yarn_section{};
+        return seen.value > 0.0F ? by_reference(worn) : Yarn_section{};
     });
 }
 

@@ -97,7 +97,7 @@ struct Billet_place {
 
     const Surface_location face = held.stock.moved(held.stock.normal(), -held.taken.field());
     const bool laminated = billet.laminae.thickness > 0.0F && billet.laminae.thickness < billet.beds.thickness;
-    const auto etched = [&](const Surface_location cut) -> Etched_steel {
+    const auto etched = [&](const Surface_location& cut) -> Etched_steel {
         const Strata_point at = billet.restored(cut);
         const Layer bed = billet.bed(at, Layer_grading{});
         const Layer lamina = laminated ? billet.laminated(at, bed, Layer_grading{}).lamina : bed;

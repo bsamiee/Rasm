@@ -161,13 +161,10 @@ struct Formed_rows {
     auto shows(const uint2 pixel, const uint part) const -> bool { return held != 0UL && parts.read(pixel).x == part; }
 
     [[gnu::always_inline]] auto texel(const device material_part& part, const uint2 pixel) const -> material_texel {
-        return [&]<uint... Row>(metal::integer_sequence<uint, Row...>) {
-            const auto row = [&](const uint at) {
-                return (held >> at & 1UL) != 0UL ? rows.read(pixel, material_row_slice(held, at)) : reinterpret_cast<const device float4*>(&part.uniform_texel)[at];
-            };
-            const metal::array<float4, material_texel_rows> found{{row(Row)...}};
-            return reinterpret_cast<const thread material_texel&>(found);
-        }(metal::make_integer_sequence<uint, material_texel_rows>{});
+        const auto found = collected<material_texel_rows>([&](const uint at) {
+            return (held >> at & 1UL) != 0UL ? rows.read(pixel, material_row_slice(held, at)) : reinterpret_cast<const device float4*>(&part.uniform_texel)[at];
+        });
+        return reinterpret_cast<const thread material_texel&>(found);
     }
 };
 

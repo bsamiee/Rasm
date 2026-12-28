@@ -304,7 +304,7 @@ template <typename Rich>
                 const Dual<2> inside = 1.0F - apart * kept;
                 const float own = 1.0F - spread * mark.draw.y;
                 const float open = 1.0F - metal::powr(metal::saturate(through / metal::max(steep * mark.radius * own, FLT_MIN)), 1.0F / easing);
-                const auto sunk = [&] {
+                const auto sunk = [&]() __attribute__((always_inline)) {
                     const float sharp = 1.0F - blunted;
                     const auto pixel = placed(Dual_vector<2, 2>{}, metal::float2x2(metal::sqrt(sharp)));
                     const Dual<2> sunken = (1.0F - pixel.averaged(crowned(easing, true), inside - sharp * fine * kept)) * (steep * mark.radius * own * kept);
@@ -315,7 +315,7 @@ template <typename Rich>
                 const auto accepted = [&] { return clustering.accepted(middle, 2.0F * mark.radius, crowds) * rich(middle).value / richest; };
                 const bool touched = inside.value > -(window * metal::length(inside.slope) + grading);
                 const bool lands = (touched || open > 0.0F) && mark.draw.z < accepted();
-                const Impression met = lands && touched ? sunk() : before;
+                const Impression met = lands && touched ? by_reference(sunk) : before;
                 return lands && open > 0.0F ? with<&Impression::wall>(met, min(before.wall, (sqrt(max(apart, faintest)) - metal::sqrt(open)) * (mark.radius / slender))) : met;
             };
             const auto settled = [&](const Impression& before, const Impression& drawn, const Boolean_level level) __attribute__((always_inline)) -> Impression {

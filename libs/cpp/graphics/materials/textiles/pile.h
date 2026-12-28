@@ -159,7 +159,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
         const Dual<2> taken = with<&Dual<2>::value>(abraded, abraded.value + metal::dot(abraded.slope, there.point.xy - center));
         return max(taken, 0.0F) + max(worn.stated() ? planed(there, worn(there)) : Dual<2>(), 0.0F);
     };
-    const auto knots_left = [&](const Surface_location there) { return knot.height - (rubbed ? max(rubbed_off(there) - longest * tallest, 0.0F) : Dual<2>()); };
+    const auto knots_left = [&](const Surface_location& there) { return knot.height - (rubbed ? max(rubbed_off(there) - longest * tallest, 0.0F) : Dual<2>()); };
     const auto worked_at = [&](const float2 at, const float width) -> Cut {
         const Surface_location there = stock_at(at, width);
         const auto carved = [&]() -> Cut {
