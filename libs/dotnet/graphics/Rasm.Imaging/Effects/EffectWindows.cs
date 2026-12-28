@@ -101,8 +101,6 @@ public sealed record WindowedPicture(PixelExtent Extent, IRenderer Renderer, Eff
 
     private static readonly PixelContent s_numbers = new PixelContent.Values();
 
-    private Rectangle Whole => new(0, 0, Extent.Width, Extent.Height);
-
     [Description("Whether a picture is small enough to be drawn at once")]
     public static bool Fits(PixelExtent extent, IRenderer renderer)
         => (long)extent.Width * extent.Height <= DrawnPixels && extent.Width <= renderer.Largest.Width && extent.Height <= renderer.Largest.Height;
@@ -116,7 +114,7 @@ public sealed record WindowedPicture(PixelExtent Extent, IRenderer Renderer, Eff
            from name in IO.lift(static () => MemoryMarshal.Read<UInt128>(Guid.NewGuid().ToByteArray()))
            let sweeps = Sweeping(name, Atom(HashMap<UInt128, Seq<PixelFrame>>()))
            from settled in chain.Settled(Renderer, before => !before.Effects.Exists(static effect => effect.Runs) ? Read
-               : Through(before, Whole, static graph => Fin.Succ((Seq((graph.Root, graph.Context.Encoding)), unit))).Map(static through => through.Pictures[0]))
+               : Through(before, new Rectangle(0, 0, Extent.Width, Extent.Height), static graph => Fin.Succ((Seq((graph.Root, graph.Context.Encoding)), unit))).Map(static through => through.Pictures[0]))
            from planned in Planned(settled, sweeps)
            from chosen in IO.lift(choose(planned.Graph))
            from streams in IO.lift(planned.Windows.Streams(part, chosen.Pictures.Map(picture => Cut(picture.Pass, part).Content.Encoded(Some(picture.Encoding))).Strict(), (cell, window) =>
