@@ -94,20 +94,19 @@ auto planned(const imaging_edge_trace& trace, const scheduling_request& request)
 // --- [LINES]
 
 auto planned(const imaging_coherent_lines& lines, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(within_limits(lines, lines.width, lines.threshold, lines.softness, lines.coherence, lines.fill), within("structure.deviation", lines.structure.deviation, 0.0, 4096.0))
-        .transform([&] {
-            Plan plan{request, imaging_coherent_lines_role_drawing};
-            const auto content = plan.picture(scheduling_format_rgba16_float);
-            const auto picture = plan.supplied(imaging_coherent_lines_role_picture);
-            const auto given = plan.supplied(imaging_coherent_lines_role_form);
-            const auto along = given != Resource::none ? given : form(plan, {{.picture = picture}}, content, lines.structure);
-            const Record record{lines};
-            const auto response = plan.run({.function = "imaging_line_response", .cut = scheduling_axis_flags_all}, content, {.resources = {picture, along}, .records = {record}});
-            plan.output({.function = "imaging_line_joined", .cut = scheduling_axis_flags_all},
-                as_role(imaging_coherent_lines_role_drawing, plan.picture(scheduling_format_any)),
-                {.resources = {picture, response}, .records = {record}});
-            return plan;
-        });
+    return every(within_limits(lines, lines.width, lines.threshold, lines.softness, lines.coherence, lines.fill), within("structure.deviation", lines.structure.deviation, 0.0, 4096.0)).transform([&] {
+        Plan plan{request, imaging_coherent_lines_role_drawing};
+        const auto content = plan.picture(scheduling_format_rgba16_float);
+        const auto picture = plan.supplied(imaging_coherent_lines_role_picture);
+        const auto given = plan.supplied(imaging_coherent_lines_role_form);
+        const auto along = given != Resource::none ? given : form(plan, {{.picture = picture}}, content, lines.structure);
+        const Record record{lines};
+        const auto response = plan.run({.function = "imaging_line_response", .cut = scheduling_axis_flags_all}, content, {.resources = {picture, along}, .records = {record}});
+        plan.output({.function = "imaging_line_joined", .cut = scheduling_axis_flags_all},
+            as_role(imaging_coherent_lines_role_drawing, plan.picture(scheduling_format_any)),
+            {.resources = {picture, response}, .records = {record}});
+        return plan;
+    });
 }
 
 // --- [CONTOURS]
