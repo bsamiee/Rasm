@@ -1,5 +1,9 @@
 include(GNUInstallDirs)
 
+# --- [INCLUDE_ROOT] ---------------------------------------------------------------------
+
+set(include_root "${CMAKE_SOURCE_DIR}/libs/cpp")
+
 # --- [LANGUAGE_MODES] -------------------------------------------------------------------
 
 foreach(language IN ITEMS C OBJC)
@@ -46,7 +50,6 @@ endfunction()
 # --- [HEADERS]
 
 function(target_interface target)
-    set(root "${CMAKE_SOURCE_DIR}/libs/cpp")
     file(GLOB_RECURSE headers CONFIGURE_DEPENDS "*.h")
     file(GLOB_RECURSE kernels CONFIGURE_DEPENDS "*.metal")
     file(GLOB module CONFIGURE_DEPENDS module.modulemap "*.apinotes")
@@ -65,11 +68,11 @@ function(target_interface target)
         file(STRINGS module.modulemap excluded REGEX "^ *exclude header ")
         list(TRANSFORM excluded REPLACE "^[^\"]*\"([^\"]+)\"$" "${CMAKE_CURRENT_SOURCE_DIR}/\\1")
         list(REMOVE_ITEM headers ${excluded})
-        target_sources(${target} INTERFACE FILE_SET clang_module TYPE HEADERS BASE_DIRS "${root}" FILES ${module})
+        target_sources(${target} INTERFACE FILE_SET clang_module TYPE HEADERS BASE_DIRS "${include_root}" FILES ${module})
         set(importer "SHELL:-Xcc ${CMAKE_C${CMAKE_C_STANDARD}_STANDARD_COMPILE_OPTION}")
         target_compile_options(${target} INTERFACE "$<BUILD_INTERFACE:$<$<COMPILE_LANGUAGE:Swift>:${importer};-I${CMAKE_CURRENT_SOURCE_DIR}>>")
         if(NOT type STREQUAL SHARED_LIBRARY)
-            cmake_path(RELATIVE_PATH CMAKE_CURRENT_SOURCE_DIR BASE_DIRECTORY "${root}" OUTPUT_VARIABLE folder)
+            cmake_path(RELATIVE_PATH CMAKE_CURRENT_SOURCE_DIR BASE_DIRECTORY "${include_root}" OUTPUT_VARIABLE folder)
             target_compile_options(${target} INTERFACE "$<INSTALL_INTERFACE:$<$<COMPILE_LANGUAGE:Swift>:${importer}>>")
             target_include_directories(${target} INTERFACE "$<INSTALL_INTERFACE:$<$<COMPILE_LANGUAGE:Swift>:$<INSTALL_PREFIX>/${CMAKE_INSTALL_INCLUDEDIR}/${folder}>>")
         endif()
@@ -82,17 +85,16 @@ function(target_interface target)
         ${scope}
         FILE_SET HEADERS
         BASE_DIRS
-        "${root}"
+        "${include_root}"
         FILES
         ${headers}
     )
     if(kernels)
-        target_sources(${target} INTERFACE FILE_SET kernels TYPE SOURCES BASE_DIRS "${root}" FILES ${kernels})
+        target_sources(${target} INTERFACE FILE_SET kernels TYPE SOURCES BASE_DIRS "${include_root}" FILES ${kernels})
     endif()
 endfunction()
 
 function(included_headers result)
-    set(root "${CMAKE_SOURCE_DIR}/libs/cpp")
     set(readers ${ARGN})
     set(reached "")
     while(readers)
@@ -103,7 +105,7 @@ function(included_headers result)
             file(STRINGS "${reader}" lines REGEX "^[ \t]*#[ \t]*include[ \t]*\"[^\"]+[.]h(pp|xx)\"")
             foreach(line IN LISTS lines)
                 string(REGEX REPLACE "^[^\"]*\"([^\"]+)\".*$" "\\1" name "${line}")
-                foreach(header IN ITEMS "${folder}/${name}" "${root}/${name}")
+                foreach(header IN ITEMS "${folder}/${name}" "${include_root}/${name}")
                     cmake_path(IS_PREFIX CMAKE_CURRENT_SOURCE_DIR "${header}" owned)
                     if(owned AND EXISTS "${header}" AND NOT header IN_LIST reached AND NOT header IN_LIST included)
                         list(APPEND included "${header}")
@@ -118,7 +120,6 @@ function(included_headers result)
 endfunction()
 
 function(publish_headers target)
-    set(root "${CMAKE_SOURCE_DIR}/libs/cpp")
     get_property(type TARGET ${target} PROPERTY TYPE)
     get_property(kernels TARGET ${target} PROPERTY SOURCE_SET_kernels)
     foreach(kernel IN LISTS kernels)
@@ -144,7 +145,7 @@ function(publish_headers target)
             TYPE
             HEADERS
             BASE_DIRS
-            "${root}"
+            "${include_root}"
             FILES
             ${kernel_headers}
         )
@@ -155,7 +156,7 @@ function(publish_headers target)
         included_headers(private_headers ${units})
         list(REMOVE_ITEM private_headers ${ARGN} ${kernel_headers})
         if(private_headers)
-            target_sources(${target} PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS "${root}" FILES ${private_headers})
+            target_sources(${target} PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS "${include_root}" FILES ${private_headers})
         endif()
     endif()
 endfunction()
@@ -214,7 +215,7 @@ function(compose_library target)
     list(REMOVE_DUPLICATES headers)
     list(REMOVE_ITEM headers ${owned})
     if(headers)
-        target_sources(${target} INTERFACE FILE_SET components TYPE HEADERS BASE_DIRS "${CMAKE_SOURCE_DIR}/libs/cpp" FILES ${headers})
+        target_sources(${target} INTERFACE FILE_SET components TYPE HEADERS BASE_DIRS "${include_root}" FILES ${headers})
     endif()
 endfunction()
 
@@ -346,10 +347,9 @@ endfunction()
 # --- [INTERFACE_DIGEST]
 
 function(interface_digest target)
-    set(root "${CMAKE_SOURCE_DIR}/libs/cpp")
     get_property(source TARGET ${target} PROPERTY SOURCE_DIR)
     get_directory_property(project DIRECTORY "${source}" DEFINITION PROJECT_NAME)
-    cmake_path(RELATIVE_PATH source BASE_DIRECTORY "${root}" OUTPUT_VARIABLE package)
+    cmake_path(RELATIVE_PATH source BASE_DIRECTORY "${include_root}" OUTPUT_VARIABLE package)
     set(folder "${CMAKE_BINARY_DIR}/interface/${project}")
     set(interface_digest "${folder}/digest")
     set(interface_layout "${folder}/layout.metal")
@@ -364,7 +364,7 @@ function(interface_digest target)
         add_custom_command(
             OUTPUT "${interface_digest}" "${interface_layout}" "${interface_header}"
             COMMAND
-                "${CMAKE_COMMAND}" "-Dinterface_root=${root}" "-Dinterface_headers=${headers}" "-Dinterface_depfile=${folder}/dependencies"
+                "${CMAKE_COMMAND}" "-Dinterface_root=${include_root}" "-Dinterface_headers=${headers}" "-Dinterface_depfile=${folder}/dependencies"
                 "-Dinterface_output=${interface_digest};${interface_layout};${interface_header}"
                 "-Dinterface_content=@digest@;[[visible]] void layout_@digest@() {};#pragma once\\n\\nconstexpr unsigned long long ${constant} = 0x@digest@\\;" -P "${script}"
             DEPENDS "${headers}" "${script}"

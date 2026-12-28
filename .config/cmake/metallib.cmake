@@ -31,7 +31,7 @@ function(compile_metal units includes)
         add_custom_command(
             OUTPUT "${air}"
             COMMAND "${node}" "${driver}" "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${textures}" "${unit}" "${air}" "${arguments}"
-            DEPENDS "${unit}" "${metal_config}" ${driver_sources} ${texture_sources}
+            DEPENDS "${unit}" "${CMAKE_SOURCE_DIR}/${metal_config}" ${driver_sources} ${texture_sources}
             DEPFILE "${air}.d"
             COMMAND_EXPAND_LISTS
             VERBATIM
@@ -41,7 +41,7 @@ function(compile_metal units includes)
 endfunction()
 
 function(stamp_units units folder)
-    set(script "${CMAKE_SOURCE_DIR}/.config/cmake/digest.cmake")
+    set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/digest.cmake")
     list(TRANSFORM units REPLACE "^([^/].*)$" "${CMAKE_CURRENT_SOURCE_DIR}/\\1")
     add_custom_command(
         OUTPUT "${folder}/digest" "${folder}/layout.metal"
@@ -70,8 +70,8 @@ function(target_metallib target)
         set(released "$<CONFIG:Release>")
     endif()
 
-    set(metal_config "${CMAKE_SOURCE_DIR}/.config/metal.cfg")
-    set(metal_options --config .config/metal.cfg "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    set(metal_config .config/metal.cfg)
+    set(metal_options --config ${metal_config} "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
 
     # --- [COMPILATION]
 
@@ -133,7 +133,7 @@ function(target_metallib target)
         BYPRODUCTS "$<${released}:${output}sym>"
         COMMAND "${node}" "${driver}" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${output}" ${metal_options} -frecord-sources ${library_LINK_OPTIONS} -- ${air_files} ${linked}
         COMMAND "$<${released}:${xcrun};--sdk;macosx;metal-dsymutil;--flat;--remove-source;${output}>"
-        DEPENDS ${air_files} ${linked} "${metal_config}" ${driver_sources} ${codegen}
+        DEPENDS ${air_files} ${linked} "${CMAKE_SOURCE_DIR}/${metal_config}" ${driver_sources} ${codegen}
         COMMAND_EXPAND_LISTS
         VERBATIM
     )
