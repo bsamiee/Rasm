@@ -119,8 +119,8 @@ def shipped(made): (.symbolic = true) as $book | looks($book; .record as $record
     .record as $record | "\($record | ascii_downcase)_\(.name)" as $symbol | preset | if [.. | objects | .follows?, .responses?, .pictures? | select(. != null)] == [] and all($book.fields[$record][]; .pointer | not) then . + {$book, $record, $symbol} | made
         else "\($symbol) follows a field, or holds a picture or a pointer, so no constant states it\n" | stderr | empty end);
 
-def constants: [shipped(.symbol as $symbol | declared(.book; .record; $symbol) + {record, symbol, name, title, source})]
-    | (.[] | "PRESET \(.record) \(.symbol) = \(.text);" as $constant | if .before == [] then $constant else "#ifndef __METAL_VERSION__", .before[], $constant, "#endif" end),
+def constants: [shipped(.symbol as $symbol | declared(.book; .record; $symbol) + {record, symbol, name, title, source, stands: (.book.constants[.record][$symbol] != null)})]
+    | (.[] | select(.stands | not) | "PRESET \(.record) \(.symbol) = \(.text);" as $constant | if .before == [] then $constant else "#ifndef __METAL_VERSION__", .before[], $constant, "#endif" end),
       "#define \($ARGS.named.package | gsub("\\W+"; "_") | ascii_upcase)_PRESETS(APPLY) \(map("\\\n    APPLY(\(.record), \(.name), \(.title | tojson), \(.source | if . == null then "nullptr" else tojson end), \(.symbol))") | join(" "))";
 
 # --- [SWIFT]
