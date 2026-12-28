@@ -64,6 +64,11 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Shown_stage {
+    std::size_t surface;
+    std::size_t kiln;
+};
+
 struct Firing {
     const Definition* stage;
     Record_bytes made;
@@ -440,23 +445,30 @@ auto counted(const Unit_lists& lists, std::span<const std::uint32_t> molded, flo
 
 // --- [RECORDS]
 
-auto shown(const Graph& graph, std::size_t node_number) -> std::vector<std::size_t> {
+auto shown(const Graph& graph, std::size_t node_number) -> std::vector<Shown_stage> {
     struct Reached {
-        std::vector<bool> used;
-        std::vector<std::size_t> surfaces{};
+        std::vector<std::optional<std::size_t>> kilns;
+        std::vector<Shown_stage> surfaces{};
     };
 
     const auto count = graph.nodes.size();
     const auto step = [&](Reached held, std::size_t surface) {
         const auto& node = graph.nodes[surface - 1U];
-        const bool used = held.used[surface];
-        held.used[node.before] = held.used[node.before] || used;
-        held.used[node.second] = held.used[node.second] || used;
-        held.surfaces.insert(held.surfaces.end(), used ? 1U : 0U, surface);
+        const auto visit = [&](std::size_t kiln) {
+            const auto next = node.stage == "material_fired_clay" ? surface : kiln;
+            const auto follow = [&](std::size_t input) {
+                const auto other = held.kilns[input].value_or(0U);
+                held.kilns[input] = other > 0U && next > 0U ? std::min(other, next) : std::max(other, next);
+            };
+            follow(node.before);
+            follow(node.second);
+            held.surfaces.push_back({surface, kiln});
+        };
+        std::ranges::for_each(held.kilns[surface], visit);
         return held;
     };
-    Reached start{.used = std::vector<bool>(count + 1U)};
-    start.used[node_number != 0U ? node_number : count] = true;
+    Reached start{.kilns = std::vector<std::optional<std::size_t>>(count + 1U)};
+    start.kilns[node_number != 0U ? node_number : count] = 0U;
     return std::ranges::fold_left(std::views::iota(1UZ, count + 1U) | std::views::reverse, std::move(start), step).surfaces;
 }
 
@@ -649,10 +661,10 @@ auto extent_of(const Set_units& found, const material_set_unit& unit, std::size_
 auto layout_record(const material_design& design, std::span<const material_node> given, std::uint32_t object, std::size_t node, const std::function<bool(std::string_view)>& published)
     -> std::expected<Layout_record, Failure> {
     const auto& graph = design.graph;
+    const auto fields = stated_fields(graph);
     const auto laid = [&](const Node& held, std::size_t surface, const Followed_stage& followed) -> std::expected<std::optional<Layout_record>, Failure> {
         const auto kernels = [](const Part& part) static { return part.definition->name + "_units"; };
         const auto& stage = *design.catalog->record(held.stage);
-        const auto fields = stated_fields(graph);
         return settled(fields, followed.settled, held.made).transform([&](const Record_bytes& made) {
             const auto parts = parts_of(stage, made, {}, {});
             const auto layout = std::ranges::find_if(parts, [&](const Part& part) { return std::invoke(published, kernels(part) + "_listed"); });
@@ -687,17 +699,24 @@ auto layout_record(const material_design& design, std::span<const material_node>
     const auto searched = [&](const Built& built) {
         return followed_stages(graph)
             .and_then([&](const std::vector<Followed_stage>& followed) {
-                const auto first = [&](std::optional<Layout_record> held, std::size_t surface) {
+                const auto first = [&](std::optional<Layout_record> held, Shown_stage stage) -> std::expected<std::optional<Layout_record>, Failure> {
                     const auto earlier = [&] {
-                        return laid(built.nodes[surface - 1U], surface, followed[surface - 1U]).transform([&](std::optional<Layout_record> found) {
+                        const auto index = stage.surface - 1U;
+                        return laid(built.nodes[index], stage.surface, followed[index]).and_then([&](std::optional<Layout_record> found) -> std::expected<std::optional<Layout_record>, Failure> {
                             const auto fired = [&] {
-                                found->firing = Firing{.stage = held->stage, .made = std::move(held->made)};
-                                return std::move(found);
+                                const auto& kiln = built.nodes[stage.kiln - 1U];
+                                const auto& definition = *design.catalog->record(kiln.stage);
+                                return settled(fields, followed[stage.kiln - 1U].settled, kiln.made).transform([&](Record_bytes made) {
+                                    found->firing = Firing{.stage = &definition, .made = std::move(made)};
+                                    return std::move(found);
+                                });
                             };
-                            return !held ? std::move(found) : !found ? std::move(held) : held->stage->name == "material_fired_clay" ? fired() : std::move(found);
+                            return found && found->divided() && stage.kiln != 0U && found->stage->name != "material_fired_clay"
+                                       ? fired()
+                                       : std::expected<std::optional<Layout_record>, Failure>{found ? std::move(found) : std::move(held)};
                         });
                     };
-                    return (held ? held->divided() : node != 0U && surface != node) ? std::expected<std::optional<Layout_record>, Failure>{std::move(held)} : earlier();
+                    return (held ? held->divided() : node != 0U && stage.surface != node) ? std::expected<std::optional<Layout_record>, Failure>{std::move(held)} : earlier();
                 };
                 return data::outcomes::fold(shown(graph, node), std::optional<Layout_record>{}, first);
             })
