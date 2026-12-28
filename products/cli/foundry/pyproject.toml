@@ -10,16 +10,15 @@ import-namespaces = ["rasm"]
 requires-python   = ">=3.15"
 
 dependencies = [
-    "anyio>=4.16.0",             # Worker processes running each face of a set in parallel
-    "expression",                # Results and options of every module
-    "fonttools",                 # UFO reader of an ornament face's mapped code points
-    "msgspec",                   # Declaration, report, and stamp records with TOML and JSON codecs
-    "opentype-sanitizer>=9.2.0", # OTS acceptance of a built binary
-    "packaging>=26.4",           # Requirement markers the installed dependency closure walks, each evaluated against its requester's whole extras set from 26.4
-    "rasm-cli",                  # Process settings, results as JSON lines, fault exit statuses, and each invocation inside the telemetry scope
-    "rasm-records",              # Fault results, record files, and atomic writes
-    "rasm-typography",           # Face construction, compilation, shaping approvals, and requirement checks
-    "ufoLib2",                   # Width classes a declared face table names and the UFO source a family alignment rewrites
+    "anyio>=4.16.0",   # Worker processes running each face of a set in parallel
+    "expression",      # Results and options of every module
+    "fonttools",       # UFO reader of an ornament face's mapped code points
+    "msgspec",         # Declaration, report, and stamp records with TOML and JSON codecs
+    "packaging>=26.4", # Requirement markers the installed dependency closure walks, each evaluated against its requester's whole extras set from 26.4
+    "rasm-cli",        # Process settings, results as JSON lines, fault exit statuses, and each invocation inside the telemetry scope
+    "rasm-records",    # Fault results, record files, and atomic writes
+    "rasm-typography", # Face construction, compilation, shaping approvals, and requirement checks
+    "ufoLib2",         # Width classes a declared face table names and the UFO source a family alignment rewrites
 ]
 
 [project.scripts]

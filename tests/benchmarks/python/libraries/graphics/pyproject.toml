@@ -5,7 +5,6 @@ name    = "rasm-bench-graphics"
 version = "0.1.0"
 
 dependencies = [
-    "expression",
     "fonttools",           # TrueType reads of constructed builds
     "msgspec",
     "pytest",

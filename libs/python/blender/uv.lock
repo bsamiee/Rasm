@@ -1484,6 +1484,7 @@ dependencies = [
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-host", extra = ["addons", "bench"] },
     { name = "rasm-blender-nodes" },
+    { name = "rasm-records" },
     { name = "rasm-testing", extra = ["arrays"] },
 ]
 
@@ -1584,7 +1585,6 @@ dependencies = [
     { name = "rasm-blender-blend-files" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-image-data" },
-    { name = "rasm-blender-lights" },
     { name = "rasm-blender-nodes" },
     { name = "rasm-blender-render" },
     { name = "rasm-rasters" },
@@ -1844,9 +1844,7 @@ version = "0.1.0"
 source = { virtual = "../../../tests/products/apps/blender/darkroom" }
 dependencies = [
     { name = "anyio" },
-    { name = "colour-science" },
     { name = "expression" },
-    { name = "hypothesis" },
     { name = "msgspec" },
     { name = "numpy" },
     { name = "opencolorio" },
@@ -2076,7 +2074,6 @@ source = { editable = "../graphics/solvers" }
 dependencies = [
     { name = "expression" },
     { name = "msgspec" },
-    { name = "numpy" },
     { name = "rasm-bindings" },
     { name = "rasm-records" },
 ]
