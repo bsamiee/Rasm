@@ -401,7 +401,7 @@ Without a judge, `mahak` draws what is left to draw and prints how far the textu
 - Still, clip or GIF, folder with the pictures or the maps of one thing, capture manifest, or title in a `--library`
 - Comparison list, a JSON array of `{"name": NAME, "candidate": WORD, "reference": WORD}` with paths that start at the list. A folder stands for the `comparisons.json` in it, and `stone#granite` for one row. A row holds a `candidate`, a design by its stages, or what a [manifest](#062-manifests) states
 - Presets (`material_weave/denim`) and design JSON of materials and prints, formed by the native library at `--source`. Blender draws them on this machine, or on those `--worker` reaches
-- Print designs with `variants` are drawn once for each, `{"variants": {"Dürer": {"edits": {"formed.0.file": "durer.tif"}}}}`. Each sheet is a specimen of its own, and photographs of several sheets are shared out among them. `prints.json#Dürer` takes one variant of any design
+- Print designs with `variants` are drawn once for each, `{"variants": {"Dürer": {"edits": {"formed.0.file": "durer.tif"}}}}`. Each sheet is a specimen of its own, and photographs of several sheets are shared out among them in order, the first sheet beside the first real one. `prints.json#Dürer` takes one variant of any design
 
 [KNOWN]: What a person knows of a picture or of all in a folder stands behind its name after `#`, by commas. A manifest or a map set takes it for what it leaves out.
 

@@ -17,18 +17,6 @@
             }
         ],
         "variants": {
-            "La Tour": {
-                "edits": {
-                    "formed.0.file": "pictures/la-tour.jpg",
-                    "formed.0.width": 0.121,
-                    "formed.1.process.stock": "laid",
-                    "formed.1.plates.black.ink": "bone_black",
-                    "formed.1.plates.black.screen.ruling": 62,
-                    "formed.1.sheet.paper.size": [0.133, 0.1635],
-                    "formed.1.sheet.paper.plate_mark.size": [0.124, 0.1516],
-                    "formed.1.impression": 0
-                }
-            },
             "Caravaggio": {
                 "edits": {
                     "formed.0.file": "pictures/caravaggio.jpg",
@@ -38,19 +26,7 @@
                     "formed.1.plates.black.screen.ruling": 55,
                     "formed.1.sheet.paper.size": [0.158, 0.2085],
                     "formed.1.sheet.paper.plate_mark.size": [0.1468, 0.1938],
-                    "formed.1.impression": 1
-                }
-            },
-            "Gentileschi": {
-                "edits": {
-                    "formed.0.file": "pictures/gentileschi.jpg",
-                    "formed.0.width": 0.1975,
-                    "formed.1.process.stock": "laid",
-                    "formed.1.plates.black.ink": "vine_black",
-                    "formed.1.plates.black.screen.ruling": 58,
-                    "formed.1.sheet.paper.size": [0.217, 0.1659],
-                    "formed.1.sheet.paper.plate_mark.size": [0.2005, 0.1445],
-                    "formed.1.impression": 2
+                    "formed.1.impression": 0
                 }
             },
             "Vouet": {
@@ -62,7 +38,7 @@
                     "formed.1.plates.black.screen.ruling": 70,
                     "formed.1.sheet.paper.size": [0.112, 0.1414],
                     "formed.1.sheet.paper.plate_mark.size": [0.1049, 0.1318],
-                    "formed.1.impression": 3
+                    "formed.1.impression": 1
                 }
             },
             "Ter Borch": {
@@ -74,19 +50,7 @@
                     "formed.1.plates.black.screen.ruling": 82,
                     "formed.1.sheet.paper.size": [0.0876, 0.1062],
                     "formed.1.sheet.paper.plate_mark.size": [0.0827, 0.0993],
-                    "formed.1.impression": 4
-                }
-            },
-            "Rembrandt": {
-                "edits": {
-                    "formed.0.file": "pictures/rembrandt.jpg",
-                    "formed.0.width": 0.084,
-                    "formed.1.process.stock": "cotton_rag",
-                    "formed.1.plates.black.ink": "lampblack",
-                    "formed.1.plates.black.screen.ruling": 76,
-                    "formed.1.sheet.paper.size": [0.0923, 0.1128],
-                    "formed.1.sheet.paper.plate_mark.size": [0.087, 0.1054],
-                    "formed.1.impression": 5
+                    "formed.1.impression": 2
                 }
             },
             "Strozzi": {
@@ -98,6 +62,42 @@
                     "formed.1.plates.black.screen.ruling": 88,
                     "formed.1.sheet.paper.size": [0.0883, 0.1267],
                     "formed.1.sheet.paper.plate_mark.size": [0.0834, 0.1198],
+                    "formed.1.impression": 3
+                }
+            },
+            "La Tour": {
+                "edits": {
+                    "formed.0.file": "pictures/la-tour.jpg",
+                    "formed.0.width": 0.121,
+                    "formed.1.process.stock": "laid",
+                    "formed.1.plates.black.ink": "bone_black",
+                    "formed.1.plates.black.screen.ruling": 62,
+                    "formed.1.sheet.paper.size": [0.133, 0.1635],
+                    "formed.1.sheet.paper.plate_mark.size": [0.124, 0.1516],
+                    "formed.1.impression": 4
+                }
+            },
+            "Gentileschi": {
+                "edits": {
+                    "formed.0.file": "pictures/gentileschi.jpg",
+                    "formed.0.width": 0.1975,
+                    "formed.1.process.stock": "laid",
+                    "formed.1.plates.black.ink": "vine_black",
+                    "formed.1.plates.black.screen.ruling": 58,
+                    "formed.1.sheet.paper.size": [0.217, 0.1659],
+                    "formed.1.sheet.paper.plate_mark.size": [0.2005, 0.1445],
+                    "formed.1.impression": 5
+                }
+            },
+            "Rembrandt": {
+                "edits": {
+                    "formed.0.file": "pictures/rembrandt.jpg",
+                    "formed.0.width": 0.084,
+                    "formed.1.process.stock": "cotton_rag",
+                    "formed.1.plates.black.ink": "lampblack",
+                    "formed.1.plates.black.screen.ruling": 76,
+                    "formed.1.sheet.paper.size": [0.0923, 0.1128],
+                    "formed.1.sheet.paper.plate_mark.size": [0.087, 0.1054],
                     "formed.1.impression": 6
                 }
             },
