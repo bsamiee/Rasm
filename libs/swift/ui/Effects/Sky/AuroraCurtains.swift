@@ -53,7 +53,7 @@ public import ShadingLayout
                 var aurora = unsafe effect_aurora()
                 unsafe (aurora.way, aurora.way_count, aurora.curtains) = (places.baseAddress, UInt32(clamping: places.count), form)
                 unsafe (aurora.green, aurora.red, aurora.nitrogen) = (packed_float3(green), packed_float3(red), packed_float3(nitrogen))
-                unsafe (aurora.seconds, aurora.seed) = (time, .init(seed: Int32(bitPattern: seed), stream: "sky"))
+                unsafe (aurora.seconds, aurora.seed) = (time, .init(seed: seed, stream: "sky"))
                 unsafe (aurora.axis, aurora.radius) = (packed_float3(axis), radius)
                 unsafe aurora.area =
                     current.map { current in

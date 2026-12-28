@@ -123,12 +123,12 @@ internal import simd
 
     private func members(of field: effect_star_field, in frame: EffectFrame) -> [FieldMember<effect_star_field>] {
         let side = Float(min(frame.bounds.width, frame.bounds.height))
-        func clouds(_ draw: UInt32) -> Field {
+        func clouds(_ use: UInt32) -> Field {
             let wavelength = Float(max(cloudSize.isFinite ? cloudSize : 0, 0.001)) * side
             var noise = field_noise()
             noise.place = field_placement(basis: .site, origin: .init(x: Float(frame.bounds.width) / 2, y: Float(frame.bounds.height) / 2, z: 0), turn: .init())
             noise.wavelength = .init(x: wavelength, y: wavelength, z: 0)
-            (noise.basis, noise.seed) = (.perlin, stars.seed &+ draw)
+            (noise.basis, noise.seed) = (.perlin, field.stars.seed.use(use).hashed)
             noise.octaves = metal_octaves_parameters(detail: Float(max(cloudOctaves.isFinite ? cloudOctaves : 1, 1) - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
             return Field(noise)
         }

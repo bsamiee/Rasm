@@ -44,6 +44,8 @@ public struct FieldPreview: DrawnEffect {
 // --- [MASKS]
 
 extension Following {
+    private static let stream = "mask"
+
     public static let highlights = Self.light(0.8...1, softness: 0.2)
     public static let shadows = Self.light(0...0.2, softness: 0.2)
 
@@ -69,7 +71,7 @@ extension Following {
         noise.place.basis = .side
         noise.wavelength = .init(x: wavelength, y: wavelength, z: 0)
         noise.drift = .init(x: Float(drift.dx), y: Float(drift.dy), z: 0)
-        noise.seed = seed
+        noise.seed = metal_seed_parameters(seed: seed, stream: Self.stream).hashed
         noise.basis = .perlin
         noise.octaves = metal_octaves_parameters(detail: Float(min(max(octaves, 1), 8) - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
         return Self(Field(noise), at: .steps(from: -0.57, to: 0.57, \.eased))
@@ -78,7 +80,7 @@ extension Following {
     public static func clusters(spacing: CGFloat = 0.34, size: CGFloat = 0.075, share: CGFloat = 0.6, seed: UInt32 = 0) -> Self {
         let cell = Double(max(spacing, 0.02))
         let spots = Scatter(spacing: cell, size: Varying(min(max(Double(size), 0), 0.5 * cell)), density: Varying(Double(share)), seed: seed, sizes: .power(exponent: 2, within: 1...2))
-        return Self(spots.covered(at: field_placement(basis: .side, origin: .init(), turn: .init()), softness: 1, stream: "mask"))
+        return Self(spots.covered(at: field_placement(basis: .side, origin: .init(), turn: .init()), softness: 1, stream: Self.stream))
     }
 
     public static func light(_ range: ClosedRange<Float>, softness: Float = 0.1) -> Self {

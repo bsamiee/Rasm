@@ -75,7 +75,7 @@ internal import simd
     }
 
     @Test func theLastNumberOfTheWidestRecordFollowsAField() async throws {
-        let noise = Noise().layout(cell: CGSize(width: 0.2, height: 0.2), rise: 0, evolution: 0, time: 0, seed: 1)
+        let noise = Noise().layout(cell: CGSize(width: 0.2, height: 0.2), rise: 0, evolution: 0, time: 0, seed: metal_seed_parameters(seed: 1, draw: 0, stream: 0))
         let half = Following(.ramp(from: SIMD3(0.5, 0, 0), to: SIMD3(1, 0, 0)), at: [.init(0, 0), .init(1, 0.4)], lane: .y)
         let record = Warp_turbulence(map: .init(), noise: noise, amount: SIMD2(repeating: 0.4))
         let places = try await Self.places(Warp.Driven(record, following: [.varying(\.amount, following: half)]))

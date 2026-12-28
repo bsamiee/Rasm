@@ -124,7 +124,7 @@ internal import SwiftUI
         elements.ranks = SIMD4(growth < 0 ? -1 : 1, rise < 0 ? -1 : 1, 0, 0)
         elements.variation = variation
         elements.attitude = attitude.record
-        elements.seed = metal_seed_parameters(seed: Int32(bitPattern: seed), stream: stream, use: use)
+        elements.seed = metal_seed_parameters(seed: seed, stream: stream).use(use)
         elements.travel = travel
         elements.fall = motion.fall
         elements.evenness = evenness

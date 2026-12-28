@@ -62,6 +62,10 @@ static inline uint32_t metal_seed_stream(const char* const name) {
 
 static inline uint32_t metal_seed_use(const uint32_t stream, const uint32_t use) { return metal_seed_mixed(metal_seed_after_word(metal_seed_after_word(374761393U + 8U, stream), use)); }
 
+static inline uint32_t metal_seed_hashed(const metal_seed_parameters seed) {
+    return metal_seed_mixed(metal_seed_after_word(metal_seed_after_word(metal_seed_after_word(374761393U + 12U, (uint32_t)seed.seed), seed.draw), seed.stream));
+}
+
 #pragma clang diagnostic pop
 #pragma clang unsafe_buffer_usage end
 #pragma clang assume_nonnull end

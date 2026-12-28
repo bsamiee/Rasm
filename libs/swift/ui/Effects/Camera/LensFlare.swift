@@ -39,7 +39,7 @@ public import SwiftUI
         let rows = placed.enumerated().map { index, element in
             var row = element
             row.shimmer += Float(frame.context.time) * shimmerRate
-            row.seed = metal_seed_parameters(seed: Int32(bitPattern: seed), draw: UInt32(index), stream: "lens-flare")
+            row.seed = metal_seed_parameters(seed: seed, draw: UInt32(index), stream: "lens-flare")
             return row
         }
         let owned = lamps.map { lamp in lamp.look == nil ? 0 : 1 }.reductions(0, +).dropFirst()
