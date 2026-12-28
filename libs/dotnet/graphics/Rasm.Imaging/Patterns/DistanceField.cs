@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Pixels;
@@ -7,68 +8,37 @@ namespace Rasm.Imaging.Patterns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public sealed record FieldPlacement(UnitPoint Center, Angle Rotation) {
+    public static FieldPlacement Default { get; } = new(UnitPoint.Center, Angle.Zero);
+
+    public Matrix3x2 Frame(PixelExtent extent) => DistanceField.Frame(extent, extent.Point(Center.Vector), Rotation);
+
+    public Matrix3x2 Shares(PixelExtent extent)
+        => Matrix3x2.CreateRotation((float)Rotation.Radians) * Matrix3x2.CreateScale(new Vector2(extent.ShortSide, -extent.ShortSide))
+            * Matrix3x2.CreateTranslation(extent.Point(Center.Vector))
+            * Matrix3x2.CreateScale(new Vector2(1f / extent.Width, 1f / extent.Height));
+}
+
+[SmartEnum<string>]
+public sealed partial class ShapeOperation {
+    public static readonly ShapeOperation Union = new("union");
+    public static readonly ShapeOperation Difference = new("difference");
+    public static readonly ShapeOperation Intersection = new("intersection");
+    public static readonly ShapeOperation Morph = new("morph");
+}
+
 public closed record DistanceField {
 
     // --- [PRIMITIVES]
 
     public sealed record Empty : DistanceField;
 
-    public sealed record Ellipse : DistanceField {
-        public Vector2 Half { get; }
-        public float Exponent { get; }
-
-        private Ellipse(Vector2 half, float exponent) => (Half, Exponent) = (half, exponent);
-
-        [MethodShape]
-        public static Fin<Ellipse> Validated(Vector2 half, float exponent)
-            => Fault.Unless(Positive(half.X) && Positive(half.Y) && Positive(exponent), ImagingReason.Degenerate, (half, exponent)).Map(_ => new Ellipse(half, exponent));
-    }
-
-    public sealed record Box(Vector2 Half, float Roundness) : DistanceField;
-
-    public sealed record Polygon : DistanceField {
-        public Vector2 Half { get; }
-        public int Sides { get; }
-        public float Inset { get; }
-        public float Roundness { get; }
-
-        private Polygon(Vector2 half, int sides, float inset, float roundness) => (Half, Sides, Inset, Roundness) = (half, sides, inset, roundness);
-
-        [MethodShape]
-        public static Fin<Polygon> Validated(Vector2 half, int sides, float inset, float roundness)
-            => Fault.Unless(sides >= 3 && Positive(half.X) && float.IsFinite(inset) && float.IsFinite(roundness), ImagingReason.Degenerate, (half, sides, inset, roundness))
-                .Map(_ => new Polygon(half, sides, inset, roundness));
-    }
-
-    public sealed record Ring(Ellipse Outline, float Inset) : DistanceField;
-
-    public sealed record Cross(Vector2 Half, float Inset, float Roundness) : DistanceField;
-
-    public sealed record Heart : DistanceField {
-        public Vector2 Half { get; }
-
-        private Heart(Vector2 half) => Half = half;
-
-        [MethodShape]
-        public static Fin<Heart> Validated(Vector2 half) => Fault.Unless(Positive(half.X), ImagingReason.Degenerate, half).Map(_ => new Heart(half));
-    }
-
-    public sealed record Triangle : DistanceField {
-        public Vector2 Half { get; }
-        public float Apex { get; }
-        public float Roundness { get; }
-
-        private Triangle(Vector2 half, float apex, float roundness) => (Half, Apex, Roundness) = (half, apex, roundness);
-
-        [MethodShape]
-        public static Fin<Triangle> Validated(Vector2 half, float apex, float roundness)
-            => Fault.Unless(Positive(half.X) && Positive(half.Y) && float.IsFinite(apex) && float.IsFinite(roundness), ImagingReason.Degenerate, (half, apex, roundness))
-                .Map(_ => new Triangle(half, apex, roundness));
+    public sealed record Shape(ShapePrimitive Settings, Vector2 Half) : DistanceField {
+        [Description("Rectangle of any size, endless along an axis whose half is infinite")]
+        public static Shape Box(Vector2 half, float roundness = 0f) => new(ShapePrimitive.Default with { Kind = ShapeKind.Box, Roundness = roundness }, half);
     }
 
     public sealed record Capsule(Vector2 Start, Vector2 End, float From, float To) : DistanceField;
-
-    private static bool Positive(float value) => value is > 0f and < float.PositiveInfinity;
 
     // --- [OPERATORS]
 
@@ -76,13 +46,8 @@ public closed record DistanceField {
 
     public sealed record Inverted(DistanceField Field) : DistanceField;
 
-    public sealed record Union(DistanceField First, DistanceField Second, float Smoothing) : DistanceField;
-
-    public sealed record Difference(DistanceField First, DistanceField Second, float Smoothing) : DistanceField;
-
-    public sealed record Intersection(DistanceField First, DistanceField Second, float Smoothing) : DistanceField;
-
-    public sealed record Morph(DistanceField First, DistanceField Second, float Progress) : DistanceField;
+    [Description("Two fields by one operation, whose amount is the width they blend over, or the progress of a morph")]
+    public sealed record Joined(DistanceField First, DistanceField Second, ShapeOperation Operation, float Amount) : DistanceField;
 
     // --- [FRAMES]
 
@@ -96,6 +61,6 @@ public closed record DistanceField {
     public static DistanceField HalfPlane(PixelExtent extent, Vector2 edge, Angle facing) {
         float reach = 2f * (extent.Width + extent.Height) / extent.ShortSide;
         (float sine, float cosine) = float.SinCos((float)facing.Radians);
-        return new Placed(new Box(new Vector2(reach), 0f), edge - reach * new Vector2(cosine, sine), facing);
+        return new Placed(Shape.Box(new Vector2(reach)), edge - reach * new Vector2(cosine, sine), facing);
     }
 }

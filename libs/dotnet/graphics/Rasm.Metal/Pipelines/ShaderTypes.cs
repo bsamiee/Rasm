@@ -325,8 +325,6 @@ public static partial class ShaderTypes {
     [UserMapping(Default = false)]
     private static uint UnsignedCount(int value) => uint.CreateSaturating(value);
 
-    internal static partial Grid_layer Parameters(this BrickPattern source, Matrix3x2 frame, metal_seed_parameters seed, Grid_pattern_code pattern, float color_spread);
-
     [MapProperty(nameof(ProceduralField.Bolt.BranchAngle), nameof(Bolt_path.spread))]
     internal static partial Bolt_path Parameters(this ProceduralField.Bolt source);
 
@@ -341,9 +339,11 @@ public static partial class ShaderTypes {
             wrap = source.Wrap.Code,
         };
 
-    internal static partial Shape_layer Parameters(this ProceduralField.ShapeLayer source, metal_noise_source_parameters gate, uint inverted);
-
-    internal static partial Shape_layer Parameters(this ProceduralField.ShapeCopies source, Matrix3x2 frame, metal_noise_source_parameters gate, uint inverted);
+    internal static Shape_layer Parameters(this ShapeStyle source, Matrix3x2 frame, HashSeed seed, float band)
+        => new() {
+            frame = frame, gate = source.EdgeNoise.Parameters(), seed = seed.Parameters(), band = band, outline_offset = source.OutlineOffset.Share, outline_width = source.OutlineWidth.Share,
+            roughness = source.Roughness.Share, roughness_frequency = source.RoughnessFrequency, inverted = source.Inverted.Flag,
+        };
 
     internal static imaging_reference_lighting Parameters(this ReferenceLighting source)
         => new() {

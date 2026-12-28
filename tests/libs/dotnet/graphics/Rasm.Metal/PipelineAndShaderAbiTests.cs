@@ -90,8 +90,8 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
     [Fact]
     public void DeepNoncommutingDistanceFieldsReportStackOverflowAsARefusal() {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
-        DistanceField leaf = new DistanceField.Box(new(0.25f, 0.25f), 0f);
-        DistanceField field = Enumerable.Range(0, 80).Aggregate(leaf, (current, _) => new DistanceField.Difference(leaf, current, 0.01f));
+        DistanceField leaf = DistanceField.Shape.Box(new(0.25f, 0.25f));
+        DistanceField field = Enumerable.Range(0, 80).Aggregate(leaf, (current, _) => new DistanceField.Joined(leaf, current, ShapeOperation.Difference, 0.01f));
         Picture pass = new Picture.Generated(extent, new ProceduralField.Distance(field, Matrix3x2.Identity));
 
         Expect.FailedReason(TestHost.Renderer.Rendered(pass, extent).RunSafe(), MetalReason.Overflow);

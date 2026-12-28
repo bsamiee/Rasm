@@ -122,7 +122,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
            from clusters in clustering.Traverse(given =>
                from valid in Fault.Unless(given.Members is >= 1f and < float.PositiveInfinity && given.Shape.KnotCount is >= 0 and <= 16, ImagingReason.Range, given)
                from places in Scattered(input, given.Places, time, Seeded(given.Places.Seed).Use(2u), reach: 1f)
-               select new PointClusters(places with { Gain = places.Gain with { Value = places.Gain.Value * given.Members } }, given.Shape)).As()
+               select (Places: places with { Gain = places.Gain with { Value = places.Gain.Value * given.Members } }, given.Shape)).As()
            select new PointPopulation(elements, clusters);
 
     // --- [LAYERS]

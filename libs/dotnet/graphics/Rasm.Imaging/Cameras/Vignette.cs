@@ -38,10 +38,10 @@ public closed record Vignette : IEffect<Vignette> {
 
         public Fin<DistanceField.Placed> Boundary(PixelExtent canvas) {
             Vector2 half = canvas.Point(new Vector2(Width, Height) / 2f);
-            Fin<DistanceField> field = Elliptical && half is { X: > 0f, Y: > 0f }
-                ? DistanceField.Ellipse.Validated(half, 2f).Map<DistanceField>(static ellipse => ellipse)
-                : new DistanceField.Box(half, Elliptical ? 0f : Roundness);
-            return field.Map(shape => new DistanceField.Placed(shape, canvas.Point(Center.Vector), Angle.Zero));
+            Fin<DistanceField.Shape> outline = Elliptical && half is { X: > 0f, Y: > 0f }
+                ? ShapePrimitive.Default.Sized(half)
+                : DistanceField.Shape.Box(half, Elliptical ? 0f : Roundness);
+            return outline.Map(shape => new DistanceField.Placed(shape, canvas.Point(Center.Vector), Angle.Zero));
         }
     }
 

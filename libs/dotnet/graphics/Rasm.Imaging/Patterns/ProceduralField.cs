@@ -252,8 +252,7 @@ public closed record ProceduralField {
 
     public sealed record ColorFieldLayer(Picture Points, float Falloff, float Grain, float Hue, HashSeed Seed) : ProceduralField;
 
-    public sealed record Grid(GridPattern Pattern, BrickPattern Lattice, Matrix3x2 Frame, Unicolour Line, Unicolour Cell,
-        Unicolour Alternate, ColorEncoding Encoding, HashSeed Seed, float ColorSpread) : ProceduralField;
+    public sealed record Grid(Patterns.Grid Settings, Matrix3x2 Frame, float Band, HashSeed Seed, ColorEncoding Encoding) : ProceduralField;
 
     // --- [SHAPES]
 
@@ -261,14 +260,11 @@ public closed record ProceduralField {
 
     public sealed record Focus(DistanceField Region, Matrix3x2 Frame, float Feather, int Power, float Cap) : ProceduralField;
 
-    public sealed record ShapeLayer(
-        Picture Distances, Matrix3x2 Frame, Unicolour Outline, Option<Unicolour> Fill, ColorEncoding Encoding, float Band,
-        float OutlineOffset, float OutlineWidth, float Roughness, bool Inverted,
-        HashSeed Seed, float RoughnessFrequency, NoiseBasis EdgeNoise) : ProceduralField;
+    public sealed record ShapeLayer(ShapeStyle Style, Picture Distances, Matrix3x2 Frame, float Band, HashSeed Seed, ColorEncoding Encoding) : ProceduralField;
 
     public sealed record ShapeCopies(
-        DistanceField Field, PointScatter Elements, float Radius, float Turn, float SizeSpread, float Thinness, Unicolour Outline, Option<Unicolour> Fill, ColorEncoding Encoding,
-        float Band, float OutlineOffset, float OutlineWidth, float Roughness, bool Inverted, HashSeed Seed, float RoughnessFrequency, NoiseBasis EdgeNoise) : ProceduralField;
+        ShapeStyle Style, DistanceField Field, PointScatter Elements, float Radius, float Turn, float SizeSpread, float Thinness, float Band, HashSeed Seed,
+        ColorEncoding Encoding) : ProceduralField;
 
     public sealed record Bolt(
         Matrix3x2 Frame, float Length, float Thickness, float Displacement, float Reach, Angle BranchAngle, float Taper, float Clock, int Depth, int Branches, HashSeed Seed,

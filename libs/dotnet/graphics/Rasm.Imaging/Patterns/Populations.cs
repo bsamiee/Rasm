@@ -219,9 +219,7 @@ public sealed record ClusterShape {
     }
 }
 
-public sealed record PointClusters(PointScatter Places, ClusterShape Shape);
-
-public sealed record PointPopulation(PointScatter Elements, Option<PointClusters> Clusters = default) {
+public sealed record PointPopulation(PointScatter Elements, Option<(PointScatter Places, ClusterShape Shape)> Clusters = default) {
     public bool Uniform => Elements.Uniform && Clusters.ForAll(static held => held.Places.Uniform);
 
     [Description("Distance between places where elements stand closest")]

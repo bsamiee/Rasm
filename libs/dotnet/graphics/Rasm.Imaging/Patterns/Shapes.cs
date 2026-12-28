@@ -13,39 +13,34 @@ namespace Rasm.Imaging.Patterns;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<string>]
-public sealed partial class ShapeFit {
-    public static readonly ShapeFit ShortSide = new("short-side", static _ => Vector2.One);
-    public static readonly ShapeFit LongSide = new("long-side", static extent => new Vector2((float)int.Max(extent.Width, extent.Height) / extent.ShortSide));
-
-    [UseDelegateFromConstructor]
-    public partial Vector2 Scale(PixelExtent extent);
-}
-
-[SmartEnum<string>]
 public sealed partial class ShapeKind {
-    public static readonly ShapeKind Ellipse = new("ellipse",
-        static (shape, half) => DistanceField.Ellipse.Validated(half, shape.Exponent).Map(static DistanceField (field) => field));
-    public static readonly ShapeKind Box = new("box", static Fin<DistanceField> (shape, half) => new DistanceField.Box(half, shape.Roundness));
-    public static readonly ShapeKind Polygon = new("polygon",
-        static (shape, half) => DistanceField.Polygon.Validated(half, shape.Sides, shape.Inset, shape.Roundness).Map(static DistanceField (field) => field));
-    public static readonly ShapeKind Ring = new("ring",
-        static (shape, half) => DistanceField.Ellipse.Validated(half, shape.Exponent).Map(DistanceField (outline) => new DistanceField.Ring(outline, shape.Inset)));
-    public static readonly ShapeKind Cross = new("cross", static Fin<DistanceField> (shape, half) => new DistanceField.Cross(half, shape.Inset, shape.Roundness));
-    public static readonly ShapeKind Heart = new("heart", static (_, half) => DistanceField.Heart.Validated(half).Map(static DistanceField (field) => field));
-    public static readonly ShapeKind Triangle = new("triangle",
-        static (shape, half) => DistanceField.Triangle.Validated(half, shape.Apex, shape.Roundness).Map(static DistanceField (field) => field));
-
-    [UseDelegateFromConstructor]
-    public partial Fin<DistanceField> Field(ShapePrimitive shape, Vector2 half);
+    public static readonly ShapeKind Ellipse = new("ellipse");
+    public static readonly ShapeKind Box = new("box");
+    public static readonly ShapeKind Polygon = new("polygon");
+    public static readonly ShapeKind Ring = new("ring");
+    public static readonly ShapeKind Cross = new("cross");
+    public static readonly ShapeKind Heart = new("heart");
+    public static readonly ShapeKind Triangle = new("triangle");
 }
 
-public sealed record ShapePrimitive(
-    ShapeKind Kind, FieldPlacement Placement, ShortSideLength Width, ShortSideLength Height, float Roundness, float Exponent, int Sides, float Inset, float Apex, ShapeFit Fit) {
-    public static ShapePrimitive Default { get; } =
-        new(ShapeKind.Ellipse, FieldPlacement.Default, ShortSideLength.Create(0.5f), ShortSideLength.Create(0.5f), 0f, 2f, 5, 0f, 0f, ShapeFit.ShortSide);
+public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, ShortSideLength Width, ShortSideLength Height) {
+    public static ShapePrimitive Default { get; } = new(ShapeKind.Ellipse, FieldPlacement.Default, ShortSideLength.Create(0.5f), ShortSideLength.Create(0.5f));
+
+    public float Roundness { get; init; }
+    public float Exponent { get; init; } = 2f;
+    public int Sides { get; init; } = 5;
+    public float Inset { get; init; }
+    public float Apex { get; init; }
+
+    [Description("Measures width and height against the long side of the picture")]
+    public bool LongSide { get; init; }
+
+    private Vector2 Half(PixelExtent extent) => Scale(extent) * new Vector2(Width, Height);
+
+    private float Scale(PixelExtent extent) => LongSide ? (float)int.Max(extent.Width, extent.Height) / extent.ShortSide : 1f;
 
     internal float Reach(PixelExtent extent, Vector2 origin) {
-        Vector2 half = new Vector2(Width, Height) * Fit.Scale(extent);
+        Vector2 half = Half(extent);
         Vector2 outer = Kind == ShapeKind.Heart
             ? new Vector2(half.X)
             : new Vector2(half.X * float.Max(1f, Kind == ShapeKind.Triangle ? float.Abs(Apex) : 1f), half.Y);
@@ -54,16 +49,27 @@ public sealed record ShapePrimitive(
     }
 
     public Fin<DistanceField> Field(PixelExtent extent)
-        => Kind.Field(this, new Vector2(Width, Height) * Fit.Scale(extent)).Map(DistanceField (field) => new DistanceField.Placed(
-            field, DistanceField.Point(extent, Placement.Center), Placement.Rotation));
+        => Sized(Half(extent)).Map(DistanceField (shape) => new DistanceField.Placed(shape, DistanceField.Point(extent, Placement.Center), Placement.Rotation));
+
+    internal Fin<DistanceField.Shape> Sized(Vector2 half) {
+        bool solid = Positive(half.X) && Positive(half.Y);
+        bool finite = float.IsFinite(Roundness) && float.IsFinite(Inset) && float.IsFinite(Apex);
+        return Fault.Unless(
+                Kind.Map(ellipse: solid && Positive(Exponent), box: true, polygon: Sides >= 3 && Positive(half.X) && finite, ring: solid && Positive(Exponent),
+                    cross: true, heart: Positive(half.X), triangle: solid && finite),
+                ImagingReason.Degenerate, (this, half))
+            .Map(_ => new DistanceField.Shape(this, half));
+
+        static bool Positive(float value) => value is > 0f and < float.PositiveInfinity;
+    }
 
     public UnitRect Bounds(PixelExtent extent) {
-        (Vector2 center, Vector2 reach) = (Placement.Center.Vector, new Vector2(Width, Height) * Fit.Scale(extent) * extent.ShortSide / new Vector2(extent.Width, extent.Height));
+        (Vector2 center, Vector2 reach) = (Placement.Center.Vector, Half(extent) * extent.ShortSide / new Vector2(extent.Width, extent.Height));
         return new UnitRect(Within(center - reach), Within(center + reach));
     }
 
     public Fin<ShapePrimitive> Filling(UnitRect area, PixelExtent extent) {
-        Vector2 reach = Vector2.Abs(area.High.Vector - area.Low.Vector) * new Vector2(extent.Width, extent.Height) / (2f * Fit.Scale(extent));
+        Vector2 reach = Vector2.Abs(area.High.Vector - area.Low.Vector) * new Vector2(extent.Width, extent.Height) / (2f * Scale(extent));
         return from width in ShortSideLength.Of(reach.X, extent)
                from height in ShortSideLength.Of(reach.Y, extent)
                select this with { Width = width, Height = height, Placement = Placement with { Center = Within((area.Low.Vector + area.High.Vector) / 2f) } };
@@ -95,45 +101,30 @@ public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
     }
 
     public Picture Drawn(Picture distances, Matrix3x2 frame, EffectContext context, HashSeed seed)
-        => context.Field(new ProceduralField.ShapeLayer(
-            distances, frame, Outline, Fill, context.Encoding, Band(context.Canvas),
-            OutlineOffset.Share, OutlineWidth.Share, Roughness.Share, Inverted, seed, RoughnessFrequency, EdgeNoise));
+        => context.Field(new ProceduralField.ShapeLayer(this, distances, frame, Band(context.Canvas), seed, context.Encoding));
 }
 
-[SmartEnum<string>]
-public sealed partial class ShapeOperation {
-    public static readonly ShapeOperation Union = new("union", static (first, second, smoothing) => new DistanceField.Union(first, second, smoothing));
-    public static readonly ShapeOperation Difference = new("difference", static (first, second, smoothing) => new DistanceField.Difference(first, second, smoothing));
-    public static readonly ShapeOperation Intersection = new("intersection", static (first, second, smoothing) => new DistanceField.Intersection(first, second, smoothing));
+public sealed record ShapeJoin {
+    public ShapePrimitive Second { get; init; } = ShapePrimitive.Default with { Kind = ShapeKind.Box, Roundness = 0.3f };
+    public ShapeOperation Operation { get; init; } = ShapeOperation.Union;
 
-    [UseDelegateFromConstructor]
-    public partial DistanceField Join(DistanceField first, DistanceField second, float smoothing);
+    [Description("Width over which the two shapes blend where they meet")]
+    public Option<ShortSideLength> Smoothing { get; init; }
+
+    [Description("Place of a morph between them, 0 for the first shape and 1 for the second")]
+    public float Progress { get; init; }
+
+    internal Fin<DistanceField> Joined(DistanceField first, PixelExtent extent)
+        => Second.Field(extent).Map(DistanceField (second) => new DistanceField.Joined(first, second, Operation, Operation == ShapeOperation.Morph ? Progress : Smoothing.Share));
 }
 
-public closed record ShapeJoin {
-    public sealed record Combined : ShapeJoin {
-        public ShapeOperation Operation { get; init; } = ShapeOperation.Union;
-        [Description("Width over which the two shapes blend where they meet")]
-        public Option<ShortSideLength> Smoothing { get; init; }
-    }
-
-    public sealed record Morphed([property: Description("0 draws the first shape, 1 the second")] float Progress = 0f) : ShapeJoin;
-
-    public DistanceField Joined(DistanceField first, DistanceField second)
-        => this switch {
-            Combined { Operation: var operation, Smoothing: var smoothing } => operation.Join(first, second, smoothing.Share),
-            Morphed { Progress: var progress } => new DistanceField.Morph(first, second, progress),
-        };
-}
-
-public sealed record Shapes(ShapePrimitive First, ShapePrimitive Second, ShapeStyle Style, int Seed = 0) : IEffect<Shapes>, IDomains<Shapes> {
+public sealed record Shapes(ShapePrimitive First, ShapeStyle Style, int Seed = 0) : IEffect<Shapes>, IDomains<Shapes> {
     public static Seq<DomainRule<Shapes>> Domains { get; } = [
         DomainRule.Of(static (Shapes state) => state.First.Width, static _ => Scale.Free with { Usual = Some((0.05d, 1d)) }),
     ];
 
     public static Shapes Default { get; } = new(
         ShapePrimitive.Default with { Width = ShortSideLength.Create(0.28f), Height = ShortSideLength.Create(0.28f) },
-        ShapePrimitive.Default with { Kind = ShapeKind.Box, Roundness = 0.3f },
         new ShapeStyle(new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d, 0.76d), Inverted: false) { OutlineWidth = ShortSideLength.Create(PixelExtent.Reference.Share(2d)) });
 
     public static Shapes Stipple { get; } = Default with {
@@ -172,14 +163,14 @@ public sealed record Shapes(ShapePrimitive First, ShapePrimitive Second, ShapeSt
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from first in First.Field(context.Canvas)
-           from field in Join.Map(shape => Second.Field(context.Canvas).Map(second => shape.Joined(first, second))).IfNone(first)
+           from field in Join.Map(join => join.Joined(first, context.Canvas)).IfNone(first)
            from layer in Copies.Map(copies => Copied(input, context, field, copies)).IfNone(Style.Drawn(field, context, Seed))
            select Some<EffectResult>(new EffectResult.Layer(layer));
 
     private Fin<Picture> Copied(Picture input, EffectContext context, DistanceField field, Scatter copies) {
         Vector2 center = DistanceField.Point(context.Canvas, First.Placement.Center);
-        float radius = float.Max(First.Reach(context.Canvas, center), Join.Map(_ => Second.Reach(context.Canvas, center)).IfNone(0f))
-            + Join.Bind(static join => join is ShapeJoin.Combined combined ? combined.Smoothing : None).Share;
+        float radius = float.Max(First.Reach(context.Canvas, center), Join.Map(join => join.Second.Reach(context.Canvas, center)).IfNone(0f))
+            + Join.Bind(static join => join.Smoothing).Share;
         float band = Style.Band(context.Canvas);
         float rim = float.Abs(Style.OutlineOffset.Share) + Style.OutlineWidth.Share + Style.Roughness.Share + band * 0.5f;
         return from valid in Fault.Unless(float.IsFinite(radius) && radius > 0f && float.IsFinite((float)CopyTurn.Radians), ImagingReason.Range, (radius, CopyTurn))
@@ -187,8 +178,7 @@ public sealed record Shapes(ShapePrimitive First, ShapePrimitive Second, ShapeSt
                let pixel = 1d / context.Canvas.ShortSide
                from limit in Fault.Unless(elements.Fits(size => double.Max(size, pixel) + rim), ImagingReason.Range, (copies.Size.Value, rim, copies.Spacing, copies.Levels))
                select context.Field(new ProceduralField.ShapeCopies(
-                   new DistanceField.Placed(field, -center, Angle.Zero), elements, radius, (float)CopyTurn.Radians, (float)CopySpread, (float)CopyThinness,
-                   Style.Outline, Style.Fill, context.Encoding, band, Style.OutlineOffset.Share, Style.OutlineWidth.Share, Style.Roughness.Share, Style.Inverted,
-                   context.Seeded(Seed), Style.RoughnessFrequency, Style.EdgeNoise));
+                   Style, new DistanceField.Placed(field, -center, Angle.Zero), elements, radius, (float)CopyTurn.Radians, (float)CopySpread, (float)CopyThinness,
+                   band, context.Seeded(Seed), context.Encoding));
     }
 }

@@ -296,7 +296,7 @@ public sealed class FrameSource : IRenderedFrame {
 
     private static Fin<Mask> Feathered(PixelExtent size, int feather) {
         Vector2 half = (new Vector2(size.Width, size.Height) - Vector2.One) / (2f * size.ShortSide);
-        DistanceField inside = new DistanceField.Inverted(new DistanceField.Box(half, 0f));
+        DistanceField inside = new DistanceField.Inverted(DistanceField.Shape.Box(half));
         Matrix3x2 frame = DistanceField.Frame(size, size.Point(UnitPoint.Center.Vector), UnitsNet.Angle.Zero);
         Picture distance = new Picture.Generated(size, new ProceduralField.Focus(inside, frame, (float)feather / size.ShortSide, Power: 1, Cap: 1f));
         int steps = int.Clamp((size.ShortSide - 1) / 2, 1, feather);

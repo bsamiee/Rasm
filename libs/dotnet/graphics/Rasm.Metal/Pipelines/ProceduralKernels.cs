@@ -234,18 +234,21 @@ internal static class ProceduralKernels {
                 falloff = field.Falloff, grain = field.Grain,
                 hue = field.Hue, seed = field.Seed.Parameters(),
             }, [field.Points]),
-            ProceduralField.Grid grid => Dispatch(grid.Lattice.Parameters(grid.Frame, grid.Seed.Parameters(),
-                grid.Pattern.Map(lines: Grid_pattern_code.lines, checker: Grid_pattern_code.checker, brick: Grid_pattern_code.brick,
-                    dots: Grid_pattern_code.dots, hexagon: Grid_pattern_code.hexagon, triangle: Grid_pattern_code.triangle), grid.ColorSpread),
-                [ColorKernels.Table(grid.Encoding, grid.Line, grid.Cell, grid.Alternate)]),
-            ProceduralField.ShapeLayer shape => Dispatch(shape.Parameters(shape.EdgeNoise.Parameters(), shape.Inverted.Flag),
-                [shape.Distances, ColorKernels.Table(shape.Encoding, shape.Outline.Cons(shape.Fill.ToSeq()))]),
+            ProceduralField.Grid { Settings: var grid } layer => Dispatch(new Grid_layer {
+                frame = layer.Frame, seed = layer.Seed.Parameters(), band = layer.Band,
+                pattern = grid.Pattern.Map(lines: Grid_pattern_code.lines, checker: Grid_pattern_code.checker, brick: Grid_pattern_code.brick,
+                    dots: Grid_pattern_code.dots, hexagon: Grid_pattern_code.hexagon, triangle: Grid_pattern_code.triangle),
+                row_height = grid.Cell, brick_width = grid.Cell * (float)grid.Aspect, offset = grid.Offset, offset_frequency = grid.OffsetPeriod,
+                squash = (float)grid.Squash, squash_frequency = grid.SquashPeriod, mortar_size = grid.LineWidth.Share, color_spread = (float)grid.ColorSpread,
+            }, [ColorKernels.Table(layer.Encoding, grid.LineColor, grid.CellColor, grid.AlternateColor)]),
+            ProceduralField.ShapeLayer shape => Dispatch(shape.Style.Parameters(shape.Frame, shape.Seed, shape.Band),
+                [shape.Distances, ColorKernels.Table(shape.Encoding, shape.Style.Outline.Cons(shape.Style.Fill.ToSeq()))]),
             ProceduralField.ShapeCopies copies => Interpreted(copies.Field, Matrix3x2.Identity,
                     program => KernelRecord.Of(bind => new Shape_copies {
                         program = program, elements = Scattering(copies.Elements, plane => bind(plane)),
                         radius = copies.Radius, turn = copies.Turn, size_spread = copies.SizeSpread, thinness = copies.Thinness,
-                        style = copies.Parameters(Matrix3x2.Identity, copies.EdgeNoise.Parameters(), copies.Inverted.Flag),
-                    }), [ColorKernels.Table(copies.Encoding, copies.Outline.Cons(copies.Fill.ToSeq()))]),
+                        style = copies.Style.Parameters(Matrix3x2.Identity, copies.Seed, copies.Band),
+                    }), [ColorKernels.Table(copies.Encoding, copies.Style.Outline.Cons(copies.Style.Fill.ToSeq()))]),
             ProceduralField.Bolt bolt =>
                 from paths in PixelExtent.Validated((1 << ProceduralField.Bolt.Levels) + 1, int.CreateSaturating(1L + bolt.Branches))
                 select (Work)Dispatch(new Bolt_field {
