@@ -64,7 +64,7 @@ typedef struct SUBJECT(form) Film_frame {
 
 typedef struct SUBJECT(form) Film_span {
     int32_t first MEANING("Frame it begins at");
-    uint32_t count MEANING("Frames it lasts, 0 to the end of the reel");
+    uint32_t count MEANING("Frames it lasts, 0 to the end of the reel. A span of zeros holds for the whole reel, the frames before its first one included");
     float fade PARAMETER(parameter_unit_one, 0.0F, 1.0e+5F, "Frames over which it comes in, and over which it goes") USUAL(0.0F, 48.0F);
 
 #ifdef __METAL_VERSION__
@@ -212,7 +212,8 @@ inline auto Film_frame::shown(const float4 color, const float3 held, const float
 inline auto Film_span::level(const float frames) const -> float {
     const float since = frames - float(first) + 0.5F;
     const float inside = count > 0U ? metal::min(since, float(count) - since) : since;
-    return fade > 0.0F ? metal::saturate(inside / fade) : float(inside >= 0.0F);
+    const bool endless = first == 0 && count == 0U && fade == 0.0F;
+    return fade > 0.0F ? metal::saturate(inside / fade) : float(endless || inside >= 0.0F);
 }
 
 #endif
