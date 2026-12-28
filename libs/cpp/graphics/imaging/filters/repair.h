@@ -27,7 +27,7 @@ enum : uint32_t { repair_most_donors = 2U, repair_most_radius = 4U, repair_most_
 typedef enum __attribute__((enum_extensibility(closed))) imaging_repair_role : uint32_t {
     imaging_repair_role_picture MEANING("Picture with holes, in linear light"),
     imaging_repair_role_holes MEANING("Share of each pixel to replace, in alpha"),
-    imaging_repair_role_first MEANING("Picture the first donor comes from"),
+    imaging_repair_role_first MEANING("Picture the first donor comes from. Nothing is taken from where its alpha is 0, as from its own holes"),
     imaging_repair_role_second,
     imaging_repair_role_first_motion MEANING("Displacement from each pixel to its place in the first donor"),
     imaging_repair_role_second_motion,
