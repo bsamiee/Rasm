@@ -156,7 +156,7 @@ public static class ConstructionPlanes {
     // --- [EXCHANGE]
 
     internal static IO<Unit> Merged(RhinoDoc doc, FilePath path, Option<Seq<string>> names)
-        => NamedViews.Imported(doc, path, names, static archive => archive.AllNamedConstructionPlanes, static plane => plane.Name,
+        => NamedViews.Imported(doc, path, names, static archive => Conversions.Rows(archive.AllNamedConstructionPlanes), static plane => plane.Name,
             (plane, scaling) => IO.lift(NamedViews.Dilation(scaling)).Bind(dilation => Move(plane, scaling, dilation) >> Written(doc, plane.Name, plane)));
 
     internal static IO<Unit> Move(ConstructionPlane plane, Transform xform, double dilation)

@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using Rasm.Storage.Files;
@@ -304,12 +303,12 @@ public static class NamedViews {
         => Staged(doc, state.Name, Find(doc, state.Name, state.Id).Bind(index => Snapshot(doc, index)), view => Moved(view, xform));
 
     internal static IO<Unit> Merged(RhinoDoc doc, FilePath path, Option<Seq<string>> names)
-        => Imported(doc, path, names, static archive => archive.AllNamedViews, static view => view.Name, (view, scaling) => Moved(view, scaling) >> Saved(doc, view.Name, view));
+        => Imported(doc, path, names, static archive => Conversions.Rows(archive.AllNamedViews), static view => view.Name, (view, scaling) => Moved(view, scaling) >> Saved(doc, view.Name, view));
 
     internal static IO<Unit> Imported<T>(
-        RhinoDoc doc, FilePath path, Option<Seq<string>> names, Func<File3dm, IEnumerable<T>> rows, Func<T, string> name, Func<T, Transform, IO<Unit>> write)
+        RhinoDoc doc, FilePath path, Option<Seq<string>> names, Func<File3dm, Seq<T>> rows, Func<T, string> name, Func<T, Transform, IO<Unit>> write)
         => Archives.Use(path, read =>
-            from stored in IO.lift(() => Conversions.Rows(rows(read.Model)))
+            from stored in IO.lift(() => rows(read.Model))
             let named = stored.ToLookup(name, StringComparer.OrdinalIgnoreCase)
             from chosen in IO.lift(names.Match(Some: wanted => wanted.Traverse(held => toSeq(named[held]).Head.ToFin(Fault.Of(RhinoReason.Missing, held))).As(), None: () => stored))
             from scaling in Archives.Scaling(read.Model, doc)
