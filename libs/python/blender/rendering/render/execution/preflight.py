@@ -29,6 +29,7 @@ from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.image_data.images import awaited_files
 from rasm.nodes.trees.links import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.render.compositor_effects import render_effects
 from rasm.render.errors import RenderReason
 from rasm.render.paths.templates import OutputPath, SAVED_FILE
 from rasm.render.resolution.framing import Framing
@@ -201,10 +202,9 @@ def preflight(scene: bpy.types.Scene, /, *, framing: Framing | None = None, inte
     Returns:
         Nothing, or every fault of the color configuration, the movie format and the size.
     """
-    composited = scene.render.use_compositing and any(entry.enable_for_render and entry.node_group is not None for entry in scene.compositor_effects)
 
     def canvas(framed: Framing) -> Outcome[None]:
-        return _canvas(scene, framed.size if interactive else framed.picture_size, interactive=interactive) if composited else Ok(None)
+        return _canvas(scene, framed.size if interactive else framed.picture_size, interactive=interactive) if render_effects(scene) else Ok(None)
 
     return accumulated((preflight_ocio(), _movie(scene), (framing or Framing.of(scene.render)).rendered().bind(canvas))).map(lambda _: None)
 

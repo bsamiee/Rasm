@@ -15,6 +15,7 @@ from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.interfaces.sockets import Socket
+from rasm.nodes.trees.links import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.transactions import commit, remove_on_exit, unwrap
 
@@ -53,6 +54,16 @@ class Enabled(StrEnum):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def render_effects(scene: bpy.types.Scene, /) -> tuple[bpy.types.SceneCompositorEffect, ...]:
+    """Returns the effects a render of the scene goes through, in order."""
+    return tuple(effect for effect in scene.compositor_effects if effect.enable_for_render and effect.node_group is not None) if scene.render.use_compositing else ()
+
+
+def render_trees(scene: bpy.types.Scene, /) -> tuple[bpy.types.NodeTree, ...]:
+    """Returns the node trees those effects evaluate, the groups inside them included."""
+    return nested((tree for effect in render_effects(scene) if (tree := effect.node_group) is not None), muted=False)
 
 
 def add_effect(

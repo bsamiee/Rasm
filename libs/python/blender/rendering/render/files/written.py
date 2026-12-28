@@ -13,9 +13,9 @@ from expression.collections import Map
 import msgspec
 import OpenImageIO
 
-from rasm.nodes.trees.links import nested
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.render.cameras import render_views
+from rasm.render.compositor_effects import render_trees
 from rasm.render.files.nodes import FileItems, FileLabels
 from rasm.render.formats import file_format_owner, OutputFormat
 from rasm.render.paths.images import file_output_path, frame_file, frame_views, image_path, path_suffix
@@ -86,8 +86,7 @@ def movie_files(scene: bpy.types.Scene) -> Outcome[tuple[Written, ...]]:
 
 def node_files(scene: bpy.types.Scene, namespace: str, *, animation: bool) -> Outcome[tuple[Written, ...]]:
     """Returns the files every linked, unmuted File Output node of a scene's render effects writes for the current frame, with the layer and passes that `namespace` labels them by."""
-    groups = (effect.node_group for effect in scene.compositor_effects if effect.enable_for_render and effect.node_group is not None) if scene.render.use_compositing else ()
-    nodes = (node for tree in nested(groups, muted=False) for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile))
+    nodes = (node for tree in render_trees(scene) for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile))
     return accumulated(_node_files(scene, node, namespace, animation=animation) for node in nodes).map(lambda groups: tuple(chain.from_iterable(groups)))
 
 

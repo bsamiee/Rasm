@@ -20,10 +20,10 @@ from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import RnaOwner
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.nodes.trees.links import nested
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.iterables import reachable
+from rasm.render.compositor_effects import render_trees
 from rasm.render.execution.replay import hold_settings, LayerPasses, PassSource, replaying, ScenePasses
 from rasm.render.files.written import frame_files, movie_files, Written
 from rasm.render.resolution.framing import bordered, Framing
@@ -280,12 +280,7 @@ def reads_render(node: bpy.types.Node) -> TypeGuard[bpy.types.CompositorNodeRLay
 
 def rendered_scenes(scene: bpy.types.Scene) -> tuple[bpy.types.Scene, ...]:
     """Returns the scene and every scene its compositor renders to read."""
-
-    def read(owner: bpy.types.Scene) -> tuple[bpy.types.Scene, ...]:
-        groups = (entry.node_group for entry in owner.compositor_effects if entry.enable_for_render and entry.node_group is not None) if owner.render.use_compositing else ()
-        return tuple(source for tree in nested(groups, muted=False) for node in tree.nodes if not node.mute and reads_render(node) and (source := node.scene) is not None)
-
-    return tuple(reachable((scene,), read))
+    return tuple(reachable((scene,), lambda owner: (source for tree in render_trees(owner) for node in tree.nodes if not node.mute and reads_render(node) and (source := node.scene) is not None)))
 
 
 def _sized(scope: ExitStack, source: bpy.types.Scene, framing: Framing, /) -> Outcome[None]:

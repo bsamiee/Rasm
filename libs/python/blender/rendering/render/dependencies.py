@@ -26,6 +26,7 @@ from rasm.nodes.trees.links import endpoints
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import grouped, reachable
+from rasm.render.compositor_effects import render_effects
 from rasm.render.view_layers.selection import layer_of, rendered_layers
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -181,9 +182,8 @@ def _reader(roots: frozenset[Subject] = frozenset(), before_modifier: str | None
             case bpy.types.Scene() if roots:
                 return Ok(UNKNOWN)
             case bpy.types.Scene() as scene:
-                effects = (effect for effect in scene.compositor_effects if effect.enable_for_render) if scene.render.use_compositing else ()
                 cameras = (camera for marker in scene.timeline_markers if (camera := marker.camera) is not None)
-                return _sealed(scene, ((scene, _seen(scene)),), refers=(*effects, *cameras, *rendered_layers(scene)))
+                return _sealed(scene, ((scene, _seen(scene)),), refers=(*render_effects(scene), *cameras, *rendered_layers(scene)))
             case bpy.types.ViewLayer(id_data=bpy.types.Scene() as scene) as layer:
                 items = tuple(item for item in layer.objects if not item.hide_render or item.animation_data is not None)
                 world = option.of_optional(layer.world_override or scene.world).to_list()
