@@ -7,12 +7,12 @@ from collections.abc import Callable, Iterable, Mapping
 import copy
 from dataclasses import dataclass, field
 from datetime import datetime
-from functools import partial
+from functools import cached_property, partial
 import os
 from pathlib import Path
 import re
 import statistics
-from typing import Final, get_args, override
+from typing import Annotated, Final, get_args, override
 
 import anyio
 from anyio import to_thread
@@ -28,8 +28,8 @@ from rasm.mahak.rubric.attributes import Attribute, Discrimination, SCALE, Sever
 from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Side
 from rasm.mahak.views.matching import RUN
-from rasm.records.faults import accumulated, combined, completed, Fault, Faults, Outcome, Reason
-from rasm.records.files import atomic_write, copy_files, read_bytes, RecordFile, remove_folder
+from rasm.records.faults import accumulated, completed, Fault, Faults, Outcome, Reason
+from rasm.records.files import atomic_write, read_bytes, RecordFile, remove_folder
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import grouped
 from rasm.records.structs import FieldEnum
@@ -89,8 +89,12 @@ class Judge(ABC):
     async def replied(self, session: Session, /) -> Outcome[Option[Reply]]:
         """Its reply to a question, or nothing while that waits."""
 
-    def left(self, _waiting: Iterable[tuple[Session, str]], /) -> Outcome[str]:
-        """Leaves the questions that still wait in its folder, with what was wrong with their last answers."""
+    def left(self, _waiting: Iterable[tuple[Session, str]], /) -> Outcome[object]:
+        """Leaves the questions of one comparison that still wait where it finds them, with what was wrong with their last answers."""
+        return Ok(self.folder)
+
+    def cleared(self) -> Outcome[object]:
+        """Takes away what earlier runs left and nobody answered, once every comparison of this one has left its own."""
         return Ok(self.folder)
 
 
@@ -200,8 +204,8 @@ class Service(Judge):
                 return Error(refused)
 
         def read(body: _Body, /) -> Outcome[Option[Reply]]:
-            """Joins the text of the message, leaving out what a model thought on its way, and refuses one the service cut short."""
-            stopped, spoken = body.stop_reason or body.status or "no reason", (item for item in (*body.content, *body.output, *body.steps) if item.type not in {"reasoning", "thought"})
+            """Joins the text of the message, and nothing a model thought or was asked, and refuses one the service cut short."""
+            stopped, spoken = body.stop_reason or body.status or "no reason", (item for item in (*body.content, *body.output, *body.steps) if item.type in {"text", "message", "model_output"})
             text = "".join(part.text for item in spoken for part in (item, *item.content))
             asked, written = (
                 sum(count for name in names if isinstance(count := body.usage.get(name), int))
@@ -218,68 +222,80 @@ class Service(Judge):
 
 @dataclass(frozen=True, eq=False, kw_only=True)
 class Reader(Judge):
-    """A person, whose own name stands for a model, or an agent, who answers in one folder that names no subject, no side and no other judge."""
+    """A person, whose own name stands for a model, or an agent, who answers in one folder that names no subject, no side and no other judge. `waiting` holds what this run leaves there, by the folder of each question."""
 
-    questions: dict[str, Mapping[str, object]] = field(default_factory=dict)
+    waiting: dict[str, tuple[Session, str]] = field(default_factory=dict)
 
     def room(self, session: Session, /) -> str:
         """Names the folder of a question by the place of its form among all, so that names come in the order to answer, and tells nothing else of it."""
         return f"{get_args(Answer.__value__).index(session.form) + 1}-{self.record(session).path.stem[:12]}"
 
+    @cached_property
+    def saved(self) -> Outcome[Mapping[str, tuple[Path, msgspec.Raw]]]:
+        """The latest answer the pages saved in its folder hold to each question, with the file it stands in."""
+        form = msgspec.json.Decoder(tuple[Annotated[datetime, msgspec.Meta(tz=True)], dict[str, msgspec.Raw], msgspec.Raw])
+        pages = completed(RecordFile(path=path, decoder=form).read().map(lambda page, path=path: (page[0], path, page[1])) for path in Path(self.folder).glob("answers*.json"))
+        return pages.map(lambda held: {room: (path.with_name(f"{path.name}#{room}"), answer) for _, path, answers in sorted(held, key=lambda page: page[:2]) for room, answer in answers.items()})
+
+    @property
+    def shown(self) -> Mapping[str, Session]:
+        """What it can answer now, in order. Its marks beside the reference come once no comparison has a blind question left, as they name the sides."""
+        blind = {room: session for room, (session, _) in self.waiting.items() if session.form is not Diagnosis}
+        return dict(sorted((blind or {room: session for room, (session, _) in self.waiting.items()}).items()))
+
     @override
     async def replied(self, session: Session, /) -> Outcome[Option[Reply]]:
-        """Looks for the answer beside its question, or for the latest a page saved."""
-        room, form = self.room(session), msgspec.json.Decoder(tuple[datetime, dict[str, msgspec.Raw], msgspec.Raw])
+        """Looks for the answer beside its question, or else for the latest a page saved."""
+        room = self.room(session)
         beside = RecordFile(path=Path(self.folder, room, "answer.json"), decoder=msgspec.json.Decoder(msgspec.Raw))
 
-        def read() -> Outcome[Option[Reply]]:
-            files = tuple(Path(self.folder).glob("answers*.json"))
-            pages = completed(RecordFile(path=path, decoder=form).read() for path in files)
-            saved = pages.map(lambda held: {at: (path.with_name(f"{path.name}#{room}"), answers[room]) for path, (at, answers, _) in zip(files, held, strict=True) if room in answers})
-            given = combined(beside.found(), saved).map(lambda own, held: own.map(lambda answer: (beside.path, answer)).or_else(option.of_optional(held[max(held)] if held else None)))
-            return given.map(lambda held: held.map(lambda row: Reply(source=str(row[0]), model=self.model, answer=row[1], usage=Usage(1, len(session.pictures)))))
+        def read() -> Outcome[Option[tuple[Path, msgspec.Raw]]]:
+            own = beside.found().map(lambda held: held.map(lambda answer: (beside.path, answer)))
+            return own.bind(lambda held: Ok(held) if held.is_some() else self.saved.map(lambda answers: option.of_optional(answers.get(room))))
 
-        return await to_thread.run_sync(read)
+        given = await to_thread.run_sync(read)
+        return given.map(lambda held: held.map(lambda row: Reply(source=str(row[0]), model=self.model, answer=row[1], usage=Usage(1, len(session.pictures)))))
 
     @override
-    def left(self, waiting: Iterable[tuple[Session, str]], /) -> Outcome[str]:
-        """Leaves each question in a room of its own and all of this run on one page, and takes away the rooms of earlier runs nobody answered."""
-        folder, rooms, page = Path(self.folder), {self.room(session): (session, refused) for session, refused in waiting}, Path(__file__).with_name("questions.html")
+    def left(self, waiting: Iterable[tuple[Session, str]], /) -> Outcome[object]:
+        """Leaves each question in a folder of its own and all of this run on one page. Files are written in the order of their names and nothing else is copied with them, as the age of a picture can tell its side."""
+        folder, page = Path(self.folder), Path(__file__).with_name("questions.html")
+        self.waiting.update({self.room(session): (session, refused.partition(f"{folder}/")[2]) for session, refused in waiting})
+        lead = (
+            "Look at the pictures of this folder, then write your answer to answer.json beside them in the form schema.json gives. "
+            "Answer from these pictures alone, and open nothing outside this folder."
+        )
 
-        def placed(room: Path, session: Session, /) -> Outcome[object]:
-            lead = (
-                "Look at the pictures of this folder, then write your answer to answer.json beside them in the form schema.json gives. "
-                "Answer from these pictures alone. A person can open questions.html one folder up in a browser instead, which asks every question in turn."
-            )
-            copies, form = copy_files((path, room / name) for name, path in session.files(self.study).items()), msgspec.json.format(msgspec.json.encode(schema(session.form)))
-            return copies.bind(lambda _: atomic_write(room / "schema.json", form)).bind(lambda _: atomic_write(room / "question.txt", f"{lead}\n\n{session.question}\n".encode()))
+        def placed(session: Session, room: Path, /) -> Outcome[object]:
+            texts = {"question.txt": f"{lead}\n\n{session.question}\n".encode(), "schema.json": msgspec.json.format(msgspec.json.encode(schema(session.form)))}
+            files = (*((name, read_bytes(path)) for name, path in session.files(self.study).items()), *((name, Ok(text)) for name, text in texts.items()))
+            return completed(held.bind(partial(atomic_write, room / name)) for name, held in files)
 
-        self.questions.update({
-            room: {
-                "text": session.question,
-                "pictures": {name: (frame.columns, frame.rows) for name, frame in session.pictures.items()},
-                "captions": session.captions,
-                "asked": session.asked,
-                "marks": session.marks,
-                "refused": refused,
-            }
-            for room, (session, refused) in rooms.items()
-        })
-        stale = tuple(room for room in folder.glob("[0-9]-*") if room.name not in self.questions and not (room / "answer.json").exists())
         data = msgspec.json.encode({
             "study": content_hash(Reader, self.study.name, self.name).hex()[:12],
-            "questions": dict(sorted(self.questions.items())),
+            "questions": {
+                room: {
+                    "text": session.question,
+                    "pictures": {name: (frame.columns, frame.rows) for name, frame in session.pictures.items()},
+                    "captions": session.captions,
+                    "asked": session.asked,
+                    "marks": session.marks,
+                    "refused": self.waiting[room][1],
+                }
+                for room, session in self.shown.items()
+            },
             "attributes": {attribute.value: (attribute.label, attribute.question) for attribute in Attribute},
             "severities": {severity.value: severity.found for severity in Severity},
             "grades": tuple((step, SCALE.get(step, "")) for step in reversed(STEPS)),
         }).replace(b"<", b"\\u003c")
-        return (
-            completed(placed(folder / room, session) for room, (session, _) in rooms.items() if not (folder / room / "question.txt").is_file())
-            .bind(lambda _: completed(map(remove_folder, stale)))
-            .bind(lambda _: read_bytes(page))
-            .bind(lambda html: atomic_write(folder / page.name, html.replace(b"{{study}}", data)))
-            .map(str)
-        )
+        rooms = completed(atomic_write(folder / room, partial(placed, session)) for room, session in self.shown.items() if not (folder / room).is_dir())
+        return rooms.bind(lambda _: read_bytes(page)).bind(lambda html: atomic_write(folder / page.name, html.replace(b"{{study}}", data)))
+
+    @override
+    def cleared(self) -> Outcome[object]:
+        """Takes away the folders of questions nobody asks any more and nobody answered, so that an agent at work keeps its own while a run goes on."""
+        shown = self.shown
+        return completed(remove_folder(room) for room in Path(self.folder).glob("[0-9]-*") if room.name not in shown and not (room / "answer.json").exists())
 
 
 # --- [JUDGMENTS]
@@ -340,9 +356,8 @@ class Judgment(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
         first = {side: tuple((item, score) for (again, _, own, item), score in scores.items() if own is side and not again) for side in Side}
         moves = tuple(score - scores[False, *key] for (again, *key), score in scores.items() if again and (False, *key) in scores)
 
-        severities = tuple(Severity)
         blind = ((rating, session.traced(defect, comparison)) for session, side, rating in rated if side is Side.CANDIDATE and not session.again for defect in rating.defects)
-        ranked = sorted(blind, key=lambda row: (severities.index(row[1].severity), row[0].score or 0.0))
+        ranked = sorted(blind, key=lambda row: (row[1].severity.leaves, row[0].score or 0.0))
         marks = tuple(Difference(rating.attribute, defect, defect.loss, "", "", "", "") for rating, defect in ranked)
         apart = tuple(held[0] for held in grouped(((mark.defect.picture, mark.defect.x, mark.defect.y), mark) for mark in marks).values())
         looked = tuple((session, held) for session, held in given if isinstance(held, Diagnosis))
@@ -389,18 +404,19 @@ def panel(names: Iterable[str], study: Path, /) -> Outcome[tuple[Judge, ...]]:
         closed = () if client.key else (Fault.of(Reason.ABSENT, "environment", member=f"{' or '.join(client.credentials)} for {client}"),)
         return Service(name=model or client.model, model=model or client.model, study=study, client=client, closed=[*closed])
 
-    judges = tuple(map(seated, names))
-    held = {judge.name: judge for judge in judges}
+    typed = {text: seated(text) for text in names}
+    held = {judge.name: judge for judge in typed.values()}
+    shared = dict.fromkeys(judge.name for judge in typed.values() if judge.model != held[judge.name].model)
     return accumulated((
         *map(Ok, held.values()),
-        *(Error(Fault.of(Reason.INVALID, name, "a judge's name also names its folder")) for name in held if re.fullmatch(r"\w[\w.:+@ -]*", name) is None),
-        *(Error(Fault.of(Reason.INVALID, judge.name, "Two judges go by this name, so give one of them another")) for judge in judges if judge.model != held[judge.name].model),
+        *(Error(Fault.of(Reason.INVALID, text, "a judge's name also names its folder")) for text, judge in typed.items() if re.fullmatch(r"\w[\w.:+@ -]*", judge.name) is None),
+        *(Error(Fault.of(Reason.INVALID, name, "Two judges go by this name, so give one of them another")) for name in shared),
     ))
 
 
-def workload(comparisons: Iterable[Comparison], answered: Callable[[Session], bool] = lambda _: False, /) -> Usage:
-    """Counts the blind questions nobody has `answered`, one that several comparisons share once. A closer look and the diagnosis can add two for each comparison."""
-    waiting = {session.identity(): len(session.pictures) for comparison in comparisons for session in questions(comparison) if not answered(session)}
+def workload(asked: Iterable[Session], answered: Callable[[Session], bool] = lambda _: False, /) -> Usage:
+    """Counts the questions nobody has `answered`, one that several comparisons share once. A closer look and the diagnosis can add two for each comparison."""
+    waiting = {session.identity(): len(session.pictures) for session in asked if not answered(session)}
     return Usage(len(waiting), sum(waiting.values()))
 
 
@@ -413,8 +429,8 @@ async def consulted(comparison: Comparison, judges: tuple[Judge, ...], /) -> Map
             return await gathered(*(_heard(comparison, judge, session) for session in sessions))
 
         whole = await heard(asked)
-        seen = ((held.session, held.answer) for held in whole if isinstance(held.answer, Recognition) and not judge.folder)
-        blind = (*whole, *await heard(closer(comparison, seen)))
+        seen = ((held.session, held.answer) for held in whole if isinstance(held.answer, Recognition))
+        blind = (*whole, *await heard(() if judge.folder or any(held.answer is None for held in whole) else closer(comparison, seen)))
         judgment = Judgment.of(comparison, judge, blind)
         every = (*blind, *await heard(() if judgment.lacking or comparison.anchor else diagnosis(comparison, judgment.differences)))
         left = await to_thread.run_sync(judge.left, tuple((held.session, held.refused) for held in every if held.answer is None), limiter=judge.limiter)

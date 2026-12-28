@@ -5,6 +5,7 @@ import copy
 from dataclasses import dataclass, fields, replace
 from datetime import datetime, UTC
 from functools import partial
+from itertools import chain
 from pathlib import Path
 import re
 import shlex
@@ -162,7 +163,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         """Goes on with the account the study holds of the same thing, unless a judge has questions left, a picture is gone and this version of the program draws the same one, or the study holds none to ask by. Another drawing is another picture."""
 
         def holds(own: Comparison, /) -> bool:
-            waiting = tuple(session for judge in self.judges for session in questions(own) if not judge.answered(session))
+            waiting = tuple(session for session in questions(own) if not all(judge.answered(session) for judge in self.judges))
             gone = {source for source, file in own.rasters.items() if not Path(file).is_file()}
             kept = all(path.is_file() for session in waiting for path in session.files(self.home).values())
             return not (waiting and gone) or (kept and not gone <= row.comparison.rasters.keys())
@@ -173,7 +174,8 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
     def plan(self, step: Comparison | Prepared, described: Mapping[Side, str], lacking: tuple[str, ...], /, *, captured: int = 0) -> Plan:
         """Says what is known of a comparison, what is left to draw of its sides and what is left to ask."""
         shown, drawings = (step.comparison, step.drawings) if isinstance(step, Prepared) else (step, {})
-        left, independent = {judge.name: workload((shown,), judge.answered) for judge in self.judges}, len({judge.model.casefold() for judge in self.judges})
+        asked, independent = questions(shown), len({judge.model.casefold() for judge in self.judges})
+        left = {judge.name: workload(asked, judge.answered) for judge in self.judges}
         few = f"{shown.medium.judges} judges, each a person or a model of its own, and {independent} named"
         return Plan(
             subject=shown.subject,
@@ -184,7 +186,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
             drawn=sum(len(window.frames) for _, windows in drawings.values() for window in windows),
             pairs=shown.beside,
             judges=left,
-            each=workload((shown,)),
+            each=workload(asked),
             settles=tuple(attribute.label.casefold() for attribute in Attribute if attribute in shown.coverage.settled),
             lacking=(*((few,) if 0 < independent < shown.medium.judges else ()), *self.unable(left), *lacking),
         )
@@ -195,9 +197,10 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
 
     def opening(self, rows: tuple[tuple[Plan, Comparison | Prepared], ...], /) -> tuple[str, ...]:
         """Says before anything is drawn or anybody is asked what a run will do and what its judges will get."""
-        drawn, shown = sum(plan.drawn for plan, _ in rows), tuple(step.comparison if isinstance(step, Prepared) else step for _, step in rows)
-        left = {judge.name: workload(shown, judge.answered) for judge in self.judges}
-        nobody = f"nobody is asked without --judge: {' or '.join((*(client for client in Client if client.key), 'anyone you name'))} would get {workload(shown)}"
+        drawn = sum(plan.drawn for plan, _ in rows)
+        asked = tuple(chain.from_iterable(questions(step.comparison if isinstance(step, Prepared) else step) for _, step in rows))
+        left = {judge.name: workload(asked, judge.answered) for judge in self.judges}
+        nobody = f"nobody is asked without --judge: {' or '.join((*(client for client in Client if client.key), 'anyone you name'))} would get {workload(asked)}"
         return (
             f"{self.study.name} in {self.home}: {len(rows)} comparison{'' if len(rows) == 1 else 's'}, {drawn} picture{'' if drawn == 1 else 's'} to draw",
             *(tuple(f"{judge}: {usage}" for judge, usage in left.items()) or (nobody,)),
@@ -305,11 +308,16 @@ async def compare(
     async def reached(name: str, step: Comparison | Prepared, /) -> tuple[str, Outcome[Grade]]:
         return name, (await _apart(name, partial(run.graded, step))).map_error(halted)
 
-    left: list[str] = []
+    ended: list[tuple[str, Outcome[Grade]]] = []
     async with finished(partial(reached, foreseen.subject, step) for foreseen, step in rows) as results:
         async for name, outcome in results:
-            left.extend((name,) if isinstance(outcome, Error) or any(judgment.lacking for judgment in outcome.ok.judges.values()) else ())
+            ended.append((name, outcome))
             yield outcome  # ruff: ignore[yield-in-context-manager-in-async-generator]
+    left = [name for name, outcome in ended if isinstance(outcome, Error) or any(judgment.lacking for judgment in outcome.ok.judges.values())]
+    if not refused and all(isinstance(outcome, Ok) for _, outcome in ended):
+        for cleared in await gathered(*(to_thread.run_sync(judge.cleared) for judge in run.judges)):
+            if isinstance(cleared, Error):
+                yield cleared
     ends = ((left, f"`mahak --study {call}` goes on with {', '.join(left)}"), (rows and not run.judges, f"`mahak --study {call} --judge NAME` has it judged"))
     sys.stderr.writelines(f"{line}\n" for applies, line in ends if applies)
 
