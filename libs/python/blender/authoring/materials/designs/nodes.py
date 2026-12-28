@@ -30,7 +30,7 @@ from rasm.records.iterables import grouped, reachable
 from rasm.records.names import label
 from rasm.records.transactions import unwrap
 from rasm.textures.materials.designs import Entry, Step
-from rasm.textures.materials.listing import Control, Listing, nested, packaged_listing, Part, path_steps, Role, SlotKind, Stage, stated, Value
+from rasm.textures.materials.listing import Control, ControlValue, Listing, nested_record, packaged_listing, Part, path_steps, Role, SlotKind, Stage, stated
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -178,13 +178,13 @@ class Answering(Listed):
     def respond(self, answer: Mapping[str, object], /) -> None:
         """Holds an answer a design states, with what this listing does not know kept as it is."""
         self.knots.clear()
-        for at, value in msgspec.convert(answer.get("knots", ()), tuple[tuple[float, Value], ...]):
+        for at, value in msgspec.convert(answer.get("knots", ()), tuple[tuple[float, ControlValue], ...]):
             self._add(at, value)
         self.held.id_properties_clear()
         choices = self.choices
         for name, chosen in answer.items():
             if name in choices:
-                hold(self.held, name, choices[name], msgspec.convert(chosen, Value), choices[name].cases[0].name, 1.0)
+                hold(self.held, name, choices[name], msgspec.convert(chosen, ControlValue), choices[name].cases[0].name, 1.0)
             elif name not in {"field", "value", "knots", "follows"}:
                 self.held[name] = chosen
 
@@ -206,9 +206,9 @@ class Answering(Listed):
                 self._add(float(placed), (least, most)[placed])
             else:
                 before, after = max(pairwise(self.curve), key=lambda gap: gap[1][0] - gap[0][0])
-                self._add((before[0] + after[0]) / 2.0, msgspec.convert(numpy.mean((before[1], after[1]), axis=0).tolist(), Value))
+                self._add((before[0] + after[0]) / 2.0, msgspec.convert(numpy.mean((before[1], after[1]), axis=0).tolist(), ControlValue))
 
-    def _add(self, at: float, value: Value, /) -> None:
+    def _add(self, at: float, value: ControlValue, /) -> None:
         knot, measured = self.knots.add(), self.measured
         knot["at"] = at
         if measured is None:
@@ -364,12 +364,12 @@ class InputSocket(FieldSocket):
         return field if field is not None and field.stage == CONSTANT and field.value is not None else None
 
     @property
-    def value(self) -> Value | None:
+    def value(self) -> ControlValue | None:
         """The value held here, none while the design decides."""
         field = self.constant
         return None if field is None or not self.varied else plain(control_value(self.held, "value", field.outline.controls["value"], field.unit))
 
-    def vary(self, value: Value | None, /) -> None:
+    def vary(self, value: ControlValue | None, /) -> None:
         """Holds a value here, or gives the input back to the shared design."""
         field = self.constant
         self.held.id_properties_clear()
@@ -445,7 +445,7 @@ class StageNode(DesignNode, bpy.types.Node):
     # --- [CONTENT]
 
     @property
-    def value(self) -> Value | None:
+    def value(self) -> ControlValue | None:
         """The value a constant field gives everywhere, none for any other node."""
         control = self.outline.controls.get("value") if self.stage == CONSTANT else None
         return None if control is None or "value" not in self.controls else control_value(self.controls, "value", control, self.unit)
@@ -476,7 +476,7 @@ class StageNode(DesignNode, bpy.types.Node):
         return Step(place=self.name, stage=stage, document=self.document({socket.identifier: "" for socket in self.inputs if isinstance(socket, ControlSocket) and socket.enabled}))
 
     def document(
-        self, following: Mapping[str, object] = MappingProxyType({}), supplied: Mapping[str, object] = MappingProxyType({}), /, *, paused: Collection[str] = (), value: Value | None = None
+        self, following: Mapping[str, object] = MappingProxyType({}), supplied: Mapping[str, object] = MappingProxyType({}), /, *, paused: Collection[str] = (), value: ControlValue | None = None
     ) -> dict[str, object]:
         """States the node as a design does, each control by what it follows and the number it returns to.
 
@@ -488,12 +488,12 @@ class StageNode(DesignNode, bpy.types.Node):
         """
         held, answers = self.outline, {socket.identifier: socket.answer for socket in self.inputs if isinstance(socket, ControlSocket) and socket.identifier in following}
 
-        def followed(path: str, own: Value | None, /) -> object:
+        def followed(path: str, own: ControlValue | None, /) -> object:
             alone = {} if own is None else {"value": own}
             return {"field": following[path], **answers.get(path, {}), **alone, **({"follows": False} if path in paused else {})} if path in following else own
 
         def lanes(path: str, own: object, /) -> object:
-            number = msgspec.convert(value if value is not None and path == "value" else own, Value)
+            number = msgspec.convert(value if value is not None and path == "value" else own, ControlValue)
             return [followed(f"{path}[{lane}]", part) for lane, part in enumerate(number)] if isinstance(number, tuple) and path not in following else followed(path, number)
 
         rows = (
@@ -503,7 +503,7 @@ class StageNode(DesignNode, bpy.types.Node):
         )
         authored = sorted({*(path for path in held.controls if not is_usual(self.controls, path)), *following})
         head = {"stage": self.stage, "base": self.base, "source": self.source}
-        return {**{name: part for name, part in head.items() if part}, **({"stated": authored} if self.base else {}), **nested((path_steps(path), part) for path, part in rows)}
+        return {**{name: part for name, part in head.items() if part}, **({"stated": authored} if self.base else {}), **nested_record((path_steps(path), part) for path, part in rows)}
 
     def stated(self) -> Iterator[tuple[str, object]]:
         """Yields everything the node holds by path: names, presets and sources of records, answers, and the value of every control."""
@@ -523,7 +523,7 @@ class StageNode(DesignNode, bpy.types.Node):
         held = _outlined(step.stage, tuple((path, step.entries.get(path, Entry()).name or "") for path in entries))
         sizes, authored = Counter(path.rpartition("[")[0] for path in held.parts if path.endswith("]")), step.document.get("stated")
 
-        def own(path: str, usual: Value, /) -> Value:
+        def own(path: str, usual: ControlValue, /) -> ControlValue:
             varying = step.varying.get(path)
             found = step.values.get(path, None if varying is None else varying.value)
             if found is None and isinstance(usual, tuple):
@@ -591,7 +591,7 @@ class StageNode(DesignNode, bpy.types.Node):
             entries = ((f"{path}.name", "") for path in self.outline.parts if path.endswith("]"))
             rows = (*((path, held) for path, held in self.stated() if self.settled == self._signature or path not in self.controls or not is_usual(self.controls, path)), *entries)
         authored = [path for path in self.outline.controls if not is_usual(self.controls, path)]
-        document = {"stage": stage.name, "base": self.base, "source": self.source, "stated": authored, **nested((path_steps(path), held) for path, held in rows)}
+        document = {"stage": stage.name, "base": self.base, "source": self.source, "stated": authored, **nested_record((path_steps(path), held) for path, held in rows)}
         self.write(Step(place="", stage=stage, document=document), self.pointers if prior is stage else {})
         if after:
             self.bring(after, brought)
@@ -699,7 +699,7 @@ class StageNode(DesignNode, bpy.types.Node):
         seq.iter(links.remove)(tuple(leaving.values()))
         self.drop_socket(path, lanes=True)
         self.arrange(lanes if apart else ())
-        ways, knots = self.listing().map(lambda listing: listing.answers["lane"].cases).default_value(()), msgspec.convert(answer.get("knots", ()), tuple[tuple[float, Value], ...])
+        ways, knots = self.listing().map(lambda listing: listing.answers["lane"].cases).default_value(()), msgspec.convert(answer.get("knots", ()), tuple[tuple[float, ControlValue], ...])
         for lane, identifier in enumerate(lanes if apart else (path,)):
             socket = self.socket(identifier)
             if source is not None and isinstance(socket, ControlSocket):
@@ -862,11 +862,11 @@ class GroupNode(DesignNode, bpy.types.Node):
             self.counter = next((socket.name for socket in self.inputs if socket.identifier in counting), self.counter)
 
     @property
-    def varied(self) -> dict[str, Value]:
+    def varied(self) -> dict[str, ControlValue]:
         """Values held here in place of those of the shared design, by the name of the input."""
         return {socket.name: value for socket in self.inputs if isinstance(socket, InputSocket) and (value := socket.value) is not None}
 
-    def vary(self, values: Mapping[str, Value | None], /) -> Outcome[None]:
+    def vary(self, values: Mapping[str, ControlValue | None], /) -> Outcome[None]:
         """Holds values here for inputs by their names, in the units of the listing. `None` gives an input back to the shared design.
 
         Returns:
@@ -967,7 +967,7 @@ def _presets(node: StageNode | None, path: str, /) -> tuple[tuple[str, str], ...
 @lru_cache(maxsize=512)
 def _outlined(stage: Stage, entries: tuple[tuple[str, str], ...], /) -> Step:
     """A stage with the entries of its lists, each by its path and name, and no value, laid out once."""
-    return Step(place="", stage=stage, document=nested((path_steps(f"{path}.name"), name) for path, name in entries))
+    return Step(place="", stage=stage, document=nested_record((path_steps(f"{path}.name"), name) for path, name in entries))
 
 
 def _responses(step: Step, /) -> dict[str, Mapping[str, object]]:

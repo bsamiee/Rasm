@@ -15,7 +15,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, Mix
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.warping.warps import Warp
 from rasm.compositing.operations.coordinates import dimensions, uv_mapped
-from rasm.compositing.operations.filters import blurred, slope
+from rasm.compositing.operations.filters import blurred, height_slope
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import Clock, Oscillation, random_values
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
@@ -226,7 +226,7 @@ class DisplacementMap(Warp, frozen=True, kw_only=True):
             height = blurred(luma_height(level, inputs.input(LATER)), radius, socket_type=bpy.types.NodeSocketFloat)
             laid = read(height, bpy.types.NodeSocketFloat)
             if self.reading is MapReading.SLOPE:
-                return pushed(slope(laid, frame, 1.0 / frame.greater))
+                return pushed(height_slope(laid, frame, 1.0 / frame.greater))
             held = laid * 2.0 - 1.0
             return pushed(combine_xyz(held, held))
 

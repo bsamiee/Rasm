@@ -28,7 +28,7 @@ from rasm.addons.screens.arrangements import arrange, EditorPlacement, EditorSta
 from rasm.compositing.effects.color.exposure import exposure
 from rasm.compositing.effects.color.primary import tonal_zones, white_balance
 from rasm.compositing.effects.declaration import Entry
-from rasm.datablocks.rna.conditions import Count, Equals
+from rasm.datablocks.rna.conditions import Contains, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.lights.panels.groups import LightGroups
@@ -63,7 +63,7 @@ if TYPE_CHECKING:
 CATEGORY: Final = "Darkroom"
 VIEW_SPACE: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceView3D, "type", bpy.types.EnumProperty), accepted=(VIEW3D_HT_header.bl_space_type,))
 COMPOSITOR: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, "tree_type", bpy.types.EnumProperty), accepted=(rna_definition(bpy.types.CompositorNodeTree).identifier,))
-WAS_VIEW: Final = IMAGE_SPACE & Count(collection=Descriptor(root=bpy.types.Area, prop=bpy.types.Area.bl_rna.properties["spaces"]), where=VIEW_SPACE)
+WAS_VIEW: Final = IMAGE_SPACE & Contains(collection=Descriptor(root=bpy.types.Area, prop=bpy.types.Area.bl_rna.properties["spaces"]), where=VIEW_SPACE)
 TAB: Final = EditorState(root=bpy.types.Region, values={"active_panel_category": CATEGORY}, region="UI")
 EFFECT_MENU: Final = effect_chain.commands.menu
 node_previews: Final = NodePreview()

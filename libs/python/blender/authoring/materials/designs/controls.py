@@ -11,7 +11,7 @@ import numpy
 from rasm.bindings.listing import Choice
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.records.names import label
-from rasm.textures.materials.listing import Control, Value
+from rasm.textures.materials.listing import Control, ControlValue
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -23,7 +23,7 @@ _SUBTYPES: Final[Mapping[str, "rna_enums.PropertySubtypeItems"]] = {"m": "DISTAN
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def control_value(holder: BpyStruct, key: str, control: Control, unit: float, /) -> Value:
+def control_value(holder: BpyStruct, key: str, control: Control, unit: float, /) -> ControlValue:
     """Returns a held property in the unit of the listing.
 
     A choice is the one it was made under, whatever number a newer listing gives that, and an entry the one that
@@ -41,7 +41,7 @@ def control_value(holder: BpyStruct, key: str, control: Control, unit: float, /)
     return lanes if numbers.ndim else lanes[0]
 
 
-def plain(value: Value, /) -> Value:
+def plain(value: ControlValue, /) -> ControlValue:
     """Returns the number a constant field gives in all of its lanes, and any other value as it is."""
     return value[0] if isinstance(value, tuple) and len(set(value)) == 1 else value
 
@@ -51,7 +51,7 @@ def plain_value(held: object, /) -> object:
     return held.to_list() if isinstance(held, IDPropertyArray) else held
 
 
-def hold(holder: BpyStruct, key: str, control: Control, value: Value, usual: Value, unit: float, /) -> None:
+def hold(holder: BpyStruct, key: str, control: Control, value: ControlValue, usual: ControlValue, unit: float, /) -> None:
     """Writes a control on a holder, with its limits, menu and meaning, and its usual value as the one Blender resets to. A choice the listing no longer has stays, named as lost in the menu."""
     listed = {case.name for case in control.cases}
     lost = dict.fromkeys(name for name in (value, usual) if isinstance(name, str) and listed and not control.entries and name not in listed)
@@ -89,7 +89,7 @@ def _item(control: Control, case: Choice, /) -> str:
     return str(case.value) if control.entries else case.name
 
 
-def _property(control: Control, value: Value, unit: float, /) -> Value:
+def _property(control: Control, value: ControlValue, unit: float, /) -> ControlValue:
     """Returns a value as Blender holds it, a length in scene units and a choice as the position of its item."""
     match value:
         case str():

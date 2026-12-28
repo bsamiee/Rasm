@@ -15,7 +15,7 @@ from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.iterables import grouped, reachable
 from rasm.records.names import words
 from rasm.textures.materials.designs import Design, Step
-from rasm.textures.materials.listing import joined, Listing, Role, SlotKind, stated, Value
+from rasm.textures.materials.listing import ControlValue, joined, Listing, Role, SlotKind, stated
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -30,7 +30,7 @@ class Laying(msgspec.Struct, frozen=True, kw_only=True):
 
     chain: str
     role: Role | None = None
-    values: Mapping[str, Value] = MappingProxyType({})
+    values: Mapping[str, ControlValue] = MappingProxyType({})
     times: int = 1
     counter: str = ""
 
@@ -194,7 +194,7 @@ class _Reader:
         if "chain" not in row:
             return self.described(row, place, str(row.get("name", "")), taken)
         name, repeat = str(row["chain"]), _record(row.get("repeat"))
-        laid, handed, values = self.chain(name), _record(row.get("fields")), dict[str, Value]()
+        laid, handed, values = self.chain(name), _record(row.get("fields")), dict[str, ControlValue]()
         for socket, field in {**{held: held for held in laid.borrowed}, **handed}.items():
             own, given = laid.holds.get(f"chains.{name}.fields.{socket}"), _record(field)
             constant = isinstance(own, Step) and own.stage.name == CONSTANT == given.get("stage")

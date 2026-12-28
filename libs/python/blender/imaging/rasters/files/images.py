@@ -327,7 +327,7 @@ def read_file(
             header = spec if channels is None else projected(spec, channels)
             return (tagged() if requested is None else requested).map(lambda space: ImageFile(pixels=values, colorspace=space.getName(), header=header))
 
-        return read_pixels(path, image, spec, subimage=index, miplevel=miplevel, channels=channels).bind(named)
+        return read_channels(path, image, spec, subimage=index, miplevel=miplevel, channels=channels).bind(named)
 
     return opened(path, decoded, straight=straight or (requested is not None and requested.map(PyOpenColorIO.ColorSpace.isData).default_value(value=False)))
 
@@ -346,7 +346,7 @@ def projected(spec: OpenImageIO.ImageSpec, channels: tuple[int, ...], /) -> Open
     return selected
 
 
-def read_pixels(
+def read_channels(
     path: pathlib.Path,
     image: OpenImageIO.ImageInput,
     spec: OpenImageIO.ImageSpec,
@@ -484,7 +484,7 @@ def read_display(path: pathlib.Path, /, *, window: tuple[int, int, int, int] | N
         def fill(start: int) -> Outcome[None]:
             band = codes[start : start + step]
             place, channels = (x + frame.xbegin, y + frame.ybegin + start, columns, len(band)), (*sources, part.alpha) if part.alpha >= 0 else sources
-            return read_pixels(path, image, spec, subimage=part.index, channels=channels, window=place).map(lambda samples: band.__setitem__(..., shown(samples)))
+            return read_channels(path, image, spec, subimage=part.index, channels=channels, window=place).map(lambda samples: band.__setitem__(..., shown(samples)))
 
         step, place = spec.tile_height or 256, (x + frame.xbegin, y + frame.ybegin, columns, rows)
         lanes = (codes, (0, 1, 2), sources * (3 // len(sources)))
@@ -757,4 +757,4 @@ OpenImageIO.attribute("limits:imagesize_MB", 0)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BandFile", "ImageFile", "Subimage", "emitted", "headers", "opened", "profile", "read_codes", "read_display", "read_file", "read_pixels", "write_codes"]
+__all__ = ["BandFile", "ImageFile", "Subimage", "emitted", "headers", "opened", "profile", "read_channels", "read_codes", "read_display", "read_file", "write_codes"]

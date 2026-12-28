@@ -24,7 +24,7 @@ from rasm.mahak.views.frames import Conditions, Factor, Frame, requested, Ruler,
 from rasm.mahak.views.lights import Light, SKY, Standpoint, SunAngles
 from rasm.mahak.views.shots import Channel, View
 from rasm.rasters.analysis.metering import card_white, gray_tint
-from rasm.rasters.files.clips import Clip, Part, read_parts
+from rasm.rasters.files.clips import Clip, Crop, read_crops
 from rasm.rasters.files.exif import Photograph
 from rasm.rasters.files.formats import Format
 from rasm.rasters.files.photos import developed, distinct, metered, SUFFIXES
@@ -49,8 +49,8 @@ class Card(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid
 
     def white(self, path: Path, /) -> Outcome[tuple[float, float, float] | None]:
         """Reads the linear Rec.709 a white surface shows in its light, nothing where it is clipped or black."""
-        part = Part(path=path, region=self.bounds, size=self.bounds[2:])
-        return read_parts((part,), lambda _, codes: Ok(card_white(codes, self.reflectance)), clip=clip_of).map(lambda held: held[0])
+        part = Crop(path=path, region=self.bounds, size=self.bounds[2:])
+        return read_crops((part,), lambda _, codes: Ok(card_white(codes, self.reflectance)), clip=clip_of).map(lambda held: held[0])
 
 
 class Capture(Conditions, frozen=True, kw_only=True, forbid_unknown_fields=True):
@@ -257,8 +257,8 @@ def read(capture: Capture, folder: Path, cache: Path, /) -> Outcome[tuple[Captur
         if not held.provenance.route.recorded:
             return Ok((held, frames))
         few = frames[:: len(frames) // 5 + 1]
-        parts = (Part(path=Path(held.file), picture=frame.index, region=frame.native, size=(min(frame.columns, 512), min(frame.rows, 512))) for frame in few)
-        seen = read_parts(parts, lambda _, codes: Ok(codes.reshape(-1, 3)), clip=clip_of).map(lambda codes: gray_tint(numpy.concatenate(codes)))
+        parts = (Crop(path=Path(held.file), picture=frame.index, region=frame.native, size=(min(frame.columns, 512), min(frame.rows, 512))) for frame in few)
+        seen = read_crops(parts, lambda _, codes: Ok(codes.reshape(-1, 3)), clip=clip_of).map(lambda codes: gray_tint(numpy.concatenate(codes)))
         return seen.map(lambda gray: (held, tuple(copy.replace(frame, gray=gray) for frame in frames)))
 
     def shown(file: Path, /) -> Outcome[tuple[Capture, tuple[Frame, ...]]]:
@@ -293,8 +293,8 @@ def headed(held: Capture, file: Photograph | Clip, /) -> Capture:
 
 def visited[T](frames: Iterable[tuple[Frame, Path]], use: Callable[[int, Codes], Outcome[T]], /) -> Outcome[tuple[T, ...]]:
     """Hands over what each frame shows of its source, at its size, in its light and without color where it is shown so, with its number, holding one picture at a time."""
-    parts = (Part(path=source, picture=frame.index, region=frame.native, size=(frame.columns, frame.rows), gain=frame.gain, gray=frame.gray) for frame, source in frames)
-    return read_parts(parts, use, clip=clip_of)
+    parts = (Crop(path=source, picture=frame.index, region=frame.native, size=(frame.columns, frame.rows), gain=frame.gain, gray=frame.gray) for frame, source in frames)
+    return read_crops(parts, use, clip=clip_of)
 
 
 def displayed(frame: Frame, source: Path, /) -> Outcome[Codes]:

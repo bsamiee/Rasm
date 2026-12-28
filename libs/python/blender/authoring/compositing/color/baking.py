@@ -30,7 +30,7 @@ from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.conditions import Condition, Count, JobRunning
+from rasm.datablocks.rna.conditions import Condition, Contains, JobRunning
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member
@@ -220,7 +220,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def strip_baking(self) -> Operator[LutFile]:
         """Command writing the active strip's modifiers."""
-        return Operator(form=LutFile, run=self.bake_strip, condition=Count(collection=self.modifiers) & self.idle, invoke=SaveFile[LutFile](extensions=LutFile.extensions), options=frozenset())
+        return Operator(form=LutFile, run=self.bake_strip, condition=Contains(collection=self.modifiers) & self.idle, invoke=SaveFile[LutFile](extensions=LutFile.extensions), options=frozenset())
 
     @cached_property
     def installing(self) -> Operator[EffectView]:

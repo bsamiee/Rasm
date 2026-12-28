@@ -22,7 +22,7 @@ from rasm.records.iterables import reachable
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type EnumRow = tuple[str, str, str] | tuple[str, str, str, int] | EnumItem | EnumItem[int] | None
-type Update = Callable[[BpyStruct, bpy.types.Context], None]
+type UpdateCallback = Callable[[BpyStruct, bpy.types.Context], None]
 
 
 class PropertyCallbacks[T: BpyStruct = BpyStruct](TypedDict, total=False):
@@ -130,7 +130,7 @@ def hosted(
     *,
     remap: Mapping[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = MappingProxyType({}),
     callbacks: PropertyCallbacks[Never] | None = None,
-    update: Update | None = None,
+    update: UpdateCallback | None = None,
 ) -> bpy.props._PropertyDeferred:
     """Bind callbacks and resolve the registered targets of pointer and collection properties."""
     supplied = callbacks or {}
@@ -139,7 +139,7 @@ def hosted(
     target = group_target(definition)
     pointed = remap.get(target, target) if target is not None else None
 
-    def notifying(notify: Update, /) -> dict[str, object]:
+    def notifying(notify: UpdateCallback, /) -> dict[str, object]:
         prior = keywords.get("update")
 
         def updated(owner: BpyStruct, context: bpy.types.Context) -> None:
@@ -194,7 +194,7 @@ def is_stated(callbacks: object, /) -> TypeIs[Mapping[str, PropertyCallbacks[Nev
 
 
 def scoped_form[G: bpy.types.PropertyGroup](
-    addon: Addon, form: type[G], callbacks: Mapping[str, PropertyCallbacks[Never]], update: Update | None = None, /, *, scope: str = ""
+    addon: Addon, form: type[G], callbacks: Mapping[str, PropertyCallbacks[Never]], update: UpdateCallback | None = None, /, *, scope: str = ""
 ) -> tuple[tuple[type[bpy.types.PropertyGroup], ...], type[G]]:
     """Derive a form and its nested groups for one registration, the groups first and the form last, leaving their classes as they were."""
     dependencies = {group: tuple(group_targets(group)) for group in reachable((form,), group_targets)}
@@ -211,14 +211,14 @@ def scoped_form[G: bpy.types.PropertyGroup](
     return (*groups.values(), derived), derived
 
 
-def reconciling[T: bpy.types.ID](kind: type[T], write: Callable[[IdReference[T], Addon], Outcome[Option[str]]], /) -> Callable[[Addon], AbstractContextManager[Update]]:
+def reconciling[T: bpy.types.ID](kind: type[T], write: Callable[[IdReference[T], Addon], Outcome[Option[str]]], /) -> Callable[[Addon], AbstractContextManager[UpdateCallback]]:
     """Return the update of settings on data-blocks of a kind that runs `write` once per changed block on the next pass of the main loop.
 
     The text it returns names the undo step.
     """
 
     @contextmanager
-    def deferring(addon: Addon) -> Generator[Update]:
+    def deferring(addon: Addon) -> Generator[UpdateCallback]:
         with addon.scheduler.deferred(write) as deferred:
 
             def updated(owner: BpyStruct, _context: bpy.types.Context) -> None:
@@ -235,4 +235,4 @@ def reconciling[T: bpy.types.ID](kind: type[T], write: Callable[[IdReference[T],
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PropertyCallbacks", "Update", "property_definitions", "reconciling", "redeclared"]
+__all__ = ["PropertyCallbacks", "UpdateCallback", "property_definitions", "reconciling", "redeclared"]

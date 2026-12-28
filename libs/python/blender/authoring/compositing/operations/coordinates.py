@@ -257,7 +257,7 @@ def uv_mapped(
     return Expr(kind=bpy.types.CompositorNodeMapUV, inputs=inputs, socket="Image", socket_type=socket_type)
 
 
-def folded(border: Border | Input[float], coordinate: Expr, /) -> tuple[Expr, Expr | float]:
+def wrapped(border: Border | Input[float], coordinate: Expr, /) -> tuple[Expr, Expr | float]:
     """Folds a coordinate into the unit interval under a border, with coverage for black borders."""
     clamped = Expr(kind=bpy.types.ShaderNodeClamp, inputs=(("Value", coordinate),), socket="Result")
     inside = (1.0 - (coordinate < 0.0)) * (1.0 - (coordinate > 1.0))
@@ -306,4 +306,4 @@ def extended(source: Input[float], uv: Expr, borders: Border | Input[float] | tu
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Border", "FrameSpace", "PixelGrid", "Placement", "WarpSampling", "dimensions", "extended", "folded", "pin_rows", "pinned", "shorter", "uv_mapped"]
+__all__ = ["Border", "FrameSpace", "PixelGrid", "Placement", "WarpSampling", "dimensions", "extended", "pin_rows", "pinned", "shorter", "uv_mapped", "wrapped"]

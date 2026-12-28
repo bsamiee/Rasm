@@ -25,7 +25,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.definitions import PropertyCallbacks, Update
+from rasm.addons.settings.definitions import PropertyCallbacks, UpdateCallback
 from rasm.addons.settings.presets import Preset
 from rasm.compositing.effects.declaration import Entry
 from rasm.compositing.effects.entries import PlacedEffect
@@ -188,7 +188,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.preset.loaded(addon, key).bind(Look.converted).bind(lambda content: self.stacks(addon, scene).write(content.mixed(strength / 100)))
 
     @contextmanager
-    def _picking(self, addon: Addon) -> Generator[Update]:
+    def _picking(self, addon: Addon) -> Generator[UpdateCallback]:
         def applied(handle: IdReference[bpy.types.Scene]) -> Outcome[Option[str]]:
             def given(scene: bpy.types.Scene, held: StackLook) -> Outcome[Option[str]]:
                 return self._applied(addon, scene, held.look, held.strength).map(lambda wrote: Some(f"Look {bpy.path.display_name(held.look)}") if wrote else NOTHING)

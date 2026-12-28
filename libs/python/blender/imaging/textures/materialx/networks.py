@@ -153,7 +153,7 @@ def _shape(value: Operand, /) -> str | int:
 # --- [EVALUATION]
 
 
-def unwrap[T](subject: object, outcome: Outcome[T], /) -> T:
+def graph_value[T](subject: object, outcome: Outcome[T], /) -> T:
     """Returns the value of an outcome inside a graph evaluation, raising its faults as a graph error."""
     match outcome:
         case Ok(value):
@@ -250,4 +250,4 @@ def graph_values[T](
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Network", "Stated", "component_count", "graph_values", "is_connected", "selected_output", "unwrap"]
+__all__ = ["Network", "Stated", "component_count", "graph_value", "graph_values", "is_connected", "selected_output"]

@@ -26,7 +26,7 @@ from rasm.records.faults import accumulated, combined, completed, Fault, Outcome
 from rasm.records.files import atomic_write
 from rasm.records.hashes import content_hash, ContentHash, file_hash
 from rasm.textures.materials.library import MaterialLibrary
-from rasm.textures.materials.listing import Control, joined, Part, path_steps, Plane, Role, Slot, Stage, stated, Value
+from rasm.textures.materials.listing import Control, ControlValue, joined, Part, path_steps, Plane, Role, Slot, Stage, stated
 from rasm.textures.materials.programs import Program
 from rasm.textures.materials.texture_sets import color_config, read_plane
 
@@ -48,12 +48,12 @@ class Varying(msgspec.Struct, frozen=True, omit_defaults=True):
     """
 
     field: str | Mapping[str, object]
-    knots: tuple[tuple[float, Value], ...] = ()
+    knots: tuple[tuple[float, ControlValue], ...] = ()
     blend: str | None = None
     measure: str | None = None
     lane: str | None = None
     reach: str | None = None
-    value: Value | None = None
+    value: ControlValue | None = None
     follows: bool = True
 
 
@@ -139,10 +139,10 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return dict(chain.from_iterable(starmap(lanes, held)))
 
     @cached_property
-    def values(self) -> Mapping[str, Value]:
+    def values(self) -> Mapping[str, ControlValue]:
         """What every control has that follows no field now, by its path, a choice by its name, and `color[1]` for one lane where another varies."""
 
-        def fixed(control: Control, held: object, /) -> Value:
+        def fixed(control: Control, held: object, /) -> ControlValue:
             match held:
                 case str():
                     return held
@@ -178,10 +178,10 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return {path: msgspec.structs.replace(control, cases=chosen(path, control)) if control.entries else control for path, control in held}
 
     @cached_property
-    def standard(self) -> Mapping[str, Value]:
+    def standard(self) -> Mapping[str, ControlValue]:
         """Every control as the presets give it, those the records inside the stage stand on included, as they start where none says anything and left out where one gives it a field. A lane that varies alone stands beside its whole."""
 
-        def given(held: tuple[Mapping[str, Value | None], Mapping[str, str]], row: tuple[str, tuple[Part, object]], /) -> tuple[Mapping[str, Value | None], Mapping[str, str]]:
+        def given(held: tuple[Mapping[str, ControlValue | None], Mapping[str, str]], row: tuple[str, tuple[Part, object]], /) -> tuple[Mapping[str, ControlValue | None], Mapping[str, str]]:
             (values, bases), (path, (part, _)), base = held, row, self.entries[row[0]].base or ""
             preset = part.bases.get(base)
             if path and (preset is None or bases.get(path) == base):
@@ -189,7 +189,7 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             placed = {} if preset is None else {joined(path, place): name for place, name in preset.bases.items()}
             return {**values, **{joined(path, name): value for name, value in part.standard(preset).items()}}, {**bases, **placed}
 
-        start: tuple[Mapping[str, Value | None], Mapping[str, str]] = {}, {}
+        start: tuple[Mapping[str, ControlValue | None], Mapping[str, str]] = {}, {}
         found, _ = reduce(given, self._records.items(), start)
         usual = ((path, found.get(path, control.unstated)) for path, control in self.controls.items())
         whole = {path: value for path, value in usual if value is not None}

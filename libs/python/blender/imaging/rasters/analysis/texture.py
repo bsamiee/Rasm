@@ -326,4 +326,4 @@ def _weighted(terms: Plane, weights: Plane, /) -> float:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Channel", "Measure", "Texture", "bands", "relative_differences", "relief"]
+__all__ = ["Measure", "Texture", "bands", "relative_differences", "relief"]

@@ -11,7 +11,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.warping.warps import Warp
 from rasm.compositing.operations.coordinates import WarpSampling
-from rasm.compositing.operations.filters import blurred, slope
+from rasm.compositing.operations.filters import blurred, height_slope
 from rasm.compositing.operations.motion import Clock, random_offset, random_values
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions import array_api
@@ -62,7 +62,7 @@ class Glass(Warp, frozen=True, kw_only=True):
             GlassSurface.LENSES: math("SQRT", math("MAXIMUM", 1.0 - (across * across + up * up), 0.0)),
         }
         relief = blurred(menu_switch(self.surface, heights), frame.pixel_size(self.relief_blur), socket_type=heights[GlassSurface.FROSTED].socket_type)
-        shift = vector_math("SCALE", slope(relief, frame, 1.0 / frame.greater), math("MULTIPLY", self.strength, self.width))
+        shift = vector_math("SCALE", height_slope(relief, frame, 1.0 / frame.greater), math("MULTIPLY", self.strength, self.width))
         return Ok(frame.shifted(shift))
 
     @override
@@ -118,7 +118,7 @@ class Raindrops(CompositorRecord, frozen=True, kw_only=True):
         relief = blurred(streak, frame.pixel_size(trails.blur), socket_type=streak.socket_type)
 
         inverted = vector_math("SCALE", vector_rotate(local, slant, inverted=True), (drop > 0.0) * present * math("ADD", self.refraction, 1.0))
-        shift = inverted + vector_math("SCALE", slope(relief, frame, 1.0 / frame.greater), math("MULTIPLY", trails.refraction, drops.spacing))
+        shift = inverted + vector_math("SCALE", height_slope(relief, frame, 1.0 / frame.greater), math("MULTIPLY", trails.refraction, drops.spacing))
         seen = self.sampling.read(blurred(color, frame.pixel_size(self.blur)), frame.shifted(shift), frame)
         covered = math("MAXIMUM", drop, behind * edged(sideways)) * gain * present
         return Ok(mix(covered, color, seen))

@@ -46,7 +46,7 @@ from rasm.records.iterables import reachable
 from rasm.records.transactions import commit, unwrap
 from rasm.textures.materials.designs import Design, Step
 from rasm.textures.materials.library import MaterialLibrary
-from rasm.textures.materials.listing import Role, SlotKind, stated, Value
+from rasm.textures.materials.listing import ControlValue, Role, SlotKind, stated
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -528,7 +528,7 @@ class _Writer:
             return [lay(rows, fields, "")]
         return [lay(part, (held.names[field] for field in held.followed(steps)), suffix) for part, steps, suffix in ((rows[:formed], earlier, ""), (rows[formed:], later, "wear"))]
 
-    def stage(self, tree: DesignTree, node: StageNode | GroupNode, given: frozenset[str], value: Value | None = None, /) -> dict[str, object]:
+    def stage(self, tree: DesignTree, node: StageNode | GroupNode, given: frozenset[str], value: ControlValue | None = None, /) -> dict[str, object]:
         """States a stage or field, each control by what it follows and the number it returns to, or a constant field at another value."""
         if not isinstance(node, StageNode):
             raise TypeError(node)

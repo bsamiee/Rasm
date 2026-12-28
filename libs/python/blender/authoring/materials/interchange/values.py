@@ -51,7 +51,7 @@ from rasm.records.hashes import content_hash
 from rasm.records.iterables import reachable
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import length_units, resolved_filename, search_path
-from rasm.textures.materialx.networks import component_count, graph_values, Network, Operand, selected_output, Stated, unwrap
+from rasm.textures.materialx.networks import component_count, graph_value, graph_values, Network, Operand, selected_output, Stated
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -302,7 +302,7 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[C
                 return (0.0, 0.0, 0.0) if expr.socket == "Color" else 1.0
             if expr.members["projection"] != "FLAT" or picture.source in {"SEQUENCE", "MOVIE", "VIEWER"} or (file := frame.image(picture)) is None:
                 raise refused(expr, f"MaterialX reads no {str(expr.members['projection']).lower()} projection of a {picture.source.lower()} image")
-            space = unwrap(picture.name, image_colorspace(picture, PyOpenColorIO.GetCurrentConfig()))
+            space = graph_value(picture.name, image_colorspace(picture, PyOpenColorIO.GetCurrentConfig()))
             address, blend = MATERIALX_ADDRESS[str(expr.members["extension"])], str(expr.members["interpolation"]).lower()
             sampled = pixels(file, "" if space.isData() else space.getInteropID() or space.getName(), address, "cubic" if blend == "smart" else blend, at, label)
             if expr.socket == "Alpha":
@@ -434,7 +434,7 @@ def constant_operand(value: Value, kind: str, /) -> Operand:
 @cache
 def rec709(color: tuple[float, ...], /) -> tuple[float, ...]:
     """Converts a color from Blender's working space."""
-    return tuple(unwrap(color, space_processor(PyOpenColorIO.GetCurrentConfig(), working_space(), REC709_SCENE)).applyRGB(list(color)))
+    return tuple(graph_value(color, space_processor(PyOpenColorIO.GetCurrentConfig(), working_space(), REC709_SCENE)).applyRGB(list(color)))
 
 
 @cache
@@ -598,7 +598,7 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
                 channels = float_values(value)
                 space = interchange_space(port.getActiveColorSpace()) if kind.startswith("color") else ""
                 if space not in {"", PyOpenColorIO.ROLE_DATA}:
-                    channels = (*unwrap(space, space_processor(config, space, working_space())).applyRGB(list(channels[:3])), *channels[3:])
+                    channels = (*graph_value(space, space_processor(config, space, working_space())).applyRGB(list(channels[:3])), *channels[3:])
                 return PortValue((*channels, 0.0) if len(channels) == 2 else (*channels, 1.0) if kind == "color3" else channels, unit=port.getUnit() or port.getActiveUnit())
 
     def translated(node: Node, declaration: NodeDef, output: Output, operand: Callable[[str], PortValue], /) -> PortValue:

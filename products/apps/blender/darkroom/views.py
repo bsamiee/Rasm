@@ -17,7 +17,7 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.compositing.shared_effects import EffectCopy, SharedEffects
-from rasm.datablocks.rna.conditions import Count
+from rasm.datablocks.rna.conditions import Contains
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import write
@@ -34,7 +34,7 @@ from .catalog import effect_chain
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-HAS_VIEWS: Final = Count(collection=Descriptor(root=bpy.types.BlendData, prop=bpy.types.BlendData.bl_rna.properties["scenes"]), least=2)
+HAS_VIEWS: Final = Contains(collection=Descriptor(root=bpy.types.BlendData, prop=bpy.types.BlendData.bl_rna.properties["scenes"]), least=2)
 effects: Final = SharedEffects(editor=effect_chain.stack_editor)
 
 # --- [TYPES] ----------------------------------------------------------------------------
