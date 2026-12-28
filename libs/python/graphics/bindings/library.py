@@ -76,7 +76,7 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
             path: Folder and name its files share, the `shipped` ones of a package if left out. `tools/denoiser` stands for the library `libdenoiser.dylib`, its listing `denoiser.json`, its shaders `denoiser.metallib` and pipelines compiled ahead, `denoiser.mtl4archive`.
             records: Records of a listing read already.
             shaders: Compiled shaders in place of those beside it, where its `_open` function takes any.
-            archives: Folder of its own for compiled pipelines, which makes the next start quick. They are compiled each time without one.
+            archives: Folder for pipelines missing from the shipped archive. Without one, the library compiles those pipelines on each start.
             kept: Bytes of prepared resources and scratch memory held between calls, those used longest ago given up first. 0 for what it usually keeps.
 
         Returns:
@@ -88,18 +88,13 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
             return base.with_name(form.format(base.name))
 
         def opened(records: Records, /) -> Outcome[Self]:
-            interface, compiled = records.listing.interface, beside("{}.mtl4archive")
+            interface = records.listing.interface
             digest = int(interface.digest or "0", 16)
             entry = next((name for name in interface.functions if name.endswith("_open")), None)
             taken = frozenset() if entry is None else frozenset(argument.name for argument in interface.functions[entry].parameters)
             sources = (beside("{}.metallib"),) * ("shaders" in taken) if shaders is None else tuple(shaders)
             files = (beside({"darwin": "lib{}.dylib", "win32": "{}.dll"}.get(sys.platform, "lib{}.so")), *sources)
-            opening = {
-                "archives": None if archives is None else bytes(archives),
-                "shipped": bytes(compiled) if compiled.is_file() else None,
-                "kept": kept,
-                "memory": {"room": queue.room if isinstance(queue, Queue) else None},
-            }
+            opening = {"archives": None if archives is None else bytes(archives), "kept": kept, "memory": {"room": queue.room if isinstance(queue, Queue) else None}}
             stated = {"interface_digest": digest, "queue": queue, "shaders": [{"path": bytes(file)} for file in sources], "count": len(sources), "opening": opening}
             absent = (Fault.of(Reason.ABSENT, file.parent, "This installation reads the listing and computes nothing", member=file.name) for file in files if not file.is_file())
             library = accumulated(map(Error, absent)).bind(lambda _: _functions(files[0], records, digest)).map(lambda held: cls(files=files, records=records, functions=held, queue=queue))
