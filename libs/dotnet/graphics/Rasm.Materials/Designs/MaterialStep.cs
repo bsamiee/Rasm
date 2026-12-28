@@ -57,15 +57,15 @@ public sealed unsafe class MaterialStep {
     ];
 
     internal MaterialStep(MaterialDesign.Held design, material_node* node, MaterialRecord stage, Seq<MaterialStep> earlier) {
-        const string fields = "fields.";
+        const string FieldPrefix = "fields.";
         _node = node;
         (_design, Stage, Place) = (design, stage, MaterialLibrary.Text(node->place));
         Entries = toSeq(new ReadOnlySpan<material_entry>(node->entries, (int)node->entry_count).ToArray())
             .Map(static entry => new MaterialEntry(MaterialLibrary.Text(entry.place), Given(entry.name), Given(entry.@base), Given(entry.source))).Strict();
         Stated = toSeq(new ReadOnlySpan<nint>(node->stated, (int)node->stated_count).ToArray()).Map(static place => MaterialLibrary.Text((sbyte*)place)).Strict();
         Name = Entries.Find(static entry => entry.Place.Length is 0).Bind(static entry => entry.Name)
-            || Some(Place.LastIndexOf(fields, StringComparison.Ordinal)).Filter(static at => at >= 0)
-                .Map(at => Place[(at + fields.Length)..]).Filter(static name => !name.AsSpan().ContainsAny('.', '['));
+            || Some(Place.LastIndexOf(FieldPrefix, StringComparison.Ordinal)).Filter(static at => at >= 0)
+                .Map(at => Place[(at + FieldPrefix.Length)..]).Filter(static name => !name.AsSpan().ContainsAny('.', '['));
         (Earlier, Before, Second) = (earlier, Counted(earlier, node->before), Counted(earlier, node->second));
         _earlier = new(() => Places(Stage).Exists(place => !place.IsList && Origin(place.Path) == Some(MaterialOrigin.Earlier)));
 

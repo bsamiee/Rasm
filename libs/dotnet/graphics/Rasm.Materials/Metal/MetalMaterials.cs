@@ -18,9 +18,9 @@ namespace Rasm.Materials.Metal;
 [SupportedOSPlatform("macos26.0")]
 public sealed unsafe class MetalMaterials : MaterialLibrary {
     private static readonly Lazy<nint> s_interface = new(static () => {
-        const string library = "rasm-materials";
-        nint image = BundledNativeLibrary.Located(typeof(MetalMaterials).Assembly, library) switch {
-            0 => NativeLibrary.Load(library, typeof(MetalMaterials).Assembly, searchPath: null),
+        const string LibraryName = "rasm-materials";
+        nint image = BundledNativeLibrary.Located(typeof(MetalMaterials).Assembly, LibraryName) switch {
+            0 => NativeLibrary.Load(LibraryName, typeof(MetalMaterials).Assembly, searchPath: null),
             var bundled => bundled,
         };
         delegate* unmanaged<ulong, scheduling_status> verify = (delegate* unmanaged<ulong, scheduling_status>)NativeLibrary.GetExport(image, nameof(NativeMethods.material_interface_verify));

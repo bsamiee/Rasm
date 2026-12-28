@@ -73,7 +73,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
                 from encoded in Encoded(stream, program.Value, textures.Choose(static bound => bound.Held.Map(image => (bound.Slot, Held: image))).Strict(), buffers, handles)
                 select encoded).Bracket();
 
-        static Fin<Seq<(nuint Slot, A Held)>> Placed<A>(ComputeProgram program, MTLBindingType type, Seq<A> written, Seq<A> read)
+        static Fin<Seq<(nuint Slot, TResource Held)>> Placed<TResource>(ComputeProgram program, MTLBindingType type, Seq<TResource> written, Seq<TResource> read)
             => (program.Placed(type, written, Some(value: true)), program.Placed(type, read, Some(value: false))).Apply(static (targets, sources) => (targets + sources).Strict()).As();
 
         static Seq<Option<IMTLTexture>> Textures(Seq<KernelArgument> arguments) => arguments.Choose(static argument => argument is Option<IMTLTexture> texture ? Some(texture) : None).Strict();

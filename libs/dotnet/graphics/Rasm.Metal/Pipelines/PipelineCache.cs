@@ -29,7 +29,7 @@ internal sealed record ComputeProgram(IMTLComputePipelineState State, string Nam
     internal bool Bound(Seq<nuint> textures, Seq<nuint> buffers)
         => Bindings.ForAll(binding => !binding.Used || (binding.Type is MTLBindingType.Texture ? textures : buffers).Exists(slot => slot == binding.Slot));
 
-    internal Fin<Seq<(nuint Slot, A Held)>> Placed<A>(MTLBindingType type, Seq<A> held, Option<bool> written = default) {
+    internal Fin<Seq<(nuint Slot, TResource Held)>> Placed<TResource>(MTLBindingType type, Seq<TResource> held, Option<bool> written = default) {
         Seq<ProgramBinding> declared = Bindings.Filter(binding => binding.Type == type && written.ForAll(writes => writes == binding.Written)).Strict();
         return Seq(declared, declared.Filter(static binding => binding.Used).Strict()).Find(slots => Taken(slots).Exists(count => count == held.Count))
             .ToFin(Fault.Of(MetalReason.Mismatch, (Name, type, Stated: held.Count, Declared: declared.Count)))

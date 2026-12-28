@@ -123,13 +123,13 @@ public static class ModelDrawing {
     private static Seq<viewport_level> Repeated(viewport_level level, LevelRange range, Option<double> interval, float alone)
         => interval.Match(
             Some: rise => {
-                const double most = NativeMethods.viewport_most_steps;
+                const double StepsPerLevel = NativeMethods.viewport_most_steps;
                 double first = double.Ceiling(range.Low / rise);
                 double count = double.Floor(range.High / rise) - first + 1d;
-                return toSeq(Range(0, (int)double.Clamp(double.Ceiling(count / most), 0d, NativeMethods.viewport_most_levels + 1d))).Map(part => level with {
-                    first = (float)((first + part * most) * rise),
+                return toSeq(Range(0, (int)double.Clamp(double.Ceiling(count / StepsPerLevel), 0d, NativeMethods.viewport_most_levels + 1d))).Map(part => level with {
+                    first = (float)((first + part * StepsPerLevel) * rise),
                     interval = (float)rise,
-                    count = (uint)double.Min(count - part * most, most),
+                    count = (uint)double.Min(count - part * StepsPerLevel, StepsPerLevel),
                 }).Strict();
             },
             None: () => [level with { first = alone }]);

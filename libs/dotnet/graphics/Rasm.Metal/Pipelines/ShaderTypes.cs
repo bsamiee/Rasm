@@ -256,7 +256,4 @@ public static partial class ShaderTypes {
         => new() { to_xyz = gamut.ToXyz.Packed(), from_xyz = Matrix4x4.Invert(gamut.ToXyz, out Matrix4x4 back) ? back.Packed() : default };
 
     internal static shading_kernel_origin Parameters(this Point origin) => new() { x = uint.CreateSaturating(origin.X), y = uint.CreateSaturating(origin.Y) };
-
-    [UserMapping]
-    private static float Kelvins(UnitsNet.Temperature value) => (float)value.Kelvins;
 }

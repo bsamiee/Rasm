@@ -21,7 +21,7 @@ namespace Rasm.Materials.Designs;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MaterialImage(string Place, string Path, bool Color) {
-    internal static readonly OutputDepth SavedDepth = OutputDepth.Float32;
+    internal static readonly OutputDepth s_savedDepth = OutputDepth.Float32;
     private static readonly ConditionalWeakTable<PixelFrame, StrongBox<UInt128>> s_written = [];
 
     public Option<PixelFrame> Picture { get; init; }
@@ -38,7 +38,7 @@ public sealed record MaterialImage(string Place, string Path, bool Color) {
 
     private IO<UInt128> Written(PixelFrame picture)
         => (from stream in use(static () => new MemoryStream())
-            from file in IO.lift(PictureFile.Of(picture, Path, SavedDepth))
+            from file in IO.lift(PictureFile.Of(picture, Path, s_savedDepth))
             from written in file.Write(FileMetadata.Empty, stream)
             from started in IO.lift(() => stream.Position = 0L)
             from number in Read(stream)
@@ -187,7 +187,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
            let folder = file.Folder.To()
            let whole = Whole()
            from drawn in toSeq(whole.Pictures.AsIterable()).Filter(row => whole.Images.Exists(image => string.Equals(image.Path, row.Key, StringComparison.Ordinal)))
-               .IterM(row => ((PixelReader)row.Value).Save(Path.Combine(folder, row.Key), MaterialImage.SavedDepth))
+               .IterM(row => ((PixelReader)row.Value).Save(Path.Combine(folder, row.Key), MaterialImage.s_savedDepth))
            from moved in IO.lift(() => whole.Relocated(folder))
            from saved in FilePublication.Write(file, stream => IO.liftVAsync(environment => stream.WriteAsync(Encoding.UTF8.GetBytes(moved.To()), environment.Token).ToUnit()), durability: Durability.Atomic)
            select moved with { Pictures = HashMap<string, PixelFrame>() };
