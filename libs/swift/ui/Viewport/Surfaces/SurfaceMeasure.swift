@@ -4,6 +4,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 public import ShadingLayout
+public import SwiftUI
 public import ViewportLayout
 internal import simd
 
@@ -38,13 +39,14 @@ extension metal_light: Equatable { public static func == (lhs: Self, rhs: Self) 
 // --- [LIGHTS] --------------------------------------------------------------------------
 
 extension SurfaceLight {
-    public init(from suns: [(toward: SIMD3<Double>, weight: Float)], ground: SIMD3<Double>? = SIMD3(0, 0, 1), ambient: Float = 0, aspect: Float = 1, angularRadius: Float = 0.00465) {
+    public init(from suns: [(toward: SIMD3<Double>, weight: Float)], ground: SIMD3<Double>? = SIMD3(0, 0, 1), ambient: Float = 0, aspect: Float = 1, angularRadius: Angle = .radians(0.00465)) {
         let shone = Self.shining(suns)
         let whole = shone.reduce(0) { sum, sun in sum + sun.weight }
-        let covered = .pi * sin(angularRadius) * sin(angularRadius)
+        let radius = Float(angularRadius.radians)
+        let covered = .pi * sin(radius) * sin(radius)
         let lamps = shone.map { sun in
             var lamp = unsafe metal_light()
-            unsafe (lamp.shape, lamp.angular_radius) = (metal_light_shape_distant, angularRadius)
+            unsafe (lamp.shape, lamp.angular_radius) = (metal_light_shape_distant, radius)
             unsafe (lamp.center, lamp.radiance) = (packed_float3(SIMD3<Float>(simd_normalize(sun.toward))), packed_float3(SIMD3(repeating: sun.weight / (whole * covered))))
             return unsafe lamp
         }

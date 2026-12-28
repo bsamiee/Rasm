@@ -3,6 +3,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
+public import SwiftUI
 public import ViewportLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -53,13 +54,13 @@ extension viewport_marks: NativeRecord {}
 // --- [PRESETS] -------------------------------------------------------------------------
 
 extension SurfaceMarks.Row {
-    public static func hatch(angle: Float, wander: Float, width: Float, crossingFrom onset: Float, over softness: Float, ink: SIMD4<Float>) -> [Self] {
-        let first = hatch_family.lines.with { family in (family.angle, family.wander, family.marks.width) = (angle, wander, width) }
-        let second = first.with { family in (family.angle, family.marks.onset, family.marks.full) = (angle + .pi / 2, onset, onset + softness) }
+    public static func hatch(angle: Angle, wander: Float, width: Float, crossingFrom onset: Float, over softness: Float, ink: SIMD4<Float>) -> [Self] {
+        let first = hatch_family.lines.with { family in (family.angle, family.wander, family.marks.width) = (Float(angle.radians), wander, width) }
+        let second = first.with { family in (family.angle, family.marks.onset, family.marks.full) = (first.angle + .pi / 2, onset, onset + softness) }
         return [Self(first, ink: ink), Self(second, ink: ink)]
     }
 
-    public static func dots(angle: Float = 0, diameter: Float, ink: SIMD4<Float>) -> [Self] { [Self(.dots.with { family in (family.angle, family.marks.width) = (angle, diameter) }, ink: ink)] }
+    public static func dots(angle: Angle = .zero, diameter: Float, ink: SIMD4<Float>) -> [Self] { [Self(.dots.with { family in (family.angle, family.marks.width) = (Float(angle.radians), diameter) }, ink: ink)] }
 
     public static func grid(every major: Float, minor: SIMD4<Float>, heavy: SIMD4<Float>, horizontal: SIMD4<Float>, vertical: SIMD4<Float>, width: Float, heavyWidth: Float) -> [Self] {
         let alone: Float = 0x1p20

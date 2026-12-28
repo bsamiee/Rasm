@@ -179,11 +179,11 @@ private let stylePasses: [NamedPass] =
         NamedPass(
             name: "inked", tags: ["style": "hatch"], answer: inked(sharp: 0.3) { darkness in 1 - (1 - 0.86 * simd_smoothstep(0, 1, darkness)) * (1 - 0.86 * simd_smoothstep(0.45, 0.65, darkness)) }
         ) { view, target, graph throws(RenderingError) in
-            let rows = SurfaceMarks.Row.hatch(angle: 0.5, wander: 0.2, width: 0.86, crossingFrom: 0.45, over: 0.2, ink: SIMD4(0.1, 0.1, 0.12, 1))
+            let rows = SurfaceMarks.Row.hatch(angle: .radians(0.5), wander: 0.2, width: 0.86, crossingFrom: 0.45, over: 0.2, ink: SIMD4(0.1, 0.1, 0.12, 1))
             try graph.encode(view.surface.inked(SurfaceMarks(rows), toned: view.shade, into: target, graph: &graph))
         },
         NamedPass(name: "inked", tags: ["style": "dots"], answer: inked(sharp: 0.15) { darkness in .pi / 4 * simd_smoothstep(0, 1, darkness) }) { view, target, graph throws(RenderingError) in
-            let rows = SurfaceMarks.Row.dots(angle: 0.5, diameter: 1, ink: SIMD4(0.1, 0.1, 0.12, 1))
+            let rows = SurfaceMarks.Row.dots(angle: .radians(0.5), diameter: 1, ink: SIMD4(0.1, 0.1, 0.12, 1))
             try graph.encode(view.surface.inked(SurfaceMarks(rows), toned: view.shade, into: target, graph: &graph))
         },
         NamedPass(
@@ -437,7 +437,7 @@ private func registerRelief() {
             let positions = try resolution.textures(on: output.device, worldPositionTexture)
             let normals = try resolution.textures(on: output.device, worldNormalTexture)
             let tile = try naturalTexture(device: output.device, width: 256, height: 256, frame: 0)
-            let texture = SurfaceTexture(tile, version: UInt64(workloadSeed), map: map, tile: 0.5, turn: .pi / 12, shifting: 0.8)
+            let texture = SurfaceTexture(tile, version: UInt64(workloadSeed), map: map, tile: 0.5, turn: .radians(.pi / 12), shifting: 0.8)
             let camera = try defaultViewportCamera(width: resolution.width, height: resolution.height)
             return Workload(into: output) { step, graph throws(RenderingError) in
                 let surface = SurfacePicture(points: .positions(positions[cycling: step]), normals: normals[cycling: step], camera: camera)

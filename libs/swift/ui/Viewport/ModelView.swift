@@ -82,7 +82,12 @@ public struct ModelView: View {
         let program: MetalSurfaceProgram<Shown> = .encoder(on: .sharedRunLoop()) { graph, drawing throws(RenderingError) in
             try drawing.state.scene.encode(drawing.state.style, from: drawing.state.camera, into: drawing.textures, in: drawing.frame, graph: &graph)
         }
-        return MetalSurface(MetalSurfaceContent(state: shown(from: camera), program: program, cadence: .demand, device: scene.device)).contentShape(Rectangle()).onGeometryChange(
+        return MetalSurface(MetalSurfaceContent(state: shown(from: camera), program: program, cadence: .demand, device: scene.device)).fallback { status in
+            switch status {
+            case .faulted(let error), .unavailable(let error): MaterialFailure(error: error, isBrief: true)
+            case .idle, .preparing, .active, .paused: EmptyView()
+            }
+        }.contentShape(Rectangle()).onGeometryChange(
             for: CGSize.self, of: \.size
         ) { measured in size = measured.width > 0 && measured.height > 0 ? measured : size }
     }
