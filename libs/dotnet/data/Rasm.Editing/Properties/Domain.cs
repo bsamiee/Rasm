@@ -209,6 +209,16 @@ public closed record Domain<T> where T : notnull {
                 .Filter(static times => times is > 0d and < double.PositiveInfinity and not 1d && double.IsFinite(1d / times))
             : None;
 
+    [Description("The same limits, choices or rules for values made from these")]
+    public Domain<TOther> Mapped<TOther>(Func<T, TOther> item) where TOther : notnull
+        => this switch {
+            Any => new Domain<TOther>.Any(),
+            Measured { Scale: var scale } => new Domain<TOther>.Measured(scale),
+            Offered { Items: var items } => new Domain<TOther>.Offered(items.Map(item).Strict()),
+            Text { Rules: var rules } => new Domain<TOther>.Text(rules),
+            File { Rules: var rules } => new Domain<TOther>.File(rules),
+        };
+
     internal Domain<T> Rescaled(double times) => Measure.Map<Domain<T>>(scale => new Measured(scale.Rescaled(times)) { Drivers = Drivers }).IfNone(this);
 
     internal static Fin<T> Multiplied(T value, double times)

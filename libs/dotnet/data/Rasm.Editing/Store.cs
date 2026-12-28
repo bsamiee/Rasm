@@ -96,7 +96,7 @@ public sealed class Store<T> : IDisposable where T : notnull {
 
     private static IO<SourceState> Read(StateSource<T> source)
         => source.Targets.Map(targets => new SourceState(
-            targets.Map(static target => target.Value).Strict(), source.Positional ? None : Some(toHashSet(targets.Map(static target => target.Identity)))));
+            targets.Map(static target => target.Value).Strict(), source.Positional ? None : Some(toHashSet(targets.Map(static target => target.Key)))));
 
     // --- [LIFETIME]
 

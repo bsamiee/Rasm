@@ -392,7 +392,7 @@ internal sealed class WidgetInstances<TState>(
     // --- [EDITS]
 
     private static StateSource<TState> Edits(Component owner, Seq<EditScope> scopes, Source<Unit> changed)
-        => new(IO.lift(() => scopes.Bind(static scope => scope.Rows.Map(static row => new Target<TState>(row.Selection, row.State))).Strict()).OnMainThread,
+        => new(IO.lift(() => scopes.Bind(static scope => scope.Rows.Map(static row => new Entry<TState>(row.Selection, row.State))).Strict()).OnMainThread,
             changed, commit => Committed(owner, scopes, commit)) {
             Atomic = true,
             Locked = IO.lift(() => toHashSet(scopes.Bind(static scope => scope.Locked))).OnMainThread,

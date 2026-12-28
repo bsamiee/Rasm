@@ -1,10 +1,12 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using LanguageExt.ClassInstances;
 using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 
 namespace Rasm.Editing.Properties;
 
@@ -306,6 +308,15 @@ public static class Property {
                 Domain = state => property.Domain(state) is Domain<Option<T>>.Offered { Items: var items } ? new Domain<T>.Offered(items.Somes()) : inside.Domain(state),
             };
         }
+    }
+
+    extension<TState, T>(Property<TState, Alternatives<T>> property) where TState : notnull where T : notnull {
+        [Description("The chosen case as a setting, where each case returns with what it was set to")]
+        public Property<TState, T> Chosen
+            => new Property<Alternatives<T>, T>(new Key.Path([]), "", static held => Some(held.Value)) {
+                Write = Some<Func<Alternatives<T>, T, Fin<Alternatives<T>>>>(static (held, value) => held.With(value)),
+                Domain = static _ => StateShape.Of<T>() is StateShape.Cases { Instances: var seeds } ? new Domain<T>.Offered(toSeq(seeds.OfType<T>())) : new Domain<T>.Any(),
+            }.Under(property) with { Default = property.Default.Map<Func<TState, Option<T>>>(static rest => state => rest(state).Map(static held => held.Value)) };
     }
 
     // --- [MEMBERS]

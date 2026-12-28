@@ -181,25 +181,11 @@ public static class DrivenValues {
         => type is { IsConstructedGenericType: true, GenericTypeArguments: [var inner] } && type.GetGenericTypeDefinition() == typeof(Driven<>) ? Some(StateShape.Of(inner)) : None;
 
     extension<T>(Domain<T> domain) where T : notnull {
-        public Domain<Driven<T>> Driven(params Seq<Driver> drivers)
-            => domain switch {
-                Domain<T>.Any => new Domain<Driven<T>>.Any { Drivers = drivers },
-                Domain<T>.Measured { Scale: var scale } => new Domain<Driven<T>>.Measured(scale) { Drivers = drivers },
-                Domain<T>.Offered { Items: var items } => new Domain<Driven<T>>.Offered(items.Map(static item => new Driven<T>(item)).Strict()) { Drivers = drivers },
-                Domain<T>.Text { Rules: var rules } => new Domain<Driven<T>>.Text(rules) { Drivers = drivers },
-                Domain<T>.File { Rules: var rules } => new Domain<Driven<T>>.File(rules) { Drivers = drivers },
-            };
+        public Domain<Driven<T>> Driven(params Seq<Driver> drivers) => domain.Mapped(static item => new Driven<T>(item)) with { Drivers = drivers };
     }
 
     extension<T>(Domain<Driven<T>> domain) where T : notnull {
-        public Domain<T> Inner
-            => domain switch {
-                Domain<Driven<T>>.Any => new Domain<T>.Any(),
-                Domain<Driven<T>>.Measured { Scale: var scale } => new Domain<T>.Measured(scale),
-                Domain<Driven<T>>.Offered { Items: var items } => new Domain<T>.Offered(items.Map(static item => item.Value).Strict()),
-                Domain<Driven<T>>.Text { Rules: var rules } => new Domain<T>.Text(rules),
-                Domain<Driven<T>>.File { Rules: var rules } => new Domain<T>.File(rules),
-            };
+        public Domain<T> Inner => domain.Mapped(static item => item.Value);
     }
 
     extension(Response<double> response) {

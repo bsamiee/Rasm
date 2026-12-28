@@ -79,7 +79,7 @@ internal static class ArchEditing {
     internal static Seq<Command<ArchState>> RowOptions(RhinoDoc doc, StateSource<ArchState> source,
         Func<Commit<ArchState>, IO<Unit>> written) => [
         new Command<ArchState>.Run(_ =>
-            from targets in source.Targets.Map(static rows => toHashSet(rows.Map(static row => row.Identity)))
+            from targets in source.Targets.Map(static rows => toHashSet(rows.Map(static row => row.Key)))
             from rail in Prompt.Of("Curve the bays stand along", new ObjectRequest(ObjectType.Curve) {
                 Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => ArchState.OwnerOf(found).IsNone), PreSelect = false,
                 DeselectAllBeforePostSelect = false, UnselectObjectsOnExit = true,
