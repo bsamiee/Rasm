@@ -1,10 +1,50 @@
 using System.Collections.Generic;
+using System.Linq.Expressions;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.RhinoCommon.Documents.Compute;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed record GeometryCall(string Route, params Seq<object> Arguments) {
+    public Option<(string Type, Seq<string> Members)> Projection { get; private init; }
+
+    public Fin<GeometryCall> Returning<T>(params Seq<Expression<Func<T, object?>>> members)
+        => Calls.Each(members, static (member, index) => member.Body switch {
+            MemberExpression held => Fin.Succ(held.Member.Name),
+            UnaryExpression { NodeType: ExpressionType.Convert, Operand: MemberExpression held } => Fin.Succ(held.Member.Name),
+            var other => Fault.Of(RhinoReason.Unsupported, other.ToString(), index),
+        })
+            .Bind(names => Fault.Unless(!names.IsEmpty, RhinoReason.Invalid, typeof(T)).Map(_ => this with { Projection = Some((typeof(T).Name, names)) }));
+
+    internal Fin<(int Index, string Route, Option<(string Type, Seq<string> Members)> Projection, JsonElement[] Arguments)> Encoded(int call)
+        => (Routed(Route), Calls.Each(Arguments, (argument, index) => ComputeJson.Element(argument)
+                .MapFail(error => Fault.Of(RhinoReason.Unwritable, (Route, Argument: index), call, error))))
+            .Apply((route, arguments) => (call, route, Projection, arguments.ToArray()))
+            .As();
+
+    internal static Fin<string> Routed(string route)
+        => route.Trim().Trim('/') switch {
+            { Length: > 0 } trimmed when !trimmed.AsSpan().ContainsAny('?', '#') && Uri.TryCreate(trimmed, UriKind.Relative, out _) => trimmed,
+            _ => Fault.Of(RhinoReason.Unqualified, route),
+        };
+}
+
+public sealed record ScriptCall(ScriptLanguage Language, string Script) {
+    public Map<string, object> Inputs { get; init; }
+
+    public Seq<string> Outputs { get; init; }
+
+    public Option<int> DataVersion { get; init; }
+}
+
+public sealed record ScriptResult(Map<string, JsonElement> Outputs, Option<string> Stdout, Option<string> Stderr, Option<NodaTime.Duration> Elapsed) {
+    public Fin<T> Output<T>(string name) where T : notnull => Outputs.Find(name).ToFin(Fault.Of(RhinoReason.Missing, name)).Bind(ComputeJson.Deserialize<T>);
+}
+
+public sealed record ScriptFailure(Option<string> Type, Option<string> Message, Option<string> Traceback, Option<string> Stdout, Option<string> Stderr);
 
 public readonly union MetadataValue(string, long, double, bool) {
     internal Fin<Unit> Validated(int maxTextLength)

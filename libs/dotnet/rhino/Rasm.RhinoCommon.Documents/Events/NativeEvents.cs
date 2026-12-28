@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -5,6 +6,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.DocObjects;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Events;
 
@@ -130,6 +132,62 @@ public sealed record EventFamily<TEvent>(string Label, Func<TEvent, Option<uint>
                         .Iter(deliver).Return(rhino_status.done);
                 }) >> Subscribe(independent, headless, document, deliver)),
         }), Document);
+    }
+}
+
+public sealed record NamedCallback(string Name) {
+    private const string HandledEntry = "handled";
+
+    public IO<Unit> Register(Func<NamedParametersEventArgs, IO<Unit>> react)
+        => Scopes.Acquired(IO.lift(() =>
+                from valid in Fault.Unless(!string.IsNullOrEmpty(Name) && !Name.Contains('\0', StringComparison.Ordinal), RhinoReason.Unqualified, Name)
+                from free in Fault.Unless(Registered(owner: null)?.ContainsKey(Name) is not true, RhinoReason.Taken, Name)
+                let handler = new EventHandler<NamedParametersEventArgs>((_, args) => ignore(Session.Run(
+                    (IO.lift(() => react(args)).Flatten() >> IO.lift(() => args.Set(HandledEntry, value: true))).OnMainThread, Name)))
+                from registered in Try.lift(() => HostUtils.RegisterNamedCallback(Name, handler)).Run().MapFail(error => Remove(handler).Return(error))
+                select handler).OnMainThread,
+            handler => IO.lift(() => Remove(handler)).OnMainThread).Map(unit);
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "_namedCallbacks")]
+    private static extern ref Dictionary<string, EventHandler<NamedParametersEventArgs>>? Registered([UnsafeAccessorType("Rhino.Runtime.HostUtils, RhinoCommon")] object? owner);
+
+    private Unit Remove(EventHandler<NamedParametersEventArgs> handler)
+        => ReferenceEquals(Registered(owner: null)?.GetValueOrDefault(Name), handler) ? fun(() => HostUtils.RemoveNamedCallback(Name))() : unit;
+
+    public static Option<Unit> Handled(NamedParametersEventArgs args) => Conversions.Present(args.TryGetBool(HandledEntry, out bool handled) && handled, unit);
+
+    public IO<T> Call<T>(Action<NamedParametersEventArgs> arguments, Func<NamedParametersEventArgs, Option<T>> read)
+        => (from args in use(static () => new NamedParametersEventArgs())
+            from entered in IO.lift(() => arguments(args))
+            from executed in IO.lift(() => Fault.Unless(HostUtils.ExecuteNamedCallback(Name, args), RhinoReason.Declined, Name))
+            from value in IO.lift(Conversions.Required(read(args), subject: Name))
+            select value).Bracket().OnMainThread;
+}
+
+public sealed unsafe record LayerDeletion(RhinoDoc Document, Seq<Layer> Layers, bool Quiet) {
+    public static HostQuestion<LayerDeletion, Seq<Layer>> Asked { get; } = new(nameof(LayerDeletion), static (headless, document, answer) =>
+        EventWatches.Register(
+            nameof(LayerDeletion),
+            new rhino_watch {
+                kinds = rhino_event_flags.delete_layer_check, document = Conversions.Unset(document), headless = (rhino_headless_flags)headless,
+                delivery = rhino_event_delivery.any_thread,
+            },
+            raised => Answered(raised, answer)));
+
+    private static rhino_status Answered(rhino_event* raised, Func<LayerDeletion, Seq<Layer>> answer) {
+        rhino_layer_deletion_event asking = raised->data.layer_deletion;
+        Span<int> layers = new(asking.layers, checked((int)asking.count));
+        Seq<int> asked = [.. layers];
+        Optional(RhinoDoc.FromRuntimeSerialNumber(raised->document))
+            .Map(document => {
+                Seq<Option<Layer>> rows = asked.Map(index => Optional(document.Layers.FindIndex(index))).Strict();
+                LanguageExt.HashSet<Guid> kept = toHashSet(answer(new LayerDeletion(document, rows.Choose(identity).Strict(), asking.quiet)).Map(static layer => layer.Id));
+                return rows.Map(row => row.Filter(layer => kept.Contains(layer.Id)).Map(static layer => layer.Index).IfNone(-1)).Strict();
+            })
+            .IfNone(() => asked.Map(static _ => -1).Strict())
+            .AsSpan()
+            .CopyTo(layers);
+        return rhino_status.done;
     }
 }
 
