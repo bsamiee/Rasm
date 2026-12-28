@@ -85,8 +85,8 @@ typedef struct Piece_measure {
 
 typedef struct Material_piece {
     uint32_t key MEANING("Element of the piece, 0 for an open entry. The first entry stays open and holds the whole surface");
-    uint32_t area[2] MEANING("Sum of the area of its texels, in 256ths of the square of a texel, low word first");
-    uint32_t sums[material_piece_lanes][2] MEANING("Sums of that area times each lane, in steps of 1/4096");
+    uint32_t area MEANING("Sum of the area of its texels, in 256ths of the square of a texel, low word first")[2];
+    uint32_t sums MEANING("Sums of that area times each lane, in steps of 1/4096")[material_piece_lanes][2];
 } Material_piece;
 
 static_assert(sizeof(Piece_measure) == 12U && sizeof(Material_piece) == 44U);

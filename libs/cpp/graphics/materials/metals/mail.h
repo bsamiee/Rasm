@@ -4,6 +4,7 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
