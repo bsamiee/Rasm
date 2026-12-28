@@ -30,7 +30,7 @@ enum : uint32_t {
     vector_item_limit = 1U << 24U,
     vector_nesting_limit = 1U << 8U,
     vector_pixel_steps MEANING("Places along a pixel that the ends of arcs lie on, so neighbors meet") = 1U << 11U,
-    vector_curve_pieces MEANING("Dashes one curve can show in a window") = 1U << 20U,
+    vector_curve_pieces MEANING("Dashes one curve can show in a window. Finer ones show as their mean") = 1U << 20U,
     vector_ramp_window MEANING("Stops of a ramp one dispatch mixes") = 1U << 12U
 };
 

@@ -453,7 +453,7 @@ struct Clip_cover {
         const auto stroked = [&] {
             const Placed_outline outline = Placed_outline::of(shape);
             const device float* const dashes = rows.drawing.rows<float>(rows.drawing.header().dashes);
-            const bool whole = stroke_pieces(rows.source(shape, item.first_curve),
+            stroke_pieces(rows.source(shape, item.first_curve),
                 rows.drawing.strokes()[item.stroke],
                 dashes,
                 rows.contour_of(curve),
@@ -461,7 +461,6 @@ struct Clip_cover {
                 outline.projection,
                 outline.region,
                 [&](const float2 range, const uint dash) { listed(at, curve, range, dash); });
-            whole ? void() : exceed(totals.most);
         };
         shape.tiles.extent.x > 0U && curve - item.first_curve < item.curve_count ? (item.stroke != vector_none ? stroked() : listed(at, curve, float2(0.0F), 0U)) : void();
     };
@@ -536,7 +535,7 @@ struct Clip_cover {
             const Placed_stroke held = Placed_stroke::of(rows.source(shape, item.first_curve), rows.drawing.strokes()[item.stroke], widths, piece, {transform(shape.matrix)}, true);
             Outline_tracer{held.frame.shown(), flatness, sink}.middle(held);
         };
-        seen&& item.stroke != vector_none ? stroked() : void();
+        (seen && item.stroke != vector_none) ? stroked() : void();
     };
     position < metal::min(totals.found.pieces, window.room.pieces) ? traced() : void();
 }

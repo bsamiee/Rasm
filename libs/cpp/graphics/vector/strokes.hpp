@@ -305,6 +305,7 @@ struct Dash_pattern {
     float phase;
     float stretch = 1.0F;
     float landing MEANING("Length its last dash ends at, 0 for none") = 0.0F;
+    float pooled MEANING("Length of the one dash that stands for all of a pattern too fine to see, below 0 where each is drawn") = -1.0F;
 
     static auto length(const device float* const lengths, const uint entries, const uint at) -> float { return metal::max(lengths[at % entries], 0.0F); }
 
@@ -322,7 +323,20 @@ struct Dash_pattern {
         return period > 0.0F && path > 0.0F ? Dash_pattern{lengths, entries, pairs, period * share, closed ? phase * share : 0.0F, share, path} : *this;
     }
 
-    auto length(const uint at) const -> float { return stretch * length(lengths, entries, at); }
+    MEANING("The mean of a pattern far finer than a pixel, as one dash that repeats sixteen times a pixel, or as often as a curve has room for") auto seen(const float pixels, const float shown) const
+        -> Dash_pattern {
+        constexpr float finest = 0x1p-4F;
+        constexpr float most = 0.25F * float(vector_curve_pieces);
+        const float least = metal::max(safe_div(finest, pixels), shown / most);
+        const auto averaged = [&] {
+            const float drawn = fold(Steps<vector_dash_limit>(pairs), 0.0F, [&](const uint at, const float sum) { return sum + length(2U * at); });
+            return with<&Dash_pattern::pairs, &Dash_pattern::period, &Dash_pattern::phase, &Dash_pattern::pooled>(
+                *this, 1U, least, phase - least * metal::floor(phase / least), least * drawn / period);
+        };
+        return period < float(pairs) * least ? averaged() : *this;
+    }
+
+    auto length(const uint at) const -> float { return pooled < 0.0F ? stretch * length(lengths, entries, at) : (at & 1U) == 0U ? pooled : period - pooled; }
 
     auto cycle(const float distance) const -> float { return metal::floor(safe_div(distance + phase, period)); }
 
@@ -353,13 +367,12 @@ struct Dash_pattern {
     }
 
     template <typename Emit>
-    auto dashes(const float2 range, const float whole, const bool closed, const Emit emit) const -> bool {
+    auto dashes(const float2 range, const float whole, const bool closed, const Emit emit) const -> void {
         const bool wraps =
             closed && covered(0.0F, [](const float2 held) { return held.x <= 0.0F && held.y > 0.0F; }) && covered(whole, [&](const float2 held) { return held.x < whole && held.y >= whole; });
         const float first = cycle(range.x) - 1.0F;
         const float count = float(pairs) * metal::max(cycle(range.y) - first + 1.0F, 0.0F);
-        const bool held_whole = count <= float(vector_curve_pieces);
-        fold(Steps<vector_curve_pieces>(held_whole ? count : 0.0F), Walk{first, 0U, 0.0F}, [&](const uint, const Walk at) {
+        fold(Steps<vector_curve_pieces>(count), Walk{first, 0U, 0.0F}, [&](const uint, const Walk at) {
             const float2 held = span(at);
             const float2 kept(wraps && held.x <= 0.0F ? -INFINITY : metal::max(held.x, 0.0F), wraps && held.y >= whole ? INFINITY : metal::min(held.y, whole));
             const uint number = (as_type<uint>(int(at.cycle)) * pairs + at.pair) & (vector_none >> 1U);
@@ -367,7 +380,6 @@ struct Dash_pattern {
             kept.x < kept.y || (kept.x == kept.y && !lasting) ? emit(kept, number) : void();
             return next(at);
         });
-        return held_whole;
     }
 };
 
@@ -424,7 +436,7 @@ template <typename Emit>
     const uint index,
     const Projection projection,
     const Region region,
-    const Emit emit) -> bool {
+    const Emit emit) -> void {
     const Curve_place place = source.place(index);
     const Pen_frame frame = Pen_frame::of(stroke, projection);
     const Cubic_curve path = cubic_curve(source.curves[index]);
@@ -440,18 +452,19 @@ template <typename Emit>
         const auto dashed = [&] {
             const Curve_lengths lengths{place, Cubic_lengths::of(curve)};
             const float2 range = region.visible(curve, reach, frame.plain);
-            return pattern.dashes(float2(lengths.traveled(range.x), lengths.traveled(range.y)) + reach * float2(-1.0F, 1.0F), place.whole, closed, kept);
+            const float2 shown = float2(lengths.traveled(range.x), lengths.traveled(range.y)) + reach * float2(-1.0F, 1.0F);
+            const Cubic_curve drawn_there = frame.plain.curve(curve);
+            const float pixels = metal::distance(drawn_there.start, drawn_there.start_control) + metal::distance(drawn_there.start_control, drawn_there.end_control)
+                                 + metal::distance(drawn_there.end_control, drawn_there.end);
+            pattern.seen(safe_div(pixels, place.after - place.before, 1.0F), shown.y - shown.x).dashes(shown, place.whole, closed, kept);
         };
-        const auto solid = [&] {
-            emit(closed ? float2(-INFINITY, INFINITY) : float2(0.0F, place.whole), 0U);
-            return true;
-        };
+        const auto solid = [&] { emit(closed ? float2(-INFINITY, INFINITY) : float2(0.0F, place.whole), 0U); };
         const auto pointed = [&](const vector_end end, const bool here, const float at) { (here && !closed && place.whole > 0.0F && end_pointed(end)) ? emit(float2(at), uint(vector_none)) : void(); };
         pointed(stroke.start, place.opens(), 0.0F);
         pointed(stroke.end, place.closes(), place.whole);
-        return pattern.period > 0.0F ? dashed() : solid();
+        pattern.period > 0.0F ? dashed() : solid();
     };
-    return (extended || dot) && region.meets(curve, reach, frame.plain) ? drawn() : true;
+    (extended || dot) && region.meets(curve, reach, frame.plain) ? drawn() : void();
 }
 
 struct Placed_stroke {
