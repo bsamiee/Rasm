@@ -72,8 +72,16 @@ internal sealed class TileCatalog {
 
     // --- [SEARCH]
 
-    internal Fin<FoundTiles> Find(MaterialSearch asked, MaterialLooks looks, Option<HashSet<Guid>> worn, Option<(Key Key, string Title, MaterialDesign Design)> held)
-        => _last.Swap(last => last.Filter(prior => prior.Asked == asked && ReferenceEquals(prior.Looks, looks) && prior.Worn == worn) || Some(new Ranking(asked, looks, worn, Ranked(asked, looks, worn))))
+    internal Fin<FoundTiles> Find(MaterialSearch asked, MaterialLooks looks, Option<HashSet<Guid>> worn, Option<(Key Key, string Title, MaterialDesign Design)> held) {
+        Fin<(Seq<MaterialMatch> Bodies, Seq<MaterialMatch> Finishes)> Ranked()
+            => from bodies in _materials.Find(asked, material => Tile(material).Bind(looks.Find).Bind(static look => look.ToOption()), material => Tile(material).Exists(tile => tile.IsAmong(worn)))
+               from finishes in asked.Words.Length is 0 ? Seq<MaterialMatch>() : _materials.Find(asked, among: static material => material.List.IsSome)
+               select (bodies, finishes.Filter(match => Named(match) switch {
+                   [] => false,
+                   var named => match.Missed.IsEmpty || !bodies.Exists(body => named.ForAll(word => Answers(body, word))),
+               }).Strict());
+
+        return _last.Swap(last => last.Filter(prior => prior.Asked == asked && ReferenceEquals(prior.Looks, looks) && prior.Worn == worn) || Some(new Ranking(asked, looks, worn, Ranked())))
             .Map(static last => last.Found).IfNone(static () => (Seq<MaterialMatch>(), Seq<MaterialMatch>()))
             .Map(found => {
                 Seq<(MaterialTile Tile, MaterialMatch Match)> laid = held.ToSeq().Bind(body => found.Finishes.Choose(match => Over(body, match).Map(tile => (Tile: tile, Match: match)))).Strict();
@@ -82,14 +90,7 @@ internal sealed class TileCatalog {
                         .Choose(match => Tile(match.Material).Map(tile => (Tile: Answering(tile, match), Match: match))),
                     Conversions.Present(held.IsNone && !found.Finishes.IsEmpty, LocalText.Write("To lay {words} over a material, work on that material first.", ("words", LocalText.Isolated(asked.Words)))));
             });
-
-    private Fin<(Seq<MaterialMatch> Bodies, Seq<MaterialMatch> Finishes)> Ranked(MaterialSearch asked, MaterialLooks looks, Option<HashSet<Guid>> worn)
-        => from bodies in _materials.Find(asked, material => Tile(material).Bind(looks.Find).Bind(static look => look.ToOption()), material => Tile(material).Exists(tile => tile.IsAmong(worn)))
-           from finishes in asked.Words.Length is 0 ? Seq<MaterialMatch>() : _materials.Find(asked, among: static material => material.List.IsSome)
-           select (bodies, finishes.Filter(match => Named(match) switch {
-               [] => false,
-               var named => match.Missed.IsEmpty || !bodies.Exists(body => named.ForAll(word => Answers(body, word))),
-           }).Strict());
+    }
 
     private static Seq<string> Named(MaterialMatch match)
         => match.Why.Filter(static clue => clue is MaterialClue.Told { Kind: MaterialAnswerKind.Name }).Bind(static clue => clue.Words).Strict();
