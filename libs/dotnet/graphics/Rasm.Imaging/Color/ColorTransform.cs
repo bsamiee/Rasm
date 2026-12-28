@@ -9,6 +9,7 @@ using CommunityToolkit.HighPerformance.Enumerables;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using TinyEXR;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -98,6 +99,11 @@ public sealed record LogCurve(
         float logBase, Vector3 logSideSlope, Vector3 logSideOffset, Vector3 linSideSlope, Vector3 linSideOffset, Vector3 linSideBreak, Option<Vector3> linearSlope = default)
         => new(logBase, logSideSlope, logSideOffset, linSideSlope, linSideOffset,
             Some((linSideBreak, linearSlope.IfNone(() => logSideSlope * linSideSlope / ((linSideSlope * linSideBreak + linSideOffset) * float.Log(logBase))))));
+
+    public Log_curve_parameters Parameters()
+        => Camera.Fold(new Log_curve_parameters {
+            log2_slope = LogSideSlope / float.Log2(Base), log_side_offset = LogSideOffset, linear_side_slope = LinSideSlope, linear_side_offset = LinSideOffset,
+        }, static (parameters, camera) => parameters with { has_camera = 1u, linear_side_break = camera.LinSideBreak, linear_slope = camera.LinearSlope });
 }
 
 [SmartEnum<string>]

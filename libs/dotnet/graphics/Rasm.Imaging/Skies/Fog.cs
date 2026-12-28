@@ -96,7 +96,7 @@ public closed record Fog : IEffect<Fog> {
                 from noise in depth.Variation is 0f ? depth.Noise : depth.Noise.Validated()
                 from density in context.Varied(input, depth.Density)
                 from ramp in context.Ramp(depth.Colors)
-                from colors in Amount is 1f ? ramp : RampTable.From(ramp.Sampling, [.. ramp.Samples.Select(sample => sample with { W = sample.W * Amount })])
+                from colors in Amount is 1f ? ramp : RampTable.From([.. ramp.Samples.Select(sample => sample with { W = sample.W * Amount })], ramp.Offset)
                 let extinction = new Extinction((float)depth.Start.Meters, (float)depth.AttenuationLength, depth.Cutoff.Map(static cutoff => (float)cutoff.Meters))
                 select Some(context.Field(new ProceduralField.Fog(
                     camera, guide, colors, context.Encoding, noise, (float)depth.Width.Meters, depth.Variation, depth.Clock.At(context).Held.TotalSeconds, context.Seeded(depth.Seed),

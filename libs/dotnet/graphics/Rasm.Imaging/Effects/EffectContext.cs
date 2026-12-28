@@ -225,7 +225,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     internal Picture Encoded(Picture pass) => Signal is Transfer.Linear ? pass : new Picture.Point(pass, Signal.Encode);
 
-    public Fin<RampTable> Ramp(ColorRamp ramp) => RampTable.Of(ramp, Working, RampSampling.Endpoint);
+    public Fin<RampTable> Ramp(ColorRamp ramp) => RampTable.Of(ramp, Working);
 
     public Fin<Picture> Table(Seq<Unicolour> colors) => Picture.Table([.. colors.Map(Working.Linear)]).Map(straight => new Picture.Point(straight.Opaque, Signal.Encode).WithAlpha(straight));
 

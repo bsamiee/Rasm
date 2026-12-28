@@ -166,7 +166,7 @@ internal static class EffectKernels {
             Finishing.Debanding deband => Dispatch(deband.Parameters(), [deband.Picture]),
             Finishing.Antialiasing edges => Antialiased(edges.Parameters(edges.Encoded.Flag), edges, extent),
             Finishing.EncodeGain encode => Dispatch(Gains(encode.Map, encode.Gamut.Luminance), [encode.Standard, encode.Alternate]),
-            Finishing.DecodeGain decode => Dispatch(Gains(decode.Map).Parameters(decode.Weight, decode.Map.Channels.Map(rgb: 3u, luminance: 1u)), [decode.Standard, decode.Gain]),
+            Finishing.DecodeGain decode => Dispatch(Gains(decode.Map).Parameters(decode.Weight, decode.Map.PerChannel ? 3u : 1u), [decode.Standard, decode.Gain]),
             Finishing.Leak leak => Dispatch(leak.Settings.Parameters(leak.Color, (float)double.Ieee754Remainder(leak.Settings.Angle.Radians, double.Tau), leak.Time, leak.Exposure),
                 [s_black]),
         };
@@ -177,11 +177,11 @@ internal static class EffectKernels {
         ]);
 
     private static Gain_encode Gains(GainMap map, Vector3 luminance = default) {
-        Vector3 Lanes(Vector3 values) => map.Channels.Map(rgb: values, luminance: new Vector3(values.X));
+        Vector3 Lanes(Vector3 values) => map.PerChannel ? values : new Vector3(values.X);
         return new Gain_encode {
             minimum = Lanes(map.MinimumLogGain), maximum = Lanes(map.MaximumLogGain), gamma = Lanes(map.Gamma),
             standard_offset = Lanes(map.StandardOffset), alternate_offset = Lanes(map.AlternateOffset),
-            luminance = map.Channels.Map(rgb: Vector3.Zero, luminance: luminance),
+            luminance = map.PerChannel ? Vector3.Zero : luminance,
         };
     }
 }

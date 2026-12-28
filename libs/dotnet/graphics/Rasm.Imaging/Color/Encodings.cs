@@ -146,7 +146,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
             Transfer.Linear => Fixed(IccTypeSignature.ParametricCurve, [1f], 0u),
             Transfer.Gamma { Offset: 0f } gamma => Fixed(IccTypeSignature.ParametricCurve, [gamma.Exponent], 0u),
             Transfer.Gamma { Curve: var curve } gamma => Fixed(IccTypeSignature.ParametricCurve, [gamma.Exponent, curve.Scale, curve.Shift, curve.Slope, curve.Joint], 3u << 16),
-            Transfer.Pq or Transfer.Hlg or Transfer.AcesCc or Transfer.Log => None,
+            Transfer.Pq or Transfer.Hlg or Transfer.Log => None,
         };
 
     private Option<IccProfile> Assembled(IccColorSpaceType space, Seq<(Seq<IccProfileTag> Tags, Option<byte[]> Data)> channels, Option<DateTimeOffset> created) {

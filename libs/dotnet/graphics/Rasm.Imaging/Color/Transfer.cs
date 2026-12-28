@@ -1,14 +1,16 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
 using MathNet.Numerics;
+using Rasm.Imaging.Shading;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Color;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record LowerSegment {
+internal closed record LowerSegment {
     public sealed record Logarithmic(float Joint, LogCurve Curve) : LowerSegment;
 
     public sealed record Power(float Joint, float Scale, float Shift, float Exponent) : LowerSegment;
@@ -73,7 +75,7 @@ public closed partial record Transfer : IConvertible<string> {
 
         public static Fin<Hlg> Of(DynamicRange range) => Displayed(range).Map(static displayed => new Hlg(displayed));
 
-        public (float Scale, float Offset) BlackSignalAdjustment(bool decode) {
+        private (float Scale, float Offset) BlackSignalAdjustment(bool decode) {
             double lift = double.Sqrt(3d * double.Pow(Luminance.Black / Luminance.Peak, 1d / SystemGamma));
             double span = 1d - lift;
             return decode ? ((float)span, (float)lift) : ((float)(1d / span), (float)(-lift / span));
@@ -102,11 +104,12 @@ public closed partial record Transfer : IConvertible<string> {
         }
     }
 
-    public sealed record AcesCc : Transfer;
-
     public sealed record Log : Transfer {
-        private Log(string key, LogCurve curve, Option<LowerSegment> segment = default) => (Key, Curve, Lower) = (key, curve, segment);
+        private Log(string key, LogCurve curve, Option<LowerSegment> segment = default, bool clipped = false) => (Key, Curve, Lower, Clipped) = (key, curve, segment, clipped);
 
+        public static Log AcesCc { get; } = new("acescc", new(2f, new(1f / 17.52f), new(9.72f / 17.52f), Vector3.One, Vector3.Zero),
+            new LowerSegment.Logarithmic(float.ScaleB(1f, -15), new(2f, new(1f / 17.52f), new(9.72f / 17.52f), new(0.5f), new(float.ScaleB(1f, -16)))), clipped: true);
+        public static Log AcesCct { get; } = new("acescct", LogCurve.Of(2f, new(1f / 17.52f), new(9.72f / 17.52f), Vector3.One, Vector3.Zero, new(1f / 128f)));
         internal static Log Log100 { get; } = new("log100", new(10f, new(0.5f), Vector3.One, Vector3.One, Vector3.Zero));
         internal static Log Log100Sqrt { get; } = new("log100-sqrt", new(10f, new(0.4f), Vector3.One, Vector3.One, Vector3.Zero));
 
@@ -116,8 +119,7 @@ public closed partial record Transfer : IConvertible<string> {
             double offset = (1d - 0.075d) / (16d * (0.7107d + 1.2359d * double.Log(128d * 16d)));
             double slope = (1d - 0.075d) / SpecialFunctions.Log1p(128d / offset);
             Curves = [
-                Log100, Log100Sqrt,
-                new("acescct", LogCurve.Of(2f, new(1f / 17.52f), new(9.72f / 17.52f), Vector3.One, Vector3.Zero, new(1f / 128f))),
+                AcesCc, AcesCct, Log100, Log100Sqrt,
                 new("arri-logc3", LogCurve.Of(10f, new(0.247189638318671f), new(0.385536998692443f), new(5.55555555555556f), new(0.0522722750251688f), new(0.0105909904954696f))),
                 new("arri-logc4", LogCurve.Of(2f, new(0.0647954196341293f), new(-0.295908392682586f), new(2231.82630906769f), new(64f), new(-0.0180569961199113f))),
                 new("sony-slog2", LogCurve.Of(10f, new(0.432699f * 876f / 1023f), new(0.646596f * 876f / 1023f + 64f / 1023f), new(155f / (219f * 0.9f)),
@@ -144,17 +146,18 @@ public closed partial record Transfer : IConvertible<string> {
 
         internal string Key { get; }
         public LogCurve Curve { get; }
-        public Option<LowerSegment> Lower { get; }
+        internal Option<LowerSegment> Lower { get; }
+        internal bool Clipped { get; }
 
         internal (Func<float, float> Light, Func<float, float> Signal) Functions {
             get {
-                (Func<float, float> Light, Func<float, float> Signal) upper = Logarithmic(Curve);
-                return Lower.Fold(upper, static (high, segment) => segment switch {
+                (Func<float, float> Light, Func<float, float> Signal) curve = Lower.Fold(Logarithmic(Curve), static (high, segment) => segment switch {
                     LowerSegment.Logarithmic log => Joined(high, Logarithmic(log.Curve), log.Joint),
                     LowerSegment.Power power => Joined(high, (
                         signal => float.Pow(float.Max(signal / power.Scale, 0f), 1f / power.Exponent) - power.Shift,
                         light => power.Scale * float.Pow(float.Max(light + power.Shift, 0f), power.Exponent)), power.Joint),
                 });
+                return Clipped ? (signal => float.Clamp(curve.Light(signal), 0f, (float)Half.MaxValue), light => curve.Signal(float.Max(light, 0f))) : curve;
             }
         }
 
@@ -208,8 +211,26 @@ public closed partial record Transfer : IConvertible<string> {
                 gamma.Offset > 0f ? ExponentStyle.MonCurve : ExponentStyle.Basic, new(gamma.Exponent), new(gamma.Offset), Inverted: !decode),
             Log { Lower.IsNone: true } log => new ColorTransform.Log(log.Curve, Inverted: decode),
             Hlg => new ColorTransform.Transfer(this, Inverted: decode) { Working = working },
-            Log or Pq or AcesCc => new ColorTransform.Transfer(this, Inverted: decode),
+            Log or Pq => new ColorTransform.Transfer(this, Inverted: decode),
         };
+
+    [Description("The signal as a kernel of the caller's own reads it, HLG over the luminance of these primaries")]
+    public shading_transfer Parameters(Gamut working) {
+        Dynamic_range_parameters range = new() { white = (float)Luminance.White, peak = (float)Luminance.Peak };
+        return this switch {
+            Linear => default,
+            Gamma gamma => new() { law = shading_transfer_law.power, exponent = new(gamma.Exponent), offset = new(gamma.Offset) },
+            Pq => new() { law = shading_transfer_law.pq, range = range },
+            Hlg => new() { law = shading_transfer_law.hlg, range = range, black = (float)Luminance.Black, luminance = working.Luminance },
+            Log log => log.Lower.Fold(new shading_transfer {
+                law = shading_transfer_law.logarithmic, logarithm = log.Curve.Parameters(),
+                below = log.Clipped ? shading_transfer_below.clipped : shading_transfer_below.continued, greatest = log.Clipped ? (float)Half.MaxValue : 0f,
+            }, static (curve, segment) => segment switch {
+                LowerSegment.Logarithmic lower => curve with { segment = shading_transfer_segment.logarithmic, joint = lower.Joint, lower = lower.Curve.Parameters() },
+                LowerSegment.Power lower => curve with { segment = shading_transfer_segment.power, joint = lower.Joint, power = new(lower.Scale, lower.Shift, lower.Exponent) },
+            }),
+        };
+    }
 
     internal (Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal) Response(Gamut working) => s_responses((this, working));
 
@@ -220,7 +241,6 @@ public closed partial record Transfer : IConvertible<string> {
                 signal => (float)RgbModels.Rec2100Pq.ToLinear(float.Clamp(signal, 0f, 1f), range),
                 light => (float)RgbModels.Rec2100Pq.FromLinear(double.Clamp(light, 0d, 10_000d / range.WhiteLuminance), range))),
             Hlg hlg => hlg.Response(encoding.Working.Luminance),
-            AcesCc => Channels((static signal => (float)RgbModels.Acescc.ToLinear(signal), static light => (float)RgbModels.Acescc.FromLinear(light))),
             Log log => Channels(log.Functions),
             Linear => (identity, identity),
         });
@@ -236,7 +256,7 @@ public closed partial record Transfer : IConvertible<string> {
     private const string PqForm = "pq";
     private const string HlgForm = "hlg";
 
-    public static Seq<Transfer> Known { get; } = [new Linear(), Gamma.Srgb, Gamma.Rec709, Gamma.Rec1886, Pq.High, Hlg.High, Pq.Standard, Hlg.Standard, new AcesCc(), .. Log.Curves];
+    public static Seq<Transfer> Known { get; } = [new Linear(), Gamma.Srgb, Gamma.Rec709, Gamma.Rec1886, Pq.High, Hlg.High, Pq.Standard, Hlg.Standard, .. Log.Curves];
 
     private static readonly FrozenDictionary<string, Transfer> s_named = Known.ToFrozenDictionary(static transfer => transfer.ToValue(), StringComparer.Ordinal);
 
@@ -247,7 +267,6 @@ public closed partial record Transfer : IConvertible<string> {
                 ? string.Create(CultureInfo.InvariantCulture, $"{GammaForm}:{gamma.Exponent}")
                 : string.Create(CultureInfo.InvariantCulture, $"{GammaForm}:{gamma.Exponent}:{gamma.Offset}")),
             Pq or Hlg => string.Create(CultureInfo.InvariantCulture, $"{(this is Pq ? PqForm : HlgForm)}:{Luminance.White}:{Luminance.Peak}:{Luminance.Black}:{Luminance.HlgWhite}"),
-            AcesCc => "acescc",
             Log log => log.Key,
         };
 

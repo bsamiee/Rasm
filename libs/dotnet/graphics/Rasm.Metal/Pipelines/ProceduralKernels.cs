@@ -93,7 +93,7 @@ internal static class ProceduralKernels {
                     field = flare.Field.Parameters(), draws = flare.Draws.Parameters(),
                     spectra = ramps.Fold((Start: 0U, Spectra: default(Flare_spectra)), static (held, row) => (
                         held.Start + (uint)row.Colors.Samples.Length,
-                        row.Place(held.Spectra, new Flare_ramp { first = held.Start, count = (uint)row.Colors.Samples.Length, offset = row.Colors.Sampling.Offset }))).Spectra,
+                        row.Place(held.Spectra, new Flare_ramp { first = held.Start, count = (uint)row.Colors.Samples.Length, offset = row.Colors.Offset }))).Spectra,
                     frame = flare.Frame, hotspot_gain = Gain(flare.Hotspot.Map(static band => band.Stops)), hotspot_size = flare.HotspotSize, hotspot_band = flare.HotspotBand,
                     starburst_gain = Gain(flare.Starburst.Map(static band => band.Stops)), starburst_length = flare.StarburstLength, starburst_density = flare.StarburstDensity,
                     starburst_sharpness = flare.StarburstSharpness, shimmer = flare.Shimmer, bar_gain = Gain(flare.Bar.Map(static band => band.Stops)), bar_length = flare.BarLength,
@@ -255,7 +255,7 @@ internal static class ProceduralKernels {
     private static float Gain(Option<float> exposure) => exposure.Map(static held => float.Exp2(held)).IfNone(0f);
 
     private static Seq<KernelSource> Summed(RampTable ramp, ColorEncoding encoding, WaveProfile profile, float duty = 0.5f) {
-        Picture bins = PixelKernel.Of(new Ramp_bins { profile = profile.Code, offset = ramp.Sampling.Offset, duty = duty }).Drawn(s_rampBins, [ColorKernels.Table(ramp.Samples.AsSpan(), encoding.Transfer)]);
+        Picture bins = PixelKernel.Of(new Ramp_bins { profile = profile.Code, offset = ramp.Offset, duty = duty }).Drawn(s_rampBins, [ColorKernels.Table(ramp.Samples.AsSpan(), encoding.Transfer)]);
         Picture within = new Picture.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true));
         Picture totals = Kernel(ShaderFunction.RampTotals).Drawn(s_rampBlocks, bins, within);
         return [bins, within, totals, new Picture.Filtered(totals, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: false))];

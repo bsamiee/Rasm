@@ -476,7 +476,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         Picture input = new Picture.Frame();
 
         EffectContext context = EffectSamples.Context(Some(integerDepth ? OutputDepth.UInt8 : OutputDepth.Float16)) with {
-            Signal = formed ? new Transfer.Linear() : new Transfer.AcesCc(),
+            Signal = formed ? new Transfer.Linear() : Transfer.Log.AcesCc,
         };
         EffectGraph graph = chain.Graph(input, context, EffectFiles.Create()).Run();
 

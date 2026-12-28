@@ -171,14 +171,6 @@ public static partial class ShaderTypes {
             => new() { basis = code, dimensions = dimensions.Key, octaves = octaves, distortion = distortion, scale_x = 1f, scale_y = 1f };
     }
 
-    internal static Log_curve_parameters Parameters(this LogCurve curve)
-        => curve.Camera.Fold(new Log_curve_parameters {
-            log2_slope = curve.LogSideSlope / float.Log2(curve.Base), log_side_offset = curve.LogSideOffset,
-            linear_side_slope = curve.LinSideSlope, linear_side_offset = curve.LinSideOffset,
-        }, static (parameters, camera) => parameters with { has_camera = true.Flag, linear_side_break = camera.LinSideBreak, linear_slope = camera.LinearSlope });
-
-    internal static Dynamic_range_parameters Parameters(this DynamicRange range) => new() { white = (float)range.WhiteLuminance, peak = (float)range.MaxLuminance };
-
     extension(GamutCompression compression) {
         internal Vector3 Scale {
             get {

@@ -66,7 +66,7 @@ public closed record DisplayMapping {
             || layer.Exists(static display => display is Coordinates { Interval.IsSome: true }) ? Some(new LevelRange(0f, 1f)) : None);
 
     private static Color ColorProof(Option<ColorEncoding> stated, Option<ColorEncoding> unstated = default)
-        => new((stated || unstated).Filter(static source => source.Transfer is Transfer.Linear or Transfer.Pq or Transfer.Hlg or Transfer.Log or Transfer.AcesCc)
+        => new((stated || unstated).Filter(static source => source.Transfer is Transfer.Linear or Transfer.Pq or Transfer.Hlg or Transfer.Log)
             .Map(static _ => ViewTransform.PbrNeutral)) { Unstated = unstated };
 
     public IO<Picture> Preview(PixelFrame frame, PixelExtent bound) {

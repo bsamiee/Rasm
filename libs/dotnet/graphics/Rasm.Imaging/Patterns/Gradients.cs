@@ -22,7 +22,7 @@ public sealed record GradientFill(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from sized in Fault.Unless(Width > 0f && Height > 0f, ImagingReason.Range, (Width, Height))
-           from colors in RampTable.Integral(Colors, context.Working)
+           from colors in RampTable.Of(Colors, context.Working, offset: 0.5f, count: 4096)
            select Some(context.Layer(new ProceduralField.RampGradient(colors, context.Encoding, Kind, context.Frame(Placement), new Vector2(Width, Height))));
 }
 

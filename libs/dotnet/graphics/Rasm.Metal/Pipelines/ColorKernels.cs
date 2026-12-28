@@ -161,7 +161,6 @@ internal static class ColorKernels {
     private static readonly ConditionalWeakTable<RampTable, StrongBox<(Picture Colors, Fin<PixelTable> Opacity)>> s_ramps = [];
     private static readonly Seq<HueCurveKind> s_hues = toSeq(HueCurveKind.Items.OrderBy(static kind => kind.Code())).Strict();
     private static readonly ConditionalWeakTable<SignalLight, Picture> s_lights = [];
-    private static readonly LogCurve s_acesCc = new(2f, new(1f / 17.52f), new(9.72f / 17.52f), Vector3.One, Vector3.Zero);
 
     // --- [TRANSFORMS]
 
@@ -200,7 +199,7 @@ internal static class ColorKernels {
                     gamutCheck: new KernelRecord(ShaderFunction.GamutCheck), negativeDesaturation: new KernelRecord(ShaderFunction.NegativeDesaturation)),
             ],
             ColorTransform.Transfer { Function: Transfer.Linear } => [],
-            ColorTransform.Transfer transfer => Curved(Curve(transfer.Function, transfer.Working), transfer.Inverted),
+            ColorTransform.Transfer transfer => Curved(transfer.Function.Parameters(transfer.Working), transfer.Inverted),
             ColorTransform.GamutCompression compression => Call(KernelRecord.Of(new Gamut_compression_parameters {
                 threshold = compression.Compression.Threshold, scale = compression.Compression.Scale, power = compression.Compression.Power, inverted = compression.Inverted.Flag,
             })),
@@ -236,7 +235,7 @@ internal static class ColorKernels {
                 (Picture colors, Fin<PixelTable> opacity) = Ramped(ramp.Colors);
                 return new Ramp_parameters {
                     luminance = ramp.Working.Luminance,
-                    offset = ramp.Colors.Sampling.Offset,
+                    offset = ramp.Colors.Offset,
                     darkest = ramp.Lightness.Low,
                     lightest = ramp.Lightness.High,
                     colors = bind(new Picture.Point(colors, ramp.TableEncoding)),
@@ -246,7 +245,7 @@ internal static class ColorKernels {
             ColorTransform.ToneCurve curve => [Shaped(curve, input)],
             ColorTransform.Aces aces => [AcesTables.Encode(aces)],
             ColorTransform.Eetf eetf => Call(KernelRecord.Of(new Eetf_parameters {
-                source = (float)eetf.Source.Nits, peak = (float)eetf.Peak.Nits, black = eetf.Black, knee_offset = eetf.KneeOffset, signal = eetf.Signal.Range.Parameters(),
+                source = (float)eetf.Source.Nits, peak = (float)eetf.Peak.Nits, black = eetf.Black, knee_offset = eetf.KneeOffset, signal = eetf.Signal.Parameters(Gamut.Rec2020).range,
             })),
             ColorTransform.Photoreceptor receptor => Call(KernelRecord.Of(bind => {
                 Seq<FrameStatistic> statistics = receptor.Statistics;
@@ -268,23 +267,6 @@ internal static class ColorKernels {
 
         static Seq<KernelRecord> Curved(shading_transfer curve, bool inverted) => [KernelRecord.Of(new Imaging_transfer { curve = curve, inverted = inverted.Flag }).Called(ShaderFunction.ImagingTransfer)];
     }
-
-    internal static shading_transfer Curve(Transfer function, Gamut working)
-        => function switch {
-            Transfer.Linear => default,
-            Transfer.Gamma gamma => new() { law = shading_transfer_law.power, exponent = new(gamma.Exponent), offset = new(gamma.Offset) },
-            Transfer.Pq pq => new() { law = shading_transfer_law.pq, range = pq.Range.Parameters() },
-            Transfer.Hlg hlg => new() { law = shading_transfer_law.hlg, range = hlg.Range.Parameters(), black = (float)hlg.Range.MinLuminance, luminance = working.Luminance },
-            Transfer.AcesCc => new() {
-                law = shading_transfer_law.logarithmic, below = shading_transfer_below.clipped, greatest = (float)Half.MaxValue, logarithm = s_acesCc.Parameters(),
-                segment = shading_transfer_segment.logarithmic, joint = float.ScaleB(1f, -15),
-                lower = (s_acesCc with { LinSideSlope = new(0.5f), LinSideOffset = new(float.ScaleB(1f, -16)) }).Parameters(),
-            },
-            Transfer.Log log => log.Lower.Fold(new shading_transfer { law = shading_transfer_law.logarithmic, logarithm = log.Curve.Parameters() }, static (curve, segment) => segment switch {
-                LowerSegment.Logarithmic lower => curve with { segment = shading_transfer_segment.logarithmic, joint = lower.Joint, lower = lower.Curve.Parameters() },
-                LowerSegment.Power lower => curve with { segment = shading_transfer_segment.power, joint = lower.Joint, power = new(lower.Scale, lower.Shift, lower.Exponent) },
-            }),
-        };
 
     private static (Picture Colors, Fin<PixelTable> Opacity) Ramped(RampTable ramp)
         => s_ramps.GetValue(ramp, static held => new(Picture.Table([.. held.Samples.Select(static sample => new Vector4(sample.AsVector3(), 1f))]).Map(colors => (
