@@ -171,12 +171,12 @@ MEANING("The lens at its f-number before a picture so many pixels large. As it c
         "stay where they lie. A view without a width spans the sensor at that focus") static inline Lens lens_stopped(Lens lens, const uint32_t width, const uint32_t height) {
     const float narrowed = lens_narrowed(lens.focus.f_number, lens.widest);
     const float around = lens.pupil.barrel_radius > 0.0F ? lens.pupil.barrel_radius : 1.0F;
-    const float rise = lens.focus.focal_length > 0.0F ? lens.focus.sensor_height / lens.focus.focal_length : 0.0F;
+    const float rise = lens.focus.sensor_height / lens.focus.focal_length;
     const float across = height > 0U ? STATIC_CAST(float, width) / STATIC_CAST(float, height) : 0.0F;
     const packed_float2 shown = lens_breathing(lens.focus, lens.pupil.iris.squeeze > 0.0F ? lens.pupil.iris.squeeze : 1.0F);
     const packed_float2 window = {across * rise * shown.x, rise * shown.y};
     const bool spans = lens.projection.width == 0U;
-    lens.projection.size = spans ? window : lens.projection.size;
+    lens.projection.size = spans && lens.focus.focal_length > 0.0F ? window : lens.projection.size;
     lens.projection.height = spans ? height : lens.projection.height;
     lens.projection.width = spans ? width : lens.projection.width;
     lens.pupil.iris.roundness /= lens.closing.count > 0U ? 1.0F : narrowed;
