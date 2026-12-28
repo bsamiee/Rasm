@@ -45,21 +45,17 @@ template <typename Vignette, typename Light>
     return vignette.opacity > 0.0F ? darkened() : color;
 }
 
-static inline auto lens_over(const Lens lens, const float2 extent) -> Lens {
-    const float2 window = float2(lens.projection.size) * extent / (0.5F * metal::length(extent));
+[[gnu::always_inline]] inline auto lens_vignette_applied(const float4 color, const Step_site site, const Lens_vignette vignette, const Step_payload payload) -> float4 {
     const auto fitted = [&] {
-        Lens held = lens;
-        held.projection.width = uint(extent.x);
-        held.projection.height = uint(extent.y);
+        const float2 window = float2(vignette.lens.projection.size) * site.extent / (0.5F * metal::length(site.extent));
+        Lens held = vignette.lens;
+        held.projection.width = uint(site.extent.x);
+        held.projection.height = uint(site.extent.y);
         held.projection.size = window;
-        held.projection.center = float2(lens.projection.center) * window;
+        held.projection.center = float2(vignette.lens.projection.center) * window;
         return held;
     };
-    return lens.projection.width == 0U ? fitted() : lens;
-}
-
-[[gnu::always_inline]] inline auto lens_vignette_applied(const float4 color, const Step_site site, const Lens_vignette vignette, const Step_payload payload) -> float4 {
-    return vignetted(color, vignette, payload, [&] { return lens_illumination(lens_over(vignette.lens, site.extent), site.point, vignette.strength); });
+    return vignetted(color, vignette, payload, [&] { return lens_illumination(vignette.lens.projection.width == 0U ? fitted() : vignette.lens, site.point, vignette.strength); });
 }
 
 inline auto shape_vignette_applied(const float4 color, const float2 point, const Shape_vignette vignette, const Step_payload payload) -> float4 {
