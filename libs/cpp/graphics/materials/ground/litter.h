@@ -3,6 +3,7 @@
 #include "graphics/materials/aggregates/heap.h"
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/organic/leaf.h"
+#include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/response.h"
 #include "graphics/shading/fields/rows.h"
@@ -33,6 +34,7 @@ typedef struct material_fallen_leaf {
     field_response dying PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it dead and brown, by those years. That of the leaf where it holds no point") FOLLOWS(parameter_unit_year, 0.0F, 100.0F);
     field_response rotting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the tissue between its finest veins gone, by those years. That of the leaf where it holds no point")
         FOLLOWS(parameter_unit_year, 0.0F, 100.0F);
+    material_guide pace PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Times faster leaves turned and rotted here, as in damp shade or on a dry crown, once where it follows no field");
     float curl PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn of a margin toward the upper face once the leaf is dry, past a quarter turn rolling over it") USUAL(0.2F, 2.0F);
     float lift PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Largest height of a dry tip above the foot, over the length") USUAL(0.02F, 1.0F);
     float turned PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share that lies with the lower face up, arched where the others are cupped");
@@ -192,7 +194,8 @@ inline auto material_fallen_leaf::over(const Surface_state beneath, const Heaped
     const float dryness = fallen.dryness();
     const Fallen_shape rest = rested(piece, piece.along(at), piece.across(at), dryness);
     const float low = damp / (damp + metal::max(rest.rise.value, 0.0F));
-    const float exposed = fallen.years(heap, piece) * lognormal(variety, normal_quantile(piece.drawn(2U).x)) * (1.0F + low);
+    const float hurried = guided(pace, at.point.xy, at.footprint(), 1.0F);
+    const float exposed = hurried * fallen.years(heap, piece) * lognormal(variety, normal_quantile(piece.drawn(2U).x)) * (1.0F + low);
     const auto answered = [&](const field_response answer, const float otherwise) { return answer.knots.count > 0U ? metal::saturate(answer(exposed).x) : otherwise; };
     const auto outline = with<&material_leaf_outline::foot, &material_leaf_outline::direction, &material_leaf_outline::bow>(leaf.outline, float2(0.0F), 0.0F, rest.bow);
     const auto veins = with<&material_venation::seed>(leaf.veins, branch(leaf.veins.seed, piece.name));
