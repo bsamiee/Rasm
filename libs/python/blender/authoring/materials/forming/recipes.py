@@ -87,7 +87,6 @@ _HANDMADE: Final[tuple[Process, ...]] = (
     Forming(),
     Firing(),
 )
-_EVEN: Final = Relief(height=0.0002, wavelength=0.06)
 _FORM: Final = Units(
     length=2.4,
     height=1.2,

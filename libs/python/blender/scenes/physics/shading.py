@@ -25,9 +25,6 @@ from rasm.visual_effects.library import EffectLibrary
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_WAVELENGTHS: Final = (0.6114, 0.5491, 0.4642)
-_MEASURED_AT: Final = 0.55
-_DARKEST: Final = 1.0e-4
 _GLOWS: Final = (800.0, 2600.0)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -52,7 +49,7 @@ def smoke_volume(look: SmokeLook, fuel: FluidFuel | None, /, *, dyed: bool, dens
     def built(records: Records) -> Outcome[Expr]:
         medium = records.listing.descriptions["effect_volume"].presets[look.name.lower()].values
         read = partial(_number, medium)
-        taken = read("medium.smoke.extinction") * numpy.power(_MEASURED_AT / numpy.asarray(_WAVELENGTHS), read("medium.smoke.exponent"))
+        taken = read("medium.smoke.extinction") * numpy.power(0.55 / numpy.asarray((0.6114, 0.5491, 0.4642)), read("medium.smoke.exponent"))
         albedo, share = _lanes(medium, "medium.smoke.albedo"), read("medium.phase.share")
         asymmetry = (1.0 - share) * read("medium.phase.first.asymmetry") + share * read("medium.phase.second.asymmetry")
         smoke = shader_attribute(GRIDS["smoke"]) * (density * scale)
@@ -129,7 +126,7 @@ def _burning(records: Records, fuel: FluidFuel, config: PyOpenColorIO.Config, /)
 
 def _absorbing(tint: Expr, /) -> Expr:
     """What a dye takes of each color so that its own is left after one length."""
-    channels = (elementwise("MULTIPLY", values.math("LOGARITHM", values.math("MAXIMUM", tint[axis], _DARKEST), math.e), -1.0) for axis in ("X", "Y", "Z"))
+    channels = (elementwise("MULTIPLY", values.math("LOGARITHM", values.math("MAXIMUM", tint[axis], 1e-4), math.e), -1.0) for axis in ("X", "Y", "Z"))
     return combine_xyz(*channels)
 
 

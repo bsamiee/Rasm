@@ -24,10 +24,6 @@ FRAMES: Final = (4, 32)
 _COLUMNS: Final = "columns"
 _LINES: Final = (("treadling", "treadle"), ("threading", "shaft"))
 """Lists that send picks and ends through the loom, in the order of the rows and columns of the squares, each with the member that names a treadle or shaft."""
-_CELL: Final = 0.45
-"""Least width of a square a person can hit, in units of the interface."""
-_SHOWN: Final = 48
-"""Squares drawn side by side at the most."""
 _HELD: Final = 4096
 """Squares, picks or ends a change makes at the most, as Blender holds each as a property of its own. Lines past that go through frames."""
 
@@ -285,7 +281,7 @@ def draw_draft(layout: bpy.types.UILayout, context: bpy.types.Context, slots: Ma
     if not draft.squares.size:
         return
     wide = 1.0 if context.region is None else max(1.0, context.region.width / Metrics.read(context).unit)
-    most = min(_SHOWN, max(8, int(wide / _CELL)))
+    most = min(48, max(8, int(wide / 0.45)))
 
     def shown(axis: int, held: int, total: int, room: int, title: str, /) -> range:
         """What fits of some lines or frames, from the one a person chose where they are more."""

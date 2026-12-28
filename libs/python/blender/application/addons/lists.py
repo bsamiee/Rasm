@@ -36,8 +36,6 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Filter[Item: BpyStruct] = Callable[[Addon, bpy.types.Context, bpy.types.UIList, RnaCollection[Item]], Outcome[Iterable[bool]]]
-
 
 @dataclass(slots=True, kw_only=True)
 class _Drag:
@@ -93,7 +91,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
     tooltip: str | None = None
     icon_value: str | None = None
     sort_by: str | None = None
-    where: Filter[Item] | None = None
+    where: Callable[[Addon, bpy.types.Context, bpy.types.UIList, RnaCollection[Item]], Outcome[Iterable[bool]]] | None = None
     enabled: Condition | None = None
     filters: type[bpy.types.PropertyGroup] | None = None
     move: Callable[[Addon, bpy.types.Context, int, int], Outcome[None]] | None = None

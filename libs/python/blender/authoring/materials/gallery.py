@@ -68,9 +68,6 @@ _SIDE: Final = 6.0
 PAGE: Final = 12
 """Pictures shown at a time."""
 
-_REST: Final = 0.25
-"""Seconds a mark on a photograph has to stand still before it is measured again."""
-
 _TEXTURE: Final = Comparison().texture / (Comparison().color + Comparison().texture)
 """Share of what counts that a photograph's pattern usually has."""
 
@@ -255,7 +252,7 @@ class MaterialGallery:
     def _shown(self, library: MaterialLibrary, question: Question, unit: float, looks: Path | None, photographs: Photographs, /) -> Generator[float]:
         """Finds the materials, a color taking the place of those in the photograph, and pictures a page of them."""
         photograph, tint = question.photograph, None if question.color is None else Appearance.of_colors({question.color: 1.0})
-        rested = time.monotonic() + (0.0 if question.part.is_whole else _REST)
+        rested = time.monotonic() + (0.0 if question.part.is_whole else 0.25)
         while time.monotonic() < rested:
             yield 0.0
         file = Ok(None) if photograph is None else photographs.develop(self.addon, photograph)

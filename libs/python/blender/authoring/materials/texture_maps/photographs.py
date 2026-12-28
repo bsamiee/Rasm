@@ -258,9 +258,7 @@ class _Order(msgspec.Struct, frozen=True, eq=False, kw_only=True):
                 whole=tile.whole,
                 periodic=tile.periodic,
                 patch=tile.patch,
-                pictures=tuple(
-                    (tuple(map(str, files)), tuple(content), (part, width, exemplar.maps.extent)) for (files, width, part), content, exemplar in zip(self.pictures, held, exemplars, strict=True)
-                ),
+                pictures=tuple((tuple(map(str, files)), content, (part, width, exemplar.maps.extent)) for (files, width, part), content, exemplar in zip(self.pictures, held, exemplars, strict=True)),
             )
         )
 

@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
-from functools import cache, partial
+from functools import partial
 from itertools import accumulate
 from pathlib import Path
 import shutil
@@ -14,10 +14,9 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.bindings.metal import Queue
 from rasm.physics.grids import Grid, grid_mark, GRIDS, write_grids
 from rasm.physics.recording import Recording
-from rasm.physics.shapes import MeshField
+from rasm.physics.shapes import MeshField, solver_library
 from rasm.records.faults import accumulated, keyed, Outcome
 from rasm.records.files import atomic_write, make_folder
 from rasm.records.hashes import content_hash, ContentHash
@@ -28,12 +27,6 @@ from rasm.solvers.timelines import SolverSettings, Timeline
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _FLUID: Final = "fluid"
-_HISTORY: Final = 1 << 30
-_THICKEST: Final = 1.0e4
-_UNSEEN: Final = 1.0e-3
-_WARMED: Final = 0.5
-_BURNING: Final = 1.0e-5
-_STILL: Final = 1.0e-3
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -70,7 +63,7 @@ class FluidSolver:
         Yields:
             Share of the steps solved.
         """
-        opened = _library().bind(lambda library: library.identity.bind(lambda identity: _planned(recording, folder, earlier, identity, remember)).map(lambda plan: (library, plan)))
+        opened = solver_library().bind(lambda library: library.identity.bind(lambda identity: _planned(recording, folder, earlier, identity, remember)).map(lambda plan: (library, plan)))
         return (yield from continued(opened, lambda pair: self._solved(*pair) if pair[1].missing else _finished(pair[1].folder)))
 
     def _solved(self, library: SolverLibrary, plan: _Plan, /) -> Generator[float, None, Outcome[Path]]:
@@ -103,20 +96,11 @@ class FluidSolver:
         held = self._timeline
         if held is not None and held.frame == recording.step:
             return held.edit(settings).map(lambda _: held)
-        self._timeline = started = Timeline(library=library, frame=recording.step, history=_HISTORY, settings=settings)
+        self._timeline = started = Timeline(library=library, frame=recording.step, history=1 << 30, settings=settings)
         return Ok(started)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-@cache
-def _library() -> Outcome[SolverLibrary]:
-    """Opens the native library once for the session, as it compiles its pipelines on first use."""
-    return Queue.shared().bind(SolverLibrary.open)
-
-
-# --- [FRAMES]
 
 
 def _planned(recording: Recording, folder: Path, earlier: tuple[Path, ...], identity: ContentHash, remember: Callable[[Path], None] | None, /) -> Outcome[_Plan]:
@@ -173,15 +157,15 @@ def _stored(solvers: Mapping[str, Solver], recording: Recording, path: Path, mar
     def grid(name: str, values: NDArray[numpy.float32]) -> Grid:
         match name:
             case "smoke":
-                return Grid(values=values, tolerance=_UNSEEN / (_THICKEST * across))
+                return Grid(values=values, tolerance=1e-7 / across)
             case "temperature":
-                return Grid(values=values, outside=recording.air, tolerance=_WARMED)
+                return Grid(values=values, outside=recording.air, tolerance=0.5)
             case "burning":
-                return Grid(values=values, tolerance=_BURNING)
+                return Grid(values=values, tolerance=1e-5)
             case "color":
                 return Grid(values=numpy.where(values.any(axis=-1, keepdims=True), values, numpy.float32(1.0)), outside=1.0)
             case _:
-                return Grid(values=(values / unit).astype(numpy.float32), tolerance=_STILL)
+                return Grid(values=(values / unit).astype(numpy.float32), tolerance=1e-3)
 
     read = keyed((name, frame.field(solver, name).map(lambda volume: volume.read())) for name in recording.quantities)
     grids = read.map(lambda held: {GRIDS[name]: grid(name, values) for name, values in held.items()})

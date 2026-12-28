@@ -1,8 +1,8 @@
 """The objects of a scene read at each step of a simulation, as the records its solver takes, in the axes of the box and in meters."""
 
-from collections.abc import Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import ExitStack
-from functools import partial
+from functools import cache, partial
 import math
 from time import monotonic
 from types import MappingProxyType
@@ -10,7 +10,7 @@ from typing import Final, Self
 
 import bmesh
 import bpy
-from expression import Error, Ok
+from expression import Error, identity, Ok
 from mathutils import Color, Matrix, Vector
 import msgspec
 import numpy
@@ -36,11 +36,6 @@ from rasm.solvers.simulations import SolverLibrary
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_COURANT: Final = 2.0
-_STEPS: Final = 16
-_CYCLES: Final = 2
-_CUT_ABOVE: Final = 8.0
-_ALWAYS: Final = (0.0, 1e9)
 _FIRST_SIDES: Final = (BoxSide.LEFT, BoxSide.FRONT, BoxSide.BELOW)
 _LAST_SIDES: Final = (BoxSide.RIGHT, BoxSide.BACK, BoxSide.ABOVE)
 _LOOKS: Final = {SourceKind.SMOKE: "cold_fog", SourceKind.FIRE: "hearth", SourceKind.COLD_FOG: "cold_fog", SourceKind.INK: "ink_drop", SourceKind.WIND: "plain"}
@@ -148,7 +143,7 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     closed: frozenset[str]
     use_velocity: bool
     fuel: FluidFuel
-    surfaces: dict[Surface, Surface]
+    share: Callable[[Surface], Surface]
 
     @property
     def air(self) -> float:
@@ -297,7 +292,7 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         numbers = self.records.listing.interface.cases["simulation_quantity"]
         tracked = sum(1 << numbers[name] for name in quantities if name in {"color", "motion"})
         lower, upper = (tuple("closed" if side in self.closed else "open" for side in sides) for sides in (_FIRST_SIDES, _LAST_SIDES))
-        resolution = {"cell": self.cell, "refinement": self.refinement, "courant": _COURANT, "steps": _STEPS, "cycles": _CYCLES}
+        resolution = {"cell": self.cell, "refinement": self.refinement, "courant": 2.0, "steps": 16, "cycles": 2}
         return Recording(
             box=self.box,
             made={"domain": {"origin": self.box.origin, "size": self.box.size, "lower": lower, "upper": upper}, "resolution": resolution},
@@ -336,7 +331,7 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             case SourceKind.COLD_FOG:
                 gives = {"matter": matter, "rates": rates}
             case SourceKind.INK:
-                gives = {"matter": matter, "rates": rates, "active": _ALWAYS}
+                gives = {"matter": matter, "rates": rates, "active": (0.0, 1e9)}
             case _:
                 gives = {}
         noise = {"stage": "field_noise", "place": {"basis": "site"}, "wavelength": (source.patches * self.scale,) * 3, "evolution": 3.0, "seed": source.seed + 1, "basis": "perlin"}
@@ -378,7 +373,7 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def _surface(self, item: bpy.types.Object, graph: bpy.types.Depsgraph, placement: Matrix, ends: NDArray[numpy.float64], /) -> Outcome[tuple[Surface, tuple[float, ...]]]:
         """Copies the triangles of an object once for all steps that read the same. Those of one far larger than the box are cut off beside it, and placed already."""
-        wide = bool((ends[1] - ends[0] > _CUT_ABOVE * numpy.asarray(self.box.size)).any())
+        wide = bool((ends[1] - ends[0] > 8.0 * numpy.asarray(self.box.size)).any())
 
         def triangles(mesh: bpy.types.Mesh) -> tuple[NDArray[numpy.float32], NDArray[numpy.uint32]]:
             mesh.calc_loop_triangles()
@@ -386,7 +381,7 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def shared(arrays: tuple[NDArray[numpy.float32], NDArray[numpy.uint32]]) -> tuple[Surface, tuple[float, ...]]:
             surface = Surface(*arrays, content_hash(Surface, arrays=arrays))
-            return self.surfaces.setdefault(surface, surface), tuple(value for row in (Matrix.Identity(4) if wide else placement) for value in row)
+            return self.share(surface), tuple(value for row in (Matrix.Identity(4) if wide else placement) for value in row)
 
         with evaluated_mesh(item, graph) as held:
             return held.map(lambda mesh: _cut(mesh, placement, self.box) if wide else triangles(mesh)).map(shared)
@@ -427,7 +422,7 @@ def recorded(addon: Addon, scene: bpy.types.Scene, view_layer: bpy.types.ViewLay
             use_velocity=held.use_velocity,
             medium=Medium(held.medium),
             fuel=FluidFuel(held.fuel),
-            surfaces={},
+            share=cache(identity),
         )
 
     scale = length_scale(scene)
@@ -460,8 +455,6 @@ def _starts(scene: bpy.types.Scene, objects: tuple[bpy.types.Object, ...], span:
                     yield from unbaked(surface.point_cache for surface in surfaces)
                 case bpy.types.FluidModifier(domain_settings=bpy.types.FluidDomainSettings(has_cache_baked_data=False) as domain):
                     yield domain.cache_frame_start
-                case _:
-                    continue
     for item in zones:
         yield scene.frame_start
         yield from (bake.frame_start for modifier in item.modifiers if isinstance(modifier, bpy.types.NodesModifier) for bake in modifier.bakes if bake.use_custom_simulation_frame_range)
@@ -528,7 +521,8 @@ def _cut(mesh: bpy.types.Mesh, placement: Matrix, box: Box, /) -> tuple[NDArray[
 
 
 def _three(values: Color | Vector | NDArray[numpy.float64] | PropertyArray[float], /) -> tuple[float, float, float]:
-    return float(values[0]), float(values[1]), float(values[2])
+    x, y, z = map(float, values)
+    return x, y, z
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

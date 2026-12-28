@@ -20,7 +20,6 @@ GRIDS: Final[Mapping[str, str]] = {"smoke": "density", "temperature": "temperatu
 """Name of each quantity of the solver in the files."""
 
 _MARK: Final = "solved_from"
-_BAND: Final = 3.0
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -99,7 +98,7 @@ def mesh_distances(
         Slices, rows and columns.
     """
     transform = openvdb.createLinearTransform(_placement(numpy.full(3, cell), origin + cell / 2.0))
-    surface = openvdb.FloatGrid.createLevelSetFromPolygons(points.astype(numpy.float32), triangles=triangles, transform=transform, halfWidth=_BAND + growth / cell)
+    surface = openvdb.FloatGrid.createLevelSetFromPolygons(points.astype(numpy.float32), triangles=triangles, transform=transform, halfWidth=3.0 + growth / cell)
     held = numpy.empty(shape, dtype=numpy.float32)
     surface.copyToArray(held)
     return numpy.ascontiguousarray(numpy.swapaxes(held, 0, 2)) - numpy.float32(growth)

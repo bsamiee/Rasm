@@ -1,6 +1,6 @@
 """What of a photograph is the surface, marked over it in an Image Editor: its four corners, a line somebody knows the length of, and the colors left out."""
 
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator
 from contextlib import ExitStack, nullcontext
 from functools import partial
 from pathlib import Path
@@ -44,9 +44,6 @@ from rasm.textures.materials.search import Appearance
 from rasm.textures.photographs import SurfacePart
 
 # --- [VALUES] ---------------------------------------------------------------------------
-
-_SHOWN: Final = 2048
-"""Pixels on the longer side of a photograph somebody marks."""
 
 _PICTURE: Final = shows_image_type("IMAGE", "UV_TEST")
 """An image of a file or of this session alone."""
@@ -111,7 +108,8 @@ class MarkedPhotograph:
     @property
     def region(self) -> SurfacePart:
         """The rectangle before any colors are excluded."""
-        return SurfacePart(corners=_corners(self.corners), relative_focal_length=None if self.cropped else self.relative_focal_length or None)
+        first, second, third, fourth = ((x, y) for x, y in self.corners)
+        return SurfacePart(corners=(first, second, third, fourth), relative_focal_length=None if self.cropped else self.relative_focal_length or None)
 
     @property
     def part(self) -> SurfacePart:
@@ -166,7 +164,7 @@ def mark_photograph(addon: Addon, context: bpy.types.Context, file: Outcome[Path
 
     def pictured(codes: NDArray[numpy.uint8], name: str, scope: ExitStack, /) -> Outcome[bpy.types.Image]:
         rows, columns, _ = codes.shape
-        share = min(1.0, _SHOWN / max(rows, columns))
+        share = min(1.0, 2048 / max(rows, columns))
         size = max(1, round(columns * share)), max(1, round(rows * share))
         small = reduced(codes, (0.0, 0.0, columns, rows), size).map(lambda held: numpy.divide(held, 255, dtype=numpy.float32))
 
@@ -222,11 +220,6 @@ def read_photograph_colors(addon: Addon, file: Outcome[Path], find: Callable[[],
 # --- [HANDLES]
 
 
-def _corners(rows: Iterable[Iterable[float]], /) -> Corners:
-    first, second, third, fourth = ((float(x), float(y)) for x, y in rows)
-    return first, second, third, fourth
-
-
 def _marked(addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[MarkedPhotograph]]:
     """Finds the settings of the photograph an Image Editor shows, none for any other picture."""
     shown = shown_image(context.space_data).map(IdReference.of)
@@ -256,9 +249,8 @@ def _end(place: int, state: tuple[MarkedPhotograph, Rect], /) -> tuple[float, ..
 
 def _drawn(place: int, state: tuple[MarkedPhotograph, Rect], values: tuple[float, ...], /) -> Outcome[None]:
     held, frame = state
-    ends = [tuple(end) for end in held.line]
-    ends[place] = min(1.0, max(0.0, values[0] / frame.width)), min(1.0, max(0.0, values[1] / frame.height))
-    return bpy_call(held, setattr, held, "line", tuple(ends))
+    moved = min(1.0, max(0.0, values[0] / frame.width)), min(1.0, max(0.0, values[1] / frame.height))
+    return bpy_call(held, setattr, held, "line", tuple(moved if index == place else (x, y) for index, (x, y) in enumerate(held.line)))
 
 
 def _draw_line(state: tuple[MarkedPhotograph, Rect], canvas: Canvas, /) -> None:

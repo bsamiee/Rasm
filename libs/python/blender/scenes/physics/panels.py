@@ -58,7 +58,6 @@ SOLVERS: Final[Resource[LRUCache[IdReference[bpy.types.Object], FluidSolver]]] =
 """The boxes this Mac solved last, which hold up to a gigabyte of the GPU each, until another file opens."""
 
 _AROUND: Final = 1.5
-_ABOVE: Final = 6.0
 _LOOKS: Final = {SourceKind.FIRE: SmokeLook.SOOT, SourceKind.INK: SmokeLook.INK}
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -254,7 +253,7 @@ def smoke_add(call: Call[SmokeAround]) -> Outcome[OperatorResult]:
         low, high = held.min(axis=0), held.max(axis=0)
         width = max(float((high - low).max()), 0.1 / length_scale(scene))
         first, last = low - _AROUND * width, high + _AROUND * width
-        first[2], last[2] = low[2], high[2] + _ABOVE * width
+        first[2], last[2] = low[2], high[2] + 6.0 * width
         half, middle, name = (last - first) / 2.0, (last + first) / 2.0, "Smoke Box"
 
         def giving(item: bpy.types.Object) -> Outcome[None]:

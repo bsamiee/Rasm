@@ -48,17 +48,12 @@ from rasm.textures.materials.texture_sets import read_plane
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _VIEWS: Final = AreaQuery(space=bpy.types.SpaceView3D)
-_SIDES: Final = (2.0, 4.0)
-"""Least and usual side of a picture in the view, in heights of a button."""
 
 _LAMP: Final = numpy.array((0.36, -0.48, 0.8), numpy.float32)
 """Where the plain light of a trial comes from, the front left of an upright building and above."""
 
 _STEEP: Final = math.sqrt(0.5)
 """Rise of a normal from which a face counts as a floor or a ceiling."""
-
-_PLAYED: Final = 0.25
-"""Seconds between two looks whether an animation still plays."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -118,7 +113,7 @@ class MaterialTrials:
     def _refaced(self) -> Outcome[float | None]:
         """Reads the objects, after an animation that may change them at every frame."""
         if self.addon.scheduler.playing:
-            return Ok(_PLAYED)
+            return Ok(0.25)
         self._faces = self.addon.log.to_option(self._worn()).default_value(())
         _VIEWS.redraw()
         return Ok(None)
@@ -260,8 +255,7 @@ def _cells(addon: Addon, context: bpy.types.Context, /) -> tuple[Rect, ...]:
     unit, whole = float(canvas.metrics.unit), canvas.extent
     left = max((whole.x, *(float(held.x + held.width - region.x) for held in area.regions if held.type == "HUD" and min(held.width, held.height) > 1)))
     extent = Rect(left, whole.y, max(0.0, whole.right - left), whole.height)
-    least, usual = (side * unit for side in _SIDES)
-    gap = unit / 8.0
+    least, usual, gap = 2.0 * unit, 4.0 * unit, unit / 8.0
     shown = min(count, int((extent.width - unit) / (least + gap)))
     side = min(usual, (extent.width - unit) / max(1, shown) - gap)
     first = extent.x + (extent.width - shown * (side + gap) + gap) / 2.0

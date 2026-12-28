@@ -1,27 +1,22 @@
 """Meshes in a box of smoke, as the solver takes them: the way to their surface from every cell beside it."""
 
 import ctypes
-from functools import cached_property
+from functools import cache, cached_property
 from math import prod
 from threading import Lock
-from typing import Final, override
+from typing import override
 
 from cachetools import cached, LRUCache
 import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.bindings.metal import Queue, Volume
-from rasm.bindings.values import Records
+from rasm.bindings.metal import Queue, Texture
 from rasm.physics.grids import mesh_distances
-from rasm.records.faults import combined
+from rasm.records.faults import Outcome
 from rasm.records.hashes import ContentHash
 from rasm.records.transactions import unwrap
 from rasm.solvers.simulations import SolverLibrary
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_ROOM: Final = 1 << 30
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -70,38 +65,37 @@ class MeshField(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.surface.mark, self.placement, self.growth, self.low, self.high, self.cell
 
     @cached_property
-    def volume(self) -> Volume:
-        """The measured field on the GPU, for as long as this lives. A GPU without room for it raises, as the solver asks for it amid its own work."""
-        return _measured(self)
+    @cached(LRUCache(1 << 30, getsizeof=lambda texture: prod(texture.shape) * numpy.float32().itemsize), lock=Lock())
+    def texture(self) -> Texture:
+        """Measures the surface on first use, retaining the texture for this field and a gigabyte of recent measurements for later steps."""
+        matrix, low = numpy.asarray(self.placement, dtype=numpy.float64).reshape(4, 4), numpy.asarray(self.low, dtype=numpy.float64)
+        points = self.surface.points @ matrix[:3, :3].T + matrix[:3, 3]
+        columns, rows, slices = numpy.maximum(numpy.ceil((numpy.asarray(self.high) - low) / self.cell), 1.0).astype(int).tolist()
+        distances = mesh_distances(points, self.surface.triangles, low, (columns, rows, slices), self.cell, growth=self.growth)
+        return unwrap(solver_library().bind(lambda library: library.queue.upload(distances[..., None])))
 
-    @property
+    @cached_property
     def native(self) -> ctypes.Structure:
-        """Record of the field, as the solver takes it."""
-        return self.volume.native
+        """Places the measured texture in the solver's box."""
+        placed = {
+            "picture": {"texture": self.texture, "form": "volume", "content": "data"},
+            "place": {"basis": "site", "origin": self.low},
+            "extent": tuple(count * self.cell for count in self.texture.shape[-2::-1]),
+            "sides": ("clamp",) * 3,
+            "sampling": "linear",
+        }
+        return unwrap(solver_library().bind(lambda library: library.records.record("field_picture", placed)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@cached(LRUCache(_ROOM, getsizeof=lambda volume: prod(volume.texture.shape) * numpy.float32().itemsize), lock=Lock())
-def _measured(field: MeshField, /) -> Volume:
-    """Measures the way to a surface and hands it to the GPU, where a gigabyte of those used last is kept for the steps after."""
-    matrix, low = numpy.asarray(field.placement, dtype=numpy.float64).reshape(4, 4), numpy.asarray(field.low, dtype=numpy.float64)
-    points = field.surface.points @ matrix[:3, :3].T + matrix[:3, 3]
-    columns, rows, slices = numpy.maximum(numpy.ceil((numpy.asarray(field.high) - low) / field.cell), 1.0).astype(int).tolist()
-    distances = mesh_distances(points, field.surface.triangles, low, (columns, rows, slices), field.cell, growth=field.growth)
-    queue, records = unwrap(combined(Queue.shared(), Records.read(SolverLibrary.shipped)).outcome)
-    texture = unwrap(queue.upload(distances[..., None]))
-    placed = {
-        "picture": {"texture": texture, "form": "volume", "content": "data"},
-        "place": {"basis": "site", "origin": field.low},
-        "extent": (columns * field.cell, rows * field.cell, slices * field.cell),
-        "sides": ("clamp",) * 3,
-        "sampling": "linear",
-    }
-    return Volume(texture=texture, native=unwrap(records.record("field_picture", placed)))
+@cache
+def solver_library() -> Outcome[SolverLibrary]:
+    """Opens the native library once for the session, sharing its compiled pipelines and record types."""
+    return Queue.shared().bind(SolverLibrary.open)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["MeshField", "Surface"]
+__all__ = ["MeshField", "Surface", "solver_library"]
