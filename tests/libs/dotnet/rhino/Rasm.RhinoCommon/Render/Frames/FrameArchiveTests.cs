@@ -37,7 +37,7 @@ public sealed class FrameArchiveTests(Fixtures fixtures) {
         FrameSource source = FrameSource.Of(light, [(RenderGuide.ObjectId, ids)], window,
             [new RenderOwnerId(RenderWindow.StandardChannels.ObjectIds, 7, [owner])]).ThrowIfFail();
 
-        await RhinoHost.RunAsync(RhinoHost.Native(
+        _ = await RhinoHost.RunAsync(RhinoHost.Native(
             from camera in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
             from kept in FrameArchive.Keep(new RenderedView(source, doc, camera) { Window = Some(window), Time = Some(NodaTime.Duration.FromSeconds(3)) },
                 Gamut.StandardRgb, TimeProvider.System, [(print, None), (small, Some(24))])
@@ -48,8 +48,7 @@ public sealed class FrameArchiveTests(Fixtures fixtures) {
                     Assert.Equal((Gamut.Rec2020, window, Some(NodaTime.Duration.FromSeconds(3))), (archive.Working, archive.Window, archive.Time));
                     Assert.True(planes.Holds(RenderGuide.ObjectId.Channel) && !planes.Holds(RenderGuide.Depth.Channel));
                     Assert.Equal(region, colors.Window);
-                    Assert.All(Enumerable.Range(0, region.Height), row => Assert.Equal(
-                        light.View.Span.GetRowSpan(region.Y + row).Slice(region.X, region.Width).ToArray(), colors.View.Span.GetRowSpan(row).ToArray()));
+                    Assert.Equal(light.View.Slice(region.Y, region.X, region.Height, region.Width).ToArray(), colors.View.ToArray());
                     Assert.Equal((ushort)7, Assert.Single(RenderOwnerId.Unique(archive.Owners), row => row.Key == owner).Value);
                 })
                 select unit)
@@ -57,10 +56,8 @@ public sealed class FrameArchiveTests(Fixtures fixtures) {
                 from size in archive.Size
                 from values in archive.Plane(RenderGuide.ObjectId.Channel, new PixelContent.Values())
                 from held in IO.lift(() => {
-                    Assert.Equal(new Size(24, 16), size);
-                    Assert.Equal(new Rectangle(2, 2, 20, 12), archive.Window);
-                    Assert.Equal(size, archive.Camera.Pixels);
-                    Assert.All(Enumerable.Range(0, 24 * 16), index => Assert.Contains(values[index].X, new[] { 7f, 4011f }));
+                    Assert.Equal((new Size(24, 16), new Rectangle(2, 2, 20, 12), size), (size, archive.Window, archive.Camera.Pixels));
+                    Assert.Equal([7f, 4011f], values.View.ToArray().Cast<Vector4>().Select(static sample => sample.X).Distinct().Order());
                 })
                 select unit)
             select unit));

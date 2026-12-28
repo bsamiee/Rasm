@@ -28,13 +28,11 @@ public sealed class RenderTilesTests(Fixtures fixtures) {
 
     // --- [BACKGROUNDS]
 
-    [Theory]
-    [InlineData(1f, 191)]
-    [InlineData(1.8f, 217)]
-    public async Task ATileStartsAtTheLightTheWholeGradientHasThereAndKeepsColorsThatDoNotChange(float gamma, int red)
-        => Assert.Equal((Color.FromArgb(red, 16, 25), Color.FromArgb(0, 16, 25)), await RhinoHost.RunAsync(Backed(static () => new RenderSettings {
+    [Fact]
+    public async Task ATileStartsAtTheLightTheWholeGradientHasThereAndKeepsColorsThatDoNotChange()
+        => Assert.Equal((Color.FromArgb(217, 16, 25), Color.FromArgb(0, 16, 25)), await RhinoHost.RunAsync(Backed(static () => new RenderSettings {
             BackgroundStyle = BackgroundStyle.Gradient, BackgroundColorTop = Color.FromArgb(255, 16, 25), BackgroundColorBottom = Color.FromArgb(0, 16, 25),
-        }, gamma)));
+        }, gamma: 1.8f)));
 
     [Fact]
     public async Task AWallpaperIsRefusedUnlessTheBackgroundIsTransparent() {

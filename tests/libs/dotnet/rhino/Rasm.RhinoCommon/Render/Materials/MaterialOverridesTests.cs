@@ -1,10 +1,9 @@
 using Rasm.Materials.Layouts;
 using Rasm.RhinoCommon.Documents.Blocks;
-using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Xunit;
