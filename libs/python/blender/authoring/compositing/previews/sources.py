@@ -10,12 +10,12 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
-from rasm.rasters.frames import Raster, Rectangle
 
 from rasm.compositing.effects.records import EffectScale
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.rasters.color.viewing import converted_image
 from rasm.rasters.files.images import ImageFile
+from rasm.rasters.frames import Raster, Rectangle
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
 
@@ -38,13 +38,15 @@ class Proxy(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     encoding: Option[PyOpenColorIO.Processor]
     data: Raster
     camera: Raster
-    slot: int | None
+    number: int | None
     time: SceneFrame
 
     @cached_property
     def key(self) -> ContentHash:
         """Content identity of the stored plane and framing."""
-        return content_hash(Proxy, self.data, self.camera, self.slot, self.time, self.file.colorspace, self.encoding.map(lambda source: source.getCacheID()).to_optional(), arrays=(self.file.pixels,))
+        return content_hash(
+            Proxy, self.data, self.camera, self.number, self.time, self.file.colorspace, self.encoding.map(lambda source: source.getCacheID()).to_optional(), arrays=(self.file.pixels,)
+        )
 
     def fitted(self, side: int) -> Outcome[Self]:
         """Fits stored pixels inside `side` (`EffectScale.BROAD`), retaining native windows and original camera grid."""

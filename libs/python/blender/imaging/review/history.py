@@ -38,8 +38,9 @@ from rasm.records.files import atomic_write, copy_files, RecordFile, remove_file
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.history import Dated, History, Retention
 from rasm.records.transactions import commit, remove_on_exit
-from rasm.render.capture.frames import combined_part, CompletedRender, Consume, RenderSource, stable_metadata_key
-from rasm.render.capture.results import displayed_slot, holds_picture, ResultRead
+from rasm.render.capture.frames import combined_part, CompletedRender, Consume, picture_hash, RenderSource, stable_metadata_key
+from rasm.render.capture.results import ResultRead
+from rasm.render.capture.slots import holds_picture, shown_slot
 from rasm.render.execution.slots import RENDER_HISTORY
 from rasm.render.previews.pending import PreviewJob, PreviewPriority
 from rasm.render.previews.queue import PreviewFeed, PreviewQueue
@@ -133,7 +134,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the stored render the editor shows, opened from the history or produced by the render slot on display."""
 
         def produced(image: bpy.types.Image) -> Option[ContentHash]:
-            slot = context_member(context, bpy.types.SpaceImageEditor).to_option().bind(lambda space: displayed_slot(context.scene, space))
+            slot = context_member(context, bpy.types.SpaceImageEditor).to_option().bind(lambda space: shown_slot(context.scene, space))
             held = slot.bind(lambda pair: option.of_optional(SLOTS[addon].get((image.session_uid, pair[1].as_pointer()))))
             return held.bind(lambda key: option.of_optional(key if isinstance(key, bytes) else None))
 
@@ -151,8 +152,8 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the editor's image and its stored render, refusing a render slot a viewport render has written over."""
 
         def confirmed(image: bpy.types.Image, frame: CompletedRender) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
-            slot = context_member(context, bpy.types.SpaceImageEditor).to_option().bind(lambda space: displayed_slot(context.scene, space))
-            same = slot.map(lambda pair: holds_picture(pair[0], pair[1].name, frame.file)).default_value(Ok(True))
+            slot = context_member(context, bpy.types.SpaceImageEditor).to_option().bind(lambda space: shown_slot(context.scene, space))
+            same = slot.map(lambda pair: picture_hash(frame.file, frame.finished).bind(partial(holds_picture, *pair))).default_value(Ok(True))
             return same.filter_with(bool, lambda _: Fault.of(Reason.UNMET, image, member="the picture its stored render holds, as a later render replaced it")).map(lambda _: (image, frame))
 
         return RenderHistory.displayed(addon, context).bind(lambda pair: confirmed(*pair))

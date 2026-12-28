@@ -182,7 +182,7 @@ def asked(addon: Addon, scene: bpy.types.Scene, space: bpy.types.Space | None, /
 
     def requested(held: Destination) -> Option[tuple[tuple[int, int], tuple[Frame, str, str]]]:
         display = held.display or scene.display_settings.display_device
-        return picture_key(scene, space).bind(lambda key: option.of_optional(FRAMES[addon].get(key)).map(lambda frame: (key, (frame, display, held.depth))))
+        return picture_key(addon, scene, space).bind(lambda key: option.of_optional(FRAMES[addon].get(key)).map(lambda frame: (key, (frame, display, held.depth))))
 
     return addon.log.to_option(DESTINATION.read(addon, scene)).filter(lambda held: held.shown).bind(requested)
 

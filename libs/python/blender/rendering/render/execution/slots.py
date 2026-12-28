@@ -31,7 +31,6 @@ from rasm.datablocks.rna import conditions
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import Recovery
 from rasm.datablocks.snapshots.restoration import BeforeAfter
@@ -46,7 +45,8 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.hashes import content_hash
 from rasm.records.history import Retention
 from rasm.records.transactions import commit
-from rasm.render.capture.results import added_slot, RENDER_ORIGINS
+from rasm.render.capture.results import read_result, RENDER_ORIGINS
+from rasm.render.capture.slots import added_slot
 from rasm.render.execution.render import NativeRenderer, render_scope, RenderCall, Renderer
 from rasm.render.files.routing import PassRouting, RoutingRow
 from rasm.render.paths.templates import OutputPath, today
@@ -61,10 +61,10 @@ RENDER_HISTORY: Final = Preference(key="render_history", form=RetentionSettings)
 
 
 class TargetSlot(Enum):
-    """Render Result slot receiving next render."""
+    """Slot a render goes to: the last render, which later ones push out, or a snapshot under the render's name, which Blender keeps."""
 
-    DISPLAYED = auto()
-    NEW = auto()
+    LAST_RENDER = auto()
+    SNAPSHOT = auto()
 
 
 class Isolation(Enum):
@@ -157,7 +157,9 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def viewport(_addon: Addon, scene: bpy.types.Scene, options: RenderCall) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
             with render_scope(scene, options) as ready:
-                return ready.bind(lambda _: call_operator(bpy.ops.render.opengl, {"animation": options.animation, "write_still": options.write_still}))
+                return ready.bind(lambda _: call_operator(bpy.ops.render.opengl, {"animation": options.animation, "write_still": options.write_still})).bind(
+                    lambda answer: read_result(call.addon, scene, viewport_effects(call.context, scene)).map(lambda _: answer)
+                )
 
         return self.launched(bound, call, viewport, NOTHING)
 
@@ -200,25 +202,17 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     .map(lambda _: None)
                 )
 
-            def rendered_call(title: Option[str]) -> Outcome[None]:
-                options = RenderCall(animation=record.animation, write_still=record.write_still and not record.animation, layer=chosen)
+            def rendered_call(_: None) -> Outcome[None]:
+                return render(addon, scene, RenderCall(animation=record.animation, write_still=record.write_still and not record.animation, layer=chosen)).map(lambda _: None)
 
-                def named(name: str) -> Outcome[None]:
-                    return (
-                        option
-                        .of_optional(scene.render_image)
-                        .bind(lambda image: option.of_optional(image.render_slots.active))
-                        .map(lambda slot: written(slot, ("name",), name).map(lambda _: None))
-                        .default_value(Ok(None))
-                    )
-
-                return render(addon, scene, options).bind(lambda _: title.map(named).default_value(Ok(None)))
+            def slotted(title: str) -> Outcome[None]:
+                return added_slot(rollback, scene, title) if TargetSlot[record.slot] is TargetSlot.SNAPSHOT else Ok(None)
 
             with ExitStack() as rollback, ExitStack() as recovery:
                 recovery.callback(addon.log.logging_faults(bound.restored), day, scene)
                 outcome = (
                     combined(Snapshot.capture(scene, owned=addon.owns), bound.routing.pathed.path(scene, day).map(lambda path: (bound.routing.pathed.attached.struct(scene).version, path)))
-                    .bind(lambda captured, versioned: prepared(captured, versioned).bind(lambda _: selected_slot(rollback, scene, TargetSlot[record.slot], f"{member} v{versioned[0]}")))
+                    .bind(lambda captured, versioned: prepared(captured, versioned).bind(lambda _: slotted(f"{member} v{versioned[0]}")))
                     .bind(rendered_call)
                 )
                 recovery.pop_all()
@@ -265,16 +259,15 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def selected_slot(scope: ExitStack, scene: bpy.types.Scene, destination: TargetSlot, title: str, /) -> Outcome[Option[str]]:
-    """Selects a slot under a title, or returns the title for a scene without one until its render makes it."""
-    match destination, option.of_optional(scene.render_image).bind(lambda image: option.of_optional(image.render_slots.active)):
-        case TargetSlot.NEW, _:
-            return added_slot(scope, scene, title).map(lambda slot: Some(title).filter(lambda _: slot.is_none()))
-        case TargetSlot.DISPLAYED, Some(slot):
-            scope.callback(written, slot, ("name",), slot.name)
-            return written(slot, ("name",), title).map(lambda _: NOTHING)
+def viewport_effects(context: bpy.types.Context, scene: bpy.types.Scene, /) -> tuple[bpy.types.SceneCompositorEffect, ...]:
+    """Returns the compositor effects a render of the context's 3D View goes through, in order, none where its shading runs no compositor."""
+    match context.space_data, context.region_data:
+        case bpy.types.SpaceView3D(shading=bpy.types.View3DShading(type="MATERIAL" | "RENDERED", use_compositor=mode)), bpy.types.RegionView3D(view_perspective=seen) if mode == "ALWAYS" or (
+            mode == "CAMERA" and seen == "CAMERA"
+        ):
+            return tuple(entry for entry in scene.compositor_effects if entry.enable_for_preview)
         case _:
-            return Ok(Some(title))
+            return ()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -15,7 +15,8 @@ from rasm.datablocks.snapshots.restoration import temporary
 from rasm.rasters.color.processors import color_space
 from rasm.records.faults import Outcome
 from rasm.render.capture.files import exr_format
-from rasm.render.capture.results import added_slot, intermediate
+from rasm.render.capture.results import intermediate
+from rasm.render.capture.slots import private_slot
 from rasm.render.execution.render import NativeRenderer, RenderCall
 from rasm.render.view_layers.passes import PassRequest, required
 from rasm.render.view_layers.selection import used
@@ -63,7 +64,7 @@ def capture_passes(
             layers = selected.map(lambda held: (held,)).default_with(lambda: used(scene))
             requests = tuple(PassRequest(layer=held.name, flags=flags) for held in layers)
             return (
-                added_slot(scope, scene)
+                private_slot(scope, scene)
                 .bind(lambda _: required(scene, bpy.context, requests, scope=Some(scope)))
                 .bind(lambda _: scope.enter_context(exr_format(space.getName(), layered=True).held(settings.image_settings)))
                 .bind(lambda _: NativeRenderer().rendered(addon, scene, call))

@@ -15,7 +15,6 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.datablocks.ids.references import IdReference
@@ -28,10 +27,11 @@ from rasm.rasters.analysis.scopes import Clipping, stop_contours, StopHistogram
 from rasm.rasters.color.processors import basis
 from rasm.rasters.color.viewing import converted_image, DisplayView
 from rasm.rasters.files.buffers import rgba
-from rasm.rasters.files.images import ImageFile
+from rasm.rasters.files.images import ImageFile, read_codes
 from rasm.records.faults import combined, Outcome
 from rasm.render.capture.frames import CompletedRender, Consume
-from rasm.render.capture.results import active_render_slot, displayed_slot, INTERMEDIATES, ResultRead
+from rasm.render.capture.results import ResultRead
+from rasm.render.capture.slots import active_slot, held_renders, RENDER_SLOTS, shown_render
 from rasm.render.previews.pending import PreviewJob, PreviewPriority
 from rasm.render.previews.queue import PreviewFeed, PreviewQueue
 from rasm.review.history import RenderHistory
@@ -66,7 +66,15 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         linear = combined(completed.read(), completed.encoding).bind(decoded)
         return linear.bind(
             lambda file: basis(config, file.colorspace).map(
-                lambda matrix: cls(linear=file.pixels, ungraded=ungraded, working=file.colorspace, basis=matrix, view=view, config=config, codes=completed.codes)
+                lambda matrix: cls(
+                    linear=file.pixels,
+                    ungraded=ungraded,
+                    working=file.colorspace,
+                    basis=matrix,
+                    view=view,
+                    config=config,
+                    codes=completed.codes.bind(lambda path: Ok(NOTHING) if path is None else read_codes(path)),
+                )
             )
         )
 
@@ -138,28 +146,21 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Registers the held frames, their signal and the render history."""
-        return (FRAMES, READ, INTERMEDIATES, RenderHistory(), PreviewQueue())
+        return (FRAMES, READ, RENDER_SLOTS, RenderHistory(), PreviewQueue())
 
     def declarations(self, addon: Addon) -> Declarations:
-        """Returns the read of each finished render, the feed of opened ones, and the release of a slot another render replaces."""
-
-        def replaced(scene: bpy.types.Scene) -> Outcome[None]:
-            if scene.session_uid in INTERMEDIATES[addon]:
-                return Ok(None)
-            seq.iter(lambda key: FRAMES[addon].pop(key, None))(active_render_slot(scene).bind(lambda slot: slot_key(scene, slot[0])).to_list())
-            return Ok(None)
-
-        return (ResultRead(capture=partial(self.finished, addon), codes=True), PreviewFeed(feed=self.opened), Handler(bpy.app.handlers.render_init, replaced))
+        """Returns the read of each finished render and the feed of opened ones."""
+        return (ResultRead(capture=partial(self.finished, addon), codes=True), PreviewFeed(feed=self.opened))
 
     def finished(self, addon: Addon, scene: bpy.types.Scene, _config: PyOpenColorIO.Config) -> Outcome[Consume]:
         """Prepares the frame of the slot a render fills."""
         source = IdReference.of(scene)
 
         def kept(view: DisplayView, working: str, completed: CompletedRender) -> Outcome[Option[str]]:
-            def stored(live: bpy.types.Scene, key: tuple[int, int]) -> Outcome[Option[str]]:
-                return Frame.of(completed, view, working).bind(partial(hold, addon, live, key)).map(lambda _: NOTHING)
+            def stored(live: bpy.types.Scene, number: int) -> Outcome[Option[str]]:
+                return Frame.of(completed, view, working).bind(partial(hold, addon, live, (0, number))).map(lambda _: NOTHING)
 
-            return source.resolve().bind(lambda live: option.of_optional(completed.slot).bind(partial(slot_key, live)).map(partial(stored, live)).default_value(Ok(NOTHING)))
+            return source.resolve().bind(lambda live: option.of_optional(completed.number).map(partial(stored, live)).default_value(Ok(NOTHING)))
 
         return combined(self.view(addon, scene), working_space().space_name(PyOpenColorIO.GetCurrentConfig())).map(lambda view, working: partial(kept, view, working))
 
@@ -169,10 +170,10 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True):
         shown = {
             key: (IdReference.of(scene), IdReference.of(image))
             for scene, space in shown_editors()
-            for key in picture_key(scene, space).filter(lambda held: not held[1]).to_list()
+            for key in picture_key(addon, scene, space).filter(lambda held: held[0] != 0).to_list()
             if (image := space.image) is not None and RenderHistory.stored.tag(addon.manifest.id, image).is_some()
         }
-        seq.iter(frames.__delitem__)(tuple(key for key in frames if not key[1] and key not in shown))
+        seq.iter(frames.__delitem__)(tuple(key for key in frames if key[0] != 0 and key not in shown))
 
         def read(source: IdReference[bpy.types.Scene], picture: IdReference[bpy.types.Image], key: tuple[int, int]) -> Outcome[None]:
             config = PyOpenColorIO.GetCurrentConfig()
@@ -195,34 +196,27 @@ def hold(addon: Addon, scene: bpy.types.Scene, key: tuple[int, int], frame: Fram
     """Keeps a frame while its slot or image lives and refreshes what is drawn from it."""
     frames = FRAMES[addon]
     images = {(image.session_uid, 0) for image in bpy.data.images}
-    slots = {(image.session_uid, slot.as_pointer()) for held in bpy.data.scenes if (image := held.render_image) is not None for slot in image.render_slots}
-    seq.iter(frames.__delitem__)(frames.keys() - images - slots)
+    renders = {(0, number) for number in held_renders(addon)}
+    seq.iter(frames.__delitem__)(frames.keys() - images - renders)
     frames[key] = frame
     PreviewQueue.invalidate(addon, scene=scene)
     return READ[addon].fired()
 
 
-def slot_key(scene: bpy.types.Scene, index: int, /) -> Option[tuple[int, int]]:
-    """Identifies a render slot for as long as it exists, through a rename or a move."""
-    return option.of_optional(scene.render_image).filter(lambda image: 0 <= index < len(image.render_slots)).map(lambda image: (image.session_uid, image.render_slots[index].as_pointer()))
-
-
-def picture_key(scene: bpy.types.Scene, space: bpy.types.Space | None, /) -> Option[tuple[int, int]]:
-    """Identifies the picture an Image Editor shows, or the scene's active render slot outside one."""
+def picture_key(addon: Addon, scene: bpy.types.Scene, space: bpy.types.Space | None, /) -> Option[tuple[int, int]]:
+    """Identifies the picture an Image Editor shows by its image or its render's number, and the scene's shown render outside one."""
     match space:
         case bpy.types.SpaceImageEditor(is_render_viewer=False, image=bpy.types.Image(type="IMAGE") as image):
             return Some((image.session_uid, 0))
-        case bpy.types.SpaceImageEditor(image=bpy.types.Image() as image) as editor:
-            return displayed_slot(scene, editor).map(lambda held: (image.session_uid, held[1].as_pointer()))
-        case bpy.types.SpaceImageEditor():
-            return NOTHING
+        case bpy.types.SpaceImageEditor() as editor:
+            return option.of_optional(shown_render(addon, scene, editor)).map(lambda number: (0, number))
         case _:
-            return active_render_slot(scene).bind(lambda slot: slot_key(scene, slot[0]))
+            return active_slot(scene).bind(lambda slot: option.of_optional(RENDER_SLOTS[addon].live().get(slot.as_pointer()))).map(lambda number: (0, number))
 
 
 def shown_frame(addon: Addon, context: bpy.types.Context, /) -> Option[Frame]:
     """Returns the frame of the picture the context's editor shows."""
-    return option.of_optional(context.scene).bind(lambda scene: picture_key(scene, context.space_data)).bind(lambda key: option.of_optional(FRAMES[addon].get(key)))
+    return option.of_optional(context.scene).bind(lambda scene: picture_key(addon, scene, context.space_data)).bind(lambda key: option.of_optional(FRAMES[addon].get(key)))
 
 
 def shown_editors() -> tuple[tuple[bpy.types.Scene, bpy.types.SpaceImageEditor], ...]:

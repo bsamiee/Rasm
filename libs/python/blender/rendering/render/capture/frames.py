@@ -10,19 +10,20 @@ from typing import Final, Self
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-import numpy
-from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.rasters.camera.lenses import Optics
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.references import IdReference
+from rasm.image_data.color.management import display_view
+from rasm.rasters.camera.lenses import Optics
+from rasm.rasters.color.processors import color_space
 from rasm.rasters.color.viewing import captured_scene_source, DisplayView
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Layer, Multilayer
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.hashes import ContentHash
+from rasm.records.hashes import content_hash, ContentHash
+from rasm.render.capture.color_origins import flow
 from rasm.render.files.written import Written
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -66,11 +67,15 @@ class RenderSource(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Owned multilayer file, canonical capture identity, and production facts held through deferred consumption."""
+    """Finished render in one multilayer file, how its pixels are encoded, and what made it.
+
+    `number` is the render's own for the session, so a slot, a stored copy and a drawing can name the same one. A picture made with effects nobody knows has no `space`, `sample` or camera.
+    """
 
     file: Multilayer
     config: PyOpenColorIO.Config
-    number: int | None
+    number: int | None = None
+    picture: ContentHash | None = None
     sample: SceneFrame | None = None
     encoding: Outcome[Option[PyOpenColorIO.Processor]]
     source_encoding: Outcome[Option[PyOpenColorIO.Processor]]
@@ -78,14 +83,17 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     space: Option[str] = NOTHING
     raw: Option[RenderSource] = NOTHING
     view: Option[DisplayView] = NOTHING
-    slot: int | None = None
-    slot_name: str | None = None
+    finished: str | None = None
+    blend_file: str = ""
+    scene_name: str = ""
+    camera_name: str = ""
+    engine: str = ""
     capture: Option[CanonicalCapture] = NOTHING
-    codes: Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]] = Ok(NOTHING)
+    codes: Outcome[Path | None] = Ok(None)
     written: tuple[Written, ...] = ()
 
     @classmethod
-    def stored(cls, file: Multilayer, config: PyOpenColorIO.Config, *, space: Option[str], raw: Option[RenderSource] = NOTHING, number: int | None = None, sample: SceneFrame | None = None) -> Self:
+    def stored(cls, file: Multilayer, config: PyOpenColorIO.Config, *, space: Option[str], raw: Option[RenderSource] = NOTHING, sample: SceneFrame | None = None) -> Self:
         """Reads an explicitly selected ordinary file under current color definitions without copying the OCIO config."""
         encodings = {name: captured_scene_source(config, name) for name in dict.fromkeys((*space.to_list(), *(source.space for source in raw.to_list())))}
         return cls(
@@ -93,17 +101,20 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             config=config,
             space=space,
             raw=raw,
-            number=number if sample is None else sample.frame,
             sample=sample,
+            finished=raw.bind(lambda source: option.of_optional(source.layer)).to_optional(),
             encoding=space.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="encoding colorspace")).bind(lambda name: encodings[name]),
             source_encoding=raw.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="raw render source")).bind(lambda source: encodings[source.space]),
         )
 
+    def layer(self, view: str | None = None) -> Outcome[Layer]:
+        """Returns the layer `read` decodes, from the file's headers alone."""
+        return combined_layer(self.file, view=option.of_optional(view), preferred=option.of_optional(self.finished))
+
     def read(self, *, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
         """Reads final pixels in their captured encoding."""
-        preferred = self.raw.bind(lambda raw: option.of_optional(raw.layer))
         return self.space.to_result_with(partial(Fault.of, Reason.ABSENT, self.file.path, member="encoding colorspace")).bind(
-            lambda space: combined_part(self.file, self.config, view=view, preferred=preferred).map(lambda file: msgspec.structs.replace(file, colorspace=space))
+            lambda space: self.layer(view.to_optional()).bind(partial(combined_image, self.file, self.config)).map(lambda file: msgspec.structs.replace(file, colorspace=space))
         )
 
     def source(self, *, layer: Option[str] = NOTHING, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
@@ -115,49 +126,119 @@ type Consume = Callable[[CompletedRender], Outcome[Option[str]]]
 
 
 class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
-    """Production facts and prepared consumers of one native frame."""
+    """What made one frame, read while its scene still stands at it."""
 
+    number: int
     scene: IdReference[bpy.types.Scene]
     config: PyOpenColorIO.Config
     output: Option[tuple[str, Option[DisplayView]]]
     source_space: str
     encodings: Mapping[str, Outcome[Option[PyOpenColorIO.Processor]]]
-    compositor_layer: str
-    requested_layer: Option[str]
-    view: DisplayView
-    camera: tuple[float, float] | None
-    sample: SceneFrame
-    consumers: tuple[Outcome[Consume], ...]
+    first_layer: str
+    layers: tuple[str, ...]
+    view: DisplayView | None
+    optics: tuple[float, float] | None
+    sample: SceneFrame | None
+    blend_file: str
+    scene_name: str
+    camera_name: str
+    engine: str
+
+    @classmethod
+    def of(
+        cls, scene: bpy.types.Scene, config: PyOpenColorIO.Config, /, *, number: int, blend_file: str, effects: tuple[bpy.types.SceneCompositorEffect, ...] | None, layer: str | None = None
+    ) -> Outcome[Self]:
+        """Reads what made the picture a scene just rendered.
+
+        Args:
+            scene: Scene still at the frame it rendered.
+            config: Color definitions it rendered with.
+            number: The render's own number.
+            blend_file: File the scene is from.
+            effects: Compositor effects the picture went through in order, `None` when nobody knows, which leaves its encoding, view, frame and camera out.
+            layer: View layer rendered alone.
+
+        Returns:
+            The capture, or an `ABSENT` fault for a configuration without a scene-linear role.
+        """
+        view = display_view(scene)
+
+        def resolved(origin: str | DisplayView) -> Option[tuple[str, Option[DisplayView]]]:
+            match origin:
+                case DisplayView():
+                    return origin.colorspace(config).map(lambda color: (color.getName(), NOTHING))
+                case space:
+                    return (
+                        color_space(config, space)
+                        .to_option()
+                        .map(lambda color: (space, Some(view) if not color.isData() and color.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE else NOTHING))
+                    )
+
+        def evaluated() -> bpy.types.Object | None:
+            with bpy.context.temp_override(scene=scene):
+                return scene.evaluated_get(bpy.context.evaluated_depsgraph_get()).camera
+
+        def read(space: PyOpenColorIO.ColorSpace) -> Self:
+            linear, known = space.getName(), effects is not None
+            output = flow(config, effects, Some(linear)).default_value(Some(linear)).bind(resolved) if effects is not None else NOTHING
+            camera = evaluated() if known else None
+            match camera:
+                case bpy.types.Object(data=bpy.types.Camera(type="PERSP", lens=lens, dof=bpy.types.CameraDOFSettings(aperture_fstop=fstop))):
+                    optics: tuple[float, float] | None = lens, fstop
+                case _:
+                    optics = None
+            return cls(
+                number=number,
+                scene=IdReference.of(scene),
+                config=config,
+                output=output,
+                source_space=linear,
+                encodings=MappingProxyType({name: captured_scene_source(config, name) for name in dict.fromkeys((linear, *(held[0] for held in output.to_list())))}),
+                first_layer=layer or scene.view_layers[0].name,
+                layers=tuple(held.name for held in scene.view_layers if held.use) if layer is None else (layer,),
+                view=view if known else None,
+                optics=optics,
+                sample=SceneFrame.of(scene) if known else None,
+                blend_file=blend_file,
+                scene_name=scene.name,
+                camera_name="" if camera is None else camera.name,
+                engine=scene.render.engine,
+            )
+
+        return color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR).map(read)
+
+    def finished_layer(self, file: Multilayer, /) -> str | None:
+        """Returns the view layer whose picture Blender shows as the result, `None` where a compositor made it."""
+        owners = owners_of(file)
+        return None if COMPOSITE in owners else next((name for name in self.layers if name in owners), None)
 
     def completed(
-        self,
-        file: Multilayer,
-        codes: Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]],
-        slot: int | None,
-        slot_name: str | None,
-        capture: Option[CanonicalCapture],
-        written: tuple[Written, ...] = (),
+        self, file: Multilayer, picture: ContentHash, /, *, codes: Outcome[Path | None] = Ok(None), capture: Option[CanonicalCapture] = NOTHING, written: tuple[Written, ...] = ()
     ) -> CompletedRender:
-        """Resolves actual final and raw source ownership from native saved parts."""
-        owners = owners_of(file)
+        """Joins what made the frame with its saved pixels."""
+        owners, finished = owners_of(file), self.finished_layer(file)
         raw = tuple(name for name in owners if name and name != COMPOSITE)
-        preferred = self.requested_layer.or_else(Some(self.compositor_layer) if COMPOSITE in owners else NOTHING)
-        layer = preferred.filter(raw.__contains__).or_else(Some(raw[0]) if len(raw) == 1 else NOTHING)
-        output = self.output if COMPOSITE in owners else Some((self.source_space, Some(self.view)))
-        space, formation = output.map(lambda held: held[0]), output.bind(lambda held: held[1])
+        layer = finished or (self.first_layer if self.first_layer in raw else raw[0] if len(raw) == 1 else None)
+        plain: Option[tuple[str, Option[DisplayView]]] = option.of_optional(self.view).map(lambda view: (self.source_space, Some(view)))
+        output = self.output if COMPOSITE in owners else plain
+        space = output.map(lambda held: held[0])
         return CompletedRender(
             file=file,
             config=self.config,
+            number=self.number,
+            picture=picture,
+            sample=self.sample,
             scene=Some(self.scene),
             space=space,
-            raw=Some(RenderSource(space=self.source_space, layer=layer.to_optional(), view=self.view, camera=self.camera)) if raw else NOTHING,
-            view=formation,
-            number=self.sample.frame,
-            sample=self.sample,
+            raw=Some(RenderSource(space=self.source_space, layer=layer, view=self.view, camera=self.optics)) if raw else NOTHING,
+            view=output.bind(lambda held: held[1]),
+            finished=finished,
             encoding=space.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="encoding colorspace")).bind(lambda name: self.encodings[name]),
             source_encoding=self.encodings[self.source_space],
-            slot=slot,
-            slot_name=slot_name,
+            blend_file=self.blend_file,
+            scene_name=self.scene_name,
+            camera_name=self.camera_name,
+            engine=self.engine,
             capture=capture,
             codes=codes,
             written=written,
@@ -210,18 +291,27 @@ def combined_pass(path: str, config: PyOpenColorIO.Config, layer: Option[str] = 
 
 def combined_part(file: Multilayer, config: PyOpenColorIO.Config, *, layer: Option[str] = NOTHING, view: Option[str] = NOTHING, preferred: Option[str] = NOTHING) -> Outcome[ImageFile]:
     """Selects the Combined owner, then its native camera-view part."""
-    owners = owners_of(file)
-    views = {index: Some(spec.get_string_attribute("view")).filter(bool) for index, spec in file.parts.items()}
+    return combined_layer(file, layer=layer, view=view, preferred=preferred).bind(partial(combined_image, file, config))
+
+
+def combined_image(file: Multilayer, config: PyOpenColorIO.Config, layer: Layer, /) -> Outcome[ImageFile]:
+    """Decodes a Combined layer as RGBA."""
+    return file.image(layer, combined_channels(layer.channels), config).map(lambda image: msgspec.structs.replace(image, pixels=image.rgba()))
+
+
+def combined_layer(file: Multilayer, *, layer: Option[str] = NOTHING, view: Option[str] = NOTHING, preferred: Option[str] = NOTHING) -> Outcome[Layer]:
+    """Selects a Combined layer by its owner and camera view, the compositor's result first, or a `REQUIRED` fault where a file has several views and none is named."""
+    owners, views = owners_of(file), {index: Some(spec.get_string_attribute("view")).filter(bool) for index, spec in file.parts.items()}
 
     def fallback() -> Option[str]:
         return (
             next((Some(name) for name in (COMPOSITE, "") if name in owners), NOTHING).or_else(preferred.filter(owners.__contains__)).or_else_with(lambda: option.of_optional(next(iter(owners), None)))
         )
 
-    def selected(owner: str) -> Outcome[ImageFile]:
+    def selected(owner: str) -> Outcome[Layer]:
         match tuple(found for found in owners.get(owner, ()) if view.is_none() or views[found.part] == view):
             case (found,):
-                return file.image(found, combined_channels(found.channels), config).map(lambda image: msgspec.structs.replace(image, pixels=image.rgba()))
+                return Ok(found)
             case (first, *rest):
                 return Error(Fault.of(BlenderReason.REQUIRED, f"camera view for {owner}.{COMBINED} in {file.path}", tuple(views[found.part] for found in (first, *rest))))
             case _:
@@ -230,6 +320,18 @@ def combined_part(file: Multilayer, config: PyOpenColorIO.Config, *, layer: Opti
     return layer.or_else_with(fallback).to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member=COMBINED)).bind(selected)
 
 
+def picture_hash(file: Multilayer, layer: str | None = None, /) -> Outcome[ContentHash]:
+    """Hashes the picture a render finished with, every camera view of it: the compositor's result, or that of a view layer without one."""
+    owners = owners_of(file)
+    owner = next((name for name in (COMPOSITE, "", layer) if name in owners), next(iter(owners), None))
+    match owners.get(owner or "", ()):
+        case ():
+            return Error(Fault.of(Reason.ABSENT, file.path, member=COMBINED))
+        case found:
+            views = sorted(found, key=lambda held: str(file.parts[held.part].get_string_attribute("view")))
+            return file.planes((held, combined_channels(held.channels)) for held in views).map(lambda planes: content_hash(CompletedRender, arrays=planes))
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CanonicalCapture", "CompletedRender", "Consume", "FrameCapture", "RenderSource", "combined_part", "combined_pass"]
+__all__ = ["CanonicalCapture", "CompletedRender", "Consume", "FrameCapture", "RenderSource", "combined_part", "combined_pass", "picture_hash"]

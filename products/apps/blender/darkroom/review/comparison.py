@@ -31,7 +31,7 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash, ContentHash
-from rasm.render.capture.results import active_render_slot, displayed_slot
+from rasm.render.capture.slots import shown_render, shown_slot
 from rasm.review.slice_view import SliceView
 from rasm.review.slices import SlicePicture
 
@@ -265,10 +265,10 @@ def captured(tiles: EffectTiles, addon: Addon, context: bpy.types.Context) -> Op
         return NOTHING
 
     def held(scene: bpy.types.Scene, slot: bpy.types.RenderSlot) -> Option[tuple[bpy.types.Scene, ContentHash]]:
-        source = active_render_slot(scene, space).bind(lambda place: tiles.proxy_key(addon, scene, slot=place[0]))
+        source = option.of_optional(shown_render(addon, scene, space)).bind(lambda number: tiles.proxy_key(addon, scene, number=number))
         return source.map(lambda pixels: (scene, content_hash(bpy.types.SpaceImageEditor, slot.as_pointer(), pixels)))
 
-    return displayed_slot(active, space).filter(lambda shown: shown[0] == active).bind(lambda shown: held(*shown))
+    return shown_slot(active, space).filter(lambda shown: shown[0] == active).bind(lambda shown: held(*shown))
 
 
 def slice_side(region: bpy.types.Region, count: int, /) -> int:

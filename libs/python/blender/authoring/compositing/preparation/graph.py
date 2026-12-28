@@ -44,7 +44,8 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit
 from rasm.render.capture.files import exr_format, file_output
-from rasm.render.capture.results import added_slot, intermediate, listed
+from rasm.render.capture.results import intermediate, listed
+from rasm.render.capture.slots import private_slot
 from rasm.render.execution.render import rendered_scenes
 from rasm.render.files.nodes import FileItem, FileItems
 
@@ -118,7 +119,7 @@ class StagedScene:
             )
 
         seq.iter(private)(self.sources)
-        return added_slot(scope, self.scene).bind(lambda _: accumulated(copied_group(scope, tree).map(lambda clone: (tree, clone)) for tree in nested(tree for _, tree in entries))).bind(applied)
+        return private_slot(scope, self.scene).bind(lambda _: accumulated(copied_group(scope, tree).map(lambda clone: (tree, clone)) for tree in nested(tree for _, tree in entries))).bind(applied)
 
     @staticmethod
     def output(name: str, raster: Expr, directory: Path, frame: CameraFrame, linear: PyOpenColorIO.ColorSpace, data: PyOpenColorIO.ColorSpace) -> tuple[Expr, ...]:

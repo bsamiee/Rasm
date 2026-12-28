@@ -26,7 +26,7 @@ from rasm.editors.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.editors.theme import Metrics
 from rasm.image_data.color.management import display_view
 from rasm.records.faults import accumulated, Outcome
-from rasm.render.capture.results import active_render_slot
+from rasm.render.capture.slots import shown_slot, slots_of
 from rasm.render.previews.cache import PreviewCache
 from rasm.render.previews.editors import scheduled, visible_editors
 from rasm.render.previews.pending import PreviewJob
@@ -158,9 +158,10 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
 def displayed(scene: bpy.types.Scene, editor: bpy.types.SpaceImageEditor) -> tuple[bpy.types.Scene, int | None, tuple[int, str | None, str, str, int | None]]:
     """Reads the native scene, slot, and display selection made in an editor."""
     effective = (editor.render_scene or scene) if editor.is_render_viewer else scene
-    slot, name = active_render_slot(effective, editor).default_value((None, None))
+    slot = shown_slot(effective, editor).map(lambda shown: shown[1]).to_optional()
+    index = None if slot is None else slots_of(effective).index(slot)
     image = editor.image
-    return effective, slot, (effective.session_uid, name, editor.render_stage, editor.render_display_compositor, image.session_uid if image is not None else None)
+    return effective, index, (effective.session_uid, None if slot is None else slot.name, editor.render_stage, editor.render_display_compositor, image.session_uid if image is not None else None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

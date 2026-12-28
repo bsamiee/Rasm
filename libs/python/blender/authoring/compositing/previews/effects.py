@@ -26,7 +26,7 @@ from rasm.editors.theme import Metrics
 from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Raster, Rectangle
-from rasm.records.faults import combined, Faults, Outcome, Reason
+from rasm.records.faults import Faults, Outcome, Reason
 from rasm.records.hashes import ContentHash
 from rasm.render.capture.frames import CompletedRender, Consume
 from rasm.render.capture.results import INTERMEDIATES, ResultRead
@@ -46,9 +46,9 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
         """Whether the scene has a captured source render for picture previews."""
         return self.proxy_key(addon, scene).is_some()
 
-    def proxy_key(self, addon: Addon, scene: bpy.types.Scene, /, *, slot: int | None = None) -> Option[ContentHash]:
-        """Identity of the captured source and framing, optionally restricted to its native render slot."""
-        return option.of_optional(self.states[addon].get(IdReference.of(scene))).bind(lambda state: state.proxy).filter(lambda held: slot is None or held.slot == slot).map(lambda held: held.key)
+    def proxy_key(self, addon: Addon, scene: bpy.types.Scene, /, *, number: int | None = None) -> Option[ContentHash]:
+        """Identity of the captured source and framing, Nothing where it came from another render than `number`."""
+        return option.of_optional(self.states[addon].get(IdReference.of(scene))).bind(lambda state: state.proxy).filter(lambda held: number is None or held.number == number).map(lambda held: held.key)
 
     # --- [PREVIEWS]
 
@@ -135,25 +135,11 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
                 return self.changed.fired(changed=changed).map(lambda _: NOTHING)
 
             def unrendered(faults: Faults) -> Outcome[Option[str]]:
-                def clear_state(state: TileState) -> Outcome[None]:
-                    state.proxy = NOTHING
-                    state.invalidated(source_changed=True)
-                    PreviewQueue.invalidate(addon, feed=self.jobs)
-                    return self.changed.fired()
-
-                cleared = (
-                    option
-                    .of_optional(self.states[addon].get(source))
-                    .filter(lambda state: state.proxy.filter(lambda proxy: proxy.slot == completed.slot).is_some())
-                    .map(clear_state)
-                    .default_value(Ok(None))
-                )
-                outcome = Ok(NOTHING) if all(fault.reason is Reason.ABSENT for fault in faults) else Error(faults)
-                return combined(cleared, outcome).bind(lambda _cleared, answer: Ok(answer))
+                return Ok(NOTHING) if all(fault.reason is Reason.ABSENT for fault in faults) else Error(faults)
 
             def proxy(file: ImageFile) -> Outcome[Proxy]:
                 return captured_scene_source(config, file.colorspace).map(
-                    lambda processor: Proxy(file=file, encoding=processor, data=msgspec.structs.replace(rasters[0], shape=file.pixels.shape[:2]), camera=rasters[1], slot=completed.slot, time=time)
+                    lambda processor: Proxy(file=file, encoding=processor, data=msgspec.structs.replace(rasters[0], shape=file.pixels.shape[:2]), camera=rasters[1], number=completed.number, time=time)
                 )
 
             return (

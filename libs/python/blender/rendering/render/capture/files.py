@@ -17,11 +17,10 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.rasters.files.buffers import Depth
-from rasm.rasters.files.images import read_codes
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
-from rasm.render.capture.frames import CanonicalCapture, FrameCapture, header_metadata, stable_metadata_key
+from rasm.render.capture.frames import CanonicalCapture, Consume, FrameCapture, header_metadata, picture_hash, stable_metadata_key
 from rasm.render.files.written import Written
 from rasm.render.formats.images import Colorspace, OutputFormat
 from rasm.render.paths.templates import Pathed
@@ -51,13 +50,13 @@ def file_output(directory: Path, name: str, format_: OutputFormat) -> Mapping[Rn
     return {Pathed.directory.path: folder, Pathed.file_name.path: stem, **format_.members(("format",))}
 
 
-def save_slot(scene: bpy.types.Scene, slot: Option[tuple[int, str]], path: Path) -> Outcome[Path]:
-    """Save the scene's current render slot to disk."""
-    match scene.render_image, slot:
-        case bpy.types.Image() as image, Some(_):
+def save_render(scene: bpy.types.Scene, path: Path) -> Outcome[Path]:
+    """Writes the picture in the slot a scene's Render Result shows, in the scene's output format."""
+    match scene.render_image:
+        case bpy.types.Image() as image:
             return catch(image.save_render, exception=RuntimeError)(str(path), scene=scene).map_error(partial(Fault.of, BlenderReason.REFUSED, image)).map(lambda _: path)
-        case _:
-            return Error(Fault.of(Reason.UNMET, scene, member="render target slot"))
+        case None:
+            return Error(Fault.of(Reason.ABSENT, scene, member="render_image"))
 
 
 def _copied(file: Written, path: Path) -> Outcome[Path]:
@@ -66,20 +65,20 @@ def _copied(file: Written, path: Path) -> Outcome[Path]:
 
 def write_codes_file(
     scene: bpy.types.Scene, folder: Path, save: Callable[[Path], Outcome[Path]], finish: Callable[[tuple[Written, ...]], Outcome[None]], files: tuple[Written, ...]
-) -> Outcome[Option[Path]]:
-    """Preserve integer output codes for display-referred comparisons."""
+) -> Outcome[Path | None]:
+    """Returns the integer file a frame was written to, or writes one in the scene's format, `None` for a movie."""
     render = scene.render
     match files:
         case (file,):
-            return _copied(file, folder / f"codes{Path(file.path).suffix}").map(Some)
+            return _copied(file, folder / f"codes{Path(file.path).suffix}")
         case (_, _, *_):
             return Error(Fault.of(Reason.UNMET, scene, tuple(file.view for file in files), member="one native camera-view code receipt"))
         case _ if render.is_movie_format:
-            return Ok(NOTHING)
+            return Ok(None)
         case _ if render.use_multiview and render.image_settings.views_format == "INDIVIDUAL":
             return Error(Fault.of(Reason.UNMET, scene, member="explicit individual camera-view preview receipt"))
         case _:
-            return save(folder / f"preview{render.file_extension}").bind(lambda path: finish(Written.scene(scene, ((path, NOTHING),))).map(lambda _: Some(path)))
+            return save(folder / f"preview{render.file_extension}").bind(lambda path: finish(Written.scene(scene, ((path, NOTHING),))).map(lambda _: path))
 
 
 def save_canonical(settings: bpy.types.ImageFormatSettings, save: Callable[[Path], Outcome[Path]], path: Path, files: tuple[Written, ...]) -> Outcome[Path]:
@@ -100,16 +99,19 @@ def save_canonical(settings: bpy.types.ImageFormatSettings, save: Callable[[Path
                 return formatted.bind(lambda _: save(path))
 
 
-def consume_capture(frame: FrameCapture, slot: Option[tuple[int, str]], codes: Outcome[Option[Path]], written: tuple[Written, ...], exr: Outcome[Path]) -> Outcome[Option[str]]:
-    """Pass the EXR, encoded output and written files to the frame consumer."""
+def consume_capture(
+    frame: FrameCapture, consumers: tuple[Outcome[Consume], ...], known: Callable[[int, ContentHash], object], codes: Outcome[Path | None], written: tuple[Written, ...], exr: Outcome[Path]
+) -> Outcome[Option[str]]:
+    """Hands the saved frame to its readers, once `known` has the hash of its picture."""
 
     def ready(file: Multilayer) -> Outcome[Option[str]]:
-        def delivered(digest: ContentHash) -> Outcome[Option[str]]:
+        def delivered(digest: ContentHash, picture: ContentHash) -> Outcome[Option[str]]:
+            known(frame.number, picture)
             capture = CanonicalCapture(path=file.path, digest=digest, metadata=header_metadata(file), ephemeral=True)
-            held = frame.completed(file, codes.bind(lambda path: path.map(read_codes).default_value(Ok(NOTHING))), *slot.default_value((None, None)), Some(capture), written)
-            return accumulated(consumer.bind(lambda run: run(held)) for consumer in frame.consumers).map(lambda notes: Some(", ".join(note for item in notes for note in item.to_list())).filter(bool))
+            held = frame.completed(file, picture, codes=codes, capture=Some(capture), written=written)
+            return accumulated(consumer.bind(lambda run: run(held)) for consumer in consumers).map(lambda notes: Some(", ".join(note for item in notes for note in item.to_list())).filter(bool))
 
-        return file.fingerprint(stable_metadata_key).bind(delivered)
+        return combined(file.fingerprint(stable_metadata_key), picture_hash(file, frame.finished_layer(file))).bind(delivered)
 
     return exr.bind(Multilayer.read).bind(ready)
 
@@ -135,4 +137,4 @@ def rewrite_exr(_scene: bpy.types.Scene, file: Written, _addon: Addon) -> Outcom
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["rewrite_exr", "save_canonical", "save_slot"]
+__all__ = ["rewrite_exr", "save_canonical", "save_render"]
