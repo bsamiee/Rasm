@@ -96,7 +96,7 @@ class Run(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 def run_of(libraries: Libraries, shoot: Shoot, take: Take, folder: Path, piece: int, /) -> Outcome[Run]:
-    """States one run of a take: its layers once for each camera and ground, as a scene draws alike layers once."""
+    """States one run of a take, its layers once for each camera and ground, as alike ones are drawn once."""
     catalog = libraries.effects.catalog
     stems = {".".join(filter(None, (name, key, str(piece)))): (camera, key, ground) for name, camera in take.cameras.items() for key, ground in take.behind(camera, piece).items()}
     supplies: Mapping[str, Outcome[object]] = {"piece": Ok(piece), **{name: Ok(value) for name, value in take.clock.items()}}
@@ -145,7 +145,7 @@ def run_of(libraries: Libraries, shoot: Shoot, take: Take, folder: Path, piece: 
 
 
 def gate_of(libraries: Libraries, layer: Layer, /) -> Outcome[Gate | None]:
-    """Finds the film a layer runs through a gate, by the numbers its record and the presets it names state."""
+    """Finds the film a layer runs through a gate by its record and the presets that names."""
     catalog = libraries.effects.catalog
     kind = catalog.records.listing.interface.records.get(catalog.operations.get(layer.operation, ""))
     if kind is None or not {"gauge", "stop"} <= {member.name for member in kind.fields}:
@@ -160,7 +160,7 @@ def gate_of(libraries: Libraries, layer: Layer, /) -> Outcome[Gate | None]:
 
 
 def handed(catalog: Catalog, layers: tuple[Layer, ...], first: int, end: int, /) -> Iterable[Layer]:
-    """Cuts the layers of one stage out of those of a clip, a picture from outside it one its caller supplies. The last hands back what it ends in."""
+    """Cuts the layers of one stage out of a clip. Its caller supplies pictures from outside it, and the last layer hands back what it ends in."""
     held = layers[first:end]
     inside = {layer.name for layer in held}
 
@@ -241,7 +241,7 @@ def supplier(libraries: Libraries, take: Take, folder: Path, run: Run, /) -> Cal
 
 
 def coding(take: Take, /) -> Callable[[Plane], NDArray[numpy.uint8]]:
-    """Answers how a picture becomes the codes of a clip: light by the correction the take states and the sRGB curve, with no limit at white or black before them, and a signal as it is."""
+    """Answers how a picture becomes the codes of a clip: light by the correction of the take and the sRGB curve, a signal as it is."""
     grade, (columns, rows), (left, top) = take.grade, take.size, take.inset
     stated = PyOpenColorIO.CDLTransform() if grade is None else PyOpenColorIO.CDLTransform(slope=grade.slope, offset=grade.offset, power=grade.power, sat=grade.saturation)
     stated.setStyle(PyOpenColorIO.CDL_NO_CLAMP)
@@ -295,7 +295,7 @@ def recorded(libraries: Libraries, take: Take, source: Path, folder: Path, run: 
 
 
 def taken(libraries: Libraries, source: Path, shoot: Shoot, named: str, take: Take, output: Path, revision: str, /) -> Outcome[Clips]:
-    """Captures one take whole, or leaves what stood there before. Every run is read before the first is drawn."""
+    """Captures one take whole, or leaves what stood there before."""
     folder = output.resolve() / named
 
     def told(identity: str, digest: bytes, run: Run, /) -> Entry:
