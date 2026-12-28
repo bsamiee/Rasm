@@ -552,7 +552,8 @@ internal static class RasterFiles {
             from light in Held(file.Pixels, ColorEncoding.Linear(encoding.Gamut), metadata)
             from standard in file.Standard.Match(
                 Some: pixels => Held(pixels, new ColorEncoding(encoding.Gamut, Transfer.Gamma.Srgb), metadata).Map(static Raster (shown) => shown),
-                None: () => use(Raster () => light.Derive(steps => steps.ToneMap().ConvertColor(encoding.Gamut == Gamut.StandardRgb ? ColorProfile.Srgb : ColorProfile.DisplayP3))))
+                None: () => use(Raster (EnvIO environment) => light.Derive(
+                    steps => steps.ToneMap().ConvertColor(encoding.Gamut == Gamut.StandardRgb ? ColorProfile.Srgb : ColorProfile.DisplayP3), environment.Token)))
             from written in IO.lift(environment => {
                 standard.Metadata.GainMap = GainMap.Create(light, standard);
                 standard.Save(stream, coder.Format, coder.Options(new(file.Pixels, file.Container, OutputDepth.UInt8) { Quality = file.Quality }, arg2: false), progress: null, environment.Token);
