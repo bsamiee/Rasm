@@ -4,32 +4,8 @@
         "rays": { "base": "needles", "title": "Soft rays", "source": "Nine rounded blades, estimated", "iris": "rays" },
         "dusty": { "base": "needles", "title": "Streaks of dust", "source": "Dust on the front glass at a small stop, estimated", "glass": "dusty" },
         "colorless": { "base": "needles", "title": "Colorless star", "source": "A drawn star, no lens", "radius": 0.002, "dispersion": 0 },
-        "refractor": {
-            "title": "Refractor",
-            "source": "A round lens of 100 mm behind color filters. The picture spans 0.2 degrees of the sky, computed",
-            "iris": "round",
-            "glass": "clear",
-            "radius": 0.00192,
-            "dispersion": 1,
-            "bands": [0.61, 0.55, 0.465],
-            "bandwidth": 0.25,
-            "samples": 16
-        },
-        "newtonian": {
-            "base": "refractor",
-            "title": "Newtonian telescope",
-            "source": "200 mm across, a mirror that hides 0.28 of it, four vanes 1.5 mm wide. The picture spans 0.3 degrees of the sky, computed",
-            "iris": { "obstruction": 0.28 },
-            "glass": "spider",
-            "radius": 0.000641
-        },
-        "hubble": {
-            "base": "newtonian",
-            "title": "Hubble telescope",
-            "source": "2.4 m across, a mirror that hides 0.33 of it, four vanes 53 mm wide. The picture spans 0.04 degrees of the sky, computed",
-            "iris": { "obstruction": 0.33 },
-            "glass": { "vane_width": 0.0221, "vane_turn": 0.7854 },
-            "radius": 0.0004
-        }
+        "refractor": { "title": "Refractor", "source": "A round lens of 100 mm behind color filters. The picture spans 0.2 degrees of the sky, computed", "iris": "round", "glass": "clear", "radius": 0.00192, "dispersion": 1, "bands": [0.61, 0.55, 0.465], "bandwidth": 0.25, "samples": 16 },
+        "newtonian": { "base": "refractor", "title": "Newtonian telescope", "source": "200 mm across, a mirror that hides 0.28 of it, four vanes 1.5 mm wide. The picture spans 0.3 degrees of the sky, computed", "iris": { "obstruction": 0.28 }, "glass": "spider", "radius": 0.000641 },
+        "hubble": { "base": "newtonian", "title": "Hubble telescope", "source": "2.4 m across, a mirror that hides 0.33 of it, four vanes 53 mm wide. The picture spans 0.04 degrees of the sky, computed", "iris": { "obstruction": 0.33 }, "glass": { "vane_width": 0.0221, "vane_turn": 0.7854 }, "radius": 0.0004 }
     }
 }

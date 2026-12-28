@@ -19,35 +19,10 @@
             "limit": 0.1,
             "highlight_detail": 48
         },
-        "swirl": {
-            "base": "portrait",
-            "title": "Swirl",
-            "source": "58 mm at f/2, as the Helios 44-2 draws a background of leaves. Barrel and turn estimated",
-            "lens": { "focus": { "focal_length": 0.058, "f_number": 2, "distance": 1.5 }, "pupil": { "iris": { "blades": 8 }, "barrel": 0.55, "swirl": 0.7854 } }
-        },
-        "soap_bubbles": {
-            "base": "portrait",
-            "title": "Soap bubbles",
-            "source": "100 mm at f/2.8, as the Trioplan rims a highlight. Spherical error estimated",
-            "lens": { "focus": { "focal_length": 0.1, "f_number": 2.8, "distance": 1.5 }, "pupil": { "iris": "round", "spherical": -0.25, "barrel": 0.2 } }
-        },
-        "smooth": {
-            "base": "portrait",
-            "title": "Smooth",
-            "source": "100 mm at f/2.8 behind an apodizing filter, estimated",
-            "lens": { "focus": { "focal_length": 0.1, "f_number": 2.8 }, "pupil": "round", "glass": "apodized" }
-        },
-        "mirror": {
-            "base": "portrait",
-            "title": "Mirror lens",
-            "source": "500 mm at f/8 from 10 m. Share of the radius its mirror hides estimated",
-            "lens": { "focus": { "focal_length": 0.5, "f_number": 8, "distance": 10 }, "pupil": { "base": "round", "iris": { "obstruction": 0.45 } } }
-        },
-        "anamorphic": {
-            "base": "portrait",
-            "title": "Anamorphic",
-            "source": "75 mm at f/2.8 with a squeeze of 2, estimated",
-            "lens": { "focus": { "focal_length": 0.075, "f_number": 2.8 }, "pupil": "anamorphic" }
-        }
+        "swirl": { "base": "portrait", "title": "Swirl", "source": "58 mm at f/2, as the Helios 44-2 draws a background of leaves. Barrel and turn estimated", "lens": { "focus": { "focal_length": 0.058, "f_number": 2, "distance": 1.5 }, "pupil": { "iris": { "blades": 8 }, "barrel": 0.55, "swirl": 0.7854 } } },
+        "soap_bubbles": { "base": "portrait", "title": "Soap bubbles", "source": "100 mm at f/2.8, as the Trioplan rims a highlight. Spherical error estimated", "lens": { "focus": { "focal_length": 0.1, "f_number": 2.8, "distance": 1.5 }, "pupil": { "iris": "round", "spherical": -0.25, "barrel": 0.2 } } },
+        "smooth": { "base": "portrait", "title": "Smooth", "source": "100 mm at f/2.8 behind an apodizing filter, estimated", "lens": { "focus": { "focal_length": 0.1, "f_number": 2.8 }, "pupil": "round", "glass": "apodized" } },
+        "mirror": { "base": "portrait", "title": "Mirror lens", "source": "500 mm at f/8 from 10 m. Share of the radius its mirror hides estimated", "lens": { "focus": { "focal_length": 0.5, "f_number": 8, "distance": 10 }, "pupil": { "base": "round", "iris": { "obstruction": 0.45 } } } },
+        "anamorphic": { "base": "portrait", "title": "Anamorphic", "source": "75 mm at f/2.8 with a squeeze of 2, estimated", "lens": { "focus": { "focal_length": 0.075, "f_number": 2.8 }, "pupil": "anamorphic" } }
     }
 }
