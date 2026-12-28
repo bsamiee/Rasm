@@ -418,64 +418,28 @@
                 {
                     "stage": "material_mixture",
                     "name": "gutter",
-                    "share": {
-                        "field": "across",
-                        "knots": [
-                            [3.5995, 0.0],
-                            [3.6005, 1.0],
-                            [4.0495, 1.0],
-                            [4.0505, 0.0]
-                        ],
-                        "blend": "linear"
-                    },
+                    "share": { "field": "across", "knots": [[3.6, 0.0], [3.6, 1.0]] },
                     "contrast": 1.0,
                     "with": [{ "chain": "granite_setts" }, { "stage": "material_displacement", "height": -0.012 }]
                 },
                 {
                     "stage": "material_mixture",
                     "name": "kerb",
-                    "share": {
-                        "field": "across",
-                        "knots": [
-                            [4.0495, 0.0],
-                            [4.0505, 1.0],
-                            [4.1995, 1.0],
-                            [4.2005, 0.0]
-                        ],
-                        "blend": "linear"
-                    },
+                    "share": { "field": "across", "knots": [[4.05, 0.0], [4.05, 1.0]] },
                     "contrast": 1.0,
                     "with": [{ "chain": "granite_kerb" }, { "stage": "material_displacement", "height": 0.1 }]
                 },
                 {
                     "stage": "material_mixture",
                     "name": "footway",
-                    "share": {
-                        "field": "across",
-                        "knots": [
-                            [4.1995, 0.0],
-                            [4.2005, 1.0],
-                            [5.9995, 1.0],
-                            [6.0005, 0.0]
-                        ],
-                        "blend": "linear"
-                    },
+                    "share": { "field": "across", "knots": [[4.2, 0.0], [4.2, 1.0]] },
                     "contrast": 1.0,
                     "with": [{ "chain": "broken_flags" }, { "stage": "material_displacement", "height": 0.1 }]
                 },
                 {
                     "stage": "material_mixture",
                     "name": "margin",
-                    "share": {
-                        "field": "across",
-                        "knots": [
-                            [5.9995, 0.0],
-                            [6.0005, 1.0],
-                            [6.5995, 1.0],
-                            [6.6005, 0.0]
-                        ],
-                        "blend": "linear"
-                    },
+                    "share": { "field": "across", "knots": [[6.0, 0.0], [6.0, 1.0]] },
                     "contrast": 1.0,
                     "with": [
                         { "stage": "material_bed", "base": "hoggin" },
@@ -485,16 +449,7 @@
                 {
                     "stage": "material_mixture",
                     "name": "verge",
-                    "share": {
-                        "field": "across",
-                        "knots": [
-                            [6.5995, 0.0],
-                            [6.6005, 1.0],
-                            [8.9995, 1.0],
-                            [9.0, 0.0]
-                        ],
-                        "blend": "linear"
-                    },
+                    "share": { "field": "across", "knots": [[6.6, 0.0], [6.6, 1.0]] },
                     "contrast": 1.0,
                     "with": [
                         { "chain": "grass_path", "fields": { "across": "beside_path" } },
