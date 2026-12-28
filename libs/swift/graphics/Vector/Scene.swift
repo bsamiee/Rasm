@@ -23,10 +23,12 @@ public import simd
     public var spread: Float = 0
     public var dither: Float = 0
     public var tracesStrokes: Bool = false
+    public var viewport: SIMD2<Float> = .zero
 
     public func showing(_ change: vector_change) -> Self? {
         let part = vector_view_changed(record(of: 0..<0), change)
         var view = self
+        view.viewport = part.viewport
         (view.origin, view.extent, view.place) = (SIMD2(part.origin.0, part.origin.1), SIMD2(part.extent.0, part.extent.1), SIMD2(part.place.0, part.place.1))
         return part.extent.0 > 0 && part.extent.1 > 0 ? view : nil
     }
@@ -39,7 +41,7 @@ public import simd
         vector_view(
             transform: .init(c0: .init(transform.columns.0), c1: .init(transform.columns.1), c2: .init(transform.columns.2)), background: background, origin: (origin.x, origin.y),
             extent: (extent.x, extent.y), place: (place.x, place.y), first_node: UInt32(clamping: shown.lowerBound), node_count: UInt32(clamping: shown.count), regions: regions, flatness: flatness,
-            spread: spread, dither: dither, strokes: tracesStrokes ? 1 : 0)
+            spread: spread, dither: dither, strokes: tracesStrokes ? 1 : 0, viewport: viewport)
     }
 }
 

@@ -164,9 +164,9 @@ public static partial class SvgFile {
         (float[] lengths, float phase) = paint.PathEffect is DashPathEffect { Intervals: { } intervals, Phase: var start } ? (intervals, start) : ([], 0f);
         VectorCap cap = paint.StrokeCap switch { SKStrokeCap.Round => VectorCap.Round, SKStrokeCap.Square => VectorCap.Square, _ => VectorCap.Butt };
         return new VectorStroke(color, unit * paint.StrokeWidth) {
-            NonScaling = paint.IsStrokeNonScaling,
-            StartCap = cap,
-            EndCap = cap,
+            Unit = paint.IsStrokeNonScaling ? VectorUnit.Pixels : VectorUnit.User,
+            Start = new(cap),
+            End = new(cap),
             Join = paint.StrokeJoin switch { SKStrokeJoin.Round => VectorJoin.Round, SKStrokeJoin.Bevel => VectorJoin.Bevel, _ => VectorJoin.Miter },
             MiterLimit = paint.StrokeMiter,
             Dashes = toSeq(lengths).Map(length => unit * length).Strict(),

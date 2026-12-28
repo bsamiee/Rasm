@@ -41,8 +41,17 @@ public sealed record Isolines(
     };
 
     public static Seq<EffectLook<Isolines>> Looks { get; } = [
-        new("Luminance", new Isolines { FollowsLight = true }), new("Elevation", Default), new("Shaded Elevation", Default with { Relief = 0.6f }),
+        new("Luminance", new Isolines { FollowsLight = true }), new("Elevation", Default), new("Shaded Elevation", Default with { Relief = 0.6f }), new("Illuminated Contours", Default with { Light = new Vector2(-1f, -1f) }),
     ];
+
+    [Description("Toward the light, right and down. Zero draws every contour with the stated ink")]
+    public Vector2 Light { get; init; }
+
+    [Description("Minimum gap between illuminated contours")]
+    public ShortSideLength Gap { get; init; } = ShortSideLength.Create(0f);
+
+    [Description("Least share of the width in side light")]
+    [Range(0f, 1f)] public float Minimum { get; init; } = 0.25f;
 
     public ShortSideLength LineWidth { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(1.6d));
     public ShortSideLength IndexWidth { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(3.2d));

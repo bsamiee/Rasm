@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "graphics/scheduling/plan.h"
+#include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/strokes.h"
 #endif
 
@@ -37,13 +38,38 @@ typedef struct vector_contour {
 
 // --- [STROKES]
 
-typedef enum __attribute__((enum_extensibility(closed))) vector_width_space : uint16_t { vector_width_space_user, vector_width_space_pixels } vector_width_space;
+typedef enum __attribute__((enum_extensibility(closed))) vector_unit : uint16_t {
+    vector_unit_user MEANING("In the path, before the transforms of the shape and its copies"),
+    vector_unit_pixels,
+    vector_unit_viewport_width,
+    vector_unit_viewport_height,
+    vector_unit_viewport_min,
+    vector_unit_viewport_max,
+    vector_unit_drawing MEANING("After the transforms of the shape and its copies, before the view")
+} vector_unit;
 
-typedef struct SUBJECT(form) vector_width {
-    float position MEANING("Share of the contour's length");
-    float left PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Half width on the left, 1 at the stroke's own width");
-    float right PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Half width on the right, 1 at the stroke's own width");
-} vector_width;
+typedef struct vector_length {
+    float value;
+    vector_unit unit;
+} vector_length;
+
+MEMBER(vector_length, pixelLength(self:in:)) static inline float vector_length_in_pixels(const vector_length length, const packed_float2 viewport) {
+    switch (length.unit) {
+    case vector_unit_user:
+    case vector_unit_drawing:
+    case vector_unit_pixels:
+        return length.value;
+    case vector_unit_viewport_width:
+        return length.value * viewport.x;
+    case vector_unit_viewport_height:
+        return length.value * viewport.y;
+    case vector_unit_viewport_min:
+        return length.value * (viewport.x < viewport.y ? viewport.x : viewport.y);
+    case vector_unit_viewport_max:
+        return length.value * (viewport.x > viewport.y ? viewport.x : viewport.y);
+    }
+    return length.value;
+}
 
 typedef struct SUBJECT(form) vector_nib {
     float flattening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which the pen is narrower one way than the other, 0 for a round pen and 1 for an edge") USUAL(0.0F, 0.95F);
@@ -51,9 +77,22 @@ typedef struct SUBJECT(form) vector_nib {
         USUAL(-3.1415927F, 3.1415927F);
 } vector_nib;
 
+typedef struct SUBJECT(form) vector_tip {
+    float offset PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Distance to the left of the path, shortened by a flat nib as the width is");
+    vector_nib nib;
+    packed_float2 taper PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Lengths over which the stroke grows from zero at its start and end") LANES("start", "end");
+    packed_float2 bristles PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Width and longest reach of one bristle of a brushed cap") LANES("width", "length");
+} vector_tip;
+
+typedef struct SUBJECT(form) vector_station {
+    float position MEANING("Share of the contour's length");
+    float left PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the half width to the left");
+    float right PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the half width to the right");
+    vector_tip tip MEANING("Pen at this place, in the units of the stroke");
+} vector_station;
+
 typedef struct SUBJECT(form) vector_end {
     vector_cap cap;
-    float taper MEANING("Length over which the width grows from 0 at this end");
     float reach MEANING("Farthest the line runs on straight past the end of its path");
     float stray PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that length by which one path can fall short of it, 0 where all lines run on alike");
     packed_float2 arrow MEANING("Half the width and half the length of an arrowhead whose tip is the end of the line, 0 for none") LANES("width", "length");
@@ -61,32 +100,30 @@ typedef struct SUBJECT(form) vector_end {
 } vector_end;
 
 typedef struct SUBJECT(form) vector_stroke {
-    float width MEANING("Lengths of a stroke are units of the path or pixels, as its space says. The broad side of a flat nib");
-    float offset MEANING("Distance of the stroke's middle from the path, positive on its left. A flat nib shortens it as it does the width");
+    float width MEANING("Broad side of a flat nib. All lengths of the stroke, its stations and dashes use its unit");
     float miter_limit PARAMETER(parameter_unit_one, 1.0F, 1000.0F, "Longest miter as a multiple of the width, a bevel beyond it");
-    vector_nib nib;
+    vector_tip tip;
     vector_end start;
     vector_end end;
-    float bristle_width MEANING("Width of one bristle of a brushed cap");
-    float bristle_length MEANING("Longest reach of a bristle past the end");
     float dash_phase MEANING("Length into the pattern at which the path starts");
     float dash_fade MEANING("Length over which the ends of a dash fade on a ribbon. Outlines keep them sharp");
     uint32_t first_dash;
     uint32_t dash_count MEANING("Lengths drawn and left out in turn, at most vector_dash_limit, 0 for a solid stroke");
     uint32_t dash_fit MEANING("1 to stretch or shrink the whole pattern a little, so a path begins and ends with its first dash or dot and a closed one holds a whole number of patterns. "
                               "The phase then moves a closed path alone");
-    uint32_t first_width;
-    uint32_t width_count MEANING("Entries of the width profile, ascending in position, 0 for an even width");
+    uint32_t first_station;
+    uint32_t station_count MEANING("Stations in ascending position. None draws with the stated tip throughout");
     vector_join join;
-    vector_width_space space;
+    vector_unit unit;
+    float excursion MEANING("Largest reach across the stroke at a station, set by the drawing or by vector_stroke_excursion for ribbons");
 } vector_stroke;
 
 static_assert(sizeof(vector_curve) == 36U && alignof(vector_curve) == 4U);
 static_assert(sizeof(vector_contour) == 12U && alignof(vector_contour) == 4U);
-static_assert(sizeof(vector_width) == 12U && alignof(vector_width) == 4U);
-static_assert(sizeof(vector_nib) == 8U && sizeof(vector_end) == 28U && alignof(vector_end) == 4U);
-static_assert(sizeof(vector_stroke) == 116U && alignof(vector_stroke) == 4U);
-static_assert(__builtin_offsetof(vector_stroke, start) == 20U && __builtin_offsetof(vector_stroke, first_dash) == 92U);
+static_assert(sizeof(vector_length) == 8U && sizeof(vector_station) == 40U && alignof(vector_station) == 4U);
+static_assert(sizeof(vector_nib) == 8U && sizeof(vector_tip) == 28U && sizeof(vector_end) == 24U && alignof(vector_end) == 4U);
+static_assert(sizeof(vector_stroke) == 120U && alignof(vector_stroke) == 4U);
+static_assert(__builtin_offsetof(vector_stroke, start) == 36U && __builtin_offsetof(vector_stroke, first_dash) == 92U);
 
 #ifndef __METAL_VERSION__
 
@@ -109,6 +146,56 @@ extern "C" {
 vector_outline vector_paths_outline(vector_paths paths, vector_curve* _Nullable curves, vector_contour* _Nullable contours, uint32_t* _Nullable contours_before);
 
 #pragma clang assume_nonnull begin
+
+// --- [CONTROLS]
+
+typedef enum __attribute__((enum_extensibility(closed))) vector_driver : uint32_t {
+    vector_driver_pressure = 1,
+    vector_driver_tilt,
+    vector_driver_azimuth,
+    vector_driver_roll,
+    vector_driver_speed,
+    vector_driver_time,
+    vector_driver_share,
+    vector_driver_distance,
+    vector_driver_remaining,
+    vector_driver_heading,
+    vector_driver_turn,
+    vector_driver_values MEANING("Fields sampled at the hand, as a tone in a picture or the height of the paper"),
+    vector_driver_length,
+    vector_driver_draw MEANING("One draw for a whole path or bristle, from the first place and control row"),
+    vector_driver_noise MEANING("One draw per sample, joined along the line")
+} vector_driver;
+
+typedef enum __attribute__((enum_extensibility(closed))) vector_target : uint32_t {
+    vector_target_left = __builtin_offsetof(vector_station, left),
+    vector_target_right = __builtin_offsetof(vector_station, right),
+    vector_target_offset = __builtin_offsetof(vector_station, tip.offset),
+    vector_target_flattening = __builtin_offsetof(vector_station, tip.nib.flattening),
+    vector_target_angle = __builtin_offsetof(vector_station, tip.nib.angle),
+    vector_target_start_taper = __builtin_offsetof(vector_station, tip.taper),
+    vector_target_end_taper = __builtin_offsetof(vector_station, tip.taper) + sizeof(float),
+    vector_target_bristle_width = __builtin_offsetof(vector_station, tip.bristles),
+    vector_target_bristle_length = __builtin_offsetof(vector_station, tip.bristles) + sizeof(float)
+} vector_target;
+
+typedef struct SUBJECT(form) vector_load {
+    float hairline PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Width in millimeters at the least load");
+    float opening PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Millimeters the point opens per unit of load");
+    packed_float2 range PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Loads at which the point starts and stops opening, in newtons for a nib or millimeters pressed for a brush");
+} vector_load;
+
+[[gnu::nothrow]] MEANING("Width in millimeters at a load in the measure of the tool") float vector_load_width(vector_load tool, float load);
+
+[[gnu::nothrow]] MEANING("Samples a stroke once, including the places it crosses response knots. The field of each control is a vector_driver. Its offset and lanes name consecutive floats of "
+                         "vector_station after position, beginning at the stated byte offset. Repeated answers for one number multiply. A null destination asks for the count") size_t
+vector_controls(vector_tip tip, const vector_pen_sample* _Nullable samples, size_t sample_count, const field_control* _Nullable controls, size_t control_count, vector_station* _Nullable stations);
+
+[[gnu::nothrow]] MEANING("Largest half width and offset with bristles across the stations, starting at the first row given") float vector_stroke_excursion(
+    float width, const vector_station* _Nullable stations, size_t count);
+
+[[gnu::nothrow]] MEANING("Reach including ends and joins, in pixels for viewport lengths and in the unit stated for drawing and path lengths") float vector_stroke_margin(
+    vector_stroke stroke, packed_float2 viewport);
 
 // --- [HANDS]
 
@@ -165,7 +252,7 @@ vector_hand_measured(vector_hand usual, vector_paths strokes, vector_smoothing s
 
 // --- [HATCHES]
 
-enum : uint32_t { vector_marks_width_count = 18U };
+enum : uint32_t { vector_marks_station_count = 18U };
 
 typedef struct SUBJECT(pattern) vector_hatch {
     shading_hatch_family family
@@ -190,9 +277,9 @@ static_assert(sizeof(vector_hatch) == sizeof(shading_hatch_family) + 60U && alig
                          "row and from area to area. All lines run one way, but for those a pen draws to and fro as one path") size_t
 vector_paths_hatch(const vector_hatch* _Nullable hatches, size_t count, const vector_paths* area, vector_fill_rule rule, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Fills vector_marks_width_count rows for the width_count of the stroke that draws a hatch, so each loose line presses and tapers as the marks of its family do where "
+[[gnu::nothrow]] MEANING("Fills vector_marks_station_count rows for the station_count of the stroke that draws a hatch, so each loose line presses and tapers as the marks of its family do where "
                          "they shade") void
-vector_marks_widths(shading_stroke_marks marks, vector_width* widths);
+vector_marks_stations(shading_stroke_marks marks, vector_station* stations);
 
 // --- [AREAS]
 
@@ -213,22 +300,6 @@ vector_paths_areas(const vector_paths* paths, vector_fill_rule rule, float flatn
 #pragma clang assume_nonnull end
 
 #ifdef __cplusplus
-}
-#endif
-
-typedef enum __attribute__((enum_extensibility(closed))) vector_length_unit : uint8_t {
-    vector_length_unit_pixels,
-    vector_length_unit_viewport_width,
-    vector_length_unit_viewport_height,
-    vector_length_unit_viewport_min,
-    vector_length_unit_viewport_max
-} vector_length_unit;
-
-#if __STDC_HOSTED__
-MEMBER(vector_length_unit, pixelLength(of:self:in:)) static inline float vector_length_in_pixels(const float length, const vector_length_unit unit, const simd_uint2 viewport) {
-    const simd_float2 extent = simd_float(viewport);
-    const simd_float4 sides = {extent.x, extent.y, simd_reduce_min(extent), simd_reduce_max(extent)};
-    return unit == vector_length_unit_pixels ? length : length * sides[unit - vector_length_unit_viewport_width];
 }
 #endif
 

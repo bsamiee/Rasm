@@ -1,7 +1,9 @@
 internal import Algorithms
 public import CoreGraphics
 internal import MemberwiseInit
-internal import Rendering
+internal import ParametersLayout
+public import Rendering
+public import ShadingLayout
 public import VectorLayout
 internal import simd
 
@@ -82,10 +84,25 @@ public struct VectorPath: Hashable, Sendable {
 }
 
 @MemberwiseInit(.public) public struct VectorStrokeStyle: Equatable, Sendable {
-    @MemberwiseInit(.public) public struct Width: Equatable, Sendable {
-        public var position: Float
-        public var left: Float
-        public var right: Float
+    @MemberwiseInit(.public) public struct Control: Equatable, Sendable {
+        public var target: vector_target
+        public var driver: vector_driver
+        public var lane: field_lane = .x
+        public var response: FieldResponse = FieldResponse()
+        public var draw: UInt32 = 0
+        public var bothSides: Bool = false
+
+        public static func width(by driver: vector_driver, lane: field_lane = .x, response: FieldResponse = FieldResponse()) -> Self {
+            Self(target: .left, driver: driver, lane: lane, response: response, bothSides: true)
+        }
+
+        @unsafe fileprivate func record(in arena: RecordArena) -> field_control {
+            let knots = response.knots.sorted { a, b in a.at < b.at }.map { knot in field_knot(at: knot.at, value: knot.value) }
+            let rows = unsafe field_knot_rows(first: arena.list(knots).map { first in unsafe UnsafePointer(first) }, count: UInt32(knots.count), offset: 0)
+            return unsafe field_control(
+                response: field_response(knots: rows, blend: response.blend, measure: response.measure), field: driver.rawValue, lane: lane, reach: .strand,
+                offset: target.rawValue, lanes: target == .left && bothSides ? 2 : 1, scalar: parameter_scalar_float32, rows: 0, row: draw)
+        }
     }
 
     public static let standard = Self()
@@ -100,21 +117,36 @@ public struct VectorPath: Hashable, Sendable {
     public var dashFade: Float = 0
     public var fitsDashes: Bool = false
     public var offset: Float = 0
-    public var bristleWidth: Float = 0
-    public var bristleLength: Float = 0
-    public var widths: [Width] = []
-    public var space: vector_width_space = .user
+    public var taper: SIMD2<Float> = .zero
+    public var bristles: SIMD2<Float> = .zero
+    public var stations: [vector_station] = []
+    public var space: vector_unit = .user
 
-    package var profile: [vector_width] { widths.sorted { one, other in one.position < other.position }.map { width in vector_width(position: width.position, left: width.left, right: width.right) } }
+    private var tip: vector_tip { vector_tip(offset: offset, nib: nib, taper: taper, bristles: bristles) }
 
-    package func record(width: Float, firstDash: Int, firstWidth: Int) -> vector_stroke {
+    public func following(_ controls: [Control], along samples: [vector_pen_sample] = []) -> Self {
+        let arena = RecordArena()
+        defer { withExtendedLifetime(arena) {} }
+        let rows = unsafe controls.map { control in unsafe control.record(in: arena) }
+        let (line, drivers) = unsafe (arena.list(samples), arena.list(rows))
+        let count = unsafe vector_controls(tip, line, samples.count, drivers, rows.count, nil)
+        var style = self
+        style.stations = unsafe Array(unsafeUninitializedCapacity: count) { buffer, filled in
+            filled = unsafe vector_controls(tip, line, samples.count, drivers, rows.count, buffer.baseAddress)
+        }
+        return style
+    }
+
+    package var profile: [vector_station] { stations.sorted { one, other in one.position < other.position } }
+
+    package func record(width: Float, firstDash: Int, firstStation: Int) -> vector_stroke {
         var record = vector_stroke()
-        (record.width, record.offset, record.miter_limit, record.space) = (width, offset, miterLimit, space)
-        (record.start, record.end, record.nib, record.join) = (start, end, nib, join)
-        (record.bristle_width, record.bristle_length) = (bristleWidth, bristleLength)
+        (record.width, record.tip, record.miter_limit, record.unit) = (width, tip, miterLimit, space)
+        (record.start, record.end, record.join) = (start, end, join)
         (record.dash_phase, record.dash_fade, record.dash_fit) = (dashPhase, dashFade, fitsDashes ? 1 : 0)
         (record.first_dash, record.dash_count) = (UInt32(firstDash), UInt32(dashes.count))
-        (record.first_width, record.width_count) = (UInt32(firstWidth), UInt32(widths.count))
+        (record.first_station, record.station_count) = (UInt32(firstStation), UInt32(stations.count))
+        record.excursion = stations.withUnsafeBufferPointer { rows in unsafe vector_stroke_excursion(width, rows.baseAddress, rows.count) }
         return record
     }
 }
@@ -290,15 +322,26 @@ extension CGPath {
     }
 }
 
+extension vector_load {
+    public func stroke(at fullLoad: Float, unitsPerMillimeter: Float, along line: VectorPenLine, style: VectorStrokeStyle = .standard) -> VectorStroke {
+        let width = vector_load_width(self, fullLoad)
+        let start = fullLoad > 0 ? min(1, range.x / fullLoad) : 1
+        let end = fullLoad > 0 ? min(1, range.y / fullLoad) : 1
+        let least = width > 0 ? hairline / width : 0
+        let response = FieldResponse(knots: [.init(0, least), .init(start, least), .init(end, 1)], blend: .linear)
+        return VectorStroke(width: width * unitsPerMillimeter, style: style.following([.width(by: .pressure, response: response)], along: line.samples))
+    }
+}
+
 extension vector_end {
     public static let round = Self(cap: .round)
     public static let butt = Self(cap: .butt)
 
-    public init(cap: vector_cap, taper: Float = 0, reach: Float = 0, stray: Float = 0, arrow: SIMD2<Float> = .zero, arrowLean: Float = 0) {
-        self.init(cap: cap, taper: taper, reach: reach, stray: stray, arrow: arrow, arrow_lean: arrowLean)
+    public init(cap: vector_cap, reach: Float = 0, stray: Float = 0, arrow: SIMD2<Float> = .zero, arrowLean: Float = 0) {
+        self.init(cap: cap, reach: reach, stray: stray, arrow: arrow, arrow_lean: arrowLean)
     }
 
-    func scaled(by factor: Float) -> Self { Self(cap: cap, taper: taper * factor, reach: reach * factor, stray: stray, arrow: arrow * factor, arrowLean: arrow_lean) }
+    func scaled(by factor: Float) -> Self { Self(cap: cap, reach: reach * factor, stray: stray, arrow: arrow * factor, arrowLean: arrow_lean) }
 }
 
 extension vector_verb {

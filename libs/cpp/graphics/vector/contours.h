@@ -4,7 +4,9 @@
 #include "data/parameters/vectors.h"
 #include "graphics/scheduling/plan.h"
 #include "paths.h"
-#ifndef __METAL_VERSION__
+#ifdef __METAL_VERSION__
+#include "graphics/shading/primitives.h"
+#else
 #include <stddef.h>
 #include <stdint.h>
 #endif
@@ -68,6 +70,18 @@ static_assert(offsetof(vector_contours, levels) == 40U && offsetof(vector_contou
 [[gnu::nothrow]] MEANING("Traces the lines on which a field takes a value and joins them into vector_paths. A line follows one side of its level, with the higher values on its right as seen in the "
                          "picture, and one along solved rows runs either way. It ends at the border of the field, at a missing pixel and where a wrapped field turns about a point") size_t
 vector_contours_plan(const vector_contours* contours, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#endif
+
+#ifdef __METAL_VERSION__
+
+// --- [LIGHT]
+
+MEANING("Width as a share of the full stroke and white or black ink at a level line. The slope points uphill and light toward its source") static inline auto vector_contour_light(
+    const float2 slope, const float2 light, const float minimum) -> float2 {
+    const float cosine = -metal::dot(safe_normalize(slope), safe_normalize(light));
+    return float2(metal::max(minimum, metal::abs(cosine)), float(cosine >= 0.0F));
+}
 
 #endif
 

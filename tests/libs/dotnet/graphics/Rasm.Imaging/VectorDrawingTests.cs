@@ -30,7 +30,9 @@ public sealed class VectorDrawingTests {
 
     [Fact]
     public void ALineThatTapersIsFollowedAtItsFullWidthBetweenThem() {
-        VectorDrawing line = Drawn(new VectorStroke(s_black, UnitsNet.Length.FromMillimeters(2)) { StartTaper = UnitsNet.Length.FromMillimeters(10), EndTaper = UnitsNet.Length.FromMillimeters(20) });
+        VectorDrawing line = Drawn(new VectorStroke(s_black, UnitsNet.Length.FromMillimeters(2)) {
+            Tip = new() { StartTaper = UnitsNet.Length.FromMillimeters(10), EndTaper = UnitsNet.Length.FromMillimeters(20) },
+        });
 
         Assert.Equal<(double, double)>([(0d, 0d), (10d, 1d), (80d, 1d), (100d, 0d)], Millimeters(line));
     }

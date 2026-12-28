@@ -41,11 +41,11 @@ extension ColorScale {
     }
 
     public func contoured(
-        every interval: Float, from origin: Float = 0, heavyEvery count: Float = 5, widths: SIMD2<Float> = SIMD2(1, 1.8), ink: EffectColor = .light(SIMD4(0.08, 0.08, 0.1, 1)), banding: Float = 0.5
+        every interval: Float, from origin: Float = 0, heavyEvery count: Float = 5, widths: SIMD2<Float> = SIMD2(1, 1.8), ink: EffectColor = .light(SIMD4(0.08, 0.08, 0.1, 1)), banding: Float = 0.5, light: SIMD2<Float> = .zero, gap: Float = 0, minimum: Float = 0.25
     ) -> Self {
         var contoured = self
         (contoured.scale.origin, contoured.scale.interval, contoured.scale.banding) = (origin, interval, banding)
-        (contoured.lines, contoured.ink) = (chart_isolines(origin: origin, interval: interval, every: count, widths: widths, ink: .zero), ink)
+        (contoured.lines, contoured.ink) = (chart_isolines(origin: origin, interval: interval, every: count, widths: widths, ink: .zero, light: light, gap: gap, minimum: minimum), ink)
         return contoured
     }
 

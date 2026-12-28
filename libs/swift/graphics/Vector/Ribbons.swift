@@ -49,9 +49,9 @@ extension VectorRibbons {
         let isSketched = strokes.contains { stroke in stroke.sketch != nil }
         let isInked = strokes.contains { stroke in stroke.medium != nil }
         let firstDashes = strokes.map(\.style.dashes.count).reductions(0, +)
-        let firstWidths = strokes.map(\.style.widths.count).reductions(0, +)
-        let records = zip(strokes, zip(firstDashes, firstWidths)).map { stroke, first in stroke.style.record(width: stroke.width, firstDash: first.0, firstWidth: first.1).held }
-        let (dashes, widths) = (strokes.flatMap(\.style.dashes), strokes.flatMap(\.style.profile).map(\.held))
+        let firstStations = strokes.map(\.style.stations.count).reductions(0, +)
+        let records = zip(strokes, zip(firstDashes, firstStations)).map { stroke, first in stroke.style.record(width: stroke.width, firstDash: first.0, firstStation: first.1).held }
+        let (dashes, stations) = (strokes.flatMap(\.style.dashes), strokes.flatMap(\.style.profile).map(\.held))
         let paints = paints.map { color in
             var paint = vector_paint()
             paint.tint = color
@@ -63,7 +63,7 @@ extension VectorRibbons {
             ? [slot(vector_ribbon_slot_media): .array(strokes.map { stroke in (stroke.medium ?? .even).held }), slot(vector_ribbon_slot_page): .value(page), .texture(0): .texture(heights)] : [:]
         let painted: [Pass.Binding: Pass.Argument] = [
             slot(vector_ribbon_slot_dashes): .array(dashes.isEmpty ? [0] : dashes), slot(vector_ribbon_slot_paints): painted ?? .array(paints),
-            slot(vector_ribbon_slot_widths): .array(widths.isEmpty ? [vector_width()] : widths)
+            slot(vector_ribbon_slot_stations): .array(stations.isEmpty ? [vector_station()] : stations)
         ]
         let shared: [Pass.Binding: Pass.Argument] = [slot(vector_ribbon_slot_ribbons): ribbons, slot(vector_ribbon_slot_strokes): .array(records), slot(vector_ribbon_slot_view): .value(view)]
         let constants = Dictionary(uniqueKeysWithValues: [
@@ -100,9 +100,16 @@ extension VectorStrokeStyle {
         var style = self
         (style.dashes, style.dashPhase, style.dashFade) = (dashes.map { length in length * factor }, dashPhase * factor, dashFade * factor)
         (style.offset, style.start, style.end) = (offset * factor, start.scaled(by: factor), end.scaled(by: factor))
-        (style.bristleWidth, style.bristleLength) = (bristleWidth * factor, bristleLength * factor)
+        (style.taper, style.bristles) = (taper * factor, bristles * factor)
+        style.stations = stations.map { row in
+            var station = row
+            station.tip.offset *= factor
+            station.tip.taper *= factor
+            station.tip.bristles *= factor
+            return station
+        }
         return style
     }
 }
 
-extension VectorStrokeStyle: Ranged { public func refusals(in _: Void) -> [RenderingError.Refusal] { record(width: 1, firstDash: 0, firstWidth: 0).refusals + profile.flatMap(\.refusals) } }
+extension VectorStrokeStyle: Ranged { public func refusals(in _: Void) -> [RenderingError.Refusal] { record(width: 1, firstDash: 0, firstStation: 0).refusals + profile.flatMap(\.refusals) } }

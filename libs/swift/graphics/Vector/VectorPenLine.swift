@@ -20,6 +20,26 @@ extension VectorPenLine {
         }[0]
     }
 
+    public func sampling(every spacing: Float, _ field: (SIMD2<Float>) -> SIMD4<Float>) -> Self {
+        func read(_ sample: vector_pen_sample) -> vector_pen_sample {
+            var row = sample
+            row.values = field(row.place)
+            return row
+        }
+        let rows = zip(samples, samples.dropFirst()).flatMap { from, to -> [vector_pen_sample] in
+            let count = spacing > 0 ? max(1, Int(ceil((to.distance - from.distance) / spacing))) : 1
+            return (0..<count).map { index in
+                let t = Float(index) / Float(count)
+                func turn(_ a: Float, _ b: Float) -> Float { (a + t * (b - a).remainder(dividingBy: 2 * .pi)).remainder(dividingBy: 2 * .pi) }
+                return read(vector_pen_sample(
+                    place: from.place + (to.place - from.place) * t, distance: from.distance + (to.distance - from.distance) * t,
+                    pressure: from.pressure + (to.pressure - from.pressure) * t, altitude: from.altitude + (to.altitude - from.altitude) * t,
+                    azimuth: turn(from.azimuth, to.azimuth), roll: turn(from.roll, to.roll), time: from.time + (to.time - from.time) * t, values: .zero))
+            }
+        }
+        return Self(path: path, samples: rows + samples.suffix(1).map(read))
+    }
+
     public static func drawn(_ paths: [VectorPath], by hand: vector_hand) throws(RenderingError) -> [Self] {
         let arena = RecordArena()
         defer { withExtendedLifetime(arena) {} }
@@ -28,7 +48,7 @@ extension VectorPenLine {
         }
     }
 
-    @safe fileprivate static func made(_ write: (UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>) -> Int) throws(RenderingError) -> [Self] {
+    @safe internal static func made(_ write: (UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>) -> Int) throws(RenderingError) -> [Self] {
         var refusal = unsafe scheduling_refusal()
         let storage = unsafe UnsafeMutableRawBufferPointer.allocate(byteCount: max(write(nil, 0, &refusal), 1), alignment: RecordArena.alignment)
         defer { unsafe storage.deallocate() }
@@ -66,13 +86,13 @@ extension VectorPath {
 }
 
 extension vector_hatch {
-    public var widths: [VectorStrokeStyle.Width] {
+    public var stations: [vector_station] {
         let isLoose = family.dashes == 0 && family.marks.length > 0
-        let rows = unsafe [vector_width](unsafeUninitializedCapacity: Int(vector_marks_width_count)) { rows, count in
-            unsafe vector_marks_widths(family.marks, rows.baseAddress.unsafelyUnwrapped)
+        let rows = unsafe [vector_station](unsafeUninitializedCapacity: Int(vector_marks_station_count)) { rows, count in
+            unsafe vector_marks_stations(family.marks, rows.baseAddress.unsafelyUnwrapped)
             count = rows.count
         }
-        return isLoose ? rows.map { row in VectorStrokeStyle.Width(position: row.position, left: row.left, right: row.right) } : []
+        return isLoose ? rows : []
     }
 }
 
@@ -90,14 +110,14 @@ extension vector_hand {
 }
 
 extension VectorLine {
-    public init(_ line: VectorPenLine, width: Float, color: SIMD4<Float>, medium: vector_medium? = nil, pressed: (SIMD2<Float>) -> Float = { _ in 1 }) {
+    public init(_ line: VectorPenLine, width: Float, color: SIMD4<Float>, style: VectorStrokeStyle = .standard, controls: [VectorStrokeStyle.Control] = [.width(by: .pressure)], medium: vector_medium? = nil, pressed: (SIMD2<Float>) -> Float = { _ in 1 }) {
         let leans = line.samples.map { sample -> SIMD2<Float> in
             let across: Float = cos(sample.altitude)
             return across * SIMD2<Float>(cos(sample.azimuth), sin(sample.azimuth))
         }
         let leaned = leans.reduce(SIMD2<Float>.zero) { sum, lean in sum + lean }
         self.init(
-            line.samples.map { sample in Point(sample.place, width: sample.pressure * pressed(sample.place)) }, stroke: VectorStroke(width: width), color: color, medium: medium,
+            line.samples.map { sample in Point(sample.place, width: pressed(sample.place)) }, stroke: VectorStroke(width: width, style: controls.isEmpty ? style : style.following(controls, along: line.samples)), color: color, medium: medium,
             lean: leaned / Float(max(leans.count, 1)))
     }
 }

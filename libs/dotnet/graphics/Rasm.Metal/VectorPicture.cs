@@ -128,7 +128,10 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
 
         static vector_change Joined(vector_change before, vector_change after) {
             (Vector4 least, Vector4 greatest) = (Vector4.Min(before.bounds, after.bounds), Vector4.Max(before.bounds, after.bounds));
-            return new() { bounds = new Vector4(least.X, least.Y, greatest.Z, greatest.W), margin = float.Max(before.margin, after.margin) };
+            return new() {
+                bounds = new Vector4(least.X, least.Y, greatest.Z, greatest.W),
+                margin = float.Max(before.margin, after.margin), viewport_margin = float.Max(before.viewport_margin, after.viewport_margin),
+            };
         }
     }
 
@@ -279,7 +282,7 @@ internal sealed class VectorRows {
     private readonly List<vector_placement> _placements = [];
     private readonly List<vector_stroke> _strokes = [];
     private readonly List<float> _dashes = [];
-    private readonly List<vector_width> _widths = [];
+    private readonly List<vector_station> _stations = [];
     private readonly List<vector_paint> _paints = [];
     private readonly List<vector_stop> _stops = [];
     private readonly List<vector_mesh_point> _meshPoints = [];
@@ -287,12 +290,13 @@ internal sealed class VectorRows {
 
     internal VectorView Source { get; }
 
-
     [Description("Shapes in the order they are drawn, without those inside a mask or a pattern")]
     internal List<VectorDrawing.Shape> Shapes { get; } = [];
 
     [Description("For each node the place of the shape it draws, from 1, by which a hit names it")]
     internal List<int> Owners { get; } = [];
+
+    private Vector2 Viewport => Source.Viewport.IfNone(Source.Extent).Point(Vector2.One);
 
     [Description("Pictures the paints read, each with the one in the colors of the page")]
     internal Seq<(Picture Paint, Picture Stored)> Paints
@@ -320,7 +324,7 @@ internal sealed class VectorRows {
                 c0 = new Vector3(placement.M11, placement.M12, placement.M14), c1 = new Vector3(placement.M21, placement.M22, placement.M24),
                 c2 = new Vector3(placement.M41, placement.M42, placement.M44),
             },
-            flatness = Source.Flatness, dither = Source.Dither, strokes = Source.Reading is VectorReading.Stroke ? 1u : 0u,
+            viewport = Viewport, flatness = Source.Flatness, dither = Source.Dither, strokes = Source.Reading is VectorReading.Stroke ? 1u : 0u,
             spread = Source.Reading is VectorReading.Distance or VectorReading.MultichannelDistance or VectorReading.Stroke ? Source.Reach : 0f,
         };
         (view.origin[0], view.origin[1]) = ((uint)Source.Corner.X, (uint)Source.Corner.Y);
@@ -337,7 +341,7 @@ internal sealed class VectorRows {
             nodes = Held(_nodes), node_count = (nuint)_nodes.Count, shapes = Held(_shapes), shape_count = (nuint)_shapes.Count,
             groups = Held(_groups), group_count = (nuint)_groups.Count, instances = Held(_instances), instances_count = (nuint)_instances.Count,
             placements = Held(_placements), placement_count = (nuint)_placements.Count, strokes = Held(_strokes), stroke_count = (nuint)_strokes.Count,
-            dashes = Held(_dashes), dash_count = (nuint)_dashes.Count, widths = Held(_widths), width_count = (nuint)_widths.Count,
+            dashes = Held(_dashes), dash_count = (nuint)_dashes.Count, stations = Held(_stations), station_count = (nuint)_stations.Count,
             paints = Held(_paints.Select((paint, row) => paint with { image = new shading_texture_table { handle = Handle((uint)row) } })), paint_count = (nuint)_paints.Count,
             stops = Held(_stops), stop_count = (nuint)_stops.Count, mesh_points = Held(_meshPoints), mesh_point_count = (nuint)_meshPoints.Count,
             levels = Held(_levels), level_count = (nuint)_levels.Count, images = (void**)Held(textures.Map(static row => (nint)row.Texture.Handle)), image_count = (nuint)textures.Count,
@@ -489,25 +493,46 @@ internal sealed class VectorRows {
         return (float)((length / Source.Pixel).ToDouble() * double.Sqrt(double.Abs((double)shown.M11 * shown.M22 - (double)shown.M12 * shown.M21)));
     }
 
-    private double Reach(VectorStroke stroke, Space inside) {
-        double corner = double.Max(stroke.Join is VectorJoin.Miter ? stroke.MiterLimit : 0d, double.Sqrt(2d));
-        (UnitsNet.Length one, double scale) = stroke.NonScaling ? (VectorDrawing.UserUnit, Source.Scale * inside.Scale) : (inside.Unit, 1d);
-        return ((double.Abs((stroke.Offset / one).ToDouble()) + (stroke.Width / one).ToDouble() / 2d) * corner + (stroke.Bristles.Reach / one).ToDouble()) / scale;
+    private unsafe double Reach(VectorStroke stroke, Space inside) {
+        (vector_stroke pen, _, vector_station[] stations) = Measured(stroke, inside);
+        double scale = stroke.Unit switch {
+            VectorUnit.User => 1d,
+            VectorUnit.Drawing => inside.Scale,
+            _ => inside.Scale * Source.Scale * Pixels(VectorDrawing.UserUnit),
+        };
+        fixed (vector_station* rows = stations)
+            pen.excursion = NativeMethods.vector_stroke_excursion(pen.width, rows, (nuint)stations.Length);
+        return NativeMethods.vector_stroke_margin(pen, Viewport) / scale;
     }
 
     private uint Stroked(VectorStroke stroke, Space inside) {
-        Func<UnitsNet.Length, float> length = stroke.NonScaling ? Pixels : drawn => (float)(drawn / inside.Unit).ToDouble();
+        (vector_stroke pen, float[] dashes, vector_station[] stations) = Measured(stroke, inside);
+        (pen.first_dash, pen.first_station) = ((uint)_dashes.Count, (uint)_stations.Count);
+        _dashes.AddRange(dashes);
+        _stations.AddRange(stations);
+        return Added(_strokes, pen);
+    }
+
+    private (vector_stroke Pen, float[] Dashes, vector_station[] Stations) Measured(VectorStroke stroke, Space inside) {
+        Func<UnitsNet.Length, float> length = stroke.Unit switch {
+            VectorUnit.User => drawn => (float)(drawn / inside.Unit).ToDouble(),
+            VectorUnit.Drawing => static drawn => (float)(drawn / VectorDrawing.UserUnit).ToDouble(),
+            VectorUnit.Pixels => Pixels,
+            _ => drawn => (float)(drawn / stroke.ViewportSpan).ToDouble(),
+        };
         (Seq<double> dashes, double phase) = stroke.Dashed(run => length(run));
-        (uint dash, uint width) = ((uint)_dashes.Count, (uint)_widths.Count);
-        _dashes.AddRange(dashes.Map(static run => (float)run));
-        _widths.AddRange(stroke.Profile.Map(static at => new vector_width { position = at.At, left = at.Left, right = at.Right }));
-        return Added(_strokes, new vector_stroke {
-            width = length(stroke.Width), offset = length(stroke.Offset), miter_limit = float.Max(1f, stroke.MiterLimit),
-            start = new vector_end { cap = stroke.StartCap, taper = length(stroke.StartTaper) }, end = new vector_end { cap = stroke.EndCap, taper = length(stroke.EndTaper) },
-            bristle_width = length(stroke.Bristles.Width), bristle_length = length(stroke.Bristles.Reach), dash_phase = (float)phase,
-            first_dash = dash, dash_count = (uint)dashes.Count, first_width = width, width_count = (uint)stroke.Profile.Count,
-            join = stroke.Join, space = stroke.NonScaling ? vector_width_space.pixels : vector_width_space.user,
-        });
+        vector_stroke pen = new() {
+            width = length(stroke.Width), miter_limit = float.Max(1f, stroke.MiterLimit), tip = stroke.Tip.Parameters(length),
+            start = End(stroke.Start), end = End(stroke.End), dash_phase = (float)phase, dash_fade = length(stroke.DashFade), dash_fit = stroke.FitDashes.Flag,
+            dash_count = (uint)dashes.Count, station_count = (uint)stroke.Stations.Count, join = stroke.Join, unit = stroke.Unit,
+        };
+        return (pen, [.. dashes.Map(static run => (float)run)], [.. stroke.Stations.Map(at => new vector_station {
+            position = at.At, left = at.Left, right = at.Right, tip = at.Tip.Map(tip => tip.Parameters(length)).IfNone(pen.tip),
+        })]);
+
+        vector_end End(VectorEnd end) => new() {
+            cap = end.Cap, reach = length(end.Reach), stray = end.Stray, arrow = new Vector2(length(end.Arrow.HalfWidth), length(end.Arrow.HalfLength)), arrow_lean = end.Arrow.Lean,
+        };
     }
 
     // --- [PAINTS]

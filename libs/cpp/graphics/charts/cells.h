@@ -13,6 +13,7 @@
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/textures.h"
+#include "graphics/vector/contours.h"
 #else
 #include <stddef.h>
 
@@ -63,6 +64,9 @@ typedef struct SUBJECT(form) chart_isolines {
     float every PARAMETER(parameter_unit_one, 1.0F, INFINITY, "Lines from one heavy line to the next") USUAL(4.0F, 10.0F);
     packed_float2 widths PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Width of a line and of a heavy one") USUAL(0.0F, 4.0F);
     packed_float4 ink MEANING("Straight linear color");
+    packed_float2 light MEANING("Toward the light on the page, right and down. Zero keeps the stated ink and width");
+    float gap PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Least clear distance between illuminated lines");
+    float minimum PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least share of the width in side light");
 } chart_isolines;
 
 typedef struct SUBJECT(form) chart_scaled {
@@ -136,9 +140,9 @@ typedef struct SUBJECT(form) chart_binning {
 
 static_assert(sizeof(chart_cells) == 64U && alignof(chart_cells) == 8U);
 static_assert(sizeof(chart_lattice) == 100U && alignof(chart_lattice) == 4U);
-static_assert(sizeof(chart_isolines) == 36U && alignof(chart_isolines) == 4U);
-static_assert(alignof(chart_scaled) == 8U && __builtin_offsetof(chart_scaled, scale) == 200U && __builtin_offsetof(chart_scaled, ranks) == 312U);
-static_assert(__builtin_offsetof(chart_scaled, tones) == 376U && __builtin_offsetof(chart_scaled, hatch) == 412U);
+static_assert(sizeof(chart_isolines) == 52U && alignof(chart_isolines) == 4U);
+static_assert(alignof(chart_scaled) == 8U && __builtin_offsetof(chart_scaled, scale) == 200U && __builtin_offsetof(chart_scaled, ranks) == 328U);
+static_assert(__builtin_offsetof(chart_scaled, tones) == 392U && __builtin_offsetof(chart_scaled, hatch) == 428U);
 static_assert(sizeof(chart_bin) == 16U && alignof(chart_bin) == 4U);
 static_assert(sizeof(chart_binning) == 936U && alignof(chart_binning) == 8U && __builtin_offsetof(chart_binning, lattice) == 816U);
 static_assert(sizeof(chart_crowding) == 12U && alignof(chart_crowding) == 4U);
@@ -369,16 +373,22 @@ struct Reading {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto isoline_ink(const chart_isolines lines, const shading_value_scale scale, const float value, const float2 slope) -> float {
+static inline auto isoline_ink(const chart_isolines lines, const shading_value_scale scale, const float value, const float2 slope) -> float4 {
     constexpr float2 crowded(0.35F, 0.75F);
     const float steep = metal::length(slope);
     const float rise = shading_value_scale_coordinate(scale, value) - shading_value_scale_coordinate(scale, lines.origin);
-    const auto drawn = [&](const float interval, const float width) {
+    const bool lit = metal::any(float2(lines.light) != 0.0F);
+    const float2 pen = lit ? vector_contour_light(slope, float2(lines.light), lines.minimum) : float2(1.0F);
+    const float room = lit ? 0.5F * (safe_div(lines.interval, steep) - lines.gap) : INFINITY;
+    const auto drawn = [&](const float interval, const float stated) {
+        const float width = metal::min(stated * pen.x, room);
         const float open = 1.0F - metal::smoothstep(crowded.x, crowded.y, steep / interval);
         const float away = periodic_distance(rise / interval) * interval / steep;
         return open > 0.0F && width > 0.0F ? open * Shape_contour{away - 0.5F * width, slope / steep, width}.area() : 0.0F;
     };
-    return lines.interval > 0.0F && steep > 0.0F ? metal::max(drawn(lines.interval, lines.widths.x), drawn(lines.interval * lines.every, lines.widths.y)) : 0.0F;
+    const float area = lines.interval > 0.0F && steep > 0.0F ? metal::max(drawn(lines.interval, lines.widths.x), drawn(lines.interval * lines.every, lines.widths.y)) : 0.0F;
+    const float3 color = lit ? float3(pen.y) : float4(lines.ink).rgb;
+    return float4(color, lines.ink.w * area);
 }
 
 template <typename Read, typename Join>

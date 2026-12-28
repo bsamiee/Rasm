@@ -26,7 +26,7 @@ public enum ModelLineKinds {
 
 [Description("What the lines of some kinds are drawn with. A line of several kinds goes to the pen that holds the first of them, in the order the kinds are stated")]
 public sealed record ModelPen(ModelLineKinds Kinds) {
-    [Description("Stroke of the parts in view. A width and a pattern of Rasm.Drafting fit it as they are, and NonScaling keeps them on a sheet of any scale")]
+    [Description("Stroke of the parts in view. Pixel units keep its width and dash pattern on the sheet at any scale")]
     public Option<VectorStroke> Visible { get; init; }
 
     [Description("Stroke of the parts behind a surface")]
@@ -80,5 +80,5 @@ public sealed record ModelLines(params Seq<ModelPen> Pens) {
     [Description("Places on either side whose majority decides whether one is in view, so a line does not break up along an edge")]
     [Range(0, 16)] public int Steadied { get; init; } = 2;
 
-    private static VectorStroke Stroke(decimal millimeters) => new(Css.Black, UnitsNet.Length.FromMillimeters(millimeters)) { NonScaling = true };
+    private static VectorStroke Stroke(decimal millimeters) => new(Css.Black, UnitsNet.Length.FromMillimeters(millimeters)) { Unit = VectorUnit.Pixels };
 }

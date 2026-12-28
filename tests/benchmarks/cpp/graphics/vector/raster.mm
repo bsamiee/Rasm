@@ -139,7 +139,7 @@ auto folded(Extent extent, std::uint32_t count) -> Artwork {
     held.points = {packed_float2{-1, 0}, packed_float2{-0.6F, -1.1F}, packed_float2{0.5F, 0.7F}, packed_float2{1, 0}, packed_float2{0.7F, 1.2F}, packed_float2{-0.4F, -0.5F}, packed_float2{-1, 0}};
     held.paths = {{.verb_count = 4U}};
     held.paints = {{.frame = in_place, .tint = {0.4F, 0.6F, 1, 0.5F}, .kind = vector_paint_kind_solid}};
-    held.strokes = {{.width = 1.5F, .miter_limit = 4, .space = vector_width_space_pixels}};
+    held.strokes = {{.width = 1.5F, .miter_limit = 4, .unit = vector_unit_pixels}};
     const auto size = 0.45F * static_cast<float>(std::min(extent.width, extent.height));
     held.node(vector_node_kind_instances, 0U).count = 1U;
     held.nodes.back().transform = {.rows = {{size, 0}, {0, size}, {static_cast<float>(extent.width) / 2, static_cast<float>(extent.height) / 2}}};

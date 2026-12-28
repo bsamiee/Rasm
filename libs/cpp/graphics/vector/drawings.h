@@ -151,8 +151,8 @@ typedef struct vector_drawing {
     size_t stroke_count;
     const float* _Nullable dashes;
     size_t dash_count;
-    const vector_width* _Nullable widths;
-    size_t width_count;
+    const vector_station* _Nullable stations;
+    size_t station_count;
     const vector_paint* _Nullable paints;
     size_t paint_count;
     const vector_stop* _Nullable stops;
@@ -172,6 +172,7 @@ typedef struct vector_change {
     packed_float4 bounds MEANING("Least and greatest corner, in the drawing, of all that looks different. The least lies past the greatest where nothing does, so changes that follow each other join "
                                  "by the least and the greatest of both");
     float margin MEANING("Pixels beyond the bounds that lines sized in pixels reach");
+    float viewport_margin MEANING("Share of the longer viewport side beyond the bounds");
 } vector_change;
 
 // --- [VIEWS]
@@ -192,6 +193,7 @@ typedef struct vector_view {
         "Pixels from an edge at which distance ends, which finds edges as far beside the view. A distance needs more than 0, and a stroke answers inside its line alone at 0") USUAL(0.0F, 256.0F);
     float dither PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Amplitude of the noise in a gradient. One step of the format of the result hides its steps");
     uint32_t strokes MEANING("1 to trace the middles of strokes, which the stroke result is read from");
+    packed_float2 viewport MEANING("Whole viewport in pixels for relative lengths. Zero uses extent and is preserved when the view is cropped");
 } vector_view;
 
 typedef struct vector_viewing {
@@ -237,7 +239,7 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_picture_role : u
     vector_picture_role_ramps
 } vector_picture_role;
 
-static_assert(sizeof(vector_view) == 104U && alignof(vector_view) == 4U && sizeof(vector_change) == 20U);
+static_assert(sizeof(vector_view) == 112U && alignof(vector_view) == 4U && sizeof(vector_change) == 24U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

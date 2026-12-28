@@ -125,6 +125,8 @@ struct vector_batch {
     packed_float4 bounds MEANING("Corners of the box around one repeat, in the space the copies are placed in");
     packed_float4 clip MEANING("Corners of the box in the drawing its clips leave, without end where there is none");
     float margin MEANING("Pixels beyond the box that lines sized in pixels reach");
+    float viewport_margin;
+    float drawing_margin;
 };
 
 struct vector_rows {
@@ -142,14 +144,14 @@ struct vector_block {
     vector_rows spans;
     vector_rows strokes;
     vector_rows dashes;
-    vector_rows widths;
+    vector_rows stations;
     vector_rows paints;
     vector_rows stops;
     vector_rows mesh_points;
     vector_rows values;
     vector_rows nodes MEANING("First item of each node and one past the last, so a range of nodes is a range of items");
     vector_rows drawn MEANING("Curves of all items before each one and past the last, in 64 bits");
-    vector_rows measured MEANING("Items with a stroke whose dashes, tapers or widths are lengths in pixels");
+    vector_rows measured MEANING("Items with a stroke whose dashes, tapers or stations are lengths in pixels");
     vector_rows uneven MEANING("Those of them their own transform stretches, whose lengths no single scale gives in any view");
     vector_rows looks MEANING("What each shape and copy shows, in painting order, for the drawing after this one to be compared with");
     uint32_t mixed_stops;
@@ -224,6 +226,7 @@ struct vector_totals {
 };
 
 struct vector_window {
+    packed_float2 viewport;
     packed_float3x3 matrix MEANING("Drawing to pixels of the window");
     packed_float4 background MEANING("Premultiplied");
     uint32_t origin MEANING("Pixel of the page at the corner of the window, which noise counts from")[2];
@@ -270,6 +273,7 @@ struct vector_placed {
     uint32_t seed MEANING("Random draws that stay with the shape and its copy in every window");
     float unit MEANING("Units of the stroke in one unit of its spans");
     uint32_t first_span MEANING("First of the spans measured in this view, vector_none where those of the path serve");
+    packed_float4 axes MEANING("Path axes in the drawing, before the view");
     uint32_t copy MEANING("Copy of the batch, over all repeats of the window");
 };
 
@@ -365,10 +369,10 @@ enum vector_result_constant : uint32_t { vector_result_constant_color, vector_re
 
 static_assert(sizeof(vector_span) == 20U && sizeof(vector_piece) == 20U && sizeof(vector_arc) == 28U && sizeof(vector_run) == 28U);
 static_assert(sizeof(vector_item) == 100U && alignof(vector_item) == 4U);
-static_assert(sizeof(vector_level) == 64U && sizeof(vector_batch) == 128U && sizeof(vector_block) == 176U);
-static_assert(sizeof(vector_room) == 48U && sizeof(vector_totals) == 128U && sizeof(vector_window) == 180U && sizeof(vector_distance_part) == 20U);
+static_assert(sizeof(vector_level) == 64U && sizeof(vector_batch) == 136U && sizeof(vector_block) == 176U);
+static_assert(sizeof(vector_room) == 48U && sizeof(vector_totals) == 128U && sizeof(vector_window) == 188U && sizeof(vector_distance_part) == 20U);
 static_assert(sizeof(vector_tile_range) == 16U && alignof(vector_tile_range) == 8U);
-static_assert(sizeof(vector_placed) == 104U && alignof(vector_placed) == 8U && __builtin_offsetof(vector_placed, tiles) == 72U);
+static_assert(sizeof(vector_placed) == 120U && alignof(vector_placed) == 8U && __builtin_offsetof(vector_placed, tiles) == 72U);
 static_assert(sizeof(vector_strip) == 20U && sizeof(vector_tile) == 16U && sizeof(vector_segment) == 32U && sizeof(vector_edge) == 44U && sizeof(vector_crowded_tile) == 12U);
 static_assert(sizeof(vector_found) == 44U && sizeof(vector_query_part) == 28U);
 static_assert(sizeof(vector_reference) == 8U && sizeof(vector_tile_list) == 16U && sizeof(vector_row_shapes) == 8U);
@@ -397,7 +401,8 @@ MEANING("Whether a mode gives a result linear in the color it paints with") stat
 MEANING("Farthest a stroke lies from its path, with its joins, ends and arrowheads") static inline float vector_stroke_reach(const vector_stroke stroke) {
     const float square = 1.41421356F;
     const float corner = stroke.join == vector_join_miter && stroke.miter_limit > square ? stroke.miter_limit : square;
-    const float line = ((stroke.offset < 0.0F ? -stroke.offset : stroke.offset) + 0.5F * stroke.width) * corner + stroke.bristle_length;
+    const float even = (stroke.tip.offset < 0.0F ? -stroke.tip.offset : stroke.tip.offset) + 0.5F * stroke.width + stroke.tip.bristles.y;
+    const float line = (stroke.excursion > even ? stroke.excursion : even) * corner;
     const float first = 2.0F * (stroke.start.arrow.x + stroke.start.arrow.y);
     const float last = 2.0F * (stroke.end.arrow.x + stroke.end.arrow.y);
     const float start = stroke.start.reach + (line > first ? line : first);
@@ -405,7 +410,7 @@ MEANING("Farthest a stroke lies from its path, with its joins, ends and arrowhea
     return start > end ? start : end;
 }
 
-static inline bool vector_stroke_measured(const vector_stroke stroke) { return stroke.dash_count != 0U || stroke.width_count != 0U || stroke.start.taper > 0.0F || stroke.end.taper > 0.0F; }
+static inline bool vector_stroke_measured(const vector_stroke stroke) { return stroke.dash_count != 0U || stroke.station_count != 0U || stroke.tip.taper.x > 0.0F || stroke.tip.taper.y > 0.0F; }
 
 static inline bool vector_paint_has_ramp(const vector_paint_kind kind) { return kind == vector_paint_kind_linear || kind == vector_paint_kind_radial || kind == vector_paint_kind_conic; }
 

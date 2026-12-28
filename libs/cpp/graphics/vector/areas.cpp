@@ -569,8 +569,8 @@ extern "C" auto vector_paths_hatch(const vector_hatch* _Nullable hatches,
     return scheduling::stated([&] { return hatched(data::outcomes::borrowed(hatches, count), *area, rule); }, storage, size, refusal);
 }
 
-extern "C" auto vector_marks_widths(const shading_stroke_marks marks, vector_width* widths) noexcept -> void {
-    constexpr auto rows = std::size_t{vector_marks_width_count} / 2U;
+extern "C" auto vector_marks_stations(const shading_stroke_marks marks, vector_station* stations) noexcept -> void {
+    constexpr auto rows = std::size_t{vector_marks_station_count} / 2U;
     const auto pressed = [](float pressure, float taper, float from) static {
         const float share = taper > 0.0F ? std::min(from / taper, 1.0F) : 1.0F;
         return std::lerp(pressure, 1.0F, share * share * (3.0F - 2.0F * share));
@@ -581,9 +581,9 @@ extern "C" auto vector_marks_widths(const shading_stroke_marks marks, vector_wid
         return row < rows ? marks.taper.x * share : 1.0F - marks.taper.y * share;
     });
     std::ranges::sort(places);
-    std::ranges::transform(places, std::views::counted(widths, std::ssize(places)).begin(), [&](float place) {
+    std::ranges::transform(places, std::views::counted(stations, std::ssize(places)).begin(), [&](float place) {
         const float width = pressed(marks.pressure.x, marks.taper.x, place) * pressed(marks.pressure.y, marks.taper.y, 1.0F - place);
-        return vector_width{.position = place, .left = width, .right = width};
+        return vector_station{.position = place, .left = width, .right = width};
     });
 }
 

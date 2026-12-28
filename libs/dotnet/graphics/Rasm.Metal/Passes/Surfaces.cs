@@ -300,6 +300,7 @@ internal static class Surfaces {
                 lines = new chart_isolines {
                     origin = settings.Origin, interval = settings.Interval, every = settings.IndexEvery, ink = lines.Working.Linear(settings.Ink),
                     widths = new Vector2((float)settings.LineWidth.Pixels(canvas), (float)settings.IndexWidth.Pixels(canvas)),
+                    light = settings.Light, gap = (float)settings.Gap.Pixels(canvas), minimum = settings.Minimum,
                 },
                 colors = new field_response { knots = new field_knot_rows { count = (uint)knots.Length }, blend = field_blend.linear },
                 tones = lines.Relief.Map(static relief => new Vector2(relief.Light.Low, relief.Light.High)).IfNone(Vector2.One),

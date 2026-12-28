@@ -22,7 +22,8 @@
     </ItemGroup>
 
     <ItemGroup Label="Typed Records">
-        <RecordHeader Include="$(NativeSources)vector/drawings.h;$(NativeSources)vector/outlines.h" Namespace="Rasm.Imaging" />
+        <_RecordInput Include="$(NativeSources)vector/hands.json" />
+        <RecordHeader Include="$(NativeSources)vector/drawings.h;$(NativeSources)vector/outlines.h;$(NativeSources)vector/paths.h" Namespace="Rasm.Imaging" />
         <RecordHeader Include="$(NativeSources)imaging/color/dither.h;$(NativeSources)shading/color/spaces.h;$(NativeSources)shading/color/transfers.h" Namespace="Rasm.Imaging.Color" />
         <RecordHeader Include="$(NativeSources)imaging/color/grading.h;$(NativeSources)imaging/color/matching.h;$(NativeSources)imaging/color/tone.h" Namespace="Rasm.Imaging.Color.Grading" />
         <RecordHeader Include="$(NativeSources)imaging/color/measures.h;$(NativeSources)imaging/filters/resizing.h;$(NativeSources)imaging/potentials/gradients.h" Namespace="Rasm.Imaging.Pixels" />
@@ -73,9 +74,12 @@
         <RecordEnumeration Include="Rasm.Imaging.Warping.PolarUnrolling" Declaration="imaging_warp_unrolling" />
         <RecordEnumeration Include="Rasm.Imaging.Warping.WarpSides" Declaration="imaging_warp_sides" />
         <RecordEnumeration Include="Rasm.Imaging.VectorCap" Declaration="vector_cap" />
+        <RecordEnumeration Include="Rasm.Imaging.VectorDriver" Declaration="vector_driver" />
         <RecordEnumeration Include="Rasm.Imaging.VectorFillRule" Declaration="vector_fill_rule" />
         <RecordEnumeration Include="Rasm.Imaging.VectorJoin" Declaration="vector_join" />
         <RecordEnumeration Include="Rasm.Imaging.VectorProcess" Declaration="vector_process" />
+        <RecordEnumeration Include="Rasm.Imaging.VectorTarget" Declaration="vector_target" />
+        <RecordEnumeration Include="Rasm.Imaging.VectorUnit" Declaration="vector_unit" />
         <RecordEnumeration Include="Rasm.Imaging.VectorVerb" Declaration="vector_verb" />
     </ItemGroup>
 

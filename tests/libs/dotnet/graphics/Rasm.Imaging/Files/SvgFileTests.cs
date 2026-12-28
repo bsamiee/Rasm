@@ -57,7 +57,7 @@ public sealed class SvgFileTests {
         VectorStroke stroke = Assert.IsType<VectorStroke>(Assert.Single(
             (await OnlyAsync($"""<path d="M0 0H50" fill="none" stroke="#000" stroke-width="2" stroke-dasharray="4 1 3" {effect}/>""")).Shape.Inks).Value);
 
-        Assert.Equal(nonScaling, stroke.NonScaling);
+        Assert.Equal(nonScaling ? VectorUnit.Pixels : VectorUnit.User, stroke.Unit);
         Expect.Close([4f, 1f, 3f, 4f, 1f, 3f], [.. stroke.Dashed(static length => (length / Pixels(1d)).ToDouble()).Runs.Map(static run => (float)run)], 1e-4f);
     }
 

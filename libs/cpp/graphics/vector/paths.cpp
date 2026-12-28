@@ -1,19 +1,28 @@
 #include "paths.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <vector>
 
+#include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
 #include "drawings.hxx"
+#include "graphics/shading/fields/control.h"
+#include "graphics/shading/fields/lowering.h"
+#include "graphics/shading/random/hash.h"
 #include "paths.hxx"
 
 namespace {
 
+using data::outcomes::borrowed;
 using graphics::vector::conic;
 using graphics::vector::cubic;
 using graphics::vector::Cubic;
@@ -21,7 +30,97 @@ using graphics::vector::line;
 using graphics::vector::met;
 using graphics::vector::Projective;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Hand {
+    std::span<const vector_pen_sample> samples;
+    float length;
+    std::uint32_t seed;
+
+    auto reading(const field_control& control, std::size_t index) const -> float {
+        const auto& current = samples[index];
+        const auto& before = samples[index == 0UZ ? 0UZ : index - 1UZ];
+        const auto& after = samples[std::min(index + 1UZ, samples.size() - 1UZ)];
+        const auto bearing = [](packed_float2 from, packed_float2 to) static { return std::atan2(to.y - from.y, to.x - from.x); };
+        const auto draw = [&](std::uint32_t number) { return static_cast<float>(shading_seed_use(shading_seed_use(seed, control.row), number) >> 8U) * 0x1p-24F; };
+        switch (static_cast<vector_driver>(control.field)) {
+        case vector_driver_pressure:
+            return current.pressure;
+        case vector_driver_tilt:
+            return std::numbers::pi_v<float> / 2.0F - current.altitude;
+        case vector_driver_azimuth:
+            return current.azimuth;
+        case vector_driver_roll:
+            return current.roll;
+        case vector_driver_speed:
+            return after.time > before.time ? (after.distance - before.distance) / (after.time - before.time) : 0.0F;
+        case vector_driver_time:
+            return current.time;
+        case vector_driver_share:
+            return length > 0.0F ? (current.distance - samples.front().distance) / length : 0.0F;
+        case vector_driver_distance:
+            return current.distance - samples.front().distance;
+        case vector_driver_remaining:
+            return samples.back().distance - current.distance;
+        case vector_driver_heading:
+            return bearing(before.place, after.place);
+        case vector_driver_turn:
+            return index == 0UZ || index + 1UZ == samples.size() ? 0.0F : std::remainder(bearing(current.place, after.place) - bearing(before.place, current.place), 2.0F * std::numbers::pi_v<float>);
+        case vector_driver_values: {
+            const auto value = current.values;
+            const std::array lanes{value.x, value.y, value.z, value.w, value.x, 0.2126F * value.x + 0.7152F * value.y + 0.0722F * value.z};
+            return lanes[control.lane];
+        }
+        case vector_driver_length:
+            return length;
+        case vector_driver_draw:
+            return draw(0U);
+        case vector_driver_noise:
+            return draw(static_cast<std::uint32_t>(index) + 1U);
+        }
+        return 0.0F;
+    }
+};
+
+struct Passage {
+    const field_control& control;
+    float from;
+    float to;
+
+    auto crossings(std::vector<float>& places) const -> void {
+        const auto knots = borrowed(control.response.knots.first, control.response.knots.count);
+        std::ranges::for_each(knots, [&](const field_knot& knot) {
+            const float part = to != from ? (knot.at - from) / (to - from) : 0.0F;
+            const bool step = control.response.blend == field_blend_step;
+            const std::array near{std::nextafter(part, 0.0F), part, std::nextafter(part, 1.0F)};
+            const auto held = std::span{near}.subspan(step ? 0UZ : 1UZ, step ? 3UZ : 1UZ);
+            places.append_range(held | std::views::filter([](float place) static { return place > 0.0F && place < 1.0F; }));
+        });
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto at_station(vector_tip tip, float position, std::span<const Passage> controls, float share) -> vector_station {
+    constexpr auto count = sizeof(vector_station) / sizeof(float);
+    auto values = std::bit_cast<std::array<float, count>>(vector_station{.position = position, .left = 1.0F, .right = 1.0F, .tip = tip});
+    std::array<bool, count> written{};
+    std::ranges::for_each(controls, [&](const Passage& passage) {
+        const auto& control = passage.control;
+        const float level = std::lerp(passage.from, passage.to, share);
+        const auto answer = field_response_at(control.response, {level, level, level, level});
+        const std::array lanes{answer.x, answer.y, answer.z, answer.w};
+        const auto first = std::clamp<std::size_t>(control.offset / sizeof(float), 1UZ, count);
+        std::ranges::for_each(std::views::indices(std::min({std::size_t{control.lanes}, lanes.size(), count - first})), [&](std::size_t lane) {
+            const auto at = first + lane;
+            values[at] = written[at] ? lanes[lane] * values[at] : lanes[lane];
+            written[at] = true;
+        });
+    });
+    return std::bit_cast<vector_station>(values);
+}
+
+// --- [OUTLINES]
 
 auto extended(const vector_curve& curve) -> bool {
     const auto [start, leaving, arriving, end] = Cubic::of(curve).controls;
@@ -142,6 +241,72 @@ struct Outline_pen {
 };
 
 }
+
+// --- [CONTROLS]
+
+auto vector_load_width(vector_load tool, float load) noexcept -> float { return tool.hairline + (std::clamp(load, tool.range.x, tool.range.y) - tool.range.x) * tool.opening; }
+
+auto vector_stroke_margin(vector_stroke stroke, packed_float2 viewport) noexcept -> float { return vector_length_in_pixels({.value = vector_stroke_reach(stroke), .unit = stroke.unit}, viewport); }
+
+auto vector_stroke_excursion(float width, const vector_station* _Nullable stations, std::size_t count) noexcept -> float {
+    return std::ranges::fold_left(borrowed(stations, count), 0.0F, [&](float held, const vector_station& row) {
+        return std::max(held, std::abs(row.tip.offset) + 0.5F * width * std::max(row.left, row.right) + row.tip.bristles.y);
+    });
+}
+
+auto vector_controls(vector_tip tip,
+    const vector_pen_sample* _Nullable samples,
+    std::size_t sample_count,
+    const field_control* _Nullable controls,
+    std::size_t control_count,
+    vector_station* _Nullable stations) noexcept -> std::size_t try {
+    const std::array plain{vector_pen_sample{.pressure = 1.0F}, vector_pen_sample{.place = {1.0F, 0.0F}, .distance = 1.0F, .pressure = 1.0F}};
+    const std::span<const vector_pen_sample> line = sample_count > 0UZ ? borrowed(samples, sample_count) : std::span<const vector_pen_sample>{plain};
+    const Hand hand{.samples = line, .length = line.back().distance - line.front().distance, .seed = graphics::vector::seed_at(line.front().place)};
+    const auto drivers = borrowed(controls, control_count);
+    const auto segments = control_count == 0UZ ? 0UZ : std::max(line.size() - 1UZ, 1UZ);
+    const auto curved = std::ranges::any_of(drivers, [&](const field_control& control) {
+        const auto blend = control.response.blend;
+        return (control.response.knots.count > 1U && blend != field_blend_linear && blend != field_blend_step) || std::ranges::any_of(drivers, [&](const field_control& other) {
+            return &control != &other && control.offset >= other.offset && control.offset - other.offset < other.lanes * sizeof(float);
+        });
+    });
+    const auto divisions = curved ? 8UZ : 1UZ;
+    std::vector<float> places;
+    std::vector<Passage> readings;
+    readings.reserve(drivers.size());
+    const auto append = [&](std::size_t first, std::size_t index) {
+        const auto next = std::min(index + 1UZ, line.size() - 1UZ);
+        places.assign({0.0F, 1.0F});
+        readings.clear();
+        std::ranges::for_each(drivers, [&](const field_control& control) {
+            const auto from = hand.reading(control, index);
+            const auto to = hand.reading(control, next);
+            const auto angular = control.field == vector_driver_azimuth || control.field == vector_driver_roll || control.field == vector_driver_heading;
+            const auto last = angular ? from + std::remainder(to - from, 2.0F * std::numbers::pi_v<float>) : to;
+            readings.emplace_back(control, from, last).crossings(places);
+        });
+        std::ranges::sort(places);
+        const auto unique = std::ranges::unique(places);
+        const std::span<const float> stops{places.begin(), unique.begin()};
+        const auto count = (stops.size() - 1UZ) * divisions + (index + 1UZ == segments && line.size() > 1UZ ? 1UZ : 0UZ);
+        const auto output = borrowed(stations, first + count);
+        std::ranges::transform(std::views::indices(output.empty() ? 0UZ : count), output.last(std::min(output.size(), count)).begin(), [&](std::size_t at) {
+            const auto start = at / divisions;
+            const float part = std::lerp(stops[start], stops[std::min(start + 1UZ, stops.size() - 1UZ)], static_cast<float>(at % divisions) / static_cast<float>(divisions));
+            const float distance = std::lerp(line[index].distance, line[next].distance, part);
+            const float position = hand.length > 0.0F ? (distance - line.front().distance) / hand.length : 0.0F;
+            return at_station(tip, position, readings, part);
+        });
+
+        return first + count;
+    };
+    return std::ranges::fold_left(std::views::indices(segments), 0UZ, append);
+} catch (...) {
+    return 0UZ;
+}
+
+// --- [OUTLINES]
 
 vector_outline vector_paths_outline(const vector_paths paths, vector_curve* _Nullable const curves, vector_contour* _Nullable const contours, uint32_t* _Nullable const contours_before) noexcept {
     const auto listed = std::views::counted(paths.paths, static_cast<std::ptrdiff_t>(paths.path_count));

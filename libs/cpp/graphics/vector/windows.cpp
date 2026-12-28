@@ -136,12 +136,18 @@ struct Shared_buffer {
 
 // --- [WINDOWS]
 
-auto repeated(vector_batch batch, const Projective& view, const Box& pixels) -> std::expected<vector_batch, scheduling_refusal> {
+auto viewport_of(const vector_view& view) -> packed_float2 {
+    return view.viewport.x > 0.0F && view.viewport.y > 0.0F ? view.viewport : packed_float2{static_cast<float>(view.extent[0]), static_cast<float>(view.extent[1])};
+}
+
+auto repeated(const vector_batch& source, const Projective& view, const Box& pixels, packed_float2 viewport) -> std::expected<vector_batch, scheduling_refusal> {
+    auto batch = source;
     const bool endless = batch.column.x != 0.0F || batch.column.y != 0.0F;
     const auto shown = [&] {
         const auto space = Projective::of(batch.transform);
-        const auto reached = pixels.grown(static_cast<double>(batch.margin));
-        return std::abs(space.determinant()) > 0 ? (view * space).before(reached).shared(space.before(view.before(reached).shared(Box::of(batch.clip)))) : Box{};
+        const auto reached = pixels.grown(static_cast<double>(batch.margin + batch.viewport_margin * std::max(viewport.x, viewport.y)));
+        const auto drawing = view.before(reached).shared(Box::of(batch.clip)).grown(static_cast<double>(batch.drawing_margin));
+        return std::abs(space.determinant()) == 0 ? Box{} : batch.drawing_margin > 0.0F ? space.before(drawing) : (view * space).before(reached).shared(space.before(drawing));
     };
     const auto counted = [&](const Box& seen) {
         const auto one = Box::of(batch.bounds);
@@ -196,7 +202,8 @@ MEANING("Measures in the view the strokes no single scale gives the lengths of")
         const auto own = inside(header.measured);
         const auto uneven = inside(header.uneven);
         std::ranges::for_each(std::views::indices(own.empty() ? 0U : static_cast<std::uint32_t>(copies_of(batch))), [&](std::uint32_t copy) {
-            const auto placed = view * place_in(batch, copy, block.rows<vector_placement>(header.placements));
+            const auto drawing = place_in(batch, copy, block.rows<vector_placement>(header.placements));
+            const auto placed = view * drawing;
             std::ranges::for_each(placed.even() ? uneven : own, [&](std::uint32_t row) {
                 const auto& item = items[row];
                 const auto place = window.spans.size();
@@ -206,7 +213,7 @@ MEANING("Measures in the view the strokes no single scale gives the lengths of")
                 measure(block.rows<vector_curve>(header.curves),
                     contours.first(last + 1U),
                     spans[item.first_curve].contour,
-                    placed * Projective::of(item.transform),
+                    (block.rows<vector_stroke>(header.strokes)[item.stroke].unit == vector_unit_drawing ? drawing : placed) * Projective::of(item.transform),
                     std::span{window.spans}.subspan(place));
             });
         });
@@ -246,7 +253,7 @@ auto windowed(const Block& block, const vector_view& view, std::uint32_t row, st
         const auto end = firsts[view.node_count == 0U ? firsts.size() - 1U : view.first_node + view.node_count];
         Window window{};
         const auto accumulated = [&](std::uint64_t instances, const vector_batch& whole) {
-            return repeated(whole, placed, pixels).and_then([&](vector_batch batch) {
+            return repeated(whole, placed, pixels, viewport_of(view)).and_then([&](vector_batch&& batch) {
                 const auto low = std::max(batch.first_item, first);
                 const auto high = std::max(std::min(batch.first_item + batch.item_count, end), low);
                 const auto copies = copies_of(batch);
@@ -268,6 +275,7 @@ auto windowed(const Block& block, const vector_view& view, std::uint32_t row, st
             const auto& color = view.background;
             auto& record = window.record;
             record.matrix = placed.packed();
+            record.viewport = viewport_of(view);
             record.background = header.inks == 0U ? packed_float4{color.x * color.w, color.y * color.w, color.z * color.w, color.w} : packed_float4{color.w, color.w, color.w, color.w};
             std::ranges::copy(std::array{static_cast<std::uint32_t>(across.origin), static_cast<std::uint32_t>(down.origin)}, std::begin(record.origin));
             std::ranges::copy(std::array{across.extent, down.extent}, std::begin(record.extent));
@@ -839,13 +847,14 @@ std::size_t vector_picture_plan(
 }
 
 vector_view vector_view_changed(vector_view view, const vector_change change) noexcept {
+    view.viewport = viewport_of(view);
     const std::span origin{view.origin};
     const std::span extent{view.extent};
     const std::span place{view.place};
     const auto shown = Projective::of(view.transform)
                            .from(simd_double2{static_cast<double>(origin[0]), static_cast<double>(origin[1])})
                            .around(Box::of(change.bounds))
-                           .grown(std::ceil(static_cast<double>(change.margin) + static_cast<double>(view.spread)) + 1.0)
+                           .grown(std::ceil(static_cast<double>(change.margin + change.viewport_margin * std::max(view.viewport.x, view.viewport.y)) + static_cast<double>(view.spread)) + 1.0)
                            .shared({.low = {0, 0}, .high = {static_cast<double>(extent[0]), static_cast<double>(extent[1])}});
     const auto cut = [&](std::size_t axis, double low, double high) {
         const auto first = shown.empty() ? 0U : static_cast<std::uint32_t>(std::floor(low));

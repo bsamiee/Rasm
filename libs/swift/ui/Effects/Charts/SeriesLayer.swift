@@ -67,7 +67,7 @@ internal import simd
 extension SeriesLayer.Line {
     fileprivate var rows: ChartRows { ChartRows(across: across, up: up).joined() }
 
-    private var isAnchored: Bool { style.start.taper == 0 && style.end.taper == 0 && style.widths.isEmpty }
+    private var isAnchored: Bool { style.taper == .zero && style.stations.isEmpty }
 
     fileprivate func stroke(widened: Float, isEven: Bool = false) -> VectorRibbons.Stroke {
         let held = medium.map { medium in medium.with { held in (held.spending, held.pooling) = isAnchored ? (0, .zero) : (medium.spending, medium.pooling) } }

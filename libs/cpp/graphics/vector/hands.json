@@ -1,4 +1,8 @@
 {
+    "vector_load": {
+        "dip_nib": { "source": "Spencerian 1, Nishimura (2015), vintagepensblog.blogspot.com/2015/11/measuring-nib-flexibility-continued.html. Estimated linear opening over the measured loads in newtons", "hairline": 0.2, "opening": 0.9, "range": [0.25, 1.96133] },
+        "round_brush": { "source": "Zhang et al., doi.org/10.1007/s00371-019-01675-w. Round calligraphy brush, linear fit 0.79 times press plus 1.4 mm over 1 to 7 mm", "hairline": 2.19, "opening": 0.79, "range": [1, 7] }
+    },
     "vector_smoothing": {
         "as_drawn": { "source": "Estimated. Every place kept, for a drawing traced from samples", "window": 0.0, "corner": 0.8, "tolerance": 0.25 },
         "clean": { "base": "as_drawn", "source": "Estimated. Takes out a tremor of 8 to 12 Hz and keeps the shape", "window": 0.25, "trimmed": 0.2 },

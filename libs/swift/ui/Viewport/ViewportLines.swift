@@ -18,10 +18,11 @@ public struct ViewportLines: Sendable {
         public var style: VectorStrokeStyle = VectorStrokeStyle(space: .pixels)
         public var sketch: vector_sketch? = nil
 
-        fileprivate var reach: Float {
-            let ends: [Float] = [style.start, style.end].map { end in end.reach + 2 * end.arrow.sum() }
+        fileprivate func reach(in extent: SIMD2<Float>, pixel: Float) -> Float {
+            let stroke = style.record(width: width, firstDash: 0, firstStation: 0)
             let wander: Float = sketch.map { sketch in sketch.overshoot + 4 * sketch.wobble } ?? 0
-            return width / 2 + abs(style.offset) + ends.reduce(0, max) + wander
+            let over = vector_length(value: wander, unit: style.space).pixelLength(in: extent)
+            return (vector_stroke_margin(stroke, extent) + over) / (style.space == .pixels ? pixel : 1)
         }
 
         fileprivate func stroke(across pixel: Float, in medium: vector_medium?) -> VectorRibbons.Stroke {
@@ -88,8 +89,10 @@ extension ViewportLines {
         let pens = [pen, hidden].compactMap(\.self)
         let (view, clip) = (try camera.view(of: picture), try camera.matrix.columns)
         let extent = SIMD2(Float(picture.width), Float(picture.height))
-        func reach(in space: vector_width_space) -> Float { pens.filter { pen in pen.style.space == space }.map(\.reach).reduce(0, max) }
-        let (margin, wide, step) = (reach(in: .pixels) / pixel + 2, reach(in: .user), spacing / pixel)
+        func reach(inDrawing: Bool) -> Float {
+            pens.filter { pen in (pen.style.space == .user || pen.style.space == .drawing) == inDrawing }.map { pen in pen.reach(in: extent, pixel: pixel) }.reduce(0, max)
+        }
+        let (margin, wide, step) = (reach(inDrawing: false) + 2, reach(inDrawing: true), spacing / pixel)
         let samples = try samples(through: camera, over: extent, beyond: margin, aside: 2 * wide / view.camera.lens.size, every: step)
         let isFading = pens.contains { pen in (pen.sketch?.fading ?? 0) > 0 }
         let stations = isFading ? 8 : 0

@@ -80,9 +80,22 @@ static inline auto stretched(const metal::texture2d<float, metal::access::read> 
         };
         const float light = metal::is_null_texture(tones) ? 1.0F : metal::mix(settings.tones.x, settings.tones.y, charts::stretched(tones, at, extent)[uint(settings.tone) & 3U]);
         const float4 color = metal::is_null_texture(tints) ? answered : tinted();
-        const float ink = charts::isoline_ink(settings.lines, settings.scale, value, slope);
-        const float kept = ink > 0.0F && !metal::is_null_texture(labels) ? 1.0F - metal::saturate(charts::stretched(labels, at, extent).r) : 1.0F;
-        return source_over(premultiply(float4(color.rgb * light, color.a)), premultiply(float4(settings.lines.ink), ink * kept));
+        const auto smoothed = [&] {
+            const auto rise = [&](const float2 step) {
+                const float3 other = measured(located(step));
+                const float next = other.y > 0.0F ? other.x / other.y : value;
+                const float delta = shading_value_scale_coordinate(settings.scale, next) - shading_value_scale_coordinate(settings.scale, value);
+                const float period = settings.scale.period > 0.0F ? shading_value_scale_coordinate(settings.scale, settings.scale.period) : 0.0F;
+                return period > 0.0F ? delta - period * metal::round(delta / period) : delta;
+            };
+            const float a = rise(float2(-1, -1)) - rise(float2(1, 1));
+            const float b = rise(float2(1, -1)) - rise(float2(-1, 1));
+            return (float2(b - a, -a - b) + 2.0F * float2(rise(float2(1, 0)) - rise(float2(-1, 0)), rise(float2(0, 1)) - rise(float2(0, -1)))) / 8.0F;
+        };
+        const bool lit = settings.lines.interval > 0.0F && metal::any(float2(settings.lines.light) != 0.0F);
+        const float4 ink = charts::isoline_ink(settings.lines, settings.scale, value, lit ? smoothed() : slope);
+        const float kept = ink.w > 0.0F && !metal::is_null_texture(labels) ? 1.0F - metal::saturate(charts::stretched(labels, at, extent).r) : 1.0F;
+        return source_over(premultiply(float4(color.rgb * light, color.a)), premultiply(ink, kept));
     };
     const auto missed = [&] {
         const metal::float2x2 step(float2(1.0F, 0.0F), float2(0.0F, -1.0F));

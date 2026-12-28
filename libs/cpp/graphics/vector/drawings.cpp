@@ -53,18 +53,27 @@ using graphics::vector::seed_of;
 struct Drawn_area {
     Box box{};
     double margin{};
+    double viewport{};
+    double drawing{};
 
     static auto of(const Box& bounds, const Projective& space, std::optional<const vector_stroke&> pen) -> Drawn_area {
         const auto reach = pen ? static_cast<double>(vector_stroke_reach(*pen)) : 0.0;
-        const bool scaled = pen && pen->space == vector_width_space_user;
-        return {.box = space.around(bounds.grown(scaled ? reach : 0.0)), .margin = scaled ? 0.0 : reach};
+        const bool scaled = pen && pen->unit == vector_unit_user;
+        return {
+            .box = space.around(bounds.grown(scaled ? reach : 0.0)),
+            .margin = pen && pen->unit == vector_unit_pixels ? reach : 0.0,
+            .viewport = pen && pen->unit > vector_unit_pixels && pen->unit < vector_unit_drawing ? reach : 0.0,
+            .drawing = pen && pen->unit == vector_unit_drawing ? reach : 0.0
+        };
     }
 
-    auto joined(const Drawn_area& other) const -> Drawn_area { return {.box = box.joined(other.box), .margin = std::max(margin, other.margin)}; }
+    auto joined(const Drawn_area& other) const -> Drawn_area {
+        return {.box = box.joined(other.box), .margin = std::max(margin, other.margin), .viewport = std::max(viewport, other.viewport), .drawing = std::max(drawing, other.drawing)};
+    }
 
     MEANING("Part that shows through a clip. Lines sized in pixels reach into one their path lies beside") auto shown(const Box& clip) const -> Drawn_area {
         const Box nearest{.low = simd_clamp(box.low, clip.low, clip.high), .high = simd_clamp(box.high, clip.low, clip.high)};
-        return {.box = margin > 0 && !box.empty() && !clip.empty() ? nearest : box.shared(clip), .margin = margin};
+        return {.box = (margin > 0 || viewport > 0 || drawing > 0) && !box.empty() && !clip.empty() ? nearest : box.shared(clip), .margin = margin, .viewport = viewport, .drawing = drawing};
     }
 };
 
@@ -72,11 +81,14 @@ struct Look {
     std::uint64_t digest;
     packed_float4 box;
     float margin;
-    std::uint32_t reserved;
+    float viewport;
+    double drawing;
 
-    static auto of(std::uint64_t digest, const Drawn_area& area) -> Look { return {.digest = digest, .box = area.box.corners(), .margin = static_cast<float>(area.margin), .reserved = 0U}; }
+    static auto of(std::uint64_t digest, const Drawn_area& area) -> Look {
+        return {.digest = digest, .box = area.box.corners(), .margin = static_cast<float>(area.margin), .viewport = static_cast<float>(area.viewport), .drawing = area.drawing};
+    }
 
-    auto area() const -> Drawn_area { return {.box = Box::of(box), .margin = static_cast<double>(margin)}; }
+    auto area() const -> Drawn_area { return {.box = Box::of(box), .margin = static_cast<double>(margin), .viewport = static_cast<double>(viewport), .drawing = drawing}; }
 };
 
 struct Path_rows {
@@ -108,7 +120,7 @@ struct Drawing_rows {
     std::span<const vector_placement> placements;
     std::span<const vector_stroke> strokes;
     std::span<const float> dashes;
-    std::span<const vector_width> widths;
+    std::span<const vector_station> stations;
     std::span<const vector_paint> paints;
     std::span<const vector_stop> stops;
     std::span<const vector_mesh_point> mesh_points;
@@ -131,7 +143,7 @@ struct Drawing_rows {
           placements{borrowed(drawing.placements, drawing.placement_count)},
           strokes{borrowed(drawing.strokes, drawing.stroke_count)},
           dashes{borrowed(drawing.dashes, drawing.dash_count)},
-          widths{borrowed(drawing.widths, drawing.width_count)},
+          stations{borrowed(drawing.stations, drawing.station_count)},
           paints{borrowed(drawing.paints, drawing.paint_count)},
           stops{borrowed(drawing.stops, drawing.stop_count)},
           mesh_points{borrowed(drawing.mesh_points, drawing.mesh_point_count)},
@@ -255,7 +267,7 @@ auto checked(const Drawing_rows& rows) -> std::expected<void, scheduling_refusal
     const auto stroke_checked = [&](const vector_stroke& stroke) {
         return every(run_within("strokes.dash_count", stroke.first_dash, stroke.dash_count, rows.dashes.size()),
             within("strokes.dash_count", stroke.dash_count, 0U, std::uint32_t{vector_dash_limit}),
-            run_within("strokes.width_count", stroke.first_width, stroke.width_count, rows.widths.size()));
+            run_within("strokes.station_count", stroke.first_station, stroke.station_count, rows.stations.size()));
     };
     const auto& curves = rows.outlines.curves;
     return within("paths.verbs", rows.paths.empty() || !curves.empty() || rows.verb_count == 0U ? 0.0 : 1.0, 0.0, 0.0)
@@ -364,9 +376,12 @@ public:
         });
         std::ranges::transform(rows_.strokes, std::back_inserter(pens_), [&](vector_stroke stroke) {
             const auto dashed = content(run_of(rows_.dashes, stroke.first_dash, stroke.dash_count));
-            const auto shaped = content(run_of(rows_.widths, stroke.first_width, stroke.width_count));
+            const auto stations = run_of(rows_.stations, stroke.first_station, stroke.station_count);
+            stroke.excursion = vector_stroke_excursion(stroke.width, stations.data(), stations.size());
+            strokes_.push_back(stroke);
+            const auto shaped = content(stations);
             stroke.first_dash = 0U;
-            stroke.first_width = 0U;
+            stroke.first_station = 0U;
             return look_of(stroke, dashed, shaped);
         });
         std::ranges::for_each(rows_.paints, [&](vector_paint paint) {
@@ -415,9 +430,9 @@ public:
             .curves = stored(curves),
             .contours = stored(contours),
             .spans = stored(spans),
-            .strokes = stored(rows_.strokes),
+            .strokes = stored(strokes_),
             .dashes = stored(rows_.dashes),
-            .widths = stored(rows_.widths),
+            .stations = stored(rows_.stations),
             .paints = stored(paints_),
             .stops = stored(rows_.stops),
             .mesh_points = stored(rows_.mesh_points),
@@ -436,8 +451,8 @@ public:
             .process = rows_.process,
         };
         std::ranges::for_each(changed_.first(writer.fits() ? changed_.size() : 0UZ), [this](vector_change& into) {
-            const auto [box, margin] = differing(before_, looks_);
-            into = {.bounds = box.corners(), .margin = static_cast<float>(margin)};
+            const auto [box, margin, viewport, drawing] = differing(before_, looks_);
+            into = {.bounds = box.grown(drawing).corners(), .margin = static_cast<float>(margin), .viewport_margin = static_cast<float>(viewport)};
         });
         return writer.finish(block);
     }
@@ -484,9 +499,9 @@ private:
         const auto& shape = rows_.shapes[node.item];
         const auto& path = paths_[shape.path];
         const auto number = static_cast<std::uint32_t>(items_.size());
-        const auto pen = shape.stroke != vector_none ? borrowed(&rows_.strokes[shape.stroke]) : std::nullopt;
+        const auto pen = shape.stroke != vector_none ? borrowed(&strokes_[shape.stroke]) : std::nullopt;
         const auto area = Drawn_area::of(path.bounds, around.space, pen);
-        const bool lengths = pen && path.curve_count > 0U && pen->space == vector_width_space_pixels && vector_stroke_measured(*pen);
+        const bool lengths = pen && path.curve_count > 0U && pen->unit != vector_unit_user && vector_stroke_measured(*pen);
         vector_item item{
             .transform = around.space.plane(),
             .bounds = path.bounds.packed(),
@@ -502,7 +517,7 @@ private:
         const auto look = look_of(item, path.look, pen ? pens_[shape.stroke] : std::uint64_t{}, inks.size() == 1U ? inks.front() : content(inks), around.look);
         looks_.push_back(Look::of(look, area.shown(around.clip)));
         measured_.append_range(std::views::repeat(number, lengths ? 1 : 0));
-        uneven_.append_range(std::views::repeat(number, lengths && !around.space.even() ? 1 : 0));
+        uneven_.append_range(std::views::repeat(number, lengths && (pen->unit == vector_unit_drawing || !around.space.even()) ? 1 : 0));
         item.stroke = shape.stroke;
         item.paint = shape.paint;
         item.level = around.level;
@@ -655,8 +670,8 @@ private:
             inside.clip = Box::endless();
             return visit(row + 1U, row + 1U + node.count, inside).transform([&] {
                 const auto strays = [&](const vector_item& item) {
-                    const auto pen = item.stroke != vector_none ? borrowed(&rows_.strokes[item.stroke]) : std::nullopt;
-                    return pen && (pen->bristle_length > 0.0F || pen->start.stray > 0.0F || pen->end.stray > 0.0F);
+                    const auto pen = item.stroke != vector_none ? borrowed(&strokes_[item.stroke]) : std::nullopt;
+                    return pen && (pen->start.cap == vector_cap_brushed || pen->end.cap == vector_cap_brushed || pen->start.stray > 0.0F || pen->end.stray > 0.0F);
                 };
                 const auto shown = std::span{looks_}.subspan(first_look);
                 const auto one = std::ranges::fold_left(shown, Drawn_area{}, [](const Drawn_area& held, const Look& look) static { return held.joined(look.area()); });
@@ -668,10 +683,14 @@ private:
                 batch.bounds =
                     std::ranges::fold_left(copies, Box{}, [&](const Box& held, const vector_placement& copy) { return held.joined(Projective::of(copy.transform).around(one.box)); }).packed();
                 batch.margin = static_cast<float>(one.margin);
+                batch.viewport_margin = static_cast<float>(one.viewport);
+                batch.drawing_margin = static_cast<float>(one.drawing);
                 looks_.resize(first_look);
                 std::ranges::transform(std::views::enumerate(copies), std::back_inserter(looks_), [&](const auto& entry) {
                     const auto& [copy, placement] = entry;
-                    const Drawn_area area{.box = endless ? Box::endless() : (around.space * Projective::of(placement.transform)).around(one.box), .margin = one.margin};
+                    const Drawn_area area{
+                        .box = endless ? Box::endless() : (around.space * Projective::of(placement.transform)).around(one.box), .margin = one.margin, .viewport = one.viewport, .drawing = one.drawing
+                    };
                     return Look::of(look_of(placement, cell, apart ? static_cast<std::uint64_t>(copy) : std::uint64_t{}), area.shown(around.clip));
                 });
                 close_batch();
@@ -689,7 +708,7 @@ private:
         return !around.copied ? batched() : endless ? within("instances.column", std::hypot(stated.column.x, stated.column.y), 0.0, 0.0, node.item + 1U) : expanded();
     }
 
-    auto open_batch(vector_batch batch) -> void {
+    auto open_batch(vector_batch&& batch) -> void {
         batch.first_item = static_cast<std::uint32_t>(items_.size());
         batch.first_level = static_cast<std::uint32_t>(levels_.size());
         batches_.push_back(batch);
@@ -706,6 +725,7 @@ private:
     std::span<vector_change> changed_;
     std::vector<std::uint32_t> first_items_;
     std::vector<Path_rows> paths_{};
+    std::vector<vector_stroke> strokes_{};
     std::vector<std::uint64_t> pens_{};
     std::vector<vector_paint> paints_{};
     std::vector<std::uint64_t> inks_{};

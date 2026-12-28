@@ -127,7 +127,7 @@ struct VectorRows {
     private(set) var placements: [vector_placement] = []
     private(set) var strokes: [vector_stroke] = []
     private(set) var dashes: [Float] = []
-    private(set) var widths: [vector_width] = []
+    private(set) var stations: [vector_station] = []
     private(set) var paints: [vector_paint] = []
     private(set) var tables = VectorPaintTables()
     private(set) var levels: [Float] = []
@@ -203,9 +203,9 @@ struct VectorRows {
     }
 
     private mutating func append(_ stroke: VectorStroke) -> UInt32 {
-        let record = stroke.style.record(width: stroke.width, firstDash: dashes.count, firstWidth: widths.count)
+        let record = stroke.style.record(width: stroke.width, firstDash: dashes.count, firstStation: stations.count)
         dashes += stroke.style.dashes
-        widths += stroke.style.profile
+        stations += stroke.style.profile
         return Self.push(record, onto: &strokes)
     }
 
@@ -233,7 +233,7 @@ struct VectorRows {
         let drawing = unsafe vector_drawing(
             paths: outlines, nodes: arena.list(nodes), node_count: nodes.count, shapes: arena.list(shapes), shape_count: shapes.count, groups: arena.list(groups), group_count: groups.count,
             instances: arena.list(instances), instances_count: instances.count, placements: arena.list(placements), placement_count: placements.count, strokes: arena.list(strokes),
-            stroke_count: strokes.count, dashes: arena.list(dashes), dash_count: dashes.count, widths: arena.list(widths), width_count: widths.count, paints: arena.list(paints),
+            stroke_count: strokes.count, dashes: arena.list(dashes), dash_count: dashes.count, stations: arena.list(stations), station_count: stations.count, paints: arena.list(paints),
             paint_count: paints.count, stops: arena.list(tables.stops), stop_count: tables.stops.count, mesh_points: arena.list(tables.meshPoints), mesh_point_count: tables.meshPoints.count,
             levels: arena.list(levels), level_count: levels.count, images: nil, image_count: 0, encoding: encoding, inks: inks, process: process)
         var changed = vector_change()
@@ -261,13 +261,13 @@ struct VectorRows {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension vector_change {
-    public static let empty = Self(bounds: SIMD4(.infinity, .infinity, -.infinity, -.infinity), margin: 0)
+    public static let empty = Self(bounds: SIMD4(.infinity, .infinity, -.infinity, -.infinity), margin: 0, viewport_margin: 0)
 
     public var isEmpty: Bool { bounds.x > bounds.z || bounds.y > bounds.w }
 
     public func union(_ other: Self) -> Self {
         Self(
-            bounds: SIMD4(lowHalf: pointwiseMin(bounds.lowHalf, other.bounds.lowHalf), highHalf: pointwiseMax(bounds.highHalf, other.bounds.highHalf)), margin: max(margin, other.margin))
+            bounds: SIMD4(lowHalf: pointwiseMin(bounds.lowHalf, other.bounds.lowHalf), highHalf: pointwiseMax(bounds.highHalf, other.bounds.highHalf)), margin: max(margin, other.margin), viewport_margin: max(viewport_margin, other.viewport_margin))
     }
 }
 

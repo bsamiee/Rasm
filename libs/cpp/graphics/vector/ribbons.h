@@ -19,7 +19,7 @@ typedef enum vector_ribbon_slot : uint32_t {
     vector_ribbon_slot_paints,
     vector_ribbon_slot_media MEANING("A vector_medium for each stroke"),
     vector_ribbon_slot_page,
-    vector_ribbon_slot_widths,
+    vector_ribbon_slot_stations,
     vector_ribbon_slot_sketches MEANING("A vector_sketch for each stroke")
 } vector_ribbon_slot;
 

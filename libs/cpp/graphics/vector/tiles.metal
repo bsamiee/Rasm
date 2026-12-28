@@ -54,6 +54,7 @@ struct Placed_instance {
 struct Placed_space {
     metal::float3x3 matrix;
     float4 tint;
+    float4 axes;
 };
 
 struct Arrangement {
@@ -106,7 +107,7 @@ struct Arrangement {
         const vector_placement one{{{packed_float2(1.0F, 0.0F), packed_float2(0.0F, 1.0F), packed_float2(0.0F)}}, packed_float4(1.0F)};
         const vector_placement placement = batch.placement_count > 0U ? stated() : one;
         const metal::float3x2 placed = transform(placement.transform);
-        return {affine(transform(batch.transform)) * affine(metal::float3x2(placed[0], placed[1], placed[2] + moved)), float4(placement.tint)};
+        return {affine(transform(batch.transform)) * affine(metal::float3x2(placed[0], placed[1], placed[2] + moved)), float4(placement.tint), {}};
     }
 
     auto space(const Placed_instance own) const -> Placed_space {
@@ -114,10 +115,10 @@ struct Arrangement {
         const metal::float3x3 plane = affine(transform(item.transform));
         const auto copied = [&] {
             const Placed_space copy = copy_space(own.batch, own.copy);
-            return Placed_space{copy.matrix * plane, copy.tint * float4(item.tint)};
+            return Placed_space{copy.matrix * plane, copy.tint * float4(item.tint), {}};
         };
-        const Placed_space placed = own.batch == vector_none ? Placed_space{plane, float4(item.tint)} : copied();
-        return {projected(transform(window.matrix), placed.matrix), placed.tint};
+        const Placed_space placed = own.batch == vector_none ? Placed_space{plane, float4(item.tint), {}} : copied();
+        return {projected(transform(window.matrix), placed.matrix), placed.tint, float4(placed.matrix[0].xy, placed.matrix[1].xy)};
     }
 
     static auto plane_scale(const metal::float3x3 matrix) -> float {
@@ -131,18 +132,22 @@ struct Arrangement {
 
     // --- [TILES]
 
-    auto touched(const uint at, const metal::float3x3 matrix) const -> vector_tile_range {
+    auto touched(const uint at, const Placed_space space) const -> vector_tile_range {
         const device vector_item& item = drawing.items()[at];
         const vector_stroke stroke = item.stroke != vector_none ? drawing.strokes()[item.stroke] : vector_stroke{};
+        const metal::float3x3 matrix = space.matrix;
         const float reach = vector_stroke_reach(stroke);
-        const float grown = stroke.space == vector_width_space_user ? reach : 0.0F;
-        const float margin = reach - grown;
+        const bool in_drawing = stroke.unit == vector_unit_drawing;
+        const float area = metal::abs(wedge(space.axes.xy, space.axes.zw));
+        const float scale = in_drawing ? safe_div(metal::length(space.axes), area) : 1.0F;
+        const float grown = in_drawing || stroke.unit == vector_unit_user ? reach * scale : 0.0F;
+        const float margin = in_drawing || stroke.unit == vector_unit_user ? 0.0F : vector_length_in_pixels({reach, stroke.unit}, window.viewport);
         const float4 sides = float4(item.bounds) + float4(-grown, -grown, grown, grown);
         const metal::float3x4 corners(sides.xzxz, sides.yyww, float4(1.0F));
         const metal::float4x3 placed = matrix * metal::transpose(corners);
         const float nearest = metal::min(metal::min(placed[0].z, placed[1].z), metal::min(placed[2].z, placed[3].z));
         const float horizon = 0x1p-12F * metal::length(float3(matrix[0].z, matrix[1].z, matrix[2].z));
-        const bool ahead = nearest > horizon;
+        const bool ahead = nearest > horizon && (!in_drawing || area > 0.0F);
         const auto flat = [&](const int corner) { return placed[corner].xy / placed[corner].z; };
         const metal::array<float2, 4> points{{flat(0), flat(1), flat(2), flat(3)}};
         const float2 limit(window.extent[0], window.extent[1]);
@@ -154,7 +159,7 @@ struct Arrangement {
         return {first, seen && metal::all(first < end) ? end - first : uint2(0U)};
     }
 
-    auto shown(const Placed_instance own, const metal::float3x3 matrix) const -> vector_tile_range {
+    auto shown(const Placed_instance own, const Placed_space held_space) const -> vector_tile_range {
         struct Walk {
             uint level;
             vector_tile_range tiles;
@@ -168,9 +173,9 @@ struct Arrangement {
         const auto within = [&](const uint, const Walk held) {
             const device vector_level& level = drawing.levels()[held.level];
             const bool clipped = (level.flags & vector_level_flags_clipped) != 0 && level.clip != own.item;
-            return Walk{level.parent, clipped ? shared_tiles(held.tiles, touched(level.clip, space(clip_of(level.clip)).matrix)) : held.tiles};
+            return Walk{level.parent, clipped ? shared_tiles(held.tiles, touched(level.clip, space(clip_of(level.clip)))) : held.tiles};
         };
-        return fold(Steps<vector_nesting_limit>(), Walk{drawing.items()[own.item].level, touched(own.item, matrix)}, within, [&](const Walk held) {
+        return fold(Steps<vector_nesting_limit>(), Walk{drawing.items()[own.item].level, touched(own.item, held_space)}, within, [&](const Walk held) {
             return held.level != vector_none && held.level != window.root && held.tiles.extent.x > 0U;
         }).tiles;
     }
@@ -213,6 +218,21 @@ struct Outline_rows {
     auto contour_of(const uint curve) const -> vector_contour {
         const device vector_block& block = drawing.header();
         return drawing.rows<vector_contour>(block.contours)[drawing.rows<vector_span>(block.spans)[curve].contour];
+    }
+
+    [[gnu::always_inline]] auto frame(const device vector_placed& placed, const vector_stroke stroke, constant vector_window& window) const -> Pen_frame {
+        const metal::float3x3 projection = transform(placed.matrix);
+        const metal::float3x3 view = transform(window.matrix);
+        const float4 axes(placed.axes);
+        const float pixels = vector_length_in_pixels({1.0F, stroke.unit}, window.viewport);
+        const bool in_drawing = stroke.unit == vector_unit_drawing;
+        const bool user = stroke.unit == vector_unit_user;
+        const metal::float3x3 scale(float3(pixels, 0.0F, 0.0F), float3(0.0F, pixels, 0.0F), float3(0.0F, 0.0F, 1.0F));
+        const metal::float3x3 plane(float3(axes.xy, 0.0F), float3(axes.zw, 0.0F), scale[2]);
+        const metal::float3x3 divided = metal::float3x3(float3(1.0F / pixels, 0.0F, 0.0F), float3(0.0F, 1.0F / pixels, 0.0F), scale[2]);
+        const Projection paced{in_drawing ? plane : user ? metal::float3x3(1.0F) : divided * projection};
+        const Projection plain{in_drawing ? metal::float3x3(view[0], view[1], projection[2]) : user ? projection : scale};
+        return Pen_frame::of(stroke.station_count == 0U ? stroke.tip.nib : vector_nib{}, paced, plain);
     }
 
     auto source(const device vector_placed& placed, const uint first_curve) const -> Outline_source {
@@ -365,7 +385,7 @@ struct Clip_cover {
     const uint index = grid_index().x;
     const Arrangement arrangement{{drawing}, window, batches};
     const Placed_instance own = arrangement.instance_at(index);
-    const vector_tile_range tiles = arrangement.shown(own, arrangement.space(own).matrix);
+    const vector_tile_range tiles = arrangement.shown(own, arrangement.space(own));
     const bool seen = tiles.extent.x > 0U;
     places[index] = uint(seen);
     strips[index] = tiles.extent.y * strips_across(tiles);
@@ -388,7 +408,7 @@ struct Clip_cover {
     const Placed_instance own = arrangement.instance_at(index);
     const device vector_item& item = arrangement.drawing.items()[own.item];
     const Placed_space space = arrangement.space(own);
-    const vector_tile_range tiles = arrangement.shown(own, space.matrix);
+    const vector_tile_range tiles = arrangement.shown(own, space);
     const uint at = places[index];
     const uint first = strip_rows[index];
     const uint count = strip_rows[index + 1U] - first;
@@ -404,7 +424,9 @@ struct Clip_cover {
         const vector_tile_range none{uint2(0U), uint2(0U)};
         const packed_float3x3 matrix{packed_float3(space.matrix[0]), packed_float3(space.matrix[1]), packed_float3(space.matrix[2])};
         const uint stroke = item.stroke;
-        const bool scaled = stroke != vector_none && arrangement.drawing.strokes()[stroke].space == vector_width_space_pixels && first_span == vector_none;
+        const vector_unit unit = stroke != vector_none ? arrangement.drawing.strokes()[stroke].unit : vector_unit_user;
+        const bool scaled = unit != vector_unit_user && unit != vector_unit_drawing && first_span == vector_none;
+        const float pixels = vector_length_in_pixels({1.0F, unit}, window.viewport);
         placed[at] = {
             matrix,
             packed_float4(space.tint),
@@ -415,8 +437,9 @@ struct Clip_cover {
             curves[index],
             fits ? tiles : none,
             arrangement.seed(own),
-            scaled ? Arrangement::plane_scale(space.matrix) : 1.0F,
+            (scaled ? Arrangement::plane_scale(space.matrix) : 1.0F) / pixels,
             first_span,
+            packed_float4(space.axes),
             own.copy
         };
         each(Steps<vector_window_tiles * vector_window_strips>(fits ? count : 0U), [&](const uint strip) { strips[first + strip] = {0U, 0U, 0, vector_none, at}; });
@@ -459,7 +482,7 @@ struct Clip_cover {
                 dashes,
                 rows.contour_of(curve),
                 curve,
-                outline.projection,
+                rows.frame(shape, rows.drawing.strokes()[item.stroke], window),
                 outline.region,
                 [&](const float2 range, const uint dash) { listed(at, curve, range, dash); });
         };
@@ -493,8 +516,9 @@ struct Clip_cover {
             piece.curve + 1U == contour.first_curve + contour.curve_count ? tracer.side(curve.end, float2(curves[contour.first_curve].start)) : void();
         };
         const auto stroked = [&] {
-            const device vector_width* const widths = rows.drawing.rows<vector_width>(rows.drawing.header().widths);
-            const Placed_stroke held = Placed_stroke::of(rows.source(shape, item.first_curve), rows.drawing.strokes()[item.stroke], widths, piece, outline.projection);
+            const device vector_station* const stations = rows.drawing.rows<vector_station>(rows.drawing.header().stations);
+            const Placed_stroke held =
+                Placed_stroke::of(rows.source(shape, item.first_curve), rows.drawing.strokes()[item.stroke], stations, piece, rows.frame(shape, rows.drawing.strokes()[item.stroke], window));
             Outline_tracer{held.frame.shown(), flatness, sink}.stroke(held, shape.seed, outline.region);
         };
         item.stroke != vector_none ? stroked() : filled();
@@ -531,9 +555,10 @@ struct Clip_cover {
             near ? stored() : void();
         };
         const auto stroked = [&] {
-            const device vector_width* const widths = rows.drawing.rows<vector_width>(rows.drawing.header().widths);
+            const device vector_station* const stations = rows.drawing.rows<vector_station>(rows.drawing.header().stations);
             const float flatness = metal::max(window.flatness, 1.0F / float(vector_pixel_steps));
-            const Placed_stroke held = Placed_stroke::of(rows.source(shape, item.first_curve), rows.drawing.strokes()[item.stroke], widths, piece, {transform(shape.matrix)}, true);
+            const Placed_stroke held =
+                Placed_stroke::of(rows.source(shape, item.first_curve), rows.drawing.strokes()[item.stroke], stations, piece, rows.frame(shape, rows.drawing.strokes()[item.stroke], window), true);
             Outline_tracer{held.frame.shown(), flatness, sink}.middle(held);
         };
         (seen && item.stroke != vector_none) ? stroked() : void();
