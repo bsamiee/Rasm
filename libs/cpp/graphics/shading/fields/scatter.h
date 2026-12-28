@@ -457,7 +457,7 @@ struct Facing {
 
     auto local(const float2 offset) const -> float2 {
         const float3 lifted(offset, -metal::dot(offset, lean) * metal::length(axis.xy) / metal::copysign(squeeze, axis.z));
-        return rotated(float4(-attitude.xyz, attitude.w), lifted).xy;
+        return shading::inverse_rotated(attitude, lifted).xy;
     }
 
     template <typename Distance>

@@ -293,6 +293,12 @@ static inline auto basis(const float3 direction, const float3 preferred = float3
     return metal::float3x3(tangent, metal::cross(axis, tangent), axis);
 }
 
+static inline auto inverse_rotated(const float4 turn, const float3 vector) -> float3 { return rotated(float4(-turn.xyz, turn.w), vector); }
+
+static inline auto quaternion_product(const float4 after, const float4 before) -> float4 {
+    return float4(after.w * before.xyz + before.w * after.xyz + metal::cross(after.xyz, before.xyz), after.w * before.w - metal::dot(after.xyz, before.xyz));
+}
+
 static inline auto cap_direction(const float2 bearing, const float offset) -> float3 { return float3(bearing * metal::sqrt(metal::max(0.0F, offset * (2.0F - offset))), 1.0F - offset); }
 
 static inline auto cone_sample(const metal::float3x3 frame, const float cosine, const float azimuth) -> float3 { return frame * cap_direction(bearing(math_tau * azimuth), 1.0F - cosine); }
