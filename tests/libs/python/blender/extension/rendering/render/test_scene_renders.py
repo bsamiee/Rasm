@@ -74,6 +74,7 @@ def test_one_camera_leaves_markers_bound(lit_scene: bpy.types.Scene) -> None:
         lit_scene.collection.objects.link(camera)
     marker = lit_scene.timeline_markers.new("Shot", frame=1)
     marker.camera = marked
+    lit_scene.camera = own
 
     (file,) = settled(render(lit_scene, RenderCall(write=True, camera=away.name), namespace="probe"))
 

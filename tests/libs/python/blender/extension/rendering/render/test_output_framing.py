@@ -194,6 +194,7 @@ def test_compositor_capacity_enforces_device_limit(camera_scene: bpy.types.Scene
     render = camera_scene.render
     render.compositor_device, render.resolution_y, render.resolution_percentage = device, 32, 100
     plain, region = Framing.of(render), Rectangle(right=0.5)
+    add_file_output(camera_scene, tmp_path)
 
     def compare_limits(device_limit: int, final_limit: int) -> None:
         settled(preflight(camera_scene, framing=replace(plain, resolution_x=device_limit)))
@@ -209,7 +210,6 @@ def test_compositor_capacity_enforces_device_limit(camera_scene: bpy.types.Scene
             device_limit = gpu.capabilities.max_texture_size_get()
             native_gpu_final_limit = 8192
             compare_limits(device_limit, min(device_limit, native_gpu_final_limit))
-            add_file_output(camera_scene, tmp_path)
             render.resolution_x = native_gpu_final_limit + 1
             render.use_border = render.use_crop_to_border = True
             render.border_max_x = region.right
