@@ -26,7 +26,7 @@ public sealed record RigMatch {
     public Option<double> Rim { get; init; } = Some(0d);
     public Option<double> Ambient { get; init; } = Some(0d);
 
-    public Fin<Seq<RigLight>> Arranged(MeasuredValue.Lighting reading) {
+    public Fin<Seq<RigLight>> Arranged(MeasuredLighting reading) {
         (double turn, double rise) = (90d * reading.Direction.X, 90d * reading.Direction.Y);
         double hardness = reading.Hardness;
         Angle width = Angle.FromRadians(Quantities.Exact(double.Max(s_solarWidth, 2d * double.Atan2(Softness * float.Max(0f, reading.Ratio), hardness))));
@@ -42,7 +42,7 @@ public sealed record RigMatch {
             .Traverse(static lamp => lamp).As();
     }
 
-    private Option<Fin<RigLight>> Sky(MeasuredValue.Lighting reading)
+    private Option<Fin<RigLight>> Sky(MeasuredLighting reading)
         => from stops in Ambient
            let share = float.Log2(Peak(reading.AmbientColor) / Peak(reading.KeyColor))
            where float.IsFinite(share)

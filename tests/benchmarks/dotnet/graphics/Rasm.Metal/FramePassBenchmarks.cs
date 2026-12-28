@@ -6,6 +6,7 @@ using MetalPerformanceShaders;
 using Rasm.Benchmarking;
 using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Pictures;
@@ -38,7 +39,7 @@ public abstract class FramePassBenchmarks {
 
     private protected PixelExtent Extent { get; private set; } = PixelExtent.Reference;
     private protected virtual PixelExtent Output => Extent;
-    private protected virtual Seq<Picture.Measured> Readings => [];
+    private protected virtual Reading<Unit> Readings => Reading.Pure(unit).As();
     private protected virtual bool ReusesSource => false;
     private protected virtual bool Approximate => false;
     private protected abstract int ExpectedStages { get; }
@@ -52,7 +53,7 @@ public abstract class FramePassBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         Extent = Plates.Extent(PictureSize.FullHd);
-        _readings = Readings;
+        _readings = Readings.Measured;
         EnvIO scope = EnvIO.New(token: CancellationToken.None);
         _scope = scope;
         try {
@@ -91,7 +92,7 @@ public abstract class FramePassBenchmarks {
                 _ = Finished(buffer);
                 MetalGpuDiagnoser.ExpectCommandBuffers();
                 DigestValidator.RequireEqual(nameof(ExpectedStages), ExpectedStages, Volatile.Read(ref observedStages));
-                DigestValidator.Require(nameof(Readings), _readings.IsEmpty || MetalRenderer.Measured(buffer).ThrowIfFail().Count == _readings.Count);
+                DigestValidator.Require(nameof(Readings), MetalRenderer.Measured(buffer, Readings).IsSucc);
                 Vector4[] pixels = ReadPixels(textures.Write);
                 RequireResult(textures, pixels);
                 _ = Equivalent(slot).Iter(reference => {

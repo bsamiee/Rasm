@@ -29,7 +29,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private readonly PacedQueue _queue;
     private readonly List<IO<Unit>> _completions = [];
     private readonly List<(IMTLCommandBuffer Buffer, TaskCompletionSource<Fin<Unit>> Completion)> _segments = [];
-    private readonly Dictionary<NativeHandle, (Seq<Picture.Measured> Readings, IMTLBuffer Shared, Either<Scope.Histogram, PixelExtent> Layout)> _readings = [];
+    private readonly Dictionary<NativeHandle, (Seq<Picture.Measured> Readings, IMTLBuffer Shared, Either<HistogramScale, PixelExtent> Layout)> _readings = [];
     private readonly TaskCompletionSource<Fin<Unit>> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly System.Collections.Generic.HashSet<(IMTLResource Resource, bool Written)[]> _touched = [];
     private IMTLComputeCommandEncoder? _dispatching;
@@ -132,15 +132,15 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     // --- [READINGS]
 
-    internal IO<IMTLBuffer> Histogram(MPSImage target, Scope.Histogram histogram)
-        => Shared(target.Texture.Device, (nuint)histogram.Bins * (nuint)histogram.Planes * sizeof(uint))
+    internal IO<IMTLBuffer> Histogram(MPSImage target, HistogramScale scale)
+        => Shared(target.Texture.Device, (nuint)scale.Bins * (nuint)HistogramScale.Planes * sizeof(uint))
             .Map(buffer => {
-                _readings[target.Handle] = ([], buffer, histogram);
+                _readings[target.Handle] = ([], buffer, scale);
                 return buffer;
             }).BracketFail();
 
     internal IO<Unit> Reading(Picture.Measured reading, MPSImage source)
-        => IO.lift(() => source.Handle).Bind(handle => _readings.TryGetValue(handle, out (Seq<Picture.Measured> Readings, IMTLBuffer Shared, Either<Scope.Histogram, PixelExtent> Layout) held)
+        => IO.lift(() => source.Handle).Bind(handle => _readings.TryGetValue(handle, out (Seq<Picture.Measured> Readings, IMTLBuffer Shared, Either<HistogramScale, PixelExtent> Layout) held)
             ? IO.lift(() => ignore(_readings[handle] = held with { Readings = held.Readings.Add(reading) }))
             : Copied(source.Texture).Map(copy => ignore(_readings[handle] = ([reading], copy.Shared, copy.Extent))).BracketFail());
 
@@ -153,14 +153,20 @@ internal sealed class CommandStream : MPSCommandBuffer {
            from copied in Blit(blit => blit.CopyFromTexture(source, 0, 0, default, new MTLSize(extent.Width, extent.Height, 1), shared, 0, row, 0))
            select (shared, extent);
 
-    internal Fin<HashMap<Picture.Measured, MeasuredValue>> Measured()
-        => Outcome(this).Bind(_ => toSeq(_readings.Values).Filter(static held => !held.Readings.IsEmpty).Traverse(static held => Read(held.Readings, held.Shared, held.Layout))
-            .As().Map(static values => toHashMap(values.Flatten())));
+    internal Fin<T> Measured<T>(Reading<T> reading)
+        => from done in Outcome(this)
+           from values in toSeq(_readings.Values)
+               .Map(held => held with { Readings = held.Readings.Filter(request => reading.Measured.Exists(wanted => ReferenceEquals(wanted, request))).Strict() })
+               .Filter(static held => !held.Readings.IsEmpty)
+               .Traverse(static held => Read(held.Readings, held.Shared, held.Layout)).As()
+           let found = toHashMap(values.Flatten())
+           from value in reading.From(found.Find)
+           select value;
 
-    private static Fin<Seq<(Picture.Measured, MeasuredValue)>> Read(Seq<Picture.Measured> readings, IMTLBuffer buffer, Either<Scope.Histogram, PixelExtent> layout)
+    private static Fin<Seq<(Picture.Measured, object)>> Read(Seq<Picture.Measured> readings, IMTLBuffer buffer, Either<HistogramScale, PixelExtent> layout)
         => layout.Match(
-            Left: histogram => {
-                MeasuredValue value = Statistics.Histogram(buffer, histogram);
+            Left: scale => {
+                object value = Statistics.Histogram(buffer, scale);
                 return readings.Map(reading => (reading, value)).Strict();
             },
             Right: extent => {

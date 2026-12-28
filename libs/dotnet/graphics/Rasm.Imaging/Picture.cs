@@ -121,11 +121,16 @@ public closed class Picture {
     public Picture Converted(ColorEncoding source, ColorEncoding target)
         => source == target ? this : new Point(this, source.To(target)) { Encoding = target };
 
+    public Reading<T> Read<T>(IMeasurement<T> measurement) where T : notnull {
+        Measured request = measurement.Of(this);
+        return new([request], found => found(request).Bind(static value => value is T held ? Some(held) : None).ToFin(Fault.Of(ImagingReason.Missing, request.Measurement)));
+    }
+
     public static Fin<Picture> Table(ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).Map(Of);
 
     public PixelContent Content
         => this switch {
-            Frame or Kernel or Measured { Measurement: Measurement.Scope } => s_colors,
+            Frame or Kernel or Measured { Measurement: Measurement.Scope or Measurement.Histogram } => s_colors,
             Measured => s_values,
             Guide guide => guide.Role.IsColor ? s_colors : s_values,
             Image image => image.Source switch {

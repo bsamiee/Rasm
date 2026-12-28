@@ -68,7 +68,7 @@ internal static class RenderPicture {
                 CompareSide.Prior => workspace.Picture.RegisteredPrevious.Map<FramePicture>(static prior => prior),
                 CompareSide.Channel channel => Some<FramePicture>(channel.Source),
                 CompareSide.Model => None,
-            }, crop: crop, output: Some(ColorEncoding.Srgb))).Map(static ran => ran.Picture),
+            }, crop: crop, output: Some(ColorEncoding.Srgb))),
             PictureKind.Isolated isolated => IO.lift(AvailableGrade(frame, isolated.Stack)).Bind(grade =>
                 frame.Run(graph => Isolated(graph, isolated), grade, extent, crop: crop, needs: isolated.Mask.Needs)).Map(static ran => ran.Picture),
             PictureKind.Film film => Differenced(cache, workspace.Picture, frame, film, extent,
@@ -101,7 +101,7 @@ internal static class RenderPicture {
 
     private static IO<TextureLease> Displayed(GradedFrame frame, EffectChain stack, PixelExtent extent, Option<Rectangle> crop = default)
         => IO.lift(AvailableGrade(frame, stack)).Bind(grade => frame.Run(grade, extent, crop: crop,
-            output: Some(ColorEncoding.Srgb))).Map(static ran => ran.Picture);
+            output: Some(ColorEncoding.Srgb)));
 
     internal static IO<CameraFrame> Styled(Workspace workspace, CameraView camera, ViewportComparison comparison, ViewportStyleChoice choice, Size size)
         => IO.lift((PixelExtent.Validated(camera.Pixels.Width, camera.Pixels.Height), PixelExtent.Validated(size.Width, size.Height))
@@ -121,7 +121,7 @@ internal static class RenderPicture {
                select uploaded)
            select new CameraFrame(texture) { ColorSpace = Some(s_srgb) };
 
-    public static IO<(Rasm.Skia.Media.ImageSource Image, MeasuredValue.Reach Reach)> Film(PictureCache cache,
+    public static IO<(Rasm.Skia.Media.ImageSource Image, DifferenceReach Reach)> Film(PictureCache cache,
         Workspace workspace, Effect effect, DifferenceGain gain, bool lightTheme, SKSizeI size)
         => from frame in IO.lift(workspace.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
@@ -198,17 +198,14 @@ internal static class RenderPicture {
     // --- [RENDERING]
 
     private static IO<T> Differenced<T>(PictureCache cache, PictureReading picture, GradedFrame frame, PictureKind.Film film, PixelExtent extent,
-        Func<TextureLease, MeasuredValue.Reach, IO<T>> read, Option<UnitRect> crop = default) {
+        Func<TextureLease, DifferenceReach, IO<T>> read, Option<UnitRect> crop = default) {
         PictureKey key = new(picture.SourceId, picture.Revision, film, crop.IfNone(s_whole), extent);
         return cache.Film(key, () => IO.lift(AvailableGrade(frame, film.Stack))
                 .Bind(grade => frame.Proxy(ProxySide, proxy => proxy.Run(graph => Difference(graph, film, proxy.Extent), grade, extent,
-                    crop: (crop || (extent == proxy.Extent ? None : Some(s_whole))).Map(area => Pixels(proxy.Extent, area)))))
-                .Bind(ran => Scopes.Transfer(IO.pure(ran.Picture), lease =>
-                    IO.lift(ran.Measured.Find(ran.Value).Bind(static value => value is MeasuredValue.Reach reach ? Some(reach) : None)
-                        .ToFin(Fault.Of(RhinoReason.Missing, ran.Value.Measurement)).Map(reach => (lease, reach))))), read);
+                    crop: (crop || (extent == proxy.Extent ? None : Some(s_whole))).Map(area => Pixels(proxy.Extent, area))))), read);
     }
 
-    private static Fin<(Picture Output, Seq<Picture.Measured> Readings, Picture.Measured Value)> Difference(EffectGraph graph, PictureKind.Film film, PixelExtent extent)
+    private static Fin<(Picture Output, Reading<DifferenceReach> Reading)> Difference(EffectGraph graph, PictureKind.Film film, PixelExtent extent)
         => graph.Without(film.Effect).Map(bypassed => {
             Picture after = Display(graph);
             Picture before = ReferenceEquals(graph.Root, bypassed.Root) && graph.Context.Encoding == bypassed.Context.Encoding ? after : Display(bypassed);
@@ -220,14 +217,13 @@ internal static class RenderPicture {
                 DifferenceGain.Fixed => new(before, ReachQuantile, Analysis: Some(extent.Fitted(film.Analysis.IfNone(extent)))),
                 DifferenceGain.Scaled scaled => new(before, scaled.Quantile, scaled.Window, scaled.Analysis, scaled.Interior),
             };
-            Picture.Measured measured = new(after, reach);
             return ((Picture)new Picture.Positional(after, new PositionalOperation.Difference(before, gain,
-                (film.LightTheme ? 150f : 112f) / byte.MaxValue, Some(s_filmAlpha))), Seq(measured), measured);
+                (film.LightTheme ? 150f : 112f) / byte.MaxValue, Some(s_filmAlpha))), after.Read(reach));
 
             static Picture Display(EffectGraph picture) => new Picture.Retained(picture.Root.Converted(picture.Context.Encoding, ColorEncoding.Srgb));
         });
 
-    private static Fin<(Picture Output, Seq<Picture.Measured> Readings, Unit Value)> Contours(EffectGraph graph, PictureKind.Stops stops) {
+    private static Fin<(Picture Output, Reading<Unit> Reading)> Contours(EffectGraph graph, PictureKind.Stops stops) {
         EffectContext context = graph.Context.Shown(DisplayDevice.Srgb);
         (Picture light, EffectContext scene) = graph.LightStep;
         Picture basePicture = graph.Root.Converted(graph.Context.Encoding, context.Encoding);
@@ -236,10 +232,10 @@ internal static class RenderPicture {
             Saturation: 0.35f, Dim: 0.82f, LineWidth: 0.62f, ZeroWidth: 1.05f, LineOpacity: 0.86f, HatchPitch: 9f, BurnOpacity: 0.55f,
             BurnStops: Some(stops.BurnStops)) {
             Hatch = HatchGeometry.Default with { Normal = UnitsNet.Angle.FromDegrees(-45d), Duty = Fraction.Clamped(0.29f), FilterWidth = 1f },
-        }), Seq<Picture.Measured>(), unit);
+        }), Reading.Pure(unit).As());
     }
 
-    private static Fin<(Picture Output, Seq<Picture.Measured> Readings, Unit Value)> Isolated(EffectGraph graph, PictureKind.Isolated isolated) {
+    private static Fin<(Picture Output, Reading<Unit> Reading)> Isolated(EffectGraph graph, PictureKind.Isolated isolated) {
         Picture original = graph.Steps.Head.Map(static step => step.Input).IfNone(graph.Root);
         Option<EffectStep> previous = isolated.Effect.Bind(id => {
             HashSet<Guid> earlier = toHashSet(isolated.Stack.Effects.TakeWhile(effect => effect.Id != id).Map(static effect => effect.Id));
@@ -249,7 +245,7 @@ internal static class RenderPicture {
             .Map(mask => (mask.Fold(graph.Root, (root, plane) => new Picture.Positional(root, new PositionalOperation.Isolation(
                 plane, graph.Context.Working, graph.Context.Encoded(isolated.Outline), isolated.DimOutside ? 0.45f : 1f,
                 isolated.DimOutside ? 0.48f : 1f, LineWidth: 1.1f, OutlineOpacity: 0.95f, isolated.Hatch)))
-                .Converted(graph.Context.Encoding, ColorEncoding.Srgb), Seq<Picture.Measured>(), unit));
+                .Converted(graph.Context.Encoding, ColorEncoding.Srgb), Reading.Pure(unit).As()));
     }
 
     internal static Fin<EffectChain> AvailableGrade(GradedFrame frame, EffectChain stack) {
@@ -261,8 +257,7 @@ internal static class RenderPicture {
 
     private static IO<TextureLease> Proxy(GradedFrame frame, EffectChain chain, Option<UnitRect> crop, PixelExtent extent)
         => IO.lift(AvailableGrade(frame, chain)).Bind(grade => frame.Proxy(ProxySide, proxy =>
-            proxy.Run(grade, extent, crop: crop.Map(area => Pixels(proxy.Extent, area)), output: Some(ColorEncoding.Srgb))
-                .Map(static ran => ran.Picture)));
+            proxy.Run(grade, extent, crop: crop.Map(area => Pixels(proxy.Extent, area)), output: Some(ColorEncoding.Srgb))));
 
     private static IO<TextureLease> Native(GradedFrame frame, EffectChain chain, UnitRect crop, PixelExtent extent) {
         Rectangle area = Pixels(frame.Extent, crop);
@@ -270,7 +265,7 @@ internal static class RenderPicture {
         Rectangle padded = Rectangle.Intersect(new Rectangle(0, 0, frame.Extent.Width, frame.Extent.Height), Rectangle.Inflate(area, pad, pad));
         Rectangle inner = new(area.X - padded.X, area.Y - padded.Y, area.Width, area.Height);
         return IO.lift(AvailableGrade(frame, chain)).Bind(grade => frame.Run<Unit>(static graph =>
-                (graph.Root.Converted(graph.Context.Encoding, ColorEncoding.Srgb), Seq<Picture.Measured>(), unit),
+                (graph.Root.Converted(graph.Context.Encoding, ColorEncoding.Srgb), Reading.Pure(unit).As()),
                 grade, extent, crop: Some(inner), window: Some(padded)))
             .Map(static ran => ran.Picture);
     }

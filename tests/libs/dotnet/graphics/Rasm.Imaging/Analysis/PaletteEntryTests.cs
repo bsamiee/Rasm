@@ -1,6 +1,5 @@
 using System.Numerics;
 using CsCheck;
-using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Testing;
@@ -10,7 +9,7 @@ namespace Rasm.Imaging.Tests.Analysis;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class LightingReadingTests {
+public sealed class PaletteEntryTests {
     [Fact]
     public void SplittingALightIntoExposuresPreservesItsTotalShareAndRank()
         => Gen.Int[-6, 6].Select(Gen.Int[1, 7]).Sample(static sample => {

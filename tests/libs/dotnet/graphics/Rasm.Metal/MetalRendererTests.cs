@@ -172,19 +172,18 @@ public sealed class MetalRendererTests(TestHost host) {
             : new Vector4(0.25f, 0.25f, 0.25f, 1f));
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, source);
         using IMTLTexture output = TextureSamples.Texture(host.Device, extent, new Vector4[source.Length]);
-        Measurement meter = new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb);
+        Measurement.Luminance meter = new(FrameStatistic.MeanColor, Gamut.StandardRgb);
         Picture.Frame frame = new();
         Picture exposed = frame.Exposed(2f);
-        Picture.Measured before = new(frame, meter);
-        Picture.Measured after = new(exposed, meter);
+        Reading<(Vector4 Before, Vector4 After)> reading = (frame.Read(meter), exposed.Read(meter)).Apply(static (before, after) => (Before: before, After: after)).As();
         MetalRenderer renderer = await MetalRenderer.For(host.Device).RunAsync(token);
-        using MPSCommandBuffer command = await renderer.Encode(exposed.Exposed(-1f), new FrameTextures(input, output, []), readings: [before, after]).RunAsync(token);
+        using MPSCommandBuffer command = await renderer.Encode(exposed.Exposed(-1f), new FrameTextures(input, output, []), readings: reading.Measured).RunAsync(token);
 
         _ = await MetalRenderer.Completed(command).RunAsync(token);
-        HashMap<Picture.Measured, MeasuredValue> readings = MetalRenderer.Measured(command).ThrowIfFail();
+        (Vector4 before, Vector4 after) = MetalRenderer.Measured(command, reading).ThrowIfFail();
 
-        Assert.Equal(0.1875f, Assert.IsType<MeasuredValue.Statistic>(readings[before]).Value.X, 1e-5f);
-        Assert.Equal(0.75f, Assert.IsType<MeasuredValue.Statistic>(readings[after]).Value.X, 1e-5f);
+        Assert.Equal(0.1875f, before.X, 1e-5f);
+        Assert.Equal(0.75f, after.X, 1e-5f);
     }
 
     [Fact]

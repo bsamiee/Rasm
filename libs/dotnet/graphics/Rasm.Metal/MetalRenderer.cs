@@ -149,9 +149,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     public static IO<Unit> Completed(IMTLCommandBuffer command)
         => IO.liftAsync(environment => CommandStream.SubmitAsync(command, environment.Token)).Bind(static outcome => IO.lift(outcome));
 
-    public static Fin<HashMap<Picture.Measured, MeasuredValue>> Measured(MPSCommandBuffer encoded)
+    public static Fin<T> Measured<T>(MPSCommandBuffer encoded, Reading<T> reading)
         => encoded switch {
-            CommandStream stream => stream.Measured(),
+            CommandStream stream => stream.Measured(reading),
             _ => Fault.Of(MetalReason.Missing, encoded.GetType()),
         };
 
@@ -257,11 +257,10 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     public IO<PixelFrame> Rendered(Picture picture, FramePixels frame)
         => ReadBack(picture, frame).Bind(read => IO.lift(Fault.Unless(read.Extent == frame.Extent, MetalReason.Mismatch, (read.Extent, frame.Extent)).Map(_ => read)));
 
-    public IO<MeasuredValue> Measured(Picture picture, Measurement measurement) {
-        Picture.Measured reading = new(picture, measurement);
-        return Read(reading, None, [reading], static (_, _) => IO.pure(unit),
-            (buffer, _) => IO.lift(() => buffer.Measured().Map(values => values[reading])));
-    }
+    public IO<T> Measured<T>(Reading<T> reading)
+        => reading.Measured.Head.Match(
+            Some: root => Read(root, None, reading.Measured, static (_, _) => IO.pure(unit), (buffer, _) => IO.lift(() => buffer.Measured(reading))),
+            None: () => IO.lift(reading.From(static _ => None)));
 
     public IO<PixelFrame> ReadBack(Picture pass, Option<FramePixels> supplied = default)
         => Read(pass, supplied, [], static (stream, root) => stream.Copied(root),

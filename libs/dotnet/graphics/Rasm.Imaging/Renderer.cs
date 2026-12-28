@@ -12,7 +12,8 @@ public interface IRenderer {
 
     public IO<PixelFrame> Rendered(Picture picture, FramePixels frame);
 
-    public IO<MeasuredValue> Measured(Picture picture, Measurement measurement);
+    [Description("Takes every measurement of the reading in one pass")]
+    public IO<T> Measured<T>(Reading<T> reading);
 }
 
 public sealed record FramePixels(PixelExtent Extent) {

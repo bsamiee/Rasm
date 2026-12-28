@@ -77,12 +77,12 @@ public class PictureGraphBenchmarks {
     private static (Picture Root, Seq<Picture.Measured> Readings) RetainedLook(int stages) {
         EffectContext context = new(PixelExtent.Reference, Gamut.Acescg, DisplayDevice.DisplayP3) { Depth = OutputDepth.UInt8 };
         Picture root = Plates.Look(stages).Graph(new Picture.Frame(), context, EffectFiles.Create()).Run().Root;
-        Scope.Histogram histogram = Scope.Histogram.Validated(binsPerStop: 16, topStop: 8, Gamut.Acescg).ThrowIfFail();
+        HistogramScale scale = HistogramScale.Highlights.Validated(binsPerStop: 16, topStop: 8, Gamut.Acescg).ThrowIfFail();
         Seq<Picture.Measured> readings = [
             new(root, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.Acescg)),
             new(root, new Measurement.Percentiles(0.01f, 0.99f, Gamut.Acescg)),
             new(root, new Measurement.Clipping(new LevelRange(0.01f, 0.99f))),
-            new(root, new Measurement.Scope(histogram)),
+            new(root, new Measurement.Histogram(scale)),
         ];
         return (root, readings);
     }

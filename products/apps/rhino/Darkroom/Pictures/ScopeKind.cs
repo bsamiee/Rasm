@@ -1,3 +1,4 @@
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Skia.Plotting;
@@ -21,16 +22,17 @@ internal sealed partial class ScopeKind {
     internal static AxisRange HistogramStops { get; } = AxisRange.Validated(Stops.Low, 16f).ThrowIfFail();
     internal static int VisibleBins { get; } = Count(Stops);
 
-    public static readonly ScopeKind Histogram = new(static working => Rasm.Imaging.Analysis.Scope.Histogram.Validated(Count(HistogramStops),
-        HistogramStops.Low, HistogramStops.High, working).Map(static Rasm.Imaging.Analysis.Scope (scope) => scope));
-    public static readonly ScopeKind Waveform = new(static working => s_plot.Map(plot => (Rasm.Imaging.Analysis.Scope)new Rasm.Imaging.Analysis.Scope.Waveform(plot, working)));
-    public static readonly ScopeKind Vectorscope = new(static _ => s_plot.Bind(static plot => Rasm.Imaging.Analysis.Scope.Vectorscope.Validated(plot,
-        YbrConfiguration.Rec709, magnification: 1f)).Map(static Rasm.Imaging.Analysis.Scope (scope) => scope));
-    public static readonly ScopeKind Chromaticity = new(static working => s_plot.Map(plot =>
-        (Rasm.Imaging.Analysis.Scope)new Rasm.Imaging.Analysis.Scope.Chromaticity(plot, new ColorEncoding(working, new Transfer.Linear()))));
+    public static readonly ScopeKind Histogram = new(static _ => Option<VideoScope>.None);
+    public static readonly ScopeKind Waveform = new(static working => s_plot.Map(plot => Some<VideoScope>(new VideoScope.Waveform(plot, working))));
+    public static readonly ScopeKind Vectorscope = new(static _ => s_plot.Bind(static plot => VideoScope.Vectorscope.Validated(plot, YbrConfiguration.Rec709, magnification: 1f))
+        .Map(static scope => Some<VideoScope>(scope)));
+    public static readonly ScopeKind Chromaticity = new(static working => s_plot.Map(plot => Some<VideoScope>(new VideoScope.Chromaticity(plot, ColorEncoding.Linear(working)))));
 
     [UseDelegateFromConstructor]
-    public partial Fin<Rasm.Imaging.Analysis.Scope> Scoped(Gamut working);
+    public partial Fin<Option<VideoScope>> Scoped(Gamut working);
+
+    internal static Fin<HistogramScale.Exposure> Binned(Gamut working)
+        => HistogramScale.Exposure.Validated(Count(HistogramStops), new LevelRange(HistogramStops.Low, HistogramStops.High), working);
 
     private static int Count(AxisRange range) => int.CreateChecked(range.Span * BinsPerStop);
 }

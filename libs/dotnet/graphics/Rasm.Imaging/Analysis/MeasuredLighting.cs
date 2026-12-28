@@ -1,6 +1,6 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Pixels;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Analysis;
@@ -17,7 +17,7 @@ public sealed partial class LightingKey {
     private readonly float _maximumRatio;
     private readonly float _maximumSplit;
 
-    internal bool Holds(MeasuredValue.Lighting measured) => measured.MeanLuminance >= _minimumMean && measured.Ratio <= _maximumRatio && measured.Split <= _maximumSplit;
+    internal bool Holds(MeasuredLighting lighting) => lighting.MeanLuminance >= _minimumMean && lighting.Ratio <= _maximumRatio && lighting.Split <= _maximumSplit;
 }
 
 public sealed record PaletteEntry(Vector3 Color, Vector2 Position, float Share) {
@@ -42,14 +42,14 @@ public sealed record PaletteEntry(Vector3 Color, Vector2 Position, float Share) 
             .OrderByDescending(static entry => entry.Share));
 }
 
-public sealed record LightingReading {
-    public LightingKey Key { get; }
-    public Seq<PaletteEntry> Gels { get; }
+public sealed record MeasuredLighting(
+    Vector3 KeyColor, Vector3 FillColor, Vector3 AmbientColor, float Ratio, float Range, float MeteredExposure, float MeanLuminance,
+    Vector2 Direction, float Hardness, float Split, bool Backlit, Seq<PaletteEntry> Clusters) {
+    public LightingKey Key => toSeq(LightingKey.Items).Find(key => key.Holds(this)).IfNone(LightingKey.LowKey);
 
-    public LightingReading(MeasuredValue.Lighting measured)
-        => (Key, Gels) = (
-            toSeq(LightingKey.Items).Find(key => key.Holds(measured)).IfNone(LightingKey.LowKey),
-            toSeq(measured.Clusters.Take(2)
-                .Filter(static entry => new Unicolour(ColourSpace.Rgb, entry.Color.X, entry.Color.Y, entry.Color.Z).Hsb.S >= 0.18d)
-                .OrderByDescending(entry => Vector2.Dot(entry.Position * new Vector2(1f, -1f), measured.Direction))));
+    [Description("Colored lights among the two widest clusters, the one on the key's side first")]
+    public Seq<PaletteEntry> Gels
+        => toSeq(Clusters.Take(2)
+            .Filter(static entry => new Unicolour(ColourSpace.Rgb, entry.Color.X, entry.Color.Y, entry.Color.Z).Hsb.S >= 0.18d)
+            .OrderByDescending(entry => Vector2.Dot(entry.Position * new Vector2(1f, -1f), Direction)));
 }

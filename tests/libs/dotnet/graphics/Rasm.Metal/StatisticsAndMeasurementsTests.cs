@@ -32,10 +32,9 @@ public sealed class StatisticsAndMeasurementsTests {
         Vector4[] pixels = [new(new Vector3(0.125f), 0.5f), new(new Vector3(0.5f), 1f), Vector4.Zero, new(new Vector3(0.5f), 0.25f)];
         Picture source = TextureSamples.Pass(pixels, extent);
 
-        MeasuredValue.Statistic measured = Assert.IsType<MeasuredValue.Statistic>(
-            TestHost.Renderer.Measured(source, new Measurement.Luminance(statistic, Gamut.StandardRgb)).Run());
+        Vector4 measured = TestHost.Renderer.Measured(source.Read(new Measurement.Luminance(statistic, Gamut.StandardRgb))).Run();
 
-        Assert.Equal(expected, measured.Value.X, 1e-5f);
+        Assert.Equal(expected, measured.X, 1e-5f);
     }
 
     public static TheoryData<FrameStatistic, float[], float> OneSidedLevels { get; } = new() {
@@ -49,10 +48,9 @@ public sealed class StatisticsAndMeasurementsTests {
         PixelExtent extent = PixelExtent.Validated(3, 1).ThrowIfFail();
         Picture source = TextureSamples.Pass([new(new Vector3(levels[0]), 1f), Vector4.Zero, new(new Vector3(levels[1]), 1f)], extent);
 
-        MeasuredValue.Statistic measured = Assert.IsType<MeasuredValue.Statistic>(
-            TestHost.Renderer.Measured(source, new Measurement.Luminance(statistic, Gamut.StandardRgb)).Run());
+        Vector4 measured = TestHost.Renderer.Measured(source.Read(new Measurement.Luminance(statistic, Gamut.StandardRgb))).Run();
 
-        Assert.Equal(expected, measured.Value.X, 1e-5f);
+        Assert.Equal(expected, measured.X, 1e-5f);
     }
 
     [Fact]
@@ -61,10 +59,9 @@ public sealed class StatisticsAndMeasurementsTests {
         Vector4[] pixels = [new(0.25f, 0.125f, 0.0625f, 0.5f), Vector4.Zero, new(0.25f, 0.75f, 1f, 1f)];
         Picture source = TextureSamples.Pass(pixels, extent);
 
-        MeasuredValue.Statistic measured = Assert.IsType<MeasuredValue.Statistic>(
-            TestHost.Renderer.Measured(source, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb)).Run());
+        Vector4 measured = TestHost.Renderer.Measured(source.Read(new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb))).Run();
 
-        Expect.Close(new Vector3(0.375f, 0.5f, 0.5625f), measured.Value.AsVector3(), 1e-5);
+        Expect.Close(new Vector3(0.375f, 0.5f, 0.5625f), measured.AsVector3(), 1e-5);
     }
 
     [Fact]
@@ -72,7 +69,7 @@ public sealed class StatisticsAndMeasurementsTests {
         PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
         Picture source = TextureSamples.Pass([Vector4.Zero, Vector4.Zero, Vector4.Zero, Vector4.Zero], extent);
 
-        _ = await Expect.FailReasonAsync(TestHost.Renderer.Measured(source, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb)), ImagingReason.NoSamples);
+        _ = await Expect.FailReasonAsync(TestHost.Renderer.Measured(source.Read(new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb))), ImagingReason.NoSamples);
     }
 
     [Fact]
@@ -84,8 +81,7 @@ public sealed class StatisticsAndMeasurementsTests {
         ];
         Picture source = TextureSamples.Pass(pixels, extent);
 
-        MeasuredValue.Clipped measured = Assert.IsType<MeasuredValue.Clipped>(
-            TestHost.Renderer.Measured(source, new Measurement.Clipping(new LevelRange(0.25f, 0.75f))).Run());
+        ClippedPixels measured = TestHost.Renderer.Measured(source.Read(new Measurement.Clipping(new LevelRange(0.25f, 0.75f)))).Run();
 
         Assert.Equal([1, 2, 0], [.. measured.Below]);
         Assert.Equal([2, 2, 3], [.. measured.Above]);
@@ -103,8 +99,7 @@ public sealed class StatisticsAndMeasurementsTests {
             new(0.25f, 0.125f, 0.5f, 0.5f), new(0f, 0.5f, 0f, 1f), new(0.25f, 0.25f, 0.25f, 1f), new(0.25f, 0f, 0.5f, 0f),
         ], extent);
 
-        MeasuredValue.Comparison difference = Assert.IsType<MeasuredValue.Comparison>(
-            TestHost.Renderer.Measured(source, new Measurement.Comparison(reference)).Run());
+        PictureComparison difference = TestHost.Renderer.Measured(source.Read(new Measurement.Comparison(reference))).Run();
 
         Assert.Equal(10d * double.Log10(32d / 3d), difference.Psnr, 1e-5d);
         Assert.Equal(Some(0.6d), difference.Nrmse.Map(static error => double.Round(error, 6, MidpointRounding.ToEven)));
@@ -124,10 +119,9 @@ public sealed class StatisticsAndMeasurementsTests {
         });
         Picture source = TextureSamples.Pass(pixels, extent);
 
-        MeasuredValue.Palette measured = Assert.IsType<MeasuredValue.Palette>(
-            TestHost.Renderer.Measured(source, new Measurement.Palette(2, None, Gamut.StandardRgb)).Run());
+        Seq<PaletteEntry> measured = TestHost.Renderer.Measured(source.Read(new Measurement.Palette(2, None, Gamut.StandardRgb))).Run();
 
-        Assert.Collection(measured.Entries.OrderBy(static entry => entry.Share),
+        Assert.Collection(measured.OrderBy(static entry => entry.Share),
             static red => {
                 Assert.Equal(0.25f, red.Share, 1e-4f);
                 Expect.Close(Vector3.UnitX, red.Color, 1e-4);
@@ -149,7 +143,7 @@ public sealed class StatisticsAndMeasurementsTests {
         Picture source = TextureSamples.Pass(pixels, extent);
         Metering meter = Metering.Validated(0f, 1f, 0f, new Vector2(0.5f), new Vector2(right, bottom)).ThrowIfFail();
 
-        _ = await Expect.FailReasonAsync(TestHost.Renderer.Measured(source, new Measurement.Metering(meter, Gamut.StandardRgb)), ImagingReason.NoSamples);
+        _ = await Expect.FailReasonAsync(TestHost.Renderer.Measured(source.Read(new Measurement.Metering(meter, Gamut.StandardRgb))), ImagingReason.NoSamples);
     }
 
     [Fact]
@@ -159,9 +153,9 @@ public sealed class StatisticsAndMeasurementsTests {
         Picture source = TextureSamples.Pass(pixels, extent);
         Metering meter = Metering.Validated(0f, 1f, 0f, new Vector2(0.5f), new Vector2(0.625f)).ThrowIfFail();
 
-        MeasuredValue.Stops measured = Assert.IsType<MeasuredValue.Stops>(TestHost.Renderer.Measured(source, new Measurement.Metering(meter, Gamut.StandardRgb)).Run());
+        float measured = TestHost.Renderer.Measured(source.Read(new Measurement.Metering(meter, Gamut.StandardRgb))).Run();
 
-        Assert.Equal(-1f, measured.Value, 1e-5f);
+        Assert.Equal(-1f, measured, 1e-5f);
     }
 
     [Fact]
@@ -171,10 +165,9 @@ public sealed class StatisticsAndMeasurementsTests {
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => window.Contains(p.X, p.Y) ? Vector4.One : new Vector4(1f, 0.35f, 0.08f, 1f));
         Picture source = TextureSamples.Pass(pixels, extent);
 
-        MeasuredValue.Cct measured = Assert.IsType<MeasuredValue.Cct>(
-            TestHost.Renderer.Measured(source, new Measurement.Temperature(Gamut.StandardRgb, Some(window))).Run());
+        Temperature measured = TestHost.Renderer.Measured(source.Read(new Measurement.Temperature(Gamut.StandardRgb, Some(window)))).Run();
 
-        Assert.InRange(measured.Value.Cct, 6400d, 6600d);
+        Assert.InRange(measured.Cct, 6400d, 6600d);
     }
 
     [Fact]
@@ -185,13 +178,12 @@ public sealed class StatisticsAndMeasurementsTests {
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X, p.Y, p.X * p.Y, 1f));
         Picture source = TextureSamples.Pass(pixels, extent);
 
-        MeasuredValue.Patches measured = Assert.IsType<MeasuredValue.Patches>(
-            TestHost.Renderer.Measured(source, new Measurement.Patches(placement, Gamut.StandardRgb)).Run());
+        ChartSamples measured = TestHost.Renderer.Measured(source.Read(new Measurement.Patches(placement, Gamut.StandardRgb))).Run();
 
-        Assert.Equal(24, measured.Samples.Patches.Count);
-        Expect.Close(new Vector3(2.5f, 4.5f, 11.25f), measured.Samples.Patches[0], 1e-5);
-        Expect.Close(new Vector3(12.5f, 4.5f, 56.25f), measured.Samples.Patches[5], 1e-5);
-        Expect.Close(new Vector3(2.5f, 6.5f, 16.25f), measured.Samples.Patches[6], 1e-5);
+        Assert.Equal(24, measured.Patches.Count);
+        Expect.Close(new Vector3(2.5f, 4.5f, 11.25f), measured.Patches[0], 1e-5);
+        Expect.Close(new Vector3(12.5f, 4.5f, 56.25f), measured.Patches[5], 1e-5);
+        Expect.Close(new Vector3(2.5f, 6.5f, 16.25f), measured.Patches[6], 1e-5);
     }
 
     // --- [SCOPES]
@@ -201,9 +193,9 @@ public sealed class StatisticsAndMeasurementsTests {
         PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
         Vector4[] pixels = [new(0.2f, 0.55f, 2f, 1f), new(1f, 0.2f, 4f, 1f), new(3f, 2f, 5f, 0f), new(1f, 0.275f, 0.275f, 0.5f)];
         Picture source = TextureSamples.Pass(pixels, extent);
-        Scope.Histogram histogram = Scope.Histogram.Validated(4, 2, Gamut.StandardRgb).ThrowIfFail();
+        HistogramScale scale = HistogramScale.Highlights.Validated(4, 2, Gamut.StandardRgb).ThrowIfFail();
 
-        MeasuredValue.Histogram measured = Assert.IsType<MeasuredValue.Histogram>(TestHost.Renderer.Measured(source, new Measurement.Scope(histogram)).Run());
+        Seq<ReadOnlyMemory<uint>> measured = TestHost.Renderer.Measured(source.Read(new Measurement.Histogram(scale))).Run();
 
         uint[][] expected = [
             [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0],
@@ -211,7 +203,7 @@ public sealed class StatisticsAndMeasurementsTests {
             [0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1],
             [0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         ];
-        Assert.Equal(expected, measured.Planes.Select(static plane => plane.ToArray()), static (want, actual) => want.AsSpan().SequenceEqual(actual));
+        Assert.Equal(expected, measured.Select(static plane => plane.ToArray()), static (want, actual) => want.AsSpan().SequenceEqual(actual));
     }
 
     [Fact]
@@ -224,12 +216,11 @@ public sealed class StatisticsAndMeasurementsTests {
         ];
         Picture source = TextureSamples.Pass(pixels, extent);
 
-        MeasuredValue.Counts measured = Assert.IsType<MeasuredValue.Counts>(
-            TestHost.Renderer.Measured(source, new Measurement.Scope(new Scope.Waveform(plot, Gamut.StandardRgb))).Run());
+        Seq<ReadOnlyMemory2D<float>> measured = TestHost.Renderer.Measured(source.Read(new Measurement.Scope(new VideoScope.Waveform(plot, Gamut.StandardRgb)))).Run();
 
         float[] expected = [0f, 0f, 3f, 0f, 0f, 1f, 0f, 2f];
-        Assert.Equal(4, measured.Planes.Count);
-        Assert.All(measured.Planes.Map(static float[] (plane) => [.. plane.Span]), cells => Assert.Equal(expected, cells));
+        Assert.Equal(4, measured.Count);
+        Assert.All(measured.Map(static float[] (plane) => [.. plane.Span]), cells => Assert.Equal(expected, cells));
     }
 
     [Fact]
@@ -237,11 +228,11 @@ public sealed class StatisticsAndMeasurementsTests {
         PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
         PixelExtent plot = PixelExtent.Validated(20, 10).ThrowIfFail();
         Picture source = TextureSamples.Pass([new(1f, 0f, 0f, 1f), new(0.125f, 0f, 0f, 0.5f), Vector4.Zero, Vector4.UnitW], extent);
-        Scope.Chromaticity kind = new(plot, new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()));
+        VideoScope.Chromaticity kind = new(plot, ColorEncoding.Linear(Gamut.StandardRgb));
 
-        MeasuredValue.Counts measured = Assert.IsType<MeasuredValue.Counts>(TestHost.Renderer.Measured(source, new Measurement.Scope(kind)).Run());
+        Seq<ReadOnlyMemory2D<float>> measured = TestHost.Renderer.Measured(source.Read(new Measurement.Scope(kind))).Run();
 
-        ReadOnlyMemory2D<float> plane = Assert.Single(measured.Planes);
+        ReadOnlyMemory2D<float> plane = Assert.Single(measured);
         float[] cells = [.. plane.Span];
         Assert.Equal(2f, plane.Span[3, 12]);
         Assert.Equal(2f, cells.Sum());
@@ -252,11 +243,11 @@ public sealed class StatisticsAndMeasurementsTests {
         PixelExtent extent = PixelExtent.Validated(3, 1).ThrowIfFail();
         PixelExtent plot = PixelExtent.Validated(20, 10).ThrowIfFail();
         Picture source = TextureSamples.Pass([new(0.75f, 0f, 0f, 1f), Vector4.Zero, new(0f, 0f, 0.55f, 1f)], extent);
-        Scope.Vectorscope kind = Scope.Vectorscope.Validated(plot, YbrConfiguration.Rec709, 1f).ThrowIfFail();
+        VideoScope.Vectorscope kind = VideoScope.Vectorscope.Validated(plot, YbrConfiguration.Rec709, 1f).ThrowIfFail();
 
-        MeasuredValue.Counts measured = Assert.IsType<MeasuredValue.Counts>(TestHost.Renderer.Measured(source, new Measurement.Scope(kind)).Run());
+        Seq<ReadOnlyMemory2D<float>> measured = TestHost.Renderer.Measured(source.Read(new Measurement.Scope(kind))).Run();
 
-        ReadOnlyMemory2D<float> plane = Assert.Single(measured.Planes);
+        ReadOnlyMemory2D<float> plane = Assert.Single(measured);
         float[] cells = [.. plane.Span];
         Assert.Equal(1f, plane.Span[8, 8]);
         Assert.Equal(1f, plane.Span[4, 15]);
@@ -274,8 +265,7 @@ public sealed class StatisticsAndMeasurementsTests {
         Vector4 gray = new(0.36f, 0.36f, 0.36f, 1f);
         Picture source = TextureSamples.Pass(PixelSamples.Create(width, height, _ => gray), extent);
 
-        MeasuredValue.Lighting measured = Assert.IsType<MeasuredValue.Lighting>(
-            TestHost.Renderer.Measured(source, new Measurement.Lighting(Gamut.StandardRgb, extent, 1)).Run());
+        MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting(Gamut.StandardRgb, extent, 1))).Run();
 
         Assert.Equal(0f, measured.Direction.Length(), 1e-4f);
         Assert.False(measured.Backlit);
@@ -294,8 +284,7 @@ public sealed class StatisticsAndMeasurementsTests {
         PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
         Picture source = TextureSamples.Pass(PixelSamples.Create(width, height, p => new Vector4(new Vector3(levels[p.Index]), 1f)), extent);
 
-        MeasuredValue.Lighting measured = Assert.IsType<MeasuredValue.Lighting>(
-            TestHost.Renderer.Measured(source, new Measurement.Lighting(Gamut.StandardRgb, extent, 1)).Run());
+        MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting(Gamut.StandardRgb, extent, 1))).Run();
 
         Expect.Close(toward, Vector2.Normalize(measured.Direction), 1e-4);
         Assert.False(measured.Backlit);
@@ -307,8 +296,7 @@ public sealed class StatisticsAndMeasurementsTests {
         float[] levels = [1f, 1f, 0.1f, 0.1f, 0.1f, 0.1f, 1f, 1f];
         Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, p => new Vector4(new Vector3(levels[p.X]), 1f)), extent);
 
-        MeasuredValue.Lighting measured = Assert.IsType<MeasuredValue.Lighting>(
-            TestHost.Renderer.Measured(source, new Measurement.Lighting(Gamut.StandardRgb, extent, 1)).Run());
+        MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting(Gamut.StandardRgb, extent, 1))).Run();
 
         Assert.True(measured.Backlit);
         Assert.Equal(0f, measured.Direction.Length(), 1e-4f);

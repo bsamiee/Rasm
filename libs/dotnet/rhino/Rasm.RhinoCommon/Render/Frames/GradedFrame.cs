@@ -214,22 +214,22 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     // --- [PICTURES]
 
-    public IO<(TextureLease Picture, HashMap<Picture.Measured, MeasuredValue> Measured)> Run(
-        EffectChain stack, PixelExtent size, Seq<Picture.Measured> measurements = default,
+    public IO<TextureLease> Run(
+        EffectChain stack, PixelExtent size,
         MTLPixelFormat format = MTLPixelFormat.RGBA16Float, Option<Rectangle> crop = default, Option<ColorEncoding> output = default)
-        => Targeted((frame, extent) => Pictured(frame, stack, extent, output), size, measurements, format, crop);
+        => Targeted((frame, extent) => Pictured(frame, stack, extent, output), size, format, crop);
 
-    public IO<(TextureLease Picture, HashMap<Picture.Measured, MeasuredValue> Measured, T Value)> Run<T>(
-        Func<EffectGraph, Fin<(Picture Output, Seq<Picture.Measured> Readings, T Value)>> choose, EffectChain stack, PixelExtent size,
+    public IO<(TextureLease Picture, T Value)> Run<T>(
+        Func<EffectGraph, Fin<(Picture Output, Reading<T> Reading)>> choose, EffectChain stack, PixelExtent size,
         MTLPixelFormat format = MTLPixelFormat.RGBA16Float, Option<Rectangle> crop = default, EffectNeeds? needs = null, Option<Rectangle> window = default)
         => Stable(frame => from extent in IO.lift(window.Match(Some: area => Cropped(Extent, area), None: () => crop.IsSome ? Extent : size))
                            from graph in Graph(frame, _run with { Stack = stack }, extent, needs, window)
                            from chosen in IO.lift(choose(graph))
-                           from encoded in Targeted(frame, chosen.Output, extent, size, chosen.Readings, format, crop)
-                           select (encoded.Picture, encoded.Measured, chosen.Value));
+                           from ran in Targeted(frame, chosen.Output, extent, size, chosen.Reading, format, crop)
+                           select ran);
 
-    public IO<(TextureLease Picture, HashMap<Picture.Measured, MeasuredValue> Measured)> Run(
-        EffectChain stack, PixelExtent size, FrameKey key, Option<FramePicture> under, Seq<Picture.Measured> measurements = default,
+    public IO<TextureLease> Run(
+        EffectChain stack, PixelExtent size, FrameKey key, Option<FramePicture> under,
         MTLPixelFormat format = MTLPixelFormat.RGBA32Float, Option<Rectangle> crop = default, Option<ColorEncoding> output = default)
         => Targeted((frame, extent) =>
             from graph in Graph(frame, _run with { Stack = stack }, extent)
@@ -254,11 +254,11 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             let combined = backdrop.Match<Picture>(
                 Some: held => BlendingMode.Normal.Composite(held, root, 1f, [mask]),
                 None: () => BlendingMode.Normal.Composite(root, root.Opaque, 1f, [mask], AlphaComposition.DestIn))
-            select combined.Converted(linear, target), size, measurements, format, crop);
+            select combined.Converted(linear, target), size, format, crop);
 
     public IO<TextureLease> Shown(RenderChannel channel, PixelExtent size, MTLPixelFormat format = MTLPixelFormat.RGBA16Float,
         Option<ColorEncoding> output = default, Option<Rectangle> crop = default)
-        => Targeted((frame, extent) => Pictured(frame, channel, extent, output), size, [], format, crop).Map(static run => run.Picture);
+        => Targeted((frame, extent) => Pictured(frame, channel, extent, output), size, format, crop);
 
     internal IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(StackRun run, Option<PixelExtent> size)
         => Stable(frame => from target in IO.pure(size.Map(Extent.Fitted).IfNone(Extent))
@@ -345,27 +345,26 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private static Fin<PixelExtent> Cropped(PixelExtent source, Rectangle region)
         => RenderRegion.Within(new Size(source.Width, source.Height), region).Bind(static area => PixelExtent.Validated(area.Width, area.Height));
 
-    private IO<(TextureLease Picture, HashMap<Picture.Measured, MeasuredValue> Measured)> Targeted(
-        Func<Exposure, PixelExtent, IO<Picture>> graph, PixelExtent size, Seq<Picture.Measured> measurements, MTLPixelFormat format, Option<Rectangle> crop)
+    private IO<TextureLease> Targeted(Func<Exposure, PixelExtent, IO<Picture>> graph, PixelExtent size, MTLPixelFormat format, Option<Rectangle> crop)
         => Stable(frame => {
             PixelExtent extent = crop.IsSome ? Extent : size;
-            return graph(frame, extent).Bind(root => Targeted(frame, root, extent, size, measurements, format, crop));
-        });
+            return graph(frame, extent).Bind(root => Targeted(frame, root, extent, size, Reading.Pure(unit).As(), format, crop));
+        }).Map(static ran => ran.Picture);
 
-    private IO<(TextureLease Picture, HashMap<Picture.Measured, MeasuredValue> Measured)> Targeted(
-        Exposure frame, Picture root, PixelExtent source, PixelExtent size, Seq<Picture.Measured> measurements, MTLPixelFormat format, Option<Rectangle> crop)
+    private IO<(TextureLease Picture, T Value)> Targeted<T>(
+        Exposure frame, Picture root, PixelExtent source, PixelExtent size, Reading<T> reading, MTLPixelFormat format, Option<Rectangle> crop)
         => crop.Match(
                 Some: area => IO.lift(Cropped(source, area)
                     .Map(extent => StackRun.Scaled(new Picture.Filtered(root, new ImageFilter.Crop(area)), extent, size, Sampling.Lanczos))),
                 None: () => IO.pure(StackRun.Scaled(root, source, size, Sampling.Lanczos)))
             .Bind(pass => Scopes.Transfer(IO.lift(() => _renderer.Textures.Leased(new TextureShape(size, format,
                 MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget))), target =>
-                Encoded(frame, pass, target, measurements).Map(measured => (Picture: target, Measured: measured))));
+                Encoded(frame, pass, target, reading).Map(value => (Picture: target, Value: value))));
 
-    private IO<HashMap<Picture.Measured, MeasuredValue>> Encoded(Exposure frame, Picture pass, TextureLease target, Seq<Picture.Measured> measurements)
-        => (from buffer in use(_renderer.Encode(pass, frame.Into(target), readings: measurements))
+    private IO<T> Encoded<T>(Exposure frame, Picture pass, TextureLease target, Reading<T> reading)
+        => (from buffer in use(_renderer.Encode(pass, frame.Into(target), readings: reading.Measured))
             from completed in MetalRenderer.Completed(buffer).Uninterrupted
-            from measured in IO.lift(() => MetalRenderer.Measured(buffer))
+            from measured in IO.lift(() => MetalRenderer.Measured(buffer, reading))
             select measured).Bracket();
 
     // --- [GRAPHS]

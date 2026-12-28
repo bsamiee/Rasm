@@ -142,7 +142,7 @@ internal static class GradePanel {
                 form.State).Stretched(PhysicalAxis.Horizontal)),
         ]) { Gap = Gap.Inset }.Stretched(PhysicalAxis.Horizontal);
         View Detail(Effect effect) {
-            Option<MeasuredValue.Reach> reach = workspace.Picture.Reaches.Find(effect.Id);
+            Option<DifferenceReach> reach = workspace.Picture.Reaches.Find(effect.Id);
             Key film = EffectRows.FilmKey(effect);
             bool near = form.State.Hovered.Exists(key => key.Within(film));
             Seq<GuideRole> missing = EffectRows.MissingGuides(workspace, effect);
