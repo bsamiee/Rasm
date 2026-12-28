@@ -5,7 +5,7 @@ from functools import cache, reduce
 from math import inf
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final, Literal, Self
+from typing import Final, Literal, overload, Self
 
 import bpy
 from expression import Error
@@ -284,17 +284,17 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         thin = held["geometry_thin_walled"]
         turned = {f"{lobe}_orientation": Orientation(*axis) for lobe in LOBES if any(axis := (numbers[f"{lobe}_cosine"], numbers[f"{lobe}_sine"]))}
         stated = {name: term for name, term in held.items() if name in own and (name, term) not in {("thickness", 0.0), ("haze", 0.0)}}
+        directions = {name: tangent_normal(held[name], uv_map=uv_map, base="ORIGINAL", signed=True) for name in normals if name in held}
         surface = cls(
             uv_map=uv_map,
             mesh_height=mesh_height,
             geometry_normal=facing,
             geometry_coat_normal=value_or(outer, flat),
-            **{name: tangent_normal(held[name], uv_map=uv_map, base="ORIGINAL", signed=True) for name in normals if name in held},
             bumped="geometry_normal" not in held,
             coat_bumped="geometry_coat_normal" not in held,
             controls={name: term for name, term in numbers.items() if name not in level and name in listing.channels and name not in own},
         )
-        return msgspec.structs.replace(surface, **{**stated, **turned, "geometry_thin_walled": thin > 0.5 if isinstance(thin, float) else thin})
+        return msgspec.structs.replace(surface, **{**stated, **turned, **directions, "geometry_thin_walled": thin > 0.5 if isinstance(thin, float) else thin})
 
     @property
     def outermost(self) -> Input[float]:
@@ -328,7 +328,7 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         shaders, eevee, plain, signals = zip(*(_shaded(field, kind, units, mesh, filter_width) for field in fields), strict=True)
         move = None if mesh == 0.0 else displacement(mesh, scale=units, space="WORLD")
         if any(field.shift_u is not None or field.shift_v is not None for field in fields):
-            u, v = (_layered(_mixed, factors, tuple(value_or(getattr(field, axis), 0.0) for field in fields)) for axis in ("shift_u", "shift_v"))
+            u, v = (_layered(_mixed, factors, tuple(value_or(term, 0.0) for term in axis)) for axis in zip(*((field.shift_u, field.shift_v) for field in fields), strict=True))
             move = Expr.of(bpy.types.ShaderNodeVectorDisplacement, combine_xyz(u, mesh, v), 0.0, units, socket_type=bpy.types.NodeSocketVector, space="TANGENT")
         placed = {"surface": _layered(mix_shader, factors, shaders), "displacement": move, "mesh_height": mesh}
         if shaders != eevee:
@@ -609,6 +609,14 @@ def _level(share: Input, /) -> Input[float]:
 
 
 # --- [LAYERS]
+
+
+@overload
+def _mixed(factor: Input[float], first: Input[float], second: Input[float], /) -> Input[float]: ...
+
+
+@overload
+def _mixed(factor: Input, first: Input, second: Input, /) -> Input: ...
 
 
 def _mixed(factor: Input, first: Input, second: Input, /) -> Input:

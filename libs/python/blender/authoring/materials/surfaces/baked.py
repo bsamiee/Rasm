@@ -20,7 +20,7 @@ from rasm.records.faults import combined, completed, Outcome
 from rasm.records.hashes import content_hash
 from rasm.textures.materials.illumination import Illumination
 from rasm.textures.materials.listing import Listing, Plane, Preset
-from rasm.textures.materials.maps import beside, in_bands, MaterialFile, MaterialMaps, widest, Window
+from rasm.textures.materials.maps import beside, extremes, in_bands, MaterialFile, MaterialMaps, widest, Window
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

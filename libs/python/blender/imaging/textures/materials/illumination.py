@@ -37,7 +37,7 @@ class Illumination(msgspec.Struct, frozen=True):
         shifting = any(lamp.temperature > 0.0 for lamp in self.lamps) and maps.reach("metamerism").any()
         if not (glowing or shifting):
             return {}
-        bodies = beside(surface.fluorescence, surface.fluorescence_band * 1e6)
+        bodies = numpy.ascontiguousarray(beside(surface.fluorescence, surface.fluorescence_band * 1e6), numpy.float32)
         lamps = self.lamps or (Lamp((1.0, 1.0, 1.0)),)
         light = numpy.array([lamp.light for lamp in lamps], numpy.float32)
         total = light.sum(axis=0)
