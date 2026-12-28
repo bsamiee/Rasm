@@ -9,7 +9,8 @@
                             { "opening": 0.016, "passing": 1.0 },
                             { "opening": 0.008, "passing": 0.7 },
                             { "opening": 0.004, "passing": 0.45 },
-                            { "opening": 0.002, "passing": 0.22 }, { "opening": 0.001, "passing": 0.0 }
+                            { "opening": 0.002, "passing": 0.22 },
+                            { "opening": 0.001, "passing": 0.0 }
                         ]
                     },
                     "shape": "weathered",
@@ -40,7 +41,8 @@
                             { "opening": 0.05, "passing": 1.0 },
                             { "opening": 0.02, "passing": 0.75 },
                             { "opening": 0.008, "passing": 0.45 },
-                            { "opening": 0.003, "passing": 0.2 }, { "opening": 0.0015, "passing": 0.0 }
+                            { "opening": 0.003, "passing": 0.2 },
+                            { "opening": 0.0015, "passing": 0.0 }
                         ]
                     },
                     "volume": 0.5,
@@ -60,7 +62,8 @@
                             { "opening": 0.01, "passing": 1.0 },
                             { "opening": 0.006, "passing": 0.6 },
                             { "opening": 0.003, "passing": 0.3 },
-                            { "opening": 0.0015, "passing": 0.12 }, { "opening": 0.0008, "passing": 0.0 }
+                            { "opening": 0.0015, "passing": 0.12 },
+                            { "opening": 0.0008, "passing": 0.0 }
                         ]
                     },
                     "volume": 0.3,
@@ -119,7 +122,7 @@
             "source": "studies/evidence/masonry/cement.md, Lifts, density and form: strength of 1 : 0.43 : 0.24 at the top, middle and foot of a lift and porosity of 0.30 and 0.36 at the first two, measured on lifts of about 100 to 150 mm. Lifts of 120 mm under a foot of 37 mm radius give 1 : 0.44 : 0.25, 0.30 and 0.37. Clamps of 19 mm pipe 1.8 to 3.0 m apart and 0.38 to 0.61 m up. Tone between lifts and at their tops, seams and swell are estimates, as no real wall gave them",
             "mixes": [{ "name": "earth", "base": "ochre" }],
             "lifts": { "height": 0.12, "variation": 0.25, "slump": 0.006, "reach": 0.35, "tone": 0.04, "bleed": -0.15, "depth": 0.02, "seam": 0.0008, "seed": 3 },
-            "ties": { "chips": { "share": 0.35, "size": 0.014, "slope": 0.4, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "spacing": [1.8, 0.61], "origin": [0.6, 0.4], "radius": 0.0095, "taper": 0.95, "depth": 0.08, "tolerance": 0.006, "plug": { "body": "ochre_soil", "porosity": 0.35 }, "seed": 4 },
+            "ties": { "chips": { "share": 0.35, "size": 0.014, "slope": 0.4, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "fixings": { "spacing": [1.8, 0.61], "margin": [0.6, 0.4], "stray": 0.0104, "seed": 4 }, "radius": 0.0095, "taper": 0.95, "depth": 0.08, "plug": { "body": "ochre_soil", "porosity": 0.35 } },
             "swell": { "amplitude": 0.00076, "wavelength": 0.5, "hurst": 0.7, "ductility": 1.0 },
             "foot": 0.037,
             "seed": 1
@@ -159,7 +162,7 @@
             "source": "studies/evidence/masonry/cement.md, Rauch: loose layers of 100 to 150 mm rammed to 60 to 80 mm",
             "mixes": [{ "name": "earth", "base": "clayey_gravel" }],
             "lifts": { "height": 0.07, "variation": 0.45, "slump": 0.012, "tone": 0.07, "seam": 0.0015, "seed": 13 },
-            "ties": { "spacing": [0.0, 0.0] },
+            "ties": { "fixings": { "spacing": [0.0, 0.0] } },
             "foot": 0.055
         },
         "lime_checked": {
@@ -191,7 +194,7 @@
                 { "name": "gray", "base": "ochre", "soil": { "body": { "color": [0.327, 0.288, 0.246] } }, "stones": "fine_gravel", "share": 0.15 }
             ],
             "lifts": { "height": 0.1, "variation": 0.8, "slump": 0.02, "reach": 0.9, "tone": 0.03, "seed": 14 },
-            "ties": { "spacing": [0.0, 0.0] }
+            "ties": { "fixings": { "spacing": [0.0, 0.0] } }
         },
         "banded": {
             "base": "pigmented_courses",
