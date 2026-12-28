@@ -145,7 +145,7 @@ struct Void_candidates {
     const int first_place = row.first_place(origin.x, int(extent.x)) + int(thread.x) * row.length;
     const uint own = spread.offset + 1U;
     const uint ahead = spread.columns - own;
-    const uint later = spread.columns * (pass.rows - 1U);
+    const uint later = metal::min(spread.columns * pass.rows, uint(palette_limit_weights)) - spread.columns;
     const auto weighed = [&](const uint from, const uint count) {
         return fold(Steps<palette_limit_weights>(count), 0.0F, [&](const uint tap, const float sum) { return sum + spread.weights[from + tap]; });
     };
