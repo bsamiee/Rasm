@@ -23,6 +23,7 @@ from rasm.rasters.files.formats import Format
 from rasm.rasters.files.images import opened, read_file
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, completed, Fault, keyed, named, Outcome, present, Reason
+from rasm.records.iterables import grouped
 from rasm.records.names import words
 from rasm.textures.materials.listing import Channel, listed, Listing, packaged_words, Plane, Shipped, Transform
 from rasm.textures.materials.maps import ADDRESSES, COVERAGE, MaterialMaps, PITCH, Window
@@ -407,7 +408,9 @@ def texture_files(paths: Iterable[Path], /, *, names: Mapping[str, str | Texture
 
     The word nearest the end decides, and the longest one there, before a size, a format or the number of
     a tile. A word all files share and go on from differently belongs to the surface, as `metal` does in
-    `rusty_metal_roughness` beside `rusty_metal_albedo`. Letters at the end count only where a color and
+    `rusty_metal_roughness` beside `rusty_metal_albedo`. A word several files end on gives way to the
+    one before where that tells color from another kind, as the workflow does in `wall_col_metalness` beside
+    `wall_nrm_metalness`. Letters at the end count only where a color and
     a normal map are both told, as `wall-n` and `wall-s` can be two sides of a house. Letters packed into a
     word count in capitals, `ORM`, and in small ones beside a map told by its word, as `brass_rod` and
     `iron_arm` can be photographs. A single file whose name tells nothing is the color where no other file
@@ -458,13 +461,19 @@ def texture_files(paths: Iterable[Path], /, *, names: Mapping[str, str | Texture
             file = _packed(text, held) if word is None and count == 1 and (alone or name[first].isupper()) else word
             return None if file is None else (file, 0 if word is not None or name[first].isupper() else len(text))
 
-        def nearest(path: Path, /) -> tuple[TextureFile, int] | None:
-            name, stem = spelled[path], stems[path]
-            spans = ((first, count) for first in range(len(name)) for count in range(1, len(name) - first + 1))
-            found = ((first + count, count, row) for first, count in spans if (row := told(name, stem, first, count)) is not None and not belongs(name, first, count, row[0]))
-            return max(found, key=lambda row: row[:2], default=(0, 0, None))[2]
+        def tells(name: tuple[str, ...], stem: str, /) -> dict[str, tuple[int, int, tuple[TextureFile, int]]]:
+            """Finds every kind a name tells, by the text from its word to the end."""
+            spans = ((first, count) for count in range(1, len(name) + 1) for first in range(len(name) - count + 1))
+            found = ((first, count, row) for first, count in spans if (row := told(name, stem, first, count)) is not None and not belongs(name, first, count, row[0]))
+            return {_text(name[first:]): (first + count, count, row) for first, count, row in found}
 
-        rows = {path: nearest(path) for path in stems}
+        def nearest(rows: Iterable[tuple[int, int, tuple[TextureFile, int]]], /) -> tuple[TextureFile, int] | None:
+            return max(rows, key=lambda row: row[:2], default=(0, 0, None))[2]
+
+        found = {path: tells(spelled[path], stem) for path, stem in stems.items()}
+        earlier = grouped((ending, row[0]) for rows in found.values() for ending, (end, count, _) in rows.items() if (row := nearest(held for held in rows.values() if held[0] <= end - count)))
+        shared = {ending for ending, files in earlier.items() if len({file.suffix for file in files}) > 1 and any(file.holds("base_color") for file in files)}
+        rows = {path: nearest(row for ending, row in kinds_told.items() if ending not in shared) for path, kinds_told in found.items()}
         both = all(any(row is not None and row[0].holds(name) for row in rows.values()) for name in ("base_color", "slope"))
         beside = both or any(row is not None and not row[1] for row in rows.values())
         files = {path: None if row is None or not (both if row[1] == 1 else beside) else row[0] for path, row in rows.items()}
