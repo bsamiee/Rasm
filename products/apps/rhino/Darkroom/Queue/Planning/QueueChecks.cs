@@ -102,8 +102,18 @@ internal static class QueueChecks {
                    from run in GradeEffect.Definition.Run(Some(doc), row.Grade)
                    from drawable in run.Drawable(extent)
                    select Seq<RenderFinding>(), Refused)
-               select findings + drawn;
+               from read in row.Grade.Needs.Shot && row.Entry.Series.IsSome ? QueuePlan.Recover(Unrendered(row), Refused) : IO.pure(Seq<RenderFinding>())
+               select findings + drawn + read;
     }
+
+    private static IO<Seq<RenderFinding>> Unrendered(QueuePlan.PlannedView row)
+        => KeptFrames.Index(row.Entry.Id).Map(kept => {
+            Seq<int> planned = row.Job.Frames.Choose(static moment => moment.Number).Map(static number => number.To()).Strict();
+            HashSet<int> held = toHashSet(planned + kept.Map(static print => print.Moment.To()));
+            Seq<int> absent = toSeq(Range(0, planned.Max(0))).Filter(number => !held.Contains(number)).Strict();
+            return (absent.Head, absent.Last).Apply((first, last) => new RenderFinding(
+                CheckGrade.Caution, Fault.Of(FinishingReason.Unrendered, (row.Entry.Label, first + 1, last + 1))) { Job = Some(row.Index) }).As().ToSeq();
+        });
 
     private static Seq<RenderCheck> Except(Seq<RenderCheck> checks, Seq<RenderCheck> without) => checks.Filter(check => !without.Exists(held => held == check));
 

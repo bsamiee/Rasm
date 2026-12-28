@@ -175,7 +175,7 @@ internal static class RenderPicture {
                Some: kept => overrideStack.Match(
                        Some: IO.pure,
                        None: () => IO.lift(entry.Stack(workspace.Looks, workspace.Stack)))
-                   .Bind(chain => Backed(cache.GetOrRender(new PictureKey(entry.Id, kept.Generation, new PictureKind.Graded(chain), s_whole, extent) {
+                   .Bind(chain => Backed(cache.GetOrRender(new PictureKey(entry.Id, chain.Needs.Shot ? KeptFrames.Revision(entry.Id).IfNone(kept.Generation) : kept.Generation, new PictureKind.Graded(chain), s_whole, extent) {
                        Moment = moment, Kept = Some(kept),
                    }, () => cache.Kept(workspace.Document, kept, KeptSize.Picture, proxy => Proxy(proxy, chain, None, extent))))),
                None: () => entry.Camera(workspace.Document, moment)

@@ -58,7 +58,7 @@ public sealed partial record CodecStream : IEffect<CodecStream> {
     [Description("Time of the shot at which the stream begins, with its first picture whole. Before it the shot stays as it is")]
     public NodaTime.Duration Opening { get; init; }
 
-    [Description("Line count the picture is coded at, its width kept to aspect, so its blocks take the same share of it at any size. Omit to code every line")]
+    [Description("Line count the picture is coded at, its width kept to aspect and a stream's to whole blocks, so a small copy and the print itself code the same picture. Omit to code every line")]
     public Option<ScanLines> Coded { get; init; } = ScanLines.Create(480);
 
     [Description("How many pictures back the ones lie that stale blocks fall back to")]
@@ -74,8 +74,9 @@ public sealed partial record CodecStream : IEffect<CodecStream> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         Transfer encoding = VideoStandard.Encoding(context);
+        double column = Saves.IsSome ? 1d : Partition.Smallest;
         return from stated in Coded.Traverse(lines => PixelExtent.Validated(
-                   int.CreateSaturating(double.Max(1d, double.Round(context.Extent.Width * (double)lines / context.Extent.Height, MidpointRounding.ToEven))), lines)).As()
+                   int.CreateSaturating(column * double.Max(1d, double.Round(context.Extent.Width * (double)lines / (context.Extent.Height * column), MidpointRounding.ToEven))), lines)).As()
                let size = stated.IfNone(context.Extent)
                from shown in Saves.Match(
                    Some: saves => Sent(light => Saved(new Picture.Point(light, encoding.Encode), saves, context.Extent, size).Straight),

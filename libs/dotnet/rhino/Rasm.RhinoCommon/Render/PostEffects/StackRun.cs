@@ -85,8 +85,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     }
     public Option<NodaTime.Duration> Time { get; init; }
 
-    [Description("Shot the frame belongs to, for effects that read other frames of it. Without one every frame is the one drawn")]
-    public Option<FrameSequence> Shot { get; init; }
+    [Description("Reads the shot the frame belongs to, asked for once an effect reads other frames of it. Without one every frame is the one drawn")]
+    public IO<Option<FrameSequence>> Shot { get; init; } = IO.pure(Option<FrameSequence>.None);
     public Option<CameraView> Camera { get; init; }
     public Option<CameraView> PreviousCamera { get; init; }
     public Option<OutputDepth> Depth { get; init; }
@@ -146,7 +146,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                    .Map((role, plane) => Windowed(plane, source, size, Sampled(role), window, loaded)),
            }, static (context, samples) => context with { Samples = samples })
            from entered in IO.lift(Position.Fold(Fin.Succ(started), static (held, position) => held.Bind(context => position.Entered(context))))
-           from shot in Shot.Filter(_ => needs.Shot).Traverse(frames => frames.Opened(window.IsSome ? source : size, (frame, asked) => Saved(frame, asked, entered, source, needs, window, meters))).As()
+           from sequence in needs.Shot ? Shot : IO.pure(Option<FrameSequence>.None)
+           from shot in sequence.Traverse(frames => frames.Opened(window.IsSome ? source : size, (frame, asked) => Saved(frame, asked, entered, source, needs, window, meters))).As()
            select entered with { Shot = shot };
 
     private Fin<(Picture Input, EffectContext Context)> Saved(
@@ -312,6 +313,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
             Camera = Some(view.Camera),
             PreviousCamera = view.PreviousCamera || PreviousCamera,
             Time = view.Time || Time,
+            Shot = view.Shot.Bind(held => held.IsSome ? IO.pure(held) : Shot),
         };
         return from size in view.Frame.Size
                let window = view.Window.IfNone(new Rectangle(System.Drawing.Point.Empty, size))

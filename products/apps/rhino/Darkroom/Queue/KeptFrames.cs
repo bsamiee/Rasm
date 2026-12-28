@@ -245,13 +245,20 @@ internal static class KeptFrames {
             .Select(group => group.MaxBy(static row => row.Generation))
             .Select(row => Reference(entry, row.Moment, row.Generation, row.Folder))).Strict());
 
+    [Description("The animation a print belongs to, that print among the newest ones of the other frames")]
+    internal static IO<Option<FrameSequence>> Shot(RhinoDoc doc, KeptGeneration kept)
+        => ViewList.Rate(doc, kept.Entry).Bind(found => found.Traverse(rate => Scanned(folder => new FrameSequence(rate, toHashMap(Rows(folder, kept.Entry)
+            .GroupBy(static row => row.Moment.To())
+            .Select(moment => (moment.Key, moment.OrderByDescending(row => (moment.Key == kept.Moment.To() && row.Generation == kept.Generation, row.Generation)).First().Folder))
+            .Select(static row => (row.Key, toSeq(KeptSize.Items).Map(size => row.Folder[size.File, s_layers]).Filter(static file => File.Exists(file.To())).Strict())))))).As());
+
     internal static IO<Option<GradedFrame>> Find(RhinoDoc doc, KeptGeneration kept, KeptSize size)
         => Scanned(folder => Located(folder, kept, size)).Bind(located => located.Traverse(path =>
-            GradeEffect.Definition.Run(Some(doc), EffectChain.Empty).Bind(run => GradedFrame.Read(run, path))).As());
+            GradeEffect.Definition.Run(Some(doc), EffectChain.Empty).Bind(run => GradedFrame.Read(run with { Shot = Shot(doc, kept) }, path))).As());
 
     internal static IO<T> Reading<T>(RhinoDoc doc, KeptGeneration kept, KeptSize size, Func<RenderedView, IO<T>> read)
         => Scanned(folder => Located(folder, kept, size)).Bind(located => IO.lift(located.ToFin(Fault.Of(FinishingReason.Missing, kept))))
-            .Bind(path => FrameArchive.Open(path, archive => read(archive.Rendered(doc)), document: Some(doc)));
+            .Bind(path => FrameArchive.Open(path, archive => read(archive.Rendered(doc) with { Shot = Shot(doc, kept) }), document: Some(doc)));
 
     public static IO<Option<GradedFrame>> Find(RhinoDoc doc, Guid entry, int moment, KeptSize size, bool previous = false)
         => At(entry, moment, previous).Bind(found => found.Traverse(kept => Find(doc, kept, size)).As().Map(static read => read.Flatten()));

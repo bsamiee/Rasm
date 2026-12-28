@@ -68,6 +68,10 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
     internal static IO<bool> Contains(RhinoDoc doc, Guid entry)
         => RenderSettingsSource.Dictionary(doc).Load(s_codec).Map(held => held.Exists(queue => queue.Entries.Exists(row => row.Id == entry)));
 
+    internal static IO<Option<double>> Rate(RhinoDoc doc, Guid entry)
+        => RenderSettingsSource.Dictionary(doc).Load(s_codec)
+            .Map(held => held.Bind(queue => queue.Entries.Find(row => row.Id == entry)).Bind(static row => row.Series).Map(static series => series.Rate));
+
     public static IO<ViewList> Read(RhinoDoc doc)
         => from source in RenderSettingsSource.Read(doc, static settings =>
                RenderSettingsSource.Dictionary(new RenderSettingsSource.Detached(settings)).Load(s_codec)

@@ -141,7 +141,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
                    (moment, view) => (from attempt in retention is not null ? Attempt(retention, moment, opening) : IO.pure(Option<Guid>.None)
                                       from kept in KeptFrames.Capture(view, entry.Id, moment.Number.IfNone(SequenceNumber.MinValue), side, stack, stamp, attempt)
                                       from recorded in Record(kept)
-                                      from files in scope.IsSome ? Files(view) : IO.pure(Seq<StagedFile>())
+                                      from files in scope.IsSome ? Files(view with { Shot = KeptFrames.Shot(doc, kept) }) : IO.pure(Seq<StagedFile>())
                                       select files)) {
                    RecoverFiles = retention is not null ? moment => RecoveredFiles(retention, moment, opening) : null,
                };
