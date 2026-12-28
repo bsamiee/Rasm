@@ -78,8 +78,26 @@
             { "stage": "material_abrasion", "base": "weathered_binder" },
             {
                 "stage": "material_fractures",
-                "base": "load_cracks",
-                "network": { "attitude": { "strike": 1.57 }, "spacing": 0.215, "length": 0.495, "share": 0.95, "aperture": 0.012, "aperture_spread": 1, "finest": 0.115, "sheets": 0, "maturity": 0.11, "division": 0.53, "rounding": 0.055, "step": 0, "walls": { "amplitude": 0.009, "wavelength": 0.24, "hurst": 0.61 } },
+                "base": "alligator_cracks",
+                "network": {
+                    "spacing": 0.093,
+                    "length": 0.144,
+                    "finest": 0.093,
+                    "division": 0,
+                    "maturity": 0.94,
+                    "turn": 0.87,
+                    "spread": 0.88,
+                    "share": 1,
+                    "aperture": 0.0063,
+                    "aperture_spread": 0.51,
+                    "shortest": 0.16,
+                    "coarsening": 0,
+                    "zoning": 0,
+                    "walls": { "amplitude": 0.0038, "wavelength": 0.093, "hurst": 0.62 },
+                    "attitude": { "strike": 1.57 },
+                    "bands": { "share": 0.64, "size": 0.47, "finest": 0.085, "stretch": 13, "border": 0.091, "hurst": 0.72 },
+                    "seed": 54
+                },
                 "filling": { "body": { "color": [0.36, 0.32, 0.28] }, "margin": { "color": [0.3, 0.27, 0.24] }, "open": 0.1 },
                 "chips": { "share": 0.17 },
                 "motion": { "rise": 0.00012, "tilt": 0.003 }
@@ -615,20 +633,22 @@
                 "stage": "material_fractures",
                 "base": "alligator_cracks",
                 "network": {
-                    "spacing": 0.071,
-                    "length": 0.079,
-                    "finest": 0.037,
-                    "maturity": 0.53,
-                    "share": 0.99,
-                    "spread": 0.86,
-                    "division": 0.38,
-                    "zone": 0.63,
-                    "zoning": 0.09,
-                    "shortest": 0.51,
-                    "coarsening": 0.86,
+                    "spacing": 0.084,
+                    "length": 0.112,
+                    "finest": 0.084,
+                    "division": 0,
+                    "maturity": 0.94,
+                    "turn": 0.87,
+                    "spread": 0.88,
+                    "share": 1,
                     "aperture": 0.0037,
-                    "aperture_spread": 0.62,
-                    "walls": { "amplitude": 0.0034, "wavelength": 0.076, "hurst": 0.66 },
+                    "aperture_spread": 0.51,
+                    "shortest": 0.16,
+                    "coarsening": 0,
+                    "zoning": 0,
+                    "walls": { "amplitude": 0.0038, "wavelength": 0.084, "hurst": 0.62 },
+                    "attitude": { "strike": 0 },
+                    "bands": { "share": 0.81, "size": 0.47, "finest": 0.085, "stretch": 13, "border": 0.091, "hurst": 0.72 },
                     "seed": 85
                 },
                 "motion": { "rise": 0.00049, "tilt": 0.009 },
@@ -652,20 +672,22 @@
                 "stage": "material_fractures",
                 "base": "alligator_cracks",
                 "network": {
-                    "spacing": 0.17,
-                    "length": 0.19,
-                    "finest": 0.095,
-                    "maturity": 0.86,
-                    "share": 0.94,
-                    "spread": 0.86,
-                    "division": 0.54,
-                    "zone": 0.63,
-                    "zoning": 0.39,
-                    "shortest": 0.51,
-                    "coarsening": 1.17,
-                    "aperture": 0.0036,
-                    "aperture_spread": 0.62,
-                    "walls": { "amplitude": 0.011, "wavelength": 0.091, "hurst": 0.61 },
+                    "spacing": 0.103,
+                    "length": 0.127,
+                    "finest": 0.103,
+                    "division": 0,
+                    "maturity": 0.94,
+                    "turn": 0.87,
+                    "spread": 0.88,
+                    "share": 1,
+                    "aperture": 0.0043,
+                    "aperture_spread": 0.51,
+                    "shortest": 0.16,
+                    "coarsening": 0,
+                    "zoning": 0,
+                    "walls": { "amplitude": 0.0038, "wavelength": 0.103, "hurst": 0.62 },
+                    "attitude": { "strike": 0 },
+                    "bands": { "share": 0.71, "size": 0.47, "finest": 0.085, "stretch": 13, "border": 0.091, "hurst": 0.72 },
                     "seed": 32
                 },
                 "motion": { "rise": 0.00049, "tilt": 0.009 },
@@ -805,24 +827,31 @@
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 5 },
             {
                 "stage": "material_fractures",
+                "base": "block_cracks",
+                "network": { "spacing": 0.86, "length": 1.24, "finest": 0.8, "division": 0, "maturity": 0, "turn": 0.04, "spread": 0.05, "share": 1, "aperture": 0.008, "walls": { "amplitude": 0.003, "wavelength": 0.18, "hurst": 0.65 } },
+                "chips": { "share": 0.78, "size": 0.018 }
+            },
+            {
+                "stage": "material_fractures",
                 "base": "load_cracks",
                 "network": {
                     "attitude": { "strike": 0.81 },
                     "spacing": 0.57,
                     "length": 1.28,
-                    "aperture": 0.005,
+                    "aperture": 0.0038,
                     "aperture_spread": 1.3,
                     "taper": 1.09,
-                    "turn": 1.03,
-                    "bend": 0.59,
+                    "turn": 0.65,
+                    "bend": 0.17,
                     "share": 0.62,
                     "branches": 3,
                     "branch_angle": 0.58,
                     "branch_length": 0.37,
-                    "walls": { "amplitude": 0.04, "wavelength": 0.53, "hurst": 0.65 }
+                    "walls": { "amplitude": 0.04, "wavelength": 0.53, "hurst": 0.65 },
+                    "arrest": 1
                 },
                 "filling": { "body": { "color": [0.14, 0.073, 0.059] }, "open": 0.32 },
-                "chips": { "share": 0.21 }
+                "chips": { "share": 0.5, "size": 0.007 }
             }
         ]
     },
@@ -1139,19 +1168,16 @@
         "reference": "City Street Road Asphalt Two Lane Worn_003_Poliigon",
         "width": 12,
         "formed": [
-            { "stage": "material_bed", "base": "new_asphalt", "fines": { "body": { "color": [0.047, 0.048, 0.049] }, "skin": { "thickness": 0 }, "pitch": 0.018, "mottle": 0.04, "patch": 0.84, "relief": 0.00031, "speckle": 0.23 }, "stones": { "film": 0.000049, "stripping": 0.003, "adhesion": 0.24, "roughness": 0.91 } },
+            {
+                "stage": "material_bed",
+                "base": "new_asphalt",
+                "fines": { "body": { "color": [0.047, 0.048, 0.049] }, "skin": { "thickness": 0 }, "pitch": 0.018, "mottle": 0.04, "patch": 0.84, "relief": 0.00031, "speckle": 0.23 },
+                "stones": { "film": 0.000049, "stripping": 0.003, "adhesion": 0.24, "roughness": 0.91 }
+            },
             {
                 "stage": "material_mixture",
                 "name": "tire_rubber",
-                "share": {
-                    "field": { "stage": "field_stroke", "waypoints": "M0 1.7H12M0 4.3H12", "width": 1, "reach": 1.41, "period": [12, 6] },
-                    "knots": [
-                        [0, 0.39],
-                        [0.54, 0.21],
-                        [1.38, 0]
-                    ],
-                    "blend": "smooth"
-                },
+                "share": { "field": { "stage": "field_stroke", "waypoints": "M0 1.7H12M0 4.3H12", "width": 1, "reach": 1.41, "period": [12, 6] }, "knots": [[0, 0.39], [0.54, 0.21], [1.38, 0]], "blend": "smooth" },
                 "contrast": 0,
                 "with": [{ "stage": "material_matrix", "body": { "color": [0.014, 0.013, 0.013], "roughness": 0.71, "ior": 1.52 }, "speckle": 0.17, "pitch": 0.011, "relief": 0.00022 }]
             },
@@ -1159,13 +1185,7 @@
             {
                 "stage": "material_mixture",
                 "name": "repairs",
-                "share": {
-                    "field": { "stage": "field_stroke", "waypoints": "M1 1H4V3.2H1ZM7 5H8.4V8H7ZM4 9H6.5V11H4Z", "width": 1, "reach": 0.06, "period": [12, 12], "enclosed": 1 },
-                    "knots": [
-                        [-0.028, 1],
-                        [0.014, 0]
-                    ]
-                },
+                "share": { "field": { "stage": "field_stroke", "waypoints": "M1 1H4V3.2H1ZM7 5H8.4V8H7ZM4 9H6.5V11H4Z", "width": 1, "reach": 0.06, "period": [12, 12], "enclosed": 1 }, "knots": [[-0.028, 1], [0.014, 0]] },
                 "contrast": 1,
                 "with": [
                     { "stage": "material_bed", "base": "new_asphalt", "fines": { "body": { "color": [0.029, 0.028, 0.029] }, "skin": { "thickness": 0 }, "speckle": 0.18, "pitch": 0.047 }, "stones": { "film": 0.000058, "stripping": 0.002 } },
@@ -1173,65 +1193,54 @@
                 ]
             },
             {
-                "stage": "material_fractures",
-                "base": "load_cracks",
-                "network": {
-                    "walls": { "amplitude": 0.11, "wavelength": 1.63, "hurst": 0.61 },
-                    "share": 0.56,
-                    "attitude": { "strike": 0.21 },
-                    "spacing": 1.46,
-                    "length": 3.41,
-                    "finest": 0,
-                    "aperture": 0.013,
-                    "aperture_spread": 0.91,
-                    "taper": 1.26,
-                    "turn": 0.37,
-                    "bend": 0.17,
-                    "division": 0.33,
-                    "branches": 2,
-                    "branch_angle": 0.47,
-                    "branch_length": 0.34,
-                    "step": 0.17,
-                    "segment": 1.4,
-                    "shortest": 0.61,
-                    "coarsening": 1.72
-                }
+                "stage": "material_mixture",
+                "name": "fatigue",
+                "share": { "field": { "stage": "field_stroke", "waypoints": "M0 1.7H12M0 4.3H12", "width": 1, "reach": 0.82, "period": [12, 6] }, "knots": [[0, 0.98], [0.35, 0.78], [0.72, 0]], "blend": "smooth" },
+                "contrast": 0.32,
+                "with": [
+                    {
+                        "stage": "material_fractures",
+                        "base": "alligator_cracks",
+                        "network": {
+                            "spacing": 0.104,
+                            "length": 0.147,
+                            "finest": 0.104,
+                            "division": 0,
+                            "maturity": 0.94,
+                            "turn": 0.87,
+                            "spread": 0.88,
+                            "share": 1,
+                            "aperture": 0.009,
+                            "aperture_spread": 0.51,
+                            "shortest": 0.16,
+                            "coarsening": 0,
+                            "zoning": 0,
+                            "walls": { "amplitude": 0.0038, "wavelength": 0.104, "hurst": 0.62 },
+                            "attitude": { "strike": 0 },
+                            "bands": { "share": 1, "size": 0.47, "finest": 0.085, "stretch": 13, "border": 0.091, "hurst": 0.72 },
+                            "seed": 36
+                        },
+                        "chips": { "size": 0.009, "share": 0.61 }
+                    }
+                ]
             },
             {
                 "stage": "material_layer",
                 "name": "shoulders",
-                "share": {
-                    "field": { "stage": "field_stroke", "waypoints": "M0 .26H12M0 11.74H12", "width": 1, "reach": 0.06, "period": [12, 12] },
-                    "knots": [
-                        [0.049, 1],
-                        [0.051, 0]
-                    ]
-                },
+                "share": { "field": { "stage": "field_stroke", "waypoints": "M0 .26H12M0 11.74H12", "width": 1, "reach": 0.06, "period": [12, 12] }, "knots": [[0.049, 1], [0.051, 0]] },
                 "thickness": 0.00026,
                 "leveling": 0.5,
                 "blend": 0,
-                "with": [
-                    { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.157, 0.154, 0.148] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5, "speckle": 0.5 },
-                    { "stage": "material_beads", "base": "road" }
-                ]
+                "with": [{ "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.157, 0.154, 0.148] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5, "speckle": 0.5 }, { "stage": "material_beads", "base": "road" }]
             },
             {
                 "stage": "material_layer",
                 "name": "stripe",
-                "share": {
-                    "field": { "stage": "field_stroke", "waypoints": "M.25 6H1", "width": 1, "reach": 0.055, "period": [1.5, 12] },
-                    "knots": [
-                        [0.044, 1],
-                        [0.046, 0]
-                    ]
-                },
+                "share": { "field": { "stage": "field_stroke", "waypoints": "M.25 6H1", "width": 1, "reach": 0.055, "period": [1.5, 12] }, "knots": [[0.044, 1], [0.046, 0]] },
                 "thickness": 0.00026,
                 "leveling": 0.5,
                 "blend": 0,
-                "with": [
-                    { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.157, 0.154, 0.148] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5, "speckle": 0.5 },
-                    { "stage": "material_beads", "base": "road" }
-                ]
+                "with": [{ "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.157, 0.154, 0.148] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5, "speckle": 0.5 }, { "stage": "material_beads", "base": "road" }]
             }
         ]
     }
