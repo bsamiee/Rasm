@@ -7,6 +7,7 @@ using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
 using Rasm.Metal;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Textures;
 using Rasm.Testing;
