@@ -162,17 +162,19 @@ class Homography(ArrayRecord, frozen=True, kw_only=True, eq=False):
     def proportion(self, width: float, height: float, /) -> float:
         """Tells the shape of the rectangle a lens saw as this quad of a picture so many pixels wide and high.
 
-        Two sides of a rectangle meet squarely, which tells the focal length. A quad seen straight on, or from an
-        angle no lens has, takes one of 0.75 of the longer side of the picture.
+        Two sides of a rectangle meet squarely, which tells the focal length as far as both lean away from the lens.
+        Where only one does, as on a wall seen from the street, or none, corners a hand put a pixel off would tell any
+        length at all. So one of 0.75 of the longer side of the picture counts beside it, by twentieths of the sides.
 
         Returns:
             Its width over its height.
         """
-        longest, depths = max(width, height), self.matrix[2, :2]
-        runs = (self.matrix[:2, :2].T - depths[:, None] / 2.0) * (width, height)
-        with numpy.errstate(divide="ignore", invalid="ignore"):
-            focal = float(numpy.sqrt(-(runs[0] @ runs[1]) / numpy.prod(depths))) / longest
-        across, up = numpy.hypot(numpy.linalg.vector_norm(runs, axis=1) / ((focal if 0.3 < focal < 10.0 else 0.75) * longest), depths)
+        depths = self.matrix[2, :2]
+        runs = (self.matrix[:2, :2].T - depths[:, None] / 2.0) * (width, height) / max(width, height)
+        lengths, lean = numpy.linalg.vector_norm(runs, axis=1), float(runs[0] @ runs[1])
+        doubt = (0.05 * float(lengths.prod())) ** 2
+        inverse_square = max(0.01, (doubt * 0.75**-2 - lean * float(depths.prod())) / (doubt + lean**2))
+        across, up = numpy.hypot(lengths * math.sqrt(inverse_square), depths)
         return float(across / up)
 
     def to_plane(self, samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:

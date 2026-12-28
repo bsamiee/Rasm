@@ -244,13 +244,16 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def covered(self, faces: PicturedFaces, picture: gpu.types.GPUTexture, /, *, matrix: mathutils.Matrix, span: tuple[float, float]) -> None:
         """Lays a picture of `repeating_texture` over faces of the 3D View in place of what they show, once more after every `span` lengths to the right and up.
 
-        `matrix` brings the faces into the world. What stands before them hides the picture too. The overlay takes draw type `POST_VIEW`.
+        `matrix` brings the faces into the world. What stands before them hides the picture too, and the view's clip planes cut it. The overlay takes draw type `POST_VIEW`.
         """
         match self.region.data:
             case bpy.types.RegionView3D(is_perspective=perspective) if len(faces.positions):
-                program, batch = pictured_program(), pictured_batch(faces)
+                program, batch = pictured_program(clipped=self.clipping is not None), pictured_batch(faces)
                 with matrices(), blended("ALPHA_PREMULT"), depth_tested():
                     gpu.matrix.multiply_matrix(matrix)
+                    planes = None if self.clipping is None else _local_planes(self.clipping)
+                    if planes is not None:
+                        program.uniform_block("clipping", planes)
                     program.uniform_float("span", span)
                     program.uniform_float("nearer", 2.0**-9 if perspective else 2.0**-19)
                     program.uniform_sampler("picture", picture)

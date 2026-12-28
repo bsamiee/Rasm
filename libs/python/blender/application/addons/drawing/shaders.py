@@ -220,6 +220,18 @@ void main() {
     return _quad_program(info, stage, vertex, fragment)
 
 
+def _clip_planes(info: gpu.types.GPUShaderCreateInfo, stage: gpu.types.GPUStageInterfaceInfo, /) -> tuple[str, str, str]:
+    """Takes the six planes of a 3D View as `clipping`: the type that needs, what measures the `origin` of a vertex by them, and what drops a pixel behind one."""
+    stage.smooth("VEC3", "firstPlanes")
+    stage.smooth("VEC3", "lastPlanes")
+    info.uniform_buf(0, "ClipPlanes", "clipping")
+    return (
+        "struct ClipPlanes { vec4 planes[6]; };",
+        "\n".join(f"{side}[{axis}] = dot(clipping.planes[{first + axis}], vec4(origin, 1.0));" for side, first in (("firstPlanes", 0), ("lastPlanes", 3)) for axis in range(3)),
+        "if (min(min(min(firstPlanes.x, firstPlanes.y), firstPlanes.z), min(min(lastPlanes.x, lastPlanes.y), lastPlanes.z)) < 0.0) { discard; }",
+    )
+
+
 @cache
 def geometry_program(primitive: Primitive, /, *, clipped: bool) -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
     """Builds the program drawing one point, line or triangle per instance from storage records, cut at six planes of a 3D View when `clipped`."""
@@ -227,14 +239,7 @@ def geometry_program(primitive: Primitive, /, *, clipped: bool) -> tuple[gpu.typ
     stage.smooth("VEC4", "shade")
     stage.no_perspective("FLOAT", "edge")
     info = gpu.types.GPUShaderCreateInfo()
-    planes, measured, cut = "", "", ""
-    if clipped:
-        stage.smooth("VEC3", "firstPlanes")
-        stage.smooth("VEC3", "lastPlanes")
-        planes = "struct ClipPlanes { vec4 planes[6]; };"
-        info.uniform_buf(0, "ClipPlanes", "clipping")
-        measured = "\n".join(f"{side}[{axis}] = dot(clipping.planes[{first + axis}], vec4(origin, 1.0));" for side, first in (("firstPlanes", 0), ("lastPlanes", 3)) for axis in range(3))
-        cut = "if (min(min(min(firstPlanes.x, firstPlanes.y), firstPlanes.z), min(min(lastPlanes.x, lastPlanes.y), lastPlanes.z)) < 0.0) { discard; }"
+    planes, measured, cut = _clip_planes(info, stage) if clipped else ("", "", "")
     info.typedef_source(f"struct GeometryVertex {{ vec4 position; vec4 color; }};\n{planes}")
     info.storage_buf(0, "GeometryVertex", "vertices[]", qualifiers={"READ"})
     info.push_constant("VEC4", "ink")
@@ -258,8 +263,8 @@ void main() {{
 
 
 @cache
-def pictured_program() -> gpu.types.GPUShader:
-    """Builds the program that repeats a picture over faces, between the two of its softened copies nearest to how small it shows. The faces come closer by a share of the depth, so they hide those they lie on and nothing before them."""
+def pictured_program(*, clipped: bool) -> gpu.types.GPUShader:
+    """Builds the program that repeats a picture over faces, between the two of its softened copies nearest to how small it shows, cut at six planes of a 3D View when `clipped`. The faces come closer by a share of the depth, so they hide those they lie on and nothing before them."""
     stage = gpu.types.GPUStageInterfaceInfo("pictured_faces")
     stage.smooth("VEC2", "place")
     stage.smooth("FLOAT", "lit")
@@ -271,18 +276,22 @@ def pictured_program() -> gpu.types.GPUShader:
     for kind, name in (("MAT4", "ModelViewProjectionMatrix"), ("VEC2", "span"), ("FLOAT", "nearer"), ("BOOL", "srgbTarget")):
         info.push_constant(kind, name)
     info.sampler(0, "FLOAT_2D_ARRAY", "picture")
-    info.vertex_source("""
-void main() {
+    planes, measured, cut = _clip_planes(info, stage) if clipped else ("", "", "")
+    if planes:
+        info.typedef_source(planes)
+    info.vertex_source(f"""
+void main() {{
+    vec3 origin = position;
     place = spot / span;
     lit = light;
-    gl_Position = ModelViewProjectionMatrix * vec4(position, 1.0);
+    gl_Position = ModelViewProjectionMatrix * vec4(origin, 1.0);
     gl_Position.z -= (gl_Position.w - gl_Position.z) * nearer;
-}
+{measured}
+}}
 """)
     info.fragment_source(
-        _TO_FRAMEBUFFER
-        + """
-void main() {
+        f"{_TO_FRAMEBUFFER}void main() {{ {cut}"
+        """
     vec3 extent = vec3(textureSize(picture, 0));
     vec2 across = dFdx(place) * extent.xy;
     vec2 up = dFdy(place) * extent.xy;
@@ -326,7 +335,7 @@ def pictured_batch(faces: PicturedFaces, /) -> gpu.types.GPUBatch:
     copies = pictured_uploads()
     if (held := copies.get(faces)) is not None:
         return held
-    return copies.setdefault(faces, batch_for_shader(pictured_program(), "TRIS", {"position": faces.positions, "spot": faces.places, "light": faces.light}))
+    return copies.setdefault(faces, batch_for_shader(pictured_program(clipped=False), "TRIS", {"position": faces.positions, "spot": faces.places, "light": faces.light}))
 
 
 def on_gpu(geometry: Geometry, /) -> tuple[gpu.types.GPUStorageBuf, int] | None:
