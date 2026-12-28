@@ -5,6 +5,7 @@
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/weathering/fronts.h"
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
@@ -339,7 +340,7 @@ inline auto material_blisters::operator()(const Surface_location at, const metal
             const float power = (4.0F / 3.0F) * level.share * slope * slope * energy;
             const Dual<2> holes = area * (level.share * moments.x);
             const float passed = metal::exp(-holes.value);
-            const float removed = shading::removed_share(holes.value, passed);
+            const float removed = -expm1(-holes.value, passed);
             const Dual<2> missing = with<&Dual<2>::variance>(holes.mapped(removed, passed, -passed) * (1.0F - seen), removed * passed * level.hidden());
             const Dual<2> intact = 1.0F - missing - (1.0F - found.intact) * seen;
             return Film_rim{rim, before.lift + found.lift * seen + mean + at.hidden(power, level.seen), before.intact * intact};

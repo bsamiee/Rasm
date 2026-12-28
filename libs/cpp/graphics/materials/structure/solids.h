@@ -255,7 +255,7 @@ inline auto material_zoning::dispersed(const Surface_state held, const material_
         return smootherstep(skin, skin + onset, front) * concentration * uneven(flat.position() / float3(1.0F + stretch, 1.0F, 1.0F + stretch), cloud, hurst, clouding, blur, branch(seed, 1U));
     };
     const float mean = fold(Steps<slices>(), 0.0F, [&](const uint index, const float sum) { return sum + load(reach * (float(index) + 0.5F) / float(slices)); }) / float(slices);
-    return mixed<Mixing::intimate>(first, second, shading::removed_share(share * mean));
+    return mixed<Mixing::intimate>(first, second, -expm1(-share * mean));
 }
 
 inline auto material_zoning::operator()(const Surface_state held) const -> Surface_state {

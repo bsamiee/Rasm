@@ -251,8 +251,8 @@ inline auto vector_medium::deposit(const Pen_place pen, const Contact_relief rel
         const float reach = 0.25F * (metal::length(pen.drawing.step[0]) + metal::length(pen.drawing.step[1]));
         const float near = metal::max(pen.inside() - reach, 0.0F);
         const float far = metal::max(pen.inside() + reach, near);
-        const float seen = metal::exp(-near / rim_reach) * shading::survival_integral((far - near) / rim_reach);
-        return metal::mix(1.0F, seen / shading::survival_integral(pen.half_width / rim_reach), rim);
+        const float seen = metal::exp(-near / rim_reach) * exprel(-(far - near) / rim_reach);
+        return metal::mix(1.0F, seen / exprel(-pen.half_width / rim_reach), rim);
     };
     return {pigment * film * touched * (rim > 0.0F ? carried() : 1.0F), water * film * touched, load, touched};
 }

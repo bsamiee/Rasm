@@ -444,7 +444,7 @@ inline auto material_banded_stone::read(const Rock_place& at, const Dual<2> join
         };
         return kind.draping > 0.0F && present(kind) ? formed() : Inclusion_population{};
     };
-    const auto around = collected([&](const uint index) { return draping(index, point); }, metal::make_integer_sequence<uint, material_banded_inclusions>{});
+    const auto around = collected<material_banded_inclusions>([&](const uint index) { return draping(index, point); });
     const Strata_point laid = fold(Steps<material_banded_inclusions>(), point, [&](const uint index, const Strata_point place) {
         const auto body = place.depth.value == point.depth.value ? around[index].first : draping(index, place).first;
         return draped(inclusions[index], place, body);
