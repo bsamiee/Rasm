@@ -314,7 +314,7 @@ public sealed class ViewTile {
     }
 
     private static unsafe rhino_view_capture Stated(ViewInfo view, rhino_view_capture request, DisplayModeDescription? draft)
-        => request with { view = Viewed(view), description = draft is null ? null : (DisplayAttrsMgrListDesc*)ModeStore.Pointer(draft) };
+        => request with { view = Viewed(view), description = draft is null ? null : (DisplayAttrsMgrListDesc*)draft.NonConstPointer() };
 
     private static unsafe rhino_render_view Viewed(ViewInfo view)
         => new() {

@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -248,15 +247,9 @@ internal sealed class ConduitHandlers {
 
     private IO<Unit> Filled(Func<Guid, ActiveSpace, Option<(Color TopLeft, Color BottomLeft, Color TopRight, Color BottomRight)>> fill)
         => HostEvent.Of<InitFrameBufferEventArgs>(static h => DisplayPipeline.InitFrameBuffer += h, static h => DisplayPipeline.InitFrameBuffer -= h)
-            .Choose(args => Some(Started(ManagedPipeline(args), 0u)).Filter(frame => Owns(frame) && Reaches(frame)).Bind(static frame => Optional(frame.Viewport))
+            .Choose(args => Some(new DrawEventArgs(args.m_pDisplayPipeline, 0u)).Filter(frame => Owns(frame) && Reaches(frame)).Bind(static frame => Optional(frame.Viewport))
                 .Bind(viewport => fill(viewport.Id, SpaceOf(viewport))).Map(colors => (Args: args, Colors: colors)))
             .Subscribe(static filled => filled.Args.SetFill(filled.Colors.TopLeft, filled.Colors.BottomLeft, filled.Colors.TopRight, filled.Colors.BottomRight));
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pDisplayPipeline")]
-    private static extern ref nint ManagedPipeline(InitFrameBufferEventArgs args);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    private static extern DrawEventArgs Started(nint pipeline, uint conduit);
 
     // --- [CONDUITS]
 

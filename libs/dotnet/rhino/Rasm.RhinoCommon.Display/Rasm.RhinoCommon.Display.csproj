@@ -52,4 +52,10 @@
         <BindingRemap Include="PointStyle;GradientType" Namespace="Rhino.Display" />
         <BindingRemap Include="TextHorizontalAlignment;TextVerticalAlignment;ActiveSpace" Namespace="Rhino.DocObjects" />
     </ItemGroup>
+
+    <ItemGroup Label="Rhino SDK Internals">
+        <Publicize Include="RhinoCommon:Rhino.Display.DisplayModeDescription.NonConstPointer" />
+        <Publicize Include="RhinoCommon:Rhino.Display.DrawEventArgs..ctor" />
+        <Publicize Include="RhinoCommon:Rhino.Display.InitFrameBufferEventArgs.m_pDisplayPipeline" />
+    </ItemGroup>
 </Project>
