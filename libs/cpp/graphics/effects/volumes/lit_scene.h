@@ -62,14 +62,18 @@ typedef enum __attribute__((enum_extensibility(open))) effect_volume_role : uint
     effect_volume_role_grid MEANING("Volumes the caller gives, one role for each number a field names from here on") = 13,
     effect_volume_role_lamp MEANING("Pictures and profiles of the lamps and pictures of the masks, one role for each number they name from here on") = effect_volume_role_grid
         + effect_volume_most_grids,
-    effect_volume_role_shade MEANING("Depth of the scene drawn from a lamp, one role for each shade from here on") = effect_volume_role_lamp + effect_volume_most_pictures
+    effect_volume_role_shade MEANING("Depth of the scene drawn from a lamp, one role for each shade from here on") = effect_volume_role_lamp + effect_volume_most_pictures,
+    effect_volume_role_sprites MEANING("effect_sprite rows a volume of sprites takes its light from, placed by the camera of the view") = effect_volume_role_shade + effect_volume_most_shades,
+    effect_volume_role_sprite_count MEANING("How many there are, where the GPU counted them. Without it the buffer is full")
 } effect_volume_role;
 
 // --- [MATTER]
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_volume_form : uint32_t {
     effect_volume_form_filled MEANING("Matter fills the box evenly, or as its grids and noise say"),
-    effect_volume_form_flame MEANING("A flame stands on the middle of the floor of the box, up its second axis")
+    effect_volume_form_flame MEANING("A flame stands on the middle of the floor of the box, up its second axis"),
+    effect_volume_form_sprites
+    MEANING("Light of the sprites that stand in the box, which falls on the matter around them, as embers light the smoke they fly in. effect_sprites_plan draws them, and nothing of the box shows")
 } effect_volume_form;
 
 typedef struct SUBJECT(light) effect_volume {
@@ -148,7 +152,7 @@ typedef struct SUBJECT(light) effect_volume_view {
     uint32_t frame SUPPLIED("Number that moves every sample, so frames average");
 } effect_volume_view;
 
-static_assert(sizeof(effect_volume_role) == 4U && sizeof(effect_volume_form) == 4U && +effect_volume_role_shade + +effect_volume_most_shades <= 64);
+static_assert(sizeof(effect_volume_role) == 4U && sizeof(effect_volume_form) == 4U && effect_volume_role_sprite_count < 64);
 static_assert(sizeof(effect_volume) == sizeof(field_noise) + 900U && alignof(effect_volume) == 8U);
 static_assert(__builtin_offsetof(effect_volume, form) == 512U && __builtin_offsetof(effect_volume, noise) == 576U && __builtin_offsetof(effect_volume, medium) == sizeof(field_noise) + 652U
               && __builtin_offsetof(effect_volume, flame) == sizeof(field_noise) + 792U);
@@ -174,6 +178,7 @@ typedef struct SUBJECT(light) effect_volume_scene {
     uint32_t lamp_count PARAMETER(parameter_unit_one, 0, effect_volume_most_lamps, "Lamps, the sun among them");
     uint32_t mask_count PARAMETER(parameter_unit_one, 0, light_most_masks, "Masks");
     uint32_t shade_count PARAMETER(parameter_unit_one, 0, effect_volume_most_shades, "Depths drawn from lamps");
+    uint32_t sprite_capacity SUPPLIED("Most sprites the buffer of sprites holds");
     metal_accumulation accumulation MEANING("How froxels average over the frames of a stream. A half life of 0 draws each frame alone");
     Froxel_grid previous MEANING("Camera of the frame before, and the reach and growth effect_volume_froxels gave for it");
 } effect_volume_scene;

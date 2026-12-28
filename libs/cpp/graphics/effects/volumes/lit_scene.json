@@ -70,6 +70,7 @@
             "dyeing": 1.0
         },
         "fog": { "amount": 1.0, "medium": { "code": "droplets", "droplets": { "diameter": 1e-5, "content": 5e-5, "liquid_density": 1000.0, "liquid_ior": 1.333 } }, "tint": [1.0, 1.0, 1.0], "air": 293.0, "fire": "gas" },
+        "embers": { "form": "sprites", "title": "Light of embers", "synonyms": ["sparks", "fireflies"], "amount": 1.0, "medium": { "code": "smoke" }, "air": 293.0, "fire": "gas" },
         "candle": { "base": "soot", "form": "flame", "amount": 1.0, "flame": "candle", "fire": "wax" },
         "gas_jet": { "base": "candle", "flame": "gas_jet", "fire": "gas" },
         "torch": { "base": "candle", "flame": "torch" },

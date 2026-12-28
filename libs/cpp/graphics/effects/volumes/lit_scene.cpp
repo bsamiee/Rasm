@@ -16,8 +16,11 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "graphics/effects/particles/sprites.h"
 #include "graphics/effects/volumes/fire.h"
 #include "graphics/reconstruction/history.h"
+#include "graphics/scheduling/ordering.h"
+#include "graphics/scheduling/ordering.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/field.h"
@@ -78,9 +81,11 @@ struct Extent {
 };
 
 struct Prepared {
-    Resource matter;
-    Resource glow;
-    Resource emitters;
+    Resource matter{Resource::none};
+    Resource glow{Resource::none};
+    Resource emitters{Resource::none};
+    Resource sprites{Resource::none};
+    Resource sprite_count{Resource::none};
     std::vector<Resource> grids;
     std::vector<Resource> flames;
     std::vector<Resource> depths;
@@ -132,7 +137,7 @@ auto billows(const effect_volume& volume) -> bool { return volume.form == effect
 
 auto burns(const effect_volume& volume) -> bool {
     const auto& own = volume.medium.emission;
-    return volume.form == effect_volume_form_flame || volume.temperature.picture.slot != 0U || volume.burning.picture.slot != 0U || std::max({own.x, own.y, own.z}) > 0.0F;
+    return volume.form != effect_volume_form_filled || volume.temperature.picture.slot != 0U || volume.burning.picture.slot != 0U || std::max({own.x, own.y, own.z}) > 0.0F;
 }
 
 auto likeness(effect_volume volume) -> std::uint64_t {
@@ -146,6 +151,7 @@ struct Lit_scene {
     std::vector<Volume_places> places;
     std::vector<std::uint32_t> fires;
     std::uint32_t filled;
+    std::uint32_t sprites;
     std::span<const metal_light> lamps;
     std::span<const light_mask> masks;
     std::span<const effect_volume_shade> shades;
@@ -154,6 +160,7 @@ struct Lit_scene {
     explicit Lit_scene(const effect_volume_scene& scene)
         : volumes{stated_volumes(scene)},
           filled{0U},
+          sprites{scene.sprite_capacity},
           lamps{borrowed(scene.lamps, std::min<std::size_t>(scene.lamp_count, effect_volume_most_lamps))},
           masks{borrowed(scene.masks, std::min<std::size_t>(scene.mask_count, light_most_masks))},
           shades{borrowed(scene.shades, std::min<std::size_t>(scene.shade_count, effect_volume_most_shades))},
@@ -196,8 +203,10 @@ constexpr auto grid(scheduling_format format, const std::array<std::uint32_t, 3>
     return {.kind = scheduling_resource_kind_volume, .format = format, .extent = {cells[0], cells[1], cells[2]}, .levels = levels};
 }
 
-constexpr auto each_cell(const char* function, const std::array<std::uint32_t, 3>& cells, float weight) -> scheduling_pass {
-    return {.function = function, .grid = {cells[0], cells[1], cells[2]}, .cut = scheduling_axis_flags_all, .weight = weight};
+auto over_cells(scheduling_pass pass, const std::array<std::uint32_t, 3>& cells) -> scheduling_pass {
+    std::ranges::copy(cells, std::begin(pass.grid));
+    pass.cut = scheduling_axis_flags_all;
+    return pass;
 }
 
 // --- [REFUSALS]
@@ -222,6 +231,7 @@ auto accepted(const effect_volume_scene& scene, const scheduling_request& reques
             within("volumes.billows.roughness", volume.billows.roughness, billows(volume) ? 0.5 : 0.0, 2.0, row),
             within("volumes.billows.interface", volume.billows.interface, billows(volume) ? least_normal : 0.0, greatest_finite, row),
             within("volumes.layers", volume.layers, volume.sheet > 0.0F ? 1.0 : 0.0, effect_volume_most_layers, row),
+            given("volumes.form", effect_volume_role_sprites, 1U, volume.form == effect_volume_form_sprites ? 1U : 0U, row),
             stands("volumes.density", volume.density),
             stands("volumes.temperature", volume.temperature),
             stands("volumes.burning", volume.burning),
@@ -334,18 +344,38 @@ auto emission_of(Plan& plan, const Lit_scene& lit, const Prepared& held, std::ui
         std::ranges::transform(extent, extent.begin(), [at](std::uint32_t side) { return std::max(side >> at, 1U); });
         return extent;
     };
-    std::vector arguments{texture(0U, emission, scheduling_access_written, 1U)};
-    std::ranges::for_each(joined({std::array{held.glow}, held.grids, std::array{held.matter}}), [&](Resource read) { arguments.push_back(plan.bound(arguments, read, scheduling_access_read)); });
-    plan.add(each_cell("effect_volume_emission", cells, 27.0F), std::move(arguments), {.records = {Record{lit.frame}, Record{index}}});
+    const auto stated = [&](const scheduling_pass& pass, const std::vector<Resource>& reads, std::vector<Record> records) {
+        std::vector arguments{texture(0U, emission, scheduling_access_written, 1U)};
+        std::ranges::for_each(reads, [&](Resource read) { arguments.push_back(plan.bound(arguments, read, scheduling_access_read)); });
+        plan.add(over_cells(pass, cells), std::move(arguments), {.records = std::move(records)});
+    };
+    const auto shed = [&] {
+        const auto light = plan.scratch(buffer(std::uint64_t{cells[0]} * cells[1] * cells[2] * sizeof(packed_float3), true));
+        plan.update(scheduling::grouped(plan, lit.sprites, scheduling_group_threads, held.sprite_count).over({.function = "effect_volume_sprites"}),
+            light,
+            scheduling::counting({.resources = {held.sprites, held.matter}, .records = {Record{lit.frame}, Record{index}, Record{cells}}}, lit.sprites, held.sprite_count));
+        return light;
+    };
+    lit.volumes[index].form == effect_volume_form_sprites
+        ? stated({.function = "effect_volume_sprites_emission"}, {shed(), held.matter}, {Record{index}})
+        : stated({.function = "effect_volume_emission", .weight = 27.0F}, joined({std::array{held.glow}, held.grids, std::array{held.matter}}), {Record{lit.frame}, Record{index}});
     std::ranges::for_each(std::views::iota(1U, std::uint32_t{volume_levels}), [&](std::uint32_t at) {
-        plan.add(each_cell("effect_volume_emission_level", level(at), 1.0F), {texture(0U, emission, scheduling_access_written, at + 1U), texture(1U, emission, scheduling_access_read, at)});
+        plan.add(over_cells({.function = "effect_volume_emission_level"}, level(at)), {texture(0U, emission, scheduling_access_written, at + 1U), texture(1U, emission, scheduling_access_read, at)});
     });
     return emission;
 }
 
 auto prepare_light(Plan& plan, const Lit_scene& lit) -> Prepared {
     const auto matter = prepare_matter(plan, lit);
-    Prepared held{.matter = matter, .glow = prepare_glow(plan, lit), .emitters = Resource::none, .grids = prepare_grids(plan, lit, matter), .flames = {}, .depths = {}};
+    Prepared held{
+        .matter = matter,
+        .glow = prepare_glow(plan, lit),
+        .sprites = plan.supplied(effect_volume_role_sprites, buffer(std::uint64_t{lit.sprites} * sizeof(effect_sprite))),
+        .sprite_count = plan.supplied(effect_volume_role_sprite_count, buffer(sizeof(std::uint32_t))),
+        .grids = prepare_grids(plan, lit, matter),
+        .flames = {},
+        .depths = {}
+    };
     auto emissions = lit.fires | std::views::transform([&](std::uint32_t index) { return emission_of(plan, lit, held, index); }) | std::ranges::to<std::vector>();
     emissions.resize(effect_volume_most_fires, Resource::none);
     const auto rows = std::max(lit.frame.volumes, 1U);
@@ -357,7 +387,7 @@ auto prepare_light(Plan& plan, const Lit_scene& lit) -> Prepared {
         const auto cells = Extent{lit.volumes[index].size}.cells(lit.frame.view.cells, 1U);
         const auto kept = grid(scheduling_format_rgba16_float, cells);
         const auto searched = static_cast<float>(lit.frame.view.shadow_samples * lit.filled);
-        const auto made = plan.run(each_cell("effect_volume_illumination", cells, 4.0F * searched + (burning ? 1160.0F : 0.0F)),
+        const auto made = plan.run(over_cells({.function = "effect_volume_illumination", .weight = (4.0F * searched) + (burning ? 1160.0F : 0.0F)}, cells),
             std::array{burning ? kept : scheduling_resource{}, stored ? kept : scheduling_resource{}},
             {.resources = joined({std::array{held.glow}, held.grids, emissions, std::array{held.matter, held.emitters}}), .records = {Record{lit.frame}, Record{index}}});
         held.flames.push_back(made[0]);

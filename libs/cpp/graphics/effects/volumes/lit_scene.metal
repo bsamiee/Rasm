@@ -1,3 +1,6 @@
+#include "graphics/effects/particles/sprites.h"
+#include "graphics/scheduling/ordering.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/noise.h"
@@ -314,6 +317,66 @@ effect_volume_surface(metal::texture3d<float, metal::access::write> output [[tex
         return held + volumes.between(volume, sight, first, width, first + 0.5F * width).emission;
     }) / float(across * across * across);
     output.write(float4(mean, 1.0F), cell);
+}
+
+MEANING("Light of each sprite toward one side, shared out among the eight cells around its middle") [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void
+effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
+    const device effect_sprite* const sprites [[buffer(1)]],
+    const device Volume_matter* const matter [[buffer(2)]],
+    constant uint& count [[buffer(3)]],
+    constant Volume_frame& frame [[buffer(4)]],
+    constant uint& volume [[buffer(5)]],
+    constant packed_uint3& extent [[buffer(6)]],
+    const uint index [[thread_position_in_grid]]) {
+    const auto area = [](const effect_sprite sprite) -> float {
+        switch (sprite.shape) {
+        case effect_sprite_shape_disc:
+            return M_PI_F * (1.0F - sprite.softness * (1.0F - sprite.softness / 3.0F));
+        case effect_sprite_shape_sphere:
+        case effect_sprite_shape_outline:
+            return M_PI_F;
+        case effect_sprite_shape_sheet:
+        case effect_sprite_shape_picture:
+            return 4.0F;
+        case effect_sprite_shape_gaussian:
+            return math_tau / 9.0F;
+        }
+    };
+    const auto shared = [&] {
+        const effect_sprite sprite = sprites[index];
+        const shading_camera_view camera = frame.view.camera;
+        const float2 pixel(sprite.place);
+        const Ray sight = world_ray(camera, pixel);
+        const float3 point = world_point(camera, pixel, sprite.depth);
+        const float2 footprint = pixel_footprint(camera.camera, sight, pixel);
+        const float width = metal::fma(footprint.y, metal::distance(sight.origin, point), footprint.x);
+        const float4 axes(sprite.axes);
+        const float3 sent = float3(sprite.light) * (area(sprite) * metal::abs(wedge(axes.xy, axes.zw)) * width * width);
+        const uint3 cells(extent);
+        const float3 share = matter[volume].box.share(point);
+        const float3 at = share * float3(cells) - 0.5F;
+        const float3 low = metal::floor(at);
+        const float3 beyond = at - low;
+        const bool held = sprite.depth > 0.0F && metal::all(share >= 0.0F && share <= 1.0F) && present(sent) && metal::any(sent > 0.0F);
+        each(Steps<8U>(held ? 8U : 0U), [&](const uint corner) {
+            const uint3 step(corner & 1U, (corner >> 1U) & 1U, corner >> 2U);
+            const uint3 cell = uint3(metal::clamp(int3(low) + int3(step), 0, int3(cells) - 1));
+            const float3 part = metal::select(1.0F - beyond, beyond, step == 1U);
+            const uint first = 3U * ((cell.z * cells.y + cell.y) * cells.x + cell.x);
+            each(Steps<3U>(), [&](const uint band) { metal::atomic_fetch_add_explicit(&light[first + band], sent[band] * part.x * part.y * part.z, metal::memory_order_relaxed); });
+        });
+    };
+    index < count ? shared() : void();
+}
+
+[[kernel]] void effect_volume_sprites_emission(metal::texture3d<float, metal::access::write> output [[texture(0)]],
+    const device packed_float3* const light [[buffer(0)]],
+    const device Volume_matter* const matter [[buffer(1)]],
+    constant uint& volume [[buffer(2)]]) {
+    const uint3 cell = grid_index();
+    const uint3 cells = volume_extent(output);
+    const float3 block = matter[volume].box.block(float3(cells));
+    output.write(float4(float3(light[(cell.z * cells.y + cell.y) * cells.x + cell.x]) / (block.x * block.y * block.z), 1.0F), cell);
 }
 
 [[kernel]] void effect_volume_emission_level(metal::texture3d<float, metal::access::write> output [[texture(0)]], metal::texture3d<float, metal::access::read> finer [[texture(1)]]) {

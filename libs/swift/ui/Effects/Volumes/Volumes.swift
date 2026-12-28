@@ -86,7 +86,7 @@ public import ShadingLayout
     public func plan(
         seen camera: shading_camera_view, at time: Double = 0, size: SIMD2<Int>? = nil, reading given: [effect_volume_role: Pass.Plan.Resource?] = [:],
         writing: [effect_volume_role: Pass.Plan.Resource] = [:], making: Set<effect_volume_role> = [], averaging accumulation: metal_accumulation = metal_accumulation(),
-        after previous: Froxel_grid = Froxel_grid(), following stream: Pass.Plan.Stream? = nil,
+        after previous: Froxel_grid = Froxel_grid(), sprites: Int = 0, following stream: Pass.Plan.Stream? = nil,
         opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> any MTLTexture = { picture, device throws(RenderingError) in try picture.texture(on: device) }
     ) throws(RenderingError) -> Pass.Plan {
         let device = writing.values.firstNonNil { target in target.texture?.device } ?? given.values.firstNonNil { picture in picture?.texture?.device }
@@ -121,7 +121,7 @@ public import ShadingLayout
             let starts = volumes.reductions(0) { place, volume in place + volume.grids.count }
             let records = unsafe zip(volumes, starts).map { volume, first in unsafe volume.record(at: time, numbering: first) }
             var scene = unsafe effect_volume_scene()
-            unsafe (scene.view, scene.view.camera, scene.accumulation, scene.previous) = (view, camera, accumulation, previous)
+            unsafe (scene.view, scene.view.camera, scene.accumulation, scene.previous, scene.sprite_capacity) = (view, camera, accumulation, previous, UInt32(clamping: sprites))
             unsafe (scene.volumes, scene.volume_count) = (arena.list(records).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: records.count))
             unsafe (scene.lamps, scene.lamp_count) = (arena.list(lights).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: lights.count))
             unsafe (scene.masks, scene.mask_count) = (arena.list(windows).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: windows.count))
