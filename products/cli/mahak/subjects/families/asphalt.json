@@ -39,7 +39,7 @@
         "formed": [
             { "stage": "material_asphalt", "base": "worn" },
             { "stage": "material_growth", "base": "moss", "matter": { "fresh": { "color": [0.085, 0.09, 0.012] }, "aged": { "color": [0.04, 0.045, 0.012] } } },
-            { "stage": "material_litter", "base": "needles", "share": 0.12 }
+            { "stage": "material_litter", "base": "needles", "debris": { "needle": { "heap": { "share": 0.12 } } } }
         ]
     },
     {

@@ -65,24 +65,8 @@
         "width": 24.0,
         "formed": [
             { "stage": "material_soil", "base": "trodden_clay" },
-            {
-                "stage": "material_litter",
-                "base": "straw",
-                "kinds": [{ "body": { "color": [0.2, 0.17, 0.07], "roughness": 0.6, "ior": 1.45 }, "share": 0.65 }, { "body": { "color": [0.1, 0.1, 0.035], "roughness": 0.7, "ior": 1.45 }, "share": 0.35 }, { "body": { "color": [0.3, 0.25, 0.14] } }],
-                "share": 2.5,
-                "clump": 0.6
-            },
-            {
-                "stage": "material_litter",
-                "base": "sparse_grass",
-                "kinds": [
-                    { "body": { "color": [0.2, 0.17, 0.07], "roughness": 0.45, "ior": 1.45 }, "share": 0.55 },
-                    { "body": { "color": [0.1, 0.1, 0.035], "roughness": 0.45, "ior": 1.45 }, "share": 0.3 },
-                    { "body": { "color": [0.3, 0.25, 0.14], "roughness": 0.55, "ior": 1.45 }, "share": 0.15 }
-                ],
-                "share": 2.5,
-                "clump": 0.6
-            }
+            { "stage": "material_litter", "base": "straw", "debris": { "straw": { "color": [[0, [0.2, 0.17, 0.07]]], "heap": { "share": 2.5, "clustering": { "reach": [0.6, 0.6, 0.0] } } } } },
+            { "stage": "material_litter", "base": "sparse_grass", "leaves": { "blade": { "fading": 0.5, "dying": 0.35, "heap": { "share": 2.5, "clustering": { "reach": [0.6, 0.6, 0.0] } } } } }
         ]
     }
 ]
