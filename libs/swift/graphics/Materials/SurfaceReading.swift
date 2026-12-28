@@ -81,7 +81,7 @@ private enum Signal {
 
     func joined(_ operation: field_operation, _ other: Self) -> Self {
         switch (self, other) {
-        case (.even(let one), .even(let two)): return .even(Self.answer(operation, one, two))
+        case (.even(let one), .even(let two)): return .even(Self.held(Self.answer(operation, one, two)))
         case (_, _):
             let (one, two) = (field, other.field)
             return .varying(one.field.combined(operation, with: two.field, lanes: (one.lane, two.lane)), .each)
@@ -134,6 +134,11 @@ private enum Signal {
 
     func reaching(_ least: Self) -> Self { least.joined(.above, self).rest }
     func cut(below least: Float) -> Self { least > 0 ? reaching(Self(least)) : self }
+
+    private static func held(_ value: SIMD4<Float>) -> SIMD4<Float> {
+        let most = SIMD4<Float>(repeating: .greatestFiniteMagnitude)
+        return simd_clamp(value.replacing(with: 0, where: value .!= value), -most, most)
+    }
 
     private static func answer(_ operation: field_operation, _ one: SIMD4<Float>, _ two: SIMD4<Float>) -> SIMD4<Float> {
         switch operation {
@@ -210,9 +215,9 @@ struct SurfaceReading: Sendable {
             case .failure(let error): error.refusal?.description ?? name
             }
         }
-        var evaluation = SurfaceEvaluation(nodes, showing: shown, width: width, texel: graph.statement["material:texel-meters"].flatMap { text in Float(text) })
+        var evaluation = SurfaceEvaluation(nodes, showing: shown, width: width, texel: graph.statement.texelMeters)
         nodes.forEach { name, node in evaluation.take(name, node) }
-        isMeasured = graph.statement["material:texel-meters"] != nil || nodes.values.contains { node in node.pair("realworldimagesize") != nil }
+        isMeasured = graph.statement.texelMeters != nil || nodes.values.contains { node in node.pair("realworldimagesize") != nil }
         let read = graph.surface?.link.flatMap { link in evaluation.surfaces[link.node] }
         let shader = graph.surface?.link.flatMap { link in nodes[link.node]?.category }
         var surface =
@@ -332,6 +337,7 @@ private struct SurfaceEvaluation {
         "acescg": acescg_gamut, "lin_ap1": acescg_gamut, "lin_ap1_scene": acescg_gamut, "lin_displayp3": display_p3_gamut, "lin_p3d65_scene": display_p3_gamut, "lin_rec2020": rec2020_gamut,
         "lin_rec2020_scene": rec2020_gamut
     ]
+    private static let farthest: Float = 1e6
     private static let spaces = encoded.union(plain).union(wide.keys)
     private static let lanes = ["r": 0, "g": 1, "b": 2, "a": 3, "x": 0, "y": 1, "z": 2, "w": 3]
     private static let pictured: Set<String> = ["image", "tiledimage", "gltf_image", "gltf_colorimage", "gltf_normalmap", "UsdUVTexture"]
@@ -352,7 +358,7 @@ private struct SurfaceEvaluation {
         let size = nodes.values.lazy.compactMap(\.file).compactMap { file in pictures?[file.name]?.size }.first ?? SIMD2(1, 1)
         let across = texel.map { texel in texel * Float(size.x) } ?? width
         self.pictures = pictures
-        whole = nodes.values.lazy.compactMap { node in node.pair("realworldimagesize") }.first { size in size.min() > 0 } ?? SIMD2(across, across * Float(size.y) / Float(size.x))
+        whole = nodes.values.lazy.compactMap { node in node.pair("realworldimagesize") }.first { size in size.min() > 0 && size.max() <= Self.farthest } ?? SIMD2(across, across * Float(size.y) / Float(size.x))
     }
 
     mutating func take(_ name: String, _ node: SurfaceGraph.Node) {
@@ -397,8 +403,9 @@ private struct SurfaceEvaluation {
 
     func placement(of node: SurfaceGraph.Node) -> (origin: SIMD2<Float>, extent: SIMD2<Float>) {
         let chart = laid(node)
-        let scale = simd_abs(chart.scale).replacing(with: 1, where: chart.scale .== 0)
-        return (-SIMD2(chart.shift.x, 1 - scale.y - chart.shift.y) / scale * whole, whole / scale)
+        let scale = simd_clamp(simd_abs(chart.scale).replacing(with: 1, where: chart.scale .== 0), SIMD2(repeating: 1 / Self.farthest), SIMD2(repeating: Self.farthest))
+        let shift = simd_clamp(chart.shift, SIMD2(repeating: -Self.farthest), SIMD2(repeating: Self.farthest))
+        return (-SIMD2(shift.x, 1 - scale.y - shift.y) / scale * whole, whole / scale)
     }
 
     func edges(of node: SurfaceGraph.Node) -> (metal_wrap_mode_code, metal_wrap_mode_code) {

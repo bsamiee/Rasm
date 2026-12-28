@@ -54,6 +54,16 @@ public struct SurfaceGraph: Equatable, Sendable {
             }
         }
 
+        var isFinite: Bool {
+            switch self {
+            case .number(let value), .length(let value): value.isFinite
+            case .pair(let value), .size(let value): value.isFinite
+            case .color(let value), .vector(let value): value.isFinite
+            case .lanes(let value): value.isFinite
+            case .integer, .flag, .text, .file, .link: true
+            }
+        }
+
         func outlet(_ lane: String) -> Self { link.map { link in .link(Link(node: link.node, type: "float", outlet: lane)) } ?? self }
 
         var isNeutral: Bool {
@@ -104,8 +114,6 @@ extension SurfaceGraph {
         return graph
     }
 
-    var texel: [String: [Float]] { statement["material:texel"].flatMap { text in try? JSONDecoder().decode([String: [Float]].self, from: Data(text.utf8)) } ?? [:] }
-
     @discardableResult public mutating func add(_ name: String, _ category: String, _ type: String, _ inputs: OrderedDictionary<String, Value> = [:]) -> Value {
         nodes[name] = Node(category, type, inputs)
         return .link(Link(node: name, type: type, outlet: nil))
@@ -124,6 +132,8 @@ extension SurfaceGraph {
                 open.remove(name)
                 done[name] = node
             case (.some, false, true): throw .refused(RenderingError.Refusal(.circular, stating: "\(self.name) runs in a circle through \(name)"))
+            case (let node?, false, false) where node.inputs.values.contains { value in !value.isFinite }:
+                throw .refused(RenderingError.Refusal(.malformed, stating: "\(self.name) states a number without an end in \(name)"))
             case (let node?, false, false) where done[name] == nil:
                 open.insert(name)
                 waiting.append((name, true))
@@ -136,6 +146,9 @@ extension SurfaceGraph {
 }
 
 extension OrderedDictionary<String, String> {
+    var texel: [String: [Float]] { self["material:texel"].flatMap { text in try? JSONDecoder().decode([String: [Float]].self, from: Data(text.utf8)) } ?? [:] }
+    var texelMeters: Float? { self["material:texel-meters"].flatMap { text in Float(text) }.flatMap { texel in texel > 0 && texel <= 1000 ? texel : nil } }
+
     init(json text: String?) {
         let stated = text.flatMap { text in try? JSONDecoder().decode([String: String].self, from: Data(text.utf8)) } ?? [:]
         self.init(uniqueKeysWithValues: stated.sorted { one, other in one.key < other.key })

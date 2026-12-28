@@ -99,7 +99,7 @@ extension MaterialLibrary {
 
     private func lost(from graph: SurfaceGraph) -> [String] {
         let taken: Set<material_property> = [.conductor, .conductor_weight, .coat, .coat_ior, .coat_darkening, .slope, .height, .coat_height, .visibility, .coverage]
-        let stated = graph.texel
+        let stated = graph.statement.texel
         return channels.values.filter { channel in !taken.contains(channel.property) && SurfaceInput(rawValue: channel.exchange) == nil }.filter { channel in
             zip(0..<channel.lanes, stated[channel.exchange] ?? []).contains { lane, value in value != channel.unformed[lane] }
         }.map(\.name)
@@ -148,7 +148,7 @@ extension MaterialLibrary {
         }
         let taken = zip(layers.indices, layers).flatMap { layer, places in (places ?? 0..<0).enumerated().map { lane, place in (layer: layer, lane: lane, place: place) } }
         let mask = taken.reduce(UInt64(0)) { held, lane in held | 1 << UInt64(lane.place / 4) }
-        let texel = attributes["material:texel-meters"].flatMap { text in Float(text) } ?? 0
+        let texel = attributes.texelMeters ?? 0
         let unread = zip(file.layers, layers).filter { _, places in places == nil }.map { layer, _ in layer.name }
         let edges = (attributes["material:uaddressmode"].flatMap(metal_wrap_mode_code.init(address:)), attributes["material:vaddressmode"].flatMap(metal_wrap_mode_code.init(address:)))
         let (slices, side, most) = (max(1, mask.nonzeroBitCount), max(file.width, file.height), device.maximumTexture2DExtent)
