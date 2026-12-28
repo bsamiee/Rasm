@@ -64,9 +64,7 @@ public sealed record MaterialInfluence(SurfaceTexture Steps, MapPlacement Placem
 
     [Description("Where a control acts, found by moving it a part of its usual range. The place is that of the control, as wall.kiln.heat")]
     public static IO<MaterialInfluence> Of(MaterialRaster raster, string place, VisibleStep? least = null, double part = Part)
-        => from moved in IO.lift(() => raster.Design.Moved(place, part))
-           from influence in Between(raster, moved.Design, least, moved.Times)
-           select influence;
+        => IO.lift(() => raster.Design.Moved(place, part)).Bind(moved => Between(raster, moved.Design, least, moved.Times));
 }
 
 [Description("""
@@ -109,7 +107,7 @@ public sealed class InfluenceProbe(MaterialRaster raster, VisibleStep? least = n
     private Unit Emptied() {
         HashMap<string, MaterialInfluence> held = _kept.Value;
         _ = _kept.Swap(static _ => HashMap<string, MaterialInfluence>());
-        return held.Values.AsIterable().Iter(static influence => influence.Dispose());
+        return held.Values.Iter(static influence => influence.Dispose());
     }
 
     private IO<MaterialInfluence> Found(MaterialDesign design, string place, NodaTime.Duration after)
