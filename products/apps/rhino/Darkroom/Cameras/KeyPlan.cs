@@ -1,7 +1,6 @@
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using Darkroom.Queue;
-using Darkroom.Queue.Planning;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;

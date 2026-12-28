@@ -22,7 +22,7 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 
-namespace Darkroom.Queue.Planning;
+namespace Darkroom.Queue;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

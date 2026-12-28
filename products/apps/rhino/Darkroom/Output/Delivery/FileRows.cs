@@ -1,7 +1,7 @@
 using Darkroom.Output.Formats;
 using Darkroom.Output.Proofs;
 using Darkroom.Pictures;
-using Darkroom.Queue.Planning;
+using Darkroom.Queue;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;

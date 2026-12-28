@@ -15,7 +15,7 @@ using Rasm.Storage.Files;
 using Rhino;
 using Rhino.Runtime.Notifications;
 
-namespace Darkroom.Queue.Runs;
+namespace Darkroom.Queue;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

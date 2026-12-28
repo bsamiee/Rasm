@@ -6,8 +6,6 @@ using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Output.Formats;
 using Darkroom.Queue;
-using Darkroom.Queue.Planning;
-using Darkroom.Queue.Runs;
 using NodaTime;
 using Rasm.Editing;
 using Rasm.Imaging.Effects;

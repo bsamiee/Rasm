@@ -9,8 +9,6 @@ using Darkroom.Output.Delivery;
 using Darkroom.Output.Proofs;
 using Darkroom.Pictures;
 using Darkroom.Queue;
-using Darkroom.Queue.Planning;
-using Darkroom.Queue.Runs;
 using Darkroom.Styles;
 using Rasm.Editing;
 using Rasm.Editing.Properties;

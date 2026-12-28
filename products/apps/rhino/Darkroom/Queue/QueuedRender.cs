@@ -18,7 +18,7 @@ using Rhino;
 using Rhino.Render;
 using UnitsNet.Units;
 
-namespace Darkroom.Queue.Planning;
+namespace Darkroom.Queue;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

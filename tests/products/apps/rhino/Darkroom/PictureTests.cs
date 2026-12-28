@@ -4,7 +4,7 @@ using CsCheck;
 using Darkroom.Filmstrips;
 using Darkroom.Grading;
 using Darkroom.Pictures;
-using Darkroom.Queue.Planning;
+using Darkroom.Queue;
 using Rasm.Drafting.Sheets;
 using Rasm.Editing;
 using Rasm.Editing.Properties;

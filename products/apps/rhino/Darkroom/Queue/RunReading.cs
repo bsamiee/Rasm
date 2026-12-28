@@ -2,7 +2,6 @@ using System.Globalization;
 using Darkroom.Looks;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
-using Darkroom.Queue.Planning;
 using NodaTime;
 using Rasm.Editing.Fields;
 using Rasm.Imaging.Effects;
@@ -14,7 +13,7 @@ using Rasm.RhinoCommon.UI;
 using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
 
-namespace Darkroom.Queue.Runs;
+namespace Darkroom.Queue;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

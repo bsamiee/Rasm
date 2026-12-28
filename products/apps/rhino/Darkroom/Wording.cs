@@ -2,7 +2,7 @@ using System.Globalization;
 using Darkroom.Grading;
 using Darkroom.Looks;
 using Darkroom.Output.Formats;
-using Darkroom.Queue.Planning;
+using Darkroom.Queue;
 using Humanizer;
 using Humanizer.Configuration;
 using Humanizer.Localisation;

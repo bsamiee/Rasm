@@ -1,6 +1,5 @@
 using Darkroom.Looks;
 using Darkroom.Output.Delivery;
-using Darkroom.Queue.Planning;
 using NodaTime;
 using Rasm.Processes;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -14,7 +13,7 @@ using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using Rhino;
 
-namespace Darkroom.Queue.Runs;
+namespace Darkroom.Queue;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

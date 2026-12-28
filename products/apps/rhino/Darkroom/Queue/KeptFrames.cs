@@ -5,8 +5,6 @@ using Darkroom.Cameras;
 using Darkroom.Grading;
 using Darkroom.Looks;
 using Darkroom.Output.Formats;
-using Darkroom.Queue.Planning;
-using Darkroom.Queue.Runs;
 using Rasm.Editing;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;

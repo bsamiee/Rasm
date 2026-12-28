@@ -1,7 +1,6 @@
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Output.Formats;
-using Darkroom.Queue.Runs;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
@@ -19,7 +18,7 @@ using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using Rhino;
 
-namespace Darkroom.Queue.Planning;
+namespace Darkroom.Queue;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

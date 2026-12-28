@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using Darkroom.Cameras;
-using Darkroom.Queue.Planning;
 using NodaTime;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Commands;
@@ -20,7 +19,7 @@ using Rasm.Telemetry;
 using Rasm.Traversals;
 using Rhino;
 
-namespace Darkroom.Queue.Runs;
+namespace Darkroom.Queue;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -1,5 +1,5 @@
 using System.Runtime.CompilerServices;
-using Darkroom.Queue.Planning;
+using Darkroom.Queue;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;

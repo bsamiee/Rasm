@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using Darkroom.Grading;
 using Darkroom.Looks;
-using Darkroom.Queue.Runs;
 using Rasm.Editing;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
@@ -22,7 +21,7 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.Render;
 
-namespace Darkroom.Queue.Planning;
+namespace Darkroom.Queue;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

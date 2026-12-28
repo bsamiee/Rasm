@@ -9,7 +9,6 @@ using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
 using Darkroom.Output.Proofs;
 using Darkroom.Queue;
-using Darkroom.Queue.Planning;
 using Rasm.Editing;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;

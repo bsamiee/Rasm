@@ -1,6 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using Darkroom.Queue.Runs;
+using Darkroom.Queue;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Render;
