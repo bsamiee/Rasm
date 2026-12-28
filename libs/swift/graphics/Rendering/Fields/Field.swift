@@ -1,9 +1,10 @@
+internal import Encoding
 public import ShadingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol FieldRecord: Editable {}
+public protocol FieldRecord: ListedRecord, Editable {}
 
 public protocol FieldDesign: Hashable, Sendable { func field(over extent: SIMD2<Float>) -> Field }
 
@@ -37,6 +38,7 @@ public struct Field: Hashable, Sendable {
     public init<Record: FieldRecord & BitwiseCopyable>(_ record: Record, _ members: FieldMember<Record>...) { self.init(AuthoredRecord(record, members)) }
 
     package var record: AuthoredRecord { node.record }
+    internal var design: (any FieldDesign)? { node.design }
 
     package func record(over extent: SIMD2<Float>) -> AuthoredRecord { node.design?.field(over: extent).record(over: extent) ?? node.record }
 
@@ -69,6 +71,12 @@ extension field_stroke: FieldRecord {}
 extension field_time: FieldRecord {}
 extension field_touches: FieldRecord {}
 extension field_value: FieldRecord {}
+
+extension Field: Codable {
+    public init(from decoder: any Decoder) throws(any Error) { self = try DesignParts.of(decoder.userInfo).field(JSONValue(from: decoder)) }
+
+    public func encode(to encoder: any Encoder) throws(any Error) { try DesignParts.of(encoder.userInfo).stated(self).encode(to: encoder) }
+}
 
 // --- [SOURCES]
 

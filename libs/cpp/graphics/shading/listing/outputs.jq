@@ -104,10 +104,14 @@ def controls: . as $book | ($ARGS.named.protocols | split(" ")) as [$stored, $li
     | select(any($fields[]?; .notes != {})) | [$fields[] | {path: .name} + (try member($book; $fields; false) catch empty) | del(.refused, .counts) | (.cases | values) |= stated_cases]
     | "\nextension \($record): \(if $record | marked($book) == "" then "\($stored), @retroactive Decodable, @retroactive Encodable, @retroactive Equatable" else $listed end) { public static var listing: String { ##\"\(tojson)\"## } }";
 
+def choices: . as $book | ($ARGS.named.protocols | split(" "))[2] as $choice | $book.enumerations | keys[] as $enum | $enum | select($choice != null and ($book.homes[.] | owned($book.own) and (IN($ARGS.named.hidden | paths[]) | not)))
+    | "\nextension \($enum): \($choice), @retroactive Decodable, @retroactive Encodable {", "    public static var listing: String { ##\"\($book.enumerations[$enum].cases | stated_cases | tojson)\"## }",
+      "    public init(from decoder: any Decoder) throws(any Error) { self = try .read(from: decoder) }", "    public func encode(to encoder: any Encoder) throws(any Error) { try write(to: encoder) }", "}";
+
 def swift: $ARGS.named.imports,
     "\nprivate func chosen<Raw, Choice>(_ raw: Raw) -> Choice { unsafe unsafeBitCast(raw, to: Choice.self) }",
     "\nprivate func kept<Row>(_ rows: [Row]) -> UnsafePointer<Row> {\n    let held = UnsafeMutablePointer<Row>.allocate(capacity: rows.count)\n    unsafe held.initialize(from: rows, count: rows.count)\n    return unsafe UnsafePointer(held)\n}",
-    controls,
+    controls, choices,
     ([shipped((.name | gsub("_(?<letter>[a-z])"; .letter | ascii_upcase)) as $name | {record, title, source, $name, mark: (.book as $book | .record | marked($book)), lines: [swift_lines(.book; .record; "value")]})] | group_by(.record)[]
         | .[0].record as $record | .[0].mark as $mark | (if $mark == "" then "public" else "public nonisolated(unsafe)" end) as $access
         | "\nextension \($record) {", "    private enum Looks {", (.[] | "        static func `\(.name)`() -> \($record) {", "            \(.lines | filling) value = \($mark)\($record)()", "            \(.lines[])", "            return \($mark)value", "        }"), "    }", (.[] | "    \($access) static let `\(.name)`: \($record) = \($mark)Looks.`\(.name)`()"),

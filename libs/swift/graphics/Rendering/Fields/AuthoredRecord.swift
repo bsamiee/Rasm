@@ -31,6 +31,13 @@ public struct AuthoredRecord: Equatable, Sendable {
         case field(Field)
         case picture(FieldPicture)
         case rows(Data, count: Int)
+
+        internal var refusals: [RenderingError.Refusal] {
+            switch self {
+            case .field(let field): field.refusals
+            case .picture, .rows: []
+            }
+        }
     }
 
     package struct Member: Equatable, Sendable {
@@ -39,6 +46,7 @@ public struct AuthoredRecord: Equatable, Sendable {
     }
 
     package let name: String
+    internal let layout: RecordLayout
     package let bytes: Data
     package let members: [Member]
     package let controls: [FieldControl]
@@ -46,35 +54,36 @@ public struct AuthoredRecord: Equatable, Sendable {
 
     public init<Record: BitwiseCopyable>(_ record: Record, _ members: [FieldMember<Record>] = []) {
         var held = record
-        refusals = RecordLayout(of: Record.self).hold(&held) + members.flatMap(\.refusals)
+        layout = RecordLayout(of: Record.self)
+        refusals = layout.hold(&held) + members.flatMap(\.refusals)
         name = String(describing: Record.self)
         bytes = withUnsafeBytes(of: held) { bytes in unsafe Data(bytes) }
         self.members = members.compactMap(\.part.member)
         controls = members.compactMap(\.part.control)
     }
 
-    private init(name: String, bytes: Data, members: [Member], controls: [FieldControl], refusals: [RenderingError.Refusal]) {
-        (self.name, self.bytes, self.members, self.controls, self.refusals) = (name, bytes, members, controls, refusals)
+    internal init(name: String, layout: RecordLayout, bytes: Data, members: [Member], controls: [FieldControl], refusals: [RenderingError.Refusal]) {
+        (self.name, self.layout, self.bytes, self.members, self.controls, self.refusals) = (name, layout, bytes, members, controls, refusals)
     }
 
-    package func driven(by control: FieldControl) -> Self { Self(name: name, bytes: bytes, members: members, controls: controls + [control], refusals: refusals + control.following.field.refusals) }
+    package func driven(by control: FieldControl) -> Self { Self(name: name, layout: layout, bytes: bytes, members: members, controls: controls + [control], refusals: refusals + control.following.field.refusals) }
 
     package func setting<Record: BitwiseCopyable, Value: BitwiseCopyable>(_ member: KeyPath<Record, Value>, to value: Value) -> Self {
         let place = MemoryLayout<Record>.place(of: member)
         let stated = withUnsafeBytes(of: value) { bytes in unsafe Data(bytes) }
-        return Self(name: name, bytes: bytes.prefix(place) + stated + bytes.dropFirst(place + stated.count), members: members, controls: controls, refusals: refusals)
+        return Self(name: name, layout: layout, bytes: bytes.prefix(place) + stated + bytes.dropFirst(place + stated.count), members: members, controls: controls, refusals: refusals)
     }
 
     package func holding<Record: BitwiseCopyable>(_ field: Field, at member: KeyPath<Record, UInt32>) -> Self {
-        Self(name: name, bytes: bytes, members: members + [Member(offset: MemoryLayout<Record>.place(of: member), content: .field(field))], controls: controls, refusals: refusals + field.refusals)
+        Self(name: name, layout: layout, bytes: bytes, members: members + [Member(offset: MemoryLayout<Record>.place(of: member), content: .field(field))], controls: controls, refusals: refusals + field.refusals)
     }
 
-    package func followed(by rows: RecordRows) -> Self { rows.bytes.isEmpty ? self : followed(by: Self(name: name, bytes: rows.bytes, members: [], controls: [], refusals: rows.refusals)) }
+    package func followed(by rows: RecordRows) -> Self { rows.bytes.isEmpty ? self : followed(by: Self(name: name, layout: layout, bytes: rows.bytes, members: [], controls: [], refusals: rows.refusals)) }
 
     package func followed(by next: Self) -> Self {
         let start = RecordArena.aligned(bytes.count)
         return Self(
-            name: name, bytes: bytes + Data(count: start - bytes.count) + next.bytes, members: members + next.members.map { member in Member(offset: member.offset + start, content: member.content) },
+            name: name, layout: layout, bytes: bytes + Data(count: start - bytes.count) + next.bytes, members: members + next.members.map { member in Member(offset: member.offset + start, content: member.content) },
             controls: controls + next.controls.map { control in control.moved(by: start) }, refusals: refusals + next.refusals)
     }
 
@@ -85,7 +94,7 @@ public struct AuthoredRecord: Equatable, Sendable {
             case .field, .picture, .rows: member
             }
         }
-        return Self(name: name, bytes: bytes, members: shown, controls: controls, refusals: refusals)
+        return Self(name: name, layout: layout, bytes: bytes, members: shown, controls: controls, refusals: refusals)
     }
 
     internal var reads: [Field] { fields + controls.map(\.following.field) }
