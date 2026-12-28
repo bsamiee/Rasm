@@ -54,7 +54,7 @@ struct Seen_point {
             const float3 local = rotated(back_of(table), place.xyz - float3(table.origin));
             const float2 within = repeated(table, local.xy);
             const uint object = metal::is_null_texture(slots) ? 0U : named();
-            const uint2 closes(within < float2(table.closing));
+            const uint2 closes = uint2(within < float2(table.closing));
             return {float3(within, local.z), object, object != material_object_absent ? object + (closes.x | (closes.y << 1U)) * batch.objects : 0U};
         };
         return present(place) && place.w > 0.0F ? shown() : Seen_point{float3(0.0F), uint(material_object_absent), 0U};
