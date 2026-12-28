@@ -209,7 +209,7 @@ file sealed record ShownSurface(Mesh Shape, Guid Front, Guid Back, Func<WornMap,
                select surfaces.Filter(static surface => surface.Shape.Faces.Count > 0).Strict();
 
         (Guid Front, Guid Back) Worn(ComponentIndex face) {
-            RhinoObject wearer = new ReachedSurface(piece, []).Wearer;
+            RhinoObject wearer = piece.Within.Rev().Fold(piece.Object, static (held, outer) => held.Attributes.MaterialSource is ObjectMaterialSource.MaterialFromParent ? outer : held);
             bool own = Conversions.Rows(piece.Object.SubobjectMaterialComponents).Exists(part => part == face);
             Option<RenderMaterial> front = Optional(own ? piece.Object.GetRenderMaterial(face) : wearer.GetRenderMaterial(ComponentIndex.Unset));
             Option<RenderMaterial> back = own ? front : Optional(wearer.GetRenderMaterial(frontMaterial: false)) || front;
