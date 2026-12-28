@@ -266,7 +266,7 @@ struct Cubic {
 
     auto placed(const Projective& space) const -> Cubic {
         auto made = *this;
-        std::ranges::for_each(std::views::zip(made.controls, made.weights), [&](const auto& row) {
+        std::ranges::for_each(std::views::zip(made.controls, made.weights), [&](auto row) {
             auto& [control, weight] = row;
             const auto at = space.seen(control);
             control = at.xy / at.z;
