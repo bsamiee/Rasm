@@ -23,7 +23,7 @@ public import SwiftUI
         public var bottom: simulation_side = .open
     }
 
-    internal static let mostParticles = 1 << 20
+    internal static let mostParticles = 1 << 21
     private static let mostPictures = 64
 
     public var sources: [ParticleSource]
@@ -43,8 +43,16 @@ public import SwiftUI
 
 private struct ParticleState: Sendable {
     let particles: any MTLBuffer
+    let homes: any MTLBuffer
     let order: any MTLBuffer
     let store: any MTLBuffer
+
+    init(of capacity: Int, by room: (Int, String) throws(RenderingError) -> any MTLBuffer) throws(RenderingError) {
+        particles = try room(capacity * MemoryLayout<simulation_particle>.stride, "Effects.Particles")
+        homes = try room(capacity * MemoryLayout<simulation_particle_home>.stride, "Effects.ParticleHomes")
+        order = try room((capacity / 4 + 1) * MemoryLayout<SIMD4<UInt32>>.stride, "Effects.ParticleOrder")
+        store = try room(MemoryLayout<simulation_particle_store>.stride, "Effects.ParticleStore")
+    }
 }
 
 private struct ParticleDesign: Sendable {
@@ -81,14 +89,14 @@ private struct ParticleDesign: Sendable {
     func plan(from before: ParticleState?, into after: ParticleState, at moment: SimulationStep) throws(RenderingError) -> Pass.Plan {
         let pictures = stating(moment) { step, nodes in unsafe nodes.pictures { slots, count in unsafe simulation_particles_pictures_read(step, slots, count) } }
         let held: [PlanRole: Pass.Plan.Resource?] = [
-            .init(simulation_particles_role.before): before.map { state in .buffer(state.particles) }, .init(simulation_particles_role.order_before): before.map { state in .buffer(state.order) },
-            .init(simulation_particles_role.store_before): before.map { state in .buffer(state.store) }
+            .init(simulation_particles_role.before): before.map { state in .buffer(state.particles) }, .init(simulation_particles_role.homes_before): before.map { state in .buffer(state.homes) },
+            .init(simulation_particles_role.order_before): before.map { state in .buffer(state.order) }, .init(simulation_particles_role.store_before): before.map { state in .buffer(state.store) }
         ]
         return Pass.Plan(
             size: .one, reading: held.merging(try pictures.bound(on: after.particles.device, from: .init(simulation_particles_role.pictures))) { held, _ in held },
             writing: [
-                .init(simulation_particles_role.particles): .buffer(after.particles), .init(simulation_particles_role.order): .buffer(after.order),
-                .init(simulation_particles_role.store): .buffer(after.store)
+                .init(simulation_particles_role.particles): .buffer(after.particles), .init(simulation_particles_role.homes): .buffer(after.homes),
+                .init(simulation_particles_role.order): .buffer(after.order), .init(simulation_particles_role.store): .buffer(after.store)
             ], library: .bundle(EffectLibrary.bundle)
         ) { request, storage, bytes, refusal in stating(moment) { step, _ in unsafe simulation_particles_plan(step, request, storage, bytes, refusal) } }
     }
@@ -99,8 +107,8 @@ private struct ParticleDesign: Sendable {
             unsafe nodes.pictures { slots, count in unsafe simulation_particle_sprites_pictures_read(drawing, slots, count) }
         }
         let held: [PlanRole: Pass.Plan.Resource?] = [
-            .init(simulation_particle_sprites_role.particles): .buffer(state.particles), .init(simulation_particle_sprites_role.order): .buffer(state.order),
-            .init(simulation_particle_sprites_role.store): .buffer(state.store)
+            .init(simulation_particle_sprites_role.particles): .buffer(state.particles), .init(simulation_particle_sprites_role.homes): .buffer(state.homes),
+            .init(simulation_particle_sprites_role.order): .buffer(state.order), .init(simulation_particle_sprites_role.store): .buffer(state.store)
         ]
         return Pass.Plan(
             size: .one, reading: held.merging(try pictures.bound(on: state.particles.device, from: .init(simulation_particle_sprites_role.pictures))) { held, _ in held },
@@ -132,12 +140,13 @@ extension ParticleSystem {
     }
 
     private var longest: Double { reaches.max() ?? 0 }
+    private var run: Double { lead ?? (sources.contains(where: \.isGrid) ? 0 : longest) }
 
-    internal var most: Int {
+    internal func most(over bounds: SIMD2<Float> = .one) -> Int {
         let births = sources.indices.reduce(into: [Double]()) { counts, index in
             let source = sources[index]
             let born = parents(of: source).filter { parent in parent < index }.map { parent in counts[parent] * children(of: sources[parent], from: source) }
-            counts.append(source.emission.map { emission in emission.births(within: source.birth.longest) } ?? born.reduce(0, +))
+            counts.append(source.emission.map { emission in emission.births(within: source.birth.longest) } ?? source.cells(over: bounds) ?? born.reduce(0, +))
         }
         return Int(min(max(1, births.reduce(0, +).rounded(.up) + Double(sources.count)), Double(Self.mostParticles)))
     }
@@ -153,7 +162,7 @@ extension ParticleSystem {
     private var animation: [Range<Double>]? {
         let emissions = sources.compactMap(\.emission).filter { emission in emission.births(within: 1) > 0 }
         let windows = emissions.compactMap { emission in emission.end.map { end in Double(emission.start)..<max(Double(emission.start), end) + longest } }
-        return windows.count == emissions.count ? windows : nil
+        return windows.count == emissions.count && !sources.contains(where: \.isGrid) ? windows : nil
     }
 
     internal func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { animation == nil || !frame.budget.prefersTransitionCrossfade ? animation : [] }
@@ -174,18 +183,22 @@ extension ParticleSystem {
         let space = context.working(for: target)
         let light = try textures.source.map { _ throws(RenderingError) in try textures.working(in: space.displayEncoding, of: frame, into: &graph).picture }
         let bounds = SIMD2(Float(target.width), Float(target.height)) / Float(min(target.width, target.height))
-        let rows = rows(over: bounds, in: context, as: space)
+        let rows = rows(over: bounds, after: run, in: context, as: space)
         let framed = rows.joined().flatMap { row in row.record.fields + row.record.controls.map(\.following.field) }.framed(over: bounds)
-        let design = try design(of: rows, over: bounds)
+        let design = try design(of: rows, over: bounds, after: run)
         func placed(at moment: Double, into graph: inout PassGraph) throws(RenderingError) -> ParticleDesign {
             let laid = try framed.map { field throws(RenderingError) in
                 (field, Self.laid(try graph.picture(of: field, over: textures, format: .rgba16Float, in: frame.at(moment)), over: bounds))
             }
-            return try laid.isEmpty ? design : self.design(of: rows, laying: Dictionary(uniqueKeysWithValues: laid), over: bounds)
+            return try laid.isEmpty ? design : self.design(of: rows, laying: Dictionary(uniqueKeysWithValues: laid), over: bounds, after: run)
         }
         let (states, last, share) = try textures.session.evolve(
             Self.self, for: (design.capacity, seed), clock: clock, to: context.time, into: &graph,
-            make: { allocator throws(RenderingError) in try (0..<2).map { _ throws(RenderingError) in try Self.state(of: design.capacity, by: allocator) } },
+            make: { allocator throws(RenderingError) in
+                try (0..<2).map { _ throws(RenderingError) in
+                    try ParticleState(of: design.capacity) { bytes, label throws(RenderingError) in try allocator.buffer(of: UInt8.self, count: bytes, label: label) }
+                }
+            },
             step: { states, moment, graph throws(RenderingError) in
                 let (before, after) = moment.states(in: states)
                 let step = try placed(at: moment.time, into: &graph).plan(from: moment.index == 0 ? nil : before, into: after, at: moment)
@@ -193,9 +206,17 @@ extension ParticleSystem {
             })
         let state = last.states(in: states).after
         let sight = sight(over: target, in: design.domain, behind: (1 - share) * last.seconds, since: last.seconds)
-        let shown = try placed(at: context.time, into: &graph).sprites(of: state, seen: sight, at: last)
-        let sprites = try graph.encode(shown)[simulation_particle_sprites_role.sprites]
         let sheet = try sheet(in: context, as: space, session: textures.session, into: graph)
+        let shown = try placed(at: context.time, into: &graph)
+        let picture = try draw(shown, in: state, at: last, seen: sight, over: light, showing: sheet, like: target, into: &graph)
+        try textures.present(picture, as: metal_pixel_encoding(encoding: space.displayEncoding, alpha: .premultiplied), in: frame, into: &graph)
+    }
+
+    private func draw(
+        _ design: ParticleDesign, in state: ParticleState, at moment: SimulationStep, seen sight: simulation_particle_sight, over light: (any MTLTexture)?, showing sheet: (any MTLTexture)?,
+        like target: any MTLTexture, into graph: inout PassGraph
+    ) throws(RenderingError) -> any MTLTexture {
+        let sprites = try graph.encode(design.sprites(of: state, seen: sight, at: moment))[simulation_particle_sprites_role.sprites]
         let picture = try graph.effectTexture(like: target, format: .rgba16Float, label: "Effects.Particles")
         var painting = effect_sprites.standard
         (painting.capacity, painting.view) = (UInt32(design.capacity), sight.view)
@@ -204,28 +225,32 @@ extension ParticleSystem {
             .count: .buffer(state.store), .sprites: sprites, .scene: light.map { light in .texture(light) }, .pictures: sheet.map { sheet in .texture(sheet) }
         ]
         _ = try graph.encode(Pass.Plan(effect_sprites_plan, painting, reading: reading, writing: [.picture: .texture(picture)], library: .bundle(EffectLibrary.bundle)))
-        try textures.present(picture, as: metal_pixel_encoding(encoding: space.displayEncoding, alpha: .premultiplied), in: frame, into: &graph)
+        return picture
     }
 
-    private static func state(of capacity: Int, by allocator: ComputeEffectSession.Allocator) throws(RenderingError) -> ParticleState {
-        ParticleState(
-            particles: try allocator.buffer(of: simulation_particle.self, count: capacity, label: "Effects.Particles"),
-            order: try allocator.buffer(of: UInt32.self, count: (capacity / 4 + 1) * 4, label: "Effects.ParticleOrder"),
-            store: try allocator.buffer(of: simulation_particle_store.self, count: 1, label: "Effects.ParticleStore"))
+    internal func drawn(after seconds: Double, across side: Float, over light: any MTLTexture, in context: EffectContext, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+        let bounds = side * SIMD2(Float(light.width), Float(light.height)) / Float(min(light.width, light.height))
+        let start = SimulationStep(index: 0, time: 0, seconds: 0)
+        let design = try design(of: rows(over: bounds, after: 0, in: context, as: .extendedLinearSRGB), over: bounds, after: seconds)
+        let state = try ParticleState(of: design.capacity) { bytes, label throws(RenderingError) in try graph.buffer(of: UInt8.self, count: bytes, label: label) }
+        _ = try graph.encode(design.plan(from: nil, into: state, at: start))
+        var sight = sight(over: light, in: design.domain, behind: 0, since: seconds)
+        (sight.view.camera.lens.size, sight.opened.camera.lens.size) = (bounds, bounds)
+        return try draw(design, in: state, at: start, seen: sight, over: light, showing: nil, like: light, into: &graph)
     }
 
-    private func rows(over bounds: SIMD2<Float>, in context: EffectContext, as space: PixelColorSpace) -> [[(type: UInt32, record: AuthoredRecord)]] {
+    private func rows(over bounds: SIMD2<Float>, after lead: Double, in context: EffectContext, as space: PixelColorSpace) -> [[(type: UInt32, record: AuthoredRecord)]] {
         let pull = pointer.map { row in followed(row, by: context, over: bounds) }
         let moved = ([pull].compactMap(\.self) + forces).map { row in (type: row.type, record: row.record) }
-        return [sources.map { source in source.placed(over: bounds, after: lead ?? longest) }, moved, looks.map { look in (type: UInt32(0), record: look.drawn(in: context, as: space)) }]
+        return [sources.map { source in source.placed(over: bounds, after: lead) }, moved, looks.map { look in (type: UInt32(0), record: look.drawn(in: context, as: space)) }]
     }
 
-    private static func laid(_ picture: any MTLTexture, over bounds: SIMD2<Float>) -> Field {
+    internal static func laid(_ picture: any MTLTexture, over bounds: SIMD2<Float>, scale: Float = 1, lanes: Range<Int> = 0..<4) -> Field {
         let corner = field_placement(basis: .site, origin: .init(x: -bounds.x / 2, y: -bounds.y / 2, z: 0), turn: .init())
-        return .picture(.texture(picture), at: corner, extent: SIMD3(bounds, 0))
+        return .picture(.texture(picture), at: corner, extent: SIMD3(bounds, 0), scale: scale, lanes: lanes)
     }
 
-    private func design(of rows: [[(type: UInt32, record: AuthoredRecord)]], laying prepared: [Field: Field] = [:], over bounds: SIMD2<Float>) throws(RenderingError) -> ParticleDesign {
+    private func design(of rows: [[(type: UInt32, record: AuthoredRecord)]], laying prepared: [Field: Field] = [:], over bounds: SIMD2<Float>, after lead: Double) throws(RenderingError) -> ParticleDesign {
         let conditions = FieldConditions(extent: bounds, prepared: prepared)
         let stated = try Result { () throws(FieldRefusal) in try FieldLists(rows, under: conditions, types: .particles) }.mapError { refusal in RenderingError(refusal) }.get()
         let (left, top) = (sides.left == .open ? Self.margin : 0, sides.top == .open ? Self.margin : 0)
@@ -233,7 +258,7 @@ extension ParticleSystem {
         let domain = simulation_domain(
             origin: packed_float3(SIMD3(-bounds.x / 2 - left, -bounds.y / 2 - top, -0.5)), size: packed_float3(SIMD3(bounds.x + left + right, bounds.y + top + bottom, 1)), lower: (sides.left, sides.top, .open),
             upper: (sides.right, sides.bottom, .open))
-        return ParticleDesign(lists: stated, system: self, domain: domain, capacity: min(max(1, capacity ?? most), Self.mostParticles), lead: lead ?? longest)
+        return ParticleDesign(lists: stated, system: self, domain: domain, capacity: min(max(1, capacity ?? most(over: bounds)), Self.mostParticles), lead: lead)
     }
 
     private func followed(_ row: ParticleRow<simulation_particle_force>, by context: EffectContext, over bounds: SIMD2<Float>) -> ParticleRow<simulation_particle_force> {
@@ -336,6 +361,18 @@ extension ParticleSource {
         return Self(from: outline, in: region, source)
     }
 
+    public static func grains(
+        _ width: Float, of picture: Field = .picture(.content), by lane: field_lane = .w, in region: CGRect = .init(x: 0, y: 0, width: 1, height: 1), leaving moment: Following,
+        of birth: simulation_particle_birth? = nil, lasting life: Following? = nil, seed: UInt32 = 0
+    ) -> Self {
+        var source = simulation_particle_grid_source.coarseSand
+        (source.width, source.birth.radius, source.shape.lane, source.seed) = (width, width / 2, lane, seed)
+        source.birth = birth ?? source.birth
+        let limits: [FieldMember<simulation_particle_grid_source>] = life.map { life in [.varying(\.birth.life, following: life)] } ?? []
+        return Self(
+            from: .box, in: region, source, [.field(picture, at: \.shape.field), .varying(\.moment, following: moment), .varying(\.birth.color, following: Following(picture, lane: .each))] + limits)
+    }
+
     public static func children(_ count: UInt32, of parent: Int, each occasion: simulation_particle_occasion = .death, every period: Float = 0, birth: simulation_particle_birth) -> Self {
         Self(simulation_particle_child_source(parents: 1 << UInt32(parent), occasion: occasion, count: count, every: period, inherited: 1, seed: 0, birth: birth))
     }
@@ -352,7 +389,29 @@ extension [ParticleRow<simulation_particle_force>] {
     }
 }
 
+extension [ParticleRow<simulation_particle_force>] {
+    public static func settling(in air: simulation_particle_air, spread: Float, through eddies: simulation_particle_turbulence) -> Self {
+        let rates = (0...8).map { step in
+            let draw = Float(step) / 8
+            return FieldResponse.Knot(draw, air.rate / Swift.max(1.0 / 16, 1 + spread * (2 * draw - 1)))
+        }
+        var blown = air
+        blown.wind = packed_float3(SIMD3(air.wind.x, -air.wind.y, air.wind.z))
+        return [
+            .init(simulation_particle_gravity(acceleration: packed_float3(SIMD3(0, 9.80665, 0)))), .init(eddies),
+            .init(blown, .varying(\.rate, following: Following(.particle(.draw), at: rates))), .init(simulation_particle_move.plain)
+        ]
+    }
+}
+
 extension ParticleLook {
+    public static var inBirthColor: Self {
+        var look = simulation_particle_look.dust
+        (look.shape, look.softness) = (.sheet, 0)
+        let color = Field.particle(.color)
+        return Self(look, covers: true, .varying(\.light, following: Following(color, lane: .each)), .varying(\.opacity, following: Following(color, lane: .w)))
+    }
+
     public static func glowing(
         _ colors: [[EffectColor]]? = [[]], opacity: Float = 0.75, softness: Float = 0.8, growth: Float = 1, stretch: Float = 0, tumble: Float = 0, aspect: Float? = nil, covers: Bool = false,
         fadeStart: Double = 0
