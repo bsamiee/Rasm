@@ -8,9 +8,11 @@
             {
                 "stage": "material_rock",
                 "base": "onyx",
-                "layering": { "folds": { "swell": { "amplitude": 0.048 } }, "laminae": { "thickness": 0.0017 } },
-                "veils": { "size": 0.012, "stretch": 2, "contrast": 0.25, "hurst": 0.41 },
-                "minerals": { "clear": { "body": { "color": [0.767, 0.746, 0.753] } }, "gray": { "body": { "color": [0.644, 0.626, 0.651] } }, "blue": { "body": { "color": [0.684, 0.646, 0.708] } }, "milk": { "body": { "color": [0.828, 0.817, 0.824] } } }
+                "layering": { "folds": { "swell": { "amplitude": 0.078, "wavelength": 1.21, "hinge": 0.83 }, "dome": { "amplitude": 0.006 } }, "laminae": { "thickness": 0.0017 }, "beds": { "gradation": 0.42, "thickness": 0.013 } },
+                "veils": { "size": 0.012, "stretch": 2, "contrast": 0.086, "hurst": 0.41 },
+                "minerals": { "clear": { "body": { "color": [0.767, 0.746, 0.753] } }, "gray": { "body": { "color": [0.636, 0.612, 0.593] } }, "blue": { "body": { "color": [0.663, 0.636, 0.621] } }, "milk": { "body": { "color": [0.828, 0.817, 0.824] } } },
+                "mottle": { "contrast": 0.17 },
+                "strata": { "banded": { "grain": { "shade": 0.119 }, "share": 8.4 }, "fringe": { "share": 1.7, "grain": { "shade": 0.086 } } }
             },
             { "stage": "material_abrasion", "base": "polished" }
         ]
@@ -42,16 +44,16 @@
                 "stage": "material_rock",
                 "base": "onyx_amber",
                 "layering": {
-                    "folds": { "swell": { "amplitude": 0.149, "wavelength": 1.14, "hinge": 1.22, "persistence": 0.89, "roughness": 0.44, "octaves": 3, "calm": 0.28, "vergence": 0.41 } },
-                    "beds": { "thickness": 0.022, "variation": 0.92, "extent": 17, "doublings": 4, "gradation": 0.72, "pinching": 1.4 },
+                    "folds": { "swell": { "amplitude": 0.182, "wavelength": 1.14, "hinge": 1.35, "persistence": 0.89, "roughness": 0.44, "octaves": 3, "calm": 0.28, "vergence": 0.41 }, "dome": { "amplitude": 0.029 } },
+                    "beds": { "thickness": 0.022, "variation": 0.92, "extent": 17, "doublings": 4, "gradation": 0.53, "pinching": 1.4 },
                     "laminae": { "thickness": 0.002, "gradation": 0.78 },
                     "attitude": { "strike": -1.02 }
                 },
                 "minerals": {
-                    "clear": { "body": { "color": [0.672, 0.346, 0.087] } },
+                    "clear": { "body": { "color": [0.619, 0.237, 0.086] } },
                     "amber": { "body": { "color": [0.469, 0.171, 0.037] }, "beds": { "contrast": 0.59 }, "laminae": { "contrast": 0.48 } },
-                    "iron": { "body": { "color": [0.268, 0.095, 0.017] }, "beds": { "contrast": 0.89 }, "laminae": { "contrast": 0.91 } },
-                    "milk": { "body": { "color": [0.824, 0.698, 0.45] }, "beds": { "contrast": 0.89 }, "laminae": { "contrast": 0.78 } }
+                    "iron": { "body": { "color": [0.331, 0.088, 0.027] }, "beds": { "contrast": 0.89 }, "laminae": { "contrast": 0.91 } },
+                    "milk": { "body": { "color": [0.842, 0.674, 0.612] }, "beds": { "contrast": 0.89 }, "laminae": { "contrast": 0.78 } }
                 },
                 "veils": { "size": 0.021, "stretch": 2.5, "contrast": 0.28, "hurst": 0.39 },
                 "growth": { "relief": 0.024 },
@@ -71,15 +73,15 @@
                 "stage": "material_rock",
                 "base": "onyx_amber",
                 "minerals": {
-                    "clear": { "body": { "color": [0.672, 0.346, 0.087] } },
+                    "clear": { "body": { "color": [0.574, 0.227, 0.081] } },
                     "amber": { "body": { "color": [0.469, 0.171, 0.037] }, "beds": { "contrast": 0.59 }, "laminae": { "contrast": 0.48 } },
-                    "iron": { "body": { "color": [0.268, 0.095, 0.017] }, "beds": { "contrast": 0.89 }, "laminae": { "contrast": 0.91 } },
-                    "milk": { "body": { "color": [0.824, 0.698, 0.45] }, "beds": { "contrast": 0.89 }, "laminae": { "contrast": 0.78 } }
+                    "iron": { "body": { "color": [0.237, 0.054, 0.019] }, "beds": { "contrast": 0.89 }, "laminae": { "contrast": 0.91 } },
+                    "milk": { "body": { "color": [0.842, 0.651, 0.489] }, "beds": { "contrast": 0.89 }, "laminae": { "contrast": 0.78 } }
                 },
                 "mottle": { "size": 0.067, "stretch": 3.4, "contrast": 0.46, "hurst": 0.56 },
                 "layering": {
-                    "folds": { "swell": { "amplitude": 0.191, "wavelength": 0.82, "hinge": 1.22, "persistence": 0.89, "roughness": 0.44, "octaves": 3, "calm": 0.28, "vergence": 0.41 } },
-                    "beds": { "thickness": 0.022, "variation": 0.92, "extent": 17, "doublings": 4, "gradation": 0.72, "pinching": 1.4 },
+                    "folds": { "swell": { "amplitude": 0.31, "wavelength": 0.87, "hinge": 1.22, "persistence": 0.89, "roughness": 0.44, "octaves": 3, "calm": 0.28, "vergence": 0.41 }, "dome": { "amplitude": 0.038 } },
+                    "beds": { "thickness": 0.022, "variation": 0.92, "extent": 17, "doublings": 4, "gradation": 0.39, "pinching": 1.4 },
                     "laminae": { "thickness": 0.002, "gradation": 0.78 },
                     "attitude": { "strike": -0.86 }
                 },
