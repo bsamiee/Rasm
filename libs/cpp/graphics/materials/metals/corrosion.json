@@ -57,7 +57,16 @@
         }
     },
     "material_corrosion_product": {
-        "magnetite": { "matter": { "fresh": { "color": [0.06, 0.045, 0.038], "roughness": 0.6 }, "aged": { "color": [0.07, 0.062, 0.058], "roughness": 0.7 }, "turning": 1.0, "scattering": 200000.0, "porosity": 0.1, "ior": 2.42 }, "density": 5170.0, "metal": 0.724, "hardness": 0.6, "share": 1.0, "limit": 6e-5, "wetness": 1.5, "source": "Mohs 5.5 to 6.5" },
+        "magnetite": {
+            "matter": { "fresh": { "color": [0.06, 0.045, 0.038], "roughness": 0.6 }, "aged": { "color": [0.07, 0.062, 0.058], "roughness": 0.7 }, "turning": 1.0, "scattering": 200000.0, "porosity": 0.1, "ior": 2.42 },
+            "density": 5170.0,
+            "metal": 0.724,
+            "hardness": 0.6,
+            "share": 1.0,
+            "limit": 6e-5,
+            "wetness": 1.5,
+            "source": "Mohs 5.5 to 6.5"
+        },
         "lepidocrocite": {
             "matter": { "fresh": { "color": [0.4858, 0.1873, 0.035], "roughness": 0.82 }, "aged": { "color": [0.238, 0.082, 0.026], "roughness": 0.78 }, "turning": 1.2, "separation": 1.6, "scattering": 60000.0, "porosity": 0.35, "ior": 2.0 },
             "density": 4090.0,
