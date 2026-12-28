@@ -37,7 +37,6 @@ using scheduling::buffer;
 using scheduling::constant;
 using scheduling::each_row;
 using scheduling::every;
-using scheduling::greatest_finite;
 using scheduling::Handle;
 using scheduling::includes;
 using scheduling::Kept;
@@ -47,6 +46,7 @@ using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -177,21 +177,11 @@ auto divides(const simulation_fluid_step& step) -> std::expected<void, schedulin
     return each_row(std::views::zip(step.cells, resolved(counted, 1.0F)), [](const auto& axis, std::uint32_t row) static {
         const auto& [count, fit] = axis;
         return within("cells", count, fit, fit, row);
-    }).and_then([&] {
-        return every(within("refinement", step.refinement, 1U, std::min(std::uint32_t{simulation_most_refinement}, std::uint32_t{simulation_most_side} / longest)),
-            within("steps", step.steps, 1U, +simulation_most_steps),
-            within("parts", step.parts, 1U, +simulation_most_parts),
-            within("cycles", step.cycles, 1U, +simulation_most_cycles),
-            within("air", step.air, 0.0, greatest_finite),
-            within("time", step.time, 0.0, greatest_finite),
-            within("interval", step.interval, 0.0, greatest_finite));
-    });
+    }).and_then([&] { return every(within_limits(step), within("refinement", step.refinement, 1U, std::uint32_t{simulation_most_side} / longest)); });
 }
 
 auto supplied(const simulation_fluid_scene& scene) -> std::expected<void, scheduling_refusal> {
-    const auto& air = scene.air;
-    const auto& fuel = scene.fuel;
-    const auto needed = burns(scene) ? least_normal : 0.0;
+    const auto lit = [&] { return every(within_limits(scene, scene.fuel), within("scene.air.oxygen", scene.air.oxygen, least_normal, 1.0)); };
     const auto place_of = [&](const field_control& control) {
         const auto inside = [&](std::size_t list, std::size_t count, std::size_t length) {
             return control.rows == list && control.row < count && control.offset + control.lanes * sizeof(float) <= length;
@@ -199,11 +189,8 @@ auto supplied(const simulation_fluid_scene& scene) -> std::expected<void, schedu
         return inside(0U, 1U, offsetof(simulation_fluid_scene, tracked)) || inside(sources_list, scene.sources.count, sizeof(simulation_fluid_source))
                || inside(bodies_list, scene.bodies.count, sizeof(simulation_body));
     };
-    return every(within("scene.air.density", air.density, least_normal, greatest_finite),
-        within("scene.air.temperature", air.temperature, air.expansion > 0.0F && !burns(scene) ? 0.0 : least_normal, greatest_finite),
-        within("scene.air.oxygen", air.oxygen, needed, greatest_finite),
-        within("scene.fuel.heat_capacity", fuel.heat_capacity, needed, greatest_finite),
-        within("scene.fuel.ignition", fuel.ignition, needed, greatest_finite),
+    return every(within_limits(scene, scene.fluid, scene.air),
+        burns(scene) ? lit() : std::expected<void, scheduling_refusal>{},
         within("scene.sources", scene.sources.count, 0U, +simulation_most_sources),
         within("scene.bodies", scene.bodies.count, 0U, +simulation_most_bodies))
         .and_then([&] {
