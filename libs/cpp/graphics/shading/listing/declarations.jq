@@ -136,10 +136,6 @@ def book($given; joined): $given.documents as $documents | {own: ($given.own | p
     | reduce ([.[][] | select(.supplied) | .part // empty] | unique[]) as $part (.; reached($part; true)))
     | accepted(.fields[][] | .refused // empty) as $_ | .;
 
-def walk($records; $record; $path; $base): $records[$record].parameters[] | . as $member | range(.count // 1) as $index
-    | $member | .path = "\($path)\(.path)\(if .count == null then "" else "[\($index)]" end)" | .offset += $base + $index * (.stride // 0) | del(.count, .stride)
-    | ., (select(.kind == "part") | walk($records; .part; "\(.path)."; .offset));
-
 # --- [INTERFACE]
 
 def measure: {measured: "NUMBER(\(.))"};
