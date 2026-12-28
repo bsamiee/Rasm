@@ -187,7 +187,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
                     Task { @MainActor in active.willPresent(isLatest) }
                 case (true, .clear): finish(draft, try tick.clear(on: ring, validate: validate))
                 case (false, _):
-                    switch try renderer.trySubmit(passes + target.finish, on: ring, bundle: bundle, drawable: tick.drawable, label: label, validate: validate) {
+                    switch try renderer.trySubmit(passes + target.finish, on: ring, bundle: bundle, drawable: tick.drawable, presentation: .manual, label: label, validate: validate) {
                     case .submitted(let submission): finish(draft, submission)
                     case .skipped: end(draft.attempt)
                     case .mustWait: submit(passes + target.finish, of: draft, by: renderer, bundle: bundle)
