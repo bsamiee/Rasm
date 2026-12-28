@@ -15,6 +15,7 @@ typedef struct ROLE(finish, 0.5F) material_backing {
 #ifdef __METAL_VERSION__
 
 #include "constituents.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -26,6 +27,17 @@ struct Clear_matter {
     bool laid MEANING("It lies over an opaque body, as the glass of a solar module over its cells");
 
     static auto of(const metal_surface_properties surface) -> Clear_matter;
+};
+
+struct Gas_wall {
+    float index MEANING("Refractive index of the matter around the gas");
+    float steepness MEANING("Slope of the wall over that of a ball") = 1.0F;
+
+    auto critical() const -> float { return metal::rsqrt(1.0F + steepness * steepness * metal::max(index * index - 1.0F, 0.0F)); }
+
+    auto turned() const -> float;
+
+    auto turned(const Dual<2> rim) const -> float;
 };
 
 struct Embedded_body {
@@ -50,6 +62,16 @@ struct Embedded_body {
 static inline auto air_gap_reflectance(const float slope, const float index) -> float {
     const float face = dielectric_fresnel(metal::rsqrt(1.0F + slope * slope), 1.0F / metal::max(index, 1.0F));
     return 2.0F * face / (1.0F + face);
+}
+
+inline auto Gas_wall::turned() const -> float { return 1.0F - critical() * critical() * (1.0F - air_gap_reflectance(0.0F, index)); }
+
+inline auto Gas_wall::turned(const Dual<2> rim) const -> float {
+    constexpr float outermost = 1.0F - 0x1p-10F;
+    const float limit = critical();
+    const float inside = metal::min3(rim.value, limit, outermost);
+    const float passed = shape_coverage(rim - limit).value * (1.0F - air_gap_reflectance(steepness * inside * metal::rsqrt(1.0F - inside * inside), index));
+    return shape_coverage(rim - 1.0F).value - passed;
 }
 
 [[gnu::always_inline]] inline auto Clear_matter::of(const metal_surface_properties surface) -> Clear_matter {

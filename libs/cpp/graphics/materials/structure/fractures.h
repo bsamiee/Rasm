@@ -27,7 +27,6 @@ enum { material_fracture_divisions = 24, material_fracture_sheets = 6, material_
 constexpr constant uint sheet_layers = 6U;
 constexpr constant float uniform_half_width = 1.7320508F;
 constexpr constant float uniform_box = 12.0F;
-constexpr constant float least_share = 1.0F / 256.0F;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -1219,8 +1218,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
 }
 
 [[gnu::always_inline]] static inline auto mineralized(const Surface_state& host, const Filled& vein, const uint2 kinds) -> Surface_state {
-    const auto kept = [&](const float4 color) { return float4(color.rgb * vein.kept, color.a); };
-    const auto walls = with<&metal_surface_properties::base, &metal_surface_properties::subsurface>(host.surface, kept(host.surface.base), kept(host.surface.subsurface));
+    const auto walls = metal::any(vein.kept < 1.0F) ? recolored(host.surface, host.surface.base.rgb * vein.kept) : host.surface;
     const auto altered = host.with<&Surface_state::surface>(walls);
     const auto grown = [&](const material_constituent mineral) { return mineral.filling(dielectric_surface(float3(1.0F), mineral.roughness), host.surface.thickness); };
     const auto laid = [&] {

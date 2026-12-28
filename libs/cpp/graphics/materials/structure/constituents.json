@@ -1,7 +1,7 @@
 {
     "material_constituent": {
-        "calcite": { "free_path": [0.00046, 0.00038, 0.00033], "ior": 1.6, "hardness": 0.3, "source": "Mean free path of marble from the coefficients of Jensen 2001" },
-        "clouded_calcite": { "free_path": [0.00015, 0.00015, 0.00015], "roughness": 0.03, "ior": 1.6, "hardness": 0.3 },
+        "calcite": { "source": "Color of a deep piece and mean free path of marble from the coefficients of Jensen 2001", "color": [0.931, 0.913, 0.894], "free_path": [0.00046, 0.00038, 0.00033], "ior": 1.6, "hardness": 0.3 },
+        "clouded_calcite": { "source": "Color of white marble, ECOSTRESS. Mean free path assumed", "color": [0.83, 0.81, 0.74], "free_path": [0.00015, 0.00015, 0.00015], "roughness": 0.03, "ior": 1.6, "hardness": 0.3 },
         "dense": { "roughness": 0.03, "ior": 1.57 },
         "clear_glass": { "absorption": [14.0, 4.5, 5.3], "ior": 1.5234, "dispersion": 0.0156 },
         "low_iron_glass": { "absorption": [3.1, 1.0, 1.2], "ior": 1.5234, "dispersion": 0.0156 },
@@ -9,6 +9,14 @@
         "green_glass": { "absorption": [66.6, 25.6, 27.1], "ior": 1.5234, "dispersion": 0.0156 },
         "ice": { "absorption": [0.209, 0.042, 0.001], "ior": 1.3098, "dispersion": 0.0188 },
         "white_ice": { "base": "ice", "scattering": [130.0, 130.0, 130.0] },
-        "water": { "absorption": [0.312, 0.042, 0.023], "ior": 1.3334, "dispersion": 0.0179 }
+        "water": { "absorption": [0.312, 0.042, 0.023], "ior": 1.3334, "dispersion": 0.0179 },
+        "ivy_leaf": {
+            "source": "Upper face and transmittance of Hedera helix at 610 to 670, 550 and 465 nm, read from Fig. 2 of Stuckens et al. 2009, Remote Sensing of Environment 113:2560, within 0.02, less 0.04 for the skin at each face. Thickness of an adult leaf from Metcalfe 2005",
+            "reflection": [0.015, 0.07, 0.015],
+            "transmission": [0.02, 0.098, 0.007],
+            "transmission_depth": 0.00033,
+            "roughness": 0.26,
+            "ior": 1.45
+        }
     }
 }
