@@ -12,7 +12,7 @@
 #include "paints.h"
 #include "paths.h"
 #include "ribbons.h"
-#include "strokes.h"
+#include "strokes.hpp"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -2,6 +2,7 @@
 
 #ifdef __METAL_VERSION__
 
+#include "drawings.hpp"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
