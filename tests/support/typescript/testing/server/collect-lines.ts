@@ -1,12 +1,19 @@
-import { Array, Cause, Effect, Queue } from 'effect';
+import { Array, Cause, Effect, Exit, Queue, Scope } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const collectLines = Effect.fnUntraced(function* (subject: string) {
     const lines = yield* Queue.unbounded<string, Cause.Done>();
-    const failure = (reason: string, left: readonly string[]) => new Cause.UnknownError(left, [`${subject} ${reason}`, ...left].join('\n'));
-    yield* Effect.addFinalizer(() => Effect.flatMap(Queue.collect(lines), Array.match({ onEmpty: () => Effect.void, onNonEmpty: (left) => Effect.die(failure('wrote lines no test expects', left)) })));
-    return { lines, failure };
+    const takeLines = Queue.clear(lines);
+    const failure = (reason: string, left: readonly string[], cause: unknown = left) => new Cause.UnknownError(cause, [`${subject} ${reason}`, ...left].join('\n'));
+    const finish = Effect.flatMap(takeLines, Array.match({ onEmpty: () => Effect.void, onNonEmpty: (left) => Effect.die(failure('wrote lines no test expects', left)) }));
+    const scope = yield* Effect.acquireRelease(Scope.make(), (held, exit) => Effect.ensuring(Scope.close(held, exit), finish));
+    yield* Scope.addFinalizer(scope, Queue.end(lines));
+    const fail = Effect.fnUntraced(function* (reason: string, cause?: unknown) {
+        const closed = yield* Effect.exit(Scope.close(scope, Exit.fail(cause ?? reason)));
+        return yield* Effect.ensuring(Effect.fail(failure(reason, yield* takeLines, cause)), closed);
+    }, Effect.uninterruptible);
+    return { scope, lines, takeLines, fail };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

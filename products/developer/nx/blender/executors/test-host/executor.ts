@@ -131,7 +131,7 @@ const testHostExecutor = benchmarkExecutor(
             return {
                 sync,
                 measure: (artifacts: string) => Effect.andThen(runSessions(artifacts, 1), decodeBlenderBenchmark(artifacts, resolvedGpu)),
-                test: () => Effect.flatMap(requestedArtifacts === undefined ? fs.makeTempDirectoryScoped() : resetArtifacts, (folder) => runSessions(folder, sessions ?? Math.max(1, Math.trunc((project.data.targets?.[targetName]?.weight ?? 1) / sessionThreads)))).pipe(Effect.scoped),
+                test: () => Effect.flatMap(requestedArtifacts === undefined ? fs.makeTempDirectoryScoped() : resetArtifacts, (folder) => runSessions(folder, sessions ?? Math.max(1, Math.trunc(Math.min(context.parallel, project.data.targets?.[targetName]?.weight ?? 1) / sessionThreads)))).pipe(Effect.scoped),
             };
         });
         const packed = Effect.fnUntraced(function* (tree: string) {

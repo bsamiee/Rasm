@@ -2,7 +2,7 @@ import { Engine } from '@rasm/claude-mods/session/engine';
 import { Store } from '@rasm/claude-mods/session/store';
 import { runProcess } from '@rasm/process/run';
 import type { PluginOptions } from 'claude-code';
-import { Array, ByteSize, Cause, Context, Data, Duration, Effect, Equivalence, Function, HashSet, Layer, Option, Path, Predicate, Record, Ref, Schema, Semaphore, String, Struct } from 'effect';
+import { Array, ByteSize, Cause, Context, Data, Duration, Effect, Equivalence, HashSet, Layer, Option, Path, Predicate, Record, Ref, Schema, Semaphore, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { Activity } from '#/hooks/activity';
 import { MemoryFolder } from '#/hooks/memory-folder';
@@ -88,10 +88,13 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
         const runScript = Effect.fnUntraced(
             function* (args: readonly string[]) {
                 const CLAUDE_CODE_SESSION_ID = yield* engine.session.id();
-                const result = yield* runProcess(['uv', 'run', '--no-config', '--locked', '--script', script, ...args], { env: { CLAUDE_CODE_SESSION_ID, PYTHON_LAZY_IMPORTS: 'all', UV_CACHE_DIR: undefined }, timeout: Duration.minutes(2), accepts: Function.constTrue });
-                const rows = Option.filter(decodeRows(result.lines), (decoded) => result.hasExitCode(0) || Array.isReadonlyArrayNonEmpty(decoded));
-                const printed = Array.filter([result.stderr, result.stdout].map(String.trim), String.isNonEmpty).slice(0, 1);
-                return Option.match(rows, { onNone: () => Outcome.refuse(['index.py printed no rows', ...printed].join(': ')), onSome: (decoded) => new Outcome({ rows: decoded }) });
+                const result = yield* runProcess(['uv', 'run', '--no-config', '--locked', '--script', script, ...args], { env: { CLAUDE_CODE_SESSION_ID, PYTHON_LAZY_IMPORTS: 'all', UV_CACHE_DIR: undefined }, timeout: Duration.minutes(2), accepts: (exit) => exit.hasExitCode(0, 1) });
+                const { lines } = result;
+                const outcome = Option.map(decodeRows(lines), (rows) => new Outcome({ rows }));
+                return Option.getOrElse(
+                    Option.filter(outcome, ({ failed }) => result.hasExitCode(1) === failed),
+                    () => Outcome.refuse(['index.py returned invalid output', result.stderr.trim() || lines.join('\n').trim()].filter(String.isNonEmpty).join(': ')),
+                );
             },
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
             Effect.tapError((error) => Effect.logWarning('index.py failed', Cause.fail(error))),
