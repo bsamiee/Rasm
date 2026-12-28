@@ -13,6 +13,7 @@ namespace Rasm.Imaging.Relief;
 public sealed record ErosionStorm(
     [property: Description("Depth of water one brings to the mean plane, or to open ground where a picture tells what reaches each face")] UnitsNet.Length Rain,
     [property: Description("How many there are")] float Storms) {
+    [Description("Share of them that come from behind an upright face and miss it, 0 for storms stated as they meet it and 0.595 for those of a year from every side alike")][Range(0f, 1f)] public float Behind { get; init; }
     [Description("Direction that is up, to the right, down and out of a face drawn flat, (0, 0, 1) on a floor. Omit for the way each texel stands")] public Option<Vector3> Up { get; init; }
     [Description("Way rain crosses a face for each meter it comes closer, to the right and down, on an object that of a wall it meets")] public Vector2 Slant { get; init; }
     [Description("Deviation of the slant over its mean, as drops differ. A shelter ends in an edge this soft")][Range(0f, 1f)] public float Scatter { get; init; }
@@ -34,6 +35,7 @@ public sealed record ErosionGround(
     [Description("How far water keeps to the steepest way down and cuts deeper where it ran together, a sheet at 0 and single streams at 4")][Range(0f, 8f)] public float Gathering { get; init; }
     [Description("Share of the water that ground all of pores takes in along the way it runs")] public UnitsNet.ReciprocalLength Soaking { get; init; }
     [Description("Depth of water the air takes in one storm, which ends a thin film before a deep one")] public UnitsNet.Length Drying { get; init; }
+    [Description("Depth of water that a face looking down holds until it dries, 0.03 mm on glass and 0.06 to 0.1 on plastics. The rest drips off")] public UnitsNet.Length Clinging { get; init; } = UnitsNet.Length.FromMillimeters(0.05d);
     [Description("Share of its matter water throws clear with drops along its way down an upright face")] public UnitsNet.ReciprocalLength Shedding { get; init; }
 
     // --- [WEAR]
@@ -49,6 +51,7 @@ public sealed record ErosionGround(
 
     [Description("Depth of each of two substances one storm dissolves from ground that is all source")] public (UnitsNet.Length First, UnitsNet.Length Second) Dissolving { get; init; }
     [Description("Share of each that stains the ground along its way. The rest dries where the water ends, as a rim")] public (UnitsNet.ReciprocalLength First, UnitsNet.ReciprocalLength Second) Fixing { get; init; }
+    [Description("Share of what each left dry that the next storm takes up again, 1 for a salt and 0 for rust")] public (float First, float Second) Redissolving { get; init; }
 }
 
 [Description("Storms that wear a surface, carry what they wore and lay it down, for a picture of heights as for a material")]
@@ -56,7 +59,7 @@ public sealed record ReliefErosion(ErosionStorm Storm, ErosionGround Ground) {
     public Relief_erosion Parameters() => new() {
         storm = new() {
             up = Storm.Up.IfNone(Vector3.Zero), slant = Storm.Slant, push = new Vector2((float)Storm.Push.Right.Meters, (float)Storm.Push.Down.Meters), scatter = Storm.Scatter, wake = Storm.Wake,
-            rain = (float)Storm.Rain.Meters, film = (float)Storm.Film.InverseMeters, storms = Storm.Storms, fall = Storm.Fall.Map(static fallen => (float)fallen.Depth.Meters).IfNone(0f),
+            rain = (float)Storm.Rain.Meters, film = (float)Storm.Film.InverseMeters, storms = Storm.Storms, behind = Storm.Behind, fall = Storm.Fall.Map(static fallen => (float)fallen.Depth.Meters).IfNone(0f),
             dust = Storm.Fall.Map(static fallen => Gamut.StandardRgb.Linear(fallen.Color).AsVector3()).IfNone(Vector3.Zero),
         },
         ground = new() {
@@ -65,6 +68,7 @@ public sealed record ReliefErosion(ErosionStorm Storm, ErosionGround Ground) {
             rounding = (float)Ground.Rounding.Meters, capacity = Ground.Capacity, abrasion = (float)Ground.Abrasion.InverseMeters, settling = (float)Ground.Settling.InverseMeters,
             dissolving = new Vector2((float)Ground.Dissolving.First.Meters, (float)Ground.Dissolving.Second.Meters),
             fixing = new Vector2((float)Ground.Fixing.First.InverseMeters, (float)Ground.Fixing.Second.InverseMeters),
+            redissolving = new Vector2(Ground.Redissolving.First, Ground.Redissolving.Second), clinging = (float)Ground.Clinging.Meters,
         },
     };
 }
