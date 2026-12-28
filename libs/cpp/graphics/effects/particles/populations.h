@@ -166,7 +166,8 @@ MEANING("Farthest an element shows from its place, by its size and the scale of 
     const float nearer = __builtin_fabsf(scale - sprite.lens.focus);
     const float farther = __builtin_fabsf(scale / __builtin_fmaxf(sprite.lens.spread, 1.0F) - sprite.lens.focus);
     const float radius = size + sprite.lens.defocus * __builtin_fmaxf(nearer, farther);
-    const float opened = (radius * sprite.lens.bokeh.iris.circumradius + 0.5F * __builtin_fmaxf(pixel, radius * sprite.softness)) / __builtin_fminf(1.0F, sprite.lens.bokeh.iris.squeeze);
+    const float opened = (radius * sprite.lens.bokeh.iris.circumradius * (1.0F + sprite.lens.bokeh.iris.play) + 0.5F * __builtin_fmaxf(pixel, radius * sprite.softness))
+                         / __builtin_fminf(1.0F, sprite.lens.bokeh.iris.squeeze);
     const float outer = sprite.style.inverted != 0U ? -sprite.style.outline_offset : sprite.style.outline_offset + sprite.style.outline_width;
     const float rim = __builtin_fmaxf(outer, 0.0F) + __builtin_fabsf(sprite.style.roughness) + 0.5F * sprite.style.band;
     return pixel + sprite.wind.strength + (sprite.lens.bokeh.iris.circumradius > 0.0F ? opened : size + (population_sprite_plain(sprite) ? 0.0F : rim));
