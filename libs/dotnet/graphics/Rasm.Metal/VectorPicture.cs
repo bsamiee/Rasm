@@ -514,7 +514,7 @@ internal sealed class VectorRows {
                     position = Point(point.Position), leading = Point(point.Leading), top = Point(point.Top), trailing = Point(point.Trailing), bottom = Point(point.Bottom), color = Straight(point.Color),
                 }));
                 return Placed(mesh, Matrix3x2.Identity, new vector_paint {
-                    kind = vector_paint_kind.mesh, first = first, count = (uint)mesh.Points.Count, columns = (uint)mesh.Columns, smoothness = mesh.Smoothness, mixing = space,
+                    kind = vector_paint_kind.mesh, first = first, count = (uint)mesh.Points.Count, columns = (ushort)mesh.Columns, smoothness = mesh.Smoothness, mixing = space,
                 });
             }),
             VectorPaint.Image image => Pictured(image),
@@ -533,11 +533,11 @@ internal sealed class VectorRows {
         => Matrix3x2.Invert(frame * paint.Transform, out Matrix3x2 inverse) ? Added(_paints, row with { frame = inverse, tint = Straight(paint.Tint) })
             : flat.Map(color => Plain(paint, color)).IfNone(() => Added(_paints, new vector_paint()));
 
-    private Option<shading_color_mixing> Mixed(ColourSpace space)
+    private static Option<shading_color_mixing> Mixed(ColourSpace space)
         => space switch {
             ColourSpace.Oklab => shading_color_mixing.oklab,
             ColourSpace.Oklch => shading_color_mixing.oklch,
-            ColourSpace.Rgb when _page.Gamut == Gamut.StandardRgb => shading_color_mixing.encoded,
+            ColourSpace.Rgb => shading_color_mixing.encoded,
             ColourSpace.RgbLinear => shading_color_mixing.linear,
             _ => None,
         };
