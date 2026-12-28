@@ -88,7 +88,7 @@ public sealed class Layers : CurrentTable<Layer> {
     public static IO<Seq<Guid>> Duplicate(RhinoDoc doc, Seq<ComponentRef<Layer>> addresses, bool duplicateObjects = false, bool duplicateSublayers = false)
         => addresses.IsEmpty
             ? IO.pure(Seq<Guid>()).OnMainThread
-            : Commits.Commit(doc, nameof(Duplicate),
+            : Commits.Write(doc,
                 from rows in addresses.MapM(address => Table.Find(doc, address))
                 from created in EditTransaction.Created(
                     IO.lift(Fin<Seq<int>> () => doc.Layers.Duplicate(rows.Map(static layer => layer.Index), duplicateObjects, duplicateSublayers) switch {
@@ -97,8 +97,7 @@ public sealed class Layers : CurrentTable<Layer> {
                     }),
                     made => IO.lift(() => Calls.Each(made.Rev(), (index, at) => Fault.Unless(
                         doc.Layers[index].IsDeleted || doc.Layers.Purge(index, quiet: true), RhinoReason.Declined, index, at))).Map(unit))
-                select created.Map(index => doc.Layers[index].Id).Strict(),
-                new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+                select created.Map(index => doc.Layers[index].Id).Strict());
 
     protected override IO<Layer> Deleted(RhinoDoc doc, ComponentRef<Layer> address)
         => address switch {
@@ -179,7 +178,7 @@ public sealed class Layers : CurrentTable<Layer> {
     // --- [MIGRATION]
 
     public static IO<Unit> Merge(RhinoDoc doc, ComponentRef<Layer> source, ComponentRef<Layer> target)
-        => Commits.Commit(doc, nameof(Merge),
+        => Commits.Write(doc,
             from merged in Table.Find(doc, source)
             from kept in Table.Find(doc, target)
             from acyclic in IO.lift(() => Fault.Unless(!Holds(merged, kept), RhinoReason.Invalid, (merged.FullPath, kept.FullPath)))
@@ -208,7 +207,7 @@ public sealed class Layers : CurrentTable<Layer> {
             from migratedDimensionLayer in when(currentDimensionLayer == Some(merged.Id), Annotations.DimensionLayer(doc, Some(kept.Id))).As()
             from adopted in children.MapM(child => Table.Put(doc, child.Id, [Under(kept.Id)]))
             from removed in Table.Remove(doc, merged.Id, Prune.Delete)
-            select unit, new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+            select unit);
 
     private static IO<Unit> MigrateDefinitions(RhinoDoc doc, int fromLayer, int toLayer) {
         return IO.lift(() => Conversions.Rows(doc.InstanceDefinitions).Filter(static idef => !idef.IsDeleted && !idef.IsReference)

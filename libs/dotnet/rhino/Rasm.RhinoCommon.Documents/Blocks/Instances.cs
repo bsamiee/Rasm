@@ -169,13 +169,12 @@ public static class Instances {
             from steps in IO.lift(Filled(fields))
             from staged in use(() => attributes.Match(Some: static held => held.Duplicate(), None: doc.CreateDefaultAttributes))
             from filled in EditStage.InPlace<ObjectAttributes>().Apply(staged, steps)
-            from placed in Commits.Commit(doc, nameof(Place), IO.lift(() => Calls.Each(xforms, (xform, index) =>
-                Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(local.Index, xform, filled, history.ValueUnsafe(), reference)), index, definition))),
-                new Redraw.Silent())
-            select placed.Value).Bracket().OnMainThread;
+            from placed in Commits.Write(doc, IO.lift(() => Calls.Each(xforms, (xform, index) =>
+                Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(local.Index, xform, filled, history.ValueUnsafe(), reference)), index, definition))))
+            select placed).Bracket().OnMainThread;
 
     public static IO<Seq<Guid>> ReplaceDefinition(RhinoDoc doc, ObjectTarget instances, Guid definition)
-        => Commits.Commit(doc, nameof(ReplaceDefinition),
+        => Commits.Write(doc,
             (from local in Definitions.Local(doc, definition)
              from found in instances.In(doc)
              from typed in IO.lift(Calls.Each<RhinoObject, InstanceObject>(
@@ -183,8 +182,7 @@ public static class Instances {
                  static (item, index) => item is InstanceObject instance ? instance : Fault.Of(RhinoReason.Mismatched, item.Id, index)))
              from replaced in IO.lift(Calls.Each(typed, (instance, index) =>
                  Fault.Unless(doc.Objects.ReplaceInstanceObject(instance.Id, local.Index), RhinoReason.Declined, instance.Id, index).Map(_ => instance.Id)))
-             select replaced).Bracket(),
-            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+             select replaced).Bracket());
 
     // --- [EXPLODING]
 
@@ -195,8 +193,8 @@ public static class Instances {
     public static IO<Seq<Guid>> Explode(
         RhinoDoc doc, ObjectTarget instances, bool nested = false, Option<PieceVisibility> visibility = default, bool deleteInstances = true)
         => (from result in Pieces(doc, instances, nested, visibility)
-            from committed in Commits.Commit(doc, nameof(Explode), Replaced(doc, result.Instances, result.Pieces, deleteInstances), new Redraw.Silent())
-            select committed.Value).Bracket().OnMainThread;
+            from committed in Commits.Write(doc, Replaced(doc, result.Instances, result.Pieces, deleteInstances))
+            select committed).Bracket().OnMainThread;
 
     private static IO<Seq<Guid>> Replaced(RhinoDoc doc, Seq<Guid> instances, Seq<ExplodedPiece> pieces, bool deleteInstances) {
         Seq<(int Index, ExplodedPiece Piece)> indexed = pieces.Map(static (piece, index) => (Index: index, Piece: piece)).Strict();

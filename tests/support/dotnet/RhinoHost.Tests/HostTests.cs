@@ -219,7 +219,7 @@ public sealed class HostTests(Fixtures fixtures) {
             from other in open
 #endif
             let survivor = other.RuntimeSerialNumber
-            from point in Commits.Commit(other, nameof(position), IO.lift(() => other.Objects.AddPoint(position))).Map(static committed => committed.Value)
+            from point in Commits.Commit(other, nameof(position), IO.lift(() => other.Objects.AddPoint(position)))
 #if !WINDOWS
             from initialClose in Close(original)
 #endif

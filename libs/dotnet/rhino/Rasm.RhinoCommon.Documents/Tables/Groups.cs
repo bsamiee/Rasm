@@ -60,12 +60,12 @@ public static class Groups {
         }).OnMainThread;
 
     public static IO<Unit> WriteText(RhinoDoc doc, ComponentRef<Group> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => Commits.Commit(doc, nameof(WriteText),
+        => Commits.Write(doc,
             Find(doc, address).Bind(group => {
                 Guid id = group.Id;
                 Seq<(string Key, Option<string> Value)> prior = edits.ToSeq().Map(entry => (entry.Key, Optional(group.GetUserString(entry.Key)))).Strict();
                 return EditTransaction.Recorded(unitIO, _ => Find(doc, id).Bind(live => Texts(live, prior))) >> Texts(group, edits.ToSeq());
-            }), new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+            }));
 
     private static IO<Unit> Texts(Group group, Seq<(string Key, Option<string> Value)> edits)
         => IO.lift(() => Calls.Each(edits, (entry, index) => entry.Value.Match(
@@ -75,36 +75,33 @@ public static class Groups {
     // --- [WRITES]
 
     public static IO<Group> Put(RhinoDoc doc, ComponentRef<Group> address, GroupSpec spec)
-        => Commits.Commit(doc, nameof(Put),
+        => Commits.Write(doc,
             spec.Resolve(doc).Bind(members => address.Put(
-                Find(doc, address), TryFind(doc, address), group => Change(doc, group, spec.Name, members).IfNone(() => IO.pure(group)), _ => Added(doc, spec.Name, members))),
-            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+                Find(doc, address), TryFind(doc, address), group => Change(doc, group, spec.Name, members).IfNone(() => IO.pure(group)), _ => Added(doc, spec.Name, members))));
 
     public static IO<Group> Add(RhinoDoc doc, GroupSpec spec)
-        => Commits.Commit(doc, nameof(Add), spec.Resolve(doc).Bind(members => Added(doc, spec.Name, members)), new Redraw.Silent())
-            .Map(static committed => committed.Value).OnMainThread;
+        => Commits.Write(doc, spec.Resolve(doc).Bind(members => Added(doc, spec.Name, members)));
 
     public static IO<ComponentIdentity> Remove(RhinoDoc doc, ComponentRef<Group> address)
-        => Commits.Commit(doc, nameof(Remove),
+        => Commits.Write(doc,
             Find(doc, address).Bind(group => {
                 (ComponentIdentity identity, int index) = (ComponentIdentity.Of(group), group.Index);
                 return EditTransaction.Keep(doc, Members(doc.Groups, group))
                     >> EditTransaction.Recorded(
                         IO.lift(() => Fault.Unless(doc.Groups.Delete(index), RhinoReason.Declined, identity)), _ => Calls.Accepted(() => doc.Groups.Undelete(index)))
                     .Map(_ => identity);
-            }), new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+            }));
 
     public static IO<Unit> Undelete(RhinoDoc doc, ComponentRef<Group> address)
-        => Commits.Commit(doc, nameof(Undelete),
+        => Commits.Write(doc,
             IO.lift(() => doc.Groups).Bind(table => address.Find(table, deleted: true))
                 .Bind(group => {
                     int index = group.Index;
                     return EditTransaction.Created(Calls.Accepted(() => doc.Groups.Undelete(index)), _ => Dropped(doc, [index]));
-                }),
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+                }));
 
     public static IO<HashMap<int, int>> RemapObjects(RhinoDoc doc, ObjectTarget targets)
-        => Commits.Commit(doc, nameof(RemapObjects),
+        => Commits.Write(doc,
             from found in targets.In(doc)
             from kept in EditTransaction.Keep(doc, found.Map(static item => item.Id))
             from remapped in EditTransaction.Created(
@@ -112,8 +109,7 @@ public static class Groups {
                     ? toHashMap(map.Select(static entry => (entry.Key, entry.Value)))
                     : Fault.Of(RhinoReason.Declined, targets)),
                 map => Dropped(doc, toSeq(map.Values)))
-            select remapped,
-            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+            select remapped);
 
     public static IO<int> Act(RhinoDoc doc, ComponentRef<Group> address, GroupAct act)
         => Find(doc, address).Bind(group => EditTransaction.Keep(doc, Members(doc.Groups, group)) >> IO.lift(() => act.Run(doc.Groups, group.Index))).OnMainThread;
@@ -160,8 +156,7 @@ public static class Groups {
     public static IO<RowChanges> Reconcile(RhinoDoc doc, Seq<GroupSpec> groups, Option<Prune> prune = default)
         => Planned(doc, groups, prune).Bind(edits => edits.IsEmpty
             ? IO.pure(new RowChanges())
-            : Commits.Commit(doc, nameof(Reconcile), edits.MapM(static edit => edit.Write).Map(RowChanges.All), new Redraw.Silent())
-                .Map(static committed => committed.Value)).OnMainThread;
+            : Commits.Write(doc, edits.MapM(static edit => edit.Write).Map(RowChanges.All))).OnMainThread;
 
     private static IO<Seq<(RowPlan<Group, GroupSpec> Step, IO<RowChanges> Write)>> Planned(RhinoDoc doc, Seq<GroupSpec> groups, Option<Prune> prune)
         => (from plan in IO.lift(() => Fault.Unless(prune != Some(Prune.Purge), RhinoReason.Unsupported, (nameof(Prune.Purge), typeof(Group))).Bind(_ =>

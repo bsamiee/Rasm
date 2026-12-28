@@ -190,7 +190,7 @@ public sealed class MotionHandle {
         => state.Viewports.Filter(static leg => leg.Row.Pending.IsSome && leg.Current && !leg.Opening.SameProjection(leg.Shown)).Strict() switch {
             { IsEmpty: true } => unitIO,
             var details => Unrecorded(details, Calls.Each(details.Map(leg => Write(_document, leg.Row, leg.Opening)))).Map(unit)
-                >> Commits.Commit(_document, nameof(CameraMove), Calls.Each(details.Map(leg => Write(_document, leg.Row, leg.Shown))), _move.Redraw).Map(unit),
+                >> Commits.Write(_document, Calls.Each(details.Map(leg => Write(_document, leg.Row, leg.Shown))), _move.Redraw).Map(unit),
         };
 
     private static IO<Unit> Released(Phase prior)

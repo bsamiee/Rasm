@@ -51,11 +51,11 @@ public static class ViewportClipping {
                 return (Plane: plane, Prior: prior, Wanted: byPlane[plane.Id].Aggregate(prior, static (ids, edit) =>
                     edit.Enable ? ids.Add(edit.Viewport) : ids.Remove(edit.Viewport)));
             }).Strict()
-            from changed in changes.IsEmpty ? IO.pure(Seq<Guid>()) : Commits.Commit(doc, nameof(Edit),
+            from changed in changes.IsEmpty ? IO.pure(Seq<Guid>()) : Commits.Write(doc,
                 EditTransaction.Run(transaction => changes.MapM(change =>
                     transaction.Apply(Assigned(change.Plane, change.Wanted).Map(_ => change.Plane.Id),
                         id => ObjectTarget.Resolve<ClippingPlaneObject, ClippingPlaneSurface>(doc, id)
-                            .Bind(row => Assigned(row.Object, change.Prior))))), new Redraw.Silent()).Map(static written => written.Value)
+                            .Bind(row => Assigned(row.Object, change.Prior))))))
             select changed).OnMainThread;
 
     private static IO<Unit> Assigned(ClippingPlaneObject plane, HashSet<Guid> viewports)

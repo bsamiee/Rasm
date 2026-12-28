@@ -252,13 +252,13 @@ public static unsafe class Grips {
     // --- [PUBLICATION]
 
     public static IO<Seq<Guid>> Commit(RhinoDoc doc, ObjectTarget owners, GripCommit commit)
-        => IO.lift(() => Conversions.Known(commit)).Bind(valid => Commits.Commit(doc, nameof(Commit),
+        => IO.lift(() => Conversions.Known(commit)).Bind(valid => Commits.Write(doc,
             Published(doc, owners, valid, keepStationary: false).Bind(result => IO.lift(result.Refusal.Match(
                 Some: error => Fin.Fail<Seq<Guid>>(Fault.Of(RhinoReason.Declined, result, inner: error)),
-                None: () => result.Updated))), new Redraw.Silent())).Map(static committed => committed.Value);
+                None: () => result.Updated)))));
 
     public static IO<Committed<GripPublication>> Publish(RhinoDoc doc, ObjectTarget owners, GripCommit commit, string name, Option<Redraw> redraw = default)
-        => IO.lift(() => Conversions.Known(commit)).Bind(valid => Commits.Commit(doc, name, Published(doc, owners, valid, keepStationary: true), redraw));
+        => IO.lift(() => Conversions.Known(commit)).Bind(valid => Commits.Record(doc, name, Published(doc, owners, valid, keepStationary: true), redraw));
 
     private static IO<GripPublication> Published(RhinoDoc doc, ObjectTarget owners, GripCommit commit, bool keepStationary)
         => owners.In(doc).Bind(found => IO.lift(() => PublishOwners(doc, toSeq(found.DistinctBy(static owner => owner.RuntimeSerialNumber))
@@ -352,7 +352,7 @@ public static unsafe class Grips {
         RhinoDoc doc, Seq<GripReference> grips, GripMotion motion, GripOrigin origin, GripCommit commit, string name,
         Option<Redraw> redraw = default, Option<Seq<Point3d>> expectedCurrent = default)
         => IO.lift(() => Conversions.Known(commit))
-            .Bind(valid => PlanMotion(doc, grips, motion, origin, expectedCurrent).Bind(edits => Commits.Commit(doc, name,
+            .Bind(valid => PlanMotion(doc, grips, motion, origin, expectedCurrent).Bind(edits => Commits.Record(doc, name,
                 IO.lift(() => PublishMotion(doc, edits, valid)), redraw))).OnMainThread;
 
     private static IO<Seq<GripEdit>> PlanMotion(RhinoDoc doc, Seq<GripReference> grips, GripMotion motion, GripOrigin origin, Option<Seq<Point3d>> expectedCurrent = default) {
@@ -492,8 +492,8 @@ public static unsafe class Grips {
     }
 
     public static IO<Unit> Delete(RhinoDoc doc, Seq<GripReference> grips)
-        => Capture(doc, grips).Bind(found => found.IsEmpty ? unitIO : Commits.Commit(doc, nameof(Delete),
-            IO.lift(() => Native.Available ? DeleteNative(doc, found) : DeleteManaged(doc, found)).OnMainThread, new Redraw.Silent()).Map(static _ => unit)).OnMainThread;
+        => Capture(doc, grips).Bind(found => found.IsEmpty ? unitIO : Commits.Write(doc,
+            IO.lift(() => Native.Available ? DeleteNative(doc, found) : DeleteManaged(doc, found)).OnMainThread).Map(static _ => unit)).OnMainThread;
 
     private static Fin<Unit> DeleteNative(RhinoDoc doc, Seq<GripReference.Installed> grips) {
         Seq<uint> serials = grips.Map(static grip => grip.GripSerial).Strict();

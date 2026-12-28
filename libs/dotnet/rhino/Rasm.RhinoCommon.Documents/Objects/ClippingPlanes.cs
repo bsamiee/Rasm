@@ -77,15 +77,14 @@ public static unsafe class ClippingPlanes {
                 RhinoReason.Invalid, (plane, extents)))
             let shifted = new Plane(plane.PointAt(extents.U.Min, extents.V.Min), plane.XAxis, plane.YAxis)
             let record = history.ValueUnsafe()
-            from created in Commits.Commit(doc, nameof(Add),
+            from created in Commits.Write(doc,
                 GeometryPair.WithAttributes(doc.CreateDefaultAttributes, attributes, style =>
                     IO.lift(() => Conversions.Present(
                             doc.Objects.AddClippingPlane(shifted, extents.U.Length, extents.V.Length, viewports.Distinct(), style, record, reference))
                         .ToFin(Fault.Of(RhinoReason.Declined, nameof(ClippingPlaneSurface))))
                         .Bind(id => steps.IsEmpty
                             ? IO.pure(id)
-                            : ObjectEdits.Edit(doc, new ObjectTarget.Ids([id]), _ => steps, Some(ObjectModes.Ignored)).Map(_ => id))),
-                new Redraw.Silent()).Map(static committed => committed.Value)
+                            : ObjectEdits.Edit(doc, new ObjectTarget.Ids([id]), _ => steps, Some(ObjectModes.Ignored)).Map(_ => id))))
             select created).OnMainThread;
 
     public static IO<Seq<Guid>> Detach(RhinoDoc doc, Seq<Guid> viewports)

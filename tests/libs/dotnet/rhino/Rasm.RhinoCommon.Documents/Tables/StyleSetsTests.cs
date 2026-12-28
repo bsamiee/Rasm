@@ -45,7 +45,7 @@ public sealed class StyleSetsTests {
                 let hatchId = hatch.Id
                 let lineId = line.Id
                 let sectionId = section.Id
-                from pruned in Commits.Commit(doc, "Prune dependent styles", StyleSets.Reconcile(doc, new StyleSpec { Prune = Prune.Delete }), Some<Redraw>(new Redraw.Silent()))
+                from pruned in Commits.Record(doc, "Prune dependent styles", StyleSets.Reconcile(doc, new StyleSpec { Prune = Prune.Delete }), Some<Redraw>(new Redraw.Silent()))
                 select (
                     pruned.Value.Removed, hatchId, lineId, sectionId,
                     doc.HatchPatterns.Any(row => row.Id == hatchId && !row.IsDeleted)

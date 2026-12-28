@@ -257,7 +257,7 @@ public static class Definitions {
     // --- [AUTHORING]
 
     public static IO<Guid> Add(RhinoDoc doc, DefinitionMetadata metadata, Point3d basePoint, Seq<GeometryPair> members, bool overwrite = false)
-        => Commits.Commit(doc, nameof(Add),
+        => Commits.Write(doc,
             (from valid in IO.lift(() =>
                  (Fault.Unless(ModelComponent.IsValidComponentName(metadata.Name), RhinoReason.Unqualified, metadata.Name),
                   Fault.Unless(basePoint.IsValid, RhinoReason.Invalid, basePoint),
@@ -271,25 +271,22 @@ public static class Definitions {
                      basePoint, resolved.Map(static row => row.Geometry), resolved.Map(static row => row.Attributes), overwrite))
                  .ToFin(Fault.Of(RhinoReason.Declined, metadata.Name)))
              from added in IO.lift(() => Conversions.Required(doc.InstanceDefinitions[index], subject: metadata.Name).Map(static row => row.Id))
-             select added).Bracket(),
-            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+             select added).Bracket());
 
     public static IO<Unit> ModifyMetadata(RhinoDoc doc, Guid definition, DefinitionMetadata metadata)
-        => Commits.Commit(doc, nameof(ModifyMetadata),
+        => Commits.Write(doc,
             (from valid in IO.lift(() => Fault.Unless(ModelComponent.IsValidComponentName(metadata.Name), RhinoReason.Unqualified, metadata.Name))
              from local in Local(doc, definition)
              from modified in Calls.Accepted(() => doc.InstanceDefinitions.Modify(
                  local, metadata.Name, Conversions.Unset(metadata.Description), Conversions.Unset(metadata.Url), Conversions.Unset(metadata.UrlDescription), quiet: true))
-             select modified).Bracket(),
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+             select modified).Bracket()).Map(static _ => unit).OnMainThread;
 
     public static IO<Unit> ModifyUserData(RhinoDoc doc, Guid definition, UserData userData)
-        => Commits.Commit(doc, nameof(ModifyUserData),
-            Local(doc, definition).Bind(local => Calls.Accepted(() => doc.InstanceDefinitions.Modify(local.Index, userData, quiet: true))).Bracket(),
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+        => Commits.Write(doc,
+            Local(doc, definition).Bind(local => Calls.Accepted(() => doc.InstanceDefinitions.Modify(local.Index, userData, quiet: true))).Bracket()).Map(static _ => unit).OnMainThread;
 
     public static IO<Unit> ModifyGeometry(RhinoDoc doc, Guid definition, Seq<GeometryPair> members)
-        => Commits.Commit(doc, nameof(ModifyGeometry),
+        => Commits.Write(doc,
             (from nonEmpty in IO.lift(() => Fault.Unless(!members.IsEmpty, RhinoReason.Missing, definition))
              from local in Local(doc, definition)
              from resolved in members.MapM(pair => pair.Attributes.Match(
@@ -297,19 +294,17 @@ public static class Definitions {
                  None: () => use(doc.CreateDefaultAttributes)).Map(dress => (pair.Geometry, Attributes: dress)))
              from modified in Calls.Accepted(() => doc.InstanceDefinitions.ModifyGeometry(
                  local.Index, resolved.Map(static row => row.Geometry), resolved.Map(static row => row.Attributes)))
-             select modified).Bracket(),
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+             select modified).Bracket()).Map(static _ => unit).OnMainThread;
 
     public static IO<Unit> EditMembers(
         RhinoDoc doc, Guid definition, Func<RhinoObject, Seq<Step<ObjectAttributes>>> editAttributes, Option<Func<RhinoObject, Seq<Step<GeometryBase>>>> editGeometry = default) {
-        return Commits.Commit(doc, nameof(EditMembers),
+        return Commits.Write(doc,
             (from local in Local(doc, definition)
              let parts = Conversions.Rows(local.GetObjects())
              from geometries in parts.MapM(EditedGeometry)
              from attributes in parts.MapM(EditedAttributes)
              from modified in Calls.Accepted(() => doc.InstanceDefinitions.ModifyGeometry(local.Index, geometries, attributes))
-             select modified).Bracket(),
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+             select modified).Bracket()).Map(static _ => unit).OnMainThread;
 
         IO<GeometryBase> EditedGeometry(RhinoObject part) {
             GeometryBase live = part.Geometry;
@@ -326,7 +321,7 @@ public static class Definitions {
     // --- [EDITS]
 
     public static IO<Unit> Move(RhinoDoc doc, Guid definition, Plane insertion, bool keepPlaced = true, bool updateNested = true)
-        => Commits.Commit(doc, nameof(Move),
+        => Commits.Write(doc,
             (from local in Local(doc, definition)
              from valid in IO.lift(Fault.Unless(insertion.IsValid, RhinoReason.Invalid, insertion))
              let origin = Transform.PlaneToPlane(Plane.WorldXY, insertion)
@@ -353,17 +348,15 @@ public static class Definitions {
                         select modified).Bracket()
                      : unitIO;
              }).Bracket())
-             select unit).Bracket(),
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+             select unit).Bracket()).Map(static _ => unit).OnMainThread;
 
     public static IO<Unit> MoveBasePoint(RhinoDoc doc, Guid definition, Point3d basePoint, bool keepPlaced = true, bool updateNested = true)
         => IO.lift(() => Fault.Unless(basePoint.IsValid, RhinoReason.Invalid, basePoint))
             .Bind(_ => Move(doc, definition, new Plane(basePoint, Vector3d.XAxis, Vector3d.YAxis), keepPlaced, updateNested));
 
     public static IO<Unit> Own(RhinoDoc doc, Guid definition)
-        => Commits.Commit(doc, nameof(Own),
-            Local(doc, definition).Bind(local => Calls.Accepted(() => doc.InstanceDefinitions.DestroySourceArchive(local, quiet: true))).Bracket(),
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+        => Commits.Write(doc,
+            Local(doc, definition).Bind(local => Calls.Accepted(() => doc.InstanceDefinitions.DestroySourceArchive(local, quiet: true))).Bracket()).Map(static _ => unit).OnMainThread;
 
     public static IO<Unit> Export(RhinoDoc doc, Guid definition, FilePath target)
         => Local(doc, definition).Bind(local => Calls.Accepted(() => doc.InstanceDefinitions.Export(local.Index, target.To()))).Bracket().OnMainThread;
@@ -371,40 +364,35 @@ public static class Definitions {
     // --- [REMOVALS]
 
     public static IO<Unit> Delete(RhinoDoc doc, Guid definition, bool deleteReferences = false)
-        => Commits.Commit(doc, nameof(Delete),
+        => Commits.Write(doc,
             (from local in Local(doc, definition)
              from arrow in IsArrowBlock(doc, definition)
              from free in IO.lift(() => Fault.Unless(!arrow && (deleteReferences || !local.InUse(2)), RhinoReason.Taken, definition))
              from deleted in Calls.Accepted(() => doc.InstanceDefinitions.Delete(local.Index, deleteReferences, quiet: true))
-             select deleted).Bracket(),
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+             select deleted).Bracket()).Map(static _ => unit).OnMainThread;
 
     public static IO<Unit> Purge(RhinoDoc doc, Guid definition)
-        => Commits.Commit(doc, nameof(Purge),
+        => Commits.Write(doc,
             (from local in Local(doc, definition)
              from arrow in IsArrowBlock(doc, definition)
              from free in IO.lift(() => Fault.Unless(!arrow && !local.InUse(2), RhinoReason.Taken, definition))
              from purged in Calls.Accepted(() => doc.InstanceDefinitions.Purge(local.Index))
-             select purged).Bracket(),
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+             select purged).Bracket()).Map(static _ => unit).OnMainThread;
 
     public static IO<int> PurgeUnused(RhinoDoc doc)
-        => Commits.Commit(doc, nameof(PurgeUnused), IO.lift(doc.InstanceDefinitions.PurgeUnused), new Redraw.Silent())
-            .Map(static committed => committed.Value).OnMainThread;
+        => Commits.Write(doc, IO.lift(doc.InstanceDefinitions.PurgeUnused));
 
     public static unsafe IO<int> PurgeCyclic(RhinoDoc doc)
         => Native.Available
-            ? Commits.Commit(doc, nameof(PurgeCyclic),
-                IO.lift(() => Native.Value<int>(doc.RuntimeSerialNumber, purged => DocumentNative.rhino_block_purge_cyclic(doc.RuntimeSerialNumber, purged))),
-                new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread
+            ? Commits.Write(doc,
+                IO.lift(() => Native.Value<int>(doc.RuntimeSerialNumber, purged => DocumentNative.rhino_block_purge_cyclic(doc.RuntimeSerialNumber, purged))))
             : IO.fail<int>(Native.Unavailable);
 
     public static IO<Unit> Undelete(RhinoDoc doc, Guid definition)
-        => Commits.Commit(doc, nameof(Undelete),
-            Local(doc, definition, ignoreDeleted: false).Bind(local => Calls.Accepted(() => doc.InstanceDefinitions.Undelete(local.Index))).Bracket(),
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+        => Commits.Write(doc,
+            Local(doc, definition, ignoreDeleted: false).Bind(local => Calls.Accepted(() => doc.InstanceDefinitions.Undelete(local.Index))).Bracket()).Map(static _ => unit).OnMainThread;
 
     public static IO<Unit> Compact(RhinoDoc doc, bool ignoreUndoRecords = false)
-        => Commits.Commit(doc, nameof(Compact), IO.lift(() => doc.InstanceDefinitions.Compact(ignoreUndoRecords)), new Redraw.Silent())
+        => Commits.Write(doc, IO.lift(() => doc.InstanceDefinitions.Compact(ignoreUndoRecords)))
             .Map(static _ => unit).OnMainThread;
 }

@@ -16,7 +16,7 @@ public sealed class CommitsTests {
             await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
                 from begun in IO.lift(() => doc.BeginUndoRecord("Outer"))
                 from first in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
-                from middle in Commits.Commit(doc, "Inner", IO.lift(() => doc.Objects.AddPoint(new Point3d(1, 0, 0))))
+                from middle in Commits.Record(doc, "Inner", IO.lift(() => doc.Objects.AddPoint(new Point3d(1, 0, 0))))
                 let open = doc.CurrentUndoRecordSerialNumber
                 from last in IO.lift(() => doc.Objects.AddPoint(new Point3d(2, 0, 0)))
                 from ended in Calls.Accepted(() => doc.EndUndoRecord(begun))
@@ -40,7 +40,7 @@ public sealed class CommitsTests {
                 from record in IO.lift(() => doc.BeginUndoRecord("Survey"))
                 from kept in IO.lift(() => doc.Objects.AddPoint(new Point3d(2, 3, 5)))
                 let layer = Assert.IsType<PointObject>(doc.Objects.FindId(kept)).Attributes.LayerIndex
-                from attempt in Commits.Commit(doc, "Finish",
+                from attempt in Commits.Record(doc, "Finish",
                     from finish in Layers.Table.Put(doc, "Finish", [])
                     from mark in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
                     from styled in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([kept]), _ => [Step.Of<ObjectAttributes>(attributes => {
@@ -70,7 +70,7 @@ public sealed class CommitsTests {
             from previous in IO.lift(() => doc.BeginUndoRecord("Place datum"))
             from placed in Calls.Accepted(() => doc.Objects.AddPoint(Point3d.Origin) != Guid.Empty)
             from ended in Calls.Accepted(() => doc.EndUndoRecord(previous))
-            from empty in Commits.Commit(doc, "Nothing", unitIO, new Redraw.Silent())
+            from empty in Commits.Record(doc, "Nothing", unitIO, new Redraw.Silent())
             select (empty.Recording, previous, Assert.Single(doc.GetUndoRecords()).SerialNumber)));
 
         Assert.IsType<Recording.Empty>(empty);
@@ -82,7 +82,7 @@ public sealed class CommitsTests {
         => RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             (from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
              from scope in use(() => EnvIO.New(token: source.Token))
-             from failure in IO.liftAsync(() => Session.StartAsync(Commits.Commit(doc, "Canceled",
+             from failure in IO.liftAsync(() => Session.StartAsync(Commits.Record(doc, "Canceled",
                  Layers.Table.Put(doc, "A", []) >> RhinoHost.CancelBeforeResume(source),
                  new Redraw.Silent()).Scoped(Some(scope))))
              from checkedState in IO.lift(() => {
@@ -98,7 +98,7 @@ public sealed class CommitsTests {
     public Task CommitInADocumentWithUndoRecordingOffWritesWithoutARecordAndSaysSo()
         => RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from disabled in IO.lift(() => { doc.UndoRecordingEnabled = false; })
-            from committed in Commits.Commit(doc, "Place datum", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
+            from committed in Commits.Record(doc, "Place datum", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
             from verified in IO.lift(() => {
                 Assert.IsType<Recording.Unrecorded>(committed.Recording);
                 Assert.Equal(committed.Value, Assert.Single(doc.Objects).Id);

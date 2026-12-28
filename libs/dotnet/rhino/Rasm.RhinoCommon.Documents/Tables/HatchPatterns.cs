@@ -45,7 +45,7 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
     }
 
     public static IO<Unit> Rename(RhinoDoc doc, ComponentRef<HatchPattern> pattern, string name)
-        => Commits.Commit(doc, nameof(Rename),
+        => Commits.Write(doc,
             from valid in IO.lift(() => Fault.Unless(ModelComponent.IsValidComponentName(name), RhinoReason.Unqualified, name))
             from row in Table.Find(doc, pattern)
             let prior = row.Name
@@ -53,8 +53,7 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
             from renamed in EditTransaction.Recorded(
                 Calls.Accepted(() => doc.HatchPatterns.Rename(row, name)),
                 _ => Table.Find(doc, address).Bind(live => Calls.Accepted(() => doc.HatchPatterns.Rename(live, prior))))
-            select renamed,
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+            select renamed);
 
     public static IO<Unit> Export(string path, Seq<HatchPattern> patterns)
         => from validPath in IO.lift(() => Fault.Unless(!string.IsNullOrWhiteSpace(path), RhinoReason.Unqualified, path))

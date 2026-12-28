@@ -54,7 +54,7 @@ public sealed class PageViewGroups : Table<PageViewGroup> {
         => Table.Find(doc, address).Map(static group => Conversions.Rows(group.GetMembers())).OnMainThread;
 
     public static IO<Unit> Assign(RhinoDoc doc, ComponentRef<PageViewGroup> address, Seq<RhinoPageView> pages) {
-        return Commits.Commit(doc, nameof(Assign),
+        return Commits.Write(doc,
             from owner in Table.Find(doc, address)
             from unique in IO.lift(() => Conversions.Unique(pages, static page => page.RuntimeSerialNumber))
             from local in IO.lift(Calls.Each(unique, (page, index) =>
@@ -63,7 +63,7 @@ public sealed class PageViewGroups : Table<PageViewGroup> {
             let prior = toSeq(Conversions.Rows(owner.GetMembers()).OrderBy(page => page.PageViewGroupSortIndex(index))).Strict()
             from held in EditTransaction.Recorded(unitIO, _ => Assigned(index, prior))
             from assigned in Assigned(index, unique)
-            select assigned, new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+            select assigned);
 
         IO<Unit> Assigned(int index, Seq<RhinoPageView> wanted)
             => from owner in Table.Find(doc, index)

@@ -319,7 +319,7 @@ public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command
         => (from name in IO.lift(() => LocalText.Of(said).Local)
             from committed in Commits.Commit(Document, name, edit, Some<Redraw>(new Redraw.AllViews(Deferred: true)))
             from named in when(Document.UndoRecordingIsActive, UndoRecords.Describe(Document, name)).As()
-            select committed.Value).OnMainThread;
+            select committed).OnMainThread;
 
     public static IO<Unit> Tell(string said) => IO.lift(() => RhinoApp.WriteLine(LocalText.Of(said).Local)).OnMainThread;
 }

@@ -284,7 +284,6 @@ public sealed class CustomObjectDefinition<T>(
 
     public IO<Guid> Add(RhinoDoc doc, T state, Option<ObjectAttributes> attributes = default, Option<HistoryRecord> history = default)
         => Commits.Commit(doc, Description.Singular, EditTransaction.Run(edit => Add(doc, state, edit, attributes, history)), new Redraw.Silent())
-            .Map(static committed => committed.Value)
             .OnMainThread;
 
     public IO<Guid> Add(RhinoDoc doc, T state, EditTransaction edit, Option<ObjectAttributes> attributes = default, Option<HistoryRecord> history = default)

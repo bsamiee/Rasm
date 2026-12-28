@@ -125,9 +125,8 @@ public static class Annotations {
     // --- [EDITS]
 
     public static IO<Unit> SaveOverrides(RhinoDoc doc, ObjectTarget annotations)
-        => Commits.Commit(doc, nameof(SaveOverrides),
-            ObjectEdits.Edit<AnnotationBase>(doc, annotations, _ => [Step.Write<AnnotationBase>(copy => DimensionStyles.Saved(doc, copy))]).Map(static _ => unit),
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+        => Commits.Write(doc,
+            ObjectEdits.Edit<AnnotationBase>(doc, annotations, _ => [Step.Write<AnnotationBase>(copy => DimensionStyles.Saved(doc, copy))]).Map(static _ => unit)).Map(static _ => unit).OnMainThread;
 
     public static Step<AnnotationBase> WrapText(Option<double> width = default)
         => Step.Write<AnnotationBase>(annotation => WrapText(annotation, width));

@@ -100,9 +100,8 @@ public static class Plans {
         => Planned(doc, definitions, prune).Map(static edits => edits.Map(static edit => edit.Step).Strict()).Bracket().OnMainThread;
 
     public static IO<RowChanges> Reconcile(RhinoDoc doc, Seq<PlannedDefinition> definitions, Option<Prune> prune = default)
-        => Commits.Commit(doc, nameof(Reconcile),
-            Planned(doc, definitions, prune).Bind(static edits => edits.MapM(static edit => edit.Write).Map(RowChanges.All)).Bracket(),
-            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+        => Commits.Write(doc,
+            Planned(doc, definitions, prune).Bind(static edits => edits.MapM(static edit => edit.Write).Map(RowChanges.All)).Bracket());
 
     private static IO<Seq<(RowPlan<InstanceDefinition, PlannedDefinition> Step, IO<RowChanges> Write)>> Planned(RhinoDoc doc, Seq<PlannedDefinition> planned, Option<Prune> prune)
         => (from rows in Definitions.Live(doc)

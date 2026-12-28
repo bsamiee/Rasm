@@ -72,15 +72,15 @@ public class ObjectEditsBenchmarks {
             Transform shiftBackward = Transform.Translation(-Vector3d.YAxis);
             (_forward, _backward) = Kind switch {
                 ObjectCommitKind.TransformCurves => (
-                    Commits.Commit(document, "Shift forward", ObjectEdits.Edit<Curve>(document, target, _ => [Step.Transformed<Curve>(shiftForward)]), new Redraw.Silent()),
-                    Commits.Commit(document, "Shift backward", ObjectEdits.Edit<Curve>(document, target, _ => [Step.Transformed<Curve>(shiftBackward)]), new Redraw.Silent())),
+                    Commits.Record(document, "Shift forward", ObjectEdits.Edit<Curve>(document, target, _ => [Step.Transformed<Curve>(shiftForward)]), new Redraw.Silent()),
+                    Commits.Record(document, "Shift backward", ObjectEdits.Edit<Curve>(document, target, _ => [Step.Transformed<Curve>(shiftBackward)]), new Redraw.Silent())),
                 ObjectCommitKind.AssignLayers => (
-                    Commits.Commit(document, "Assign layer B",
+                    Commits.Record(document, "Assign layer B",
                         ObjectEdits.Attributes(document, target, _ => [
                             Step.Set<ObjectAttributes, int>(static a => a.LayerIndex, static (a, layer) => a.LayerIndex = layer, _layerB),
                         ]),
                         new Redraw.Silent()),
-                    Commits.Commit(document, "Assign layer A",
+                    Commits.Record(document, "Assign layer A",
                         ObjectEdits.Attributes(document, target, _ => [
                             Step.Set<ObjectAttributes, int>(static a => a.LayerIndex, static (a, layer) => a.LayerIndex = layer, _layerA),
                         ]),

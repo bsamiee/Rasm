@@ -83,7 +83,7 @@ internal static class EffectGallery {
                from stack in EffectList.State<GradeEffect, EffectChain>(workspace.Document)
                from trial in IO.lift(Trial(stack, effect))
                from saved in StackEffect.Write<GradeEffect>(workspace.Document, trial.Stack)
-               select trial.Edit.Effect.Id, echo: true).Bind(added => Workspace.Write(workspace.Document, view => view with { Open = view.Open.Add(added.Value) }));
+               select trial.Edit.Effect.Id, echo: true).Bind(added => Workspace.Write(workspace.Document, view => view with { Open = view.Open.Add(added) }));
 
     private static IO<Unit> CloseSearch(Workspace workspace, Bound<string> query)
         => query.Write(EditPhase.Cancel, "") >> Workspace.Write(workspace.Document, static view => view with { Preview = None });

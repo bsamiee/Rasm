@@ -47,10 +47,10 @@ public sealed class Markups : Table<Markup> {
     public static IO<Seq<Guid>> ActiveObjectIds(RhinoDoc doc) => IO.lift(() => toSeq(doc.Markups.GetActiveObjectIds())).OnMainThread;
 
     public static IO<Markup> Duplicate(RhinoDoc doc, ComponentRef<Markup> address)
-        => Commits.Commit(doc, nameof(Duplicate),
+        => Commits.Write(doc,
             from source in Table.Find(doc, address)
             from added in Table.Inserted(doc, IO.lift(() => Conversions.Present(doc.Markups.Duplicate(source.Index)).ToFin(Fault.Of(RhinoReason.Declined, source.Id))))
-            select added, new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+            select added);
 
     public static IO<Markup> Create(RhinoDoc doc, RhinoView view, Seq<GeometryPair> members)
         => GeometryPair.WithAttributes(doc.CreateDefaultAttributes, members, (geometries, attributes) =>

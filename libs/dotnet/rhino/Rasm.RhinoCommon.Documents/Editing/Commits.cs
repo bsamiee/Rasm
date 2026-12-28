@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino;
@@ -37,8 +38,14 @@ public static class Commits {
 
     // --- [RECORDS]
 
-    public static IO<Committed<T>> Commit<T>(
-        RhinoDoc doc, string name, IO<T> edit, Option<Redraw> redraw = default, bool echo = false)
+    public static IO<T> Commit<T>(RhinoDoc doc, string name, IO<T> edit, Option<Redraw> redraw = default, bool echo = false)
+        => Record(doc, name, edit, redraw, echo).Map(static committed => committed.Value);
+
+    public static IO<T> Write<T>(RhinoDoc doc, IO<T> edit, Option<Redraw> redraw = default, [CallerMemberName] string operation = "")
+        => IO.lift(() => Session.PlugIn.Map(static plugIn => plugIn.Name).IfFail(_ => operation))
+            .Bind(name => Commit(doc, name, edit, redraw || Some<Redraw>(new Redraw.Silent())));
+
+    public static IO<Committed<T>> Record<T>(RhinoDoc doc, string name, IO<T> edit, Option<Redraw> redraw = default, bool echo = false)
         => IO.lift(() => (doc.UndoRecordingEnabled, doc.UndoRecordingIsActive)).Bind(state => state switch {
             (false, _) => Drawn(doc, redraw.IfNone(static () => new Redraw.AllViews()), EditTransaction.Run(doc, restoresRecorded: true, edit))
                 .Map(static value => new Committed<T>(value, new Recording.Unrecorded())),

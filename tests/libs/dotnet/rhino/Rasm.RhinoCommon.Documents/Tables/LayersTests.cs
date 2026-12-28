@@ -88,7 +88,7 @@ public sealed class LayersTests {
                 let destination = doc.Layers[doc.Layers.Add(target)].Id
                 from attributes in use(() => new ObjectAttributes { LayerIndex = index, Mode = mode })
                 let id = doc.Objects.AddPoint(Point3d.Origin, attributes)
-                from merged in Commits.Commit(doc, "Merge", Layers.Merge(doc, original, destination), new Redraw.Silent())
+                from merged in Commits.Record(doc, "Merge", Layers.Merge(doc, original, destination), new Redraw.Silent())
                 from moved in IO.lift(() => {
                     ObjectAttributes held = Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes;
                     Assert.Equal((destination, destination, mode), (doc.Layers[held.LayerIndex].Id, Assert.IsType<Layer>(doc.Layers.FindId(nested)).ParentLayerId, held.Mode));

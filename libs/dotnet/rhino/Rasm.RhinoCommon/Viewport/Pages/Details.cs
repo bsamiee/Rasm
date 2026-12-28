@@ -112,7 +112,7 @@ public static class Details {
 
     public static IO<Guid> Add(RhinoPageView page, string title, Either<BoundingBox, NurbsCurve> frame, DefinedViewportProjection projection,
         Option<DetailState> state = default, Option<CameraFit> fit = default)
-        => Calls.Of(() => page.Document).Bind(doc => Commits.Commit(doc, nameof(Add), EditTransaction.Run(transaction =>
+        => Calls.Of(() => page.Document).Bind(doc => Commits.Write(doc, EditTransaction.Run(transaction =>
             from area in IO.lift(() => frame.IfRight(static boundary => boundary.GetBoundingBox(accurate: true)))
             from valid in IO.lift(Fault.Unless(area.IsValid && area.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, area))
             from detail in transaction.Apply(Calls.Of(() => page.AddDetailView(title, new Point2d(area.Min), new Point2d(area.Max), projection)),
@@ -120,10 +120,10 @@ public static class Details {
             let target = new ViewportSet.One(new ViewportTarget.Detail(detail.Id, page.MainViewport.Id))
             from fitted in fit.Traverse(camera => camera.Apply(doc, target, new Redraw.Silent())).As()
             from configured in Written(doc, detail.Id, state.IfNone(static () => new DetailState()), frame.ToOption())
-            select detail.Id))).Map(static written => written.Value).OnMainThread;
+            select detail.Id), new Redraw.AllViews())).OnMainThread;
 
     public static IO<Unit> Write(RhinoDoc doc, Guid detail, DetailState wanted, Option<NurbsCurve> boundary = default)
-        => Commits.Commit(doc, nameof(Write), Written(doc, detail, wanted, boundary)).Map(unit);
+        => Commits.Write(doc, Written(doc, detail, wanted, boundary), new Redraw.AllViews()).Map(unit);
 
     private static IO<Unit> Written(RhinoDoc doc, Guid detail, DetailState wanted, Option<NurbsCurve> boundary)
         => (from found in ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, detail)
@@ -170,9 +170,8 @@ public static class Details {
             from measured in IO.lift(Fault.Unless(bounds.Values.All(static box => box.IsValid), RhinoReason.Invalid, ids))
             let frames = bounds.Map(box => new BoundingBox(box.Min / millimeters, box.Max / millimeters))
             let offsets = arrangement.Offsets(region, frames).Filter(static row => !row.Offset.IsZero)
-            from moved in offsets.IsEmpty ? IO.pure(Seq<Guid>()) : Commits.Commit(doc, nameof(Arrange),
-                EditTransaction.Run(transaction => offsets.MapM(row => Moved(doc, transaction, found[row.Id].Object, found[row.Id].Geometry, row.Offset * millimeters))))
-                .Map(static written => written.Value)
+            from moved in offsets.IsEmpty ? IO.pure(Seq<Guid>()) : Commits.Write(doc,
+                EditTransaction.Run(transaction => offsets.MapM(row => Moved(doc, transaction, found[row.Id].Object, found[row.Id].Geometry, row.Offset * millimeters))), new Redraw.AllViews())
             select moved).OnMainThread;
 
     private static IO<Guid> Moved(RhinoDoc doc, EditTransaction transaction, DetailViewObject detail, DetailView geometry, Vector3d offset)

@@ -127,22 +127,22 @@ public abstract class Table<T> where T : ModelComponent {
     protected virtual IO<T> Deleted(RhinoDoc doc, ComponentRef<T> address) => IO.lift(() => Host(doc)).Bind(table => address.Find(table, deleted: true));
 
     public IO<T> Undelete(RhinoDoc doc, ComponentRef<T> address)
-        => Commits.Commit(doc, nameof(Undelete),
+        => Commits.Write(doc,
             from restore in IO.lift(() => Restore.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Undelete), typeof(T)))))
             from row in Deleted(doc, address)
             let index = row.Index
             from restored in EditTransaction.Created(Calls.Accepted(() => restore(doc, index)), _ => Dropped(doc, index))
             from live in Find(doc, index)
-            select live, new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+            select live);
 
     // --- [ORDER]
 
     public IO<Unit> Reorder(RhinoDoc doc, Seq<ComponentRef<T>> order)
-        => Commits.Commit(doc, nameof(Reorder),
+        => Commits.Write(doc,
             from rows in order.MapM(address => Find(doc, address))
             from unique in IO.lift(() => Conversions.Unique(rows, static row => row.Id))
             from sorted in Sorted(doc, unique)
-            select sorted, new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+            select sorted);
 
     private IO<Unit> Sorted(RhinoDoc doc, Seq<T> first)
         => from sort in IO.lift(() => Sort.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Sort), typeof(T)))))
@@ -188,9 +188,7 @@ public abstract class Table<T> where T : ModelComponent {
     public IO<RowChanges> Apply(RhinoDoc doc, Seq<RowPlan<T, RowSpec<T>>> plan, bool failInUse = false)
         => plan.IsEmpty
             ? IO.pure(new RowChanges()).OnMainThread
-            : Commits.Commit(doc, nameof(Apply), plan.MapM(step => Applied(doc, failInUse, step)).Map(RowChanges.All).Bracket(), new Redraw.Silent())
-                .Map(static committed => committed.Value)
-                .OnMainThread;
+            : Commits.Write(doc, plan.MapM(step => Applied(doc, failInUse, step)).Map(RowChanges.All).Bracket());
 
     private IO<RowChanges> Applied(RhinoDoc doc, bool failInUse, RowPlan<T, RowSpec<T>> step)
         => step switch {

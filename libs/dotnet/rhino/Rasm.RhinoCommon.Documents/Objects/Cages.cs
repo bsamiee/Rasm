@@ -64,7 +64,7 @@ public static unsafe class Cages {
             let captives = objects.Strict()
             let edit = IO.lift(() => Current(doc, owner).Bind(id => Apply(doc, id, captives, valid))).OnMainThread
             from edited in valid is CaptiveChange.Capture
-                ? Commits.Commit(doc, nameof(Capture), edit, new Redraw.Silent()).Map(static committed => committed.Value)
+                ? Commits.Write(doc, edit)
                 : edit
             select edited).OnMainThread;
 

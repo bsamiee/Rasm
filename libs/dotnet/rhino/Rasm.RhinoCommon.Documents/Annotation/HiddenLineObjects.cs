@@ -27,7 +27,7 @@ public static class HiddenLineObjects {
     public static IO<Seq<Guid>> Draw(
         RhinoDoc doc, Seq<DrawnCurve> curves, LineGroup lineGroup, Transform placement, ObjectAttributes attributes,
         Seq<(Point3d At, LineRole Role)> points = default, Option<Guid> viewport = default)
-        => Commits.Commit(doc, nameof(Draw),
+        => Commits.Write(doc,
             (from valid in IO.lift(Fault.Unless(placement.IsValid, RhinoReason.Invalid, placement))
              let drawn = curves.Choose(curve => curve.Role.Map(role => (curve.Curve, curve.Section, Stroke: curve.Stroke.IfNone(() => lineGroup.Stroke(role))))).Strict()
              let cuts = toSeq(curves.Choose(static curve => curve.Section.Map(section => (Section: section, curve.Curve)))
@@ -59,8 +59,7 @@ public static class HiddenLineObjects {
              from marks in points.MapM(item => use(() => new Point(placement * item.At))
                  .Map(point => new GeometryPair(point, Some(byStroke[lineGroup.Stroke(item.Role)]))))
              from ids in ObjectEdits.Add(doc, lines + fills.Flatten() + marks)
-             select ids).Bracket(),
-            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+             select ids).Bracket());
 
     private static IO<ObjectAttributes> Styled(RhinoDoc doc, StrokeStyle style, ObjectAttributes attributes)
         => from held in use(attributes.Duplicate)

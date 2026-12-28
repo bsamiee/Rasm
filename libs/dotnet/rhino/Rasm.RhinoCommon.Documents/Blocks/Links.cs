@@ -160,7 +160,7 @@ public static class Links {
         InstanceDefinitionNameConflictResolution conflict = InstanceDefinitionNameConflictResolution.KeepCurrent,
         bool skipNested = false,
         PathStyle? pathStyle = null)
-        => Commits.Commit(doc, nameof(CreateFromFile),
+        => Commits.Write(doc,
             from valid in IO.lift(() =>
                  (Fault.Unless(ModelComponent.IsValidComponentName(metadata.Name), RhinoReason.Unqualified, metadata.Name),
                   Conversions.Known(updateType),
@@ -175,42 +175,37 @@ public static class Links {
             from made in IO.lift(() => Conversions.Required(doc.InstanceDefinitions[index], subject: path))
             let wantedStyle = pathStyle ?? PathStyle.Absolute
             from relinked in when(made.IsLinkedType && PathStyle.Of(made) != wantedStyle, Relink(doc, made, path, updateType, layerStyle, wantedStyle)).As()
-            select made.Id,
-            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+            select made.Id);
 
     public static IO<Unit> Update(RhinoDoc doc, Guid definition, FilePath path, bool updateNested = true)
-        => Commits.Commit(doc, nameof(Update),
+        => Commits.Write(doc,
             (from existing in path.Existing
              from local in Definitions.Local(doc, definition)
              from updated in Calls.Accepted(() => doc.InstanceDefinitions.UpdateLinkedInstanceDefinition(local.Index, existing, updateNested, quiet: true))
-             select updated).Bracket(),
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+             select updated).Bracket()).Map(static _ => unit).OnMainThread;
 
     public static IO<Unit> RelinkArchive(
         RhinoDoc doc, Guid definition, FilePath path, InstanceDefinitionUpdateType type, InstanceDefinitionLayerStyle style, PathStyle paths, bool refresh = true)
-        => Commits.Commit(doc, nameof(RelinkArchive),
+        => Commits.Write(doc,
             (from local in Definitions.Local(doc, definition)
              from relinked in Relink(doc, local, path, type, style, paths)
              from refreshed in when(refresh, Calls.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(local))).As()
-             select refreshed).Bracket(),
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+             select refreshed).Bracket()).Map(static _ => unit).OnMainThread;
 
     public static unsafe IO<Guid> CopyLinkedReference(RhinoDoc doc, Guid definition, Option<string> name = default, bool update = true)
         => Native.Available
-            ? Commits.Commit(doc, nameof(CopyLinkedReference),
+            ? Commits.Write(doc,
                 IO.lift(() => Native.Value<Guid>(definition, copied => name.Match(
                     Some: held => Native.Sent(held, text => DocumentNative.rhino_block_copy_linked_reference(doc.RuntimeSerialNumber, definition, &text, update, copied)),
-                    None: () => DocumentNative.rhino_block_copy_linked_reference(doc.RuntimeSerialNumber, definition, name: null, update, copied)))),
-                new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread
+                    None: () => DocumentNative.rhino_block_copy_linked_reference(doc.RuntimeSerialNumber, definition, name: null, update, copied)))))
             : IO.fail<Guid>(Native.Unavailable);
 
     public static unsafe IO<Unit> Keep(RhinoDoc doc, Guid definition, Option<string> name = default)
         => Native.Available
-            ? Commits.Commit(doc, nameof(Keep),
+            ? Commits.Write(doc,
                 IO.lift(() => Native.Value<byte>(definition, _ => name.Match(
                     Some: held => Native.Sent(held, text => DocumentNative.rhino_block_keep(doc.RuntimeSerialNumber, definition, &text)),
-                    None: () => DocumentNative.rhino_block_keep(doc.RuntimeSerialNumber, definition, name: null)))),
-                new Redraw.Silent()).Map(static _ => unit).OnMainThread
+                    None: () => DocumentNative.rhino_block_keep(doc.RuntimeSerialNumber, definition, name: null))))).Map(static _ => unit).OnMainThread
             : IO.fail<Unit>(Native.Unavailable);
 
     // --- [UPDATES]
@@ -218,9 +213,9 @@ public static class Links {
     public static IO<Seq<Guid>> Update(RhinoDoc doc, Seq<LinkRepair> repairs)
         => (from definitions in Definitions.Live(doc)
             let linked = definitions.Filter(static row => row.IsLinkedType && !row.IsReference).Strict()
-            from written in Commits.Commit(doc, nameof(Update), linked.MapM(definition => repairs.MapM(repair => Repaired(doc, definition, repair))
-                .Map(writes => Conversions.Present(writes.Exists(static wrote => wrote), definition.Id))), new Redraw.Silent())
-            select written.Value.Somes().Strict()).Bracket().OnMainThread;
+            from written in Commits.Write(doc, linked.MapM(definition => repairs.MapM(repair => Repaired(doc, definition, repair))
+                .Map(writes => Conversions.Present(writes.Exists(static wrote => wrote), definition.Id))))
+            select written.Somes().Strict()).Bracket().OnMainThread;
 
     private static IO<bool> Repaired(RhinoDoc doc, InstanceDefinition definition, LinkRepair repair) {
         Option<FilePath> holder = Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption());
@@ -289,10 +284,9 @@ public static class Links {
             let changed = selected.Filter(static layer => !layer.Authored.Matches(layer.Current)).Strict()
             let active = doc.Layers.CurrentLayer.Id
             from shown in IO.lift(Calls.Each(changed, (layer, index) => Fault.Unless(layer.Authored.Visible || active != layer.Id, RhinoReason.Declined, layer.Id, index)))
-            from written in Commits.Commit(doc, nameof(Reset), changed.MapM(layer => ResetSteps(doc, layer.Authored)
-                .Bind(steps => Tables.Layers.Table.Put(doc, layer.Id, steps).Map(static row => row.Id))),
-                new Redraw.Silent())
-            select written.Value).Bracket().OnMainThread;
+            from written in Commits.Write(doc, changed.MapM(layer => ResetSteps(doc, layer.Authored)
+                .Bind(steps => Tables.Layers.Table.Put(doc, layer.Id, steps).Map(static row => row.Id))))
+            select written).Bracket().OnMainThread;
 
     private static IO<Seq<Step<Layer>>> ResetSteps(RhinoDoc doc, ReferencedLayerState authored)
         => from linetype in authored.LinetypeName.Bind(LinetypeRef.FromName).Match(

@@ -114,7 +114,7 @@ public sealed partial class DocumentUnits {
             from assigned in Assigned(doc, space)
             select assigned;
         return recordUndo
-            ? Commits.Commit(doc, description, apply, new Redraw.Silent()).Map(static committed => committed.Value)
+            ? Commits.Write(doc, apply)
             : apply;
     }
 

@@ -313,7 +313,7 @@ internal static class LookStorage {
             from moved in IO.lift(MoveToDocument(change, files))
             from save in local.Changed ? IO.pure(value: true) : Selection(doc, kept).Map(static selected => selected.IsSome)
             from committed in save
-                ? Commits.Commit(doc, name, RenderSettingsSource.Edit(doc, Step.Write<RenderSettings>(settings => {
+                ? Commits.Record(doc, name, RenderSettingsSource.Edit(doc, Step.Write<RenderSettings>(settings => {
                     RenderSettingsSource source = new RenderSettingsSource.Detached(settings);
                     DictionaryOwner dictionary = RenderSettingsSource.Dictionary(source);
                     return from planned in Conversions.Present(local.Changed, source).Traverse(current =>

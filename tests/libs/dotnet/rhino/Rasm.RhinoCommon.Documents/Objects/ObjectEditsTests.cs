@@ -21,7 +21,7 @@ public sealed class ObjectEditsTests(Fixtures fixtures) {
                 let original = Assert.IsType<PointObject>(doc.Objects.FindId(id))
                 let serial = original.RuntimeSerialNumber
                 let live = Assert.IsType<Point>(original.Geometry)
-                from commit in Commits.Commit(doc, nameof(ObjectEdits.Edit),
+                from commit in Commits.Record(doc, nameof(ObjectEdits.Edit),
                     ObjectEdits.Edit<Point, Point>(doc, new ObjectTarget.Ids([id]), static (_, point) =>
                         IO.lift(() => new Point(point.Location)).Map(static copy => (copy, copy))), new Redraw.Silent())
                 let row = Assert.Single(commit.Value)
@@ -53,7 +53,7 @@ public sealed class ObjectEditsTests(Fixtures fixtures) {
         (Guid line, Fin<Committed<Seq<Guid>>> outcome, Point3d restored) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from point in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
             let line = doc.Objects.AddLine(Point3d.Origin, new Point3d(2, 3, 5))
-            from result in Commits.Commit(doc, nameof(ObjectEdits.Edit),
+            from result in Commits.Record(doc, nameof(ObjectEdits.Edit),
                 ObjectEdits.Edit<Point>(doc, new ObjectTarget.Ids([point, line]), static _ => [Step.Transformed<Point>(Transform.Translation(3, 5, 7))]),
                 new Redraw.Silent()).Try().Run().As()
             select (line, result, Assert.IsType<Point>(Assert.IsType<PointObject>(doc.Objects.FindId(point)).Geometry).Location)));
@@ -83,14 +83,14 @@ public sealed class ObjectEditsTests(Fixtures fixtures) {
                 from locked in use(static () => new ObjectAttributes { Mode = ObjectMode.Locked })
                 from hidden in use(static () => new ObjectAttributes { Mode = ObjectMode.Hidden })
                 from protectedLayer in use(() => new ObjectAttributes { LayerIndex = doc.Layers.Add(layer) })
-                from placed in Commits.Commit(doc, "Survey points", IO.lift(() => new[] {
+                from placed in Commits.Record(doc, "Survey points", IO.lift(() => new[] {
                     doc.Objects.AddPoint(Point3d.Origin),
                     doc.Objects.AddPoint(new Point3d(1, 0, 0), locked),
                     doc.Objects.AddPoint(new Point3d(2, 0, 0)),
                     doc.Objects.AddPoint(new Point3d(3, 0, 0), hidden),
                     doc.Objects.AddPoint(new Point3d(4, 0, 0), protectedLayer),
                 }), new Redraw.Silent())
-                from removed in Commits.Commit(doc, "Clear survey", ObjectEdits.Remove(doc, new ObjectTarget.Ids(toSeq(placed.Value)), Prune.Delete), new Redraw.Silent())
+                from removed in Commits.Record(doc, "Clear survey", ObjectEdits.Remove(doc, new ObjectTarget.Ids(toSeq(placed.Value)), Prune.Delete), new Redraw.Silent())
                     .Try().Run().As()
                 select (removed, placed.Value, placed.Value.Select(id => Assert.IsType<PointObject>(doc.Objects.FindId(id)).Id).ToArray(),
                     Assert.IsType<Recording.Own>(placed.Recording).SerialNumber, doc.GetUndoRecords().Select(static row => row.SerialNumber).ToArray(), doc.Redo())));
@@ -129,7 +129,7 @@ public sealed class ObjectEditsTests(Fixtures fixtures) {
             from first in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin, locked))
             from second in IO.lift(() => doc.Objects.AddPoint(new Point3d(1, 0, 0), hidden))
             let ids = new[] { second, first }
-            from deleted in Commits.Commit(doc, "Remove references",
+            from deleted in Commits.Record(doc, "Remove references",
                 ObjectEdits.Remove(doc, new ObjectTarget.Ids(toSeq(ids)), Prune.Delete, ObjectModes.Ignored), new Redraw.Silent())
             let absent = ids.All(id => doc.Objects.FindId(id) is null)
             from undone in Calls.Accepted(doc.Undo)

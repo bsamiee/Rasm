@@ -135,7 +135,7 @@ public static class StyleSets {
            select new StylePlan(hatchPatterns, linetypes, sectionStyles, dimensionStyles);
 
     public static IO<RowChanges> Reconcile(RhinoDoc doc, StyleSpec spec, Option<IO<Unit>> reassign = default)
-        => Commits.Commit(doc, nameof(Reconcile),
+        => Commits.Write(doc,
             from plan in Plan(doc, spec)
             let tables = Seq(
                 Steps(doc, HatchPatterns.Table, plan.HatchPatterns),
@@ -150,8 +150,7 @@ public static class StyleSets {
                     reassign)
                 .Somes().MapM(static step => step)
             from removed in tables.Rev().MapM(static table => table.Removals)
-            select RowChanges.All(written + removed),
-            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+            select RowChanges.All(written + removed));
 
     private static (IO<RowChanges> Writes, IO<RowChanges> Removals) Steps<T>(RhinoDoc doc, Table<T> table, Seq<RowPlan<T, RowSpec<T>>> plan) where T : ModelComponent {
         (Seq<RowPlan<T, RowSpec<T>>> removals, Seq<RowPlan<T, RowSpec<T>>> writes) = plan.Partition(static step => step is RowPlan<T, RowSpec<T>>.Remove);

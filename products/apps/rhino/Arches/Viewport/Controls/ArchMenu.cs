@@ -301,7 +301,7 @@ internal static class ArchMenu {
                    let ids = new ObjectTarget.Serials(accepted.Subjects.Choose(static subject => subject.RuntimeSerial))
                    from commit in Commits.Commit(document, name, ObjectEdits.Transform(document, ids, transform,
                        deleteOriginal: !copy && !moved.Edits.HasFlag(GumballEdits.Copy)), new Redraw.AllViews())
-                   select commit.Value).As()
+                   select commit).As()
                select unit;
     }
 

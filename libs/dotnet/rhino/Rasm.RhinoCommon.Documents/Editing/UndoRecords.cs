@@ -248,5 +248,5 @@ public static class UndoRecords {
             let forward = write(next)
             from registered in when(IO.lift(() => doc.UndoRecordingEnabled), Register(doc, description, write(prior), forward)).As()
             from written in EditTransaction.Recorded(forward, _ => write(prior))
-            select written, new Redraw.Silent()).Map(static committed => committed.Value);
+            select written, new Redraw.Silent());
 }

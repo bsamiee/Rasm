@@ -100,7 +100,7 @@ internal static class SceneLighting {
         => Picking(workspace, from shape in Placed(workspace, light, "Duplicate")
                               from copy in Commits.Commit(workspace.Document, Word(LocalText.Culture, "Duplicate"),
                                   Lights.Duplicate(workspace.Document, light.Id, shape.Written()))
-                              from focused in Focus(workspace.Document, Some(copy.Value))
+                              from focused in Focus(workspace.Document, Some(copy))
                               select unit);
 
     internal static Command<Workspace> AimAtSample { get; } = Row.Run<Workspace>(Word(LocalText.Culture, "AimSample"), static workspace =>

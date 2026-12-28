@@ -174,8 +174,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
     // --- [TABLES]
 
     public static IO<int> LoadDefaults(RhinoDoc doc, bool ignoreDeleted = false)
-        => Commits.Commit(doc, nameof(LoadDefaults), IO.lift(() => doc.Linetypes.LoadDefaultLinetypes(ignoreDeleted)), new Redraw.Silent())
-            .Map(static committed => committed.Value).OnMainThread;
+        => Commits.Write(doc, IO.lift(() => doc.Linetypes.LoadDefaultLinetypes(ignoreDeleted)));
 
     public static IO<LinetypeRef> ForObject(RhinoDoc doc, RhinoObject target)
         => IO.lift(() => Conversions.Required(LinetypeRef.FromHost(doc.Linetypes.LinetypeIndexForObject(target)), subject: target.Id)).OnMainThread;
@@ -192,7 +191,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
         }).OnMainThread;
 
     public static IO<Unit> WriteTable(RhinoDoc doc, LinetypeTableState state)
-        => Commits.Commit(doc, nameof(WriteTable),
+        => Commits.Write(doc,
             from source in IO.lift(Conversions.Known(state.CurrentLinetypeSource))
             from scale in IO.lift(Fault.Unless(state.LinetypeScale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, state.LinetypeScale))
             from current in state.Current switch {
@@ -202,8 +201,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
                 BuiltInLinetype or ComponentRef<Linetype> => state.Current.Resolve(doc).Bind(index => Table.MakeCurrent(doc, index)),
             }
             from written in IO.lift(() => { (doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale) = (source, state.LinetypeScale); })
-            select written,
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+            select written);
 
     // --- [PREVIEW]
 
