@@ -22,7 +22,7 @@ public sealed class ObjectTargetTests {
             from edited in new ObjectTarget.All(
                 new ObjectEnumeratorSettings { LayerIndexFilter = attributes.LayerIndex }, new ObjectEnumeratorSettings { ObjectTypeFilter = ObjectType.Point })
                 .Each(doc, found => doc.Objects.Hide(found.Id, ignoreLayerMode: false))
-            let hidden = Seq(onLayer, both, byType, outside).Filter(id => doc.Objects.FindId(id).IsHidden).Strict()
+            let hidden = Seq(onLayer, both, byType, outside).Filter(id => Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(id)).IsHidden).Strict()
             select (Seq(onLayer, both, byType), edited, hidden)));
 
         Assert.Equal<Guid>(matching.Order(), edited.Order());

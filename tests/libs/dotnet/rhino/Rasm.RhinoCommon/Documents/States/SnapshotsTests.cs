@@ -57,7 +57,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         TextOwner texts = (doc.Snapshots, s_night.Name);
         (Fin<Unit> refused, Option<string> author, double place) = await RhinoHost.RunAsync(RhinoHost.Native(
-            from id in IO.lift(() => doc.Objects.AddClippingPlane(new Plane(new Point3d(5d, 0d, 0d), Vector3d.ZAxis), 1d, 1d, doc.Views.ActiveView.ActiveViewportID))
+            from id in IO.lift(() => doc.Objects.AddClippingPlane(new Plane(new Point3d(5d, 0d, 0d), Vector3d.ZAxis), 1d, 1d, Assert.IsAssignableFrom<Rhino.Display.RhinoView>(doc.Views.ActiveView).ActiveViewportID))
             from saved in s_night.Save(doc)
             from written in UserText.Write(texts, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(("author", Some("first"))))
             from moved in Moved(doc, id, -5d)

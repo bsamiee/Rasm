@@ -1,3 +1,4 @@
+using Rhino.DocObjects;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Events;
@@ -18,9 +19,9 @@ public sealed class DocumentEventsTests {
              from additions in DocumentEvents.ObjectAdded.WithHeadless().Subscribe(change => added.Swap(held => held.Add(change)))
              from replacements in DocumentEvents.ObjectReplacing.WithHeadless().Subscribe(change => replaced.Swap(held => held.Add(change)))
              from point in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
-             let first = doc.Objects.FindId(point).RuntimeSerialNumber
+             let first = Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(point)).RuntimeSerialNumber
              from moved in Calls.Accepted(() => doc.Objects.Replace(point, new Point3d(1, 0, 0)))
-             let second = doc.Objects.FindId(point).RuntimeSerialNumber
+             let second = Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(point)).RuntimeSerialNumber
              from purged in Calls.Accepted(() => doc.Objects.Purge(second) && doc.Objects.Purge(first))
              from observed in IO.lift(() => {
                  Assert.Contains(new ObjectRevision(point, first), added.Value.Map(static change => change.Revision));

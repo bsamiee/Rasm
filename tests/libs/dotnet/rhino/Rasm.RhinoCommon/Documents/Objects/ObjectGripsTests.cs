@@ -1,3 +1,4 @@
+using Rhino.DocObjects;
 using CsCheck;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -29,7 +30,7 @@ public sealed class ObjectGripsTests(Fixtures fixtures) {
                 Seq(doc.Objects.AddSurface(sheet), doc.Objects.AddSubD(cloth), doc.Objects.AddSurface(sheet))), new Redraw.Silent())
             let owners = new ObjectTarget.Ids(placed)
             let moved = placed.Take(2).Strict()
-            let idle = doc.Objects.FindId(placed[2]).RuntimeSerialNumber
+            let idle = Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(placed[2])).RuntimeSerialNumber
             let before = moved.Map(Bounds).Strict()
             from shown in ObjectGrips.Show(doc, owners, new GripSet.ControlPoints())
             from grips in ObjectGrips.Read(doc, owners)
@@ -39,13 +40,13 @@ public sealed class ObjectGripsTests(Fixtures fixtures) {
             from observed in IO.lift(() => {
                 Assert.True(published.Value.Refusal.IsNone);
                 Assert.Equal(toHashSet(moved), toHashSet(published.Value.Updated));
-                Assert.Equal(idle, doc.Objects.FindId(placed[2]).RuntimeSerialNumber);
+                Assert.Equal(idle, Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(placed[2])).RuntimeSerialNumber);
                 Assert.All(moved.Zip(before), row => Assert.True(Bounds(row.First).Max.Z > row.Second.Max.Z));
             })
             from undone in Calls.Accepted(doc.Undo)
             from restored in IO.lift(() => Assert.Equal(before, moved.Map(Bounds).Strict()))
             select unit).Bracket().OnMainThread);
 
-        BoundingBox Bounds(Guid id) => doc.Objects.FindId(id).Geometry.GetBoundingBox(accurate: true);
+        BoundingBox Bounds(Guid id) => Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(id)).Geometry.GetBoundingBox(accurate: true);
     }
 }

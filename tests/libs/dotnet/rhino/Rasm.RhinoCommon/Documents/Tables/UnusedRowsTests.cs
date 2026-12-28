@@ -18,7 +18,7 @@ file sealed record Wall(int Hatch, int Line, int Section, int Layer) {
         return new(hatch, line, section, doc.Layers.Add(drawn));
     }
 
-    public Seq<Guid> Rows(RhinoDoc doc) => Seq(doc.HatchPatterns[Hatch].Id, doc.Linetypes[Line].Id, doc.SectionStyles[Section].Id, doc.Layers[Layer].Id);
+    public Seq<Guid> Rows(RhinoDoc doc) => Seq(doc.HatchPatterns[Hatch].Id, Assert.IsType<Linetype>(doc.Linetypes[Line]).Id, Assert.IsType<SectionStyle>(doc.SectionStyles[Section]).Id, doc.Layers[Layer].Id);
 
     public Seq<int> Blocks(RhinoDoc doc, int levels, int width)
         => toSeq(Enumerable.Range(0, levels * width)).Fold(Seq<int>(), (made, at) => {
