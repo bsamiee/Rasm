@@ -12,7 +12,7 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 
-from rasm.compositing.color.transforms import from_ycc, ycc
+from rasm.compositing.color.transforms import associated_color, from_ycc, pointwise_color, reassociated, straight, ycc
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import Border, extended, FrameSpace
@@ -20,9 +20,9 @@ from rasm.compositing.operations.filters import blurred
 from rasm.compositing.operations.motion import Clock, frame_number, random_offset, RandomPattern
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions import array_api
-from rasm.nodes.expressions.conditions import menu_switch, switch, where
+from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.textures import WhiteNoise
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, vector_math
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, set_alpha, vector_math
 from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.arithmetic import gaussian
 from rasm.rasters.color.colorimetry import ycbcr_weights
@@ -55,14 +55,15 @@ class JPEGDamage(StagedEffect, frozen=True, kw_only=True):
 
     @override
     def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
-        """Codes the straight display color and keeps the coverage."""
+        """Codes the straight display color and keeps the coverage, and every pixel without any."""
         source = stage.image
 
-        def straight(plane: NDArray[numpy.float32]) -> Outcome[Option[Prepared]]:
-            coded = located(plane[..., :3], source).bind(self.coded).bind(pixels)
-            return coded.bind(lambda rgb: located(associated(numpy.concatenate((rgb, plane[..., 3:]), axis=-1)), source)).map(Some)
+        def damaged(plane: NDArray[numpy.float32]) -> Outcome[Option[Prepared]]:
+            alpha = plane[..., 3:]
+            coded = located(unassociated(plane)[..., :3], source).bind(self.coded).bind(pixels)
+            return coded.bind(lambda rgb: located(numpy.where(alpha == 0.0, plane, associated(numpy.concatenate((rgb, alpha), axis=-1))), source)).map(Some)
 
-        return pixels(source).map(unassociated).bind(straight)
+        return pixels(source).bind(damaged)
 
     def coded(self, source: OpenImageIO.ImageBuf) -> Outcome[OpenImageIO.ImageBuf]:
         """Returns straight display color saved at the coded width and brought back to its own size."""
@@ -92,23 +93,29 @@ class DigitalGlitch(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Draws which blocks are struck, where each one reads from and how strongly its color bends, anew with every pattern."""
+        """Draws which blocks are struck, where each one reads from and how strongly its color bends, anew with every pattern.
+
+        Returns:
+            The blocks with the coverage of the place they read from, where the colors part that of any of the three.
+        """
         scan = Scan(frame=inputs.space, pattern=self.pattern)
         draws = scan.white(DigitalGlitch.block, vector_math("FLOOR", vector_math("DIVIDE", scan.frame.point, self.block)))
         struck, tone = draws < self.coverage, draws.at("Color", bpy.types.NodeSocketColor)
         width = scan.frame.extent["X"]
         source = scan.x + math("MULTIPLY_ADD", tone["Red"], 2.0, -1.0) * self.amplitude * struck / width
 
-        def channel(name: Component, direction: float) -> Expr:
-            return scan.sampled(inputs.color, math("MULTIPLY_ADD", self.dispersion / width, direction, source), across=Border.PERIODIC, up=Border.BLACK)[name]
-
-        luma, blue, red = ycc(combine_color(channel("Red", -0.5), channel("Green", 0.0), channel("Blue", 0.5)), LUMA)
+        red, green, blue = (scan.sampled(inputs.color, math("MULTIPLY_ADD", self.dispersion / width, direction, source), across=Border.PERIODIC, up=Border.BLACK) for direction in (-0.5, 0.0, 0.5))
+        covered = math("MAXIMUM", math("MAXIMUM", red["Alpha"], green["Alpha"]), blue["Alpha"])
         bend = 2.0 ** math("MULTIPLY_ADD", tone["Green"], 4.0, -2.0)
 
         def bent(difference: Expr) -> Expr:
             return mix(struck * self.miscolor, difference, math("SIGN", difference) * (abs(difference) * 2.0) ** bend * 0.5)
 
-        return Ok(from_ycc(luma, bent(blue), bent(red), LUMA))
+        def miscolored(color: Expr) -> Outcome[Expr]:
+            luma, blue_difference, red_difference = ycc(color, LUMA)
+            return Ok(from_ycc(luma, bent(blue_difference), bent(red_difference), LUMA))
+
+        return pointwise_color("miscolored", combine_color(red["Red"], green["Green"], blue["Blue"], covered), miscolored)
 
     requested = PassRequest(precise=True)
 
@@ -151,6 +158,11 @@ class Scan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def sampled(self, image: Expr, x: Input[float], y: Input[float] | None = None, *, across: Border = Border.CLAMP, up: Border = Border.CLAMP) -> Expr:
         """Reads an image at shares of the frame."""
         return extended(image, self.frame.sampled(combine_xyz(x, self.y if y is None else y)), (across, up), clipped=True)
+
+    def screened(self, image: Expr, at: Expr, *, across: Border = Border.BLACK) -> Expr:
+        """Reads an image at frame fractions, dark past its edges and where the place has no coverage in Z. Its alpha goes on from the edge, as a dark screen hides what lies behind it."""
+        lit = extended(image, self.frame.covered(at), (across, Border.BLACK), clipped=True)
+        return set_alpha(lit, extended(image, self.frame.sampled(at), Border.CLAMP, clipped=True)["Alpha"])
 
     def smoothed(self, image: Expr, across: Input[float], up: Input[float] = 0.0) -> Expr:
         """Blurs an image by shares of the frame."""
@@ -199,12 +211,12 @@ class Tape(msgspec.Struct, frozen=True, kw_only=True):
         lost = math("MULTIPLY_ADD", abs(math("WRAP", scan.y - climb, 0.5, -0.5)) / self.tracking_height, -2.0, 1.0, clamp=True)
         jump = math("MULTIPLY_ADD", scan.white(Tape.bounce, combine_xyz()), 2.0, -1.0) * self.bounce
 
-        picture = scan.sampled(image, scan.x + shake + torn + lost * self.tracking_shift, scan.y + jump, up=Border.BLACK)
+        picture = straight(scan.screened(image, combine_xyz(scan.x + shake + torn + lost * self.tracking_shift, scan.y + jump, 1.0), across=Border.CLAMP))
         luma, blue, red = ycc(picture, LUMA)
         snowed = from_ycc(mix(lost * self.tracking_noise, luma, scan.white(Tape.tracking_noise, scan.sample)), blue, red, LUMA)
         dash = scan.x / self.dropout_length
         struck = scan.white(Tape.dropouts, combine_xyz(math("FLOOR", dash), scan.line)) < self.dropouts
-        return mix((1.0 - math("FRACT", dash)) * struck, snowed, (1.0, 1.0, 1.0))
+        return reassociated("tape", mix((1.0 - math("FRACT", dash)) * struck, snowed, (1.0, 1.0, 1.0)), picture)
 
 
 class Echo(msgspec.Struct, frozen=True, kw_only=True):
@@ -232,8 +244,8 @@ class Reception(msgspec.Struct, frozen=True, kw_only=True):
     echo: Echo = Echo()
 
     def received(self, image: Expr, scan: Scan) -> Expr:
-        """Narrows lightness and color to their own bandwidths, with the noise and faults of the path."""
-        luma, blue, red = ycc(image, LUMA)
+        """Narrows lightness and color to their own bandwidths, with the noise and faults of the path. The signal is of covered pixels alone, others pass as they came."""
+        luma, blue, red = ycc(straight(image), LUMA)
         snow, (blue_noise, red_noise) = scan.normal(Reception.noise, scan.sample)[0], scan.normal(Reception.chroma_noise, scan.sample)
         width = scan.resolved(self.luma_resolution)
 
@@ -254,7 +266,7 @@ class Reception(msgspec.Struct, frozen=True, kw_only=True):
         share = math("DIVIDE", self.echo.strength, math("ADD", self.echo.strength, 1.0))
         echoed = switch(self.echo.use, signal, mix(share, signal, scan.sampled(signal, scan.x - self.echo.delay)))
         bar = 1.0 - math("MULTIPLY_ADD", math("SINE", math("MULTIPLY_ADD", scan.seconds, -0.048, scan.y) * tau), 0.5, 0.5) * self.hum
-        return from_ycc(echoed["Red"] * bar, echoed["Green"], echoed["Blue"], LUMA)
+        return associated_color("signal", from_ycc(echoed["Red"] * bar, echoed["Green"], echoed["Blue"], LUMA), image["Alpha"], image)
 
 
 class Phosphors(DescribedEnum):
@@ -341,7 +353,7 @@ class Tube(msgspec.Struct, frozen=True, kw_only=True):
     mask: ShadowMask = ShadowMask()
     glow: ScreenGlow = ScreenGlow()
 
-    def shown(self, image: Expr, scan: Scan, share: Input[float]) -> Expr:
+    def shown(self, image: Expr, scan: Scan) -> Expr:
         """Draws the signal on the phosphors and looks at it through the glass."""
         frame, stored = scan.frame, scan.frame.extent * scan.frame.scale
         half = (0.5 / stored["X"], 0.5 / stored["Y"])
@@ -349,8 +361,8 @@ class Tube(msgspec.Struct, frozen=True, kw_only=True):
 
         least, falling = math("DIVIDE", 1.0, scan.lines), math("MULTIPLY_ADD", self.collapse, -2.0, 1.0)
         height, width = math("MAXIMUM", falling, least), math("MINIMUM", math("MAXIMUM", falling + 1.0, least), 1.0)
-        at = vector_math("ADD", (frame.fraction - (0.5, 0.5, 0.0)) / combine_xyz(width, height, 1.0), (0.5, 0.5, 0.0))
-        beam = extended(rolled, frame.sampled(at), Border.BLACK, clipped=True) / (width * height)
+        drawn = scan.screened(rolled, vector_math("ADD", (frame.fraction - (0.5, 0.5, 0.0)) / combine_xyz(width, height, 1.0), (0.5, 0.5, 1.0)))
+        beam = drawn / (width * height)
 
         radius = frame.pixel_size(self.glow.radius)
         near = blurred(beam, radius)
@@ -362,8 +374,8 @@ class Tube(msgspec.Struct, frozen=True, kw_only=True):
         bulged = vector_math("SCALE", offset, math("DIVIDE", math("SQRT", self.curvature) * 2.0, math("ADD", self.curvature, 1.0)))
         seen = 1.0 - (vector_math("LENGTH", bulged) > 1.0)
         depth = vector_math("LENGTH", vector_math("ADD", bulged, (0.0, 0.0, 1.0))) + 1.0
-        scale = where(seen, 1.0 / (math("ADD", self.curvature, 1.0) * depth), 0.0)
-        return extended(lit, vector_math("MULTIPLY_ADD", vector_math("SCALE", offset / frame.extent, share), scale, combine_xyz(0.5, 0.5, seen)), Border.BLACK, clipped=True)
+        scale = 1.0 / (math("ADD", self.curvature, 1.0) * depth)
+        return scan.screened(set_alpha(lit, drawn["Alpha"]), vector_math("MULTIPLY_ADD", offset / frame.extent, scale, combine_xyz(0.5, 0.5, seen)))
 
 
 class AnalogDamage(CompositorRecord, frozen=True, kw_only=True):
@@ -378,11 +390,11 @@ class AnalogDamage(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Runs the picture through the parts in use, in the order a signal meets them."""
+        """Runs the picture through the parts in use, in the order a signal meets them, its coverage moving with it."""
         scan = Scan(frame=inputs.space, pattern=self.pattern, seconds=self.clock.time(), lines=self.lines)
         played = switch(self.tape.use, inputs.color, self.tape.played(inputs.color, scan))
         received = switch(self.reception.use, played, self.reception.received(played, scan))
-        return Ok(switch(self.tube.use, received, self.tube.shown(received, scan, inputs.frame.scale)))
+        return Ok(switch(self.tube.use, received, self.tube.shown(received, scan)))
 
     requested = PassRequest(precise=True)
 
@@ -390,13 +402,13 @@ class AnalogDamage(CompositorRecord, frozen=True, kw_only=True):
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 jpeg_damage: Final = CompositorEffect(
-    JPEGDamage, category="Creative", mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("compression", "jpeg", "artifacts", "blocks", "deep fried", "low quality", "4:2:0")
+    JPEGDamage, category="Creative", mix=Mix.RESULT, scale=EffectScale.FINE, synonyms=("compression", "jpeg", "artifacts", "blocks", "deep fried", "low quality", "4:2:0")
 )
-digital_glitch: Final = CompositorEffect(DigitalGlitch, category="Creative", mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("glitch", "corruption", "rgb split", "buffer", "blocks", "broken"))
+digital_glitch: Final = CompositorEffect(DigitalGlitch, category="Creative", mix=Mix.RESULT, scale=EffectScale.FINE, synonyms=("glitch", "corruption", "rgb split", "buffer", "blocks", "broken"))
 analog_damage: Final = CompositorEffect(
     AnalogDamage,
     category="Creative",
-    mix=Mix.STRAIGHT,
+    mix=Mix.RESULT,
     scale=EffectScale.FINE,
     main=(AnalogDamage.reception, Reception.luma_resolution),
     synonyms=("crt", "vhs", "tape", "cassette", "analog", "video", "television", "tv", "scanlines", "phosphor", "retro", "ntsc", "pal", "composite", "broadcast", "tube"),

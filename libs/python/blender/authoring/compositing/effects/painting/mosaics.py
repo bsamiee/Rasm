@@ -7,6 +7,7 @@ import bpy
 from expression import Ok
 import msgspec
 
+from rasm.compositing.color.transforms import reassociated, straight
 from rasm.compositing.color.working_space import DisplayColor
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix
 from rasm.compositing.effects.graphs import GraphInputs
@@ -89,14 +90,18 @@ class ASCIIArt(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Chooses a character by the lightness at the middle of each cell and draws it from one strip holding them all."""
-        source, frame, count = inputs.color, inputs.space, len(self.characters)
+        """Chooses a character by the lightness at the middle of each cell and draws it from one strip holding them all.
+
+        Returns:
+            Whole characters on their paper, each cell as covered as the picture is at its middle.
+        """
+        frame, count = inputs.space, len(self.characters)
         height = shorter(frame.extent) / self.rows
         strip = Expr(kind=bpy.types.CompositorNodeStringToImage, inputs=(("String", "\n".join(self.characters)), ("Size", height * frame.greater), ("Wrap", False)), socket="Image")
         sides = dimensions(strip)
         cell = combine_xyz(height * (sides["X"] / sides["Y"] * count), height, 1.0)
         index, within = vector_math("FLOOR", frame.point / cell), vector_math("FRACTION", frame.point / cell)
-        middle = uv_mapped(source, frame.sampled(vector_math("ADD", index, (0.5, 0.5, 0.0)) * cell / frame.extent), extension=("Extend", "Extend"))
+        middle = straight(uv_mapped(inputs.color, frame.sampled(vector_math("ADD", index, (0.5, 0.5, 0.0)) * cell / frame.extent), extension=("Extend", "Extend")))
 
         shuffled = vector_math("FLOOR", self.pattern.offset(stream(ASCIIArt)))
         draw = WhiteNoise().node(index + shuffled)
@@ -111,7 +116,7 @@ class ASCIIArt(CompositorRecord, frozen=True, kw_only=True):
             socket_type=bpy.types.NodeSocketColor,
         )
         color = menu_switch(self.coloring, {CharacterColoring.PICTURE: middle, CharacterColoring.INK: self.ink, CharacterColoring.RANDOM: hue})
-        return Ok(mix(covered, self.paper, color))
+        return Ok(reassociated("cells", mix(covered, self.paper, color), middle))
 
     requested = PassRequest(precise=True)
 
@@ -122,9 +127,7 @@ pixelate: Final = CompositorEffect(
     Pixelate, category="Creative", mix=Mix.RESULT, scale=EffectScale.FINE, synonyms=("mosaic", "pixelation", "blocks", "censor", "8-bit", "retro", "crystallize", "voronoi", "stained glass")
 )
 
-ascii_art: Final = CompositorEffect(
-    ASCIIArt, category="Creative", mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("text art", "characters", "glyphs", "terminal", "matrix", "typewriter", "letters")
-)
+ascii_art: Final = CompositorEffect(ASCIIArt, category="Creative", mix=Mix.RESULT, scale=EffectScale.FINE, synonyms=("text art", "characters", "glyphs", "terminal", "matrix", "typewriter", "letters"))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
