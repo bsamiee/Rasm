@@ -11,20 +11,20 @@ from expression import Error, Ok, Some
 from expression.collections import seq
 from MaterialX.PyMaterialXCore import Document, Node
 from msgspec import Struct
-from rasm.materials.exchange.imports.definitions import Definitions, Instance
-from rasm.materials.exchange.imports.operations import PortValue
-from rasm.nodes.expressions.terms import Expr
-from rasm.textures.errors import MaterialXError
-from rasm.textures.materialx.documents import materialx_document
 
 from rasm.datablocks.errors import attempt
 from rasm.datablocks.ids.blocks import kept_block, retained
 from rasm.datablocks.rna.values import converted_value
+from rasm.materials.exchange.imports.definitions import Definitions, Instance
+from rasm.materials.exchange.imports.operations import PortValue
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.nodes.controls.images import Loaded
+from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.layout import arrange_tree
 from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
+from rasm.textures.errors import MaterialXError
+from rasm.textures.materialx.documents import read_document
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -114,7 +114,7 @@ def import_material(path: Path, namespace: str, /, *, material_path: str | None 
             case _:
                 return Error(Fault.of(Reason.OUTSIDE, path, tuple(material.getNamePath() for material in materials), member=material_path or "one MaterialX material"))
 
-    return attempt(path, materialx_document, path).bind(selected)
+    return attempt(path, read_document, path).bind(selected)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

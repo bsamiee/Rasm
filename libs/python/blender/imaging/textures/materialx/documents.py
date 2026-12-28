@@ -1,18 +1,21 @@
 """Load MaterialX documents and resolve assets relative to their authoring scope."""
 
+from collections.abc import Mapping
 from functools import cache
 from importlib import import_module
 from pathlib import Path
+from types import MappingProxyType
 
 from expression.collections import seq
-from MaterialX.PyMaterialXCore import createDocument, Document, ValueElement
+from MaterialX.PyMaterialXCore import createDocument, Document, LinearUnitConverter, ValueElement
 from MaterialX.PyMaterialXFormat import FilePath, FileSearchPath, loadLibraries, readFromXmlFileBase, XmlReadOptions
 from MaterialX.PyMaterialXGenShader import getUdimCoordinates
+import numpy
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def materialx_search(search: tuple[Path, ...] = (), /) -> FileSearchPath:
+def search_path(search: tuple[Path, ...] = (), /) -> FileSearchPath:
     """Searches supplied folders before the MaterialX data path."""
     paths: FileSearchPath = import_module("MaterialX.main").getDefaultDataSearchPath()
     seq.iter(lambda folder: paths.prepend(FilePath(str(folder.resolve()))))(reversed(search))
@@ -20,15 +23,22 @@ def materialx_search(search: tuple[Path, ...] = (), /) -> FileSearchPath:
 
 
 @cache
-def materialx_library() -> Document:
+def data_library() -> Document:
     """Returns the shared MaterialX data library. Copy it to edit its definitions."""
     library = createDocument()
     folders: list[str] = import_module("MaterialX.main").getDefaultDataLibraryFolders()
-    loadLibraries(tuple(map(FilePath, folders)), materialx_search(), library)
+    loadLibraries(tuple(map(FilePath, folders)), search_path(), library)
     return library
 
 
-def materialx_document(path: str | Path, /, *, search: tuple[Path, ...] = (), library: Document | None = None) -> Document:
+@cache
+def length_units() -> Mapping[str, float]:
+    """Returns the meters in each MaterialX unit of distance."""
+    distance = next(kind for kind in data_library().getUnitTypeDefs() if kind.getName() == "distance")
+    return MappingProxyType({name: float(str(numpy.float32(scale))) for name, scale in LinearUnitConverter.create(distance).getUnitScale().items()})
+
+
+def read_document(path: str | Path, /, *, search: tuple[Path, ...] = (), library: Document | None = None) -> Document:
     """Reads a MaterialX document with source-relative XIncludes and their provenance."""
 
     def included(held: Document, name: FilePath, paths: FileSearchPath, options: XmlReadOptions) -> None:
@@ -39,12 +49,12 @@ def materialx_document(path: str | Path, /, *, search: tuple[Path, ...] = (), li
     source, location = createDocument(), Path(path).resolve()
     options = XmlReadOptions()
     options.readXIncludeFunction = included
-    readFromXmlFileBase(source, FilePath(str(location)), materialx_search((location.parent, *search)), options)
-    source.setDataLibrary(materialx_library() if library is None else library)
+    readFromXmlFileBase(source, FilePath(str(location)), search_path((location.parent, *search)), options)
+    source.setDataLibrary(data_library() if library is None else library)
     return source
 
 
-def materialx_filename(port: ValueElement, paths: FileSearchPath, /, *, tile: int | None = None) -> str:
+def resolved_filename(port: ValueElement, paths: FileSearchPath, /, *, tile: int | None = None) -> str:
     """Resolves a filename using its source document, file prefix and optional tile."""
     value = port.getValueString()
     if not value:
@@ -66,4 +76,4 @@ def materialx_filename(port: ValueElement, paths: FileSearchPath, /, *, tile: in
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["materialx_document", "materialx_filename", "materialx_library", "materialx_search"]
+__all__ = ["data_library", "length_units", "read_document", "resolved_filename", "search_path"]

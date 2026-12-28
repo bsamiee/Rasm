@@ -5,12 +5,12 @@ from itertools import count
 
 from MaterialX.PyMaterialXCore import NodeDef
 from msgspec import Struct
+
 from rasm.materials.exchange.bindings import CONTEXT, sdr, shade, usd
 from rasm.materials.exchange.usd_shaders import MATERIAL_TERMINALS
-from rasm.textures.errors import MaterialXError
-from rasm.textures.materialx.documents import materialx_library
-
 from rasm.records.traversal import reachable
+from rasm.textures.errors import MaterialXError
+from rasm.textures.materialx.documents import data_library
 
 mtlx = import_module("pxr.UsdMtlx")
 
@@ -61,7 +61,7 @@ class ShaderNetwork(Struct, frozen=True):
 
 def library_node(identifier: str, /) -> NodeDef:
     """Finds a node definition of the MaterialX library."""
-    declaration = materialx_library().getNodeDef(identifier)
+    declaration = data_library().getNodeDef(identifier)
     if declaration is None:
         raise MaterialXError(identifier, "MaterialX declaration unavailable")
     return declaration
