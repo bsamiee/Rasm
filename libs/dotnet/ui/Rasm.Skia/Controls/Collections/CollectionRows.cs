@@ -7,6 +7,7 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Navigation;
+using Rasm.Skia.Interactions;
 
 namespace Rasm.Skia.Controls.Collections;
 
@@ -86,6 +87,8 @@ internal sealed class CollectionRows<T>(Seq<CollectionSection<T>> sections) wher
     internal Seq<CollectionSection<T>> Sections { get; } = sections;
     internal Seq<OutlineRow<CollectionItem<T>>> Rows { get; } = sections.Bind(static section => section.Rows).Strict();
     internal Seq<Key> Keys => field = field.IsEmpty ? Rows.Map(static row => row.Key).Strict() : field;
+    [Description("The choice every build starts from, which keeps the set of its keys")]
+    internal Interaction.Choose Choice => field ??= new(Keys);
     [Description("Whether a search or a column decides the order, so that a drag cannot")]
     internal bool Ranked { get; init; }
     internal HashMap<Key, (OutlineRow<CollectionItem<T>> Row, int Index)> ByKey

@@ -216,7 +216,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                     Terms = item.Face.Terms,
                 }, () => item.Body.IfNone(Empty));
             }), chosen.Focused(held => held.Lead || rows.Keys.Head, static (_, key) => new Selection.One(Some(key)))) {
-                Order = Ordering(rows.Keys),
+                Order = Ordering(rows.Choice.Members.Value),
                 Ordered = Ordered,
                 Removable = Removable,
                 Hovered = Hovering(rows.Find),
@@ -339,8 +339,9 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         bool ordered = Ordered && !Receives && !Hierarchical && !rows.Ranked;
         bool removable = Removable && (!Hierarchical || WithChildren.IsSome);
         bool rearranges = Items.Settable && !Hierarchical && (ordered || removable);
-        return new(rows.Keys, Chosen) {
-            Order = rearranges ? Some(Ordering(rows.Keys)) : None,
+        return rows.Choice with {
+            Chosen = Chosen,
+            Order = rearranges ? Some(Ordering(rows.Choice.Members.Value)) : None,
             Ordered = ordered,
             Removable = removable,
             Toggles = ToggleOnPress,
@@ -357,13 +358,11 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     private Option<Func<Key, IO<Unit>>> Activating(Func<Key, Option<T>> find)
         => Activated.Map<Func<Key, IO<Unit>>>(activate => key => IO.lift(find(key).ToFin(Fault.Of(SkiaReason.Missing, key))).Bind(activate));
 
-    private Bound<Seq<Key>> Ordering(Seq<Key> shown) {
-        HashSet<Key> window = toHashSet(shown);
-        return Items.Focused(items => Some(items.Map(Identity).Filter(window.Contains).Distinct().Strict()),
+    private Bound<Seq<Key>> Ordering(HashSet<Key> window)
+        => Items.Focused(items => Some(items.Map(Identity).Filter(window.Contains).Distinct().Strict()),
             (items, keys) => Keyed.Reordered(items, Identity, window, keys)) with {
             Settable = Items.Settable && (Ordered || Removable),
         };
-    }
 
     // --- [ITEMS]
 
