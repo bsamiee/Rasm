@@ -15,7 +15,7 @@ internal import ShadingLayout
         public var look: imaging_defocus = .portrait
     }
 
-    public var offset: imaging_color_offset = .focus
+    public var offset: imaging_color_offset = .focusPreset
     public var focus: Focus? = nil
     public var motion: FieldPicture? = nil
 
