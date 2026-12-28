@@ -1,21 +1,132 @@
 {
+    "material_fractures": {
+        "drying_plates": {
+            "network": {
+                "walls": { "amplitude": 0.0262, "wavelength": 0.6, "hurst": 0.7, "ductility": 0.4 },
+                "across": 1.7889,
+                "along": 1.7889,
+                "closing": 0.5,
+                "turn": 0.9,
+                "spread": 0.7,
+                "bend": 0.5,
+                "share": 1.0,
+                "aperture_spread": 0.3,
+                "scaling": 1.0,
+                "finest": 1.0,
+                "division": 0.6,
+                "rounding": 0.05,
+                "arrest": 1.0,
+                "seed": 2,
+                "curving": 0.4
+            },
+            "filling": "settled_silt",
+            "source": "Lengths over the breadth of the youngest plate, which the shrinkage of a layer brings to scale"
+        },
+        "crazing": {
+            "network": {
+                "walls": { "amplitude": 0.18, "wavelength": 7.5, "hurst": 0.75, "ductility": 0.6 },
+                "across": 22.5,
+                "along": 22.5,
+                "closing": 0.5,
+                "turn": 1.3,
+                "spread": 0.6,
+                "bend": 0.7,
+                "share": 1.0,
+                "aperture_spread": 0.35,
+                "scaling": 0.9,
+                "zone": 0.06,
+                "zoning": 0.4,
+                "finest": 1.0,
+                "division": 0.93,
+                "arrest": 1.0,
+                "seed": 50
+            },
+            "filling": "iron_stain",
+            "source": "stained_crazing of fractures.json over the breadth of its youngest pieces, 4 mm"
+        }
+    },
     "material_shrinkage": {
         "mud": {
+            "pattern": { "base": "drying_plates", "motion": { "rise": 0.00224, "tilt": 0.0105 }, "filling": { "open": 0.9 }, "chips": { "base": "crumbled_lip", "size": 0.006, "gathering": 0.003 } },
             "depth": 0.02,
             "spacing": 0.135,
+            "growth": 0.667,
+            "closest": 3.5,
             "loss": 0.08,
+            "shrunk": 1.0,
+            "drying": 1.0,
             "curl": 0.35,
+            "loosened": 2.0,
             "cycles": 3.0,
-            "irregularity": 0.7,
-            "raggedness": 0.06,
-            "settling": 0.003,
-            "silting": 0.1,
-            "filling": "settled_silt",
-            "seed": 2,
-            "source": "studies/evidence/masonry/ground.md [02]: spacing 2.9 h^(2/3) gives 135 mm at 10 mm and 215 mm at 20 mm, never closer than 3 h"
+            "ripening": 4.0,
+            "seams": 0.45,
+            "source": "studies/evidence/masonry/ground.md [02]: the first cracks lie 2.9 h^(2/3) apart, 135 mm at 10 mm and 215 mm at 20 mm. Plates that cracked many times close to 3 to 4 depths. The share of walls it parts along is a choice"
         },
-        "lake_bed": { "base": "mud", "depth": 0.05, "loss": 0.045, "curl": 0.05, "cycles": 30.0, "irregularity": 0.45, "raggedness": 0.04, "settling": 0.0015, "silting": 0.6, "seed": 7 },
-        "skin": { "depth": 0.003, "spacing": 0.135, "loss": 0.02, "curl": 0.3, "irregularity": 0.8, "raggedness": 0.07, "settling": 0.0002, "filling": "dry_check", "seed": 3 },
-        "curled_silt": { "base": "skin", "depth": 0.004, "loss": 0.1, "curl": 0.9, "settling": 0.002, "seed": 11 }
+        "lake_bed": { "base": "mud", "pattern": { "network": { "walls": { "amplitude": 0.0175 }, "spread": 0.45, "seed": 7 }, "motion": { "rise": 0.00112, "tilt": 0.00284 }, "filling": { "open": 0.4 } }, "depth": 0.05, "loss": 0.045, "curl": 0.05, "cycles": 30.0 },
+        "skin": { "base": "mud", "pattern": { "network": { "walls": { "amplitude": 0.0306 }, "spread": 0.8, "seed": 3 }, "motion": { "rise": 0.00015, "tilt": 0.00247 }, "filling": { "base": "dry_check", "open": 1.0 }, "chips": { "share": 0.0 } }, "depth": 0.003, "loss": 0.02, "curl": 0.3, "cycles": 0.0, "seams": 0.0 },
+        "curled_silt": { "base": "skin", "pattern": { "network": { "seed": 11 }, "motion": { "rise": 0.0015, "tilt": 0.0204 } }, "depth": 0.004, "loss": 0.1, "curl": 0.9, "seams": 0.3 },
+        "gripped_coat": { "base": "skin", "pattern": { "motion": { "rise": 0.0, "tilt": 0.0 } }, "depth": 0.01, "spacing": 0.036, "growth": 1.0, "loss": 0.004, "curl": 0.0, "source": "studies/evidence/masonry/cement.md, Shorlin: layers of 0.4 to 3.4 mm crack 3.6 depths apart where their ground grips them" },
+        "slipping_coat": { "base": "gripped_coat", "pattern": { "network": { "seed": 12 } }, "spacing": 0.065, "curl": 0.2, "source": "studies/evidence/masonry/cement.md, Shorlin: 6.5 depths apart where the ground lets the layer slip" },
+        "crazed_concrete": {
+            "base": "gripped_coat",
+            "pattern": { "base": "crazing", "network": { "walls": { "amplitude": 0.0539, "wavelength": 1.5 }, "across": 4.0, "along": 4.0, "zone": 0.0, "zoning": 0.0, "maturity": 0.4, "division": 0.8, "seed": 13 }, "filling": { "base": "dry_check", "open": 1.0 } },
+            "depth": 0.003,
+            "spacing": 0.083,
+            "loss": 0.0006,
+            "drying": 0.0,
+            "cycles": 0.0,
+            "source": "studies/evidence/masonry/cement.md, NRMCA CIP 3: pieces of 12 to 40 mm, cracks 3 mm deep at most. The loss is the usual drying shrinkage of concrete, 600 millionths"
+        },
+        "gesso": { "base": "gripped_coat", "pattern": { "network": { "seed": 14 } }, "depth": 0.001, "spacing": 0.1, "loss": 0.011, "curl": 0.2, "cycles": 30.0, "source": "studies/evidence/masonry/coats.md 5: plates about 10 mm wide at 1 mm thick, cracks 0.2 mm wide after 30 humidity cycles", "closest": 10.0 },
+        "aged_paint": {
+            "base": "gesso",
+            "pattern": { "network": { "walls": { "amplitude": 0.0175 }, "seed": 15 } },
+            "depth": 0.00038,
+            "spacing": 1.05,
+            "loss": 0.002,
+            "drying": 0.0,
+            "curl": 1.0,
+            "loosened": 50.0,
+            "source": "studies/evidence/masonry/coats.md 5: oil paint and ground 0.38 mm thick, 0.2% apart in shrinkage, rising 0.51 to 0.68 mm at a crack over 20 mm",
+            "closest": 100.0
+        },
+        "alligatored_paint": {
+            "base": "aged_paint",
+            "pattern": { "network": { "walls": { "amplitude": 0.0393 }, "maturity": 0.3, "rounding": 0.12, "seed": 16 } },
+            "depth": 0.0003,
+            "spacing": 0.25,
+            "loss": 0.12,
+            "curl": 0.1,
+            "loosened": 4.0,
+            "cycles": 10.0,
+            "source": "Assumed: a hard film over a soft one, as thick coats of oil or bitumen leave",
+            "closest": 25.0
+        },
+        "crazed_glaze": { "pattern": "crazing", "depth": 0.0004, "spacing": 0.1, "growth": 1.0, "loss": 0.0047, "shrunk": 1.0, "ripening": 4.0, "source": "Fitted to stained_crazing of fractures.json, pieces of 4 mm in a glaze of 0.4 mm" },
+        "cooled_lava": {
+            "pattern": { "base": "drying_plates", "network": { "walls": { "amplitude": 0.0393 }, "spread": 0.8, "seed": 23 }, "filling": { "base": "open_joint", "body": { "color": [0.02, 0.015, 0.013], "roughness": 0.8, "ior": 1.58 }, "opacity": 1.0, "open": 1.0, "batter": 0.3 }, "chips": { "share": 0.0 } },
+            "depth": 0.2,
+            "spacing": 0.085,
+            "growth": 0.667,
+            "closest": 3.0,
+            "loss": 0.02,
+            "shrunk": 1.0,
+            "loosened": 2.0,
+            "ripening": 4.0,
+            "source": "studies/evidence/masonry/ground.md [06]: cracks stop near 0.2 m deep. The spacing is a choice"
+        },
+        "crushed": {
+            "base": "mud",
+            "pattern": { "network": { "walls": { "amplitude": 0.0437 }, "spread": 0.95, "division": 0.75, "seed": 19 }, "motion": { "rise": 0.004, "tilt": 0.07 }, "filling": { "open": 0.7 } },
+            "depth": 0.0,
+            "spacing": 0.025,
+            "growth": 1.0,
+            "closest": 1.5,
+            "loss": 0.03,
+            "curl": 0.0,
+            "cycles": 0.0,
+            "seams": 0.0,
+            "source": "Assumed: what a wheel or a hoof makes of plates that had dried, pieces 2 to 3 times as wide as the plate is thick"
+        }
     }
 }

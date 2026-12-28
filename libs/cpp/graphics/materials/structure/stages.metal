@@ -6,6 +6,7 @@
 #include "fractures.h"
 #include "graphics/materials/program.h"
 #include "graphics/materials/stated_steps.h"
+#include "impressions.h"
 #include "nap.h"
 #include "shrinkage.h"
 #include "solids.h"
@@ -17,9 +18,10 @@ MATERIAL_LOSS(material_chipping);
 MATERIAL_STAGE(material_crests);
 MATERIAL_STAGE(material_flow);
 MATERIAL_LOSS(material_fractures);
+MATERIAL_STAGE(material_imprints);
 MATERIAL_STAGE(material_rind);
 MATERIAL_STAGE(material_nap);
-MATERIAL_STAGE(material_shrinkage);
+MATERIAL_LOSS(material_shrinkage);
 MATERIAL_STAGE(material_face);
 MATERIAL_STAGE(material_zoning);
 MATERIAL_STAGE(material_inclusions);

@@ -5,7 +5,7 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/crests.h"
 #include "graphics/materials/structure/detachment.h"
-#include "graphics/materials/structure/relief.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/shrinkage.h"
 #include "graphics/shading/fields/response.h"
 #include "graphics/shading/parameter.h"
@@ -28,7 +28,7 @@
 typedef struct ROLE(substance, 1.0F) material_lava {
     material_matrix crust MEANING("Chilled skin, its sand and grit the gas bubbles that broke through");
     material_rind glass MEANING("Glassy film over that skin, letting go through the years since it went cold, a thickness of 0 for none");
-    material_fracture_walls swell MEANING("Rise and fall of the sheet beneath its ropes");
+    material_roughness swell MEANING("Rise and fall of the sheet beneath its ropes");
     material_crests folds MEANING("Ropes the oldest skin wrinkled into, directed the way the lava ran, closer on a younger and thinner skin");
     material_shrinkage cracks MEANING("Cracks of the cooling skin, their depth following the time it has cooled up to the one stated");
     material_piece toe MEANING("Toe, slab or block of clinker that came to rest over the sheet");
@@ -102,11 +102,11 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
             return film.over(skin.with<&Surface_state::surface>(colored));
         };
         const float depth = metal::min(cracking * metal::sqrt(hours), cracks.depth);
-        const auto shrunk = with<&material_shrinkage::depth, &material_shrinkage::seed>(cracks, depth, branch(cracks.seed, piece.name));
-        const bool cracked = shrunk.active();
-        const Surface_state bare = beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::wear>(flow, Dual<2>(), Dual<2>(), 0.0F);
-        const material_fractures network = shrunk.cracks();
-        const Fractured found = cracked ? fractures(network, flow, 1.0F) : Fractured{.edge = INFINITY, .stock = flow};
+        const bool cracked = cracks.active(depth);
+        const Surface_state bare =
+            beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::wear, &Surface_state::pieces>(flow, Dual<2>(), Dual<2>(), 0.0F, Surface_pieces{});
+        const material_fractures network = cracked ? cracks.cracks(depth, piece.name) : material_fractures{};
+        const Fractured found = cracked ? cracks.split(network, bare, 1.0F) : Fractured{.edge = INFINITY, .stock = flow};
         const auto skinned = [&](const Surface_state plate) {
             const Surface_state chilled = made(plate.with<&Surface_state::stock>(with<&Surface_location::curvature>(plate.stock, flow.curvature + found.bend)));
             return glass.thickness > 0.0F ? filmed(chilled) : chilled;
@@ -122,9 +122,8 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
 
         const Heaped_section shape = toe.section(piece, along, across);
         const auto swelled = [&] {
-            const Dual<2> waves = swell.amplitude * swell.reach > 0.0F ? ::along(broken_face(swell, at, branch(seed, 2U)), at) : Dual<2>();
             const float steepness = safe_div(4.0F * toe.thickness, reach.width);
-            return beneath.height + waves + hidden_toes * 0.5F * toes.depth + at.hidden(hidden_toes * steepness * steepness);
+            return beneath.height + swell(at, branch(seed, 2U)) + hidden_toes * 0.5F * toes.depth + at.hidden(hidden_toes * steepness * steepness);
         };
         const auto rested = [&] { return max(beneath.coat * toes.draping + piece.foot + shape.rise, beneath.coat); };
         const Dual<2> height = (spread ? swelled() : rested()) + roped + glowing.height;
