@@ -151,7 +151,7 @@ public sealed class ContentTests(Fixtures fixtures) {
     public async Task ARefusedCommitInsideAnotherPutsBackTheMaterialItEditedAndTakesAwayTheOneItAdded() {
         Error refusal = Error.New(nameof(ARefusedCommitInsideAnotherPutsBackTheMaterialItEditedAndTakesAwayTheOneItAdded));
         (Fin<Unit> outcome, Seq<(Guid Id, string Name, uint Hash)> before, Seq<(Guid Id, string Name, uint Hash)> after) = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
-            IO<Seq<(Guid Id, string Name, uint Hash)>> stored = Contents.Rows<RenderMaterial>(doc).Map(static rows => rows.Map(static row => (row.Id, row.Name, row.RenderHash)).Strict());
+            IO<Seq<(Guid Id, string Name, uint Hash)>> stored = Stored(doc);
             return from plaster in Made(doc, "Plaster")
                    from before in stored
                    from outcome in Commits.Commit(doc, "Finish", Commits.Commit(doc, "Refused",
@@ -222,6 +222,30 @@ public sealed class ContentTests(Fixtures fixtures) {
         Assert.Equal(None, bare);
         Assert.Equal(None, removed);
     }
+
+    [Fact]
+    public async Task APurgedMaterialReturnsUnderItsIdAfterARefusedCommitAndAfterUndo() {
+        Error refusal = Error.New(nameof(APurgedMaterialReturnsUnderItsIdAfterARefusedCommitAndAfterUndo));
+        (Guid plaster, Seq<Guid> refused, Seq<Guid> purged, Seq<Seq<(Guid Id, string Name, uint Hash)>> stored) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from plaster in Made(doc, "Plaster").Map(static content => content.Id)
+            from before in Stored(doc)
+            from taken in atomIO(Seq<Guid>())
+            from outcome in Commits.Commit(doc, "Finish", Commits.Commit(doc, "Refused",
+                Contents.Purge(doc, RenderContentKind.Material).Bind(gone => taken.SwapIO(_ => gone)) >> IO.fail<Unit>(refusal)).Try().Run().As())
+            from after in Stored(doc)
+            from purged in Contents.Purge(doc, RenderContentKind.Material)
+            from left in Stored(doc)
+            from undone in Calls.Accepted(doc.Undo)
+            from back in Stored(doc)
+            select (plaster, taken.Value, purged, Seq(before, after, left, back))));
+
+        Assert.Equal([plaster], refused);
+        Assert.Equal([plaster], purged);
+        Assert.Equal([stored[0], stored[0], [], stored[0]], stored);
+    }
+
+    private static IO<Seq<(Guid Id, string Name, uint Hash)>> Stored(RhinoDoc doc)
+        => Contents.Rows<RenderMaterial>(doc).Map(static rows => rows.Map(static row => (row.Id, row.Name, row.RenderHash)).Strict());
 
     private static IO<RenderContent> Made(RhinoDoc doc, string name)
         => Contents.Add(doc, Contents.Create(doc, new ContentSource.Type(ContentUuids.PhysicallyBasedMaterialType), Some(name)));
