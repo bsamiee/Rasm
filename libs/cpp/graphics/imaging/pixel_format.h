@@ -1,5 +1,7 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+
 enum { imaging_pixel_maximum_texture_side = 32768 };
 
 #ifdef __OBJC__
