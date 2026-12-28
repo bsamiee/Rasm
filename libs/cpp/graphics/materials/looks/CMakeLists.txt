@@ -8,7 +8,7 @@ find_package(WebP CONFIG REQUIRED GLOBAL)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_executable(${PROJECT_NAME} looks.cpp)
+add_executable(${PROJECT_NAME} main.cpp)
 set_target_properties(${PROJECT_NAME} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(
     ${PROJECT_NAME}
@@ -23,9 +23,9 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release")
     set(sources "${CMAKE_CURRENT_BINARY_DIR}/sources.sha256")
     add_custom_command(
         OUTPUT "${looks}"
-        COMMAND "${CMAKE_COMMAND}" -E sha256sum ${shaders} "${CMAKE_CURRENT_SOURCE_DIR}/looks.cpp" > "${sources}"
+        COMMAND "${CMAKE_COMMAND}" -E sha256sum ${shaders} "${CMAKE_CURRENT_SOURCE_DIR}/main.cpp" > "${sources}"
         COMMAND ${PROJECT_NAME} "${looks}" "${sources}"
-        DEPENDS ${shaders} looks.cpp ${PROJECT_NAME}
+        DEPENDS ${shaders} main.cpp ${PROJECT_NAME}
         USES_TERMINAL
         VERBATIM
     )
