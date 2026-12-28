@@ -163,10 +163,10 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
         const auto laid = [&]() -> Strewn_sheet {
             const Strand_sample found = strands.sampled<4U * material_strand_visits>(run);
             const float covered = found.coverage();
-            const shading::Sheet matter = shading::layer_light(Pigment::from(float3(own.color), own.scattering) * (cellulose_density * metal::abs(strands.depth)));
+            const Pigment matter = Pigment::from(float3(own.color), own.scattering) * (cellulose_density * metal::abs(strands.depth));
             const auto veiled = [&](const uint side) {
-                const shading::Sheet above = laid_over(shading::layer_light(pulps[side] * own.cover), matter);
-                return before.light[side] * (1.0F - covered) + laid_over(above, shading::layer_light(pulps[side] * (1.0F - own.cover))) * covered;
+                const auto stack = shading::Stacked_light{}.under(pulps[side] * (1.0F - own.cover)).under(matter).under(pulps[side] * own.cover);
+                return before.light[side] * (1.0F - covered) + stack.sheet() * covered;
             };
             return {.light = {{veiled(0U), veiled(1U)}}, .rise = before.rise + found.height * own.lift, .element = covered > 0.5F ? found.element : before.element};
         };
