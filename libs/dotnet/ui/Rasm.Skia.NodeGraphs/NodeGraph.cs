@@ -114,6 +114,10 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
     private Option<Key> Lead { get; } = Selection.Of(Editor.Chosen).Lead;
     private Option<(PortKey Port, Option<Key> Wire)> Joinable { get; } = Selection.Of(Editor.Chosen).Lead.Bind(lead =>
         Graph.FindWire(lead).Map(static wire => (Port: wire.From, Wire: Some(wire.Identity))) || Graph.SlotAt(lead).Map(static slot => (Port: slot.Key, Wire: Option<Key>.None)));
+    private Option<(Key At, Error Reason)> Refused { get; } =
+        from latest in Editor.State.Refused.Find(s_edits)
+        from at in toSeq(Editor.State.Refused.AsIterable()).Find(row => row.Key != s_edits && row.Value == latest).Map(static row => row.Key) || Selection.Of(Editor.Chosen).Lead
+        select (At: at, Reason: latest);
     private Seq<Key> ChosenNodes { get; } = Selection.Of(Editor.Chosen).Ordered.Filter(key => Graph.FindNode(key).IsSome).Strict();
 
     private Option<PortKey> Over => Editor.Hovered.Bind(static hovered => hovered.Value).Bind(identity);
@@ -173,16 +177,17 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
         => Figure.Region.Spanning(box).Map<View>(region => new View.Mark(region) { Style = new(role) { States = Chosen.Contains(key) ? [StyleState.Chosen] : [] } });
 
     private Option<View> Refusal
-        => from latest in Editor.State.Refused.Find(s_edits)
-           from at in toSeq(Editor.State.Refused.AsIterable()).Find(row => row.Key != s_edits && row.Value == latest).Map(static row => row.Key) || Lead
-           from spot in BoxOf(at).Map(static box => new Vector2(box.MidX, box.MidY))
-               || Placed.Wires.Find(at).Bind(static route => route.ToOption()).Map(static route => route.Middle)
-               || Graph.SlotAt(at).Bind(slot => Placed.FindPort(slot.Key)).Map(static port => port.At)
-           select new View.Plotted(Plane, new Positioned(spot, new View.Text(Worded(latest)) {
+        => from refused in Refused
+           from spot in BoxOf(refused.At).Map(static box => new Vector2(box.MidX, box.MidY))
+               || Placed.Wires.Find(refused.At).Bind(static route => route.ToOption()).Map(static route => route.Middle)
+               || Graph.SlotAt(refused.At).Bind(slot => Placed.FindPort(slot.Key)).Map(static port => port.At)
+           select new View.Plotted(Plane, new Positioned(spot, new View.Text(Worded(refused.Reason)) {
                Role = TypeRole.Note,
                Style = new(StyleRole.Tag) { States = [StyleState.Refused] },
-               Accessibility = new() { Role = AccessibilityRole.Status, Live = LiveRegion.Assertive },
            }) { Align = UnitPoint.Bottom }).Grown();
+
+    private Option<Error> RefusedAt(Key key)
+        => Refused.Filter(held => held.At == key).Map(held => Error.New(held.Reason.Code, Worded(held.Reason), held.Reason));
 
     // --- [NODES]
 
@@ -198,6 +203,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
             Accessibility = new() {
                 Role = AccessibilityRole.Group,
                 Label = node.Title,
+                Refused = RefusedAt(node.Key),
                 Expanded = Folds ? Some(!collapsed) : None,
                 Value = Format.Listed(Seq(Counted("Graph.Inputs", node.Inputs.Count), Counted("Graph.Outputs", node.Outputs.Count),
                         Counted("Graph.Connections", Graph.ConnectedTo(node.Key).Count))
@@ -267,6 +273,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
             Accessibility = new() {
                 Role = AccessibilityRole.Group,
                 Label = frame.Title,
+                Refused = RefusedAt(frame.Key),
                 Expanded = Folds ? Some(!collapsed) : None,
                 Value = Counted("Graph.Nodes", frame.Nodes.Count),
             },
@@ -308,6 +315,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
             Accessibility = new() {
                 Role = AccessibilityRole.Handle,
                 Label = port.Port.Title,
+                Refused = RefusedAt(key),
                 Value = Format.Listed(Say("Graph.Port", ("direction", port.Receives && port.Emits ? "other" : port.Emits ? "output" : "input"),
                     ("limit", limit), ("count", attached.Count)).Cons(attached.Map(wire => Named(wire.From == port.Key ? wire.To : wire.From)))),
             },
@@ -371,6 +379,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
             Accessibility = new() {
                 Role = AccessibilityRole.Link,
                 Label = wire.Label.IfNone(() => Say("Graph.Connection", Ends(wire))),
+                Refused = RefusedAt(key),
                 Value = (wire.Description || route.Match<Option<string>>(Succ: static _ => None, Fail: error => Worded(error))),
             },
         };
