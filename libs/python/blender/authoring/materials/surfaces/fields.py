@@ -36,6 +36,7 @@ from rasm.textures.materials.maps import COVERAGE, MaterialMaps
 
 REFERENCE_WHITE: Final = 203.0
 _FACING: Final = "facing"
+_COAT_FACING: Final = "coat_facing"
 _SCENE_TAG: Final = msgspec.structs.replace(DATA_TAG, space=Some(PyOpenColorIO.ROLE_SCENE_LINEAR))
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -218,7 +219,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         tints, terms, varying = sampled
         channels = listing.channels
         fields = tuple(name for name, channel in channels.items() if channel.lanes == 1 and not channel.derived and not channel.inputs)
-        own = {*fields, _FACING, "coarse_m", "element", "haze_roughness", *(f"{lobe}_{axis}" for lobe in ("specular", "coat", "haze") for axis in ("cosine", "sine"))}
+        own = {*fields, _FACING, _COAT_FACING, "coarse_m", "element", "haze_roughness", *(f"{lobe}_{axis}" for lobe in ("specular", "coat", "haze") for axis in ("cosine", "sine"))}
         thin = terms["geometry_thin_walled"]
         roles: dict[str, Term] = {openpbr_role(term): held for term, held in chain(tints.items(), terms.items()) if term not in own} | {
             "Geometry Thin Walled": thin > 0.5 if isinstance(thin, float) else thin
@@ -228,16 +229,24 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         stated = lengths.keys() | set(chain.from_iterable(sockets.values() for sockets in _SOCKETS.values()))
         core, wide, top = (Orientation(*axis) if any(axis := (terms[f"{lobe}_cosine"], terms[f"{lobe}_sine"])) else None for lobe in ("specular", "haze", "coat"))
         mesh = terms.get("coarse_m", geometry_m)
-        facing = tints[_FACING] if _FACING in varying else None
+        facing, top_facing = (tangent_normal(tints[name], uv_map=uv_map, base="ORIGINAL", signed=True) if name in varying else None for name in (_FACING, _COAT_FACING))
+        level = geometry_normal() if _COAT_FACING in tints else None
         surface = cls(
             uv_map=uv_map,
             height_m=terms["height"] if facing is None or mesh is None else mesh,
-            substrate_normal=None if facing is None else tangent_normal(facing, uv_map=uv_map, base="ORIGINAL", signed=True),
+            substrate_normal=facing,
             slope_variance=terms["slope_variance"],
             orientation=core,
             coverage=terms[COVERAGE],
             coat=msgspec.structs.replace(
-                Coat(orientation=top, slope_variance=terms["coat_slope_variance"], height_m=terms["coat_height"] if facing is None else None, height_weight=1.0, thickness_m=terms["coat_thickness"]),
+                Coat(
+                    normal=value_or(top_facing, level),
+                    orientation=top,
+                    slope_variance=terms["coat_slope_variance"],
+                    height_m=terms["coat_height"] if facing is None else None,
+                    height_weight=1.0,
+                    thickness_m=terms["coat_thickness"],
+                ),
                 **lobes[Coat],
             )
             if lobes[Coat]
@@ -443,7 +452,7 @@ def _restated(maps: MaterialMaps, white_luminance: float, /) -> _Planes:
     """States a bake as its OpenPBR terms in the scene's own color space, with its single-lane fields by listed name and each highlight's stretch as double-angle UV axes."""
     surface, channels = maps.openpbr(white_luminance=white_luminance), maps.listing.channels
     linear = numpy.array([Color(axis).from_rec709_linear_to_scene_linear()[:] for axis in numpy.eye(3).tolist()])
-    facing = None if maps.sampled("coat_height") is not None else maps.sampled("geometry_normal")
+    facing = {} if maps.sampled("coat_height") is not None else {_FACING: maps.sampled("geometry_normal"), _COAT_FACING: maps.sampled("geometry_coat_normal")}
     return {
         **{term: numpy.maximum(plane @ linear, 0.0) if _is_color(term, plane) else plane for term, plane in surface.terms.items()},
         **{name: maps[name] for name, channel in channels.items() if channel.lanes == 1 and not channel.derived and not channel.inputs},
@@ -452,12 +461,12 @@ def _restated(maps: MaterialMaps, white_luminance: float, /) -> _Planes:
         "haze_roughness": surface.haze[..., 1:],
         "element": maps["element"] @ numpy.array(((2.0**-32,), (2.0**-16,))),
         **{f"{lobe}_{axis}": plane[..., lane : lane + 1] for lobe, plane in surface.axes.items() for lane, axis in enumerate(("cosine", "sine"))},
-        **({} if facing is None else {_FACING: facing}),
+        **{name: plane for name, plane in facing.items() if plane is not None},
     }
 
 
 def _is_color(term: str, plane: Plane, /) -> bool:
-    return plane.shape[-1] == 3 and term not in {"subsurface_radius_scale", _FACING}
+    return plane.shape[-1] == 3 and term not in {"subsurface_radius_scale", _FACING, _COAT_FACING}
 
 
 def _whole(listing: Listing, /) -> frozenset[str]:
@@ -499,7 +508,7 @@ def _sampled(
 
     def placed(names: tuple[str, ...], interpolation: str, /) -> tuple[Mapping[str, Expr], Mapping[str, Scalar]]:
         wide = limits[names[0]].shape[-1] == 3
-        tag = _SCENE_TAG if wide and names[0] not in {"subsurface_radius_scale", _FACING} else DATA_TAG
+        tag = _SCENE_TAG if wide and names[0] not in {"subsurface_radius_scale", _FACING, _COAT_FACING} else DATA_TAG
         image, *lanes = image_fields(source(names), coordinates=coordinates, tag=tag, members={"interpolation": interpolation, "extension": extension})
         return ({names[0]: image}, dict(zip(names[1:], lanes[3:], strict=False))) if wide else ({}, dict(zip(names, lanes, strict=False)))
 
