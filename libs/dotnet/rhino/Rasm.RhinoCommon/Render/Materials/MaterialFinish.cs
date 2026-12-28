@@ -40,7 +40,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     public override Option<UnitsNet.Length> Repeat => Some(Width);
 
     public override string Title => Design.Steps.Head
-        .Map(static step => string.Join(", ", step.Title.Cons(step.Base.Bind(step.Stage.Preset).Map(static preset => preset.Title).ToSeq())))
+        .Map(static step => string.Join(", ", step.Title.Cons(step.Preset.ToSeq())))
         .IfNone(DesignMaterial.Definition.Caption);
 
     internal (MaterialDesign Design, UnitsNet.Length Width, int Texels) Formation => (Design, Formed, Texels);
@@ -162,7 +162,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             from material in IO.lift(() => Conversions.Cast<DesignMaterial>(content, this))
             from preview in IO.lift(() => {
                 material.DefaultPreviewSize = Quantities.As(Width, doc.ModelUnits);
-                material.Tags = string.Join(';', Design.Steps.Map(static step => step.Stage.Name).Distinct());
+                material.Tags = string.Join(';', Design.Steps.Map(static step => step.Kind).Distinct());
             })
             from filed in Filed
             from stated in material.Binding.Change(_ => filed)
