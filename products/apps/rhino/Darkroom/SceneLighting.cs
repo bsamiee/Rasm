@@ -25,6 +25,7 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using Rhino;
@@ -114,24 +115,33 @@ internal static class SceneLighting {
 
     // --- [ADDITIONS]
 
-    private static readonly Seq<(string Verb, Func<RhinoDoc, IO<Seq<(string Title, IO<Unit> Add)>>> Offered)> s_additions = [
+    private sealed record Addition(string Title, Func<SetupSide, IO<Unit>> Add) {
+        internal Seq<string> Terms { get; init; }
+        internal bool Sided { get; init; }
+    }
+
+    private sealed record AdditionChoice(int Index, bool OtherSide);
+
+    private static readonly Seq<(string Verb, Func<RhinoDoc, IO<Seq<Addition>>> Offered)> s_additions = [
         ("Add", static doc => IO.pure(Seq((Command: "PointLight", Style: LightStyle.WorldPoint), (Command: "Spotlight", Style: LightStyle.WorldSpot), (Command: "RectangularLight", Style: LightStyle.WorldRectangular),
                 (Command: "LinearLight", Style: LightStyle.WorldLinear), (Command: "DirectionalLight", Style: LightStyle.WorldDirectional))
-            .Map(row => (Title: Word(row.Style.ToString()), Add:
+            .Map(row => new Addition(Word(row.Style.ToString()), _ =>
                 from before in Lights.Read(doc)
                 from placed in new Macro(row.Command, []).Completed(doc)
                 from after in Lights.Read(doc)
                 from focused in Focus(doc, after.Map(static light => light.Id).Find(id => !before.Exists(held => held.Id == id)))
                 select unit)).Strict())),
-        ("Setup", static doc => LightingSetups.Offered(doc).Map(setups => setups.Choose(row => row.Setup.Lights.ToOption().Map(lights => (row.Title, Add: Rigged(doc, lights)))).Strict())),
-        ("Match", static doc => LightingSetups.Offered(doc).Map(setups => setups.Filter(static row => row.Setup.Cards.IsEmpty && (row.Own || row.Setup.KeepsColor is not 0f || row.Setup.KeepsFill is not 0f)).Map(row => (row.Title, Add:
+        ("Setup", static doc => LightingSetups.Offered(doc).Map(setups => setups.Filter(static row => row.Setup.Lights.IsSucc)
+            .Map(row => new Addition(row.Title, side => IO.lift(row.On(side).Lights).Bind(lights => Rigged(doc, lights))) { Terms = row.Terms, Sided = true }).Strict())),
+        ("Match", static doc => LightingSetups.Offered(doc).Map(setups => setups
+            .Filter(static row => row.Setup.Cards.IsEmpty && (row.Own || row.Setup.KeepsColor is not 0f || row.Setup.KeepsFill is not 0f)).Map(row => new Addition(row.Title, _ =>
             from file in Prompt.Of(Word("Match"), new FileRequest(new FileRules(FileChoice.Open) { Kinds = [(Word("Match"), toSeq(PictureFile.Extensions))] })).Ask(doc)
             from photograph in PictureFile.Read(file.To())
             from renderer in MetalRenderer.Default
             from rig in renderer.Measured(row.Setup.Following(photograph))
             from lights in IO.lift(rig.Lights)
             from placed in Rigged(doc, lights)
-            select placed)).Strict())),
+            select placed) { Terms = row.Terms }).Strict())),
     ];
 
     private static IO<(RigTarget Subject, RigBasis Facing)> Surrounded(RhinoDoc doc, string prompt)
@@ -281,10 +291,13 @@ internal static class SceneLighting {
                 Property.Of(static (Workspace workspace) => workspace.View.SceneLight, static (workspace, light) => workspace with { View = workspace.View with { SceneLight = light } })
                     .Mapped(static id => id.Map(PanelInterface.KeyOf), static key => key.Traverse(PanelInterface.IdOf).As())),
             Added = Row.Run<Workspace>(Word("Add"), static workspace => Editable(workspace).Map(_ =>
-                from groups in s_additions.MapM(addition => addition.Offered(workspace.Document).Map(rows => rows.Map(row => (Section: Conversions.Present(addition.Verb is not "Add", Word(addition.Verb)), row.Title, row.Add))))
+                from groups in s_additions.MapM(addition => addition.Offered(workspace.Document).Map(rows => rows.Map(row => (Section: Conversions.Present(addition.Verb is not "Add", Word(addition.Verb)), Row: row))))
                 let offered = groups.Flatten().Strict()
-                from asked in FinishingPanel.Interface.Ask(workspace.Document, PanelLayout.Choices("SceneLight.Add", 0, toSeq(Range(0, offered.Count)),
-                    index => new Item<int>(offered[index].Title) { Section = offered[index].Section }), index => Clicked(workspace.Document, offered[index].Add))
+                from asked in FinishingPanel.Interface.Ask(workspace.Document, new Question<AdditionChoice>(Word("Add"), new(0, OtherSide: false), new Group<AdditionChoice>([
+                    PanelLayout.ChoiceField<AdditionChoice, int>("SceneLight.Add", static held => held.Index, static (held, index) => held with { Index = index }, toSeq(Range(0, offered.Count)),
+                        index => new Item<int>(offered[index].Row.Title) { Section = offered[index].Section, Terms = offered[index].Row.Terms }),
+                    Row.Of(Property.Of(static (AdditionChoice held) => held.OtherSide) with { Name = SetupSide.Caption }) with { Shown = held => offered[held.Index].Row.Sided },
+                ])) { Accept = Some(Wording.Write(LocalText.Culture, "Views.Apply")) }, held => Clicked(workspace.Document, offered[held.Index].Row.Add(new(held.OtherSide))))
                 select asked)),
             Face = Face,
         },
@@ -332,7 +345,9 @@ internal static class SceneLighting {
     internal static CommandDefinition Command => new("DarkroomLight", static run => {
         RhinoDoc doc = run.Document;
         Seq<(string Verb, IO<Unit> Work)> verbs = [
-            .. s_additions.Map(group => (group.Verb, group.Offered(doc).Bind(rows => GradeCommands.Chosen(doc, $"SceneLight.{group.Verb}", rows, static row => row.Title)).Bind(static row => row.Add))),
+            .. s_additions.Map(group => (group.Verb, group.Offered(doc).Bind(rows => rows.Exists(static row => row.Sided)
+                ? LightingSetups.Sided(doc, $"SceneLight.{group.Verb}", rows, static row => row.Title).Bind(static held => held.Item.Add(held.Side))
+                : GradeCommands.Chosen(doc, $"SceneLight.{group.Verb}", rows, static row => row.Title).Bind(static row => row.Add(new()))))),
             ("Save", Saved(doc)),
             .. s_edits.Map(edit => (edit.Name, Selected(doc, edit).Bind(light => Placed(doc, edit, light)))),
             ("Edit", Selected(doc).Bind(light => run.Edit(Word("Edit"), Alone(State(doc), light.Id), static _ => [], [s_enabled, s_intensity, .. s_fields]))),

@@ -20,6 +20,19 @@ namespace Rasm.Imaging.Analysis;
 public sealed partial record LightingSetup {
     [Description("Form a saved setup takes in every host. A part, a gel or the whole can also stand there by the key of a stock one, or change it")]
     public static JsonTypeInfo<LightingSetup> Json => SetupJson.Info;
+
+    [Description("Every look under each name people ask for it by. A name that tells a side stands for the look with its key on that side")]
+    public static Seq<Preset<LightingSetup>> Named
+        => Presets.Bind(static look => {
+            bool right = look.Value.Lamps.Exists(static lamp => lamp.Role is LightRigRole.Key && lamp.Toward.X > 0f) != look.Value.Mirrored;
+            (Seq<string> across, Seq<string> own) = look.Synonyms.Partition(name => name.Split(' ').Contains(right ? "left" : "right", StringComparer.Ordinal));
+            return (look with { Synonyms = own }).Cons(across.Map(name => look with {
+                Key = name.Replace(' ', '_'),
+                Title = $"{char.ToUpperInvariant(name[0])}{name[1..]}",
+                Value = look.Value with { Mirrored = !look.Value.Mirrored },
+                Synonyms = [],
+            }));
+        }).Strict();
 }
 
 public sealed partial record LightGel {
@@ -173,7 +186,7 @@ file static class SetupJson {
     internal static JsonTypeInfo<LightingSetup> Info { get; } = (JsonTypeInfo<LightingSetup>)s_members
         .With(LightGel.Presets).With(LightRim.Presets).With(LightBlinds.Presets).With(LightDapples.Presets)
         .With(LightRigLamp.Presets).With(LightRigCard.Presets).With(LightSky.Presets).With(Studio.Presets)
-        .With(LightingSetup.Presets).GetTypeInfo(typeof(LightingSetup));
+        .With(LightingSetup.Named).GetTypeInfo(typeof(LightingSetup));
 
     extension(JsonSerializerOptions members) {
         private JsonSerializerOptions With<T>(Seq<Preset<T>> stock) where T : class {

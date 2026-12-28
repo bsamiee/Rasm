@@ -782,6 +782,7 @@
     "Reference.Name": "Name of the setup",
     "Reference.Import": "Lighting setup to import",
     "Reference.Save": "File for the lighting setup",
+    "Reference.OtherSide": "Other side",
     "Notice.Queue.Start": "{frames, plural, one {# frame} other {# frames}} across {views, plural, one {# view} other {# views}}",
     "Notice.Queue.Omitted": "{view} was left out. {reason}",
     "Notice.Queue.Lacks": "{view} is finished without all its effects. {reason}",

@@ -4,6 +4,7 @@ using Darkroom.Output.Formats;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
@@ -20,22 +21,49 @@ using Rhino;
 
 namespace Darkroom;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("A setup a person can choose, under its name and the other words it is found by")]
+internal sealed record OfferedSetup(string Title, LightingSetup Setup) {
+    [Description("Its name without the place it is kept in")] internal string Name { get; init; } = Title;
+    internal bool Own { get; init; }
+    internal Seq<string> Terms { get; init; }
+
+    internal LightingSetup On(SetupSide side) => side.OtherSide ? Setup with { Mirrored = !Setup.Mirrored } : Setup;
+}
+
+[Description("Side of the subject a chosen setup stands on, that of its name or the other")]
+internal sealed record SetupSide(bool OtherSide = false) {
+    internal static string Caption => Wording.Write(LocalText.Culture, "Reference.OtherSide");
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class LightingSetups {
     private static PresetLibrary<LightingSetup> Saved { get; } =
         new("lighting-setups", LightingSetup.Json, PlugInSettings.Locations, IO.lift(static () => DarkroomPlugIn.Now)) {
-            Stock = LightingSetup.Presets.Map(static preset =>
-                new PresetEntry<LightingSetup>(ContentKeys.Of("lighting-setup", hash => hash.Text(preset.Key)).Id, preset.Title, preset.Value)).Strict(),
+            Stock = LightingSetup.Named.Map(static look => new PresetEntry<LightingSetup>(IdOf(look), look.Title, look.Value)).Strict(),
         };
 
+    private static readonly HashMap<Guid, Seq<string>> s_terms = toHashMap(LightingSetup.Named.Map(static look => (IdOf(look), look.Synonyms)));
+
+    private static Guid IdOf(Preset<LightingSetup> look) => ContentKeys.Of("lighting-setup", hash => hash.Text(look.Key)).Id;
+
     [Description("Every setup a model can be lit by, one's own and the stock ones, each under the name a person picks it by")]
-    internal static IO<Seq<(string Title, LightingSetup Setup, bool Own)>> Offered(RhinoDoc doc)
-        => Saved.Of(Some(doc)).Read.Map(static setups => setups.Choose(static setup => setup.Value.ToOption().Map(held => (Named(setup), held, Writable(setup)))).Strict());
+    internal static IO<Seq<OfferedSetup>> Offered(RhinoDoc doc)
+        => Saved.Of(Some(doc)).Read.Map(static setups => setups.Choose(static setup => setup.Value.ToOption().Map(held => new OfferedSetup(Named(setup), held) {
+            Name = setup.Name, Own = setup.Location.IsSome, Terms = s_terms.Find(setup.Id).IfNone([]),
+        })).Strict());
+
+    [Description("Asks for one of the items, with a switch beside them that stands a setup on the other side of its subject")]
+    internal static IO<(T Item, SetupSide Side)> Sided<T>(RhinoDoc doc, string prompt, Seq<T> items, Func<T, string> named) where T : notnull
+        => new Stages<SetupSide, (T Item, SetupSide Side)>(new(), side => Prompt.Choose(Wording.Write(LocalText.Culture, prompt), items, named)
+            .Bind(item => IO.pure(Next.Done<SetupSide, (T Item, SetupSide Side)>((item, side)))) with { TransparentCommands = false }) {
+            Properties = static _ => [Property.Of(static (SetupSide side) => side.OtherSide) with { Name = SetupSide.Caption }],
+        }.Ask(doc);
 
     internal static CommandDefinition Command { get; } = new("DarkroomReference", static run => GradeCommands.Worked(run, "Command.Reference",
-        ("Picture", Choosing(run, static _ => true, static (command, setup) => IO.lift(setup.Value)
-            .Bind(lighting => new OutputExport.Reference(setup.Name, lighting).Run(command.Document)))),
+        ("Picture", Standing(run, static (command, name, lighting) => new OutputExport.Reference(name, lighting).Run(command.Document))),
         ("FromPhotograph", from file in GradeCommands.Filed(run.Document, FileChoice.Open, "Reference.Photograph", "Reference.Photograph", [.. PictureFile.Extensions])
                            from picture in PictureFile.Read(file.To())
                            from lamps in Counted(run.Document, "Reference.Lamps", 8, 3)
@@ -50,11 +78,11 @@ internal static class LightingSetups {
                    from place in Placed(run.Document)
                    from kept in Kept(run.Document, Path.GetFileNameWithoutExtension(file.To()), said => Saved.Import(Some(run.Document), file, place, Some(said)))
                    select kept),
-        ("Export", Choosing(run, static _ => true, static (command, setup) => IO.lift(setup.Value).Bind(lighting =>
-            Setup(command.Document, FileChoice.Save, "Reference.Save").Bind(file => FilePublication.Write(file, lighting, LightingSetup.Json))))),
-        ("Rename", Choosing(run, Writable, static (command, setup) => GradeCommands.Named(command.Document, Some(setup.Name), "Reference.Name")
+        ("Export", Standing(run, static (command, _, lighting) =>
+            Setup(command.Document, FileChoice.Save, "Reference.Save").Bind(file => FilePublication.Write(file, lighting, LightingSetup.Json)))),
+        ("Rename", Choosing(run, static (command, setup) => GradeCommands.Named(command.Document, Some(setup.Name), "Reference.Name")
             .Bind(name => Kept(command.Document, name, said => Saved.Save(Some(command.Document), setup with { Name = name }, Some(said)))))),
-        ("Delete", Choosing(run, Writable, static (command, setup) => {
+        ("Delete", Choosing(run, static (command, setup) => {
             string said = Said("Undo.Reference.Deleted", setup.Name);
             return Saved.Delete(Some(command.Document), setup, Some(said)) >> Notice.Tell(said);
         })))) { Refusal = GradeCommands.Refused };
@@ -74,15 +102,19 @@ internal static class LightingSetups {
 
     // --- [CHOICES]
 
-    private static IO<Unit> Choosing(CommandRun run, Func<PresetEntry<LightingSetup>, bool> offered, Func<CommandRun, PresetEntry<LightingSetup>, IO<Unit>> act)
+    private static IO<Unit> Standing(CommandRun run, Func<CommandRun, string, LightingSetup, IO<Unit>> act)
+        => from setups in Offered(run.Document)
+           from held in Sided(run.Document, "Command.WhichReference", setups, static setup => setup.Title)
+           from done in act(run, held.Item.Name, held.Item.On(held.Side))
+           select done;
+
+    private static IO<Unit> Choosing(CommandRun run, Func<CommandRun, PresetEntry<LightingSetup>, IO<Unit>> act)
         => from setups in Saved.Of(Some(run.Document)).Read
-           from setup in GradeCommands.Chosen(run.Document, "Command.WhichReference", setups.Filter(offered), Named)
+           from setup in GradeCommands.Chosen(run.Document, "Command.WhichReference", setups.Filter(static setup => setup.Location.IsSome), Named)
            from done in act(run, setup)
            select done;
 
     private static string Named(PresetEntry<LightingSetup> setup) => setup.Location.IsSome ? GradeCommands.Placed(setup.Name, setup.Location) : setup.Name;
-
-    private static bool Writable(PresetEntry<LightingSetup> setup) => setup.Location.IsSome;
 
     private static IO<PresetLocation> Placed(RhinoDoc doc)
         => from locations in PlugInSettings.Locations.Read
