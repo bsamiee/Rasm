@@ -15,7 +15,7 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.mahak.rendering.drawings import Drawing
-from rasm.mahak.rendering.shaders import Shaders
+from rasm.mahak.rendering.shaders import LIMITS, Shaders
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.sources import Lookup, Provenance, Route
 from rasm.rasters.color.processors import REC709_SCENE
@@ -169,8 +169,8 @@ def printed(design: Print, source: Shaders, subject: str, /) -> Outcome[Drawing]
     def given(picture: Picture, /) -> Outcome[tuple[str, NDArray[numpy.float16]]]:
         return design.lookup.found(picture.file).bind(lambda path: combined(file_hash(path), picture.read(path)).map(lambda digest, plane: (f"{picture.file} {digest.hex()[:12]}", plane)))
 
-    def drawing(listing: bytes, stated: str, read: tuple[tuple[tuple[str, NDArray[numpy.float16]], ...], ...], /) -> Drawing:
-        library = {name: content for host in HOSTS for name, content in source.sources(host).items()}
+    def drawing(listing: bytes, stated: str, limits: bytes, read: tuple[tuple[tuple[str, NDArray[numpy.float16]], ...], ...], /) -> Drawing:
+        library = {**reached, LIMITS: limits}
         planes = tuple(tuple(plane for _, plane in pictures) for pictures in read)
         rows = ", ".join(sheet.row(at, own) for at, (sheet, own) in enumerate(zip(held, planes, strict=True)))
         files = {
@@ -193,7 +193,8 @@ def printed(design: Print, source: Shaders, subject: str, /) -> Outcome[Drawing]
         )
         return Drawing(name=name, provenance=origin, files=files, bounds=held[-1].size)
 
-    return combined(source.channels, looks(), completed(completed(map(given, sheet.pictures)) for sheet in held)).map(drawing)
+    reached = {name: content for host in HOSTS for name, content in source.sources(host).items()}
+    return combined(source.channels, looks(), source.limits(reached), completed(completed(map(given, sheet.pictures)) for sheet in held)).map(drawing)
 
 
 def sheets(stages: Sequence[Mapping[str, object]], before: tuple[Sheet, ...] = (), face: tuple[float, float] | None = None, /) -> tuple[Sheet, ...]:

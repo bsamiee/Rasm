@@ -1,6 +1,6 @@
 """Shader source of one revision, with the files a worker compiles for a press."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import ExitStack
 from functools import cached_property, partial
 import io
@@ -22,6 +22,7 @@ from rasm.records.iterables import reachable
 # --- [VALUES] ---------------------------------------------------------------------------
 
 EMULATION: Final = Path("graphics/emulation")
+LIMITS: Final = "limits.cpp"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -68,8 +69,13 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         enter, place = ((), self.folder) if shutil.which("flakenv") is None else (("flakenv", "exec", "--dev-shell", "default", "--", "env", f"--chdir={self.folder}"), self.source)
         return ran(*enter, *command, folder=place).map_error(lambda faults: Fault.of(Reason.INVALID, "design", faults[0].cause))
 
-    def listed(self, out: Path, *headers: Path) -> Outcome[bytes]:
-        """Lists the records some headers state, or the presets beside them as constants."""
+    def limits(self, files: Iterable[str], /) -> Outcome[bytes]:
+        """Writes the unit that states the limits of every record the headers among some files declare, which the hosts hold a request against."""
+        unit, headers = self.folder / LIMITS, (name for name in files if name.endswith(".h") and not Path(name).is_relative_to(EMULATION))
+        return self.listed(unit, ";".join(headers)).map(lambda _: unit.read_bytes())
+
+    def listed(self, out: Path, *headers: Path | str) -> Outcome[bytes]:
+        """Lists the records some headers state, or as code the presets beside them or their limits, by the ending of `out`."""
         return self.run("bash", self.folder / "data/parameters/listing/listing.sh", out, ".", *headers)
 
 
