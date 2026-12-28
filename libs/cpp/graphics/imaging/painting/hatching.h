@@ -27,7 +27,8 @@ typedef struct SUBJECT(pattern) Hatch_layer {
     float pitch PARAMETER(parameter_unit_one, 0.05F, 256.0F, "Distance between strokes along a row, in spacings. Below their length strokes overlap");
     float stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of each row along the last, in strokes");
     float angle PARAMETER(
-        parameter_unit_radian, -INFINITY, INFINITY, "Direction of the rows from the form, 0 along it and a quarter turn around it. Half a turn more starts every stroke at its other end") USUAL(-3.1415927F, 3.1415927F);
+        parameter_unit_radian, -INFINITY, INFINITY, "Direction of the rows from the form, 0 along it and a quarter turn around it. Half a turn more starts every stroke at its other end")
+        USUAL(-3.1415927F, 3.1415927F);
     packed_float2 crowding MEANING("Share of the tone rows and strokes take by moving closer, 0 for an even distance");
     float phase PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of the rows in spacings. At 0.5 they lie in the gaps of a layer with the same rows");
     uint32_t counted PARAMETER(parameter_unit_one,

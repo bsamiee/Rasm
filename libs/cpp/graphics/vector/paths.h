@@ -82,7 +82,8 @@ typedef struct SUBJECT(form) vector_width {
 
 typedef struct SUBJECT(form) vector_nib {
     float flattening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which the pen is narrower one way than the other, 0 for a round pen and 1 for an edge") USUAL(0.0F, 0.95F);
-    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of its broad side, held to the page however the path turns, and to the screen on a ribbon") USUAL(-3.1415927F, 3.1415927F);
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of its broad side, held to the page however the path turns, and to the screen on a ribbon")
+        USUAL(-3.1415927F, 3.1415927F);
 } vector_nib;
 
 typedef struct SUBJECT(form) vector_end {

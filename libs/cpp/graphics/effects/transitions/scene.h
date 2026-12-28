@@ -121,7 +121,8 @@ typedef struct SUBJECT(motion) effect_transition_camera {
 typedef struct SUBJECT(motion) effect_transition_wipe {
     simd_float2 center PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Point the wipe grows from, in shares of the frame");
     simd_float2 modes PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Half waves of a standing wave across and down the short side. Above 0 the wipe gathers on its still lines");
-    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading of the first side, and the ray a turn starts from where its center lies inside the frame") USUAL(-3.1415927F, 3.1415927F);
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading of the first side, and the ray a turn starts from where its center lies inside the frame")
+        USUAL(-3.1415927F, 3.1415927F);
     float corners PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Sides of the outline that grows. 0 is a circle, 1 a straight edge, 2 a slit, 4 a diamond or a square");
     float inset PARAMETER(parameter_unit_one, 0.0F, 0.95F, "How far those sides draw in to a star");
     float winding PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of the wipe that runs around the center. 0 closes in, 1 sweeps like a clock, less winds a spiral, below 0 turns back");

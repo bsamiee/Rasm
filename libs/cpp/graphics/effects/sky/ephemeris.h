@@ -41,8 +41,8 @@ PRESET effect_sky_place effect_sky_place_standard = {.pressure = 101000.0F, .tem
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Sun, moon and stars as they stand over a place at a time, within 0.02 degrees from 1900 to 2100, with y up") effect_sky_bodies
-    effect_sky_bodies_read(const effect_sky_place* place);
+[[gnu::nothrow]] MEANING("Sun, moon and stars as they stand over a place at a time, within 0.02 degrees from 1900 to 2100, with y up") effect_sky_bodies effect_sky_bodies_read(
+    const effect_sky_place* place);
 
 #pragma clang assume_nonnull end
 

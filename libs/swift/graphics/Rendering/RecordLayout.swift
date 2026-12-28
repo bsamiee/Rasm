@@ -74,12 +74,8 @@ public struct RecordLayout: Equatable, Sendable {
         @unsafe fileprivate func hold(in record: UnsafeMutableRawBufferPointer) -> Double? {
             let value = unsafe value(in: UnsafeRawBufferPointer(record))
             let held = min(max(value, limits.lowerBound), limits.upperBound)
-            switch held == value {
-            case true: return nil
-            case false:
-                unsafe store(held, in: record)
-                return abs(value - held) <= abs(held) * 0x1p-22 ? nil : shown(value)
-            }
+            unsafe store(held, in: record)
+            return held == value || abs(value - held) <= abs(held) * 0x1p-22 ? nil : shown(value)
         }
     }
 
