@@ -109,10 +109,10 @@ public sealed record FrameLayers {
             bool depth = channel == RenderGuide.Depth.Channel;
             return from position in Conversions.Present(Position && depth, part.Window).Traverse(area => full.Cropped(area).Bind(static view => view.Imaging)).As()
                    from mattes in role.Traverse(guide => Naming.Mattes(guide.Plane, plane, identities)).As()
-                   select Seq((FrameLayerKind.Sample, sample))
-                       + Conversions.Present(depth, FrameLayerKind.InverseDepth).Map(kind => (kind, Naming.InverseDepth(plane))).ToSeq()
-                       + position.Map(camera => (FrameLayerKind.Position, Naming.Position(plane, camera))).ToSeq()
-                       + mattes.IfNone([]).Map(static matte => (FrameLayerKind.Matte, matte));
+                   select Seq((Kind: FrameLayerKind.Sample, Layer: sample))
+                       + Conversions.Present(depth, FrameLayerKind.InverseDepth).Map(kind => (Kind: kind, Layer: Naming.InverseDepth(plane))).ToSeq()
+                       + position.Map(camera => (Kind: FrameLayerKind.Position, Layer: Naming.Position(plane, camera))).ToSeq()
+                       + mattes.IfNone([]).Map(static matte => (Kind: FrameLayerKind.Matte, Layer: matte));
         }
     }
 
