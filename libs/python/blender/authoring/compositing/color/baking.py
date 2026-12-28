@@ -1,7 +1,7 @@
 """Effects that color each pixel by itself as one transform, and the commands that write LUT files."""
 
-from collections.abc import Generator, Hashable, Iterable
-from contextlib import contextmanager, ExitStack
+from collections.abc import Hashable, Iterable
+from contextlib import ExitStack
 from functools import cached_property, partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -276,19 +276,6 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [STRIPS]
 
-    @contextmanager
-    def staged(self, addon: Addon) -> Generator[Outcome[bpy.types.Scene]]:
-        """Owns a marked runtime scene, removed on exit on every path."""
-        built = self.lattices.acquire(addon.manifest.id, lambda: bpy_call("LUT Lattice", bpy.data.scenes.new, "LUT Lattice"))
-        with ExitStack() as scope:
-            match built:
-                case Ok(scene):
-                    scope.callback(bpy.data.scenes.remove, scene)
-                    scope.enter_context(private(scene))
-                case Error():
-                    pass
-            yield built
-
     def sequenced(self, call: Call[LutFile], active: bpy.types.Strip, space: str) -> Outcome[OperatorResult]:
         """Samples strip modifiers in one sequencer render over their native space."""
         config = PyOpenColorIO.GetCurrentConfig()
@@ -319,20 +306,23 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case strip, _:
                     return Error(Fault.of(Reason.ABSENT, strip, member="colorspace_settings"))
 
-        def rendered(folder: Path, scene: bpy.types.Scene, plane: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
+        def rendered(scene: bpy.types.Scene, plane: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
             height, width = plane.shape[:2]
-            return (
-                ImageFile(pixels=plane, colorspace=space)
-                .written(folder / "nodes.exr", Storage(), {}, config)
-                .bind(partial(arranged, scene, folder / "look", (width, height)))
-                .bind(lambda _: call_operator(bpy.ops.render.render, {"scene": scene.name, "animation": True}))
-                .bind(lambda _: read_file(Path(scene.render.frame_path(frame=scene.frame_start)), config, channels=(0, 1, 2)))
-                .bind(lambda look: converted(config, PyOpenColorIO.ColorSpaceTransform(src=look.colorspace, dst=space), look.pixels))
-            )
+            with private(scene):
+                return (
+                    ImageFile(pixels=plane, colorspace=space)
+                    .written(folder / "nodes.exr", Storage(), {}, config)
+                    .bind(partial(arranged, scene, folder / "look", (width, height)))
+                    .bind(lambda _: call_operator(bpy.ops.render.render, {"scene": scene.name, "animation": True}))
+                    .bind(lambda _: read_file(Path(scene.render.frame_path(frame=scene.frame_start)), config, channels=(0, 1, 2)))
+                    .bind(lambda look: converted(config, PyOpenColorIO.ColorSpaceTransform(src=look.colorspace, dst=space), look.pixels))
+                )
 
         lattice = LatticeFields.lattice(call.properties)
-        with self.staged(call.addon) as built, TemporaryDirectory(dir=bpy.app.tempdir or None) as folder:
-            return built.bind(lambda scene: lattice.samples().bind(partial(rendered, Path(folder), scene))).map(lattice.transform).bind(partial(_written, call))
+        with ExitStack() as scope:
+            folder = Path(scope.enter_context(TemporaryDirectory(dir=bpy.app.tempdir or None)))
+            built = self.lattices.acquire(call.addon.manifest.id, lambda: bpy_call("LUT Lattice", bpy.data.scenes.new, "LUT Lattice"), scope=scope)
+            return combined(built, lattice.samples()).bind(rendered).map(lattice.transform).bind(partial(_written, call))
 
     def bake_strip(self, call: Call[LutFile]) -> Outcome[OperatorResult]:
         """Bake active strip modifiers in sequencer space."""

@@ -107,30 +107,18 @@ class Proxy(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return self.file.fitted((side, side)).map(lambda file: msgspec.structs.replace(self, file=file, data=msgspec.structs.replace(self.data, shape=(file.header.height, file.header.width))))
 
     def cropped(self, side: int, crop: Rectangle | None, /) -> Self:
-        """Extracts a 1:1 native-resolution pixel crop (`EffectScale.FINE`) centered on `crop` without downscaling."""
-        height, width = self.file.pixels.shape[:2]
-        crop_w = max(1, min(side, width))
-        crop_h = max(1, min(side, height))
-        cx, cy = (0.5, 0.5) if crop is None else ((crop.left + crop.right) * 0.5, (crop.bottom + crop.top) * 0.5)
-        x0 = max(0, min(width - crop_w, round(cx * width - crop_w * 0.5)))
-        y0 = max(0, min(height - crop_h, round((1.0 - cy) * height - crop_h * 0.5)))
-        sub = numpy.ascontiguousarray(self.file.pixels[y0 : y0 + crop_h, x0 : x0 + crop_w], dtype=numpy.float32)
-        bounds = self.data.bounds
-        span_x = bounds.right - bounds.left
-        span_y = bounds.top - bounds.bottom
-        sub_bounds = Rectangle(
-            left=bounds.left + (x0 / width) * span_x,
-            right=bounds.left + ((x0 + crop_w) / width) * span_x,
-            top=bounds.top - (y0 / height) * span_y,
-            bottom=bounds.top - ((y0 + crop_h) / height) * span_y,
-        )
-        cropped_header = OpenImageIO.ImageSpec(self.file.header)
-        cropped_header.width = crop_w
-        cropped_header.height = crop_h
-        cropped_header.full_width = crop_w
-        cropped_header.full_height = crop_h
-        sub_file = ImageFile(pixels=sub, colorspace=self.file.colorspace, header=cropped_header)
-        return msgspec.structs.replace(self, file=sub_file, data=Raster(bounds=sub_bounds, shape=(crop_h, crop_w)))
+        """Cuts out pixels at full size (`EffectScale.FINE`), centered on `crop` or on the picture."""
+        (height, width), about, bounds = self.file.pixels.shape[:2], crop or Rectangle(), self.data.bounds
+        wide, high = min(side, width), min(side, height)
+        left = max(0, min(width - wide, round((about.left + about.right) * 0.5 * width - wide * 0.5)))
+        top = max(0, min(height - high, round((1.0 - (about.bottom + about.top) * 0.5) * height - high * 0.5)))
+        across, down = (bounds.right - bounds.left) / width, (bounds.top - bounds.bottom) / height
+        header = OpenImageIO.ImageSpec(self.file.header)
+        header.width = header.full_width = wide
+        header.height = header.full_height = high
+        file = msgspec.structs.replace(self.file, pixels=numpy.ascontiguousarray(self.file.pixels[top : top + high, left : left + wide]), header=header)
+        cut = Rectangle(left=bounds.left + left * across, right=bounds.left + (left + wide) * across, top=bounds.top - top * down, bottom=bounds.top - (top + high) * down)
+        return msgspec.structs.replace(self, file=file, data=Raster(bounds=cut, shape=(high, wide)))
 
     def prepared(self, config: PyOpenColorIO.Config, side: int, scale: EffectScale, crop: Rectangle | None, /) -> Outcome[Self]:
         """Converts the picture to scene-linear light, and fits it inside `side` or crops it at full size."""

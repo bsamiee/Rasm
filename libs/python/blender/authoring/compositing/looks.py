@@ -152,14 +152,14 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             layers = () if look.stack is None else look.stack.walked()
             paths = dict.fromkeys((*(path for entry in look.entries for path in file_fields(entry.record).values()), *(path for layer in layers for path in picture_file(layer))))
             files = accumulated(read_bytes(Path(bpy.path.abspath(path))) for path in paths).map(lambda found: dict(zip(paths, found, strict=True)))
-            view = Ok(None) if self.forms(look) else Snapshot.capture(scene.view_settings).map(lambda found: SavedView(display=scene.display_settings.display_device, settings=found))
+            view = (
+                Ok(None)
+                if self.chain.catalog.forms(look.entries)
+                else Snapshot.capture(scene.view_settings).map(lambda found: SavedView(display=scene.display_settings.display_device, settings=found))
+            )
             return combined(files, view).map(lambda found, shown: LookFile(look=Look.of(look), files=found, view=shown))
 
         return SceneLook.read(self.chain.commands.on(addon, scene)).bind(joined)
-
-    def forms(self, look: SceneLook, /) -> bool:
-        """Whether an effect of the look forms the picture for a display, in place of the scene's own view."""
-        return self.chain.catalog.forms(look.entries)
 
     def give(self, addon: Addon, scene: bpy.types.Scene, file: LookFile, /) -> Outcome[None]:
         """Gives a scene the look of a file in place of its own, or leaves it as it was when a step fails."""
@@ -200,7 +200,7 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             sampled = partial(tiles.preview.sampled, addon, scene, owners, place=partial(tiles.place_plan, plan, has_input=True))
 
             def formed(values: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
-                return Ok(values) if self.forms(look) else view.form(config, values, space)
+                return Ok(values) if self.chain.catalog.forms(look.entries) else view.form(config, values, space)
 
             def described(table: PyOpenColorIO.GroupTransform) -> PyOpenColorIO.GroupTransform:
                 metadata = table.getFormatMetadata()
@@ -210,7 +210,7 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     ("Description", f"Effects in the table: {', '.join(titles) or 'none'}"),
                     *((("Description", f"Effects left out: {', '.join(left)}"),) if left else ()),
                     ("InputDescriptor", space.name),
-                    ("OutputDescriptor", view.display if self.forms(look) else f"{view.display}, {view.view}"),
+                    ("OutputDescriptor", view.display if self.chain.catalog.forms(look.entries) else f"{view.display}, {view.view}"),
                     ("Info", ""),
                 ):
                     metadata.addChildElement(element, text)

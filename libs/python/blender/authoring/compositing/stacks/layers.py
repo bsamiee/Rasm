@@ -461,12 +461,12 @@ def filled(stack: LayerStack, held: Mapping[Identifier, Value | EditorSettings],
             matte,
             combined(flag(layer.key), flag(effects_key(layer))).outcome,
         ).map(
-            lambda read, effects, placement, blend, track, flags: StackLayer(
-                key=layer.key, name=layer.name, source=read, _effects=effects, placement=placement, blend=blend, matte=track, visible=flags[0], use_effects=flags[1], solo=layer.solo
+            lambda read, effects, placement, blend, track, flags: msgspec.structs.replace(
+                layer, source=read, _effects=effects, placement=placement, blend=blend, matte=track, visible=flags[0], use_effects=flags[1]
             )
         )
 
-    return accumulated(map(decoded, stack.layers)).map(lambda layers: msgspec.structs.replace(stack, _layers=layers)) if stack.layers else Ok(stack)
+    return accumulated(map(decoded, stack.layers)).map(lambda layers: msgspec.structs.replace(stack, _layers=layers))
 
 
 def stored(content: LayerStack | StackLayer | Entry, /, *, keyed: bool = False) -> object:

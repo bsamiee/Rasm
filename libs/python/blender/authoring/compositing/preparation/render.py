@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
 import numpy
@@ -41,7 +41,7 @@ from rasm.rasters.files.images import emitted, Subimage
 from rasm.rasters.files.multilayer import Layer, Multilayer
 from rasm.rasters.frames import Raster, Rectangle
 from rasm.rasters.sampling.integration import Estimate, Precision
-from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
 from rasm.records.transactions import unwrap
@@ -66,7 +66,7 @@ class _StagedJob:
         """Collect the scene, precision and any grids it states for a staged render, and what finds the effects a frame prepares."""
         self.targets = targets
         self.staging = StagedScene(scene, namespace)
-        self.inputs = PreparedStages(self.staging, precision, option.of_optional(rasters))
+        self.inputs = PreparedStages(self.staging, precision, rasters)
         self.passes: dict[tuple[int, int], ScenePasses] = {}
         self.prepared: dict[int, tuple[Authored, ...]] = {}
 
@@ -77,7 +77,7 @@ class _StagedJob:
 
     def held_passes(self, source: bpy.types.Scene, frame: int) -> Outcome[ScenePasses]:
         """Returns the passes already read for a frame."""
-        return option.of_optional(self.passes.get((frame, source.session_uid))).to_result_with(lambda: Fault.of(Reason.ABSENT, source, frame, member="finished passes"))
+        return present(source, f"finished passes of frame {frame}", self.passes.get((frame, source.session_uid)))
 
     def selected(self, scene: bpy.types.Scene) -> Outcome[None]:
         """Assigns the current frame's prepared groups and inputs from `frame_change_pre` only while `use_lock_interface` protects main-thread state."""
@@ -215,7 +215,7 @@ class PreparedStages:
 
     __slots__ = ("images", "precision", "rasters", "staging", "states")
 
-    def __init__(self, staging: StagedScene, precision: Precision, rasters: Option[tuple[Raster, Raster]]) -> None:
+    def __init__(self, staging: StagedScene, precision: Precision, rasters: tuple[Raster, Raster] | None) -> None:
         """Keep the input rasters and preparation state for this scene."""
         self.staging, self.precision, self.rasters = staging, precision, rasters
         self.images: dict[SceneFrame, list[bpy.types.Image]] = {}
@@ -270,7 +270,7 @@ class PreparedStages:
                             left=source.left + region.left * factor, bottom=source.bottom + region.bottom * factor, right=source.left + region.right * factor, top=source.bottom + region.top * factor
                         )
 
-                    covered = self.rasters.map(lambda pair: projected(pair[0].bounds)).default_value(region)
+                    covered = region if self.rasters is None else projected(self.rasters[0].bounds)
                     rasters = (Raster(bounds=covered, shape=(spec.height, spec.width)), camera)
                     stage = Stage(
                         namespace=namespace, name=place, config=self.staging.config, image=image, rasters=rasters, scene=evaluated, precision=self.precision, state=self.states.get((place, name))
@@ -288,12 +288,7 @@ class PreparedStages:
 
                     return held.map(lambda found: (name, stateless(found), rasters))
 
-                bounds = (
-                    option
-                    .of_optional(by_view.get(name))
-                    .to_result_with(partial(Fault.of, Reason.ABSENT, geometry.path, name, member="bounds"))
-                    .bind(lambda metadata: geometry.plane(metadata, ("R", "G", "B", "A")))
-                )
+                bounds = present(geometry.path, f"bounds of view {name!r}", by_view.get(name)).bind(lambda metadata: geometry.plane(metadata, ("R", "G", "B", "A")))
                 return combined(checked(OpenImageIO.ImageBuf(str(path), layer.part, 0)), bounds).bind(prepared)
 
             return accumulated(map(view, file.layers)).bind(lambda found: self.published(prepared_path, target, owner, found))
@@ -331,9 +326,9 @@ class PreparedStages:
             seq.iter(release)(tree for tree in nested((group,)) if tree.is_runtime_data)
             return group
 
-        def grouped_tree(image: Option[bpy.types.Image]) -> Outcome[bpy.types.NodeTree]:
+        def grouped_tree(image: bpy.types.Image | None) -> Outcome[bpy.types.NodeTree]:
             def view(name: str, buffer: OpenImageIO.ImageBuf | None, rasters: tuple[Raster, Raster]) -> Outcome[NodeGroup]:
-                shown = None if buffer is None else image.map(IdName.of).to_optional()
+                shown = None if buffer is None or image is None else IdName.of(image)
                 context = GroupContext(scene=self.staging.scene, namespace=namespace, config=self.staging.config, rasters=rasters, image=shown)
                 return effect_group(effect, structure, context).map(
                     lambda group: msgspec.structs.replace(group, key=f"{group.key}_{name}", name=f"{group.name} {name}", single=False, saved=Persistence.RUNTIME)
@@ -369,7 +364,8 @@ class PreparedStages:
             )
             return wrote.bind(lambda _: Authored.of(target.entry))
 
-        return (self.image(path, images).map(Some) if images else Ok(NOTHING)).bind(grouped_tree).bind(placed)
+        shown: Outcome[bpy.types.Image | None] = self.image(path, images) if images else Ok(None)
+        return shown.bind(grouped_tree).bind(placed)
 
     def freed(self, scene: bpy.types.Scene) -> Outcome[None]:
         """Releases decoded staged buffers while keeping their EXR sources available."""

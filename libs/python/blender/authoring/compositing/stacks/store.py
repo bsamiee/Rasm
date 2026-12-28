@@ -431,14 +431,13 @@ class SceneStacks(msgspec.Struct, frozen=True, dict=True):
         Returns:
             Whether anything changed, or a fault that leaves the scene as it was.
         """
+
+        def flagged(changed: bool) -> Outcome[bool]:  # ruff: ignore[boolean-annotated-positional-parameter]
+            return Ok(changed) if enables is None else self.find().bind(lambda held: Enabled.write(held.owner, enables, scope=rollback)).map(lambda ran: changed or ran)
+
         with ExitStack() as rollback:
             wrote = self.find().map(lambda held: held.write(stack, scope=rollback)).default_with(lambda _: self.add(stack, files=files, scope=rollback).map(lambda _: True))
-            flagged = (
-                wrote
-                if enables is None
-                else combined(wrote, wrote.bind(lambda _: self.find())).bind(lambda changed, held: Enabled.write(held.owner, enables, scope=rollback).map(lambda ran: changed or ran))
-            )
-            return commit(flagged, rollback, scope)
+            return commit(wrote.bind(flagged), rollback, scope)
 
     def switch(self, name: str, /, *, scope: ExitStack | None = None) -> Outcome[bool]:
         """Runs a stack in place of the one that runs now, answering whether another one did."""
