@@ -485,12 +485,10 @@ MEANING("Steps the cuts, lanes or spots of a tool come round at. A set of cuts a
     const auto stroked = [&]() -> Pattern_steps { return {float2(cut.stroke, 0.0F), float2(0.0F, cut.feed), lay.direction}; };
     const auto arced = [&]() -> Pattern_steps { return set > 0.0F ? Pattern_steps{float2(set, 0.0F), float2(0.0F, lane), lay.direction} : single(lane); };
     const auto ruled = [&]() -> Pattern_steps { return set * cut.crossing > 0.0F ? crossed() : set * cut.stroke > 0.0F ? stroked() : single(set); };
-    return lay.spot > 0.0F ? Pattern_steps{float2(lay.pitch, 0.0F), float2(0.0F, lay.pitch), 0.0F} : lay.sweep > 0.0F ? arced() : ruled();
+    return lay.spot > 0.0F ? grid_steps(float2(lay.pitch)) : lay.sweep > 0.0F ? arced() : ruled();
 }
 
-inline auto material_tool_marks::steps() const -> Pattern_steps {
-    return share <= 0.0F ? Pattern_steps{} : lay.path.waypoints.count > 0U ? Pattern_steps{float2(lay.path.period.x, 0.0F), float2(0.0F, lay.path.period.y), 0.0F} : tool_steps(cut, lay);
-}
+inline auto material_tool_marks::steps() const -> Pattern_steps { return share <= 0.0F ? Pattern_steps{} : lay.path.waypoints.count > 0U ? grid_steps(float2(lay.path.period)) : tool_steps(cut, lay); }
 
 [[gnu::always_inline]] inline auto material_tool_marks::drawn(const Surface_location at, const float beside) const -> Drawn_stroke {
     const auto taken = [&](const Dual<2> load) { return cut.feed > 0.0F ? cut.opened(load * depth()) : Dual<2>(0.5F * grit.pad); };
