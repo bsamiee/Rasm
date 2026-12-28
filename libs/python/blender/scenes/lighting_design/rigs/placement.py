@@ -1,33 +1,33 @@
-"""Rigs in lux and stops, those that follow the light in a picture and the stock ones by name, and their placement around a target in meters and watts."""
+"""Rigs in lux and stops, those that follow the light in a picture, and their placement around a target in meters and watts."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable
 from functools import partial
 from itertools import islice
 import math
 import sys
-from types import MappingProxyType
-from typing import Annotated, Any, Final, Self
+from typing import Annotated, Final, Literal, Self
 
 from expression import Ok
 from expression.extra.result import catch
 import msgspec
 import numpy
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 import PyOpenColorIO
 
-from rasm.lighting_design.references.setups import LOOKS, named_looks
-from rasm.lighting_design.rigs.emitters import Angle, Area, Card, Light, LightRole, Point, Radii, Spot, Sun
-from rasm.lighting_design.rigs.skies import CLEAR_HAZE, ClearSky, Haze, LIGHT_RIGS, OvercastSky, PhotographedSky, Sky, SkyPicture
+from rasm.lighting_design.rigs.emitters import Angle, Area, Card, Emitter, Light, LightRole, Point, Radii, Spot, Sun
+from rasm.lighting_design.rigs.skies import CLEAR_HAZE, ClearSky, Haze, OvercastSky, PhotographedSky, Sky, SkyPicture
+from rasm.lighting_design.rigs.stated import shining, StatedLamp, StatedRig, StatedRoom
 from rasm.rasters.analysis.lighting import LightingReading
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, Rgb
 from rasm.rasters.color.processors import luma, WorkingSpace
 from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
-from rasm.records.fields import Count, NonNegative, Positive
+from rasm.records.fields import Count, NonNegative, Positive, Unit
 from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+BACKLIT: Final = math.log2(1.35)
 KEY_SIZE: Final = math.radians(17.0)
 LUMENS_PER_WATT: Final = 683.0
 
@@ -86,6 +86,22 @@ class Rig(Case, frozen=True, kw_only=True):
     sky: Sky | None = None
     cards: tuple[Card, ...] = ()
 
+    @staticmethod
+    def of(stated: StatedRig, /) -> "Rig":
+        """Returns a rig in the form every host saves, with its lamps for the slope and the rim of its picture. A room it states by its light is an even sky."""
+        (level, _), sky, room = stated.open, stated.sky, stated.room
+        match room, sky.kind:
+            case _, "clear" if level:
+                held = sky.clear
+                around: Sky | None = msgspec.structs.replace(held, sun=held.sun.turned(0.0, side=stated.side), stops=math.log2(level), color=_level_color(sky.temperature, sky.gel.color))
+            case _, _ if level:
+                around = OvercastSky(horizon=sky.horizon, stops=math.log2(level), color=_level_color(0.0, sky.gel.color), temperature=sky.temperature or None)
+            case StatedRoom(sky=light), _ if any(light):
+                around = OvercastSky(horizon=1.0, stops=math.log2(float(numpy.asarray(light) @ BT709_RGB_TO_XYZ[1])), color=_level_color(0.0, light))
+            case _:
+                around = None
+        return _standing(stated, (*stated.lit, *stated.beside), around)
+
     @classmethod
     def measured(cls, key: PlacedLight, /, *others: PlacedLight) -> Self:
         """Returns the rig of measured lamps at the lux the key delivers, every other lamp in stops against it."""
@@ -138,10 +154,11 @@ class Rig(Case, frozen=True, kw_only=True):
         """Whether its sky has a horizon, which lies level however a camera tilts."""
         return self.sky is not None and not (isinstance(self.sky, OvercastSky) and self.sky.horizon == 1.0)
 
-    def turned(self, angle: float, /) -> Self:
-        """Turns the lamps, cards and sky about the target's vertical, toward the camera's right."""
-        sky = self.sky if self.sky is None or self.sky.sun is None else msgspec.structs.replace(self.sky, sun=self.sky.sun.turned(angle))
-        return msgspec.structs.replace(self, lights=tuple(light.turned(angle) for light in self.lights), cards=tuple(card.turned(angle) for card in self.cards), sky=sky)
+    def turned(self, angle: float, /, *, side: Literal[-1, 1] = 1) -> Self:
+        """Turns the lamps, cards and sky about the target's vertical, toward the camera's right, from their places on the other side of the camera at a `side` of -1."""
+        sky = self.sky if self.sky is None or self.sky.sun is None else msgspec.structs.replace(self.sky, sun=self.sky.sun.turned(angle, side=side))
+        lights, cards = tuple(light.turned(angle, side=side) for light in self.lights), tuple(card.turned(angle, side=side) for card in self.cards)
+        return msgspec.structs.replace(self, lights=lights, cards=cards, sky=sky)
 
     def mirrored(self, view: Angle, /) -> Self:
         """Stands the first light where a level surface mirrors it into a view: a lamp there alone, a sun at the light of its new height, and a photographed sky turned, as its height is fixed."""
@@ -194,61 +211,88 @@ class Rig(Case, frozen=True, kw_only=True):
             return read.bind(lambda level: _finite(sky, "world radiance", lambda: self.illuminance / LUMENS_PER_WATT * math.exp2(sky.stops) / level))
 
         def placed(tints: tuple[Rgb, ...], _: float) -> Outcome[PlacedRig]:
-            lamps = accumulated(lit(msgspec.structs.replace(light, color=tint), self.distance * radius) for light, tint in zip(self.lights, tints))
+            lamps = accumulated(lit(msgspec.structs.replace(light, color=tint), (light.distance or self.distance) * radius) for light, tint in zip(self.lights, tints))
             sky = None if self.sky is None else msgspec.structs.replace(self.sky, color=tints[-1])
             strength = Ok(0.0) if sky is None else shown(sky)
             return combined(lamps, strength).map(lambda lights, watts: PlacedRig(radius=radius, lights=lights, cards=self.cards, sky=sky, strength=watts))
 
-        reach = _finite(self, "meters", lambda: max((self.distance, *(card.distance for card in self.cards))) * radius)
+        reach = _finite(self, "meters", lambda: max((self.distance, *(held.distance or 0.0 for held in (*self.lights, *self.cards)))) * radius)
         return combined(luma(config, working).bind(graded), reach).bind(placed)
 
 
 class Matched(Case, frozen=True, kw_only=True):
-    """Rig whose lamps and sky follow the light in a picture, up to `count` lamps in the order the rig states them.
+    """Rig whose lamps and sky follow the light in a picture, up to `count` lamps: those in a role of the rig in its order, then one for each further color.
 
-    A picture tells where its lights stood, their color and their stops against the key. `rig` states the rest: what stands in each role, how wide it is and how tight its grid, and stops over those of the picture. What it leaves out stays out.
-    Cards keep their angle to the key, and a lamp in a role no picture tells, such as a top light, stands as stated. `keeps_fill` holds the fill at its own stops over the key.
+    A picture tells where its lights stood, their color and their stops against the key. `rig` states the rest: what stands in each role, how wide and far away it is, and how many stops over the backlight its rim is. What it leaves out stays out.
+    Cards keep their angle to the key, and a lamp from above stands as stated. A further color comes from a lamp like that of the accent, or of the rim. `keeps_fill` is how far the fill stays at its own stops under the key, whatever the contrast of the picture.
     """
 
-    rig: Rig = Rig(
-        lights=(Light(size=KEY_SIZE), Light(role=LightRole.FILL, size=math.radians(44.0)), Light(role=LightRole.RIM, size=KEY_SIZE), Light(role=LightRole.ACCENT, size=KEY_SIZE)),
-        sky=OvercastSky(horizon=1.0),
-    )
+    rig: Rig = Rig(lights=(Light(size=KEY_SIZE), Light(role=LightRole.FILL, size=math.radians(44.0)), Light(role=LightRole.RIM, size=KEY_SIZE)), sky=OvercastSky(horizon=1.0))
     count: Count = 3
-    keeps_fill: bool = False
+    keeps_fill: Unit = 0.0
     tint: Rgb = (1.0, 1.0, 1.0)
+
+    @classmethod
+    def of(cls, stated: StatedRig, /) -> Self:
+        """Returns how a rig in the form every host saves follows a picture. The sun of its day is the key where no lamp is one."""
+        keyed = any(lamp.role is LightRole.KEY for lamp in stated.lamps)
+        lamps = stated.lit[len(stated.lit) - len(stated.lamps) if keyed else 0 :]
+        rig = _standing(stated, lamps, OvercastSky(horizon=stated.sky.horizon) if stated.sky.level else None)
+        return cls(rig=msgspec.structs.replace(rig, color_strength=1.0 - stated.keeps_color), keeps_fill=stated.keeps_fill, tint=stated.tint if any(stated.tint) else (1.0, 1.0, 1.0))
 
     def arrange(self, reading: LightingReading) -> Outcome[Rig]:
         """Returns the rig with the lamps and sky a reading of the picture gives, a sky alone where the picture has no direction of light."""
+        stood = {light.role: light for light in reversed(self.rig.lights)}
+        base = stood[LightRole.KEY].stops if LightRole.KEY in stood else 0.0
+        key = Angle(azimuth=reading.direction[0] * math.pi / 2.0, elevation=reading.direction[1] * math.pi / 2.0)
 
-        def peak(color: NDArray[numpy.float64]) -> float:
-            return max(float(color.max()), Samples.floor)
+        def luminance(color: NDArray[numpy.float64]) -> float:
+            return max(float(color @ BT709_RGB_TO_XYZ[1]), Samples.floor)
 
         def filtered(color: NDArray[numpy.float64]) -> Rgb:
-            values = color / peak(color) * self.tint
-            return values.item(0), values.item(1), values.item(2)
+            """Returns the color of a light through the tint, its luminance 1 as its stops alone say how bright it is."""
+            mixed = 1.0 - self.rig.color_strength * (1.0 - color / max(float(color.max()), Samples.floor) * self.tint)
+            return _level_color(0.0, numpy.maximum(mixed, 0.0))
+
+        def follow(light: Light, angle: Angle, stops: float, color: NDArray[numpy.float64]) -> Light:
+            return msgspec.structs.replace(light, azimuth=angle.azimuth, elevation=angle.elevation, stops=stops, color=filtered(color), temperature=None)
+
+        def standing(light: Light) -> tuple[Light, ...]:
+            stops = light.stops - base
+            match light.role:
+                case LightRole.KEY:
+                    return (follow(light, key, 0.0, reading.key),)
+                case LightRole.FILL:
+                    return (follow(light, Angle(azimuth=-key.azimuth), self.keeps_fill * stops - (1.0 - self.keeps_fill) * reading.contrast, reading.fill),)
+                case LightRole.RIM:
+                    behind = reading.backlight.filter(lambda over: over >= BACKLIT).to_list()
+                    return tuple(follow(light, key.turned(math.pi), stops + over, color) for color in reading.rim.to_list() for over in behind)
+                case LightRole.TOP:
+                    return (msgspec.structs.replace(light, stops=stops),)
+                case LightRole.ACCENT:
+                    return ()
 
         @catch(exception=FloatingPointError)
         @numpy.errstate(over="raise", divide="raise", invalid="raise")
         def lit() -> Rig:
             if reading.hardness <= 0.0:
-                return msgspec.structs.replace(self.rig, lights=(), sky=OvercastSky(horizon=1.0, color=filtered(reading.key)))
-            level, key = math.log2(peak(reading.key)), Angle(azimuth=reading.direction[0] * math.pi / 2.0, elevation=reading.direction[1] * math.pi / 2.0)
-            accents = ((swatch.color, Angle(azimuth=(swatch.position[0] - 0.5) * math.pi, elevation=(swatch.position[1] - 0.5) * math.pi)) for swatch in reading.palette[1:])
-            found: dict[LightRole, tuple[tuple[Angle, float, NDArray[numpy.float64]], ...]] = {
-                LightRole.KEY: ((key, 0.0, reading.key),),
-                LightRole.FILL: ((Angle(azimuth=-key.azimuth), 0.0 if self.keeps_fill else -reading.contrast, reading.fill),),
-                LightRole.RIM: tuple((key.turned(math.pi), stops, color) for color in reading.rim.to_list() for stops in reading.backlight.to_list()),
-                LightRole.ACCENT: tuple((angle, math.log2(peak(color)) - level, color) for color, angle in accents),
-            }
-            lights = (
-                msgspec.structs.replace(light, azimuth=angle.azimuth, elevation=angle.elevation, stops=light.stops + stops, color=filtered(color))
-                for light in self.rig.lights
-                for angle, stops, color in found.get(light.role, ((light, 0.0, numpy.asarray(light.color, dtype=numpy.float64)),))
+                return msgspec.structs.replace(self.rig, color_strength=1.0, lights=(), sky=OvercastSky(horizon=1.0, color=filtered(reading.key)))
+            level, sky = math.log2(luminance(reading.key)), self.rig.sky
+            form = stood.get(LightRole.ACCENT, msgspec.structs.replace(stood.get(LightRole.RIM, Light(size=KEY_SIZE)), role=LightRole.ACCENT, stops=base))
+            accents = (
+                follow(
+                    form,
+                    Angle(azimuth=(swatch.position[0] - 0.5) * math.pi, elevation=(swatch.position[1] - 0.5) * math.pi),
+                    form.stops - base + math.log2(luminance(swatch.color)) - level,
+                    swatch.color,
+                )
+                for swatch in reading.palette[1:]
+                if swatch.color.max() > 0.0
             )
-            sky, stated = self.rig.sky, next((light.azimuth for light in self.rig.lights if light.role is LightRole.KEY), 0.0)
-            around = None if sky is None else msgspec.structs.replace(sky, color=filtered(reading.ambient), stops=sky.stops + math.log2(peak(reading.ambient)) - level)
-            return msgspec.structs.replace(self.rig, lights=tuple(islice(lights, self.count)), sky=around, cards=tuple(card.turned(key.azimuth - stated) for card in self.rig.cards))
+            lights = (*(lamp for light in self.rig.lights for lamp in standing(light)), *accents)
+            around = None if sky is None else msgspec.structs.replace(sky, color=filtered(reading.ambient), stops=math.log2(luminance(reading.ambient)) - level)
+            turn = key.azimuth - (stood[LightRole.KEY].azimuth if LightRole.KEY in stood else 0.0)
+            return msgspec.structs.replace(self.rig, color_strength=1.0, lights=tuple(islice(lights, self.count)), sky=around, cards=tuple(card.turned(turn) for card in self.rig.cards))
 
         return lit().map_error(partial(Fault.of, Reason.FAILED, reading))
 
@@ -262,37 +306,48 @@ def _finite(subject: object, unit: str, value: Callable[[], float], /) -> Outcom
     return catch(numpy.errstate(divide="raise", over="raise", invalid="raise")(value), exception=ArithmeticError)().map_error(refused).filter_with(math.isfinite, refused)
 
 
-# --- [LOOKS]
+# --- [STATED]
 
 
-def _shining(row: Mapping[str, Any], /, **own: object) -> dict[str, Any]:
-    return {**row, "color": row["gel"]["color"], "temperature": row["temperature"] or None, **own}
+def _standing(stated: StatedRig, lamps: Iterable[StatedLamp], sky: Sky | None, /) -> Rig:
+    cards = (Card(azimuth=held.angle.azimuth, elevation=held.angle.elevation, distance=held.distance, size=min(held.size, math.pi), aspect=held.aspect, color=held.color) for held in stated.cards)
+    return Rig(
+        illuminance=stated.exposure[0] or Rig().illuminance,
+        distance=stated.distance,
+        color_strength=1.0,
+        lights=tuple(map(_light, lamps)),
+        sky=sky,
+        cards=tuple(card.turned(0.0, side=stated.side) for card in cards),
+    )
 
 
-def _light(row: Mapping[str, Any], /) -> Light:
-    kind = {"sun": Sun, "bulb": Point if math.isclose(row["beam"], math.tau, abs_tol=1e-6) else Spot}.get(row["emitter"], Area)
-    outline = {"rectangle": "RECTANGLE"}.get(row["emitter"], "ELLIPSE")
-    return msgspec.convert(_shining(row, emitter={**row, "kind": kind.__name__, "shape": outline, "spread": min(row["beam"], math.pi)}), Light)
+def _level_color(temperature: float, gel: ArrayLike, /) -> Rgb:
+    red, green, blue = map(float, shining(temperature, gel))
+    return red, green, blue
 
 
-def _rig(row: Mapping[str, Any], /) -> Rig:
-    stated = row["sky"]
-    sky = _shining(stated, kind=OvercastSky.__name__, stops=math.log2(stated["level"])) if stated["level"] else None
-    return msgspec.convert({**row, "color_strength": 1.0, "lights": tuple(map(_light, row["lamps"])), "sky": sky}, Rig)
+def _light(lamp: StatedLamp, /) -> Light:
+    spread, way = min(lamp.beam, math.pi), lamp.angle
+    match lamp.shape:
+        case "distant":
+            emitter: Emitter = Sun()
+        case "sphere":
+            emitter = Point() if lamp.beam > 0.9999 * math.tau else Spot(beam=spread, blend=lamp.blend)
+        case "ellipse" | "rectangle" | "tube":
+            emitter = Area(shape="ELLIPSE" if lamp.shape == "ellipse" else "RECTANGLE", aspect=lamp.aspect, spread=spread, edge=lamp.edge, fade=lamp.fade)
+    return Light(
+        role=lamp.role,
+        emitter=emitter,
+        azimuth=way.azimuth,
+        elevation=way.elevation,
+        distance=lamp.distance or None,
+        size=min(lamp.size, math.pi),
+        stops=lamp.stops,
+        color=_level_color(0.0, lamp.gel.color),
+        temperature=lamp.temperature or None,
+    )
 
-
-def _matched(row: Mapping[str, Any], /) -> Matched:
-    return msgspec.convert({**row, "rig": msgspec.structs.replace(_rig(row["rig"]), color_strength=row["color_strength"]), "keeps_fill": bool(row["keeps_fill"])}, Matched)
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-_LOOKS: Final[Mapping[str, Mapping[str, Any]]] = {**LOOKS, **LIGHT_RIGS}
-
-RIGS: Final[Mapping[str, Rig | Matched]] = MappingProxyType(
-    named_looks("imaging_studio_rig", _rig, _LOOKS) | named_looks("imaging_studio_day", lambda day: Rig.daylight(**day), _LOOKS) | named_looks("imaging_rig_match", _matched, _LOOKS)
-)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LUMENS_PER_WATT", "RIGS", "Matched", "PlacedLight", "PlacedRig", "Rig"]
+__all__ = ["LUMENS_PER_WATT", "Matched", "PlacedLight", "PlacedRig", "Rig"]

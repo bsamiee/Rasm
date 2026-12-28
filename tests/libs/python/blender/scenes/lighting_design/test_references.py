@@ -1,4 +1,4 @@
-"""Scene-linear lighting reference image synthesis, seeded distributions, photographs, saved setups and preset catalog."""
+"""Scene-linear lighting reference image synthesis, seeded distributions, photographs, saved rigs and the pictures of the rig catalog."""
 
 import math
 from pathlib import Path
@@ -10,7 +10,8 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.lighting_design.references.setups import Blinds, Dapples, DISTRIBUTIONS, fitted_lighting, Gel, Highlight, read_setup, ReferenceDistribution, ReferenceLighting, REFERENCES, Rim
+from rasm.lighting_design.references.setups import Blinds, Dapples, DISTRIBUTIONS, fitted_lighting, Gel, Highlight, ReferenceDistribution, ReferenceLighting, Rim
+from rasm.lighting_design.rigs.stated import read_rig, RIGS
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -167,16 +168,15 @@ def test_plane_floating_point_overflow_returns_a_fault(image: ReferenceLighting)
     assert len(refused(image.plane(8), Reason.OUTSIDE)) == 1
 
 
-@pytest.mark.parametrize("name", REFERENCES)
-def test_every_catalog_reference_synthesizes_a_finite_nonnegative_plane(name: str) -> None:
-    """Every catalog preset synthesizes a finite, non-negative, non-zero float32 RGB plane."""
-    _, recipe = REFERENCES[name]
-    plane = settled(recipe.plane(16))
+@pytest.mark.parametrize("name", RIGS)
+def test_every_catalog_rig_synthesizes_a_finite_nonnegative_plane(name: str) -> None:
+    """Every catalog rig shows a finite, non-negative float32 RGB plane, dark for the one without light alone."""
+    plane = settled(RIGS[name].picture.plane(16))
     assert plane.shape == (16, 16, 3)
     assert plane.dtype == numpy.float32
     assert numpy.all(numpy.isfinite(plane))
     assert float(plane.min()) >= 0.0
-    assert float(plane.max()) > 0.0
+    assert (float(plane.max()) > 0.0) == (name != "Unlit")
 
 
 # --- [PHOTOGRAPHS]
@@ -199,7 +199,8 @@ def test_a_cut_out_picture_is_read_by_the_light_of_what_it_covers() -> None:
     plane = numpy.full((32, 48, 4), (0.4, 0.2, 0.1, 0.5), dtype=numpy.float32)
     plane[:, 24:] = 0.0
     found = settled(fitted_lighting(plane))
-    assert (found.level, found.highlights) == (pytest.approx(0.8, abs=1e-3), ())
+    assert found.level == pytest.approx(0.8, abs=1e-3)
+    assert not found.highlights
     assert found.tint.color == pytest.approx((1.0, 0.5, 0.25), abs=1e-3)
     refused(fitted_lighting(numpy.zeros_like(plane)), Reason.ABSENT)
 
@@ -208,7 +209,14 @@ def test_a_cut_out_picture_is_read_by_the_light_of_what_it_covers() -> None:
 
 
 def test_a_preset_of_another_host_names_itself_and_takes_a_gel_and_a_part_by_name(tmp_path: Path) -> None:
-    """The stock look under a part supplies what the file leaves out."""
+    """The stock look under a part supplies what the file leaves out, and a gel dims no light."""
     path = tmp_path / "Hand.json"
-    path.write_text('{"Id": "019b61c0-0000-7000-8000-000000000000", "Name": "Porch at dusk", "Value": {"tint": "cool", "level": 0.1, "rim": {"base": "edge", "amount": 0.25}}}', encoding="utf-8")
-    assert settled(read_setup(path)) == ("Porch at dusk", ReferenceLighting(tint=Gel(color=(0.6, 0.72, 1.0)), level=0.1, rim=Rim(amount=0.25, radius=0.5, falloff=1.4, gel=WHITE)))
+    path.write_text(
+        '{"Id": "019b61c0-0000-7000-8000-000000000000", "Name": "Porch at dusk", "Value": {"sky": {"base": "even", "gel": "cool", "level": 0.1}, "rim": {"base": "edge", "amount": 0.25}}}',
+        encoding="utf-8",
+    )
+    name, rig = settled(read_rig(path))
+    assert name == "Porch at dusk"
+    assert rig.picture.tint.color == pytest.approx((0.6, 0.72, 1.0))
+    assert rig.picture.level == pytest.approx(0.1 / (0.2126 * 0.6 + 0.7152 * 0.72 + 0.0722), rel=1e-3)
+    assert rig.rim == Rim(amount=0.25, radius=0.5, falloff=1.4, gel=WHITE)

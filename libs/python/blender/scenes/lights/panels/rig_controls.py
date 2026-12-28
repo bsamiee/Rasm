@@ -3,7 +3,6 @@
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
 from functools import partial
-import inspect
 from typing import Annotated, Final
 
 import bpy
@@ -21,6 +20,7 @@ from rasm.addons.layout.items import Layout
 from rasm.addons.layout.presets import PresetList
 from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.lifecycle.callbacks import Handler
+from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished
@@ -43,8 +43,9 @@ from rasm.image_data.color import working_space
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.images import read_image
 from rasm.image_data.settings import ImageSettings
-from rasm.lighting_design.references.setups import DISTRIBUTIONS, fitted_lighting, GELS, read_setup, ReferenceLighting, REFERENCES
-from rasm.lighting_design.rigs.placement import Matched, Rig, RIGS
+from rasm.lighting_design.references.setups import DISTRIBUTIONS, fitted_lighting, GELS
+from rasm.lighting_design.rigs.placement import Matched, Rig
+from rasm.lighting_design.rigs.stated import read_rig, RIGS, StatedRig
 from rasm.lights.placement import match_rig, place_rig, remove_rig, RIG_EMPTY, rig_frame, RIG_OWNERSHIPS, RigAxes, RigFocus, StandingRig
 from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.rasters.files.buffers import applied
@@ -68,6 +69,7 @@ class RigSetup(bpy.types.PropertyGroup):
     bone: Annotated[str, bpy.props.StringProperty(name="Bone", description="Pose bone centering a bone focus")]
     axes: Annotated[str, bpy.props.EnumProperty(name="Axes", description="Azimuth and elevation axes", items=enum_items(RigAxes), default=RigAxes.CAMERA)]
     linked: Annotated[bool, bpy.props.BoolProperty(name="Target Alone", description="Lights reach target and descendants alone")]
+    mirrored: Annotated[bool, bpy.props.BoolProperty(name="Mirrored", description="Lights stand on the other side of the target")]
     reference: Annotated[bpy.types.Image | None, bpy.props.PointerProperty(type=bpy.types.Image, name="Reference", description="Image a matched rig reads")]
     size: Annotated[int, bpy.props.IntProperty(name="Reference Width", min=1, default=256)]
     height: Annotated[int, bpy.props.IntProperty(name="Reference Height", description="Height in pixels, zero uses the width", min=0)]
@@ -77,15 +79,14 @@ class RigState(msgspec.Struct, frozen=True, kw_only=True):
     """Rig and the lighting its reference image shows."""
 
     rig: Rig | Matched = Rig()
-    reference: ReferenceLighting = REFERENCES["Softbox"][1]
+    reference: StatedRig = RIGS["Softbox"]
 
 
 class RigPick(bpy.types.PropertyGroup):
-    """Catalog rig name."""
+    """Catalog rig name, and whether the rig stands as stated or follows the reference image."""
 
-    name: Annotated[
-        str, bpy.props.EnumProperty(name="Rig", description="Catalog rig", items=enum_items((name, name, (inspect.getdoc(type(rig)) or "").partition("\n")[0]) for name, rig in RIGS.items()))
-    ]
+    name: Annotated[str, bpy.props.EnumProperty(name="Rig", description="Catalog rig", items=enum_items((name, name, "") for name in RIGS))]
+    follows: Annotated[bool, bpy.props.BoolProperty(name="Follow Reference", description="Lights stand where the reference image has its light, in its colors", options={"SKIP_SAVE"})]
 
 
 class ReferencePhotograph(bpy.types.PropertyGroup):
@@ -133,7 +134,8 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
         return Panel(
             key="light_rig",
             items=(
-                Layout.row(Button(rig_pick, text="Choose Rig..."), Button(rig_place, text="Place"), Button(rig_remove, text="", icon="X"), align=True),
+                Layout.row(Button(rig_pick, text="Choose Rig..."), Button(OperatorCall(rig_pick, {"follows": True}), text="Follow Reference..."), align=True),
+                Layout.row(Button(rig_place, text="Place"), Button(rig_remove, text="", icon="X"), align=True),
                 Form(
                     RIG_SETTINGS,
                     host=DataPath(bpy.types.LayerObjects, "active"),
@@ -146,7 +148,7 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def references(self) -> Panel:
-        """What a matched rig is lit after: a photograph or a setup, tinted by a gel, and the lamps it comes to."""
+        """What a matched rig is lit after: a photograph or the light of a rig, tinted by a gel, and the lamps it comes to."""
         items = (
             Button(REFERENCE_SETUPS.menu(), text="Setups"),
             Button(rig_reference_photograph, text="Light of a Photograph..."),
@@ -221,7 +223,11 @@ def place_from_settings(target: bpy.types.Object, existing: Option[bpy.types.Obj
             copied = Snapshot.capture(setup).bind(lambda values: values.apply(attached.struct(standing.center)).outcome)
             return copied.bind(lambda _: rig_store(addon).write(standing.center, state)).map(lambda _: standing.lights)
 
-        return combined(stated_rig(state, setup.reference), evaluated_depsgraph(layer)).bind(lambda rig, depsgraph: frame(rig, depsgraph).bind(partial(stand, rig))).bind(keep)
+        return (
+            combined(stated_rig(state, setup.reference).map(lambda rig: rig.turned(0.0, side=-1 if setup.mirrored else 1)), evaluated_depsgraph(layer))
+            .bind(lambda rig, depsgraph: frame(rig, depsgraph).bind(partial(stand, rig)))
+            .bind(keep)
+        )
 
     with ExitStack() as rollback:
         return commit(combined(context_member(context, bpy.types.Scene), context_member(context, bpy.types.ViewLayer), RIG_SETTINGS.bound(addon), rig_state(addon, source)).bind(place), rollback)
@@ -255,17 +261,17 @@ def change_rig(addon: Addon, context: bpy.types.Context, change: Callable[[bpy.t
     return changed.map(lambda _: Finished())
 
 
-def write_reference(addon: Addon, context: bpy.types.Context, lighting: Callable[[RigSetup, RigState], Outcome[ReferenceLighting]]) -> Outcome[Finished]:
-    """Renders a setup into the resolved rig's owned reference image, removing unused ones, and keeps the setup in the rig's state."""
+def write_reference(addon: Addon, context: bpy.types.Context, lighting: Callable[[RigSetup, RigState], Outcome[StatedRig]]) -> Outcome[Finished]:
+    """Renders the light of a rig into the resolved rig's owned reference image, removing unused ones, and keeps it in the rig's state."""
 
-    def rendered(holder: bpy.types.Object, setup: RigSetup, state: RigState, recipe: ReferenceLighting, space: str) -> Outcome[RigState]:
+    def rendered(holder: bpy.types.Object, setup: RigSetup, state: RigState, recipe: StatedRig, space: str) -> Outcome[RigState]:
         config, height = PyOpenColorIO.GetCurrentConfig(), setup.height or setup.size
         return (
             GeneratedImage(
                 ownership=REFERENCE_IMAGE,
                 content=content_hash(RigState, recipe, arrays=(numpy.asarray((setup.size, height), dtype=numpy.int64),)),
                 name=f"{holder.name} Reference",
-                pixels=lambda: combined(space_processor(config, REC709_SCENE, space), recipe.plane(setup.size, height=height)).map(lambda cpu, light: Some(applied(cpu, light))),
+                pixels=lambda: combined(space_processor(config, REC709_SCENE, space), recipe.picture.plane(setup.size, height=height)).map(lambda cpu, light: Some(applied(cpu, light))),
                 settings=ImageSettings(colorspace=space, use_view_as_render=True),
             )
             .acquire(addon.manifest.id, source=holder)
@@ -280,14 +286,14 @@ def write_reference(addon: Addon, context: bpy.types.Context, lighting: Callable
     return change_rig(addon, context, chosen)
 
 
-def read_photograph(image: bpy.types.Image | None, lamps: int) -> Outcome[ReferenceLighting]:
-    """Finds the setup with the light of the picture a rig reads."""
+def read_photograph(image: bpy.types.Image | None, lamps: int) -> Outcome[StatedRig]:
+    """Finds the rig with the light of the picture a rig reads."""
     read = present("Rig", "reference image", image).bind(lambda held: read_image(held, PyOpenColorIO.GetCurrentConfig(), working=REC709_SCENE))
-    return read.bind(lambda file: fitted_lighting(file.rgba(), lamps=lamps))
+    return read.bind(lambda file: fitted_lighting(file.rgba(), lamps=lamps)).map(StatedRig.of)
 
 
-def active_reference(addon: Addon, context: bpy.types.Context) -> Outcome[ReferenceLighting]:
-    """Reads the setup of the resolved rig."""
+def active_reference(addon: Addon, context: bpy.types.Context) -> Outcome[StatedRig]:
+    """Reads the rig whose light the reference of the resolved rig shows."""
     return context_member(context, bpy.types.ViewLayer).bind(lambda layer: active_rig(layer, addon)).bind(lambda rig: rig_state(addon, rig)).map(lambda state: state.reference)
 
 
@@ -315,7 +321,8 @@ def rig_place(call: Call) -> Outcome[Finished]:
 @Operator.of(RigPick, invoke=Popup.search(), primary="name")
 def rig_pick(call: Call[RigPick]) -> Outcome[Finished]:
     """Sets the resolved rig from the catalog."""
-    return change_rig(call.addon, call.context, lambda _rig, _setup, state: Ok(msgspec.structs.replace(state, rig=RIGS[call.properties.name])))
+    chosen = (Matched if call.properties.follows else Rig).of(RIGS[call.properties.name])
+    return change_rig(call.addon, call.context, lambda _rig, _setup, state: Ok(msgspec.structs.replace(state, rig=chosen)))
 
 
 @Operator.of()
@@ -344,13 +351,17 @@ def rig_reference_photograph(call: Call[ReferencePhotograph]) -> Outcome[Finishe
 @Operator.of(ReferenceDraw, invoke=Popup.properties())
 def rig_reference_draw(call: Call[ReferenceDraw]) -> Outcome[Finished]:
     """Draws a seeded reference as the matched rig image."""
-    return write_reference(call.addon, call.context, lambda _setup, _state: Ok(DISTRIBUTIONS[call.properties.distribution].drawn(call.properties.seed)))
+    return write_reference(call.addon, call.context, lambda _setup, _state: Ok(StatedRig.of(DISTRIBUTIONS[call.properties.distribution].drawn(call.properties.seed))))
 
 
 @Operator.of(GelPick, invoke=Popup.search(), primary="name")
 def rig_reference_gel(call: Call[GelPick]) -> Outcome[Finished]:
-    """Tints the reference with a catalog gel."""
-    return write_reference(call.addon, call.context, lambda _setup, state: Ok(msgspec.structs.replace(state.reference, tint=GELS[call.properties.name])))
+    """Puts a catalog gel before the sky of the reference."""
+
+    def tinted(_setup: RigSetup, state: RigState) -> Outcome[StatedRig]:
+        return Ok(msgspec.structs.replace(state.reference, sky=msgspec.structs.replace(state.reference.sky, gel=GELS[call.properties.name], temperature=0.0)))
+
+    return write_reference(call.addon, call.context, tinted)
 
 
 @Operator.of()
@@ -364,7 +375,7 @@ def rig_reference_apply(call: Call) -> Outcome[Finished]:
 RIG_SETTINGS: Final[Attachment[RigSetup]] = Attachment(key="rig", form=RigSetup, owner=bpy.types.Object, update=reconciling(bpy.types.Object, refresh_rig))
 
 REFERENCE_SETUPS: Final = PresetList(
-    preset=Preset(key="reference_lighting", decoder=lambda path: read_setup(path).map(lambda named: named[1]), stock={title: lighting for title, (_, lighting) in REFERENCES.items()}),
+    preset=Preset(key="reference_lighting", decoder=lambda path: read_rig(path).map(lambda named: named[1]), stock=RIGS),
     current=active_reference,
     apply=lambda addon, context, lighting: write_reference(addon, context, lambda _setup, _state: Ok(lighting)),
 )
