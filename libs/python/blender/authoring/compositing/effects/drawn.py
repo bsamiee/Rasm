@@ -275,7 +275,7 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         scene, number = stage.scene, stage.scene.frame_current
         if not self._runs(number):
             return Ok(NOTHING)
-        library, private = _open_library(), is_private(scene)
+        library, private = open_library(), is_private(scene)
         saved = bool(bpy.data.filepath) or not self.folder.startswith("//")
         view = stage.image.spec().get_string_attribute("view") if scene.render.use_multiview else ""
         path = Path(bpy.path.abspath(self.folder), view, f"{number:04}.exr") if self.folder and saved and not private else None
@@ -284,7 +284,7 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
 
         def missing(gap: int) -> Outcome[Option[Prepared]]:
             """Leaves a preview as it is. A final render without the effect would pass for finished."""
-            first = None if path is None or library.is_error() else self._last_state(stage, path, before)
+            first = None if path is None or library.is_error() else self._last_state(stage, path)
             start = "the first frame of the effect" if first is None else f"frame {first + scene.frame_step}, the first after a stored state"
             unable = library.swap().map(lambda faults: (f"a Mac to draw frame {gap}, for which no stored frame fits", faults[0].message))
             member, cause = unable.default_value((f"frame {before} drawn in the same render", f"Frame {number} goes on from it, so start at {start}"))
@@ -359,20 +359,19 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
                 return Ok(held)
 
     def _leading(self, stage: Stage, path: Path, number: int, /) -> Outcome[_Stored | None]:
-        """Finds a stored frame the next one can go on from: a state lies beside it, it was drawn with the settings and the frame step of now, and no frame before it is gone or was drawn again since."""
+        """Finds a stored frame the next one can go on from: a state lies beside it, it was drawn with the settings of now, and no frame before it is gone or was drawn again since."""
 
         def fitting(stored: _Stored | None, settings: ContentHash) -> Outcome[_Stored | None]:
             if stored is None or not stored.state.path.is_file() or stored.source.settings != settings:
                 return Ok(None)
-            stepped = stored.source.after is None or stored.source.after[0] == number - stage.scene.frame_step
-            same = stepped and (numpy.allclose(stored.source.numbers, self._numbers(stage), rtol=1e-5, atol=1e-5) or _is_animated(stage))
+            same = numpy.allclose(stored.source.numbers, self._numbers(stage), rtol=1e-5, atol=1e-5) or _is_animated(stage)
             return stored.gap(None).map(lambda gap: stored if same and gap is None else None)
 
         return combined(_Stored.find(path.with_stem(f"{number:04}")), self._settings(stage, number)).bind(fitting)
 
-    def _last_state(self, stage: Stage, path: Path, before: int, /) -> int | None:
-        """Finds the last frame earlier than `before`, whose own state was of no use, that the next can go on from."""
-        frames = sorted({number for number, _ in _states(str(path.parent)).default_value(()) if number < before}, reverse=True)
+    def _last_state(self, stage: Stage, path: Path, /) -> int | None:
+        """Finds the last frame before this one whose state the next can go on from."""
+        frames = sorted({number for number, _ in _states(str(path.parent)).default_value(()) if number < stage.scene.frame_current}, reverse=True)
         return next((number for number in frames if self._leading(stage, path, number).default_value(None) is not None), None)
 
     # --- [SOURCES]
@@ -464,12 +463,12 @@ class FilmBurn(DrawnEffect, frozen=True, kw_only=True):
             """Takes the lamp out of the hole where what lies beneath shows, as the library gives white light there and the share of film as alpha."""
             film = light[..., 3:]
             color, alpha = (light[..., :3] - (1.0 - film), film) if self.reveal else (light[..., :3], numpy.ones_like(film))
-            return _display(numpy.concatenate((numpy.maximum(color, 0.0), alpha), axis=-1))
+            return to_display(numpy.concatenate((numpy.maximum(color, 0.0), alpha), axis=-1))
 
         def burned(entering: Texture) -> Drawing:
             return Drawing(operation=Operation(name="imaging_film_burn", record=record, size=(columns, rows), inputs={"picture": entering}, outputs=("transmitted",)), finished=shown)
 
-        return queue.upload(_light(picture)).map(burned)
+        return queue.upload(from_display(picture)).map(burned)
 
 
 # --- [VIDEO]
@@ -526,7 +525,7 @@ class Datamosh(DrawnEffect, frozen=True, kw_only=True):
             if len(clip.times) < 2:
                 return Error(Fault.of(Reason.OUTSIDE, stage.name, clip.path, member="a clip of two pictures or more"))
             number = max(bisect_right(clip.times, since / fps * self.speed % (clip.times[-1] + clip.durations[-1])) - 1, 1)
-            pictures = clip.frames((number - 1, number), lambda _, codes: queue.upload(_light(numpy.divide(codes, 255.0, dtype=numpy.float32))))
+            pictures = clip.frames((number - 1, number), lambda _, codes: queue.upload(from_display(numpy.divide(codes, 255.0, dtype=numpy.float32))))
             passed = clip.times[number] - clip.times[number - 1]
             return pictures.map(lambda pair: _motion(clip.size, passed, *pair, pace=self.speed, fit="covering"))
 
@@ -547,10 +546,10 @@ class Datamosh(DrawnEffect, frozen=True, kw_only=True):
                 "frame": since // step,
             }
             inputs = {"picture": entering, **{role: vectors for role, (vectors, _) in motions.items()}}
-            return Drawing(operation=Operation(name="imaging_codec", record={"stream": stream}, size=(columns, rows), inputs=inputs, outputs=("shown",)), finished=_display)
+            return Drawing(operation=Operation(name="imaging_codec", record={"stream": stream}, size=(columns, rows), inputs=inputs, outputs=("shown",)), finished=to_display)
 
-        entering = queue.upload(_light(picture))
-        own = Ok(None) if before is None else combined(queue.upload(_light(before)), entering).map(partial(_motion, (columns, rows), step / fps))
+        entering = queue.upload(from_display(picture))
+        own = Ok(None) if before is None else combined(queue.upload(from_display(before)), entering).map(partial(_motion, (columns, rows), step / fps))
         dragged = Ok(None) if self.clip is None else _clip(self.clip).bind(followed)
         return combined(entering, own, dragged).map(coded)
 
@@ -609,25 +608,27 @@ class ContourHalftone(DrawnEffect, frozen=True, kw_only=True):
 
         def printed(entering: Texture) -> Drawing:
             operation = Operation(name="imaging_print", record=record, size=(columns, rows), inputs={"picture": entering}, outputs=("reflectance",))
-            return Drawing(operation=operation, finished=lambda reflected: _display(reflected * picture[..., 3:]))
+            return Drawing(operation=operation, finished=lambda reflected: to_display(reflected * picture[..., 3:]))
 
-        return queue.upload(_light(picture)).map(printed)
+        return queue.upload(from_display(picture)).map(printed)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @cache
-def _open_library() -> Outcome[EffectLibrary]:
+def open_library() -> Outcome[EffectLibrary]:
     """Opens the native library once for the session, as it compiles its pipelines on first use."""
     return Queue.shared().bind(EffectLibrary.open)
 
 
-def _light(display: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
+def from_display(display: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
+    """Turns display color, premultiplied or whole, into linear light with the primaries of Rec.709."""
     return applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), display)
 
 
-def _display(light: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
+def to_display(light: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
+    """Turns such light back into display color."""
     return applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE), light)
 
 
@@ -702,7 +703,7 @@ _states: Final = _read_once(partial(read_with, _state_sizes))
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
-def _beside[E: DrawnEffect](kind: type[E], /) -> Callable[[bpy.types.Scene], E]:
+def own_folder[E: DrawnEffect](kind: type[E], /) -> Callable[[bpy.types.Scene], E]:
     """Starts a new effect with a folder of its own beside the file, which takes frames once the file is saved."""
     return lambda _scene: msgspec.structs.replace(kind(), folder=f"//{item_key(kind)}").duplicated()
 
@@ -711,7 +712,7 @@ film_burn: Final = CompositorEffect(
     FilmBurn,
     category="Creative",
     mix=Mix.RESULT,
-    source=_beside(FilmBurn),
+    source=own_folder(FilmBurn),
     starts=(
         Start(
             name="Melting Emulsion",
@@ -727,7 +728,7 @@ datamosh: Final = CompositorEffect(
     category="Creative",
     mix=Mix.RESULT,
     scale=EffectScale.FINE,
-    source=lambda scene: msgspec.structs.replace(_beside(Datamosh)(scene), start=scene.frame_start),
+    source=lambda scene: msgspec.structs.replace(own_folder(Datamosh)(scene), start=scene.frame_start),
     starts=(
         Start(name="Stale Color", record=Datamosh(light_loss=0.0, breakthrough=0.0), synonyms=("ghost color", "color smear", "chroma", "old color")),
         Start(name="Healing Smear", record=Datamosh(recovery=1.0), synonyms=("fading trail", "recover", "motion trail")),
@@ -740,7 +741,7 @@ contour_halftone: Final = CompositorEffect(
     category="Creative",
     mix=Mix.RESULT,
     scale=EffectScale.FINE,
-    source=_beside(ContourHalftone),
+    source=own_folder(ContourHalftone),
     starts=(
         Start(
             name="Engraving",
@@ -756,4 +757,20 @@ contour_halftone: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ContourHalftone", "Datamosh", "Drawing", "DrawnEffect", "FilmBurn", "FilmBurnLook", "FormScreen", "HalftonePress", "contour_halftone", "datamosh", "film_burn"]
+__all__ = [
+    "ContourHalftone",
+    "Datamosh",
+    "Drawing",
+    "DrawnEffect",
+    "FilmBurn",
+    "FilmBurnLook",
+    "FormScreen",
+    "HalftonePress",
+    "contour_halftone",
+    "datamosh",
+    "film_burn",
+    "from_display",
+    "open_library",
+    "own_folder",
+    "to_display",
+]
