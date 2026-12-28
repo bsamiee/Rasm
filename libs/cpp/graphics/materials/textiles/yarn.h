@@ -494,7 +494,7 @@ inline auto material_strand_skin::at(const Dual<2> along, const uint key, const 
         const float away = metal::min(place - ends.x, ends.y - place) * spacing;
         const float open = metal::saturate((0.5F * gap - away) / blur + 0.5F) * metal::min(gap / blur, 1.0F);
         const Dual<2> scale = (along - 0.5F * (ends.x + ends.y) * scales.pitch.x) * (tilt * normal_quantile(drawn(own).y));
-        return {scale * seen + hidden(along, tilt * tilt, seen), metal::mix(bared(), open, seen)};
+        return {scale * seen + unresolved_slopes(along, tilt * tilt, seen), metal::mix(bared(), open, seen)};
     };
     return spacing > 0.0F ? cracked() : Skin_scale{};
 }

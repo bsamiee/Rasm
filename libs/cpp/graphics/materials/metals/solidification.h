@@ -119,7 +119,8 @@ static inline auto twinned(const Crystallite& crystal, const float3 fall, const 
     const float across = metal::dot(fall, trace) / metal::length_squared(trace);
     const Lamella band = crystal.lamella(axis, pitch, 0.0F, 0.0F, at);
     const float turned = (band.index & 1) != 0 ? -across : across;
-    return along(crystal.along_axis(fall - across * trace), at) + (band.place - 0.5F) * (pitch * turned * band.resolved) + hidden(along(crystal.along_axis(trace), at), across * across, band.resolved);
+    return along(crystal.along_axis(fall - across * trace), at) + (band.place - 0.5F) * (pitch * turned * band.resolved)
+           + unresolved_slopes(along(crystal.along_axis(trace), at), across * across, band.resolved);
 }
 
 static inline auto low_flank(const Crystallite& crystal, const material_crystal_habit habit, const float3 up, const float share, const Surface_location& at) -> float {
@@ -156,7 +157,7 @@ static inline auto low_flank(const Crystallite& crystal, const material_crystal_
             const float share = metal::min(2.0F * M_2_SQRTPI_F * width / size, 1.0F);
             const Response<float> mean = repeated(wall, 2.0F / share, -1.0F).whole();
             const float power = scale * scale * depth * depth * mean.slope_variance;
-            return {.groove = with<&Dual<2>::variance>(at.hidden(power) - depth * mean.level, depth * depth * mean.variance), .grooved = share};
+            return {.groove = with<&Dual<2>::variance>(at.unresolved_slopes(power) - depth * mean.level, depth * depth * mean.variance), .grooved = share};
         };
         return depth * width > 0.0F ? (crystal.reach > 0.0F ? single() : many()) : Crystal_face{};
     });
@@ -178,7 +179,7 @@ static inline auto low_flank(const Crystallite& crystal, const material_crystal_
         const auto many = [&]() __attribute__((always_inline)) {
             const float tilted = metal::cos(growth.attitude.lean);
             const float2 leaning = metal::mix(float2(2.0F / 3.0F, M_PI_4_F), float2(tilted * tilted, tilted), habit.alignment);
-            return with<&Crystal_face::relief, &Crystal_face::dull, &Crystal_face::key>(bare, ridge.relief + at.hidden(leaning.x * slope * slope), dull_share * leaning.y, held.element);
+            return with<&Crystal_face::relief, &Crystal_face::dull, &Crystal_face::key>(bare, ridge.relief + at.unresolved_slopes(leaning.x * slope * slope), dull_share * leaning.y, held.element);
         };
         return crystal.reach > 0.0F ? single() : many();
     };

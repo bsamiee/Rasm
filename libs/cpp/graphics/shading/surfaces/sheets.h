@@ -103,7 +103,7 @@ stained_through(const shading_surface_properties& body, const float3 passed) -> 
 MEANING("Light loose or crushed matter scatters, most of it onward as its grains are far wider than a wave, by the color of a deep bed and the grains that lie one behind another") static inline auto
 grain_light(const float3 color, const float depth) -> Sheet {
     constexpr float onward = 0.55F;
-    return extinguishing(float3(1.0F), scattering_albedo(color, onward)).cloud(onward, depth);
+    return medium_of(float3(1.0F), scattering_albedo(color, onward)).cloud(onward, depth);
 }
 
 MEANING("Grains that lie behind the one in view where grains strewn at random hide that share of a face") static inline auto grains_behind(const float hidden) -> float {

@@ -204,7 +204,8 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
                 rest.own,
                 piece.size);
         const float steepness = (lift * lift + curl * curl) * dryness * dryness / 3.0F;
-        const Heaped_section lying = with<&Heaped_section::edge, &Heaped_section::rise>(rest.lying, max(top.edge, rest.lying.edge), fallen.spread > 0.0F ? at.hidden(steepness) : rest.lying.rise);
+        const Heaped_section lying =
+            with<&Heaped_section::edge, &Heaped_section::rise>(rest.lying, max(top.edge, rest.lying.edge), fallen.spread > 0.0F ? at.unresolved_slopes(steepness) : rest.lying.rise);
         return fallen.laid(beneath, top, piece, heap, lying, leaf.thickness);
     });
 }
@@ -224,8 +225,8 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
         const float tone = lognormal(variety, normal_quantile(own.drawn(2U).y));
         const Surface_state bare = beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::wear>(figured, Dual<2>(), Dual<2>(), 0.0F);
         const float2 slopes(piece.tilt, 2.0F * safe_div(piece.thickness, piece.width * piece.length));
-        const Heaped_section lying =
-            with<&Heaped_section::edge, &Heaped_section::rise>(shape, shape.edge + piece.broken(own, figured), fallen.spread > 0.0F ? at.hidden(metal::length_squared(slopes) / 3.0F) : shape.rise);
+        const Heaped_section lying = with<&Heaped_section::edge, &Heaped_section::rise>(
+            shape, shape.edge + piece.broken(own, figured), fallen.spread > 0.0F ? at.unresolved_slopes(metal::length_squared(slopes) / 3.0F) : shape.rise);
         return fallen.laid(beneath, matrix.colored(metal::saturate(face * tone))(bare), own, heap, lying, metal::max(0.25F * piece.thickness * own.size, thinnest));
     });
 }

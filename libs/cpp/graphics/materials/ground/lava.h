@@ -111,7 +111,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
 
         const auto swelled = [&]() __attribute__((always_inline)) {
             const float steepness = safe_div(4.0F * toe.thickness, reach.width);
-            const Dual<2> height = beneath.height + swell(at, branch(seed, 2U)) + hidden_toes * 0.5F * toes.depth + at.hidden(hidden_toes * steepness * steepness) + top.height;
+            const Dual<2> height = beneath.height + swell(at, branch(seed, 2U)) + hidden_toes * 0.5F * toes.depth + at.unresolved_slopes(hidden_toes * steepness * steepness) + top.height;
             return top.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat>(at, height, height);
         };
         const auto rested = [&] {

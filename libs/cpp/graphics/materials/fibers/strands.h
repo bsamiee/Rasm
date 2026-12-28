@@ -330,7 +330,7 @@ static inline auto bounded_moment(const float octaves) -> float {
 
 // --- [UNRESOLVED_SLOPES]
 
-static inline auto hidden(const float3 slopes) -> Dual<2> { return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, metal::float2x2(slopes.x, slopes.z, slopes.z, slopes.y)}; }
+static inline auto unresolved_slopes(const float3 slopes) -> Dual<2> { return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, metal::float2x2(slopes.x, slopes.z, slopes.z, slopes.y)}; }
 
 MEANING("Widens each highlight by the slopes in meters hidden under it, the coat by all of them and the body where it is bare") [[gnu::always_inline]] static inline auto widened(
     const shading_surface_properties surface, const metal::float2x2 slopes) -> shading_surface_properties {

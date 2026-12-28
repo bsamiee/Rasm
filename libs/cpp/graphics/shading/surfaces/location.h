@@ -97,7 +97,7 @@ struct Surface_location {
         return {width, 0.5F * float2(rate(0), rate(1))};
     }
 
-    auto hidden(const float power, const float seen = 0.0F) const -> Dual<2> {
+    auto unresolved_slopes(const float power, const float seen = 0.0F) const -> Dual<2> {
         const metal::float2x3 tangent_jacobian(dx, dy);
         return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, (metal::transpose(tangent_jacobian) * tangent_jacobian) * (0.5F * power * (1.0F - seen * seen))};
     }
@@ -105,7 +105,7 @@ struct Surface_location {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto hidden(const Dual<2> across, const float power, const float seen = 0.0F) -> Dual<2> {
+static inline auto unresolved_slopes(const Dual<2> across, const float power, const float seen = 0.0F) -> Dual<2> {
     return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, (across.slope_covariance + Dual<2>::outer(across.slope, across.slope)) * (power * (1.0F - seen * seen))};
 }
 

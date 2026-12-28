@@ -1222,7 +1222,7 @@ template <bool Clear, typename Rich, typename... Around>
         };
         const bool veiled = revealed.area.x > 0.0F;
         const Dual<2> density = losing.value >= 1.0F && veiled ? porosity() : Dual<2>(1.0F);
-        const Dual<2> binder = at.hidden(revealed.power * density.value) + (veiled ? density * differenced(revealed.relief / available) : Dual<2>()) - depth;
+        const Dual<2> binder = at.unresolved_slopes(revealed.power * density.value) + (veiled ? density * differenced(revealed.relief / available) : Dual<2>()) - depth;
 
         // --- [BODIES]
 

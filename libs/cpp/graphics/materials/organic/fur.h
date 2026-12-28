@@ -179,7 +179,8 @@ struct Coat_frame {
             const float2 heading = slope > 0.0F ? canopy.lean / slope : float2(1.0F, 0.0F);
             const float2 astray = float2(nap.turning * uniform, nap.disorder / metal::max(slope, 1.0F)) * metal::sqrt(canopy.mingled);
             const float fan = metal::length(float4(guard.disorder, groomed.disorder / metal::max(slope, 1.0F), astray));
-            const Dual<2> stand = canopy.stand * (sum.height * inside) + hidden(Dual<2>(0.0F, float2(-heading.y, heading.x)), 4.0F / 3.0F * flatness * flatness) + hidden(float3(canopy.hidden, 0.0F));
+            const Dual<2> stand = canopy.stand * (sum.height * inside) + unresolved_slopes(Dual<2>(0.0F, float2(-heading.y, heading.x)), 4.0F / 3.0F * flatness * flatness)
+                                  + unresolved_slopes(float3(canopy.hidden, 0.0F));
             const Cloth_sample laid = Cloth_sample::lying(
                 with<&material_fiber::disorder>(guard, fan), shown, float3(heading * canopy.lay.x, canopy.lay.y), float3(0.0F, 0.0F, 1.0F), stand, 0.5F * guard.roundness * guard.roundness, 0U);
             return with<&Cloth_sample::open>(laid, sum.open * inside);
@@ -194,9 +195,9 @@ struct Coat_frame {
                 const Dual<2> broad = course.radius * metal::rsqrt(flatness);
                 const float rounded = frequency_clamp(pixel / broad.value);
                 const Strand_texture finish = guard(course.across.pulled_back(texel), course.along.pulled_back(texel), 2.0F * broad.pulled_back(texel), bundled);
-                const Dual<2> fibers = (finish.rise.field() + hidden(finish.spread)).pulled_back(inverse);
+                const Dual<2> fibers = (finish.rise.field() + unresolved_slopes(finish.spread)).pulled_back(inverse);
                 const Dual<2> dome = max(1.0F - squared(course.across / broad), 0.0F) * broad * (rounded * flatness);
-                const Dual<2> height = course.lift + dome + hidden(course.across, 4.0F / 3.0F * flatness * flatness, rounded) + fibers;
+                const Dual<2> height = course.lift + dome + unresolved_slopes(course.across, 4.0F / 3.0F * flatness * flatness, rounded) + fibers;
 
                 const float told = frequency_clamp(pixel / guard.diameter);
                 const uint hair = told > 0.0F ? pcg(uint3(bundled, as_type<uint>(int(metal::floor(course.across.value / guard.diameter))), 3U)).x : bundled;

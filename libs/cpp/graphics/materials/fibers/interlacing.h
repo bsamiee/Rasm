@@ -512,7 +512,8 @@ inline auto material_interlacing::step() const -> shading_pattern_steps {
                 return other != way ? most + float2((2.0F * upper - 1.0F) * rise, cosine_power * 4.0F * upper * (1.0F - upper) * steep * steep / (1.0F - level)) : most;
             });
             const Dual<2> height = own.cut(across - strand.center(0.0F), own.apart()).without_unresolved_variance() + (rest + climbed.x);
-            const Dual<2> lost = hidden(across, straightness * crossways) + hidden(axis(strand.turn()[0]), own.lift * own.lift * own.energy() + climbed.y + (1.0F - straightness) * crossways);
+            const Dual<2> lost =
+                unresolved_slopes(across, straightness * crossways) + unresolved_slopes(axis(strand.turn()[0]), own.lift * own.lift * own.energy() + climbed.y + (1.0F - straightness) * crossways);
             const Dual<2> part = front * height;
             return with<&Interlacing_sample::height, &Interlacing_sample::area, &Interlacing_sample::heading>(sum,
                 sum.height + with<&Dual<2>::slope_covariance>(part, part.slope_covariance + front.value * lost.slope_covariance),

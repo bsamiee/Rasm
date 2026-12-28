@@ -105,7 +105,7 @@ static inline auto terraced(const Dual<2> across, const float layer, const float
         const Dual<2> swing = exp(since * (-1.0F / ringing.decay)) * ringing.height;
         const float seen = frequency_clamp(pixel / ringing.wavelength);
         const float steep = math_tau * swing.value / ringing.wavelength;
-        return swing * cospi(since * (2.0F / ringing.wavelength) - 0.5F) * seen + hidden(path.along, 0.5F * steep * steep, seen);
+        return swing * cospi(since * (2.0F / ringing.wavelength) - 0.5F) * seen + unresolved_slopes(path.along, 0.5F * steep * steep, seen);
     };
     const auto pixelled = [&] {
         const float run = cell / metal::sin(facing);

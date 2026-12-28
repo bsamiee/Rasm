@@ -87,7 +87,7 @@ typedef struct SUBJECT(light) material_flakes {
                 &shading_surface_properties::film_thickness,
                 &shading_surface_properties::film_ior>(
                 held.surface, float4(color, 1.0F), edge, 1.0F, roughness, float(shell > 0.0F), thickness, metal::select(held.surface.film_ior, shell_ior, shell > 0.0F));
-            const Dual<2> facing = sample.plane * resolved + hidden(sample.plane, resolved.value * (1.0F - resolved.value)) + at.hidden(2.0F * unresolved * tilt * tilt);
+            const Dual<2> facing = sample.plane * resolved + unresolved_slopes(sample.plane, resolved.value * (1.0F - resolved.value)) + at.unresolved_slopes(2.0F * unresolved * tilt * tilt);
             const auto flashing = held.flakes.mixed(graphics::shading::Flakes::of(safe_div(unresolved, shown * size * size), roughness), shown);
             return held.replaced(flake, shown, held.constituent + 1U).with<&Surface_state::height, &Surface_state::flakes>(held.height + facing, flashing);
         };

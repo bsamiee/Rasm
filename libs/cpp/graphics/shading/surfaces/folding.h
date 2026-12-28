@@ -142,7 +142,7 @@ struct Creased_sheet {
     const float seen = frequency_clamp(pixel / pitch);
     const float power = tilt * tilt * 0.5F * (1.0F - steady * steady + steady * reach.value / half_pitch);
     const Dual<2> facing = crease.crossing == shading_sheet_crossing_turning ? sheet.facing : Dual<2>(1.0F);
-    const Dual<2> rise = crest * kept * facing * (stiffness.relaxation * tilt * side * seen) + hidden(offset, power, seen);
+    const Dual<2> rise = crest * kept * facing * (stiffness.relaxation * tilt * side * seen) + unresolved_slopes(offset, power, seen);
 
     const float distance = metal::abs(beside.value);
     const float taken = 0.25F * reach.value * (steady * (1.0F - 2.0F * distance / pitch) - crest.value * climb);

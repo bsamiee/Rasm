@@ -375,7 +375,7 @@ static inline auto along_arc(const Dual<2>& along, const Dual<2>& across, const 
         const float steepness = safe_div(metal::sqrt(M_PI_2_F), radius.value * gap.value);
         const auto drawn = [&]() __attribute__((always_inline)) -> Leaf_veins {
             const Dual<2> mean = min(metal::sqrt(M_PI_F) * radius / gap, 1.0F);
-            const Dual<2> rise = (mix(mean, mound(stem.beside, radius, pixel), seen) + hidden(stem.beside, steepness, seen.value)) * stem.diameter;
+            const Dual<2> rise = (mix(mean, mound(stem.beside, radius, pixel), seen) + unresolved_slopes(stem.beside, steepness, seen.value)) * stem.diameter;
             const Dual<2> cover = mix(min(stem.diameter / gap, 1.0F), outline_coverage(stem.beside, stem.diameter), seen);
             const Dual<2> kept = shape_coverage(stem.beyond);
             return {cover * kept, rise * kept, max(stem.edge(), 0.0F)};
@@ -596,7 +596,7 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
             &shading_surface_properties::fuzz_roughness>(graphics::shading::lit_through(skin, light), ior, occupied, thickness * amount, turned.threads.a > down.a ? turned.threads : down, 0.3F);
 
         const Dual<2> waved = shape.ripple > 0.0F ? undulation(at, float3(shape.wavelength), branch(veins.seed, 8U)) * shape.ripple : Dual<2>();
-        const Dual<2> cushion = Blade_profile{0.5F, 1.0F}.filled(net.share, net.resolved) + hidden(net.share, 16.0F / 3.0F, net.resolved);
+        const Dual<2> cushion = Blade_profile{0.5F, 1.0F}.filled(net.share, net.resolved) + unresolved_slopes(net.share, 16.0F / 3.0F, net.resolved);
         const Dual<2> cupped = (squared(blade.outward) * (waved + shape.cup) + cushion * shape.quilting) * (1.0F - 2.0F * float(beneath)) + net.veins.rise * face.relief;
         const auto kind = turned.threads.a > 0.25F ? material_leaf_constituent_growth : woody > 0.5F ? material_leaf_constituent_vein : material_leaf_constituent_blade;
         const Dual<2> rise = (stalk > 0.5F ? 0.5F * stem.rise : cupped) + turned.rise;

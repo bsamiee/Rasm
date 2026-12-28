@@ -18,14 +18,14 @@ constexpr constant float double_crossing = 0.73F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Scattered {
+struct Bsdf_value {
     float3 value;
     float density;
     float3 mirrored = float3(0.0F);
 
-    friend auto operator+(const Scattered a, const Scattered b) -> Scattered { return {a.value + b.value, a.density + b.density, a.mirrored + b.mirrored}; }
+    friend auto operator+(const Bsdf_value a, const Bsdf_value b) -> Bsdf_value { return {a.value + b.value, a.density + b.density, a.mirrored + b.mirrored}; }
 
-    friend auto operator*(const Scattered a, const float3 share) -> Scattered { return {a.value * share, a.density * luminance(share), a.mirrored * share}; }
+    friend auto operator*(const Bsdf_value a, const float3 share) -> Bsdf_value { return {a.value * share, a.density * luminance(share), a.mirrored * share}; }
 };
 
 MEANING("Variance along the first two axes of a frame, and what the two share") static inline auto tangent_covariance(const metal::float3x3 tensor, const metal::float3x3 frame) -> float3 {
@@ -317,7 +317,7 @@ struct Microfacets {
     }
 
     template <typename Value>
-    auto mirrored(const float3 view, const float3 light, const float radius, const Value& value) const -> Scattered {
+    auto mirrored(const float3 view, const float3 light, const float radius, const Value& value) const -> Bsdf_value {
         const float tilt = 0.5F * radius;
         const float3 half_vector = safe_normalize(view + light);
         const float2 sharp = reflected(view, light, half_vector);
@@ -430,7 +430,7 @@ struct Microflakes {
 
     auto trapped(const float alpha_beneath) const -> float { return rational(mean_trapped_share, float3(0.0F, roughness(), alpha_beneath)); }
 
-    auto evaluate(const float3 view, const float3 light, const float) const -> Scattered {
+    auto evaluate(const float3 view, const float3 light, const float) const -> Bsdf_value {
         const auto facing = [&] {
             const float projected = projected_area(view) * light.z + projected_area(light) * view.z;
             const float depth = projected / (view.z * light.z);

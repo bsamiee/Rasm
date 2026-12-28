@@ -422,7 +422,7 @@ static inline auto sample_fiber_bundles(const material_fiber fiber, const Fiber_
         const float rate = Strand_sway::steepness / fiber.run;
         const float sway = metal::min(fiber.disorder, 0.5F * rate * tuft.value);
         const float swell = 0.25F * rate * fiber.clumping * metal::sqrt(tuft.value);
-        const Dual<2> lost = hidden(fibers.across, power, seen.value) + hidden(fibers.along, power * (sway * sway + swell * swell / 3.0F), seen.value);
+        const Dual<2> lost = unresolved_slopes(fibers.across, power, seen.value) + unresolved_slopes(fibers.along, power * (sway * sway + swell * swell / 3.0F), seen.value);
         return {
             mix(broad.rise, courses.rise, distinct) + lost,
             metal::mix(broad.tone, courses.tone, distinct.value),
@@ -530,7 +530,7 @@ MEANING("Mean over a pixel of a cloth whose drawing repeats, from places spread 
         const float tone = safe_div(detail.tone, cover);
         const Cloth_sample laid = Cloth_sample::lying(fiber, color * metal::exp(tone), heading, facing, 0.0F, 0.5F * fiber.roundness * fiber.roundness, sample.element);
         const auto surface = phase_mixed(held.surface, laid.lit(held.surface), cover);
-        return held.raised(rise + hidden(detail.spread)).with<&Surface_state::surface, &Surface_state::local_visibility>(surface, held.local_visibility * metal::mix(1.0F, open, cover));
+        return held.raised(rise + unresolved_slopes(detail.spread)).with<&Surface_state::surface, &Surface_state::local_visibility>(surface, held.local_visibility * metal::mix(1.0F, open, cover));
     });
 }
 

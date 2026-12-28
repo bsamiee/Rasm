@@ -110,7 +110,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
             return width.value > 0.0F ? crowned(2.0F)(offset / width).without_unresolved_variance() * frequency_clamp(pixel / spacing) : Dual<2>();
         };
         const auto unresolved = [&](const Dual<2> offset, const float spacing, const float gap, const float level) {
-            return hidden(offset, (16.0F / 3.0F) * level * level / (breadth * spacing * gap), frequency_clamp(pixel / spacing));
+            return unresolved_slopes(offset, (16.0F / 3.0F) * level * level / (breadth * spacing * gap), frequency_clamp(pixel / spacing));
         };
         const Branch trunk{along, across, ridged(across, pitch, 1.0F - taper), unresolved(across, pitch, pitch, 1.0F), extent, pitch, branch(front.parent, as_type<uint>(int(stem)))};
         const Branch grown = fold(Steps<material_frost_orders - 1>(metal::max(orders, 1U) - 1U), trunk, [&](const uint step, const Branch parent) __attribute__((always_inline)) {

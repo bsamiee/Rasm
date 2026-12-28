@@ -33,6 +33,8 @@ namespace {
 
 using graphics::shading::basis;
 using graphics::shading::box_interval;
+using graphics::shading::Bsdf_sample;
+using graphics::shading::Bsdf_value;
 using graphics::shading::cap_direction;
 using graphics::shading::cone_sample;
 using graphics::shading::diffusion_of;
@@ -51,14 +53,12 @@ using graphics::shading::Microfacets;
 using graphics::shading::Mirror_lobe;
 using graphics::shading::octahedral_direction;
 using graphics::shading::octahedral_wrapped;
-using graphics::shading::Passage;
 using graphics::shading::Ray_interval;
 using graphics::shading::Received;
 using graphics::shading::sample_position;
-using graphics::shading::Sampled;
-using graphics::shading::Scattered;
 using graphics::shading::Seen_lamp;
 using graphics::shading::Seen_light;
+using graphics::shading::Shading_context;
 using graphics::shading::slab_of;
 using graphics::shading::Studio;
 using graphics::shading::surface_delta;
@@ -242,9 +242,9 @@ template <typename Response>
 struct Scattering_response {
     Response response;
 
-    [[gnu::noinline]] auto scattered(const float3 light) const thread -> Scattered { return response.evaluate(light); }
+    [[gnu::noinline]] auto scattered(const float3 light) const thread -> Bsdf_value { return response.evaluate(light); }
 
-    [[gnu::noinline]] auto sample(const float3 random) const thread -> Sampled {
+    [[gnu::noinline]] auto sample(const float3 random) const thread -> Bsdf_sample {
         return response.sample(random, [&](const float3 light) { return scattered(light); });
     }
 
@@ -772,9 +772,9 @@ auto opening_at(const device material_tables& tables, const thread Hit& hit, con
 
 auto fiber_at(const shading_surface_fiber optics, const Shading_point& at) -> Fiber { return Fiber::of(optics, at.texel.surface, at.patch.plane.across, at.texel.outward); }
 
-[[gnu::always_inline]] auto fiber_passage(const Shading_point& at, const Passage& passage) -> Passage {
+[[gnu::always_inline]] auto fiber_passage(const Shading_point& at, const Shading_context& context) -> Shading_context {
     const auto spread = Microfacets{at.texel.base_slope_covariance}.tensor(at.texel.frame);
-    return with<&Passage::variance>(passage, passage.variance + spread);
+    return with<&Shading_context::variance>(context, context.variance + spread);
 }
 
 [[gnu::always_inline]] auto diffuse_exit_surface() -> shading_surface_properties { return with<&shading_surface_properties::specular>(dielectric_surface(float3(1.0F), 1.0F), float4(0.0F)); }
@@ -939,8 +939,8 @@ struct Scene {
                     const float crossed = metal::dot(way, depth[0] * way + depth[1] * way.yzx + depth[2]);
                     return at.texel.surface.opacity * metal::max(0.0F, expm1(crossed) - at.patch.radius / part.strands->pitch);
                 };
-                const Passage passage = at.texel.passage(-ray.direction, view->exterior_ior);
-                return fiber_at(part.fiber, at).lit(fiber_passage(at, passage), around, count);
+                const Shading_context context = at.texel.context(-ray.direction, view->exterior_ior);
+                return fiber_at(part.fiber, at).lit(fiber_passage(at, context), around, count);
             };
             const auto layers = [&] {
                 const Lit_surface surface = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&shading_surface_properties::emission>(at.texel.surface, float4(0.0F)));
@@ -962,7 +962,7 @@ struct Scene {
             const Light_sample light = source.light;
             const thread shading_surface_properties& surface = at.texel.surface;
             const auto seen = [&]() -> Seen_light {
-                const Scattered scattered = lit.scattered(light.direction);
+                const Bsdf_value scattered = lit.scattered(light.direction);
                 const float3 passed = float3(path.throughput) * path_medium(at.surrounded(path, light.direction)).transmission(light.distance) * light.passed;
                 const float3 share = passed / (scattered.density + light.density);
                 const auto glow = [&] {
@@ -1071,7 +1071,7 @@ struct Scene {
         const float3 found = direct.radiance + float3(path.throughput) * safe_div(lit.response.lobes.outgoing.emitted, float3(view->white_luminance));
         const bool shown = path.density == INFINITY;
         const material_path lighted = gained(path, {found, shown ? direct.mirrored : float3(path.mirrored) * found});
-        const Sampled next = lit.sample(random[2].xyz);
+        const Bsdf_sample next = lit.sample(random[2].xyz);
         const bool straight = at.is_straight_transmission(next.direction);
         const float risen = float(next.enters) * metal::max(metal::dot(next.direction, at.texel.outward), 0.0F);
         const float3 direction = metal::select(next.direction - 2.0F * risen * at.texel.outward, float3(path.direction), bool3(straight));
@@ -1116,8 +1116,8 @@ struct Scene {
         const Shading_point at = path.bounce == 0U ? flashing(flakes_at(part, met.patch.place), view->view, sample_position(pixel), met) : continued();
         const uint first = 3U * path.bounce + 1U;
         const metal::float3x4 random(draws(first), draws(first + 1U), draws(first + 2U));
-        const Passage passage = at.texel.passage(emerging ? at.texel.frame[2] : -float3(path.direction), view->exterior_ior);
-        const auto strand = [&]() __attribute__((always_inline)) { return left(Scattering_response{viewed(fiber_at(part.fiber, at), fiber_passage(at, passage))}, path, at, hit.distance, random); };
+        const Shading_context context = at.texel.context(emerging ? at.texel.frame[2] : -float3(path.direction), view->exterior_ior);
+        const auto strand = [&]() __attribute__((always_inline)) { return left(Scattering_response{bsdf(fiber_at(part.fiber, at), fiber_passage(at, context))}, path, at, hit.distance, random); };
         const auto layers = [&]() __attribute__((always_inline)) {
             const auto& material = at.texel.surface;
             const bool splits = material.dispersion * material.transmission.a * (1.0F - at.texel.walled()) > 0.0F;
@@ -1135,7 +1135,7 @@ struct Scene {
                 return with<&Lit_surface::surface>(at.texel, with<&shading_surface_properties::ior, &shading_surface_properties::dispersion>(material, index, 0.0F));
             };
             const Lit_surface seen = splits ? glass() : at.texel;
-            const Scattering_response lit{seen.viewed_along(with<&Passage::spectrum, &Passage::lane>(passage, spectrum, spectral ? lane : wavelength_lanes))};
+            const Scattering_response lit{seen.viewed_along(with<&Shading_context::spectrum, &Shading_context::lane>(context, spectrum, spectral ? lane : wavelength_lanes))};
             return left(lit, splits && !dispersed ? entered() : path, at, hit.distance, random);
         };
         return at.is_strand() ? strand() : layers();

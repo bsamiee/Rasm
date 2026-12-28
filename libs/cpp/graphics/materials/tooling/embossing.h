@@ -240,7 +240,7 @@ inline auto material_shapes::operator()(const Surface_state& held) const -> Dual
                                                                .with<&Surface_state::conductor, &Surface_state::hardness>(
                                                                    inside ? Band_spectrum{} : held.conductor, mix(held.hardness, piece.resistance(held.hardness), cover))
                                                          : held;
-        return laid.raised(risen + shapes.located(held).hidden(gauge * section.energy() * shape.measure.y, visible))
+        return laid.raised(risen + shapes.located(held).unresolved_slopes(gauge * section.energy() * shape.measure.y, visible))
             .with<&Surface_state::surface, &Surface_state::recess, &Surface_state::edge, &Surface_state::contact, &Surface_state::element, &Surface_state::constituent, &Surface_state::wear>(
                 with<&shading_surface_properties::opacity>(laid.surface, laid.surface.opacity * (1.0F - open * cover.value)),
                 held.recess - risen,

@@ -52,11 +52,11 @@ struct Fiber {
 
     static auto pigmented(const float eumelanin, const float pheomelanin) -> float3 { return melanin_absorption * float2(eumelanin, pheomelanin); }
 
-    [[gnu::always_inline]] auto operator()(const Passage& passage) const {
+    [[gnu::always_inline]] auto operator()(const Shading_context& context) const {
         return by_reference([&]() __attribute__((always_inline)) -> Lobes {
-            const float ior = optics.ior / passage.ior;
-            const auto axes = basis(axis, passage.view);
-            const float sine = metal::clamp(metal::dot(passage.view, axes[2]), -1.0F, 1.0F);
+            const float ior = optics.ior / context.ior;
+            const auto axes = basis(axis, context.view);
+            const float sine = metal::clamp(metal::dot(context.view, axes[2]), -1.0F, 1.0F);
             const float cosine = metal::sqrt((1.0F - sine) * (1.0F + sine));
             const float3 side = -axes[1];
             const float offset = metal::clamp(metal::dot(normal, side), -1.0F, 1.0F);
@@ -66,8 +66,8 @@ struct Fiber {
             const float4 risen = metal::sin(leaning);
             const float deviation = metal::dot(longitudinal_roughness_fit, float3(optics.roughness, optics.roughness * optics.roughness, metal::powr(optics.roughness, 20.0F)));
             const float turning = metal::dot(azimuthal_roughness_fit, float3(optics.spread, optics.spread * optics.spread, metal::powr(optics.spread, 22.0F)));
-            const float variance = deviation * deviation + metal::dot(axes[2], passage.variance * axes[2]);
-            const float azimuthal = metal::dot(side, passage.variance * side);
+            const float variance = deviation * deviation + metal::dot(axes[2], context.variance * axes[2]);
+            const float azimuthal = metal::dot(side, context.variance * side);
             return {
                 .frame = metal::float3x3(axes[2], side, axes[0]),
                 .shares = light.shares,
@@ -84,10 +84,10 @@ struct Fiber {
     }
 
     template <typename Around, typename Count>
-    auto lit(const Passage& passage, const Around& around, const Count& count) const -> Seen_light {
-        const auto lobes = (*this)(passage);
+    auto lit(const Shading_context& context, const Around& around, const Count& count) const -> Seen_light {
+        const auto lobes = (*this)(context);
         constexpr uint samples = 4U;
-        const float ior = optics.ior / passage.ior;
+        const float ior = optics.ior / context.ior;
         const auto accumulated = [&](const uint sample, const metal::float2x3 sum) {
             const float offset = (float(sample) + 0.5F) / float(samples);
             const auto light = split(ior, 0.0F, 1.0F, offset);
@@ -135,7 +135,7 @@ private:
 
         auto normal() const -> float3 { return frame[2]; }
 
-        auto evaluate(const float3 toward, const float radius = 0.0F) const -> Scattered {
+        auto evaluate(const float3 toward, const float radius = 0.0F) const -> Bsdf_value {
             const float3 light = toward * frame;
             const float side = metal::length_squared(light.yz);
             const float4 turns = nearest_turn(metal::precise::atan2(light.y, light.z) - headings);

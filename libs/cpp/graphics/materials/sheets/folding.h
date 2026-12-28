@@ -241,7 +241,7 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
         const float seen = broad * kink / narrowest;
         const float kept = opening * near.sharpness;
         const Dual<2> crest = nearing(narrowest);
-        return crest * (kink * seen * kept) + hidden(near.away, glinting * seen * kept * kept * crest.value, seen);
+        return crest * (kink * seen * kept) + unresolved_slopes(near.away, glinting * seen * kept * kept * crest.value, seen);
     };
     const Dual<2> lined = companions.density > 0.0F && distance < farthest * companion_reach ? accompanied() : Dual<2>();
     const Dual<2> fallen = creases.density > 0.0F ? creases.relief(straight_guide(at, direction, held.period)) : Dual<2>();

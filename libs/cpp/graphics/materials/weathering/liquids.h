@@ -450,7 +450,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
 
     const Dual<2> water = min(wet.water, 1.0F) * held.surface.opacity;
     const Deposit ring = Deposit{min(wet.ring, 1.0F) * crust, 0.0F, {}, 0.0F}.worn(held.surroundings.worn);
-    const Dual<2> beaded = at.hidden(wet.hidden);
+    const Dual<2> beaded = at.unresolved_slopes(wet.hidden);
     const Surface_state damp = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::moisture>(
         water.value > 0.0F ? phase_mixed(held.surface, body.over(held.surface, wet.rise.value, 0.0F), water.value) : held.surface,
         held.height + beaded,

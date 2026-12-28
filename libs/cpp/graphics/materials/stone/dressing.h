@@ -119,7 +119,7 @@ inline auto material_margin::inside(const Surface_state& held) const -> Dual<2> 
             };
             const auto unseen = [&] {
                 const float4 upright = levels * levels;
-                return held.stock.hidden(metal::dot(weights, limit * (1.0F - upright) / (1.0F - upright + limit * upright)));
+                return held.stock.unresolved_slopes(metal::dot(weights, limit * (1.0F - upright) / (1.0F - upright + limit * upright)));
             };
             return tilt > 0.0F ? parted() : unseen();
         };

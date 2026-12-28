@@ -170,7 +170,7 @@ struct Melt_front {
         const Dual<2> seen = frequency_clamp(length(gradient(front.without_unresolved_variance())));
         const float strength = unit_draws(as_type<uint>(int(metal::rint(front.value))), seed, 2U).x;
         const Dual<2> stall = (cospi(front * 2.0F) + 1.0F) * (0.5F * strength);
-        const Dual<2> relief = mix(Dual<2>(0.25F), stall, seen) + hidden(front, M_PI_F * M_PI_F / 6.0F, seen.value);
+        const Dual<2> relief = mix(Dual<2>(0.25F), stall, seen) + unresolved_slopes(front, M_PI_F * M_PI_F / 6.0F, seen.value);
         return so.with<&Surface_state::surface>(dulled(so.surface, dulling, metal::mix(0.125F, stall.value * stall.value, seen.value))).raised(relief * ripple);
     };
     const auto welded = [&](const Surface_state so, const Dual<2> line) __attribute__((always_inline)) {

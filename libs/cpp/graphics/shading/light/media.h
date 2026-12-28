@@ -334,7 +334,7 @@ inline auto Medium<N>::free_path(const metal::vec<float, N> carried, const float
     return {*this, share, metal::any(scattering > 0.0F) && rate > 0.0F ? -metal::log(random.y) / rate : INFINITY};
 }
 
-static inline auto extinguishing(const float3 extinction, const float3 albedo) -> Medium<> { return {extinction * (1.0F - albedo), extinction * albedo}; }
+static inline auto medium_of(const float3 extinction, const float3 albedo) -> Medium<> { return {extinction * (1.0F - albedo), extinction * albedo}; }
 
 static inline auto scattering_albedo(const float3 color, const float asymmetry) -> float3 {
     const float3 level = (1.0F + Medium<>::van_de_hulst.y) * color;
@@ -359,7 +359,7 @@ static inline auto medium_of(const Sheet light, const float thickness, const flo
     const auto [absorbed, turned] = two_flux_layer(light.reflected, light.transmitted);
     const float3 deep = safe_div(turned, absorbed + turned + metal::sqrt(absorbed * (absorbed + 2.0F * turned)), float3(1.0F));
     const float3 albedo = scattering_albedo(deep, asymmetry);
-    return extinguishing(safe_div(turned, two_stream_scattering * (1.0F - asymmetry) * albedo, absorbed) / thickness, albedo);
+    return medium_of(safe_div(turned, two_stream_scattering * (1.0F - asymmetry) * albedo, absorbed) / thickness, albedo);
 }
 
 static inline auto medium_of(const float3 color, const float3 transmitted, const float thickness, const float asymmetry) -> Medium<> {
@@ -374,10 +374,10 @@ static inline auto medium_of(const shading_medium_settings medium) -> Medium<> {
         switch (medium.code) {
         case shading_medium_form_tint: {
             const shading_medium_tint tint = medium.tint;
-            return extinguishing(-metal::log(metal::clamp(float3(tint.color), FLT_MIN, 1.0F)) / metal::max(tint.depth, FLT_EPSILON), float3(tint.albedo));
+            return medium_of(-metal::log(metal::clamp(float3(tint.color), FLT_MIN, 1.0F)) / metal::max(tint.depth, FLT_EPSILON), float3(tint.albedo));
         }
         case shading_medium_form_free_path:
-            return extinguishing(1.0F / metal::max(float3(medium.free_path.length), FLT_EPSILON), float3(medium.free_path.albedo));
+            return medium_of(1.0F / metal::max(float3(medium.free_path.length), FLT_EPSILON), float3(medium.free_path.albedo));
         case shading_medium_form_droplets: {
             const shading_medium_droplets drops = medium.droplets;
             const float fraction = safe_div(drops.content, drops.liquid_density);
@@ -391,7 +391,7 @@ static inline auto medium_of(const shading_medium_settings medium) -> Medium<> {
         case shading_medium_form_smoke: {
             constexpr float measured = 0.55F;
             const shading_medium_smoke smoke = medium.smoke;
-            return extinguishing(smoke.extinction * metal::powr(measured / rgb_wavelengths, float3(smoke.exponent)), float3(smoke.albedo));
+            return medium_of(smoke.extinction * metal::powr(measured / rgb_wavelengths, float3(smoke.exponent)), float3(smoke.albedo));
         }
         case shading_medium_form_coefficients:
             return {float3(medium.coefficients.absorption), float3(medium.coefficients.scattering)};

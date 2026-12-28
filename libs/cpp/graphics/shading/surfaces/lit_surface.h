@@ -245,7 +245,7 @@ struct Lit_surface {
         return enters ? Interior{base.flesh(), surface.subsurface_radius.a} : front ? Interior{base.glass(), surface.scattering.a} : Interior{};
     }
 
-    [[gnu::always_inline]] auto passage(const float3 toward, const float exterior_ior) const -> Passage {
+    [[gnu::always_inline]] auto context(const float3 toward, const float exterior_ior) const -> Shading_context {
         return {.view = toward, .ior = exterior_ior, .within = !front && !is_pane(), .walked = front && walks, .glints = glints, .softened = softened, .inner = inner};
     }
 
@@ -260,16 +260,16 @@ struct Lit_surface {
         return covered + clouded <= 0.0F && metal::min(walled(), surface.transmission.a) >= 1.0F && variance() <= 0x1p-13F;
     }
 
-    [[gnu::always_inline]] auto viewed_along(const Passage passage) const { return viewed(layered(surface, frame, coat_frame, base_slope_covariance, coat_slope_covariance), passage); }
+    [[gnu::always_inline]] auto viewed_along(const Shading_context context) const { return bsdf(layered(surface, frame, coat_frame, base_slope_covariance, coat_slope_covariance), context); }
 
-    [[gnu::always_inline]] auto viewed_from(const float3 toward, const float exterior_ior) const { return viewed_along(passage(toward, exterior_ior)); }
+    [[gnu::always_inline]] auto viewed_from(const float3 toward, const float exterior_ior) const { return viewed_along(context(toward, exterior_ior)); }
 
     MEANING("Light a clear pane passes straight on") auto passed(const float3 direction, const float exterior_ior) const -> float3 {
-        return Base{surface, frame, base_slope_covariance}.substance(passage(-direction, exterior_ior)).wall(-metal::dot(direction, frame[2])).transmitted;
+        return Base{surface, frame, base_slope_covariance}.substance(context(-direction, exterior_ior)).wall(-metal::dot(direction, frame[2])).transmitted;
     }
 
     template <typename Lobes, typename Around>
-    [[gnu::always_inline]] auto lit(const thread Response<Lobes>& response, const Around around, const float white_luminance) const -> Seen_light {
+    [[gnu::always_inline]] auto lit(const thread Bsdf<Lobes>& response, const Around around, const float white_luminance) const -> Seen_light {
         const metal::float2x3 colors = reflectances();
         const float3 returned = metal::saturate(colors[0] + colors[1]);
         const float3 reaching = safe_div(float3(seen), 1.0F - returned * (1.0F - seen));

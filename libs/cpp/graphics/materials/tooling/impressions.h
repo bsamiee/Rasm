@@ -417,7 +417,7 @@ inline auto material_tread::cut(const Dual<2> along, const Dual<2> across) const
 inline auto material_tread::operator()(const Dual<2> along, const Dual<2> across) const -> Dual<2> {
     const auto unseen = [&](const Dual<2>& crossed, const float distance) {
         const float walls = 2.0F * depth * depth / (draft * distance);
-        return distance > 0.0F ? hidden(crossed, walls, frequency_clamp(metal::length(crossed.slope) / distance)) : Dual<2>();
+        return distance > 0.0F ? unresolved_slopes(crossed, walls, frequency_clamp(metal::length(crossed.slope) / distance)) : Dual<2>();
     };
     return depth > 0.0F ? cut(along, across).share * depth + unseen(along, pitch) + unseen(across, spacing) : Dual<2>();
 }
@@ -573,7 +573,7 @@ template <typename Level>
             const float drop = metal::max(rim.value + depth.value - kept.value, 0.0F) * reached.value;
             const float taken = metal::min(safe_div(drop, wall.value * span), 1.0F);
             const float power = safe_div(drop * metal::min(wall.value, safe_div(1.0F, wall.value)), span) * (1.0F - taken);
-            return hidden(edge, crossing * inside.value * (1.0F - inside.value) * power);
+            return unresolved_slopes(edge, crossing * inside.value * (1.0F - inside.value) * power);
         };
         const Dual<2> beside = inside.value < 1.0F && rim.value * spill > 0.0F ? pushed() : before.rise;
         const Dual<2> met = kept.value < depth.value ? inside * reached * shape_coverage(kept - depth) : Dual<2>();
@@ -708,7 +708,7 @@ template <typename Press>
             const Dual<2> covered(cover, float2(0.0F), metal::float2x2(0.0F), cover * (1.0F - cover));
             const Dual<2> floor = untrodden.rise * metal::sqrt(1.0F - positive_share(untrodden.rise + usual.depth).value) + mean.x;
             return with<&Impression::rise, &Impression::pressed>(
-                near, mix(mix(untrodden.rise, floor, covered), near.rise, seen) + at.hidden(mean.y * cover, seen.value), mix(Dual<2>(cover), near.pressed, seen));
+                near, mix(mix(untrodden.rise, floor, covered), near.rise, seen) + at.unresolved_slopes(mean.y * cover, seen.value), mix(Dual<2>(cover), near.pressed, seen));
         };
         return seen.value < 1.0F ? blurred() : near;
     };

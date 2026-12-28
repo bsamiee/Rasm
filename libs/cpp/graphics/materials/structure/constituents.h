@@ -82,7 +82,7 @@ typedef struct SUBJECT(color) material_constituent {
     }
 
     auto matter() const -> graphics::shading::Medium<> {
-        return graphics::shading::extinguishing(1.0F / metal::max(float3(free_path), FLT_EPSILON), graphics::shading::scattering_albedo(bare({float3(color), float3(0.0F)}).reflected, asymmetry))
+        return graphics::shading::medium_of(1.0F / metal::max(float3(free_path), FLT_EPSILON), graphics::shading::scattering_albedo(bare({float3(color), float3(0.0F)}).reflected, asymmetry))
             .reduced(asymmetry);
     }
 
@@ -91,7 +91,7 @@ typedef struct SUBJECT(color) material_constituent {
         const auto body = graphics::shading::medium_of(light, metal::max(thickness, FLT_EPSILON), asymmetry);
         const bool3 crossed = light.transmitted > (thickness > 0.0F ? 0x1p-14F : INFINITY);
         const float3 deep = metal::select(light.reflected, body.reduced(asymmetry).color(), crossed);
-        const auto even = graphics::shading::extinguishing(metal::select(1.0F / metal::max(walked, FLT_EPSILON), body.extinction(), crossed), graphics::shading::scattering_albedo(deep, asymmetry));
+        const auto even = graphics::shading::medium_of(metal::select(1.0F / metal::max(walked, FLT_EPSILON), body.extinction(), crossed), graphics::shading::scattering_albedo(deep, asymmetry));
         return with<&material_constituent::color, &material_constituent::free_path, &material_constituent::absorption, &material_constituent::scattering>(
             *this, graphics::shading::Sheet{deep, float3(0.0F)}.faced(share).reflected, path(even.extinction()), even.absorption, even.scattering);
     }

@@ -140,14 +140,14 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
             const float square = floor * floor * (1.0F - (0.5F * walls.width + (2.0F / 3.0F) * floor) * rate);
             const float power = slope_share * (coverage(2.0F * rim) - coverage(0.0F)) * square / (rim * rim);
             const Dual<2> relief = min(cell.depth, depth) * saturate(cell.face / rim);
-            return (relief * seen + mean * (1.0F - seen)) * size + risen.hidden(power, seen);
+            return (relief * seen + mean * (1.0F - seen)) * size + risen.unresolved_slopes(power, seen);
         };
         const auto molded = [&] {
             const float inward = 0.5F * metal::max(1.0F - walls.width, FLT_EPSILON);
             const Dual<2> bowl = powr(1.0F - squared(1.0F - saturate(cell.face / inward)), easing) * (1.0F - spread * cell.draw.value);
             const Dual<2> mean = (1.0F - cell.covered) * ((1.0F - 0.5F * spread) / (1.0F + easing));
             const float steep = (depth * depth / (inward * inward)) * (1.0F - spread + spread * spread / 3.0F) * (2.0F * easing / (2.0F * easing - 1.0F));
-            return (bowl * seen + mean * (1.0F - seen)) * (size * depth) + risen.hidden(steep * (1.0F - cell.covered.value), seen);
+            return (bowl * seen + mean * (1.0F - seen)) * (size * depth) + risen.unresolved_slopes(steep * (1.0F - cell.covered.value), seen);
         };
         const Dual<2> hollow = (severed_cell ? cut() : molded()) * open;
 

@@ -682,7 +682,7 @@ static inline auto mound(const Dual<2>& from, const Dual<2> breadth, const Dual<
         const auto kept = powr(ratio, float(Axes));
         const auto level = exp(-min(squared(from / width), faded));
         const float lost = level.value * metal::powr(M_SQRT1_2_F, float(2 - Axes)) * kept.value * (1.0F - kept.value * ratio.value * ratio.value) / (breadth.value * breadth.value);
-        return level * kept + hidden(from, lost);
+        return level * kept + unresolved_slopes(from, lost);
     };
     return breadth.value > 0.0F ? spread() : Dual<2>();
 }

@@ -538,7 +538,7 @@ material_tool_marks::along(const Drawn_stroke way, const Surface_location at, co
             const Strand_guide guide{way.along, past * (past.value < 0.0F ? thin : 1.0F) + opened + 0.5F * cut.feed, false};
             return {
                 .guide = guide,
-                .level = deepest - sink * steepness + hidden(way.edge, steep * steep * thin * (1.0F - thin * thin * thin)),
+                .level = deepest - sink * steepness + unresolved_slopes(way.edge, steep * steep * thin * (1.0F - thin * thin * thin)),
                 .key = key,
                 .last = 0.0F,
                 .breadth = metal::max(across, 2.0F * opened.value),
@@ -564,7 +564,7 @@ material_tool_marks::along(const Drawn_stroke way, const Surface_location at, co
         const float seen = lay.pitch > 0.0F ? frequency_clamp(at.footprint() / lay.pitch) : 1.0F;
         const auto leaning = [&](const Surface_location& own, const uint key) -> Dual<2> {
             const float4 draw = unit_draws(key, field, 0U, 1U);
-            const auto leant = [&] { return plane_axis(own, bearing(math_tau * draw.x)) * (lay.tilt * metal::sqrt(draw.y) * seen) + at.hidden(0.5F * lay.tilt * lay.tilt, seen); };
+            const auto leant = [&] { return plane_axis(own, bearing(math_tau * draw.x)) * (lay.tilt * metal::sqrt(draw.y) * seen) + at.unresolved_slopes(0.5F * lay.tilt * lay.tilt, seen); };
             return lay.tilt > 0.0F ? leant() : Dual<2>();
         };
         const auto beside = [](const Surface_location& from, const float2 middle) { return from.shifted(-float3(middle, 0.0F)); };
@@ -685,7 +685,7 @@ inline auto material_cut::marks(const Tool_path& path, const Dual<2> stock) cons
         const Dual<2> seen = frequency_clamp(sqrt(phase.without_unresolved_variance().slope_energy()) / math_tau);
         const float sine = metal::sin(phase.value);
         const Dual<2> rippled = seen.value > 0.0F ? phase.mapped(sine, metal::cos(phase.value), -sine) * (0.5F * chatter * seen) : Dual<2>();
-        return rippled + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), power * (1.0F - seen.value * seen.value)) + hidden(phase, power, seen.value);
+        return rippled + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), power * (1.0F - seen.value * seen.value)) + unresolved_slopes(phase, power, seen.value);
     };
     const auto cut_at = [&](const uint index) -> Dual<2> {
         const uint set = index / (3U * runs);
@@ -774,7 +774,8 @@ inline auto material_cut::marks(const Tool_path& path, const Dual<2> stock) cons
     const float unseen = 1.0F - visible.value * visible.value;
     const float power = worn.slope_variance * unseen;
     const float rising = safe_div(4.0F * risen, stroke);
-    const Dual<2> slopes = hidden(guide_of(0U).across, 0.5F * power) + hidden(guide_of(sets - 1U).across, 0.5F * power) + hidden(path.guide.along, rising * rising / 3.0F * unseen);
+    const Dual<2> slopes =
+        unresolved_slopes(guide_of(0U).across, 0.5F * power) + unresolved_slopes(guide_of(sets - 1U).across, 0.5F * power) + unresolved_slopes(path.guide.along, rising * rising / 3.0F * unseen);
     const Dual<2> hiding(0.0F, float2(0.0F), metal::float2x2(0.0F), variance * unseen, slopes.slope_covariance);
     const auto crowded = [&] { return sets > 1U ? rowed(0U) + rowed(1U) : rowed(0U); };
     const Dual<2> far = visible.value < 1.0F ? crowded() + mean : Dual<2>(mean);
@@ -849,7 +850,11 @@ inline auto material_tool_marks::scratched(const Tool_path& path, const float fi
             const float removed = through * marks.coverage();
             return visible > 0.0F ? metal::mix(removed, shape_coverage(height + cover).value, visible) : removed;
         };
-        return {held.relief + height * retained + hidden(height, variance), held.untouched * Dual<2>(marks.clear, -marks.edge), grooves.depth < 0.0F ? held.intact * (1.0F - scoured()) : held.intact};
+        return {
+            held.relief + height * retained + unresolved_slopes(height, variance),
+            held.untouched * Dual<2>(marks.clear, -marks.edge),
+            grooves.depth < 0.0F ? held.intact * (1.0F - scoured()) : held.intact
+        };
     });
 }
 
@@ -920,7 +925,7 @@ inline auto material_tool_marks::scratched(const Tool_path& path, const float fi
         const float crossing = scoring.effaced * metal::min(safe_div(groove, met.relief.depth), 1.0F);
         const Dual<2> crest = met.relief.crest - reach.planed;
         const Dual<2> standing = reach.face() - crest;
-        const Dual<2> kept = standing * (1.0F - crossing * (1.0F - grooves.untouched)) + hidden(standing, crossing * crossing * grooved * grooves.untouched.value);
+        const Dual<2> kept = standing * (1.0F - crossing * (1.0F - grooves.untouched)) + unresolved_slopes(standing, crossing * crossing * grooved * grooves.untouched.value);
         return {
             .relief = left(met, path, reach, crest + kept + path.gathered(grooves.relief, at) + reach.burr, groove, scoring.width),
             .pressed = load * share,

@@ -397,7 +397,7 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
             const float stacked = build * build * bunching * metal::max(deep - 1.0F, 0.0F) / (heaped * heaped);
             const float unseen = (load * load / 3.0F + spending * spending / 12.0F + stacked) * (1.0F - seen * seen);
             const Application_sample hand{
-                .rise = (passes.ridge + grooved * resolved) / whole + hidden((variance * unresolved + crossed) / whole.value),
+                .rise = (passes.ridge + grooved * resolved) / whole + unresolved_slopes((variance * unresolved + crossed) / whole.value),
                 .load = (passes.load + filled) / (whole * heaped) + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), unseen),
                 .cover = covered,
                 .path = passes.dominant.path,

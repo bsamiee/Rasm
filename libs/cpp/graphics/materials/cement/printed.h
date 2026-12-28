@@ -66,7 +66,7 @@ inline auto material_printed_wall::spacings() const -> metal::array<shading_patt
         const float4 draw = unit_draws(key);
         const Dual<2> seen = bead.visibility(at);
         const Dual<2> place = bead.fraction();
-        const Dual<2> mean = Dual<2>(fullness / (fullness + 1.0F)) + hidden(place, 4.0F * fullness * fullness / metal::max(2.0F * fullness - 1.0F, 0.5F), seen.value);
+        const Dual<2> mean = Dual<2>(fullness / (fullness + 1.0F)) + unresolved_slopes(place, 4.0F * fullness * fullness / metal::max(2.0F * fullness - 1.0F, 0.5F), seen.value);
         const Dual<2> across = 2.0F * place - 1.0F;
         const Dual<2> profile = mix(mean, seen.value > 0.0F ? crowned(fullness)(across + sag * (1.0F - squared(across))) : Dual<2>(), seen);
         const auto beat = [&](const float span, const float phase) __attribute__((always_inline)) {

@@ -776,7 +776,7 @@ struct Cloud_decks {
 
     auto dusty(const uint index, const Cloud_sample here) const -> graphics::shading::Medium<> {
         const effect_cloud_matter held = rows[index].deck.matter;
-        return here.seen(graphics::shading::extinguishing(float3(held.dust * held.dust_extinction * here.dust), float3(held.dust_color)));
+        return here.seen(graphics::shading::medium_of(float3(held.dust * held.dust_extinction * here.dust), float3(held.dust_color)));
     }
 
     auto matter(const uint index, const Cloud_sample here, const float height) const -> graphics::shading::Medium<> {

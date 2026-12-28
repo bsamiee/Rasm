@@ -177,7 +177,7 @@ struct Follicle_relief {
         const Dual<2> left = 1.0F - held.openness;
         const Dual<2> depth = mix(Dual<2>(mean.x), found.depth, seen) * gain * peak;
         const Dual<2> exposed = mix(Dual<2>(mean.x), found.openness, seen) * min(gain, 1.0F);
-        return Crease_relief{held.depth + depth * left + skin.at.hidden(mean.y * gain.value * gain.value, seen.value), max(held.edge, found.edge), 1.0F - left * (1.0F - exposed)};
+        return Crease_relief{held.depth + depth * left + skin.at.unresolved_slopes(mean.y * gain.value * gain.value, seen.value), max(held.edge, found.edge), 1.0F - left * (1.0F - exposed)};
     });
 }
 
@@ -246,8 +246,8 @@ struct Follicle_relief {
     return {
         added(&Follicle_relief::along, 0.0F),
         added(&Follicle_relief::across, 0.0F),
-        added(&Follicle_relief::height, covered.y * set.rise * radii.y) + skin.at.hidden(steep.y, seen),
-        added(&Follicle_relief::sunk, 0.5F * set.depth * radii.x * mouths) + skin.at.hidden(steep.x * (1.0F - before.openness.value), seen),
+        added(&Follicle_relief::height, covered.y * set.rise * radii.y) + skin.at.unresolved_slopes(steep.y, seen),
+        added(&Follicle_relief::sunk, 0.5F * set.depth * radii.x * mouths) + skin.at.unresolved_slopes(steep.x * (1.0F - before.openness.value), seen),
         added(&Follicle_relief::openness, mouths),
         added(&Follicle_relief::raised, max(covered.y * set.stain - before.raised, 0.0F))
     };

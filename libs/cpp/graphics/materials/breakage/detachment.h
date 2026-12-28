@@ -264,7 +264,7 @@ typedef struct ROLE(wear, 0.5F) SUBJECT(age) material_rind {
             return held.joined({.share = shape_coverage(edge), .inside = edge, .lift = squared(max(1.0F - squared(away), 0.0F)) * (slope * place.radius)});
         };
         const auto merged = [&](const Layer_loss, const Layer_loss found, const Boolean_level level) __attribute__((always_inline)) {
-            const Dual<2> domes = level.share * level.radius * slope * (1.0F - level.seen) / 3.0F + at.hidden(4.0F / 3.0F * level.share * slope * slope, level.seen);
+            const Dual<2> domes = level.share * level.radius * slope * (1.0F - level.seen) / 3.0F + at.unresolved_slopes(4.0F / 3.0F * level.share * slope * slope, level.seen);
             return with<&Layer_loss::share, &Layer_loss::lift>(found, found.share * level.seen + level.covered(burst * mean_mouth * opened.value * opened.value), found.lift * level.seen + domes);
         };
         return boolean_fold<2, boolean_layer_visits>(
@@ -290,7 +290,7 @@ inline auto material_detachment::sheets(const Layer_loss& gone) const -> Dual<2>
             return float4(climbed - 0.5F * offset * (1.0F + offset), below + riser * riser * (3.0F - 2.0F * riser), 6.0F * riser * (1.0F - riser) / width, below + smootherstep(riser));
         };
         const float4 mean = (integral(center + 0.5F * span) - integral(center - 0.5F * span)) / span;
-        return steps.mapped(steps.value - 0.5F + mean.x, mean.y, mean.z) + hidden(steps, metal::max(mean.w * (6.0F / (5.0F * width)) - mean.y * mean.y, 0.0F));
+        return steps.mapped(steps.value - 0.5F + mean.x, mean.y, mean.z) + unresolved_slopes(steps, metal::max(mean.w * (6.0F / (5.0F * width)) - mean.y * mean.y, 0.0F));
     };
     return (span > FLT_EPSILON ? averaged() : shape_coverage(whole - steps, width) + (whole - 1.0F)) * sheet * gone.share;
 }

@@ -276,8 +276,8 @@ struct Nearest_scale {
         const Dual<2> laid = scales.overlap > 0.0F ? scales.lift * mix(Dual<2>(0.5F), found.rise, seen) : Dual<2>();
         const float steep = safe_div(metal::min(metal::max(plane - depth, 0.0F), dome), narrow);
         const Dual<2> hidden_slope =
-            held.stock.hidden(safe_div(depth * depth * crease_moments(scales.fullness).y, half_width * radius) * (1.0F - frequency_clamp(safe_div(pixel.value, 2.0F * half_width, 1.0F))))
-            + held.stock.hidden(2.0F * steep * steep, seen.value);
+            held.stock.unresolved_slopes(safe_div(depth * depth * crease_moments(scales.fullness).y, half_width * radius) * (1.0F - frequency_clamp(safe_div(pixel.value, 2.0F * half_width, 1.0F))))
+            + held.stock.unresolved_slopes(2.0F * steep * steep, seen.value);
 
         const Surface_location middle = skin.at.shifted(-float3(place[0].value, place[1].value, 0.0F));
         const float3 marked = marking.over(float3(plate.solved().color), middle, metal::max3(pixel.value, 2.0F * half_extent.x, 2.0F * half_extent.y), draw.x);

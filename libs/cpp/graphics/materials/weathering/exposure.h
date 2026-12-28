@@ -45,7 +45,7 @@ static_assert(sizeof(material_eaves) == 12U);
         const Dual<2> proud = min(max(taken * kept, -0.5F * held.constituent_breadth), 0.5F * held.constituent_breadth);
         const Dual<2> rim = max(-held.constituent_edge, 0.0F);
         const float rise = 2.0F * safe_div(proud.value, held.constituent_breadth);
-        return held.constituent_breadth > held.site.footprint() ? min(max(proud, -rim), rim) : held.site.hidden(rise * rise);
+        return held.constituent_breadth > held.site.footprint() ? min(max(proud, -rim), rim) : held.site.unresolved_slopes(rise * rise);
     };
     const bool grained = held.body_hardness > 0.0F && metal::isfinite(held.constituent_breadth);
     const Surface_state worn = held.with<&Surface_state::surface, &Surface_state::wear>(face, metal::max(held.wear, polish)).raised(grained ? standing() : Dual<2>());

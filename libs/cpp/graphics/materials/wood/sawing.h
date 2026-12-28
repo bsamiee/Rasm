@@ -178,7 +178,7 @@ struct Wood_cut {
         const Wood_cut flat{{{{local[0] * lean.x - path[1] * lean.y + place.x, seated[0], seated[1]}}}, log, within.outward};
         const auto rounded = [&]() __attribute__((always_inline)) -> Wood_cut {
             const float seen = frequency_clamp(held.site.footprint() * growth / (2.0F * radius));
-            const Dual<2> rise = (front / growth - radius) * seen + hidden(plane_axis(within, float2(0.0F, 1.0F)), 1.0F, seen);
+            const Dual<2> rise = (front / growth - radius) * seen + unresolved_slopes(plane_axis(within, float2(0.0F, 1.0F)), 1.0F, seen);
             return with<&Wood_cut::rise, &Wood_cut::beyond>(flat, rise, (abs(face[1]) - radius) / growth);
         };
         return round ? rounded() : flat;

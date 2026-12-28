@@ -586,7 +586,7 @@ public:
             const bool ringed = found.thickness > 0.0F;
             const float tall = ringed ? found.thickness : 2.0F * spanned(axes, half_extent).y;
             const Dual<2> fallen = molded.stated() ? molded(ringed ? found.outward : plane_axis(local, float2(0.0F, 1.0F)), tall) : Dual<2>();
-            const Dual<2> face = fronted ? leaned * visible + hidden(leaned, 1.0F, visible) + found.rise + fallen : Dual<2>();
+            const Dual<2> face = fronted ? leaned * visible + unresolved_slopes(leaned, 1.0F, visible) + found.rise + fallen : Dual<2>();
             const auto carved = [&] {
                 const int deep = lanes.x == 2 ? 0 : 1;
                 const float front = found.frame.middle[deep] - spanned(rotation(found.frame.axis), found.frame.half_extent)[deep];
@@ -1317,7 +1317,7 @@ template <typename Distort>
             const auto merged = [&] {
                 const float open = coursed() || arches.pair.first.distance < FLT_MAX ? unit.open : 1.0F - (1.0F - base.openness()) * (filled ? 1.0F - unit.open : 1.0F);
                 const Dual<2> mean = -sqrt(unit.edge.slope_energy().without_unresolved_variance()) * metal::sin(metal::asin(1.0F - 2.0F * open) / 3.0F);
-                return mix(mean, unit.edge, seen) + hidden(unit.edge, 1.0F, seen);
+                return mix(mean, unit.edge, seen) + unresolved_slopes(unit.edge, 1.0F, seen);
             };
             const Dual<2> outline = seen < 1.0F ? merged() : unit.edge;
             const Dual<2> opening = min(min(min(arches.opening, -outside), found.opening), unit.laid.opening);

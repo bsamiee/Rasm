@@ -163,7 +163,7 @@ inline auto material_slack::hung(const Surface_location& at, const float thickne
         const float mean = stood * rise * (16.0F / 15.0F) * (1.0F - seen);
         const float power = stood * stood * rise * (256.0F / 315.0F) * (1.0F - seen * seen);
         const bool inside = level.value > 0.0F && number < most;
-        return inside ? fold_at() + with<&Dual<2>::value, &Dual<2>::variance>(hidden(phase, lost, seen), mean, metal::fdim(power, mean * mean)) : Dual<2>();
+        return inside ? fold_at() + with<&Dual<2>::value, &Dual<2>::variance>(unresolved_slopes(phase, lost, seen), mean, metal::fdim(power, mean * mean)) : Dual<2>();
     };
     const bool between = first.value > 0.0F && first.value < gap.value;
     const Dual<2> folds = excess * fullness > 0.0F && between ? folded() : Dual<2>();
@@ -235,7 +235,7 @@ inline auto material_slack::hung(const Surface_location& at, const float thickne
             const Dual<2> height = (amplitude * share * math_tau * tie.radius) / number * fading * smoothstep(tie.radius, 2.0F * tie.radius, away);
             const float slope = 2.0F * share * eased.value * fading.value;
             const float power = (0.5F + 0.25F * contrast * contrast) * height.value * height.value * (1.0F - seen * seen);
-            return wave * height * seen + with<&Dual<2>::variance>(at.hidden(slope * slope, seen), power);
+            return wave * height * seen + with<&Dual<2>::variance>(at.unresolved_slopes(slope * slope, seen), power);
         };
         const Dual<2> folds = away.value > tie.radius && tie.pull * gathering > 0.0F ? gathered() : Dual<2>();
         const float hollow = opening * tie.radius;

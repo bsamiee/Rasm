@@ -892,7 +892,7 @@ struct Filled {
         const auto split = [&](const Dual<2>& factor) __attribute__((always_inline)) {
             const Dual<2> kept = remote < 1.0F ? Fractured::contact_share((near.shut(frame.stock) / near.pinch).mapped(left, 2.0F * (1.0F - remote), -2.0F)) : Dual<2>(1.0F);
             const Dual<2> end = frame.projected(near.closing, near.ending);
-            const Dual<2> apart = (near.route.jointed ? frame.in_joint(near.route) : frame.projected(near.wall.distance, near.wall.pole)) + frame.stock.hidden(2.0F * frame.unseen_slope);
+            const Dual<2> apart = (near.route.jointed ? frame.in_joint(near.route) : frame.projected(near.wall.distance, near.wall.pole)) + frame.stock.unresolved_slopes(2.0F * frame.unseen_slope);
             const Dual<2> whole = frame.aperture * frame.projected(near.width, near.flaring) * powr(max(kept * end, FLT_MIN), set.taper) * open;
             const Dual<2> gaping = kind * mouth * whole * factor;
             const Dual<2> widest = min(set.mismatch > 0.0F ? max(gaping + frame.parting * kept * end, 0.0F) : gaping, near.limit * end);

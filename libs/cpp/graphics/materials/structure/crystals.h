@@ -604,7 +604,7 @@ template <int Rank, uint Phases, typename Source, typename State, typename Visit
         const material_crystals growth{.confluent = 1U, .seed = field};
         const material_crystal_phase phase{.habit = {.size = size, .spread = spread, .width = 1.0F, .thickness = 1.0F, .raggedness = raggedness}, .population = {.share = 1.0F}};
         const Surface_location stock{float3(0.0F), at.pixel[0], at.pixel[1]};
-        const Grain_sample unseen{.own = 0.5F, .other = 0.5F, .step = relief, .steepness = stock.hidden(bevel / (size * size)).slope_covariance};
+        const Grain_sample unseen{.own = 0.5F, .other = 0.5F, .step = relief, .steepness = stock.unresolved_slopes(bevel / (size * size)).slope_covariance};
         const auto met = [&](const Grain_sample held, const Crystallite crystal, const Dual<2> share) __attribute__((always_inline)) {
             const auto entered = [&]() __attribute__((always_inline)) {
                 const float3 inside = crystal.frame * crystal.local / stretch;
@@ -663,7 +663,7 @@ inline auto Crystallite::facet(const float3 axis, const float limit, const Surfa
     const auto many = [&] {
         const float secant = metal::sqrt(1.0F + limit * limit);
         const float excess = limit * limit / (secant + 1.0F);
-        return Facet{at.hidden((2.0F / 3.0F) * excess), sampled(excess / (secant + 1.0F), draw.z).value};
+        return Facet{at.unresolved_slopes((2.0F / 3.0F) * excess), sampled(excess / (secant + 1.0F), draw.z).value};
     };
     return reach > 0.0F ? single() : many();
 }
@@ -716,13 +716,13 @@ static inline auto ridged(const material_dendrite dendrite, const material_cryst
             const float4 sample = seen > 0.0F ? filtered() : float4(mean, 0.0F, power, 0.0F);
             const float slope = seen * sample.y;
             const float lost = metal::fdim(metal::mix(power, sample.z, seen * seen), slope * slope);
-            return across.mapped(dendrite.ridge * metal::mix(mean, sample.x, seen), slope, seen * sample.w / dendrite.ridge) + hidden(across, lost);
+            return across.mapped(dendrite.ridge * metal::mix(mean, sample.x, seen), slope, seen * sample.w / dendrite.ridge) + unresolved_slopes(across, lost);
         };
         return profile(branch_axis, false) * steep.x + profile(float3(0.0F, 0.0F, 1.0F), true) * steep.y;
     };
     const auto crowded = [&] {
         const float power = (6.0F * dendrite.relief * dendrite.relief + 16.0F * terrace_power * dendrite.terrace * dendrite.terrace) / 35.0F;
-        return dendrite.ridge * (ridge_mean * steep.x + 0.5F * steep.y) + at.hidden(power);
+        return dendrite.ridge * (ridge_mean * steep.x + 0.5F * steep.y) + at.unresolved_slopes(power);
     };
     const Dual<2> ridges = dendrite.ridge > 0.0F ? (distinct ? combed() : crowded()) : Dual<2>();
     const float2 across = safe_normalize((metal::mix(crystal.frame * branch_axis, pole - facing * outward, 1.0F - lying) * surface_axes(at)).xy);

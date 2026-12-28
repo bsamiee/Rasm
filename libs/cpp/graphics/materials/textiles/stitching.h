@@ -697,14 +697,14 @@ template <typename State, typename Step>
                     const Dual<2> waves = phase * metal::exp2(-float(index));
                     const float seen = frequency_clamp(metal::length(waves.slope));
                     const Dual<2> near = index + 1U < merged ? max(1.0F - abs(level - float(index)), 0.0F) : saturate(level - float(index - 1U));
-                    return near.value > 0.0F ? sum + (cospi(waves * 2.0F) * seen + hidden(waves, 0.5F * math_tau * math_tau, seen)) * near : sum;
+                    return near.value > 0.0F ? sum + (cospi(waves * 2.0F) * seen + unresolved_slopes(waves, 0.5F * math_tau * math_tau, seen)) * near : sum;
                 });
                 return folds * exp(-distance) * pucker;
             };
             const auto gathered = [&]() __attribute__((always_inline)) {
                 const Dual<2> phase = line.along.pulled_back(steps) / line.step;
                 const float seen = frequency_clamp(metal::length(phase.slope));
-                const Dual<2> crest = cospi(phase * 2.0F) * seen + hidden(phase, 0.5F * math_tau * math_tau, seen);
+                const Dual<2> crest = cospi(phase * 2.0F) * seen + unresolved_slopes(phase, 0.5F * math_tau * math_tau, seen);
                 const Dual<2> distance = outside / gather;
                 return crest * distance * exp(1.0F - distance) * pucker;
             };
@@ -948,7 +948,7 @@ template <typename State, typename Step>
             const float turned = strung ? 0.0F : metal::saturate(brushed.mean(point, steps));
             const Surface_state far = shown(held, phase_mixed(face.surface(1.0F, strung ? face.magnified() : 0.0F), back.surface(1.0F, 0.0F), turned), cover, held.element);
             const Surface_state met = seen > 0.0F ? close.with<&Surface_state::surface>(phase_mixed(far.surface, close.surface, seen)) : far;
-            return met.raised(at.hidden((strung ? body * body : 2.0F * lean * lean + cup * cup) * cover.value, seen));
+            return met.raised(at.unresolved_slopes((strung ? body * body : 2.0F * lean * lean + cup * cup) * cover.value, seen));
         };
         return (seen < 1.0F ? by_reference(distant) : close).raised(pieces.rise() * seen);
     };

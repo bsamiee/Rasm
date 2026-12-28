@@ -169,7 +169,7 @@ struct Tow_lay {
         const Dual<2> phase = sample.offset / tow_pitch;
         const Dual<2> seen = sample.order > 0.0F ? frequency_clamp(length(gradient(phase))) : 0.0F;
         const float power = 0.5F * M_PI_F * M_PI_F * tow_rise * tow_rise * cover;
-        const Dual<2> spread = sample.order > 0.0F ? hidden(phase, power, seen.value) : held.stock.hidden(power / (tow_pitch * tow_pitch));
+        const Dual<2> spread = sample.order > 0.0F ? unresolved_slopes(phase, power, seen.value) : held.stock.unresolved_slopes(power / (tow_pitch * tow_pitch));
         return (0.5F + 0.5F * seen * cospi(phase * 2.0F)) * (tow_rise * sample.area()) + spread;
     };
     const Dual<2> packets = tow_pitch * tow_rise * cover > 0.0F ? towed() : Dual<2>();
@@ -184,7 +184,7 @@ struct Tow_lay {
     const Cloth_sample laid = Cloth_sample::lying(fiber, dyed, axis, metal::normalize(float3(-lean, 1.0F)), 0.0F, 0.5F * fiber.roundness * fiber.roundness, sample.element);
     const auto surface = with<&shading_surface_properties::opacity>(laid.lit(held.surface), 1.0F);
     return {
-        held.raised(rise + hidden(sample.texture.spread) + held.stock.hidden(tilt * tilt * cover, resolved))
+        held.raised(rise + unresolved_slopes(sample.texture.spread) + held.stock.unresolved_slopes(tilt * tilt * cover, resolved))
             .with<&Surface_state::surface, &Surface_state::element>(surface, cover > 0.5F ? sample.element : held.element),
         sample.area()
     };
@@ -201,7 +201,7 @@ inline auto material_honeycomb::dimpled(const Surface_location& at, const Patter
         const auto offset = in_plane(at) - cells(period.on(at)).nearest(float2(0.0F), at.point.xy).origin;
         const Dual<2> inside = max(1.0F - length_squared(offset) * (1.0F / (radius * radius)), 0.0F);
         const float slope = dimpling / radius;
-        return (squared(inside) * seen + mean * (1.0F - seen)) * -dimpling + at.hidden(steepness * slope * slope, seen);
+        return (squared(inside) * seen + mean * (1.0F - seen)) * -dimpling + at.unresolved_slopes(steepness * slope * slope, seen);
     };
     return dimpling * cell > 0.0F ? sunk() : Dual<2>();
 }
@@ -243,7 +243,7 @@ inline auto material_honeycomb::dimpled(const Surface_location& at, const Patter
     return held
         .with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility>(
             walled, found.own.key(0U, held.element).x, held.local_visibility * (1.0F - fiber_horizon(hollow.value, cell)))
-        .raised(at.hidden(steepness * (1.0F - share), seen) - hollow);
+        .raised(at.unresolved_slopes(steepness * (1.0F - share), seen) - hollow);
 }
 
 // --- [PLATE]

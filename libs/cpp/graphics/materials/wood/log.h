@@ -395,7 +395,7 @@ struct Latewood_band {
         const auto banded = [&] {
             const Repeated<Profile<Step_shape>> years{{onset}};
             const auto whole = years.whole();
-            const Dual<2> mean = share + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), whole.variance) + hidden(phase, whole.slope_variance);
+            const Dual<2> mean = share + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), whole.variance) + unresolved_slopes(phase, whole.slope_variance);
             return resolved.value > 0.0F ? mix(mean, years(phase), resolved) : mean;
         };
         return share.value > 0.0F && share.value < 1.0F ? banded() : share;
@@ -869,7 +869,7 @@ inline auto material_fibers::sample_mottle(const Surface_location& at, const uin
                 dive,
                 laid.xy * dive,
                 float2(laid.y * laid.y - laid.x * laid.x, -2.0F * laid.x * laid.y),
-                at.hidden(power * laid.z * laid.z) + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, power * Dual<2>::outer(across, across))
+                at.unresolved_slopes(power * laid.z * laid.z) + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, power * Dual<2>::outer(across, across))
             };
         };
         const Cell_run axial = run(axis, 1.0F - wood.radiating);

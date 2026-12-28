@@ -190,7 +190,7 @@ inline auto material_figure::operator()(const Surface_location& at, const uint f
         const float strewn = metal::exp(0.05F * crest * (crest + 1.0F) * scatter * scatter);
         const float fallen = strewn * ways / (crest + ways) * metal::powr(1.0F + ended / 3.0F, 0.5F * crest);
         const float level = 1.0F - fallen + steepness * ways * (softness * softness + 0.045F * spread * spread);
-        return ((met * steepness + 1.0F - level) * seen + level) * depth + hidden(across, power, seen) + hidden(along, power, seen);
+        return ((met * steepness + 1.0F - level) * seen + level) * depth + unresolved_slopes(across, power, seen) + unresolved_slopes(along, power, seen);
     };
     return depth != 0.0F && rate.x > 0.0F ? impressed() : Dual<2>();
 }

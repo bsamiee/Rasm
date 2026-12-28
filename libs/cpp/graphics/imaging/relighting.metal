@@ -150,7 +150,7 @@ inline auto dappled(const float2 point, const shading_light_dapples dapples) -> 
         const auto lit = [&] {
             const float3 point = world_point(view, at, center);
             const float roughness = metal::max(record.roughness, derived ? 0.14F : 0.05F);
-            const auto reflectance = graphics::shading::viewed(graphics::shading::Base{dielectric_surface(color, roughness), graphics::shading::basis(normal)}, {facing});
+            const auto reflectance = graphics::shading::bsdf(graphics::shading::Base{dielectric_surface(color, roughness), graphics::shading::basis(normal)}, {facing});
             const float grazing = 1.0F - metal::saturate(metal::dot(normal, facing));
             const shading_visibility_contact contact{
                 .bias = metal::max(record.shadow_bias, 0.0025F * center), .thickness = limit, .growth = 2.0F, .soft = float2(0.0F), .clearance = 1.5F, .fade = 0.0F, .steps = shadow_steps

@@ -292,7 +292,7 @@ inline auto material_crust::place(const Surface_location& at, const uint seed, c
     const float slope = safe_div(peak.value, radius.value);
     const float power = metal::mix(2.0F * (order + 4.0F) / (2.0F * order - 1.0F), 2.0F, added) * slope * slope;
     const Dual<2> standing = ((1.0F + gathering) * powr(crown, order) - crown) * safe_div(1.0F - added, gathering) + crown * added;
-    const Dual<2> rise = peak * (standing * resolved + 0.5F * added * site.covered.value * (1.0F - resolved)) + held.site.hidden(site.covered.value * power, resolved);
+    const Dual<2> rise = peak * (standing * resolved + 0.5F * added * site.covered.value * (1.0F - resolved)) + held.site.unresolved_slopes(site.covered.value * power, resolved);
     const float surplus = metal::precise::tanh(0.5F * ageing.value);
     const float rate = 0.5F * (1.0F - surplus * surplus);
     const Dual<2> gathered = under.depth + rise + saturating_growth(under.depth + rise, crystal * crumble) * ageing.mapped(surplus, rate, -surplus * rate);

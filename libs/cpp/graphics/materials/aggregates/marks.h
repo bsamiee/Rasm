@@ -285,7 +285,8 @@ template <typename Rich>
             const float order = (1.0F - flatness) * safe_div(metal::sin(2.0F * turn), 2.0F * turn, 1.0F);
             const float2 heading = bearing(lay + direction);
             const float power = 2.0F * depth * depth * easing;
-            const Dual<2> slanted = hidden(plane_axis(at, heading), power * (1.0F + flatness - order)) + hidden(plane_axis(at, float2(-heading.y, heading.x)), power * (1.0F + flatness + order));
+            const Dual<2> slanted =
+                unresolved_slopes(plane_axis(at, heading), power * (1.0F + flatness - order)) + unresolved_slopes(plane_axis(at, float2(-heading.y, heading.x)), power * (1.0F + flatness + order));
 
             const auto one = [&](const Impression& before, const Boolean_element<2> mark) __attribute__((always_inline)) -> Impression {
                 const float3 away = float3(mark.local.value() * -mark.radius, 0.0F) * float3(shortened * shortened, 1.0F, 1.0F);

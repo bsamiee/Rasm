@@ -15,7 +15,7 @@ constexpr constant uint paths_per_thread = 64U;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] static inline auto seen(const shading_surface_properties surface, const float3 view) {
-    return graphics::shading::viewed(graphics::shading::layered(surface, metal::float3x3(1.0F), metal::float3x3(1.0F)), {view});
+    return graphics::shading::bsdf(graphics::shading::layered(surface, metal::float3x3(1.0F), metal::float3x3(1.0F)), {view});
 }
 
 static inline auto draws(const uint lane, const uint path) -> float3 { return unit_draws(lane, path, 1U).xyz; }
@@ -26,8 +26,8 @@ template <typename Response>
     return fold(Steps<paths_per_thread>(), float3(0.0F), [&](const uint path, const float3 sum) {
         const float3 random = sample_sequence(uint2(key, 0U), 0U, 0U, paths_per_thread).triple(path);
         const auto placed = lamp.sample(float3(0.0F), random.yz);
-        const graphics::shading::Scattered seen = evaluate(placed.direction);
-        const graphics::shading::Sampled traced = response.sample(random, evaluate);
+        const graphics::shading::Bsdf_value seen = evaluate(placed.direction);
+        const graphics::shading::Bsdf_sample traced = response.sample(random, evaluate);
         const auto found = lamp.found(float3(0.0F), traced.direction);
         return sum + seen.value * placed.radiance * safe_div(1.0F, placed.density + seen.density) + traced.throughput * found.radiance * safe_div(traced.density, traced.density + found.density);
     }) / float(paths_per_thread);
@@ -48,11 +48,11 @@ template <typename Response>
     const auto response = seen(surfaces[item], float4(views[item]).xyz);
     const auto evaluate = [&](const float3 light) __attribute__((noinline)) { return response.evaluate(light); };
     const auto traced = [&](const float3 random) {
-        const graphics::shading::Sampled sampled = response.sample(random, evaluate);
+        const graphics::shading::Bsdf_sample sampled = response.sample(random, evaluate);
         return float4(sampled.throughput, float(sampled.density > 0.0F));
     };
     const auto brute = [&](const float3 random) {
-        const graphics::shading::Scattered scattered = evaluate(graphics::shading::cap_direction(bearing(math_tau * random.x), 2.0F * random.y));
+        const graphics::shading::Bsdf_value scattered = evaluate(graphics::shading::cap_direction(bearing(math_tau * random.x), 2.0F * random.y));
         return float4(scattered.value, scattered.density);
     };
     const float4 sum = fold(Steps<paths_per_thread>(), float4(0.0F), [&](const uint path, const float4 held) {
@@ -95,7 +95,7 @@ template <typename Response>
     const auto response = seen(surfaces[item], float4(views[item]).xyz);
     const auto lit = [&](const float3 toward) { return response.lobes.lit(graphics::shading::Surroundings{Divided_room{toward}, graphics::shading::Lamps<1U>{nullptr, 0U}, float3(0.0F)}).radiance.x; };
     const float2 sampled = fold(Steps<paths_per_thread>(), float2(0.0F), [&](const uint path, const float2 held) {
-        const graphics::shading::Sampled traced = response.sample(draws(index, path), [&](const float3 light) { return response.evaluate(light); });
+        const graphics::shading::Bsdf_sample traced = response.sample(draws(index, path), [&](const float3 light) { return response.evaluate(light); });
         return held + traced.throughput.x * float2(float(metal::dot(traced.direction, side) > 0.0F), 1.0F);
     });
     output[index] = packed_float2(0.5F * lit(side) / lit(float3(0.0F)), sampled.x / sampled.y);
@@ -160,7 +160,7 @@ template <typename Response>
     const auto response = graphics::shading::Fiber{fibers[item], float3(0.0F), axis, normal}({.view = along * axis + metal::sqrt(1.0F - along * along) * forward});
     const float2 sum = fold(Steps<paths_per_thread>(), float2(0.0F), [&](const uint path, const float2 held) {
         const float2 random = draws(index, path).xy;
-        const graphics::shading::Scattered scattered = response.evaluate(graphics::shading::cap_direction(bearing(math_tau * random.x), 2.0F * random.y));
+        const graphics::shading::Bsdf_value scattered = response.evaluate(graphics::shading::cap_direction(bearing(math_tau * random.x), 2.0F * random.y));
         return held + float2(scattered.value.x, scattered.density);
     });
     output[index] = packed_float2(sum * (4.0F * M_PI_F / float(paths_per_thread)));

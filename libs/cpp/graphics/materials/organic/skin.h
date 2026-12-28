@@ -401,7 +401,7 @@ static inline auto crease_profile(const Dual<2>& distance, const Dual<2> reach, 
         const Dual<2> deepened = set.regions(skin);
         const Dual<2> steep = deepened * set.steepness;
         const float lost = 0.5F * crowd * frame.gathered.value * lines.share * steep.value * steep.value * crease_moments(set.fullness).y / (1.0F + lines.taper);
-        return {found.depth * steep + skin.at.hidden(lost), found.edge, found.openness * min(abs(steep) / opened_up, 1.0F)};
+        return {found.depth * steep + skin.at.unresolved_slopes(lost), found.edge, found.openness * min(abs(steep) / opened_up, 1.0F)};
     });
 }
 
