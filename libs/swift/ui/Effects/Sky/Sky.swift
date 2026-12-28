@@ -110,22 +110,20 @@ internal import simd
     // --- [PASSES]
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let linear = shading_color_encoding()
-        let light = try textures.source.map { _ throws(RenderingError) in try textures.working(in: linear, of: frame, into: &graph).picture }
-        let target = try graph.effectTexture(like: textures.destination, format: .rgba16Float, label: "Effects.Sky")
-        let view = try scene.views(of: target).seen
-        let curtains = try aurora.map { aurora throws(RenderingError) -> any MTLTexture in
-            let light = try graph.effectTexture(like: target, label: "Effects.Aurora")
-            _ = try graph.encode(aurora.with { curtains in (curtains.exposure, curtains.radius) = (exposure, air.radius) }.plan(seen: view, at: frame.context.time, writing: [.light: .texture(light)]))
-            return light
+        try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.Sky", into: &graph) { light, target, graph throws(RenderingError) in
+            let view = try scene.views(of: target).seen
+            let curtains = try aurora.map { aurora throws(RenderingError) -> any MTLTexture in
+                let light = try graph.effectTexture(like: target, label: "Effects.Aurora")
+                _ = try graph.encode(aurora.with { curtains in (curtains.exposure, curtains.radius) = (exposure, air.radius) }.plan(seen: view, at: frame.context.time, writing: [.light: .texture(light)]))
+                return light
+            }
+            let seen = try scene.pictures(over: textures, in: frame, into: &graph)
+            let cover = try graph.texture(laying: cover?.holding(.data), over: textures, in: frame)
+            let given: [effect_sky_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: seen.depth.map { .texture($0) }, .aurora: curtains.map { .texture($0) }]
+            let drawn = with { sky in sky.cover = cover.map { cover in .texture(cover) } }
+            let stream = try textures.session.resources(of: Self.self, for: (target.width, target.height), in: graph) { _ in TimedStream() }
+            _ = try graph.encode(drawn.plan(seen: view, at: frame.context.time, after: stream.interval(to: frame.context.time, in: &graph), reading: given, writing: [.picture: .texture(target)], following: stream.stream))
         }
-        let seen = try scene.pictures(over: textures, in: frame, into: &graph)
-        let cover = try graph.texture(laying: cover?.holding(.data), over: textures, in: frame)
-        let given: [effect_sky_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: seen.depth.map { .texture($0) }, .aurora: curtains.map { .texture($0) }]
-        let drawn = with { sky in sky.cover = cover.map { cover in .texture(cover) } }
-        let stream = try textures.session.resources(of: Self.self, for: (target.width, target.height), in: graph) { _ in TimedStream() }
-        _ = try graph.encode(drawn.plan(seen: view, at: frame.context.time, after: stream.interval(to: frame.context.time, in: &graph), reading: given, writing: [.picture: .texture(target)], following: stream.stream))
-        try textures.present(target, as: metal_pixel_encoding(encoding: linear, alpha: .premultiplied), in: frame, into: &graph)
     }
 
     public func plan(

@@ -67,13 +67,11 @@ public import ShadingLayout
     // --- [PASSES]
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let linear = shading_color_encoding()
-        let light = try textures.source.map { _ throws(RenderingError) in try textures.working(in: linear, of: frame, into: &graph).picture }
-        let target = try graph.effectTexture(like: textures.destination, format: .rgba16Float, label: "Effects.Volumes")
-        let seen = try scene.pictures(over: textures, in: frame, into: &graph)
-        let given: [effect_volume_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: seen.depth.map { .texture($0) }]
-        _ = try graph.encode(settled(by: textures, in: frame, into: &graph).plan(seen: scene.views(of: target).seen, at: frame.context.time, reading: given, writing: [.picture: .texture(target)]))
-        try textures.present(target, as: metal_pixel_encoding(encoding: linear, alpha: .premultiplied), in: frame, into: &graph)
+        try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.Volumes", into: &graph) { light, target, graph throws(RenderingError) in
+            let seen = try scene.pictures(over: textures, in: frame, into: &graph)
+            let given: [effect_volume_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: seen.depth.map { .texture($0) }]
+            _ = try graph.encode(settled(by: textures, in: frame, into: &graph).plan(seen: scene.views(of: target).seen, at: frame.context.time, reading: given, writing: [.picture: .texture(target)]))
+        }
     }
 
     internal func settled(by textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Self {
