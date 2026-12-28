@@ -19,6 +19,7 @@ get_target_property(relief rasm-imaging SOURCE_SET_kernels)
 list(FILTER relief INCLUDE REGEX "/relief/(erosion|heights|outlines|regions|sky_view|transport)\\.metal$")
 get_target_property(preparation rasm-shading SOURCE_SET_kernels)
 list(FILTER preparation INCLUDE REGEX "/fields/preparation\\.metal$")
+get_target_property(ordering rasm-scheduling-abi SOURCE_SET_kernels)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -42,7 +43,7 @@ get_target_property(kernels ${PROJECT_NAME}-processor SOURCE_SET_kernels)
 
 # --- [PROCESSOR]
 
-set(lowered ${kernels} ${relief} ${preparation})
+set(lowered ${kernels} ${ordering} ${relief} ${preparation})
 list(FILTER lowered EXCLUDE REGEX "/(environment|geometry|lighting)\\.metal$")
 target_sources(${PROJECT_NAME}-processor PRIVATE processor/opening.cpp processor/refusals.cpp)
 target_metal_host_sources(${PROJECT_NAME}-processor ${shared_host})
@@ -66,7 +67,7 @@ if(TARGET rasm-scheduling)
         ${PROJECT_NAME}
         LISTING material_listing
         INTERFACE interface.h ${stages}
-        SOURCES ${kernels} ${relief} ${preparation}
+        SOURCES ${kernels} ${ordering} ${relief} ${preparation}
         INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging rasm-viewport
         OPTIONS -mllvm -inline-threshold=1000000
     )

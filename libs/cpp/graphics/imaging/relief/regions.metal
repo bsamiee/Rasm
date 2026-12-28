@@ -111,7 +111,7 @@ inline auto gram_determinant(const long3 moments) -> float {
 
     const uint row = grid_position().x;
     const Joining joining{values, elements, rule};
-    counts[row + 1U] = 0U;
+    counts[row] = 0U;
     fold(Steps<relief_side>(values.get_width()), Run{{NAN, 0U}, region_numbered}, [&](const uint column, const Run run) {
         const uint2 at(column, row);
         const Member member = joining.member(at);
@@ -169,28 +169,20 @@ inline auto gram_determinant(const long3 moments) -> float {
         const uint prior = labels.atomic_fetch_min(linked_texel(root), uint4(order)).x;
         const bool first = order < prior;
         const bool replaced = first && prior < region_linked;
-        added(counts[at.y + 1U], uint(first));
-        replaced ? void(added(counts[prior / region_side + 1U], ~0U)) : void();
+        added(counts[at.y], uint(first));
+        replaced ? void(added(counts[prior / region_side], ~0U)) : void();
         root != link_to(at) ? void(labels.atomic_fetch_min(at, uint4(root))) : void();
     };
     (own & region_numbered) == 0U ? rooted() : void();
 }
 
-[[kernel]] void region_offsets(metal::texture2d<uint, metal::access::read> labels [[texture(2)]], device uint* counts [[buffer(2)]]) {
-    counts[0] = fold(Steps<relief_side>(labels.get_height()), 1U, [&](const uint row, const uint next) {
-        const uint own = counts[row + 1U];
-        counts[row + 1U] = next;
-        return next + own;
-    });
-}
-
 [[kernel]] void region_numbers(metal::texture2d<uint, metal::access::read_write> labels [[texture(2)]],
     constant Region_rule& rule [[buffer(0)]],
-    const device uint* counts [[buffer(2)]],
+    const device uint* above [[buffer(2)]],
     device Region_piece* pieces [[buffer(3)]],
     device Region* regions [[buffer(5)]]) {
     const uint row = grid_position().x;
-    fold(Steps<relief_side>(labels.get_width()), counts[row + 1U], [&](const uint column, const uint next) {
+    fold(Steps<relief_side>(labels.get_width()), above[row] + 1U, [&](const uint column, const uint next) {
         const uint2 at(column, row);
         const uint own = labels.atomic_load(at).x;
         const uint2 root = own >= region_linked ? linked_texel(own) : at;
@@ -268,7 +260,7 @@ inline auto gram_determinant(const long3 moments) -> float {
         [](const Meeting held) { return metal::all(held.pieces != 0U); });
 }
 
-[[kernel]] void region_places(constant uint& count [[buffer(2)]], device Region_piece* pieces [[buffer(3)]], const device Region_link* links [[buffer(4)]], device Region* regions [[buffer(5)]]) {
+[[kernel]] void region_places(const device uint& found [[buffer(2)]], device Region_piece* pieces [[buffer(3)]], const device Region_link* links [[buffer(4)]], device Region* regions [[buffer(5)]]) {
     const uint number = grid_position().x;
     const auto placed = [&] {
         const Region_link region = fold(
@@ -282,7 +274,7 @@ inline auto gram_determinant(const long3 moments) -> float {
         metal::atomic_fetch_or_explicit(endless(region.piece), metal::atomic_load_explicit(endless(number), metal::memory_order_relaxed), metal::memory_order_relaxed);
         region.piece != number ? void(metal::atomic_fetch_min_explicit(key, regions[number].key, metal::memory_order_relaxed)) : void();
     };
-    number > 0U && number < count ? placed() : void();
+    number > 0U && number <= found ? placed() : void();
 }
 
 // --- [MEASURES]
@@ -320,7 +312,8 @@ inline auto gram_determinant(const long3 moments) -> float {
     closed(last, extent.x);
 }
 
-[[kernel]] void region_shapes(constant Relief_domain& domain [[buffer(1)]], constant uint& count [[buffer(2)]], const device Region_piece* pieces [[buffer(3)]], device Region* regions [[buffer(5)]]) {
+[[kernel]] void region_shapes(
+    constant Relief_domain& domain [[buffer(1)]], const device uint& found [[buffer(2)]], const device Region_piece* pieces [[buffer(3)]], device Region* regions [[buffer(5)]]) {
     const uint number = grid_position().x;
     const device Region_piece& piece = pieces[number];
     const auto shaped = [&] {
@@ -353,7 +346,7 @@ inline auto gram_determinant(const long3 moments) -> float {
             piece.endless
         };
     };
-    const bool whole = number > 0U && number < count && piece.region.piece == number;
+    const bool whole = number > 0U && number <= found && piece.region.piece == number;
     whole ? shaped() : void();
 }
 

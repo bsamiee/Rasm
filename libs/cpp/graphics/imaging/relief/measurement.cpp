@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "domain.h"
+#include "graphics/scheduling/ordering.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/primitives.h"
@@ -54,8 +55,8 @@ auto texture(std::uint32_t slot, Resource resource, scheduling_access access = s
     return {.kind = scheduling_argument_kind_texture, .slot = slot, .resource = std::to_underlying(resource), .access = access, .level = level};
 }
 
-auto storage(std::uint32_t slot, Resource resource, scheduling_access access = scheduling_access_read) -> scheduling_argument {
-    return {.kind = scheduling_argument_kind_buffer, .slot = slot, .resource = std::to_underlying(resource), .access = access};
+auto storage(std::uint32_t slot, Resource resource, scheduling_access access = scheduling_access_read, std::uint64_t offset = 0U) -> scheduling_argument {
+    return {.kind = scheduling_argument_kind_buffer, .slot = slot, .resource = std::to_underlying(resource), .access = access, .offset = offset};
 }
 
 // --- [REFUSALS]
@@ -287,7 +288,7 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
     const auto values = plan.required(imaging_region_role_values, image(scheduling_format_any));
     const auto elements = plan.supplied(imaging_region_role_elements, image(scheduling_format_any));
     const auto labels = plan.result(imaging_region_role_labels, linked);
-    const auto counts = plan.result(imaging_region_role_counts, buffer((height + 1U) * sizeof(std::uint32_t)));
+    const auto counts = plan.result(imaging_region_role_counts, graphics::scheduling::counts(height));
     const auto pieces = plan.result(imaging_region_role_pieces, pieced);
     const auto links = plan.scratch(buffer(std::uint64_t{sides} * lines * sizeof(Region_link)));
     const auto regions = plan.result(imaging_region_role_regions, shaped);
@@ -299,9 +300,10 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
         pass("region_runs", height, 1U, width), {texture(0U, values), texture(1U, elements), texture(2U, labels, scheduling_access_written), storage(2U, counts, scheduling_access_written)}, search);
     plan.add(pass("region_joins", width, height), {texture(0U, values), texture(1U, elements), texture(2U, labels, scheduling_access_updated)}, search);
     plan.add(pass("region_roots", width, height), {texture(2U, labels, scheduling_access_updated), storage(2U, counts, scheduling_access_updated)}, search);
-    plan.add(pass("region_offsets", 1U, 1U, height), {texture(2U, labels), storage(2U, counts, scheduling_access_updated)}, search);
+    const auto above = graphics::scheduling::summed(plan, counts, height);
+    const auto found = storage(2U, above, scheduling_access_read, std::uint64_t{height} * sizeof(std::uint32_t));
     plan.add(pass("region_numbers", height, 1U, width),
-        {texture(2U, labels, scheduling_access_updated), storage(2U, counts), storage(3U, pieces, scheduling_access_written), storage(5U, regions, scheduling_access_written)},
+        {texture(2U, labels, scheduling_access_updated), storage(2U, above), storage(3U, pieces, scheduling_access_written), storage(5U, regions, scheduling_access_written)},
         search);
 
     // --- [SEAMS]
@@ -309,12 +311,12 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
     plan.add(pass("region_seams", sides, lines),
         {texture(0U, values), texture(1U, elements), texture(2U, labels), storage(3U, pieces, scheduling_access_updated), storage(4U, links, scheduling_access_written)},
         search);
-    plan.add(pass("region_places", rule.capacity), {storage(2U, counts), storage(3U, pieces, scheduling_access_updated), storage(4U, links), storage(5U, regions, scheduling_access_updated)}, search);
+    plan.add(pass("region_places", rule.capacity), {found, storage(3U, pieces, scheduling_access_updated), storage(4U, links), storage(5U, regions, scheduling_access_updated)}, search);
 
     // --- [MEASURES]
 
     plan.add(pass("region_measures", height, 1U, width), {texture(2U, labels), storage(3U, pieces, scheduling_access_updated)}, search);
-    plan.add(pass("region_shapes", rule.capacity), {storage(2U, counts), storage(3U, pieces), storage(5U, regions, scheduling_access_updated)}, search);
+    plan.add(pass("region_shapes", rule.capacity), {found, storage(3U, pieces), storage(5U, regions, scheduling_access_updated)}, search);
 
     // --- [TEXELS]
 

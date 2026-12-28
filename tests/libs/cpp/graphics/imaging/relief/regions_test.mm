@@ -163,7 +163,7 @@ struct Labeling {
     std::vector<std::uint32_t> keys;
     std::vector<std::array<float, 4>> places;
     std::vector<Region> regions;
-    std::uint32_t entries;
+    std::uint32_t found;
 };
 
 constexpr std::uint32_t soiled = 0xDEAD'BEEFU;
@@ -192,7 +192,7 @@ auto labeled(const Image& image, const Field& field, const Ruled& ruled) -> Labe
         .keys = lane(3U),
         .places = checked(image.gpu.read_texture<std::array<float, 4>>(found(imaging_region_role_places, passes.target()))),
         .regions = checked(image.gpu.read<Region>(found(imaging_region_role_regions, storage((rule.capacity + 1U) * sizeof(Region))))),
-        .entries = checked(image.gpu.read<std::uint32_t>(found(imaging_region_role_counts, storage((down + 1U) * sizeof(std::uint32_t))))).front()
+        .found = checked(image.gpu.read<std::uint32_t>(found(imaging_region_role_counts, storage((down / 4U + 1U) * 4U * sizeof(std::uint32_t)))))[down]
     };
 }
 
@@ -278,7 +278,7 @@ TEST_CASE("A diagonal crack one texel wide keeps its width at any length", "[gpu
         constexpr double texel = 1.0 / 12.0;
         const double longest = 0.5 * (((run + texel) * (squared[0] + squared[1])) + std::hypot((run + texel) * (squared[0] - squared[1]), 2.0 * run * std::sqrt(squared[0] * squared[1])));
         const double shortest = squared[0] * squared[1] * texel * ((2.0 * run) + texel) / longest;
-        CHECK(found.entries == 2U);
+        CHECK(found.found == 1U);
         CHECK(std::abs((double{found.regions[1].half_extent.x} / std::sqrt(3.0 * longest)) - 1.0) < 1e-4);
         CHECK(std::abs((double{found.regions[1].half_extent.y} / std::sqrt(3.0 * shortest)) - 1.0) < 1e-3);
         const auto end = offset_from(found.regions[1], {0.5 * double{given.domain.texel_size.x}, 0.5 * double{given.domain.texel_size.y}});
@@ -293,7 +293,7 @@ TEST_CASE("Teeth a thousand texels long that meet at one end are one region", "[
         const auto field = drawn(side, side, [&](int x, int y) { return x % 2 == 0 || y == spine ? 0.5F : 0.0F; });
         const auto found = labeled(image, field, ruled(metal_wrap_mode_code_clamp, false, side));
         CAPTURE(spine);
-        CHECK(found.entries == 2U);
+        CHECK(found.found == 1U);
         CHECK(found.regions[1].key == 0U);
         CHECK(std::ranges::equal(found.numbers, field.values, {}, {}, [](float value) static { return value > 0.0F ? 1U : 0U; }));
     });
@@ -306,7 +306,7 @@ TEST_CASE("Regions past the capacity are counted, leave their texels empty and w
         const auto given = ruled(metal_wrap_mode_code_clamp, false, capacity);
         const Flooding expected{field, given};
         const auto found = labeled(image, field, given);
-        CHECK(found.entries == expected.regions.size());
+        CHECK(found.found + 1U == expected.regions.size());
         CHECK(std::ranges::equal(found.numbers, expected.labels, {}, {}, [](std::size_t label) static { return label < capacity ? label : 0U; }));
         CHECK(found.regions[capacity].key == soiled);
         CHECK(found.regions[capacity - 1U].key == expected.regions[capacity - 1U].key);
