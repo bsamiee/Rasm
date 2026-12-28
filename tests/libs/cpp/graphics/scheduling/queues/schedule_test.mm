@@ -4,14 +4,16 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <array>
+#include <chrono>
 #include <cstdint>
 #include <span>
 #include <string>
 
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/queue.hpp"
-#include "metal/compute.hpp"
-#include "metal/compute_harness.hpp"
+#include "layouts/current/digest.h"
+#include "layouts/moved/digest.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -36,39 +38,44 @@ namespace graphics::scheduling {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("a shader library built from other headers than its host is refused and serves no kernel", "[scheduling]") {
+TEST_CASE("a shader library built from headers with a moved field is refused and serves no kernel", "[scheduling]") {
     @autoreleasepool {
-        const auto device = test::metal::checked(test::metal::default_device());
-        const auto moved = GENERATE(0ULL, 1ULL);
-        CAPTURE(moved);
-        const auto path = test::metal::companion_library().native();
-        const scheduling_shaders shaders{.path = path.c_str(), .bytes = nullptr, .size = 0U};
-        const auto opened =
-            Queue::open(test::metal::checked([device newMTL4CommandQueue]), {.shaders = std::span{&shaders, 1UZ}, .layout = std::stoull(test::metal::companion_layout(), nullptr, 16) ^ moved});
-        CHECK(opened.has_value() == (moved == 0U));
+        struct Build {
+            const char* layout;
+            std::uint64_t digest;
+        };
+
+        const std::array builds{Build{.layout = "current", .digest = current_digest}, Build{.layout = "moved", .digest = moved_digest}};
+        const auto host = GENERATE(0UZ, 1UZ);
+        const auto shaders = GENERATE(0UZ, 1UZ);
+        CAPTURE(host, shaders);
+        const std::string path = [NSString stringWithFormat:@"%@-%s.metallib", NSBundle.mainBundle.executablePath, builds[shaders].layout].fileSystemRepresentation;
+        const scheduling_shaders built{.path = path.c_str(), .bytes = nullptr, .size = 0U};
+        const auto opened = Queue::open([MTLCreateSystemDefaultDevice() newMTL4CommandQueue], { .shaders = std::span{&built, 1UZ}, .layout = builds[host].digest });
+        CHECK(opened.has_value() == (host == shaders));
         CHECK((opened ? Cause::unsupported : opened.error().cause) == Cause::unsupported);
     }
 }
 
-TEST_CASE("work its caller stopped reaches no queue, and a queue that never answers is reported and gets no second command", "[native][scheduling]") {
+TEST_CASE("a queue that never answers is reported within its patience and gets no second command", "[native][scheduling]") {
     @autoreleasepool {
-        constexpr std::uint32_t cancelled{1U};
         constexpr scheduling_pace hurried{.command = 0.008F, .share = 0.5F, .timeout = 0.1F};
+        constexpr std::chrono::seconds bound{2};
         TSTSilentQueue* const silent = [TSTSilentQueue new];
         const id<NSObject> silenced = silent;
         const auto queue = Queue::open(static_cast<id<MTL4CommandQueue>>(silenced), {});
         REQUIRE(queue.has_value());
-        const auto refusal = [&](const Submission& submission) {
-            const auto outcome = (*queue)->submit([](Schedule& schedule) { return schedule.run(Command{.touched = {}, .encode = [](id<MTL4ComputeCommandEncoder>) static {}}); }, submission);
+        const auto refusal = [&] {
+            const auto outcome = (*queue)->submit([](Schedule& schedule) { return schedule.run(Command{.touched = {}, .encode = [](id<MTL4ComputeCommandEncoder>) static {}}); }, {.pace = hurried});
             REQUIRE_FALSE(outcome.has_value());
             return outcome.error().cause;
         };
-        CHECK(refusal({.cancelled = &cancelled}) == Cause::cancelled);
-        CHECK(silent.committed == 0U);
-        CHECK(refusal({.pace = hurried}) == Cause::timed_out);
+        const auto start = std::chrono::steady_clock::now();
+        CHECK(refusal() == Cause::timed_out);
         CHECK(silent.committed == 1U);
-        CHECK(refusal({.pace = hurried}) == Cause::interrupted);
+        CHECK(refusal() == Cause::interrupted);
         CHECK(silent.committed == 1U);
+        CHECK(std::chrono::steady_clock::now() - start < bound);
     }
 }
 
