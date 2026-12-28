@@ -14,7 +14,7 @@ public sealed partial record Echo : IEffect<Echo> {
     public EffectNeeds Needs => new() { Time = true, Shot = true };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Idle ? Fin.Succ(Option<EffectResult>.None) : context.Playback.Filter(_ => Delay > 0).Match(
+        => Idle ? Option<EffectResult>.None : context.Playback.Filter(_ => Delay > 0).Match(
             Some: shot => StreamFrame.Streamed(this, input, context, shot.Rate, static (settings, picture, known) =>
                 settings.Delay is 0 ? settings.Layered(picture, known) : new EchoFrame(settings, known.Decoded(picture), known.Working)),
             None: () => Layered(input, context))
@@ -31,7 +31,7 @@ public sealed partial record Echo : IEffect<Echo> {
             => context.Playback.Match(
                 Some: shot => context.Ahead(int.Max(0, context.Number - int.CreateSaturating(double.Round(index * Spacing.TotalSeconds * shot.Rate, MidpointRounding.AwayFromZero))), None)
                     .Map(static held => held.Context.Decoded(held.Input)),
-                None: () => Fin.Succ(now));
+                None: () => now);
     }
 }
 

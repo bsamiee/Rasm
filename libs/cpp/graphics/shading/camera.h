@@ -349,7 +349,7 @@ MEANING("Whether a lens can exist: it has pixels and a window, and its projectio
     const bool round = (lens.factor > 0.0F && lens.factor * half < 1.5707963F) || (lens.factor <= 0.0F && lens.factor * half >= -1.5707964F);
     const bool wide =
         lens.panini.x >= 0.0F && __builtin_isfinite(lens.panini.x) && lens.panini.y >= 0.0F && __builtin_isfinite(lens.panini.y) && shading_camera_panini_rise(lens, __builtin_cosf(half)) > 0.0F;
-    return lens.kind <= shading_camera_projection_panini && window && centered && (lens.kind != shading_camera_projection_fisheye || round) && (lens.kind != shading_camera_projection_panini || wide);
+    return STATIC_CAST(uint32_t, lens.kind) <= shading_camera_projection_panini && window && centered && (lens.kind != shading_camera_projection_fisheye || round) && (lens.kind != shading_camera_projection_panini || wide);
 }
 
 MEANING("The same lens with a window in which this many pixels span an angle, centered on the axis") static inline shading_camera_lens shading_camera_spanning(

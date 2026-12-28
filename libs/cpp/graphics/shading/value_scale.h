@@ -89,7 +89,7 @@ static inline float shading_value_scale_at_coordinate(const shading_value_scale 
 static inline float shading_value_scale_delta(const shading_value_scale scale, const float from, const float to) {
     const float delta = shading_value_scale_coordinate(scale, to) - shading_value_scale_coordinate(scale, from);
     const float turn = scale.period > 0.0F ? shading_value_scale_coordinate(scale, scale.period) : 0.0F;
-    return turn > 0.0F ? delta - turn * SCALAR(round)(delta / turn) : delta;
+    return turn > 0.0F ? delta - turn * SCALAR(rint)(delta / turn) : delta;
 }
 
 MEANING("Way between two values where the scale is straight, the short way round where they repeat") static inline float shading_value_scale_rise(

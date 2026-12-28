@@ -103,7 +103,7 @@ public sealed record Deflicker : IEffect<Deflicker> {
         Measurement.Luminance reading = new(FrameStatistic.LogMean) { Working = context.Working };
         Picture levels = reading.Of(input);
         SteadyReading steady = new(NodaTime.Duration.FromSeconds(1d / shot.Rate), Rise, Fall);
-        return from target in context.Live ? Fin.Succ<Picture>((reading with { Steady = steady }).Of(input))
+        return from target in context.Live ? (reading with { Steady = steady }).Of(input)
                    : context.Beside.Map(frames => frames.Index().Aggregate(levels.Opaque, (held, frame) => BlendingMode.Normal.Composite(
                        held, (reading with { Working = frame.Item.Context.Working }).Of(frame.Item.Light).Opaque, 1f / (frame.Index + 2), [])))
                select Some<EffectResult>(new Picture.Filtered(input, new FlickerRemoval(levels, target, (float)Amount, Limit)));
