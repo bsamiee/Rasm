@@ -66,6 +66,8 @@ public closed record ProceduralField {
         public Option<Picture> Depth { get; init; }
         public Seq<Option<Picture>> Faces { get; init; }
         public Option<Picture> Galaxy { get; init; }
+        [Description("Share of the electrons of an aurora over its current, in red")] public Option<Picture> Electrons { get; init; }
+        [Description("Share of their energy there, in red")] public Option<Picture> Energy { get; init; }
         public Seq<KernelVolume> Volumes { get; init; }
     }
 
@@ -162,6 +164,12 @@ public closed record ProceduralField {
         public Option<Picture> Depth { get; init; }
         [Description("Larger picture this one is a part of, with the place of its first pixel there. Rain then falls alike on both sides of a border")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
         [Description("Light of that larger picture at any size. Without it drops show this part alone")] public Option<Picture> Whole { get; init; }
+    }
+
+    [Description("A picture in the light its own bright parts shed. Linear Rec.709")]
+    public sealed record IndirectLight(Filters.IndirectLight Settings, Picture Scene) : ProceduralField {
+        [Description("Share of its light each pixel sheds, in red")] public Option<Picture> Sources { get; init; }
+        [Description("Share of light each pixel holds back, in red")] public Option<Picture> Walls { get; init; }
     }
 
     [Description("A scene with water in it. Linear Rec.709")]

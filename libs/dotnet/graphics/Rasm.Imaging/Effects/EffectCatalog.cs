@@ -73,6 +73,8 @@ public sealed class EffectCatalog {
             ["distortion", "barrel", "chromatic"], static (LensProfile state) => state.Dispersion),
         Registered("axial-aberration", EffectStage.SceneLight, EffectFamily.Optics,
             ["color fringe", "purple fringe", "ca"], static (AxialAberration state) => state.Radius.Value),
+        Registered("indirect-light", EffectStage.SceneLight, EffectFamily.Optics,
+            ["neon", "light spill", "bounce light", "radiosity", "global illumination"], static (IndirectLight state) => state.Reach) with { Exposure = 0f },
         Registered<GlareScene>("bloom", EffectStage.SceneLight, EffectFamily.Optics, ["glow", "glare", "soft light", "diffusion"]) with { Preset = nameof(GlareScene.Bloom) },
         Registered<GlareScene>("veiling-glare", EffectStage.SceneLight, EffectFamily.Optics, ["glare", "scatter", "wash", "haze", "eye"]) with { Preset = "Veiling Glare", State = GlareScene.Veil },
         Registered<GlareScene>("star-glare", EffectStage.SceneLight, EffectFamily.Optics, ["starburst", "diffraction", "sunstar"]) with { Preset = "Star Glare", State = GlareScene.Starburst },
