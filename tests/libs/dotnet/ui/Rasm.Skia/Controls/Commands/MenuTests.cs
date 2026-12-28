@@ -21,11 +21,11 @@ public sealed class MenuTests(RasterFixture ui) {
         Group<Switched> section = new(new Field<Switched, bool>(on)) { Name = "Display" };
         Menu<Switched> menu = new([section], new Snapshot<Switched>([new Switched(On: true)], static (_, _) => unitIO));
 
-        Seq<AccessibilityNode> nodes = ui.Open(menu, new SKSize(240f, 160f)).Spoken[RasterFixture.Pane].Flattened;
-        AccessibilityNode heading = Assert.Single(nodes, static node => node.Role == AccessRole.Heading);
-        AccessibilityNode box = Assert.Single(nodes, static node => node.Role == AccessRole.CheckBox);
+        Seq<AccessibilityNode> nodes = ui.Open(menu, new SKSize(240f, 160f)).Accessibility[RasterFixture.Pane].Flattened;
+        AccessibilityNode heading = Assert.Single(nodes, static node => node.Role == AccessibilityRole.Heading);
+        AccessibilityNode box = Assert.Single(nodes, static node => node.Role == AccessibilityRole.CheckBox);
         Assert.True(box.Phase.Has(StyleState.Chosen));
-        Assert.True(box.Spoken.Expanded.IsNone);
+        Assert.True(box.Properties.Expanded.IsNone);
         Assert.True(box.Frame.Top >= heading.Frame.Bottom);
         Assert.True(box.Frame.Height >= ui.Solved.Control);
     }

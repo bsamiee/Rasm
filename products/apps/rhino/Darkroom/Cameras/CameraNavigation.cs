@@ -130,7 +130,7 @@ internal static class CameraNavigation {
             Face = Some<Func<(CameraCue Cue, int Frame), View>>(cue => {
                 IO<Unit> visit = Seek(workspace.Document, entry, cue.Cue.Occurrence);
                 return Buttons.Pressable([], Conversions.Present<Interaction>(!playing, new Interaction.Press(_ => visit)),
-                    Accessible.Derived with { Label = label(cue.Cue.View, cue.Frame) }, role: StyleRole.Flex) with {
+                    new AccessibilityProperties { Label = label(cue.Cue.View, cue.Frame) }, role: StyleRole.Flex) with {
                     Key = Identity(cue),
                     BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength(8f)), new Sizing.Fixed(new StyleLength(12f))),
                 };

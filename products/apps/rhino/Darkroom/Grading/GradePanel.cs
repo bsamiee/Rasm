@@ -140,7 +140,7 @@ internal static class GradePanel {
                 string test = Wording.Write(culture, "Picture.Test");
                 return Row.Run<Workspace>(test, _ => EffectRows.Test(workspace, effect, main.Key)).Button(form.State, face: Some<View>(new View.Flex(PhysicalAxis.Horizontal, [
                     new LivePicture(EffectRows.Proof(workspace, effect)) {
-                        Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = effect.Kind.Name },
+                        Accessibility = new() { Role = AccessibilityRole.Image, Label = effect.Kind.Name },
                         BoxSizing = new BoxSizing(PanelInterface.Fixed(EffectRows.PatchSize.Width), PanelInterface.Fixed(EffectRows.PatchSize.Height)),
                         Style = new(None) { Opacity = effect.On ? Fraction.MaxValue : Fraction.Create(0.55f) },
                     },
@@ -265,7 +265,7 @@ internal static class GradePanel {
                     Interaction = new Interaction.Press(_ => Workspace.Write(workspace.Document, static view => view with { Sheet = new SheetState.Compare(view.Sheet.Seen) })),
                     Help = new View.Text(cameras),
                 },
-                Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = cameras },
+                Accessibility = new() { Role = AccessibilityRole.Button, Label = cameras },
             }) { Align = UnitPoint.Leading };
     }
 }

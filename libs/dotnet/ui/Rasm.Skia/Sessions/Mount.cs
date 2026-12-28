@@ -48,7 +48,7 @@ internal sealed record Mount {
 
     public SolvedTheme Theme => Laid.Theme;
 
-    public HashMap<Key, AccessibilityTree> Spoken => Laid.Spoken;
+    public HashMap<Key, AccessibilityTree> Accessibility => Laid.Accessibility;
 
     public Option<Key> Focused => Keys.Focused.Map(static path => (Key)new Key.Path(path));
 
@@ -296,7 +296,7 @@ internal sealed record Mount {
                 Damage = held.Filter(_ => repaints).Map(since => (since, area)),
                 Touches = was.Filter(_ => placed).Map(static earlier => earlier.Touches).IfNone(() => live.Map(static laid => laid.Touching().Strict()).IfNone([])),
                 Controls = tree.Map(static laid => laid.Placed).IfNone([]),
-                Spoken = (Laid.Spoken.Find(pane.Key) | was.Map(static earlier => earlier.Spoken)).IfNone(AccessibilityTree.Empty),
+                Accessibility = (Laid.Accessibility.Find(pane.Key) | was.Map(static earlier => earlier.Accessibility)).IfNone(AccessibilityTree.Empty),
             };
         }
     }

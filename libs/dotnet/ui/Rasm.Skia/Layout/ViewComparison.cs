@@ -4,7 +4,7 @@ namespace Rasm.Skia.Layout;
 
 internal static class ViewComparison {
     internal static bool SameActions(View prior, View next)
-        => ReferenceEquals(prior, next) || (ReferenceEquals(prior.Behavior, next.Behavior) && prior.Spoken == next.Spoken
+        => ReferenceEquals(prior, next) || (ReferenceEquals(prior.Behavior, next.Behavior) && prior.Accessibility == next.Accessibility
             && (prior, next) switch {
                 (View.Component, View.Component) => false,
                 (View.Text a, View.Text b) => a.Spans.Count == b.Spans.Count && a.Spans.Zip(b.Spans).ForAll(static pair => SameReference(pair.First.Interaction, pair.Second.Interaction)),

@@ -71,14 +71,14 @@ internal static class Routing {
                     .IfNone(() => mount.VirtualTarget(pane, focus.Element)
                         .Map(target => mount.Refocused(Some(target.Path), Some(target.Item)).Handled).IfNone(mount)),
                 InputEvent.SelectText selection => (from node in mount.Semantic(pane, selection.Element)
-                                                    where node.Text(mount.Keys.Entering).Pattern.IsSome
+                                                    where node.Text(mount.Keys.Entering).Navigable
                                                         && (selection.Revision.IsNone || mount.Keys.Entering.Exists(session =>
                                                             session.Pane == pane && session.Matches(Some(node.FullPath), selection.Revision)))
                                                     let focused = mount.Refocused(Some(node.Path))
                                                     from edited in focused.Edited(focused.Laid.Map, node.Path,
                                                         new Gesture.EditText(new TextEditCommand.Selection(selection)))
                                                     select edited).IfNone(mount),
-                InputEvent.ScrollPosition scroll => mount.Semantic(pane, scroll.Element).Filter(static node => node.Role == AccessRole.ScrollArea)
+                InputEvent.ScrollPosition scroll => mount.Semantic(pane, scroll.Element).Filter(static node => node.Role == AccessibilityRole.ScrollArea)
                     .Bind(node => mount.Offset(mount.Laid.Map, node.Path, scroller => Some(scroller.Overflow.Max * (float)scroll.Position))).IfNone(mount),
                 InputEvent.Assign assign => mount.Semantic(pane, assign.Element).Bind(node => mount.Assigned(node, assign)).IfNone(mount),
                 InputEvent.Drop drop when drop.Phase == EditPhase.Cancel => mount.Remodified(drop.Modifiers).Dropped(pane, drop),
@@ -88,7 +88,7 @@ internal static class Routing {
                 InputEvent.Perform perform when perform.Action == InputAction.Cancel && mount.Pointers.Capture.IsSome && mount.Keys.Entering.IsNone => mount.Routed(mount.Pointers.Uncaptured),
                 InputEvent.Perform perform => mount.Performed(pane, perform),
                 InputEvent.Invoke invoke => (from node in mount.Semantic(pane, invoke.Element)
-                                             where node.NamedActions.Exists(action => action.Key == invoke.Command)
+                                             where node.NamedActions.Exists(action => action.Command == invoke.Command)
                                              from command in node.Path.Inits.Rev().Choose(mount.Laid.Map.Node)
                                                  .Bind(static layout => CommandState.Named(layout.View.Behavior.Menu)).Find(held => held.Key == invoke.Command)
                                              select mount.Ran(Some(node.Path), [command.Run]).Handled).IfNone(mount),
@@ -102,7 +102,7 @@ internal static class Routing {
         private Mount Performed(Key pane, InputEvent.Perform perform) => mount.Targeted(pane, perform).IfNone(mount);
 
         private Option<AccessibilityNode> Semantic(Key pane, Key element)
-            => mount.Laid.Spoken.Find(pane).Bind(tree => tree.Find(element)).Filter(static node => !node.Phase.Has(StyleState.Disabled));
+            => mount.Laid.Accessibility.Find(pane).Bind(tree => tree.Find(element)).Filter(static node => !node.Phase.Has(StyleState.Disabled));
 
         private Mount SettleMarked()
             => mount.Keys.Entering.Filter(static session => session.IsComposing)
@@ -134,17 +134,17 @@ internal static class Routing {
             HitMap map = mount.Laid.Map;
             return input.Value switch {
                 string text => map.Owner(node.Path)
-                    .Filter(owner => owner.Interaction is Interaction.Enter { Text.Settable: true, Rules.Secret: false } && !node.Secret(mount.Keys.Entering))
+                    .Filter(owner => owner.Interaction is Interaction.Enter { Text.Settable: true, Rules.Secret: false } && !node.Properties.Secret)
                     .Bind(owner => {
                         Mount focused = mount.Refocused(Some(node.Path));
                         return focused.Performed(focused.Laid.Map, owner, node.Path, new Gesture.EditText(new TextEditCommand.Assign(text)));
                     }),
-                double value when node.Range().Exists(range => range.Accepts(value))
-                    => node.Role == AccessRole.ScrollArea
-                        ? mount.Offset(map, node.Path, _ => Some((float)value)).Map(static moved => moved.Handled)
-                        : Answered(mount, aim => aim.Owner.Interaction is Interaction.Drag drag ? drag.On(aim).Bind(held => held.Assigned(value)) : None),
+                double value => node.WritableRange.Bind(range => node.Role == AccessibilityRole.ScrollArea
+                    ? mount.Offset(map, node.Path, _ => range.Accepts(value) ? Some((float)value) : None).Map(static moved => moved.Handled)
+                    : Answered(mount, aim => aim.Owner.Interaction is Interaction.Drag drag
+                        ? drag.On(aim).Bind(held => range.Accepts(value) ? held.Assigned(value) : Some(held.Refused(value, range))) : None)),
                 SelectionChange change => Answered(mount.Refocused(Some(node.Path)), aim => aim.Owner.Interaction is Interaction.Choose choose ? new KeyChoice(choose, aim).Changed(change) : None),
-                double or null => None,
+                null => None,
             };
 
             Option<Mount> Answered(Mount held, Func<HitTarget, Option<Reply>> read)
@@ -251,7 +251,7 @@ internal static class Routing {
                 EventTarget.Focused => mount.Bubbled(map, gesture),
                 EventTarget.At => perform.Target.Location.Bind(Pointed),
                 EventTarget.Element element => (mount.Semantic(pane, element.Id)
-                    || mount.Laid.Spoken.Values.ToSeq().Choose(tree => tree.Find(element.Id)).Find(static node => !node.Phase.Has(StyleState.Disabled)))
+                    || mount.Laid.Accessibility.Values.ToSeq().Choose(tree => tree.Find(element.Id)).Find(static node => !node.Phase.Has(StyleState.Disabled)))
                     .Bind(node => mount.Addressed(map, gesture, node.Path))
                     || (perform.Action == InputAction.ScrollToVisible
                         ? mount.VirtualTarget(pane, element.Id).Bind(target => map.Tree(target.Item).Map(tree => mount.Changed(tree.Reveal(target.Item)).Handled))
@@ -278,8 +278,12 @@ internal static class Routing {
                     decrement: static held => held.Mount.Offset(held.Map, held.Target, static scroller => Some(scroller.Value - scroller.Step)),
                     paste: static held => held.Mount.Refocused(Some(held.Target)).Pasting(held.Target))
                 || mount.Walked(map, target, gesture.Action)
-                || (gesture.Action.Activates && map.Owner(target).Exists(static owner => owner.Interaction is Interaction.Enter) ? mount.Refocused(Some(target)) : mount)
-                    .Directed(map, gesture, target, map.Owners(target).Take(1));
+                || (map.Owner(target).Exists(static owner => owner.Interaction is Interaction.Enter), gesture.Action.Activates) switch {
+                    (true, true) => mount.Refocused(Some(target)).Directed(map, gesture, target,
+                        gesture.Action == InputAction.Press && map.Triggers.Exists(view => target.StartsWith(view.Anchor) && view.Acts.Exists(gesture.Action.Equals))
+                            ? [] : map.Owners(target).Take(1)),
+                    _ => mount.Directed(map, gesture, target, map.Owners(target).Take(1)),
+                };
 
         private Option<Mount> Bubbled(HitMap map, Gesture.Perform gesture)
             => mount.Keys.Focused.Bind(focus => mount.Walked(map, focus, gesture.Action)
@@ -348,14 +352,14 @@ internal static class Routing {
                    from figure in held.View.Inspectable
                    let plane = tree.Places.Find(held.Path).Bind(static place => place.Plot).Map(static frame => frame.Plane).IfNone(plot.Plane)
                    from datum in figure.Walked(plane, toward, was.Find(series))
-                   from spoken in Accessible.Joined(held.View.Spoken.Label.ToSeq().Add(figure.Spoken(plane, datum, mount.Laid.Theme.Host.Format)))
+                   from spoken in AccessibilityProperties.Joined(held.View.Accessibility.Label.ToSeq().Add(figure.Spoken(plane, datum, mount.Laid.Theme.Host.Format)))
                    select (Series: series, Datum: datum, Spoken: spoken))
                where !read.IsEmpty
                let entered = mount.Keys.Focused == Some(focus) ? mount : mount.Refocused(Some(focus))
                select (entered with {
                    Pointers = entered.Pointers with { Nearest = Some(new Nearest(focus, toHashMap(read.Map(static held => (held.Series, held.Datum))))) },
                    Dispatch = entered.Dispatch.Requesting(new HostRequest.Announce(new Key.Path(focus),
-                       mount.Laid.Theme.Host.Format.Listed(read.Map(static held => held.Spoken)), AccessLive.Polite)),
+                       mount.Laid.Theme.Host.Format.Listed(read.Map(static held => held.Spoken)), LiveRegion.Polite)),
                }).Handled;
 
         internal Mount Refocused(Option<Seq<Key>> node, Option<Seq<Key>> reveal = default) {

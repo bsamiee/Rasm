@@ -21,6 +21,7 @@ internal sealed class SessionPanes<TState>(
     Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid,
     Func<Func<SessionState, SessionState>, IO<Unit>> show,
     Func<Key, IO<Unit>> dismissToast,
+    Func<Key, string, IO<Unit>> announce,
     Func<Edit<string>, IO<Unit>> editSearch,
     IO<Unit> unsearched) where TState : notnull {
     internal static Seq<Pane<TState>> Visible(Interface<TState> declared, SessionState state, SessionView view, Snapshot<TState> snapshot)
@@ -59,7 +60,7 @@ internal sealed class SessionPanes<TState>(
         Seq<Pane<TState>> visible = Visible(declared, state, view, snapshot);
         Seq<PaneContent> panes = visible.Filter(pane => Opened(snapshot, pane)).Map(pane => {
             View content = new Form<TState>(snapshot) { Groups = Composed(pane), Arrangement = pane.Arrangement, Style = pane.Style };
-            return Kept(pane.Content(state.Hidden ? content.WithState(StyleState.Inactive) : content, state.Spot), layout);
+            return Kept(pane.Content(state.Hidden ? content.WithState(StyleState.Inactive) : content, state.Spot), layout, pane.Name, snapshot.Format);
         });
         return (state.Hidden ? panes : Received(declared, snapshot,
             Tools(declared, snapshot, mount, layout, dockEdge, visible, query, Composed) + panes
@@ -98,7 +99,7 @@ internal sealed class SessionPanes<TState>(
                 }.Stretched(PhysicalAxis.Horizontal),
             ]) {
             Style = new(Tier.Modal.Role),
-            Spoken = Accessible.Derived with { Label = localized.Title },
+            Accessibility = new() { Label = localized.Title },
         }) {
             Entrance = Some<Entrance>(new Entrance.Fade()),
         }, dismissed, mount.Keys.Focused.Bind(static path => path.Head.Map(pane => (Pane: pane, Node: (Key)new Key.Path(path)))));
@@ -126,7 +127,7 @@ internal sealed class SessionPanes<TState>(
                 Width = arranged.Width,
                 Height = Covering(arranged),
                 WhileHeld = declared.WhileHeld,
-            }, layout));
+            }, layout, current.Map(static tool => tool.Name), snapshot.Format));
 
         Place Placed(Place place)
             => place is Place.Beside { Source.IsNone: true } beside && state == PanelState.Flyout ? beside with { Source = current.Map(IconKey) } : place;
@@ -140,7 +141,7 @@ internal sealed class SessionPanes<TState>(
 
         Option<PaneContent> Collapsed()
             => declared.Collapsed.Bind(collapsed => collapsed switch {
-                CollapsedPanel.Icons icons when icons.Stays || state == PanelState.Collapsed || state == PanelState.Flyout => Some(Kept(Iconed(icons), layout)),
+                CollapsedPanel.Icons icons when icons.Stays || state == PanelState.Collapsed || state == PanelState.Flyout => Some(Kept(Iconed(icons), layout, None, snapshot.Format)),
                 CollapsedPanel.Icons or CollapsedPanel.Handle => state == PanelState.Docked || state == PanelState.Collapsed ? Some(Handle()) : Option<PaneContent>.None,
             });
 
@@ -176,15 +177,35 @@ internal sealed class SessionPanes<TState>(
             .Fold(contents, static (held, drop) => held.Map(content => content
                 with { Content = content.Content with { Behavior = content.Content.Behavior with { Drop = drop } } }));
 
-    private PaneContent Kept(PaneContent content, SessionLayout layout)
-        => content.Place switch {
+    private PaneContent Kept(PaneContent content, SessionLayout layout, Option<string> name, QuantityFormat format) {
+        return content.Place switch {
             Place.Floating { Movable: true } floating => content with {
                 Place = layout.Moved.Find(content.Pane).Map(at => (Place)(floating with { At = [at] })).IfNone(floating),
                 Width = layout.Sized.Find(content.Pane).Bind(static width => StyleLength.Validated(width).ToOption())
                     .Map(static width => (Sizing)new Sizing.Fixed(width)).IfNone(content.Width),
+                Content = content.Content with {
+                    Behavior = content.Content.Behavior with { Menu = content.Content.Behavior.Menu + Moves(layout.Moved.Find(content.Pane) || (floating.At is [var only] ? Some(only) : None)) },
+                    Accessibility = content.Content.Accessibility.Combine(new() { Role = AccessibilityRole.Group, Label = name }),
+                },
             },
             Place.Floating or Place.Panel or Place.Beside or Place.Pointer or Place.Modal => content,
         };
+
+        Seq<Command<Unit>> Moves(Option<UnitPoint> stands)
+            => (from down in Fraction.Partition(3)
+                from across in Fraction.Partition(3)
+                let to = new UnitPoint(across, down)
+                where stands != Some(to)
+                let row = Named(down, "top", "bottom")
+                let column = Named(across, "left", "right")
+                let place = messages.Write(format.Culture, "Pane.Place", ("across", column), ("down", row))
+                select (Command<Unit>)(Row.Run<Unit>(messages.Write(format.Culture, "Pane.Move", ("place", place)),
+                    _ => relaid(next => next with { Moved = next.Moved.AddOrUpdate(content.Pane, to) }) >> announce(content.Pane, format.Listed(name.ToSeq().Add(place)))) with {
+                    Key = new Key.Named($"{nameof(SessionLayout.Moved)}:{row}:{column}").Under(content.Pane),
+                })).Strict();
+
+        static string Named(Fraction at, string low, string high) => at == Fraction.MinValue ? low : at == Fraction.MaxValue ? high : "center";
+    }
 
     private Bound<T> Bounded<T>(Key key, Option<T> value, Func<SessionLayout, T, SessionLayout> written) where T : notnull
         => new(key, key.Identifier, value, edit => (edit.Phase == EditPhase.Commit) switch {

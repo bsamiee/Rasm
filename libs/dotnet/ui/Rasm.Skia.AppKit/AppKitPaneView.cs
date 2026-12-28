@@ -154,11 +154,11 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor {
 
     internal IO<Unit> Fill(Option<TextSession> entering, Seq<AccessibilityNotice> notices)
         => IO.lift(() => _held.ToFin(Fault.Of(SkiaReason.Missing, nameof(AppKitPaneView))))
-            .Bind(held => _placed.Settled(held.Pane.Controls, (SKPoint.Empty, Some(Clipped(held.Pane))), held.Pane.Spoken).Bind(settled => IO.lift(() => {
+            .Bind(held => _placed.Settled(held.Pane.Controls, (SKPoint.Empty, Some(Clipped(held.Pane))), held.Pane.Accessibility).Bind(settled => IO.lift(() => {
                 _placed = settled.Next;
                 settled.Cleanup.Iter(held.Host.ReportFailure);
                 Enter(entering);
-                return _spoken.Published(held.Pane.Spoken, notices, entering, settled.Next.Controls.Map(static placed => placed.Control.View));
+                return _spoken.Published(held.Pane.Accessibility, notices, entering, settled.Next.Controls.Map(static placed => placed.Control.View));
             })));
 
     internal bool OwnsPlacedResponder(NSResponder responder)

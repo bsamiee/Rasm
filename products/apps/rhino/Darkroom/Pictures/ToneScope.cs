@@ -186,7 +186,7 @@ internal static class ToneScope {
     internal static View Status(CultureInfo culture, string key)
         => new View.Flex(PhysicalAxis.Horizontal, new View.Text(Wording.Write(culture, key)) {
             Role = TypeRole.Note, MaxLines = 2,
-            Spoken = Accessible.Derived with { Role = AccessRole.Status, Live = AccessLive.Polite },
+            Accessibility = new() { Role = AccessibilityRole.Status, Live = LiveRegion.Polite },
         }) { Align = UnitPoint.Center };
 
     // --- [CHARTS]

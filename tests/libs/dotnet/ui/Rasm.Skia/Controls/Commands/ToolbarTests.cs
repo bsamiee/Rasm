@@ -23,7 +23,7 @@ public sealed class ToolbarTests(RasterFixture ui) {
         Toolbar<int> strip = new([command], new Snapshot<int>([.. targets], static (_, _) => unitIO));
 
         View button = Assert.Single(Assert.IsType<View.Overflowing>(strip.Build(ui.Context)).Views);
-        Assert.Equal(Some(s_refusal.Message), button.Spoken.Help);
+        Assert.Equal(Some(s_refusal.Message), button.Accessibility.Description);
         Assert.Empty(button.Behavior.Interaction.ToSeq());
     }
 }

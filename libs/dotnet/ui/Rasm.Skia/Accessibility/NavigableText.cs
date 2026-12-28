@@ -1,4 +1,3 @@
-using Rasm.Editing.Fields;
 using Rasm.Editing.Quantities;
 using Rasm.Skia.Input;
 using Rasm.Skia.Text;
@@ -10,26 +9,31 @@ namespace Rasm.Skia.Accessibility;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class AccessibilityText(AccessibilityNode node, Option<TextSession> entering) {
-    public bool Secret { get; } = node.Secret(entering);
-    public Option<AccessText> Pattern { get; } = node.Spoken.Text.Filter(_ => !node.Secret(entering));
-    public Option<TextSession> Session { get; } = entering.Filter(session => session.Field == node.FullPath && !node.Secret(entering));
+public sealed class NavigableText(AccessibilityNode node, Option<TextSession> entering) {
+    public Option<TextSession> Session { get; } = entering.Filter(session => session.Field == node.FullPath && !node.Properties.Secret);
 
     public Option<string> Content
         => Session.Map(static session => session.Selection.Text)
-            || node.Value(entering).Bind(static value => value is AccessValue.Text text ? Some(text.Value) : None)
-            || node.Spoken.Label.Filter(_ => !Secret && node.IsWritten);
+            || node.Properties.Value.Filter(_ => node.Properties.Range.IsNone)
+            || node.Properties.Label.Filter(_ => !node.Properties.Secret && node.IsWritten);
 
     public int Length => Content.Map(static content => content.Length).IfNone(0);
-    public bool Supported => Pattern.IsSome || Content.IsSome;
-    public bool Selectable => node.Enabled && Pattern.IsSome && (Session.IsSome || node.Focusable);
-    public bool Writable => node.Enabled && Pattern.Exists(static pattern => !pattern.ReadOnly) && Session.ForAll(static session => !session.ReadOnly);
+    public bool Navigable => node.HasText && !node.Properties.Secret;
+    public bool Selectable => node.Enabled && Navigable && (Session.IsSome || node.Focusable);
+    public bool Writable => node.Enabled && Navigable && !node.Properties.ReadOnly && Session.ForAll(static session => !session.ReadOnly);
 
-    public Option<string> Spoken(QuantityFormat format) => Content || node.Value(entering).Map(value => value.Spoken(format));
+    public Option<string> Spoken(QuantityFormat format) => Content || node.Properties.Text(format);
+
+    // --- [EDITS]
+
+    public Option<InputEvent> Assign(string text) => Writable ? Some<InputEvent>(new InputEvent.Assign(node.FullPath, text)) : None;
+
+    public Option<InputEvent> Insert(string text)
+        => Session.Filter(_ => Writable).Map<InputEvent>(session => new InputEvent.Inserted(text) { Field = session.Field, Revision = session.Revision });
 
     // --- [SELECTION]
 
-    public Option<TextSelection> Selection => Session.Map(static session => session.Selection) || Pattern.Bind(static pattern => pattern.Selection);
+    public Option<TextSelection> Selection => Session.Map(static session => session.Selection) || node.Properties.Selection.Filter(_ => Navigable);
 
     public (int Start, int End) SelectedRange
         => (from content in Content

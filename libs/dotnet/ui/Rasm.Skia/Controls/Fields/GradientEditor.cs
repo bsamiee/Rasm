@@ -53,7 +53,7 @@ public sealed record GradientEditor(Bound<ColorRamp> Value) : View.Component {
             Gap = Gap.Row,
             Style = StyleRole.Field,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+            Accessibility = new() { Role = AccessibilityRole.Group },
         }).Showing(Value);
     }
 

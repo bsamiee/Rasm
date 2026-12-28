@@ -66,26 +66,26 @@ public sealed class FormTests(RasterFixture raster) {
         Property<Gauge, double> amount = Property.Of(static (Gauge gauge) => gauge.Amount);
         Form<Gauge> plain = new(new Snapshot<Gauge>([new Gauge(3d)], static (_, _) => unitIO), [new Group<Gauge>(new Field<Gauge, double>(amount))]);
         Form<Gauge> refused = plain with { State = plain.State with { Refused = HashMap((amount.Key, refusal)) } };
-        Seq<AccessibilityNode> nodes = raster.Open(refused, new SKSize(320f, 200f)).Spoken[Pane].Flattened;
-        AccessibilityNode note = Assert.Single(nodes, node => node.Spoken.StatusText == Some(refusal.Message));
-        AccessibilityNode control = Assert.Single(nodes, node => node.Spoken.Relations.Bind(static relations => relations.ErrorMessage) == Some(note.Key));
+        Seq<AccessibilityNode> nodes = raster.Open(refused, new SKSize(320f, 200f)).Accessibility[Pane].Flattened;
+        AccessibilityNode note = Assert.Single(nodes, node => node.Properties.StatusText == Some(refusal.Message));
+        AccessibilityNode control = Assert.Single(nodes, node => node.Properties.ErrorMessage == Some(note.Key));
 
         Assert.Contains(amount.Name, Texts(Flattened(plain, raster.Context)), StringComparer.Ordinal);
         Assert.DoesNotContain(amount.Name, Texts(Flattened(refused, raster.Context)), StringComparer.Ordinal);
-        Assert.Equal(Some(amount.Name), control.Spoken.Label);
+        Assert.Equal(Some(amount.Name), control.Properties.Label);
     }
 
     [Fact]
     public void AFieldControlPointsToTheCaptionThatNamesItAndTheCaptionReadsNoSecondName() {
         Property<Gauge, double> amount = Property.Of(static (Gauge gauge) => gauge.Amount);
         Form<Gauge> form = new(new Snapshot<Gauge>([new Gauge(3d)], static (_, _) => unitIO), [new Group<Gauge>(new Field<Gauge, double>(amount))]);
-        Seq<AccessibilityNode> nodes = raster.Open(form, new SKSize(320f, 200f)).Spoken[Pane].Flattened;
-        AccessibilityNode control = Assert.Single(nodes, static node => node.Spoken.LabelledBy.IsSome);
-        AccessibilityNode caption = Assert.Single(nodes, node => Some(node.Key) == control.Spoken.LabelledBy);
+        Seq<AccessibilityNode> nodes = raster.Open(form, new SKSize(320f, 200f)).Accessibility[Pane].Flattened;
+        AccessibilityNode control = Assert.Single(nodes, static node => node.Properties.LabelledBy.IsSome);
+        AccessibilityNode caption = Assert.Single(nodes, node => Some(node.Key) == control.Properties.LabelledBy);
 
-        Assert.Equal(Some(amount.Name), control.Spoken.Label);
-        Assert.Equal(AccessRole.Text, caption.Role);
-        Assert.True(caption.Spoken.Label.IsNone);
+        Assert.Equal(Some(amount.Name), control.Properties.Label);
+        Assert.Equal(AccessibilityRole.Text, caption.Role);
+        Assert.True(caption.Properties.Label.IsNone);
     }
 
     [Fact]
@@ -108,10 +108,10 @@ public sealed class FormTests(RasterFixture raster) {
         Field<Exposed, string> opacity = Row.Of(static (Exposed state) => state.Opacity).Styled(row: static row => row with { Placement = LabelPlacement.Beside });
         View styled = new Form<Exposed>(Held(new Exposed(0d, "sky", "clear")), new Group<Exposed>(note, opacity))
             .Styled(new FormStyle { Rows = [static row => row with { Placement = LabelPlacement.Above }] });
-        Seq<AccessibilityNode> nodes = raster.Open(styled, s_size).Spoken[Pane].Flattened;
+        Seq<AccessibilityNode> nodes = raster.Open(styled, s_size).Accessibility[Pane].Flattened;
         (SKRect Label, SKRect Control) Placed(string name) {
-            AccessibilityNode control = Assert.Single(nodes, node => node.Spoken.LabelledBy.IsSome && node.Spoken.Label == Some(name));
-            return (Assert.Single(nodes, node => Some(node.Key) == control.Spoken.LabelledBy).Frame, control.Frame);
+            AccessibilityNode control = Assert.Single(nodes, node => node.Properties.LabelledBy.IsSome && node.Properties.Label == Some(name));
+            return (Assert.Single(nodes, node => Some(node.Key) == control.Properties.LabelledBy).Frame, control.Frame);
         }
 
         (SKRect above, SKRect below) = Placed(note.Member.Name);
@@ -126,8 +126,9 @@ public sealed class FormTests(RasterFixture raster) {
         Field<Gauge, double> amount = Row.Of(static (Gauge state) => state.Amount) with { Name = "Light" };
         Form<Gauge> form = new(Held(new Gauge(3d)), new Group<Gauge>(amount));
         Seq<AccessibilityNode> Nodes(Form<Gauge> shown)
-            => raster.Open(shown.Styled(new SliderStyle { Caption = CaptionPlace.Above }), s_size).Spoken[Pane].Flattened.Filter(static node => node.Role == AccessRole.Text || node.Role == AccessRole.Status);
-        string Said(AccessibilityNode node) => node.Spoken.StatusText.IfNone(() => node.Text().Content.IfNone(""));
+            => raster.Open(shown.Styled(new SliderStyle { Caption = CaptionPlace.Above }), s_size).Accessibility[Pane].Flattened
+                .Filter(static node => node.Role == AccessibilityRole.Text || node.Role == AccessibilityRole.Status);
+        string Said(AccessibilityNode node) => node.Properties.StatusText.IfNone(() => node.Text().Content.IfNone(""));
 
         Assert.Single(Nodes(form), node => string.Equals(Said(node), "Light", StringComparison.Ordinal));
         Assert.Single(Nodes(form with { State = form.State with { Refused = HashMap((amount.Member.Key, refusal)) } }), node => string.Equals(Said(node), refusal.Message, StringComparison.Ordinal));
@@ -162,8 +163,8 @@ public sealed class FormTests(RasterFixture raster) {
         Mount folded = raster.Over(new Stage(SKRect.Create(s_size), 1f)).Show([Paned()], NodaTime.Duration.Zero).ThrowIfFail().Next;
         Mount opened = folded.Show([Paned(advanced.Key.ToSeq())], NodaTime.Duration.FromMilliseconds(1)).ThrowIfFail().Next;
 
-        Assert.DoesNotContain(folded.Spoken[Pane].Flattened, static node => node.Spoken.Label == Some("Note"));
-        Assert.Contains(opened.Spoken[Pane].Flattened, static node => node.Spoken.Label == Some("Note"));
+        Assert.DoesNotContain(folded.Accessibility[Pane].Flattened, static node => node.Properties.Label == Some("Note"));
+        Assert.Contains(opened.Accessibility[Pane].Flattened, static node => node.Properties.Label == Some("Note"));
     }
 
     [Fact]
@@ -251,7 +252,7 @@ public sealed class FormTests(RasterFixture raster) {
         };
         Form<Exposed> form = new(new Snapshot<Exposed>([original], (_, edit) => Observe(log)(edit)), new Group<Exposed>(stops));
         Mount start = raster.Open(form, new SKSize(560f, 280f));
-        SKRect bright = Assert.Single(start.Spoken[Pane].Flattened, static node => node.Spoken.Label == Some("Bright")).Frame;
+        SKRect bright = Assert.Single(start.Accessibility[Pane].Flattened, static node => node.Properties.Label == Some("Bright")).Frame;
         _ = Dispatch(start, (new InputEvent.Hover(Some(new SKPoint(bright.MidX, bright.MidY))), 5, None),
             (new InputEvent.Hover(Some(new SKPoint(bright.MidX + 1f, bright.MidY))), 10, None),
             (new InputEvent.Hover(None), 20, None));

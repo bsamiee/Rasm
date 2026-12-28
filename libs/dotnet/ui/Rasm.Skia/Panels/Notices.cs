@@ -79,11 +79,11 @@ internal sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Life
                 Interaction = new Interaction.Drag<bool>(Bound.OnCommit(key, toast.Text, value: true, shown => shown ? unitIO : dismiss), s_swiped) { Arranges = true },
                 Expires = toast.Progress.ForAll(static progress => progress is Progress.Done) ? Expiry.Validated(lifetime, dismiss).ToOption() : None,
             },
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.Status,
+            Accessibility = new() {
+                Role = AccessibilityRole.Status,
                 Label = toast.Text,
                 StatusText = string.IsNullOrWhiteSpace(toast.Text) ? None : Some(toast.Text),
-                Live = failed ? AccessLive.Assertive : AccessLive.Polite,
+                Live = failed ? LiveRegion.Assertive : LiveRegion.Polite,
             },
         };
     }

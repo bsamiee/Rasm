@@ -3,7 +3,6 @@ using MathNet.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
-using Rasm.Skia.Accessibility;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -57,7 +56,7 @@ public closed record Legend : View.Component {
                 new Text(entry.Label) { Role = TypeRole.Label }) {
                 Key = entry.Key,
                 Baseline = Baseline.Cap,
-                Spoken = Accessible.Derived with { Label = entry.Label },
+                Accessibility = new() { Label = entry.Label },
             })) {
                 Style = StyleRole.Panel,
                 Behavior = Behavior.None with {

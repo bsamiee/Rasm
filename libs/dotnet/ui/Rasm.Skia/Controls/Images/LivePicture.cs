@@ -29,7 +29,7 @@ public sealed record LivePicture(ItemPicture.Live Picture) : View.Component {
         Content<ImageSource> content = Shown.Map(Content.Arrived).IfNone(() => new Content<ImageSource>.Pending { Prior = Previous });
         return Presentation.Map(draw => draw(content)).IfNone(() => content.Current.Map(source => Backing.Behind(
             Registration.Place(source, Rules, content is Content<ImageSource>.Ready && Replaced ? s_fade : ImageRegistration.Cut).Grown()) with {
-            Spoken = Accessible.Derived with { Role = AccessRole.Image },
+            Accessibility = new() { Role = AccessibilityRole.Image },
         }).IfNone(() => Backing.Stated(content)));
     }
 

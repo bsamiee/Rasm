@@ -24,7 +24,7 @@ public sealed record Breadcrumbs(Seq<Destination> Path, Func<Key, IO<Unit>> Pres
             From = CollapseEnd.Start,
             Kept = toHashSet(Seq(path.Head, path.Last).Somes().Map(static crumb => crumb.Key)),
             Style = ElementStyle.None with { States = [StyleState.Borderless] },
-            Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = PhysicalAxis.Horizontal },
+            Accessibility = new() { Role = AccessibilityRole.Toolbar, Orientation = PhysicalAxis.Horizontal },
         };
     }
 
@@ -39,10 +39,10 @@ public sealed record Breadcrumbs(Seq<Destination> Path, Func<Key, IO<Unit>> Pres
             Seq<View>(Pressing(crumb) with {
                 Key = new Key.Named("Crumb").Under(crumb.Key),
                 Style = new(StyleRole.Button) { States = [.. current ? [StyleState.Chosen] : Seq<StyleState>(), .. crumb.Enabled ? [] : Seq(StyleState.Disabled)] },
-                Spoken = Accessible.Derived with {
-                    Role = AccessRole.Button,
+                Accessibility = new() {
+                    Role = AccessibilityRole.Button,
                     Label = crumb.Face.Name,
-                    Collection = new AccessSet { PositionInSet = index + 1, SetSize = count, Selected = current },
+                    PositionInSet = index + 1, SetSize = count, Selected = current,
                 },
             })
             + crumb.Actions

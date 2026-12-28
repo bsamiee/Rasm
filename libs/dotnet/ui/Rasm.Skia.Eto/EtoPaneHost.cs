@@ -382,13 +382,13 @@ public sealed class EtoPaneHost : IOverlayHost {
     private IO<Unit> Filled(Held held, Seq<AccessibilityNotice> notices) {
         SKPoint origin = Local(held);
         SKRect clip = held.Pane.Visible ? SKRect.Create(held.Pane.Local(held.Pane.Clip.Location) + origin, held.Pane.Clip.Size) : SKRect.Empty;
-        return held.Controls.Settled(held.Pane.Controls, (origin, Some(clip)), held.Pane.Spoken).Bind(settled => IO.lift(() => {
+        return held.Controls.Settled(held.Pane.Controls, (origin, Some(clip)), held.Pane.Accessibility).Bind(settled => IO.lift(() => {
             _panes = _panes.AddOrUpdate(held.Pane.Key, held with { Controls = settled.Next });
             settled.Cleanup.Iter(ReportFailure);
             toSeq(settled.Next.Controls.Values).Iter(placed => {
                 if (EtoAppearance.Wpf(placed.Control.Clip)) Fade(placed.Control.Clip, float.Min(held.Pane.Opacity, 1f));
             });
-            return held.Spoken.Iter(spoken => ignore(spoken.Published(SKRect.Create(origin, held.Pane.Frame.Size), held.Pane.Spoken, notices,
+            return held.Spoken.Iter(spoken => ignore(spoken.Published(SKRect.Create(origin, held.Pane.Frame.Size), held.Pane.Accessibility, notices,
                 settled.Next.Controls.Map(static placed => placed.Control.Control))));
         }));
     }
@@ -584,7 +584,7 @@ public sealed class EtoPaneHost : IOverlayHost {
             HostRequest.Copy copy => EtoTransfer.Copy(copy.Transfer),
             HostRequest.Paste paste => Answered(paste.Pane, () => EtoTransfer.Read(Clipboard.Instance).Map(InputEvent (transfer) => new InputEvent.Pasted(transfer, paste.Request))),
             HostRequest.Browse browse => Answered(browse.Pane, () => new InputEvent.Picked(browse.Field, Seating(browse.Pane).Surface.Browse(browse.Rules, browse.Current))),
-            HostRequest.Announce announce => (toSeq(_panes.Values).Find(held => held.Pane.Spoken.Find(announce.Element).IsSome) || toSeq(_panes.Values).Head)
+            HostRequest.Announce announce => (toSeq(_panes.Values).Find(held => held.Pane.Accessibility.Find(announce.Element).IsSome) || toSeq(_panes.Values).Head)
                 .Iter(held => ignore(UiThread.Observed(Filled(held, [new AccessibilityNotice.Announced(announce.Element, announce.Text, announce.Live)]).RunSafe(),
                     nameof(HostRequest.Announce), Some(ReportFailure)))),
             HostRequest.Haptic => unit,

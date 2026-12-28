@@ -43,6 +43,8 @@
     "Panel.Hide": "إخفاء اللوحة",
     "Panel.Dock": "إرساء اللوحة",
     "Panel.Float": "تعويم اللوحة فوق العرض",
+    "Pane.Move": "نقل إلى \u2068{place}\u2069",
+    "Pane.Place": "{down, select, top {أعلى} bottom {أسفل} other {وسط}} {across, select, left {اليسار} right {اليمين} other {المنتصف}}",
     "Labels.Resize": "تغيير حجم عمود التسميات",
     "Back": "رجوع",
     "Next": "التالي",

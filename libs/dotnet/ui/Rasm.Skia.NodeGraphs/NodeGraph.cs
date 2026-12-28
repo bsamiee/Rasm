@@ -82,7 +82,7 @@ public sealed record NodeGraph(Snapshot<Graph> State, Interaction.Navigate Navig
             new Plotted(plane, new Positioned(plane.Center, drawing.Surface)) {
                 Style = StyleRole.Well,
                 Behavior = Behavior.None with { Interaction = navigation },
-                Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = drawing.Summary },
+                Accessibility = new() { Role = AccessibilityRole.Group, Label = drawing.Summary },
             }.Grown(),
             new Flex(PhysicalAxis.Vertical,
                 Seq(new Flex(PhysicalAxis.Horizontal, drawing.Adding(context.Layout.Map(static layout => layout.Query(GraphDrawing.Adder))).ToSeq().Add(navigation.Zooms)) {
@@ -91,7 +91,7 @@ public sealed record NodeGraph(Snapshot<Graph> State, Interaction.Navigate Navig
                 + (Minimap ? Seq(new Flex(PhysicalAxis.Horizontal, navigation.Overview(drawing.Outlines)) {
                     Style = StyleRole.Hud,
                     Align = UnitPoint.BottomTrailing,
-                    Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = drawing.Say("Graph.Overview") },
+                    Accessibility = new() { Role = AccessibilityRole.Group, Label = drawing.Say("Graph.Overview") },
                 }.Stretched(PhysicalAxis.Horizontal)) : [])).Grown()).Grown();
     }
 }
@@ -181,7 +181,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
            select new View.Plotted(Plane, new Positioned(spot, new View.Text(Worded(latest)) {
                Role = TypeRole.Note,
                Style = new(StyleRole.Tag) { States = [StyleState.Refused] },
-               Spoken = Accessible.Derived with { Role = AccessRole.Status, Live = AccessLive.Assertive },
+               Accessibility = new() { Role = AccessibilityRole.Status, Live = LiveRegion.Assertive },
            }) { Align = UnitPoint.Bottom }).Grown();
 
     // --- [NODES]
@@ -195,13 +195,13 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
         return new View.Layers(content.Grown().Cons(kept || (visible && CellPixels >= HeaderPixels) ? Ported(held.Box, held.Ports).ToSeq() : [])) {
             Style = new(StyleRole.Card) { States = node.States },
             Behavior = Behavior.None with { Menu = NodeCommands(node, collapsed) },
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.Group,
+            Accessibility = new() {
+                Role = AccessibilityRole.Group,
                 Label = node.Title,
                 Expanded = Folds ? Some(!collapsed) : None,
-                Value = new AccessValue.Text(Format.Listed(Seq(Counted("Graph.Inputs", node.Inputs.Count), Counted("Graph.Outputs", node.Outputs.Count),
+                Value = Format.Listed(Seq(Counted("Graph.Inputs", node.Inputs.Count), Counted("Graph.Outputs", node.Outputs.Count),
                         Counted("Graph.Connections", Graph.ConnectedTo(node.Key).Count))
-                    + Graph.Frames.Find(frame => frame.Nodes.Exists(node.Key.Equals)).Map(frame => Say("Graph.Within", ("frame", frame.Title))).ToSeq())),
+                    + Graph.Frames.Find(frame => frame.Nodes.Exists(node.Key.Equals)).Map(frame => Say("Graph.Within", ("frame", frame.Title))).ToSeq()),
             },
         };
     }
@@ -220,7 +220,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
 
     private View.Flex Header(GraphNode node)
         => new(PhysicalAxis.Horizontal, node.Icon.Map<View>(static icon => new View.Glyph(icon)).ToSeq()
-            + Seq(new View.Text(node.Title) { Role = TypeRole.Label, MaxLines = 1, Spoken = Accessible.Derived with { Role = AccessRole.Heading } }.Stretched(PhysicalAxis.Horizontal))
+            + Seq(new View.Text(node.Title) { Role = TypeRole.Label, MaxLines = 1, Accessibility = new() { Role = AccessibilityRole.Heading } }.Stretched(PhysicalAxis.Horizontal))
             + (node.States.Contains(StyleState.Busy)
                 ? Some<View>(new ProgressIndicator(new Progress.Waiting()) { Track = ValueTrack.Ring })
                 : s_signals.Find(node.States.Contains).Map<View>(static signal => new View.Layers { Style = new(StyleRole.Status) { States = [signal] } })).ToSeq()
@@ -264,11 +264,11 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
                     .. Editor.Arranges ? Seq(Offer(frame.Key, Say("Graph.Unframe"), graph => graph.Without(frame.Key))) : [],
                 ],
             },
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.Group,
+            Accessibility = new() {
+                Role = AccessibilityRole.Group,
                 Label = frame.Title,
                 Expanded = Folds ? Some(!collapsed) : None,
-                Value = new AccessValue.Text(Counted("Graph.Nodes", frame.Nodes.Count)),
+                Value = Counted("Graph.Nodes", frame.Nodes.Count),
             },
         };
     }
@@ -305,11 +305,11 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
                 ],
                 Drop = !Editor.Rewires ? None : Some(Drop.Of<Seq<Seq<Key>>>((paths, _, _) => Lifted(paths).Map(lifted => lifted.Port == port.Key ? unitIO : Join(port, lifted).Run))),
             },
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.Handle,
+            Accessibility = new() {
+                Role = AccessibilityRole.Handle,
                 Label = port.Port.Title,
-                Value = new AccessValue.Text(Format.Listed(Say("Graph.Port", ("direction", port.Receives && port.Emits ? "other" : port.Emits ? "output" : "input"),
-                    ("limit", limit), ("count", attached.Count)).Cons(attached.Map(wire => Named(wire.From == port.Key ? wire.To : wire.From))))),
+                Value = Format.Listed(Say("Graph.Port", ("direction", port.Receives && port.Emits ? "other" : port.Emits ? "output" : "input"),
+                    ("limit", limit), ("count", attached.Count)).Cons(attached.Map(wire => Named(wire.From == port.Key ? wire.To : wire.From)))),
             },
         }) {
             Behavior = Behavior.None with {
@@ -368,10 +368,10 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
                     ? Some<Interaction>(new Interaction.Press(_ => Chose(key)) { Delete = Editor.Rewires ? Some(Disconnected(wire)) : None }) : None,
                 Menu = Editor.Rewires ? [Disconnecting(wire)] : [],
             },
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.Link,
+            Accessibility = new() {
+                Role = AccessibilityRole.Link,
                 Label = wire.Label.IfNone(() => Say("Graph.Connection", Ends(wire))),
-                Value = (wire.Description || route.Match<Option<string>>(Succ: static _ => None, Fail: error => Worded(error))).Map<AccessValue>(static text => new AccessValue.Text(text)),
+                Value = (wire.Description || route.Match<Option<string>>(Succ: static _ => None, Fail: error => Worded(error))),
             },
         };
     }
@@ -409,7 +409,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
             Key = Adder,
             Style = new(StyleRole.Button) { States = [StyleState.Borderless] },
             Behavior = Behavior.None with { Help = new View.Text(Say("Graph.Add")) { Role = TypeRole.Note } },
-            Spoken = Accessible.Derived with { Role = AccessRole.MenuButton, Label = Say("Graph.Add"), Shortcut = new Shortcut.Pressed('a') { Modifiers = KeyModifiers.Shift } },
+            Accessibility = new() { Role = AccessibilityRole.MenuButton, Label = Say("Graph.Add"), Shortcut = new Shortcut.Pressed('a') { Modifiers = KeyModifiers.Shift } },
         });
     }
 

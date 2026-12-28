@@ -123,7 +123,7 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
                                  select Beside(side, tools);
             return sided.IfNone(page) with {
                 Style = Owner.Declared.Style(State),
-                Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = Tool.Name, Help = Tool.Help },
+                Accessibility = new() { Role = AccessibilityRole.Group, Label = Tool.Name, Help = Tool.Help },
             };
 
             View Beside(Side side, View tools) {
@@ -193,7 +193,7 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
                 Closed = from state in Target from close in Tool.Search.Closed select close(state),
                 Submitted = (from state in Target from submit in Tool.Search.Submitted select (Func<string, IO<Unit>>)(words => submit(state, query, words)))
                     || Owner.Declared.SearchArrangement.Filter(static results => results is Arrangement.Gallery).Map<Func<string, IO<Unit>>>(results => First(results)),
-                Spoken = Accessible.Derived with { Shortcut = Tool.Search.Keys },
+                Accessibility = new() { Shortcut = Tool.Search.Keys },
             });
 
         private Func<string, IO<Unit>> First(Arrangement results)
@@ -213,7 +213,7 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
                 bool docked = panel.Value == Some(PanelState.Docked);
                 return Buttons.Pressable([new Layers { Style = new(StyleRole.Pin) { States = docked ? [StyleState.Chosen] : [] } }],
                     panel.Settable ? Some<Interaction>(new Interaction.Press(_ => panel.Write(EditPhase.Commit, docked ? Owner.Declared.Afloat : PanelState.Docked))) : None,
-                    Accessible.Derived with { Label = Readout.Words.Write(Culture, docked ? "Panel.Float" : "Panel.Dock") }) with { Key = panel.Key };
+                    new AccessibilityProperties { Label = Readout.Words.Write(Culture, docked ? "Panel.Float" : "Panel.Dock") }) with { Key = panel.Key };
             });
 
         private Form<TState> Form

@@ -2,6 +2,7 @@ using System.Numerics;
 using LanguageExt.ClassInstances;
 using Rasm.Editing;
 using Rasm.Editing.Quantities;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
@@ -26,6 +27,8 @@ internal abstract record GripDrag {
     internal abstract Option<Reply> Performed(Gesture gesture);
 
     internal abstract Option<Reply> Assigned(double number);
+
+    internal abstract Reply Refused(double number, AccessibilityRange range);
 }
 
 internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarget Aim, PlotFrame Frame) : GripDrag where T : notnull {
@@ -117,6 +120,12 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
     internal override Option<Reply> Assigned(double number)
         => double.IsFinite(number) ? Adjusted(new Adjustment.Number(number), KeyModifiers.None,
             grip => Track.Map(axis => axis.Along.With(grip.At, axis.Axis.Constrained((float)number)))) : None;
+
+    internal override Reply Refused(double number, AccessibilityRange range) {
+        Error reason = Fault.Of(EditingReason.Range, number);
+        Option<string> extent = Drag.Value.Domain.Measure.Bind(scale => scale.Within(range.Min, range.Max).Extent(Drag.Value.Format));
+        return new([Drag.Value.Edited(new Edit<T>(EditPhase.Commit, _ => extent.Map(words => Error.New(reason.Code, words, reason)).IfNone(reason)))], None);
+    }
 
     // --- [COMMANDS]
 

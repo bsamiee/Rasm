@@ -47,17 +47,17 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
                     BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
                 },
                 gauge: static held => held.Readout.Metered(held.Figures, ValueTrack.Dial, held.Text with { Style = new(StyleRole.Stat) { States = held.Readout.Value.States } }) with {
-                    Spoken = Accessible.Derived with { Role = AccessRole.ProgressBar },
+                    Accessibility = new() { Role = AccessibilityRole.ProgressBar },
                 },
                 stat: static held => held.Readout.Stat(held.Figures),
                 spark: static held => (held.Series || held.Readout.Trend).Bind(values => Spark(values, held.Figures.Tint)).IfNone(held.Text)),
             None: () => text);
         return (face with {
-            Spoken = face.Spoken with {
-                Role = face.Spoken.Role || Some(AccessRole.Status),
-                Value = shown.Number.Filter(_ => measured.Bind(static held => held.Values).Exists(static numbers => numbers.Count is 1))
-                    .Map(number => (AccessValue)new AccessValue.Ranged(number, shown.Scale.Ends.Low, shown.Scale.Ends.High) { Description = label })
-                    || label.Map<AccessValue>(static held => new AccessValue.Text(held)),
+            Accessibility = face.Accessibility with {
+                Role = face.Accessibility.Role || Some(AccessibilityRole.Status),
+                Value = label,
+                Range = shown.Number.Filter(_ => measured.Bind(static held => held.Values).Exists(static numbers => numbers.Count is 1))
+                    .Map(number => new AccessibilityRange(number, shown.Scale.Ends.Low, shown.Scale.Ends.High)),
             },
         }).Showing(Value);
     }
@@ -114,7 +114,7 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
                              select new StyleSheet([(role, role == StyleRole.Card ? ViewStyle.Contrasting(color) : ViewStyle.Empty with { Text = Some(color) })])).IfNone(StyleSheet.Empty),
                 },
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
-                Spoken = Accessible.Derived with { Role = AccessRole.Group },
+                Accessibility = new() { Role = AccessibilityRole.Group },
             };
     }
 

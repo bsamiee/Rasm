@@ -34,12 +34,10 @@ public sealed record ReferenceLine {
                Key = bound.Key,
                Style = s_handle,
                Behavior = Behavior.None with { Interaction = Some<Interaction>(new Interaction.Drag<float>(bound, Grips.Along(track.Along, Lens.identity<float>()).Grasped())) },
-               Spoken = (Accessible.Derived with {
-                   Role = AccessRole.Slider,
+               Accessibility = new AccessibilityProperties {
+                   Role = AccessibilityRole.Slider,
                    Label = Label || Some(bound.Name),
-                   Orientation = track.Along,
-                   Value = Some<AccessValue>(new AccessValue.Ranged(track.Axis, value)),
-               }).Describing(bound),
+               }.Describing(bound),
            }) { Span = track.Along.Cross.With(Vector2.Zero, 1f) });
 }
 

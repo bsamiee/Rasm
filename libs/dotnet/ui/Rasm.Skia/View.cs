@@ -132,14 +132,14 @@ public closed record View {
     public Behavior Behavior { get; init; } = Behavior.None;
     public Entrance Entrance { get; init; } = s_fade;
     public bool StaysWhileHeld { get; init; }
-    public Accessible Spoken { get; init; } = Accessible.Derived;
+    public AccessibilityProperties Accessibility { get; init; } = AccessibilityProperties.Empty;
 
     // --- [STYLING]
 
     public static View Divider(PhysicalAxis container)
         => new Layers {
             Style = StyleRole.Divider,
-            Spoken = Accessible.Derived with { Role = AccessRole.Separator, Orientation = container.Cross },
+            Accessibility = new() { Role = AccessibilityRole.Separator, Orientation = container.Cross },
         }.Stretched(container.Cross);
 
     public View WithState(StyleState state) => this with { Style = Style.WithState(state) };
@@ -148,7 +148,7 @@ public closed record View {
 
     public View Styled<T>(T style) where T : Monoid<T> => this with { Style = Style with { Rules = Style.Rules.With(style) } };
 
-    public View LabelledBy(Key label) => this with { Spoken = Spoken with { LabelledBy = label } };
+    public View LabelledBy(Key label) => this with { Accessibility = Accessibility with { LabelledBy = label } };
 
     public View Resized(PhysicalAxis along, Sizing extent)
         => this with { BoxSizing = along.Map(horizontal: BoxSizing with { Width = extent }, vertical: BoxSizing with { Height = extent }) };
@@ -170,7 +170,7 @@ public closed record View {
                 Menu = (Behavior.Menu + value.Commands.Filter(offered => !Behavior.Menu.Exists(held => held.Key == offered.Key))).Strict(),
                 Help = value.Refused.Map<View>(static error => new Text(error.Message) { Role = TypeRole.Note }) || Behavior.Help,
             },
-            Spoken = Spoken.Describing(value),
+            Accessibility = Accessibility.Describing(value),
         };
 
     // --- [RENDERING]
@@ -389,7 +389,7 @@ public closed record Trigger {
 
     internal bool AtPointer => this is Secondary;
 
-    internal Option<AccessRole> AnchorRole => this is Press ? Some(AccessRole.PopUpButton) : None;
+    internal Option<AccessibilityRole> AnchorRole => this is Press ? Some(AccessibilityRole.PopUpButton) : None;
 
     internal Option<NodaTime.Duration> Hovered
         => this switch {
