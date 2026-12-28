@@ -1,4 +1,4 @@
-"""The ten attributes a thing is graded for, the scale of a grade with what a defect or a told pair leaves of it, and the pairs a claim takes beside the real thing and in a contest with a made one."""
+"""The ten attributes a thing is graded for, the scale of a grade with what a defect or a told pair leaves of it, and the pairs a claim takes at least and at most beside the real thing, and in a contest with a made one."""
 
 from collections.abc import Iterable, Mapping
 import math
@@ -13,6 +13,7 @@ PASS: Final = 9.5
 FLOOR: Final = 9.3
 HALVES: Final = 9.0
 UNNAMED: Final = 3.0
+FEWEST: Final = 5
 TRIALS: Final = 8
 CONTESTS: Final = 16
 

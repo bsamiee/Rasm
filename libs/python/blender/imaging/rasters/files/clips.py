@@ -35,7 +35,7 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
     and whether codes span the full range. `camera` is that of a recording.
     """
 
-    suffixes: ClassVar[frozenset[str]] = frozenset({".avi", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".mts", ".mxf", ".webm", ".wmv"})
+    suffixes: ClassVar[frozenset[str]] = frozenset({".avi", ".gif", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".mts", ".mxf", ".webm", ".wmv"})
     path: pathlib.Path
     size: tuple[int, int]
     rate: float | None

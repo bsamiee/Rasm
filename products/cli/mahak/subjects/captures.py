@@ -1,9 +1,8 @@
-"""Pictures of one thing with their origin, the conditions of each and what a camera, a scanner or a ruler in the picture says of its width."""
+"""Pictures of one thing with their origin, the conditions of each and what a person, a camera, a scanner or a ruler in the picture says of its width."""
 
 from collections import Counter
 from collections.abc import Iterator, Mapping
 import copy
-from enum import auto, StrEnum
 from functools import cache
 from itertools import batched, chain, groupby
 import math
@@ -26,6 +25,7 @@ from rasm.records.faults import Outcome
 from rasm.records.fields import Finite, Name, NonNegative, Positive
 from rasm.records.hashes import content_hash, file_hash
 from rasm.records.iterables import grouped
+from rasm.records.structs import FieldEnum
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -38,21 +38,23 @@ STILLS: Final = frozenset(suffix for row in Format.readable() for suffix in row.
 # --- [ORIGINS]
 
 
-class Route(StrEnum):
-    """How a thing reached its pictures, each way open to different losses."""
+class Route(FieldEnum):
+    """How a thing reached its pictures, each way open to different losses, with what of its origin the ledger needs stated. The file itself is all the revision a render or a downloaded map set has."""
 
-    PICTURE = auto()
-    PHOTOGRAPH = auto()
-    SCAN = auto()
-    MAPS = auto()
-    CPU = auto()
-    GPU = auto()
-    HOST = auto()
-    EXCHANGE = auto()
+    PICTURE = "picture", ()
+    PHOTOGRAPH = "photograph", ("producer", "output_transform")
+    SCAN = "scan", ("producer", "output_transform")
+    MAPS = "maps", ("producer", "renderer", "output_transform")
+    RENDER = "render", ("renderer", "output_transform")
+    CPU = "cpu", ("producer", "revision", "renderer", "output_transform")
+    GPU = "gpu", ("producer", "revision", "renderer", "output_transform")
+    EXCHANGE = "exchange", ("producer", "revision", "renderer", "output_transform")
+
+    needs: tuple[str, ...]
 
     @property
     def recorded(self) -> bool:
-        """Whether an instrument recorded a real thing, which has no revision and no renderer."""
+        """Whether an instrument recorded a real thing."""
         return self in {Route.PHOTOGRAPH, Route.SCAN}
 
 
@@ -70,16 +72,9 @@ class Provenance(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, 
 
     @property
     def lacking(self) -> tuple[str, ...]:
-        """What the ledger still needs to identify the source and its renderer."""
-        stated = {
-            "route": "" if self.route is Route.PICTURE else self.route,
-            "producer": self.producer,
-            "specimen": self.specimen,
-            "input": self.input,
-            "output transform": self.output_transform,
-            **({} if self.route.recorded else {"revision": self.revision, "renderer": self.renderer}),
-        }
-        return tuple(name for name, text in stated.items() if not text.strip())
+        """What the ledger still needs to identify the source, before all else what it is."""
+        unsaid = tuple(f"`{name}`" for name in self.route.needs if not getattr(self, name).strip())
+        return ("origin, as `#photograph`, `#scan` or `#render` behind its name says it",) if self.route is Route.PICTURE else unsaid
 
     def filled(self, *found: "Provenance") -> "Provenance":
         """Fills what it leaves out from what the files themselves say, as far as every one of them says it."""
@@ -92,6 +87,7 @@ class Provenance(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, 
             self,
             route=first.route if self.route is Route.PICTURE and len(routes) == 1 else self.route,
             producer=self.producer or told(tuple(origin.producer for origin in found)),
+            renderer=self.renderer or told(tuple(origin.renderer for origin in found)),
             output_transform=self.output_transform or told(tuple(origin.output_transform for origin in found)),
             settings={**{name: text for name, text in first.settings.items() if all(origin.settings.get(name) == text for origin in found)}, **self.settings},
         )
@@ -117,7 +113,7 @@ class Ruler(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tru
 
 
 class Capture(Conditions, frozen=True, kw_only=True, forbid_unknown_fields=True):
-    """A still, a clip or one numbered frame, and the conditions it was taken in.
+    """A still, a clip or one numbered frame, and the conditions it was taken in, a `specimen` of `*` naming a piece for each file.
 
     `place` counts the places of one thing. Pictures of one view in one light that state none are counted in their
     order. `ruler` is a known length in the picture, which decides its width, and `card` a patch of known reflectance.
@@ -129,6 +125,11 @@ class Capture(Conditions, frozen=True, kw_only=True, forbid_unknown_fields=True)
     ruler: Ruler | None = None
     card: Card | None = None
     closes: Positive | None = None
+
+    def over(self, other: Conditions, /) -> "Capture":
+        """Takes what it leaves out from another, apart from a ruler where it states its width."""
+        held = {field.name: getattr(other, field.name) for field in msgspec.structs.fields(other) if getattr(self, field.name) == field.default}
+        return msgspec.convert({**msgspec.structs.asdict(self), **held, **({} if self.width is None else {"ruler": self.ruler})}, Capture)
 
 
 class Anchor(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
@@ -149,7 +150,8 @@ class Captures(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, fo
     """The manifest of one thing: its origin, every view of it and what it stands beside.
 
     Whatever it leaves out comes from the pictures themselves. A capture can name them by a pattern, `*.jpg`, for all
-    that no other capture names, and a manifest without captures takes every picture beside it.
+    that no other capture names, and a manifest without captures takes every picture beside it. `omitted` says which
+    of those it was read without, and why.
     """
 
     name: str = ""
@@ -159,6 +161,7 @@ class Captures(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, fo
     families: frozenset[str] = frozenset()
     reference: str = ""
     anchor: Anchor | None = None
+    omitted: tuple[str, ...] = ()
 
     @property
     def description(self) -> str:
@@ -167,7 +170,11 @@ class Captures(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, fo
         def known(capture: Capture, /) -> str:
             match capture:
                 case Capture(width=None):
-                    return "of unknown width"
+                    return (
+                        ""
+                        if self.medium is not None and not self.medium.scaled
+                        else " ".join(("of unknown width", *(f"({resolution} if a scanner wrote it)" for resolution in (settings.get("resolution"),) if resolution)))
+                    )
                 case Capture(ruler=Ruler()):
                     return "measured by a known length"
                 case Capture(scale=Scale.ESTIMATED, distance=float()):
@@ -175,24 +182,17 @@ class Captures(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, fo
                 case Capture(scale=scale):
                     return "" if scale is Scale.STATED else scale
 
-        first, count, moving = Path(self.captures[0].file).name, len(self.captures), len({capture.file for capture in self.captures if capture.index is not None})
+        settings, first, count, moving = self.provenance.settings, Path(self.captures[0].file), len(self.captures), len({capture.file for capture in self.captures if capture.index is not None})
+        kind = "clip" if self.provenance.route is Route.PICTURE and first.suffix.lower() in Clip.suffixes else self.provenance.route
         widths = sorted(capture.width for capture in self.captures if capture.width is not None)
         grounds = Counter(filter(None, map(known, self.captures)))
         return ", ".join((
-            f"clip of {moving} pictures from {first}" if moving else f"{self.provenance.route} {first}{f' and {count - 1} more' if count > 1 else ''}",
+            f"clip of {moving} pictures from {first.name}" if moving else f"{kind} {first.name}{f' and {count - 1} more' if count > 1 else ''}",
             *(f"{' to '.join(dict.fromkeys(f'{width:.3g}' for width in (widths[0], widths[-1])))} m across" for _ in widths[:1]),
             *(ground if held == count else f"{held} {ground}" for ground, held in grounds.items()),
             *(f"showing {', '.join(views)}" for views in (dict.fromkeys("/".join(capture.names) for capture in self.captures if capture.view is not None),) if views),
-            *filter(None, (self.provenance.settings.get("exposures"),)),
+            *filter(None, (settings.get("exposures"),)),
         ))
-
-    def lacking(self, medium: Medium | None, /) -> tuple[str, ...]:
-        """What it leaves unsaid of itself that a complete grade in a medium needs."""
-        shots, resolution = () if medium is None else tuple(view.shot for view in medium.views), self.provenance.settings.get("resolution", "")
-        unmeasured = any(capture.width is None or capture.scale is not Scale.STATED for capture in self.captures) and (not shots or any(shot.across is not None for shot in shots))
-        still = bool(shots) and all(shot.rate is not None for shot in shots) and len(self.captures) > 1 and all(capture.rate is None for capture in self.captures)
-        hint = f" ({resolution} if a scanner wrote it)" if resolution and self.provenance.route is Route.PICTURE else ""
-        return (*((f"measured width{hint}",) if unmeasured else ()), *(("rate, as its pictures are played in order",) if still else ()), *self.provenance.lacking)
 
 
 class Reading(msgspec.Struct, frozen=True, kw_only=True):
@@ -269,13 +269,13 @@ def clip_of(path: Path, /) -> Outcome[Clip]:
     return Clip.read(path)
 
 
-def described(capture: Capture, cache: Path, /, *, width: float | Ruler | None = None) -> Outcome[Reading]:
+def described(capture: Capture, cache: Path, route: Route = Route.PICTURE, /) -> Outcome[Reading]:
     """Completes a capture by what its file says: the instrument, its lens and exposure, and the width it spans.
 
-    A width comes from the first of these that has one: a ruler of the capture, the capture itself, the `width` its
-    caller gives, the resolution of a scanner, and the lens and focus distance of a camera, which only estimate it.
-    A camera names an exposure. A scanner names itself and a resolution finer than a screen's, which programs write
-    into any file. Camera raw and HEIC are developed into `cache` once, and the capture names the file they became.
+    A width comes from the first of these that has one: a ruler of the capture, the capture itself, the resolution of a
+    scanner, and the lens and focus distance of a camera, which only estimate it. A `route` tells what the picture is.
+    Without one, a camera names an exposure, and a scanner itself and a resolution finer than a screen's, which programs
+    write into any file. Camera raw and HEIC are developed into `cache` once, and the capture names the file they became.
 
     Returns:
         The reading, or the fault of a file that holds no picture.
@@ -283,22 +283,22 @@ def described(capture: Capture, cache: Path, /, *, width: float | Ruler | None =
     file = Path(capture.file)
 
     def settled(columns: int, scanned: float | None = None, estimated: float | None = None, /) -> Capture:
-        given, lent = (None, width if capture.width is None else None) if isinstance(width, Ruler) else (width, None)
-        ruler = capture.ruler or lent
-        ruled = None if ruler is None else ruler.width(columns)
-        known = ((ruled, Scale.STATED), (capture.width, capture.scale), (given, Scale.STATED), (scanned, Scale.STATED), (estimated, Scale.ESTIMATED))
+        ruled = None if capture.ruler is None else capture.ruler.width(columns)
+        known = ((ruled, Scale.STATED), (capture.width, capture.scale), (scanned, Scale.STATED), (estimated, Scale.ESTIMATED))
         span, scale = next(((meters, scale) for meters, scale in known if meters is not None), (None, Scale.STATED))
-        return copy.replace(capture, width=span, scale=scale, ruler=ruler)
+        return copy.replace(capture, width=span, scale=scale)
 
     def moving(clip: Clip, /) -> Reading:
-        camera = clip.camera.name
-        return Reading(capture=settled(clip.size[0]), origin=Provenance(route=Route.PHOTOGRAPH if camera else Route.PICTURE, producer=camera))
+        camera, (primaries, transfer, matrix, _) = clip.camera.name, clip.cicp
+        tags = "untagged, shown as sRGB" if {primaries, transfer} == {2} else f"color tags {primaries}-{transfer}-{matrix}"
+        return Reading(capture=settled(clip.size[0]), origin=Provenance(route=Route.PHOTOGRAPH if camera else Route.PICTURE, producer=camera, output_transform=tags))
 
     def still(photo: Photograph, /) -> Reading:
         columns, camera, density = photo.size[0], photo.camera.name, photo.density or 0.0
         scanned = columns / density if density > SCREEN and photo.exposure_time is None else None
-        route = Route.PICTURE if not camera else Route.PHOTOGRAPH if photo.exposure_time is not None else Route.PICTURE if scanned is None else Route.SCAN
-        held = settled(columns, scanned if route is Route.SCAN else None, photo.width if route is Route.PHOTOGRAPH else None)
+        told = Route.PICTURE if not camera else Route.PHOTOGRAPH if photo.exposure_time is not None else Route.PICTURE if scanned is None else Route.SCAN
+        origin = told if route is Route.PICTURE else route
+        held = settled(columns, scanned if origin is Route.SCAN else None, photo.width if told is Route.PHOTOGRAPH else None)
         amounts = (
             ("focal length", "{:g} mm", None if photo.focal_length is None else 1000.0 * photo.focal_length),
             ("shutter", "{:g} s", photo.exposure_time),
@@ -309,14 +309,20 @@ def described(capture: Capture, cache: Path, /, *, width: float | Ruler | None =
         said = {"lens": photo.lens, "taken": photo.taken, **{name: form.format(amount) for name, form, amount in amounts if amount is not None}}
         return Reading(
             capture=copy.replace(held, distance=held.distance or photo.focus),
-            origin=Provenance(route=route, producer=camera or photo.software, output_transform=photo.profile, settings={name: text for name, text in said.items() if text}),
+            origin=Provenance(
+                route=origin,
+                producer=camera or photo.software,
+                renderer=photo.software,
+                output_transform=photo.profile or "untagged, shown as sRGB",
+                settings={name: text for name, text in said.items() if text},
+            ),
             bracket=photo.bias if photo.bracketed else None,
         )
 
     def developed(digest: bytes, /) -> Outcome[Reading]:
         target = cache / "photos" / digest.hex() / f"{file.name}.tif"
         ready = Ok(target) if target.is_file() else develop(file, target)
-        return ready.bind(lambda held: described(copy.replace(capture, file=str(held)), cache, width=width)).map(
+        return ready.bind(lambda held: described(copy.replace(capture, file=str(held)), cache, route)).map(
             lambda reading: copy.replace(reading, origin=copy.replace(reading.origin, settings={**reading.origin.settings, "developed from": file.suffix.lower()}))
         )
 

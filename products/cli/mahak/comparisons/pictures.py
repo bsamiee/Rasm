@@ -6,6 +6,7 @@ from functools import partial
 from itertools import chain, starmap
 import math
 from pathlib import Path
+from typing import Final
 
 from expression import Ok
 import msgspec
@@ -21,6 +22,10 @@ from rasm.rasters.files.images import display_size, read_display, write_codes
 from rasm.records.faults import combined, completed, Outcome
 from rasm.records.hashes import content_hash, file_hash
 from rasm.records.iterables import grouped
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+LIGHT: Final = srgb_eotf(numpy.arange(256) / 255.0)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -53,6 +58,8 @@ def acquired(side: Side, captures: Captures, /) -> Outcome[Evidence]:
         frame = copy.replace(stated, specimen=stated.specimen or captures.provenance.specimen, time=time)
 
         def moving(clip: Clip, /) -> tuple[Frame, ...]:
+            if len(clip.times) == 1:
+                return (copy.replace(frame, content=clip.hashes[0].hex(), columns=clip.size[0], rows=clip.size[1]),)
             start, end = capture.time or 0.0, None if capture.closes is None or capture.width is None else capture.closes / capture.width
             widths = (None if capture.width is None else capture.width * frame.shot.closing(time / (clip.times[-1] or 1.0), end) for time in clip.times)
             return tuple(
@@ -73,7 +80,10 @@ def acquired(side: Side, captures: Captures, /) -> Outcome[Evidence]:
     counted = {at: place for group in alike.values() for place, at in enumerate(group)}
     return completed(framed(capture, counted.get(at, capture.place or 0)) for at, capture in enumerate(captures.captures)).map(
         lambda groups: Evidence(
-            frames=tuple(chain.from_iterable(groups)), identity=content_hash(Captures, sorted({frame.source for frame, _ in chain.from_iterable(groups)})).hex(), provenance=captures.provenance
+            frames=tuple(chain.from_iterable(groups)),
+            identity=content_hash(Captures, sorted({frame.source for frame, _ in chain.from_iterable(groups)})).hex(),
+            provenance=captures.provenance,
+            omitted=captures.omitted,
         )
     )
 
@@ -83,7 +93,7 @@ def measured(path: Path, card: Card, /) -> Outcome[tuple[float, float, float] | 
 
     def white(codes: Codes, /) -> tuple[float, float, float] | None:
         levels = codes.reshape(-1, 3).mean(0)
-        red, green, blue = (float(light) / max(card.reflectance, 1e-3) for light in srgb_eotf(codes / 255.0).reshape(-1, 3).mean(0))
+        red, green, blue = (float(light) / max(card.reflectance, 1e-3) for light in LIGHT[codes].reshape(-1, 3).mean(0))
         return (red, green, blue) if levels.min() > 2.0 and levels.max() < 253.0 else None
 
     left, top, width, height = card.bounds
@@ -94,37 +104,49 @@ def measured(path: Path, card: Card, /) -> Outcome[tuple[float, float, float] | 
 # --- [CODES]
 
 
+def visited[T](frames: Iterable[tuple[Frame, Path]], use: Callable[[int, Codes], Outcome[T]], /) -> Outcome[tuple[T, ...]]:
+    """Hands over the part each frame shows of its source at the size and in the light it shows it, with its number, holding one picture at a time and decoding each clip once.
+
+    Returns:
+        What came of every frame in their order, or the first fault.
+    """
+
+    def cut(frame: Frame, codes: Codes, corner: tuple[int, int], /) -> Outcome[Codes]:
+        left, top, width, height = frame.native
+        held = reduced(codes, (left - corner[0], top - corner[1], width, height), (frame.columns, frame.rows))
+        levels = numpy.rint(255.0 * srgb_oetf(numpy.clip(frame.gain * LIGHT, 0.0, 1.0))).astype(numpy.uint8)
+        return held if frame.gain == 1.0 else held.map(lambda shown: levels[shown])
+
+    def still(source: Path, at: int, frame: Frame, /) -> Outcome[tuple[int, T]]:
+        left, top, width, height = frame.native
+        x, y = math.floor(left), math.floor(top)
+        read = read_display(source, window=(x, y, math.ceil(left + width - 1e-6) - x, math.ceil(top + height - 1e-6) - y))
+        return read.bind(lambda codes: cut(frame, codes, (x, y))).bind(partial(use, at)).map(lambda made: (at, made))
+
+    def seen(source: Path, group: tuple[tuple[int, Frame], ...], /) -> Outcome[tuple[tuple[int, T], ...]]:
+        if source.suffix.lower() not in Clip.suffixes:
+            return completed(still(source, at, frame) for at, frame in group)
+        numbered = grouped((frame.index or 0, (at, frame)) for at, frame in group)
+        each: Callable[[int, Codes], Outcome[tuple[tuple[int, T], ...]]] = lambda number, codes: completed(
+            cut(frame, codes, (0, 0)).bind(partial(use, at)).map(lambda made, at=at: (at, made)) for at, frame in numbered[number]
+        )
+        return clip_of(source).bind(lambda clip: clip.frames(sorted(numbered), each)).map(lambda rows: tuple(chain.from_iterable(rows)))
+
+    sources = grouped((source, (at, frame)) for at, (frame, source) in enumerate(frames))
+    return completed(starmap(seen, sources.items())).map(lambda groups: tuple(made for _, made in sorted(chain.from_iterable(groups), key=lambda row: row[0])))
+
+
 def displayed(frame: Frame, source: Path, /) -> Outcome[Codes]:
     """Reads the part of its source a frame shows, at the size it shows it."""
-    if source.suffix.lower() in Clip.suffixes:
-        return clip_of(source).bind(lambda clip: clip.frames((frame.index or 0,), lambda _, codes: _cut(frame, codes, (0, 0)))).map(lambda held: held[0])
-    left, top, width, height = frame.native
-    x, y = math.floor(left), math.floor(top)
-    return read_display(source, window=(x, y, math.ceil(left + width - 1e-6) - x, math.ceil(top + height - 1e-6) - y)).bind(lambda codes: _cut(frame, codes, (x, y)))
+    return visited(((frame, source),), lambda _, codes: Ok(codes)).map(lambda held: held[0])
 
 
 def shown(requests: Iterable[Request], /) -> Outcome[None]:
-    """Writes the part each frame shows at its size, holding one source picture at a time and decoding each clip once."""
-
-    def written(source: Path, group: tuple[Request, ...], /) -> Outcome[object]:
-        if source.suffix.lower() not in Clip.suffixes:
-            return completed(displayed(request.frame, source).bind(partial(write_codes, request.target)) for request in group)
-        numbered = grouped((request.frame.index or 0, request) for request in group)
-        each: Callable[[int, Codes], Outcome[tuple[Path, ...]]] = lambda number, codes: completed(
-            _cut(request.frame, codes, (0, 0)).bind(partial(write_codes, request.target)) for request in numbered[number]
-        )
-        return clip_of(source).bind(lambda clip: clip.frames(sorted(numbered), each))
-
-    return completed(starmap(written, grouped((request.source, request) for request in requests).items())).map(lambda _: None)
+    """Writes the part each frame shows at its size."""
+    asked = tuple(requests)
+    return visited(((request.frame, request.source) for request in asked), lambda at, codes: write_codes(asked[at].target, codes)).map(lambda _: None)
 
 
-def _cut(frame: Frame, codes: Codes, corner: tuple[int, int], /) -> Outcome[Codes]:
-    left, top, width, height = frame.native
-    held = reduced(codes, (left - corner[0], top - corner[1], width, height), (frame.columns, frame.rows))
-    levels = numpy.rint(255.0 * srgb_oetf(numpy.clip(frame.gain * srgb_eotf(numpy.arange(256) / 255.0), 0.0, 1.0))).astype(numpy.uint8)
-    return held if frame.gain == 1.0 else held.map(lambda shown: levels[shown])
-
-
-def luminance(frame: Frame, source: Path, /) -> Outcome[float]:
-    """Mean light of the part of a picture a frame shows, as the display gives it."""
-    return displayed(frame, source).map(lambda codes: float(srgb_eotf(numpy.arange(256) / 255.0)[codes].mean((0, 1)) @ BT709_RGB_TO_XYZ[1]))
+def luminance(frames: Iterable[tuple[Frame, Path]], /) -> Outcome[tuple[float, ...]]:
+    """Mean light of the part of its source each frame shows, as the display gives it."""
+    return visited(frames, lambda _, codes: Ok(float(LIGHT[codes].mean((0, 1)) @ BT709_RGB_TO_XYZ[1])))

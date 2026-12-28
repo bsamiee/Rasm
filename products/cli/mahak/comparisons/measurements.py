@@ -70,7 +70,7 @@ class Measurement(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True)
             scope=comparison.coverage.scope,
             measures=dict(sorted(comparison.measures.items(), key=lambda held: held[1], reverse=True)),
             readings=comparison.readings,
-            lacking=(*comparison.faults, *comparison.coverage.lacking, *comparison.omitted),
+            lacking=(*comparison.faults, *comparison.lacking),
             evidence=str(Comparison.account(comparison.folder).path),
             command=command,
         )

@@ -17,7 +17,7 @@ from rasm.mahak.rendering.shaders import Shaders
 from rasm.mahak.rendering.surfaces import surfaced
 from rasm.mahak.rendering.workers import drawing_code
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import Captures, Evidence
+from rasm.mahak.subjects.captures import Captures, Evidence, Route
 from rasm.mahak.subjects.catalog import Catalog, Subject
 from rasm.mahak.subjects.surfaces import Design, Maps
 from rasm.mahak.views.frames import Side
@@ -51,9 +51,19 @@ class Prepared(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def lacking(self) -> tuple[str, ...]:
-        """What a complete grade will still need of both sides."""
-        sides = ((Side.CANDIDATE, self.candidate), (Side.REFERENCE, self.reference))
-        return (*(f"{side} states no {', '.join(held.lacking)}" for side, held in sides if held is not None and held.lacking), *self.comparison.coverage.lacking)
+        """What a complete grade will still need of both sides. A design states all of itself, and Mahak what draws a map set."""
+
+        def unsaid(item: Subject | None, /) -> tuple[str, ...]:
+            match item:
+                case Subject(source=Captures(provenance=origin)):
+                    return origin.lacking
+                case Subject(source=Maps(provenance=origin)):
+                    return copy.replace(origin, renderer=Route.CPU, output_transform=Route.CPU).lacking
+                case _:
+                    return ()
+
+        sides = ((side, unsaid(item)) for side, item in ((Side.CANDIDATE, self.candidate), (Side.REFERENCE, self.reference)))
+        return (*(f"{side} states no {', '.join(names)}" for side, names in sides if names), *self.comparison.lacking)
 
     @property
     def whole(self) -> bool:
@@ -84,7 +94,8 @@ def opposed(catalog: Catalog, subject: Subject, word: str | None, /) -> Outcome[
     def beside(reference: Subject | None, /) -> Outcome[tuple[Subject, Subject | None, Medium]]:
         match subject.medium, None if reference is None else reference.medium:
             case None, None:
-                return Error(Fault.of(Reason.UNMET, subject.name, member=f"--medium, one of {', '.join(Medium)}"))
+                asked = "; ".join(f"`{medium}` for {medium.lead.removeprefix('Judge ').partition(',')[0].rstrip('.')}" for medium in Medium)
+                return Error(Fault.of(Reason.UNMET, subject.name, f"Name what both are graded as: {asked}", member="--medium"))
             case None, Medium() as medium:
                 return copy.replace(catalog, medium=medium).subject(subject.word).map(lambda own: (own, reference, medium))
             case Medium() as medium, other if other in {None, medium}:
@@ -195,9 +206,9 @@ def prepared(
 
 
 def _foreseen(drawing: Drawing, piece: str, window: Window, /) -> Window:
-    """Names the pictures of a window by what they will be drawn from, the same before they exist and on every machine that draws them, and by the piece they show where there are several."""
+    """Names the pictures of a window by what they will be drawn from, the same before they exist and on every machine that draws them, by the piece they show where there are several and by how their width is known."""
     name = named(drawing.name, drawing_code(), window)
-    return copy.replace(window, frames=tuple(copy.replace(frame, source=f"{name}-{frame.match}", specimen=piece or frame.specimen) for frame in window.frames))
+    return copy.replace(window, frames=tuple(copy.replace(frame, source=f"{name}-{frame.match}", specimen=piece or frame.specimen, scale=drawing.scale) for frame in window.frames))
 
 
 def _kept(comparison: Comparison, captured: Mapping[Side, Evidence], /) -> Comparison | None:

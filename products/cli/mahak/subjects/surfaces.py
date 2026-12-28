@@ -6,6 +6,7 @@ from functools import cache, reduce
 import math
 from pathlib import Path
 import re
+from typing import Self
 
 from expression import Error, Ok
 import msgspec
@@ -16,7 +17,7 @@ from rasm.records.faults import combined, Fault, keyed, Outcome, Reason
 from rasm.records.fields import NonNegative, Positive
 from rasm.records.files import RecordFile
 from rasm.records.iterables import grouped
-from rasm.textures.materials.texture_sets import texture_files, TextureSet
+from rasm.textures.materials.texture_sets import texture_files, TextureFile, TextureSet
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -49,6 +50,20 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, fo
     def printed(self) -> bool:
         """Whether a press forms it, from plates, ink and paper."""
         return any(stage.get("stage") == "print" for stage in self.stages)
+
+    def variant(self, name: str, /) -> Outcome[Self]:
+        """Puts the edits of a variant in their places, and leaves the others out.
+
+        Returns:
+            The design it makes, or the fault of a name or a place the document lacks.
+        """
+        if name not in self.variants:
+            return Error(Fault.of(Reason.ABSENT, "the design", f"It has {', '.join(self.variants)}" if self.variants else None, member=f"variant {name}"))
+        try:
+            plain = msgspec.to_builtins(copy.replace(self, variants={}))
+            return Ok(msgspec.convert(reduce(lambda held, edit: _placed(held, re.findall(r"[^.\[\]]+", edit[0]), edit[1]), self.variants[name].edits.items(), plain), type(self)))
+        except (LookupError, ValueError) as error:
+            return Error(Fault.of(Reason.INVALID, f"variant {name}", error))
 
     @classmethod
     def chain(cls, word: str, /) -> "Document | None":
@@ -83,18 +98,8 @@ class Design(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             The designs, or the fault of an edit whose place the document lacks.
         """
-        if not (self.document.printed and self.document.variants):
-            return Ok({"": self})
-        plain = msgspec.to_builtins(copy.replace(self.document, variants={}))
-
-        def edited(name: str, variant: Variant, /) -> Outcome[Design]:
-            try:
-                changed = reduce(lambda held, edit: _placed(held, re.findall(r"[^.\[\]]+", edit[0]), edit[1]), variant.edits.items(), plain)
-                return Ok(copy.replace(self, document=msgspec.convert(changed, Document)))
-            except (LookupError, ValueError) as error:
-                return Error(Fault.of(Reason.INVALID, f"variant {name}", error))
-
-        return keyed((name, edited(name, variant)) for name, variant in self.document.variants.items())
+        names = tuple(self.document.variants) if self.document.printed else ()
+        return keyed((name, self.document.variant(name).map(lambda document: copy.replace(self, document=document))) for name in names) if names else Ok({"": self})
 
     def picture(self, name: str, /) -> Outcome[Path]:
         """Finds a picture by its path from the folder of the design, or by the title of its folder in the library, `title/picture.tif`."""
@@ -144,8 +149,8 @@ class Maps(msgspec.Struct, frozen=True, kw_only=True):
             wide, high = stated.size_m or (stated.width_m, None)
             across = (width.width(columns) if isinstance(width, Ruler) else width) or wide
             share = 1.0 if across is None or wide is None else across / wide
-            held = stated.provenance or Provenance(route=Route.MAPS, input=f"{folder.parent.name}/{folder.name}")
-            origin = copy.replace(held, route=Route.MAPS) if held.route.recorded else held
+            named = Provenance(route=Route.MAPS, specimen=folder.name, input=f"{folder.parent.name}/{folder.name}")
+            origin = named if stated.provenance is None else copy.replace(stated.provenance, route=Route.MAPS if stated.provenance.route.recorded else stated.provenance.route)
             differs = {} if math.isclose(share, 1.0, rel_tol=0.01) else {"width": f"{across:g} m stated, {wide:g} m by its supplier"}
             return cls(
                 folder=folder,
@@ -159,10 +164,14 @@ class Maps(msgspec.Struct, frozen=True, kw_only=True):
         return stated.bind(lambda held: combined(Ok(held), TextureSet.read(files)).map(surface))
 
     @staticmethod
-    def recognized(files: Iterable[Path], /) -> bool:
-        """Whether the names of some pictures tell the maps of one surface: its relief, or a color beside another map."""
-        told = tuple(file for file in texture_files(files).default_value({}).values() if file is not None)
-        return any(file.holds("slope") or file.holds("height") for file in told) or (len(told) > 1 and any(file.holds("base_color") for file in told))
+    def recognized(files: Iterable[Path], /) -> Outcome[bool]:
+        """Whether the names of some pictures tell the maps of one surface: its relief, or a color beside another map. A library whose words for maps are missing is a fault."""
+
+        def surface(files: Mapping[Path, TextureFile | None], /) -> bool:
+            told = tuple(file for file in files.values() if file is not None)
+            return any(file.holds("slope") or file.holds("height") for file in told) or (len(told) > 1 and any(file.holds("base_color") for file in told))
+
+        return texture_files(files).map(surface)
 
     @property
     def files(self) -> tuple[Path, ...]:
@@ -175,10 +184,6 @@ class Maps(msgspec.Struct, frozen=True, kw_only=True):
         extent = self.provenance.settings.get("width") or ("of unknown width" if self.textures.size is None else f"{self.textures.size[0]:g} m across")
         unread = f"without {', '.join(file.name for file in self.textures.unmatched)}, which names no map" if self.textures.unmatched else ""
         return ", ".join(filter(None, (f"maps of {', '.join(file.suffix.replace('_', ' ') for file in self.textures.files.values())}", extent, unread)))
-
-    def lacking(self, _: Medium | None, /) -> tuple[str, ...]:
-        """What it leaves unsaid of itself, apart from the renderer that will draw it."""
-        return (*(("width",) if self.textures.size is None else ()), *copy.replace(self.provenance, renderer=Route.CPU, output_transform=Route.CPU).lacking)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
