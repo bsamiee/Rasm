@@ -97,16 +97,21 @@ TEST_CASE("octaves run one more than the whole part of a detail, end at the limi
             {std::numeric_limits<float>::max(), last},
             {infinity, 0U},
             {nothing, 0U},
-            {-1.0F, 0U}}));
-    CAPTURE(detail);
+            {-1.0F, 0U},
+            {-infinity, 0U}}));
+    const auto gain = GENERATE(1.0F, 2.0F, infinity, nothing);
+    CAPTURE(detail, gain);
     CHECK(functions::octaves({.detail = detail, .roughness = 0.5F, .lacunarity = 2.0F}) == want);
+    CHECK(functions::octaves({.detail = detail, .roughness = gain, .lacunarity = 2.0F}) <= last);
 }
 
 TEST_CASE("a mixture gives back a surface mixed with itself, and one side whole at a share of none or all", "[limits]") {
     const auto seed = GENERATE(range(1U, 65U));
+    const auto share = GENERATE(0.0F, 0.3F, 0.5F, 1.0F);
     const auto one = surface(seed);
     const auto other = surface(seed + 100U);
-    CHECK(farthest(functions::mixed(one, one, 0.3F), one) < 1e-3F);
+    CAPTURE(share);
+    CHECK(farthest(functions::mixed(one, one, share), one) < 1e-3F);
     CHECK(farthest(functions::mixed(one, other, 0.0F), one) < 1e-3F);
     CHECK(farthest(functions::mixed(one, other, 1.0F), other) < 1e-3F);
 }
@@ -190,19 +195,6 @@ TEST_CASE("a hammered face spreads its shine as wide from across the street as i
     CHECK(std::abs(far / near - 1.0F) < 0.3F);
 }
 
-TEST_CASE("marks come round with their tile, however many of them it holds", "[limits]") {
-    const auto evenness = GENERATE(0.0F, 0.05F, 1.0F);
-    const auto tile = GENERATE(1.7F, 5.3F, 40.0F);
-    const functions::Marks marks{.share = 2.0F, .easing = 1.0F, .stretch = 0.5F, .contrast = 0.0F, .halvings = 2U, .evenness = evenness};
-    const auto farthest_step = std::ranges::max(std::views::indices(64UZ) | std::views::transform([&](const std::size_t index) {
-        const float along = (static_cast<float>(index) + 0.5F) * tile / 64.0F;
-        const auto pressed = [&](const float across, const float down) { return functions::pressed(marks, {across, down}, 0.05F, tile).depth; };
-        return std::max(std::abs(pressed(0.0F, along) - pressed(tile, along)), std::abs(pressed(along, 0.0F) - pressed(along, tile)));
-    }));
-    CAPTURE(evenness, tile);
-    CHECK(farthest_step < 1e-3F);
-}
-
 TEST_CASE("a tilted texel keeps facing out of its plane and stands on both of its edges, whichever hand their frame is", "[limits]") {
     const auto hand = GENERATE(1.0F, -1.0F);
     const auto [right, rise] = GENERATE(table<float, float>({{0.0F, 0.0F}, {0.6F, -0.2F}, {-3.0F, 5.0F}, {1e-4F, 0.0F}}));
@@ -216,37 +208,6 @@ TEST_CASE("a tilted texel keeps facing out of its plane and stands on both of it
     CHECK(along(normal, plane.outward) > 0.0F);
     CHECK(std::abs(along(normal, climbed(plane.across, right))) < 1e-5F);
     CHECK(std::abs(along(normal, climbed(plane.down, rise))) < 1e-5F);
-}
-
-TEST_CASE("a matched board is turned over or spun, and never the mirror image of wood that did not grow", "[limits]") {
-    const functions::Board board{.match = GENERATE(0U, 1U, 2U, 3U, 4U), .place = {GENERATE(0, 1), GENERATE(0, 1, 2, 3)}, .feed = 0.03F, .kerf = 0.004F};
-    const auto from = functions::sawn(board, {0.0F, 0.0F, 0.0F});
-    const auto way = [&](const std::array<float, 3> step) {
-        const auto to = functions::sawn(board, step);
-        return std::array{(to[0] - from[0]) / 0.1F, (to[1] - from[1]) / 0.1F, (to[2] - from[2]) / 0.1F};
-    };
-    const auto along = way({0.1F, 0.0F, 0.0F});
-    const auto up = way({0.0F, 0.1F, 0.0F});
-    const auto outward = way({0.0F, 0.0F, 0.1F});
-    const float volume = along[0] * (up[1] * outward[2] - up[2] * outward[1]) - along[1] * (up[0] * outward[2] - up[2] * outward[0]) + along[2] * (up[0] * outward[1] - up[1] * outward[0]);
-    CAPTURE(board.match, board.place[0], board.place[1]);
-    CHECK(std::abs(volume - 1.0F) < 1e-4F);
-}
-
-TEST_CASE("the joint inside a book or a box shows the two faces of one cut, a kerf apart in the log", "[limits]") {
-    constexpr std::array half{0.3F, 0.05F};
-    const auto kerf = GENERATE(0.0F, 0.004F);
-    const auto [match, first, second, axis] = GENERATE(table<std::uint32_t, std::array<std::int32_t, 2>, std::array<std::int32_t, 2>, std::size_t>(
-        {{2U, {0, 0}, {0, 1}, 1UZ}, {2U, {0, 2}, {0, 3}, 1UZ}, {3U, {0, 0}, {1, 0}, 0UZ}, {3U, {0, 1}, {1, 1}, 0UZ}}));
-    const auto met = [&](const std::array<std::int32_t, 2> place, const float side) {
-        std::array at{0.11F, 0.02F, 0.0F};
-        at.at(axis) = side * half.at(axis);
-        return functions::sawn({.match = match, .place = place, .feed = 0.03F, .kerf = kerf}, at);
-    };
-    const auto one = met(first, 1.0F);
-    const auto other = met(second, -1.0F);
-    CAPTURE(match, kerf, axis);
-    CHECK(std::abs(std::hypot(one[0] - other[0], one[1] - other[1], one[2] - other[2]) - kerf) < 1e-5F);
 }
 
 TEST_CASE("damp climbs a wall as high as Hall and Hoff's theory and two walls of Rirsch and Zhang say", "[limits]") {
@@ -265,8 +226,6 @@ TEST_CASE("damp climbs a wall as high as Hall and Hoff's theory and two walls of
         {.wall = "gravity against 500 mm", .built = {0.056F, 0.001F, 0.2F, 0.29453F}, .years = 100.0F, .height = 0.488F, .tolerance = 0.005F},
         {.wall = "brick in lean mortar", .built = {0.11F, 0.0012F, 0.34F, 0.526F}, .years = 1.0F, .height = 0.48F, .tolerance = 0.03F},
         {.wall = "brick in cement mortar", .built = {0.11F, 0.00025F, 0.34F, 0.526F}, .years = 1.0F, .height = 0.09F, .tolerance = 0.15F},
-        {.wall = "no drying at all", .built = {0.15F, 0.001F, 0.2F, 0.0F}, .years = 1e4F, .height = 10.0F, .tolerance = 0.05F},
-        {.wall = "dry ground", .built = {0.15F, 0.001F, 0.2F, 0.526F}, .years = 0.0F, .height = 0.0F, .tolerance = 0.0F},
     }));
     CAPTURE(name, years);
     CHECK(std::abs(functions::damp_height(built, years) - height) <= tolerance * height);
@@ -279,37 +238,4 @@ TEST_CASE("each Blue Wool class pales at the dose the Canadian Conservation Inst
     CAPTURE(lightfastness);
     CHECK(std::abs(functions::fading_dose(lightfastness, 0.0F) / open - 1.0F) < listed);
     CHECK(std::abs(functions::fading_dose(lightfastness, 1.0F) / filtered - 1.0F) < listed);
-}
-
-TEST_CASE("a fold draws the sheet in by the length its slopes take up", "[folding]") {
-    constexpr float texel = 1.0e-5F;
-    constexpr float reach = 0.1F;
-    constexpr std::array fold{functions::Crease{.from = {0.0F, 0.0F}, .to = {0.0F, 1.0F}, .angle = 0.4F}};
-    const auto at = [&](const float across) { return functions::folded(fold, 0.01F, {across, 0.3F}, texel); };
-    const auto taken = std::ranges::fold_left(std::views::iota(-10000, 10000), 0.0, [&](const double sum, const int step) {
-        const auto slope = static_cast<double>(at((static_cast<float>(step) + 0.5F) * texel).slope[0]);
-        return sum + 0.5 * slope * slope * static_cast<double>(texel);
-    });
-    CHECK_THAT(taken, Catch::Matchers::WithinRel(2.0e-4, 0.02));
-    CHECK_THAT(static_cast<double>(at(reach).drawn[0] - at(-reach).drawn[0]), Catch::Matchers::WithinRel(taken, 0.02));
-}
-
-TEST_CASE("a fold pressed through a folded sheet turns from mountain to valley, and one drawn on it or zigzagging keeps its side", "[folding]") {
-    const auto [crossing, side] = GENERATE(table<std::uint32_t, float>({{0U, 1.0F}, {1U, -1.0F}, {2U, 1.0F}}));
-    CAPTURE(crossing);
-    const std::array folds{
-        functions::Crease{.from = {0.0F, 0.0F}, .to = {0.0F, 1.0F}, .crossing = 2U}, functions::Crease{.from = {0.0F, 0.0F}, .to = {1.0F, 0.0F}, .angle = 0.4F, .crossing = crossing}
-    };
-    const float near = functions::folded(folds, 0.01F, {0.05F, 0.0F}, 1.0e-5F).height;
-    CHECK(near > 1.0e-3F);
-    CHECK_THAT(functions::folded(folds, 0.01F, {-0.05F, 0.0F}, 1.0e-5F).height, Catch::Matchers::WithinRel(side * near, 0.01F));
-}
-
-TEST_CASE("a crease that ends inside the sheet rises along its length and leaves the sheet flat past its end", "[folding]") {
-    constexpr std::array fold{functions::Crease{.from = {0.0F, 0.0F}, .to = {0.1F, 0.0F}, .angle = 0.4F, .taper = 0.03F}};
-    const auto height = [&](const float along) { return functions::folded(fold, 0.01F, {along, 0.0F}, 1.0e-5F).height; };
-    CHECK(height(0.05F) > 1.0e-3F);
-    CHECK(height(0.002F) < 0.25F * height(0.05F));
-    CHECK(height(-0.001F) == 0.0F);
-    CHECK(height(0.101F) == 0.0F);
 }

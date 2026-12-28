@@ -7,9 +7,7 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/weathering/damp.h"
 #include "graphics/materials/weathering/fading.h"
-#include "graphics/materials/wood/sawing.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/surfaces/folding.h"
 #include "graphics/shading/surfaces/lit_surface.h"
 #include "graphics/shading/surfaces/properties.h"
 
@@ -38,7 +36,7 @@ auto mixed(const Surface& first, const Surface& second, const float share) -> Su
     return __builtin_bit_cast(Surface, phase_mixed(__builtin_bit_cast(metal_surface_properties, first), __builtin_bit_cast(metal_surface_properties, second), share));
 }
 
-auto pressed(const Marks& marks, const std::array<float, 2> at, const float texel, const float tile) -> Pressed {
+auto pressed(const Marks& marks, const std::array<float, 2> at, const float texel) -> Pressed {
     const material_marks struck{
         .clustering = {.reach = float3(2.5F, 2.5F, 0.0F), .contrast = marks.contrast},
         .share = marks.share,
@@ -53,8 +51,7 @@ auto pressed(const Marks& marks, const std::array<float, 2> at, const float texe
         .halvings = marks.halvings,
         .seed = 7U
     };
-    const Dual<2> rise =
-        struck.landed(Surface_location{float3(at[0], at[1], 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F), 1.0F, {{float3(tile, 0.0F, 0.0F), float3(0.0F, tile, 0.0F)}}}).rise;
+    const Dual<2> rise = struck.landed(Surface_location{float3(at[0], at[1], 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F), 1.0F}).rise;
     return {.depth = -rise.value, .steepness = (metal::length_squared(rise.slope) + rise.slope_variance()) / (texel * texel)};
 }
 
@@ -66,7 +63,7 @@ auto stony(const float cut, const std::array<float, 2> at, const float texel) ->
         .volume = 0.1F,
         .seed = 7U
     };
-    const Surface_location form{float3(at[0], at[1], 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F)};
+    const Surface_location form{float3(at[0], at[1], 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F), 1.0F};
     const Particle_exposure sawn{.settings = {.cut = cut}};
     return sown.met(sawn.settings.section(form), sawn).occupied_share().value;
 }
@@ -75,13 +72,6 @@ auto tilted(const Plane& plane, const std::array<float, 2> slope) -> std::array<
     const auto vector = [](const std::array<float, 3>& held) { return float3(held[0], held[1], held[2]); };
     const float3 normal = shading::Tangent_plane{vector(plane.across), vector(plane.down), vector(plane.outward)}.tilted(float2(slope[0], slope[1]));
     return {normal.x, normal.y, normal.z};
-}
-
-auto sawn(const Board& board, const std::array<float, 3> at) -> std::array<float, 3> {
-    const material_sawing saw{.distance = 0.14F, .feed = board.feed, .kerf = board.kerf, .match = static_cast<material_match>(board.match)};
-    const Surface_location own{float3(at[0], at[1], at[2]), float3(1e-4F, 0.0F, 0.0F), float3(0.0F, -1e-4F, 0.0F), -1.0F};
-    const float3 log = saw.cut(unformed(own).with<&Surface_state::unit>(Surface_unit{.within = own, .address = int3(board.place[0], board.place[1], 0)})).point.value();
-    return {log.x, log.y, log.z};
 }
 
 auto damp_height(const Wall wall, const float years) -> float {
@@ -93,24 +83,6 @@ auto damp_height(const Wall wall, const float years) -> float {
 }
 
 auto fading_dose(const float lightfastness, const float filtered) -> float { return material_fading_dose(lightfastness, filtered); }
-
-auto folded(const std::span<const Crease> creases, const float relaxation, const std::array<float, 2> at, const float texel) -> Folded_sheet {
-    const Sheet_stiffness stiffness{.thickness = 1.0e-4F, .relaxation = relaxation, .crossing = 3.0e-3F};
-    const Creased_sheet flat = Creased_sheet::laid(Dual_vector<2, 2>{{{Dual<2>(at[0], float2(texel, 0.0F)), Dual<2>(at[1], float2(0.0F, texel))}}});
-    const Creased_sheet found = fold(Steps<most_rounds>(uint(creases.size())), flat, [&](const uint index, const Creased_sheet held) {
-        const Crease crease = creases[index];
-        const Sheet_crease made{
-            .from = packed_float2(crease.from[0], crease.from[1]),
-            .to = packed_float2(crease.to[0], crease.to[1]),
-            .angle = crease.angle,
-            .taper = crease.taper,
-            .band = 5.0e-4F,
-            .crossing = Sheet_crossing(crease.crossing)
-        };
-        return creased(held, made, stiffness);
-    });
-    return {found.height.value, {found.height.slope.x / texel, found.height.slope.y / texel}, {found.drawn.x, found.drawn.y}};
-}
 
 auto worn(const std::span<const Loss> events, const float thickness) -> Worn {
     const Marked_wear all = fold(Steps<most_rounds>(uint(events.size())), Marked_wear{}, [&](const uint index, const Marked_wear held) {

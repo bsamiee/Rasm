@@ -38,13 +38,6 @@ struct Wall {
     float evaporation;
 };
 
-struct Board {
-    std::uint32_t match;
-    std::array<std::int32_t, 2> place;
-    float feed;
-    float kerf;
-};
-
 struct Marks {
     float share;
     float easing;
@@ -70,20 +63,6 @@ struct Worn {
     float below;
 };
 
-struct Crease {
-    std::array<float, 2> from;
-    std::array<float, 2> to;
-    float angle = 0.0F;
-    float taper = 0.0F;
-    std::uint32_t crossing = 0U;
-};
-
-struct Folded_sheet {
-    float height;
-    std::array<float, 2> slope;
-    std::array<float, 2> drawn;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto rounds(std::uint32_t wanted) -> std::uint32_t;
@@ -96,19 +75,15 @@ auto octave_limit() -> std::uint32_t;
 
 auto mixed(const Surface& first, const Surface& second, float share) -> Surface;
 
-auto pressed(const Marks& marks, std::array<float, 2> at, float texel, float tile = 0.0F) -> Pressed;
+auto pressed(const Marks& marks, std::array<float, 2> at, float texel) -> Pressed;
 
 auto stony(float cut, std::array<float, 2> at, float texel) -> float;
 
 auto tilted(const Plane& plane, std::array<float, 2> slope) -> std::array<float, 3>;
 
-auto sawn(const Board& board, std::array<float, 3> at) -> std::array<float, 3>;
-
 auto damp_height(Wall wall, float years) -> float;
 
 auto fading_dose(float lightfastness, float filtered) -> float;
-
-auto folded(std::span<const Crease> creases, float relaxation, std::array<float, 2> at, float texel) -> Folded_sheet;
 
 auto worn(std::span<const Loss> events, float thickness) -> Worn;
 
