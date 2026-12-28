@@ -297,13 +297,16 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
 
     const auto round_of = [&](const uint side, const thread Loom_yarn& strand) { return held.period.length[1U - side] / strand.fineness; };
     const auto dyed_at = [&](const uint side, const material_yarns* const yarns, const float3 own, const float center, const float along, const float span, const float number) {
+        const material_dyeing dyeing = yarns->yarn.dyeing;
         const auto laid = [&] {
-            const material_dyeing dyeing = yarns->yarn.dyeing;
-            const float2 home = grid.wrapped(side == 0U ? float2(number, 0.0F) : float2(0.0F, number));
-            const float2 place = side == 0U ? float2(center, along) : float2(along, center);
-            return dyed_along(dyeing, own, repeating(dye_steps(dyeing, pitch[side], side == 0U), period), place, span, as_type<uint>(int(home[side])), branch(seed, 20U + side));
+            const float2 across = side == 0U ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
+            const float2 place = across * center + across.yx * along;
+            const float home = grid.wrapped(across * number)[side];
+            const uint draw = branch(seed, 20U + side);
+            const auto stretched = [&] { return dyed_along(dyeing, own, repeating(dye_steps(dyeing, pitch[side], side == 0U), period), place, span, as_type<uint>(int(home)), draw); };
+            return bathed(dyeing, dyeing.stretches.count > 0U ? stretched() : own, held.stock, place, metal::float2x2(across.yx, across * pitch[side]), home, span, draw);
         };
-        return yarns->yarn.dyeing.stretches.count > 0U ? laid() : own;
+        return dyeing.stretches.count + dyeing.baths.count > 0U ? laid() : own;
     };
 
     const metal::float2x2 pixel(held.stock.dx.xy, held.stock.dy.xy);
@@ -697,7 +700,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
                 const material_yarn_run run = order_run(order, index);
                 const material_yarns* const yarns = yarns_of(lane, run.yarn);
                 const float3 own_color = dyed_yarn(dyes, run.dye, float3(yarns->yarn.color));
-                const uint taps = yarns->yarn.dyeing.stretches.count > 0U ? 4U : 1U;
+                const uint taps = yarns->yarn.dyeing.stretches.count + yarns->yarn.dyeing.baths.count > 0U ? 4U : 1U;
                 const float3 along = fold(Steps<4U>(taps), float3(0.0F), [&](const uint tap, const float3 colors) {
                     const float end = metal::floor(numbers[side].value + threads * ((float(tap) + 0.5F) / float(taps) - 0.5F));
                     const float center = strayed[side] + (end + 0.5F - numbers[side].value) * pitch[side];

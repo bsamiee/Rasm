@@ -401,7 +401,10 @@ inline auto material_knit::operator()(const Surface_state held) const -> Surface
     const float packing = 0.5F * yarn.fiber.roundness * yarn.fiber.roundness;
     const metal::float2x2 lattice = Dual<2>::diagonal(fabric.repeat) * fabric.tile.inverse;
     const auto dyed = [&](const float2 stitch, const int home, const float width) {
-        return dyed_along(yarn.dyeing, yarn.color, stretches, fabric.place(stitch), width * loop_length / gauge.x, as_type<uint>(home), seed);
+        const float2 place = fabric.place(stitch);
+        const float span = width * loop_length / gauge.x;
+        const float3 stretched = dyed_along(yarn.dyeing, yarn.color, stretches, place, span, as_type<uint>(home), seed);
+        return bathed(yarn.dyeing, stretched, held.stock, place, metal::float2x2(fabric.place(float2(1.0F / loop_length, 0.0F)), fabric.place(float2(0.0F, 1.0F))), float(home), span, seed);
     };
 
     const auto near = [&](const float2 point, const metal::float2x2 footprint) {

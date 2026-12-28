@@ -138,6 +138,16 @@
             "distortion_reach": 0.05,
             "seed": 1
         },
+        "patola": {
+            "source": "Double ikat of Gujarat from the 1800s, silk, clevelandart.org/art/1926.30, CC0. Read from its scan: ends 0.525 mm and picks 0.45 mm apart, steps of 8 or 9 threads, single threads off by 0.5 to 1.5 mm, dye 0.3 to 0.8 mm under a tie, the colors of bare silk, red and indigo, leaves 52 mm wide in a drop repeat of 148 by 54 mm and outlines of 4 mm. Its leaves are drawn as plain lozenges and its yellow is left out. Yarn diameters, twist and the strength of the indigo over red are estimates",
+            "synonyms": ["double ikat", "patan patola"],
+            "warp": { "yarn": "patola", "pitch": 0.000525, "crimp": 0.5, "compression": 0.35, "bloom": 0.2 },
+            "weft": { "yarn": { "base": "patola", "diameter": 0.00038, "dyeing": { "bundle": 9 } }, "pitch": 0.00045, "crimp": 0.5, "compression": 0.35, "bloom": 0.2 },
+            "ground": "plain",
+            "distortion": 0.0002,
+            "distortion_reach": 0.05,
+            "seed": 1
+        },
         "organza": {
             "warp": { "yarn": { "fiber": "polyester", "color": [0.85, 0.82, 0.76], "diameter": 7e-5, "twist": 900.0, "unevenness": 0.04, "reach": 0.012, "drift": 5.3, "shade": 0.03, "wander": 0.06 }, "pitch": 0.00025, "crimp": 0.5, "compression": 0.1 },
             "weft": { "yarn": { "fiber": "polyester", "color": [0.85, 0.82, 0.76], "diameter": 7e-5, "twist": 900.0, "unevenness": 0.04, "reach": 0.012, "drift": 5.3, "shade": 0.03, "wander": 0.06 }, "pitch": 0.00028, "crimp": 0.5, "compression": 0.1 },

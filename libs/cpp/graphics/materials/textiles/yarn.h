@@ -1,19 +1,23 @@
 #pragma once
 
 #include "fibers.h"
+#include "graphics/materials/slots.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/strands.h"
+#include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -52,14 +56,26 @@ typedef struct SUBJECT(color) material_dye_stretch {
 
 ROWS(material_dye_stretch);
 
+typedef struct SUBJECT(color) material_dye_bath {
+    packed_float3 color COLOR("Color it alone gives the yarn, linear Rec.709. A later bath lies over the earlier ones, as blue over red turns maroon");
+    float strength PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Dye taken up over the amount that gives that color") USUAL(0.1F, 1.5F);
+    material_guide open PARAMETER(parameter_unit_meter,
+        -1.0F,
+        1.0F,
+        "Distance from the edge of what the ties leave open to it, below 0 inside, drawn on the finished cloth and read where each bundle will lie. The whole yarn where it follows no field");
+} material_dye_bath;
+
+ROWS(material_dye_bath);
+
 typedef struct SUBJECT(color) material_dyeing {
-    material_dye_stretch_rows stretches MEANING("Colors along the yarn in order, laid before it is woven or knitted, as ikat and space dye are. None leaves one color");
+    material_dye_stretch_rows stretches MEANING("Colors along the yarn in order, laid before it is woven or knitted, as space dye and plain ikat are. None leaves one color");
+    material_dye_bath_rows baths MEANING("Baths it then went through, first to last, each under ties of its own. In both yarns of a cloth they make a double ikat, in the warp alone a printed warp");
     uint32_t mirrored PARAMETER(parameter_unit_one, 0, 1, "1 where the stretches turn back at their ends");
     uint32_t bundle PARAMETER(parameter_unit_one, 0, 4096, "Yarns tied and dyed as one, each for itself below 2");
-    float bleed PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length over which one color wicks into the next") USUAL(0.0F, 0.02F);
+    float bleed PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length over which one dye wicks into the next or under a tie, thinning as it goes") USUAL(0.0F, 0.02F);
     float slip PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Standard deviation of where the colors fall on one bundle against the next") USUAL(0.0F, 0.01F);
     float stray PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of where they fall on one yarn of a bundle against the next, which feathers an edge") USUAL(0.0F, 0.005F);
-    float step PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Shift of the colors from each bundle to the next, which draws them into slants") USUAL(-0.01F, 0.01F);
+    float step PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Shift of the stretches from each bundle to the next, which draws them into slants") USUAL(-0.01F, 0.01F);
 } material_dyeing;
 
 // --- [YARN]
@@ -126,6 +142,16 @@ typedef struct SUBJECT(pattern) material_yarn_order {
 } material_yarn_order;
 
 #ifdef __METAL_VERSION__
+
+struct Dye_mixture {
+    float3 load MEANING("Absorption of the fibers over their scattering, averaged where dyes meet in the yarn");
+    float3 light MEANING("Color, averaged where a pixel spans several places");
+
+    auto seen(const float bleed, const float span) const -> float3 {
+        const float crept = bleed * bleed;
+        return metal::mix(light, kubelka_munk_reflectance(load, float3(1.0F)), safe_div(crept, crept + span * span));
+    }
+};
 
 struct Order_extent {
     float yarns;
@@ -615,12 +641,8 @@ static inline auto sample_yarn_crest(
 
 static inline auto thinned_dye(const material_yarn yarn, const float3 dyed, const float worn) -> float3 {
     const auto thinned = [&] {
-        const auto absorbed = [](const float3 color) {
-            const float3 level = metal::clamp(color, 0x1p-10F, 1.0F);
-            return (1.0F - level) * (1.0F - level) / (2.0F * level);
-        };
-        const float3 load = metal::mix(absorbed(dyed), absorbed(float3(yarn.core)), yarn.dye_fade * metal::saturate(worn / yarn.dye_depth));
-        return 1.0F + load - metal::sqrt(load * (load + 2.0F));
+        const float3 load = metal::mix(kubelka_munk_ratio(dyed), kubelka_munk_ratio(float3(yarn.core)), yarn.dye_fade * metal::saturate(worn / yarn.dye_depth));
+        return kubelka_munk_reflectance(load, float3(1.0F));
     };
     return yarn.dye_depth * yarn.dye_fade * worn > 0.0F ? thinned() : dyed;
 }
@@ -745,23 +767,54 @@ MEANING("Pattern the dyes draw on yarns laid side by side, x along them or y whe
     return {down ? along.yx : along, down ? beside.yx : beside, angle};
 }
 
+static inline auto dye_fall(const material_dyeing dyeing, const uint bundle, const uint yarn, const uint seed) -> float {
+    return metal::dot(normal_quantile(float2(unit_draws(bundle, seed, 8U).x, unit_draws(yarn, seed, 9U).x)), float2(dyeing.slip, dyeing.stray));
+}
+
 MEANING("Color of a yarn where its middle passes a place on the tile, with the lattice its dye_steps repeat on") static inline auto dyed_along(
     const material_dyeing dyeing, const float3 own, const Repeating_lattice laid, const float2 place, const float span, const uint yarn, const uint seed) -> float3 {
     const auto stretched = [&] {
         const float2 turns = laid.inverse * place;
         const float bundle = metal::floor(turns.y);
         const uint home = as_type<uint>(laid.wrapped(int2(0, int(bundle))).y);
-        const float2 fallen = normal_quantile(float2(unit_draws(home, seed, 8U).x, unit_draws(yarn, seed, 9U).x));
-        const float middle = dye_length(dyeing) * turns.x - dyeing.step * (turns.y - bundle) + metal::dot(fallen, float2(dyeing.slip, dyeing.stray));
-        const float width = metal::max3(span, dyeing.bleed, FLT_EPSILON * metal::max(metal::abs(middle), 1.0F));
+        const float middle = dye_length(dyeing) * turns.x - dyeing.step * (turns.y - bundle) + dye_fall(dyeing, home, yarn, seed);
+        const float width = metal::max(metal::length(float2(span, dyeing.bleed)), FLT_EPSILON * metal::max(metal::abs(middle), 1.0F));
+        const float3 bare = kubelka_munk_ratio(own);
         const auto length = [&](const uint index) { return metal::max(dyeing.stretches.first[index].length, FLT_MIN); };
-        const auto dipped = [&](const float3 sum, const uint index, const float share) {
+        const auto dipped = [&](const Dye_mixture sum, const uint index, const float share) -> Dye_mixture {
             const material_dye_stretch stretch = dyeing.stretches.first[index];
-            return sum + share * metal::mix(own, float3(stretch.color), stretch.share);
+            const float3 load = metal::mix(bare, kubelka_munk_ratio(float3(stretch.color)), stretch.share);
+            return {sum.load + share * load, sum.light + share * kubelka_munk_reflectance(load, float3(1.0F))};
         };
-        return sequence_fold(dyeing.stretches.count, dyeing.mirrored != 0U, middle + 0.5F * width * float2(-1.0F, 1.0F), float3(0.0F), length, dipped);
+        return sequence_fold(dyeing.stretches.count, dyeing.mirrored != 0U, middle + 0.5F * width * float2(-1.0F, 1.0F), Dye_mixture{float3(0.0F), float3(0.0F)}, length, dipped)
+            .seen(dyeing.bleed, span);
     };
     return dyeing.stretches.count > 0U ? stretched() : own;
+}
+
+MEANING("Color of a yarn out of its baths where its middle passes a place of the cloth, with the way the cloth goes in a meter of yarn and from the yarn to the next") static inline auto bathed(
+    const material_dyeing dyeing, const float3 own, const thread Surface_location& cloth, const float2 place, const metal::float2x2 steps, const float number, const float span, const uint seed)
+    -> float3 {
+    const auto dipped = [&] {
+        const float tied = float(metal::max(dyeing.bundle, 1U));
+        const float bundle = metal::floor(number / tied);
+        const float2 moved(dye_fall(dyeing, as_type<uint>(int(bundle)), as_type<uint>(int(number)), seed), (bundle + 0.5F) * tied - number - 0.5F);
+        const float width = metal::max(span, FLT_EPSILON);
+        const Surface_location at = with<&Surface_location::point, &Surface_location::dx, &Surface_location::dy, &Surface_location::curvature>(
+            cloth, float3(place + steps * moved, cloth.point.z), float3(width * steps[0], 0.0F), float3(0.0F), metal::float3x3(0.0F));
+        const float3 bare = kubelka_munk_ratio(own);
+        const auto taken = [&](const material_guide open) {
+            const Dual<2> edge = open(at);
+            return shape_coverage(edge.value, metal::sqrt(edge.slope.x * edge.slope.x * (1.0F + dyeing.bleed * dyeing.bleed / (width * width)) + 12.0F * edge.variance));
+        };
+        return fold(Steps<field_rows_limit>(dyeing.baths.count), Dye_mixture{bare, own}, [&](const uint index, const Dye_mixture held) -> Dye_mixture {
+            const material_dye_bath bath = dyeing.baths.first[index];
+            const float3 dye = bath.strength * metal::max(kubelka_munk_ratio(float3(bath.color)) - bare, 0.0F);
+            const float share = bath.open.stated() ? taken(bath.open) : 1.0F;
+            return {held.load + share * dye, metal::mix(held.light, kubelka_munk_reflectance(kubelka_munk_ratio(held.light) + dye, float3(1.0F)), share)};
+        }).seen(dyeing.bleed, span);
+    };
+    return dyeing.baths.count > 0U ? dipped() : own;
 }
 
 static inline auto yarn_rounding(const material_yarn yarn, const float flatness, const float exposed) -> float {
