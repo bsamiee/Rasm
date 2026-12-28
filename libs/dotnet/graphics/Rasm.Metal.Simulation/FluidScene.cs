@@ -161,23 +161,6 @@ public sealed record FluidSource(SimulationShape Shape) {
 
 // --- [SCENE]
 
-public enum FluidQuantity {
-    [Description("Meters a second in three channels, each on the lower face of its cell")] Velocity = (int)simulation_quantity.velocity,
-    [Description("Pascals above the matter at rest")] Pressure = (int)simulation_quantity.pressure,
-    [Description("Kelvins")] Temperature = (int)simulation_quantity.temperature,
-    [Description("Mass share of the gas that can still burn")] Fuel = (int)simulation_quantity.fuel,
-    [Description("Kilograms of smoke, dust or dye in a cubic meter")] Smoke = (int)simulation_quantity.smoke,
-    [Description("Mass share of the gas that has burned")] Products = (int)simulation_quantity.products,
-    [Description("Kilograms of fuel burned in a cubic meter each second, for a flow whose fuel burns or that tracks it")] Burning = (int)simulation_quantity.burning,
-    [Description("Watts of burning in a cubic meter, for a flow whose fuel burns or that tracks it")] Heat = (int)simulation_quantity.heat,
-    [Description("Color of the smoke, for a flow that has dyed or tracked it")] Color = (int)simulation_quantity.color,
-    [Description("Mean seconds since the smoke was given, for a flow that has tracked it")] Age = (int)simulation_quantity.age,
-    [Description("Share of each cell no wall fills, for a flow that has had something standing in it")] Openness = (int)simulation_quantity.openness,
-    [Description("Twice the rate at which the flow turns about each axis, then its length, for a flow that tracks it")] Vorticity = (int)simulation_quantity.vorticity,
-    [Description("Volume that leaves each volume in a second, for a flow that tracks it")] Divergence = (int)simulation_quantity.divergence,
-    [Description("Meters a second at the middle of each cell, for a flow that tracks it")] Motion = (int)simulation_quantity.motion,
-}
-
 [Description("Smoke, fire, wind or ink in water: what fills the box, what flows into it and what stands in the way")]
 public sealed record FluidScene {
     public Medium Medium { get; init; } = Medium.Air;
@@ -249,12 +232,6 @@ public sealed record FluidScene {
     }
 }
 
-public enum PressureSolver {
-    [Description("The transform where no wall stands in the flow and all of it is about as heavy, multigrid elsewhere")] Automatic = (int)simulation_solver.automatic,
-    Multigrid = (int)simulation_solver.multigrid,
-    [Description("Exact, for a box without walls. It moves hot and cold matter alike")] Transform = (int)simulation_solver.transform,
-}
-
 public sealed record FluidResolution([property: Description("Side of a velocity cell. An axis shorter than one cell is flat")] UnitsNet.Length Cell) {
     [Description("Cells of what the flow carries along one velocity cell")]
     [Range(1, 8)] public uint Refinement { get; init; } = 1u;
@@ -270,5 +247,5 @@ public sealed record FluidResolution([property: Description("Side of a velocity 
 
     public PressureSolver Solver { get; init; }
 
-    internal simulation_resolution Record => new() { cell = (float)Cell.Meters, refinement = Refinement, courant = Courant, steps = Steps, cycles = Cycles, solver = (simulation_solver)Solver };
+    internal simulation_resolution Record => new() { cell = (float)Cell.Meters, refinement = Refinement, courant = Courant, steps = Steps, cycles = Cycles, solver = Solver };
 }

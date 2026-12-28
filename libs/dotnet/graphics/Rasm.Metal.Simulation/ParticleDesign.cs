@@ -106,27 +106,6 @@ public closed record ParticleSource(ParticleBirth Birth) {
 
 // --- [DESIGN]
 
-public enum ParticleQuantity {
-    [Description("Seconds since its birth")] Age = (int)simulation_particle_quantity.age,
-    [Description("Share of its life passed")] Lived = (int)simulation_particle_quantity.lived,
-    [Description("Meters a second")] Speed = (int)simulation_particle_quantity.speed,
-    [Description("Meters a second along each axis")] Velocity = (int)simulation_particle_quantity.velocity,
-    [Description("Meters")] Radius = (int)simulation_particle_quantity.radius,
-    [Description("Kilograms in a cubic meter")] Density = (int)simulation_particle_quantity.density,
-    [Description("Kelvins")] Temperature = (int)simulation_particle_quantity.temperature,
-    [Description("Four even draws from 0 to 1 it keeps for life")] Draw = (int)simulation_particle_quantity.draw,
-    [Description("Four even draws from 0 to 1 it shares with its parent and that one's other children")] Kin = (int)simulation_particle_quantity.kin,
-    [Description("Place of its source in the design, counted from 0")] Source = (int)simulation_particle_quantity.source,
-    [Description("Meters along each axis, the place of its birth. An attraction whose center follows it draws each particle back to where it came from")] Home = (int)simulation_particle_quantity.home,
-    [Description("Color it was born with, linear and premultiplied")] Color = (int)simulation_particle_quantity.color,
-}
-
-public enum ParticleOverflow {
-    [Description("Births wait until others have ended. Children and the cells of a grid have none to wait for and are dropped")] Wait = (int)simulation_particle_overflow.wait,
-    [Description("Births without room never happen")] Drop = (int)simulation_particle_overflow.drop,
-    [Description("The oldest end to make room")] Oldest = (int)simulation_particle_overflow.oldest,
-}
-
 [Description("What gives birth to particles and what moves, burns and ends them")]
 public sealed record ParticleDesign {
     [Description("Glowing iron from a grinder that burns in the air, falls and bounces")]
@@ -167,7 +146,7 @@ public sealed record ParticleDesign {
     [MaxLength(64)] public Seq<ParticleForce> Forces { get; init; }
 
     [Description("A quantity of the particle that follows it, for its own numbers and those of its look alone. The seed gives another draw of the same particle")]
-    public static Field Reading(ParticleQuantity quantity, uint seed = 0u) => Field.Of(new simulation_particle_reading { quantity = (simulation_particle_quantity)quantity, seed = seed });
+    public static Field Reading(ParticleQuantity quantity, uint seed = 0u) => Field.Of(new simulation_particle_reading { quantity = quantity, seed = seed });
 
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer) {
         Seq<FollowingRecord> sources = Sources.Map(static source => source.Stated).Strict();
@@ -176,7 +155,7 @@ public sealed record ParticleDesign {
             (field_node[] followed, field_node[] births, field_node[] pushes) = (fields.Nodes(pins), fields.Nodes(sources, pins), fields.Nodes(forces, pins));
             return (nint)pins.Of<simulation_particle_design>(new[] {
                 new simulation_particle_design {
-                    medium = Medium.Carrier, overflow = (simulation_particle_overflow)Overflow, flat = Flat ? 1u : 0u, seed = Seed, passing = BoundFields.Passing(fields.Shown),
+                    medium = Medium.Carrier, overflow = Overflow, flat = Flat ? 1u : 0u, seed = Seed, passing = BoundFields.Passing(fields.Shown),
                     fields = pins.Of<field_node>(followed), field_count = (nuint)followed.Length, sources = pins.Of<field_node>(births), source_count = (nuint)births.Length,
                     forces = pins.Of<field_node>(pushes), force_count = (nuint)pushes.Length, fluid = (simulation_fluid*)air,
                 },

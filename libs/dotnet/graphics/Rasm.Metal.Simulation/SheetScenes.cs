@@ -43,13 +43,6 @@ public sealed record WaveScene(
         })));
 }
 
-public enum WaveQuantity {
-    [Description("Meters")] Height = (int)simulation_wave_quantity.height,
-    [Description("Meters a second at which the height grows")] Rate = (int)simulation_wave_quantity.rate,
-    [Description("Slope along each axis")] Slope = (int)simulation_wave_quantity.slope,
-    [Description("Share of each cell no body fills, for waves with something standing in them")] Openness = (int)simulation_wave_quantity.openness,
-}
-
 // --- [FOAM]
 
 [Description("White water left where crests break, kept on square rings around one middle, each twice as wide as the one inside it")]
@@ -107,15 +100,6 @@ public sealed record ReactionScene([property: Description("Kind, spacing and spe
                 raised = SimulationLibrary.Pointer(sheet.Textures[0]), rates = SimulationLibrary.Pointer(sheet.Textures[1]), pace = SimulationLibrary.Pointer(sheet.Textures[2]), grain = SimulationLibrary.Pointer(sheet.Textures[3]),
             },
         })));
-}
-
-public enum ReactionQuantity {
-    [Description("What forms the marks, from 0 to 1")] Amount = (int)simulation_reaction_quantity.amount,
-    [Description("What the marks live on, or what quiets a pulse")] Second = (int)simulation_reaction_quantity.second,
-    [Description("Height of the marks in meters")] Height = (int)simulation_reaction_quantity.height,
-    [Description("Seconds at which the front came, and the present time where it has not")] Arrival = (int)simulation_reaction_quantity.arrival,
-    [Description("Seconds since the front came, and 0 where it has not")] Age = (int)simulation_reaction_quantity.age,
-    [Description("Meters the front had traveled from its start, and negative where it has not come")] Distance = (int)simulation_reaction_quantity.distance,
 }
 
 // --- [BINDING]

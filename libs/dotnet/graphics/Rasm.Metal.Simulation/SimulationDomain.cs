@@ -8,12 +8,6 @@ namespace Rasm.Metal.Simulation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum DomainSide {
-    [Description("Nothing passes")] Closed = (int)simulation_side.closed,
-    [Description("Matter leaves, and what lies beyond comes in")] Open = (int)simulation_side.open,
-    [Description("What leaves comes back at the other end")] Periodic = (int)simulation_side.periodic,
-}
-
 [Description("Box a solver fills, in the scene of the camera and the model beside it, whose third axis points up")]
 public sealed record SimulationDomain([property: Description("Extent of the box in meters. An axis shorter than one cell is flat")] Vector3 Size) {
     [Description("First corner of the box in the scene, in meters")]
@@ -38,8 +32,8 @@ public sealed record SimulationDomain([property: Description("Extent of the box 
     internal simulation_domain Record {
         get {
             simulation_domain record = new() { origin = Origin, size = Size };
-            (record.lower[0], record.lower[1], record.lower[2]) = ((simulation_side)Lower.X, (simulation_side)Lower.Y, (simulation_side)Lower.Z);
-            (record.upper[0], record.upper[1], record.upper[2]) = ((simulation_side)Upper.X, (simulation_side)Upper.Y, (simulation_side)Upper.Z);
+            (record.lower[0], record.lower[1], record.lower[2]) = (Lower.X, Lower.Y, Lower.Z);
+            (record.upper[0], record.upper[1], record.upper[2]) = (Upper.X, Upper.Y, Upper.Z);
             return record;
         }
     }
