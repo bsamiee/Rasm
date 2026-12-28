@@ -16,9 +16,9 @@ import numpy
 import PyOpenColorIO
 
 from rasm.rasters.color.processors import space_processor
-from rasm.rasters.files.bands import BandFile
 from rasm.rasters.files.buffers import applied, Depth
 from rasm.rasters.files.formats import Storage
+from rasm.rasters.files.images import BandFile
 from rasm.records.faults import combined, completed, Fault, Outcome
 from rasm.records.files import atomic_write
 from rasm.records.progress import portion

@@ -322,8 +322,10 @@ def rgba(values: NDArray[numpy.float32], *, alpha_channel: int | None = None) ->
 # --- [ASSOCIATION]
 
 
-def channel_selection(channels: tuple[int, ...]) -> "slice[None, int, None] | tuple[int, ...]":
-    return slice(len(channels)) if channels == tuple(range(len(channels))) else channels
+def channel_selection(channels: tuple[int, ...]) -> "slice[int, int, None] | tuple[int, ...]":
+    """Index of some channels, a slice that shares their memory where they lie side by side."""
+    first, last = (channels[0], channels[0] + len(channels)) if channels else (0, 0)
+    return slice(first, last) if channels == tuple(range(first, last)) else channels
 
 
 def _weighted(operation: numpy.ufunc, values: NDArray[numpy.float32], alpha_channel: int | None, *, hidden: bool) -> NDArray[numpy.float32]:
@@ -431,5 +433,6 @@ __all__ = [
     "rescaled",
     "resized",
     "rgba",
+    "srgb_curve",
     "unassociated",
 ]

@@ -8,7 +8,7 @@ import re
 from types import MappingProxyType
 from typing import Final, Self
 
-from expression import Error, Ok, Some
+from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -557,10 +557,8 @@ def read_plane(path: Path, /, *, color: bool) -> Outcome[Plane]:
     """Reads an image as a plane, converted to linear Rec.709 where it holds a color and as stored where it holds data."""
     config = color_config()
     if not color:
-        return read_file(path, config, colorspace=Some(PyOpenColorIO.ROLE_DATA)).map(lambda image: image.pixels)
-    options = OpenImageIO.ImageSpec()
-    options.attribute("oiio:UnassociatedAlpha", 1)
-    return read_file(path, config, options=Some(options)).bind(
+        return read_file(path, config, colorspace=PyOpenColorIO.ROLE_DATA).map(lambda image: image.pixels)
+    return read_file(path, config, straight=True).bind(
         lambda image: space_processor(config, image.colorspace, "lin_rec709").map(lambda cpu: image.transformed(cpu, "lin_rec709", straight=True).pixels)
     )
 

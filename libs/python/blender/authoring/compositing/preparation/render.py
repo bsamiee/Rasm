@@ -224,15 +224,14 @@ class PreparedStages:
         views = tuple(name for name, _ in buffers)
         headed = len(views) > 1
 
-        def parts(_output: OpenImageIO.ImageOutput) -> tuple[Subimage, ...]:
-            return tuple(
-                Subimage(
-                    spec=buffer.spec(),
-                    attributes=(("view", OpenImageIO.TypeString, name), ("multiView", OpenImageIO.TypeDesc(f"string[{len(views)}]"), views)) if headed else (),
-                    pixels=partial(pixels, buffer),
-                )
-                for name, buffer in buffers
+        parts = tuple(
+            Subimage(
+                spec=buffer.spec(),
+                attributes=(("view", OpenImageIO.TypeString, name), ("multiView", OpenImageIO.TypeDesc(f"string[{len(views)}]"), views)) if headed else (),
+                pixels=partial(pixels, buffer),
             )
+            for name, buffer in buffers
+        )
 
         def recorded(live: bpy.types.Image) -> bpy.types.Image:
             self.images.setdefault(SceneFrame.of(self.staging.scene), []).append(live)

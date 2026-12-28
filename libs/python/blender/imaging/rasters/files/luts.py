@@ -11,7 +11,6 @@ from expression import Error, NOTHING, Option, Some
 from expression.collections import seq
 import msgspec
 import numpy
-import OpenImageIO
 import PyOpenColorIO
 
 from rasm.rasters.color.lattices import Lattice
@@ -78,9 +77,7 @@ class LutLayout(IntEnum):
                     return Error(refused)
             return called(Lattice(size=size).transform, path, plane)
 
-        options = OpenImageIO.ImageSpec()
-        options.attribute("oiio:UnassociatedAlpha", 1)
-        return read_file(path, config, colorspace=Some(PyOpenColorIO.ROLE_DATA), options=Some(options)).bind(decoded)
+        return read_file(path, config, colorspace=PyOpenColorIO.ROLE_DATA, straight=True).bind(decoded)
 
 
 class LutFormat(msgspec.Struct, frozen=True, kw_only=True):

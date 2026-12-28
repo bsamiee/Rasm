@@ -239,8 +239,6 @@ def source_file(image: bpy.types.Image, /, *, image_user: bpy.types.ImageUser | 
 
 def decoded_file(path: Path, image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Outcome[ImageFile]:
     """Reads a file as associated pixels under an image's color space and alpha mode."""
-    options = OpenImageIO.ImageSpec()
-    options.attribute("oiio:UnassociatedAlpha", 1)
 
     def associated(file: ImageFile) -> ImageFile:
         alpha = file.header.alpha_channel
@@ -253,7 +251,7 @@ def decoded_file(path: Path, image: bpy.types.Image, config: PyOpenColorIO.Confi
             case _:
                 return file
 
-    return image_colorspace(image, config).bind(lambda space: read_file(path, config, colorspace=Some(space.getName()), options=Some(options))).map(associated)
+    return image_colorspace(image, config).bind(lambda space: read_file(path, config, colorspace=space.getName(), straight=True)).map(associated)
 
 
 def holds_data(file: ImageFile, config: PyOpenColorIO.Config, /) -> bool:

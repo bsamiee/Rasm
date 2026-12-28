@@ -124,7 +124,7 @@ class StoredTile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return plane if window is None else numpy.ascontiguousarray(plane[window.ybegin : window.yend, window.xbegin : window.xend])
 
         def tile(view: str, held: tuple["_StoredPass", ...]) -> Outcome[Tile]:
-            return self.file.planes((item.layer, item.channels) for item in held).map(
+            return self.file.planes(item.layer.picked(item.channels) for item in held).map(
                 lambda planes: Tile(
                     x=self.x, y=self.y, view=view, planes=tuple((item.engine_pass, cropped(rgba(plane) if item.engine_pass == COLOR_PASS else plane)) for item, plane in zip(held, planes, strict=True))
                 )

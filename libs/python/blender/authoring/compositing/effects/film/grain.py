@@ -110,7 +110,7 @@ class FilmGrain(CompositorRecord, frozen=True, kw_only=True):
                     TILES
                     .find(inputs.namespace, content=key)
                     .map(lambda image: read_image(image, inputs.config).map(lambda file: file.pixels))
-                    .default_with(lambda: read_file(Path(bpy.path.abspath(path)), inputs.config, colorspace=Some(PyOpenColorIO.ROLE_DATA)).map(lambda file: scanned_field(file.pixels)))
+                    .default_with(lambda: read_file(Path(bpy.path.abspath(path)), inputs.config, colorspace=PyOpenColorIO.ROLE_DATA).map(lambda file: scanned_field(file.pixels)))
                 )
                 return scores.map(lambda plane: (plane, key, f"Film Grain {Path(path).name}", self.scan_width))
 

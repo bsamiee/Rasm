@@ -4,7 +4,7 @@ from itertools import starmap
 import pathlib
 from typing import Final
 
-from expression import Ok, Some
+from expression import Ok
 import numpy
 from numpy.typing import NDArray
 import OpenEXR
@@ -31,7 +31,7 @@ def test_data_stays_exact_beside_color_stored_with_loss(tmp_path: pathlib.Path, 
     beauty = numpy.full((6, 8, 3), (0.5, 0.25, 0.125), dtype=numpy.float32)
     depth = numpy.linspace(1.0, 48.1, 48, dtype=numpy.float32).reshape(6, 8, 1)
     path = tmp_path / "multi.exr"
-    settled(Multilayer.written(path, parts, Storage(depth=Depth.HALF, compression=Some(Dwa())), (8, 6), {}, lambda item: Ok({BEAUTY: beauty, DEPTH: depth}[item])))
+    settled(Multilayer.written(path, parts, Storage(depth=Depth.HALF, compression=Dwa()), (8, 6), {}, lambda item: Ok({BEAUTY: beauty, DEPTH: depth}[item])))
     file = settled(Multilayer.read(path))
     assert tuple(spec.get_string_attribute("compression").partition(":")[0] for spec in file.parts.values()) == codecs
     numpy.testing.assert_array_equal(settled(file.picked(("Missing", "Depth"), ("Z",))), depth)
@@ -51,7 +51,8 @@ def test_empty_passes_keep_their_layers_in_one_pixel_behind_a_first_part_of_full
         for part, corner in zip(delivered.parts, ((7, 5), (7, 5), (0, 0)), strict=True):
             numpy.testing.assert_array_equal(part.header["dataWindow"], ((0, 0), corner))
             numpy.testing.assert_array_equal(part.header["displayWindow"], ((0, 0), (7, 5)))
-    shown = settled(settled(Multilayer.read(path)).display_planes(tuple((index, f"{item.layer}.{channel}") for channel in item.channels) for index, item in enumerate(passes)))
+    file = settled(Multilayer.read(path))
+    shown = settled(file.planes((layer.picked(("R", "A")) for layer in file.layers), window=file.display))
     for plane, expected in zip(shown, (chair * 0, chair, chair * 0), strict=True):
         numpy.testing.assert_array_equal(plane, expected)
 
@@ -71,7 +72,7 @@ def test_exr_rewrite_moves_the_windows_and_preserves_mixed_channel_samples(tmp_p
     second = {"dataWindow": ((-2, 4), (-1, 5)), "displayWindow": display, "compression": OpenEXR.RLE_COMPRESSION}
     OpenEXR.File([OpenEXR.Part(first, planes.copy(), "Mixed"), OpenEXR.Part(second, {"Normals.Y": normal}, "Normals")]).write(str(path))
 
-    settled(Multilayer.rewritten(path, Some(OpenImageIO.ROI(-2, 3, 4, 6)), lambda names: tuple(name.replace("Depth.V", "Depth.Z") for name in names), compression=compression))
+    settled(Multilayer.rewritten(path, OpenImageIO.ROI(-2, 3, 4, 6), lambda names: tuple(name.replace("Depth.V", "Depth.Z") for name in names), compression=compression))
     expected = (
         ("Mixed", OpenEXR.NO_COMPRESSION, ((-1, 0), (2, 1)), {"Object.ID": planes["Object.ID"], "Depth.Z": planes["Depth.V"], "Beauty.R": planes["Beauty.R"]}),
         ("Normals", OpenEXR.RLE_COMPRESSION, ((0, 0), (1, 1)), {"Normals.Y": normal}),

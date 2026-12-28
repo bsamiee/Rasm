@@ -15,14 +15,12 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
-import OpenImageIO
 from scipy.ndimage import distance_transform_edt
 from typing_extensions import TypeForm
 
 from rasm.rasters.analysis.texture import height_slope
-from rasm.rasters.files.bands import BandFile
 from rasm.rasters.files.formats import Storage
-from rasm.rasters.files.images import opened
+from rasm.rasters.files.images import BandFile
 from rasm.rasters.files.multilayer import Layer, Multilayer, Pass, PassRole
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.progress import portion
@@ -458,11 +456,7 @@ class MaterialFile(msgspec.Struct, frozen=True, eq=False):
             return _decoded(texts, _PROPERTIES, tuple[Channel, ...], ()).bind(lambda held: Ok(Listing(properties=held)) if held else packaged_listing())
 
         def indexed(file: Multilayer, texts: Mapping[str, str], held: Listing, /) -> Outcome[Self]:
-            def named(layer: Layer, /) -> str:
-                spec = file.parts[layer.part]
-                return layer.name or spec.get_string_attribute("oiio:subimagename") or spec.get_string_attribute("name")
-
-            layers = tuple((name, layer) for layer in file.layers if (name := named(layer)) in held.channels)
+            layers = tuple((layer.title, layer) for layer in file.layers if layer.title in held.channels)
             repeated = tuple(name for name, count in Counter(name for name, _ in layers).items() if count > 1)
             if not layers or repeated:
                 return Error(Fault.of(Reason.UNMET, path, repeated, member="one layer for each property") if repeated else Fault.of(Reason.ABSENT, path, member="material layers"))
@@ -489,8 +483,9 @@ class MaterialFile(msgspec.Struct, frozen=True, eq=False):
         listing = self.summary.listing
         wanted = self.layers.keys() if channels is None else {held for name in channels for held in (name, *listing.subchannels.get(name, ())[:1])}
         layers = {name: layer for name, layer in self.layers.items() if name in wanted}
-        picks = tuple(tuple((layer.part, layer.qualified(lane)) for lane in _lanes(listing.channels[name])) for name, layer in layers.items())
-        planes = self.file.display_planes(picks) if window is None else _windowed(self.file, picks, window)
+        left, top, width, height = self.file.display
+        area = (left, top, width, height) if window is None else (left + window.left, top + window.top, window.width, window.height)
+        planes = self.file.planes((layer.picked(_lanes(listing.channels[name])) for name, layer in layers.items()), window=area)
 
         def held(read: tuple[Plane, ...], /) -> MaterialMaps:
             texels = dict(zip(layers, read, strict=True))
@@ -650,28 +645,6 @@ def _limits_text(limits: Mapping[str, Plane], /) -> str:
         return ",".join(f"{value: .8e}" for value in numpy.nan_to_num(numpy.asarray(lanes, numpy.float32)).tolist())
 
     return f"{{{','.join(f'"{name}":[[{row(least)}],[{row(most)}]]' for name, (least, most) in limits.items())}}}"
-
-
-def _windowed(file: Multilayer, picks: tuple[tuple[tuple[int, str], ...], ...], window: Window, /) -> Outcome[tuple[Plane, ...]]:
-    """Reads the rows a window crosses once from each part and cuts its columns."""
-    bottom = window.top + window.height
-    lanes = {part: tuple(file.parts[part].channelindex(name) for pick in picks for held, name in pick if held == part) for part in dict.fromkeys(part for pick in picks for part, _ in pick)}
-
-    def rows(image: OpenImageIO.ImageInput, part: int, indices: tuple[int, ...], /) -> Outcome[tuple[int, Plane]]:
-        spec, first, last = file.parts[part], min(indices), max(indices) + 1
-        if (spec.x, spec.y, spec.width, spec.height) != (spec.full_x, spec.full_y, spec.full_width, spec.full_height) or first < 0 or bottom > spec.height or window.left + window.width > spec.width:
-            return Error(Fault.of(Reason.OUTSIDE, file.path, window, member=f"windows of {spec.width} by {spec.height} texels"))
-        held = image.read_scanlines(part, 0, spec.y + window.top, spec.y + bottom, 0, first, last, OpenImageIO.FLOAT)
-        if held is None:
-            return Error(Fault.of(Reason.UNREADABLE, file.path, image.geterror()))
-        return Ok((first, numpy.asarray(held, numpy.float32).reshape(window.height, spec.width, last - first)[:, window.left : window.left + window.width]))
-
-    def cut(held: Mapping[int, tuple[int, Plane]], pick: tuple[tuple[int, str], ...], /) -> Plane:
-        first, plane = held[pick[0][0]]
-        return numpy.ascontiguousarray(plane[..., [file.parts[part].channelindex(name) - first for part, name in pick]])
-
-    read = opened(file.path, lambda image: completed(rows(image, part, indices).map(lambda held, part=part: (part, held)) for part, indices in lanes.items()))
-    return read.map(lambda held: tuple(cut(dict(held), pick) for pick in picks))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

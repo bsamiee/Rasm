@@ -102,7 +102,7 @@ def rewrite_exr(_scene: bpy.types.Scene, file: Written, _addon: Addon) -> Outcom
             for name, layer in zip(names, layers, strict=True)
         )
 
-    return Multilayer.rewritten(Path(file.path), file.display, channels).map(lambda _: None)
+    return Multilayer.rewritten(Path(file.path), file.display.to_optional(), channels).map(lambda _: None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

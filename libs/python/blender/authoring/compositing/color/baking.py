@@ -326,7 +326,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 .written(folder / "nodes.exr", Storage(), {}, config)
                 .bind(partial(arranged, scene, folder / "look", (width, height)))
                 .bind(lambda _: call_operator(bpy.ops.render.render, {"scene": scene.name, "animation": True}))
-                .bind(lambda _: read_file(Path(scene.render.frame_path(frame=scene.frame_start)), config, channels=Some((0, 1, 2))))
+                .bind(lambda _: read_file(Path(scene.render.frame_path(frame=scene.frame_start)), config, channels=(0, 1, 2)))
                 .bind(lambda look: converted(config, PyOpenColorIO.ColorSpaceTransform(src=look.colorspace, dst=space), look.pixels))
             )
 

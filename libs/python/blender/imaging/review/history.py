@@ -271,7 +271,7 @@ class RenderHistory:
         previews, config = PREVIEWS[self.addon], PyOpenColorIO.GetCurrentConfig()
 
         def formed(render: StoredRender, view: DisplayView) -> Outcome[None]:
-            pixels = read_file(self.stored.files(key).picture, config, colorspace=Some(render.space)).bind(lambda file: view.form(config, file.rgba(), file.colorspace))
+            pixels = read_file(self.stored.files(key).picture, config, colorspace=render.space).bind(lambda file: view.form(config, file.rgba(), file.colorspace))
             return pixels.bind(lambda plane: previews.written(key.hex(), shown, Some(shown.checkered(plane)))).map(lambda _: None)
 
         return self.stored.get(key).map(lambda render: context_member(bpy.context, bpy.types.Scene).map(display_view).bind(partial(formed, render))).default_value(Ok(None))
