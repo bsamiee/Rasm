@@ -295,13 +295,15 @@ public enum ImageSource: Hashable, Sendable {
                 return (width, height, layout.bytesPerPixel)
             })
         return try await memory.holding(share) { () async throws(RenderingError) in
-            let generator = AVAssetImageGenerator(asset: asset)
-            generator.appliesPreferredTrackTransform = true
-            generator.requestedTimeToleranceBefore = .zero
-            generator.requestedTimeToleranceAfter = .zero
-            generator.dynamicRangePolicy = layout.isFloating ? .matchSource : .forceSDR
-            generator.maximumSize = longestSide.map { side in CGSize(width: side, height: side) } ?? .zero
-            let image = try await RenderingError.bridging(as: failure) { try await generator.image(at: CMTime(time)).image }
+            let image = try await RenderingError.bridging(as: failure) {
+                let generator = AVAssetImageGenerator(asset: asset)
+                generator.appliesPreferredTrackTransform = true
+                generator.requestedTimeToleranceBefore = .zero
+                generator.requestedTimeToleranceAfter = .zero
+                generator.dynamicRangePolicy = layout.isFloating ? .matchSource : .forceSDR
+                generator.maximumSize = longestSide.map { side in CGSize(width: side, height: side) } ?? .zero
+                return try await generator.image(at: CMTime(time)).image
+            }
             try RenderingError.checkCancellation()
             try memory.admit(image, as: layout)
             return try await use(image)
