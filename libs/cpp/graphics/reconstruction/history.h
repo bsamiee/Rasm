@@ -20,9 +20,11 @@ typedef enum history_role : uint32_t {
     history_role_light MEANING("Linear light of this frame, as noisy as it was drawn. A pixel that holds no number was not drawn"),
     history_role_reflected MEANING("Part of that light mirrored by the surface shown or a pane before it. It moves with its image, so it gathers apart from the rest"),
     history_role_depth MEANING("Depth of each pixel as its coding reads it, a depth buffer or a picture of meters"),
-    history_role_motion MEANING("Motion of the surface shown, in the form the record names. None to find it from depth and the two cameras"),
+    history_role_motion MEANING(
+        "Motion of the surface shown, in the form the record names where the caller supplies it. Found from depth and the two cameras otherwise, and a caller can take it alone, as a "
+        "scaler reads it"),
     history_role_identifiers MEANING("Number of the object each pixel shows, counted from 0"),
-    history_role_objects MEANING("Buffer of one Object_motion for each object"),
+    history_role_objects MEANING("Buffer of Object_motion, one row for each thing that moves, in the order of the numbers they cover"),
     history_role_changes MEANING("Share of its history each pixel gives up, 1 where a material was edited or a screen shows something new. Read where motion is found here"),
     history_role_normal MEANING("Unit normal in world space, none to tell surfaces apart by distance alone"),
     history_role_diffuse_albedo MEANING(
@@ -30,12 +32,13 @@ typedef enum history_role : uint32_t {
     history_role_specular_albedo MEANING("Share of light the surface mirrors straight on, used as the one before"),
     history_role_roughness MEANING("Roughness of what mirrors, none for a clear mirror"),
     history_role_reflections MEANING("Meters along the ray from the surface shown to the image mirrored there, below 0 where a pane before it mirrors something nearer"),
+    history_role_reactive MEANING("Share of its history each pixel gives up, found with the motion for a scaler that reads both"),
     history_role_mean MEANING("Light gathered over the frames, without the albedos supplied"),
     history_role_state MEANING("Samples, drift and deviation of the mean"),
     history_role_surface MEANING("Distance and packed normal of what each pixel shows"),
     history_role_reflected_mean,
     history_role_reflected_state,
-    history_role_antialiased MEANING("Pair that keeps the finished picture where antialiasing averages it"),
+    history_role_antialiased MEANING("The finished picture averaged over the frames, kept where antialiasing asks for it"),
     history_role_antialiased_state,
     history_role_picture MEANING("The finished picture")
 } history_role;
