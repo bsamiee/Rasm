@@ -72,11 +72,11 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
             0f, 0f, 0f, 0f, 0f, 1f,
             0f, 1f, 0f, 1f, 1f, 1f,
         ];
-        Lut3D cube = Lut3D.From(2, corners, new(-2f, 0f, 4f), new(2f, 8f, 6f)).ThrowIfFail();
+        ColorTransform cube = ColorTransform.Cube.From(2, corners, new(-2f, 0f, 4f), new(2f, 8f, 6f), interpolation).ThrowIfFail();
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
         Picture source = TextureSamples.Pass([new(0f, 3f, 4.5f, 1f), new(-0.5f, 2f, 5f, 1f)], extent);
 
-        PixelFrame rendered = TestHost.Renderer.Rendered(new Picture.Point(source, new ColorTransform.Cube(cube, interpolation)), extent).Run();
+        PixelFrame rendered = TestHost.Renderer.Rendered(new Picture.Point(source, cube), extent).Run();
 
         Expect.Close([first, second], [.. rendered.View.Span], 1e-5f);
     }

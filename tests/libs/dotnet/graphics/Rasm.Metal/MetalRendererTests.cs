@@ -335,7 +335,7 @@ public sealed class MetalRendererTests(TestHost host) {
         Expect.Close(stated, measured, 2e-3f);
 
         Vector4[] Shown(WhiteLevel white) {
-            ViewTransform view = ViewTransform.Curve(Gamut.Rec2020, new ToneCurveShape.ReinhardExtended(white)).ThrowIfFail();
+            ViewTransform view = ViewTransform.Curve(Gamut.Rec2020, new ToneCurveShape.Reinhard(white)).ThrowIfFail();
             return [.. TestHost.Renderer.Rendered(new Picture.Point(source, view.Formed(working, working)), extent).Run().View.Span];
         }
     }

@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json.Serialization;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Enumerables;
 using Rasm.Imaging.Color.Grading;
@@ -33,8 +34,14 @@ public sealed class Lut1D {
 
     public static Fin<Lut1D> From(ReadOnlyMemory<float> rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain = false)
         => (Fault.Unless(rows.Length % 3 is 0 && (halfDomain, rows.Length) is (true, 3 * (ushort.MaxValue + 1)) or (false, >= 6), ImagingReason.Miscounted, rows.Length),
-         halfDomain ? unit : Luts.Checked(rows.Span, domainMinimum, domainMaximum))
+         halfDomain ? unit : Checked(rows.Span, domainMinimum, domainMaximum))
             .Apply((_, _) => new Lut1D(rows.ToArray(), domainMinimum, domainMaximum, halfDomain)).As();
+
+    internal static Fin<Unit> Checked(ReadOnlySpan<float> samples, Vector3 domainMinimum, Vector3 domainMaximum)
+        => (Fault.Unless(TensorPrimitives.IsFiniteAll(samples), ImagingReason.Range, samples.Length),
+         Fault.Unless(Vector3.AllWhereAllBitsSet(Vector3.LessThan(domainMinimum, domainMaximum) & Vector3.IsFinite(domainMaximum - domainMinimum)),
+             ImagingReason.Degenerate, (domainMinimum, domainMaximum)))
+            .Apply(static (_, _) => unit).As();
 
     internal ReadOnlyRefEnumerable<float> Channel(int channel) => new ReadOnlySpan2D<float>(_data, Length, 3).GetColumn(channel);
 
@@ -142,10 +149,20 @@ public readonly union WhiteLevel(float, FrameStatistic) {
 }
 
 public closed record ColorTransform {
-    public sealed record Cube(Lut3D Lattice, LutInterpolation Interpolation) : ColorTransform {
+    public sealed record Cube(Lut3D Lattice, LutInterpolation Interpolation = LutInterpolation.Tetrahedral) : ColorTransform {
         public float KeptTone { get; init; }
         public float KeptColor { get; init; }
         public bool Extended { get; init; }
+
+        [Description("Colors at every node, red first")]
+        public static Fin<Cube> From(
+            int size, ReadOnlyMemory<float> samples, Vector3 domainMinimum, Vector3 domainMaximum, LutInterpolation interpolation = LutInterpolation.Tetrahedral)
+            => Lut1D.Checked(samples.Span, domainMinimum, domainMaximum)
+                .Bind(_ => Try.lift(() => size is 1
+                        ? new Lut3D(2, [.. Enumerable.Repeat(samples.ToArray(), 8).SelectMany(static entry => entry)], domainMinimum, domainMaximum)
+                        : new Lut3D(size, samples.Span, domainMinimum, domainMaximum)).Run()
+                    .MapFail(cause => Fault.Of(ImagingReason.Refused, size, inner: cause)))
+                .Map(lattice => new Cube(lattice, interpolation));
     }
 
     public sealed record ChannelCurve(Lut1D Table, bool HueAdjust = false) : ColorTransform {
@@ -181,7 +198,12 @@ public closed record ColorTransform {
 
     public sealed record GamutCompression(Color.GamutCompression Compression, bool Inverted = false) : ColorTransform;
 
-    public sealed record Primary(PrimaryCorrection Correction, Gamut Working) : ColorTransform;
+    public sealed record Primary(
+        Vector3 Offset, float Anchor, Vector3 Scale, float Black, float White, Vector3 Power, float Saturation, float Vibrance, float ClampBlack, float ClampWhite, Gamut Working)
+        : ColorTransform {
+        [Description("Light added to black, which fades out toward 1")] public Vector3 Lift { get; init; }
+        [Description("Share of the hue a power on each channel keeps")] public float PreserveHue { get; init; }
+    }
 
     public sealed record Tone(GradingStyle Style, GradingTone Zones) : ColorTransform;
 
@@ -189,7 +211,12 @@ public closed record ColorTransform {
 
     public sealed record HueCurve(GradingStyle Style, Gamut Working, HashMap<HueCurveKind, CurveKnots> Curves) : ColorTransform;
 
-    public sealed record HueRange(Color.Grading.HueRange Qualifier, GradingStyle Style, Gamut Working, float Shift, float Saturation, float Gain, bool Isolated) : ColorTransform {
+    [Description("Grades the colors of a range")]
+    public sealed record HueRange(Color.Grading.HueRange Qualifier, GradingStyle Style, Gamut Working) : ColorTransform {
+        [Description("Turns the hue moves")] public float Shift { get; init; }
+        public float Saturation { get; init; } = 1f;
+        public float Gain { get; init; } = 1f;
+        [Description("Shows every other color in gray, and no change of the range")] public bool Isolated { get; init; }
         [Description("Light the range is mixed toward, with its share as the last component")] public Vector4 Tint { get; init; }
         [Description("Dye added to the color's own, 1 for twice as much and -1 for none")] public float Density { get; init; }
         [Description("Turns the hue and scales the chroma in Oklab, where a hue stays itself as chroma rises")] public bool Perceived { get; init; }
@@ -201,11 +228,13 @@ public closed record ColorTransform {
     [Description("Conversion between primaries that shrinks chroma at constant Oklab hue, from the edge of the source to the edge of the target")]
     public sealed record GamutFit(Gamut Source, Gamut Target, float Onset = 0.8f, float Peak = 1f, bool Inverted = false) : ColorTransform;
 
-    public sealed record HueWeight(Color.Grading.HueRange Qualifier, GradingStyle Style, Gamut Working) : ColorTransform;
-
     public sealed record SelectiveColor(InkFamilies Inks, Vector3 Response, float Monochrome, Gamut Working) : ColorTransform;
 
-    public sealed record Wheels(GradingWheels Controls, Gamut Working) : ColorTransform;
+    public sealed record Wheels(
+        GradingRgbm Global, GradingRgbm Shadows, GradingRgbm Midtones, GradingRgbm Highlights, float ShadowsEnd, float HighlightsStart, float HighlightsWidth,
+        float ShadowSaturation = 1f, float MidtoneSaturation = 1f, float HighlightSaturation = 1f) : ColorTransform {
+        [JsonIgnore, PropertyShape(Ignore = true)] public Gamut Working { get; init; } = Gamut.Rec2020;
+    }
 
     public sealed record Ramp(RampTable Colors, Gamut Working, ColorTransform TableEncoding) : ColorTransform {
         [Description("Lightness, the cube root of luminance, at the first and last color")] public LevelRange Lightness { get; init; } = new(0f, 1f);
@@ -213,7 +242,8 @@ public closed record ColorTransform {
 
     public sealed record ToneCurve(ToneCurveShape Shape, float PreserveHue, Gamut Working, bool Inverted = false) : ColorTransform;
 
-    public sealed record Aces(AcesRendering Rendering, bool Inverted = false) : ColorTransform;
+    [Description("ACES 2 output transform for a display's peak and the gamut it shows")]
+    public sealed record Aces(Luminance Peak, Gamut LimitingGamut, bool Inverted = false) : ColorTransform;
 
     public sealed record Eetf(Luminance Source, Luminance Peak, float Black, float KneeOffset, Color.Transfer.Pq Signal) : ColorTransform;
 
@@ -237,7 +267,7 @@ public closed record ColorTransform {
             ],
             Sequence sequence => sequence.Steps.Bind(static step => step.Statistics).Distinct(),
             Cube or ChannelCurve or Affine or Range or Log or Exponent or Cdl or FixedFunction or Transfer or GamutCompression or Primary or Tone
-                or RgbCurve or HueCurve or HueRange or HueWeight or Moves or GamutFit or SelectiveColor or Wheels or Ramp or Aces or Eetf or Film => [],
+                or RgbCurve or HueCurve or HueRange or Moves or GamutFit or SelectiveColor or Wheels or Ramp or Aces or Eetf or Film => [],
         };
 
     protected virtual bool PrintMembers(StringBuilder builder) => false;
@@ -278,7 +308,7 @@ public closed record ColorTransform {
             Aces aces => aces with { Inverted = !aces.Inverted },
             ToneCurve { Statistics.IsEmpty: true } curve => curve with { Inverted = !curve.Inverted },
             Sequence sequence => sequence.Steps.Rev().Traverse(static step => step.Inverse()).As().Map(Of),
-            Cube or FixedFunction or Primary or Tone or RgbCurve or HueCurve or HueRange or HueWeight or Moves or SelectiveColor or Wheels or Ramp or ToneCurve or Eetf
+            Cube or FixedFunction or Primary or Tone or RgbCurve or HueCurve or HueRange or Moves or SelectiveColor or Wheels or Ramp or ToneCurve or Eetf
                 or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),
         };
 
@@ -302,22 +332,3 @@ public sealed record InkFamilies(Seq<(float Center, InkChange Change)> Hues) {
 }
 
 public sealed record SignalLight(Vector4 Linear, ColorTransform Encoding);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Luts {
-    extension(Lut3D) {
-        public static Fin<Lut3D> From(int size, ReadOnlyMemory<float> samples, Vector3 domainMinimum, Vector3 domainMaximum)
-            => Checked(samples.Span, domainMinimum, domainMaximum)
-                .Bind(_ => Try.lift(() => size is 1
-                        ? new Lut3D(2, [.. Enumerable.Repeat(samples.ToArray(), 8).SelectMany(static entry => entry)], domainMinimum, domainMaximum)
-                        : new Lut3D(size, samples.Span, domainMinimum, domainMaximum)).Run()
-                    .MapFail(cause => Fault.Of(ImagingReason.Refused, size, inner: cause)));
-    }
-
-    internal static Fin<Unit> Checked(ReadOnlySpan<float> samples, Vector3 domainMinimum, Vector3 domainMaximum)
-        => (Fault.Unless(TensorPrimitives.IsFiniteAll(samples), ImagingReason.Range, samples.Length),
-         Fault.Unless(Vector3.AllWhereAllBitsSet(Vector3.LessThan(domainMinimum, domainMaximum) & Vector3.IsFinite(domainMaximum - domainMinimum)),
-             ImagingReason.Degenerate, (domainMinimum, domainMaximum)))
-            .Apply(static (_, _) => unit).As();
-}

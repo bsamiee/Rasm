@@ -18,66 +18,101 @@ public sealed record GradingRgbm(float Red, float Green, float Blue, float Maste
     internal Vector3 Sum => new Vector3(Red, Green, Blue) + new Vector3(Master);
 
     internal Vector3 Product(float lowerBound = float.NegativeInfinity) => Vector3.Max(new(Red, Green, Blue), new(lowerBound)) * float.Max(Master, lowerBound);
+
+    internal static Seq<DomainRule<T>> Within<T>(Scale scale, params Seq<Expression<Func<T, GradingRgbm>>> members) where T : notnull
+        => members.Bind(member => DomainRule.Each(
+            member, _ => scale, static channel => channel.Red, static channel => channel.Green, static channel => channel.Blue, static channel => channel.Master));
 }
 
-public sealed record PrimaryCorrection(
-    Vector3 Offset, float Anchor, Vector3 Scale, float Black, float White, Vector3 Power, float Saturation, float Vibrance, float ClampBlack, float ClampWhite) {
-    [Description("Light added to black, which fades out toward 1")] public Vector3 Lift { get; init; }
-    [Description("Share of the hue a power on each channel keeps")] public float PreserveHue { get; init; }
+[Description("Primary grade as OpenColorIO states it, with the controls each kind of signal has")]
+public closed record GradingPrimary : IEffect<GradingPrimary> {
+    [Description("Scene light, in stops")]
+    public sealed record Linear : GradingPrimary, IDomains<Linear> {
+        public static Seq<DomainRule<Linear>> Domains { get; } = GradingRgbm.Within<Linear>(Scale.Free.Within(-10d, 10d), static state => state.Exposure)
+            + GradingRgbm.Within<Linear>(Scale.Free.Within(-1d, 1d) with { Usual = Some((-0.2d, 0.2d)) }, static state => state.Offset, static state => state.Lift)
+            + GradingRgbm.Within<Linear>(Scale.Free.Within(LowerBound, 4d), static state => state.Contrast);
 
-    [Description("Light scaled and offset alone becomes one matrix, which joins the matrices around it")]
-    public Option<ColorTransform> Graded(Gamut working)
-        => Lift == Vector3.Zero && Saturation is 1f && Vibrance is 0f && ClampBlack is float.NegativeInfinity && ClampWhite is float.PositiveInfinity && Power == Vector3.One
-            ? Offset == Vector3.Zero && Scale == Vector3.One ? None
-                : new ColorTransform.Affine(Matrix4x4.CreateScale(Scale) * Matrix4x4.CreateTranslation((Offset - new Vector3(Anchor)) * Scale + new Vector3(Anchor)))
-            : new ColorTransform.Primary(this, working);
-}
-
-public sealed record GradingPrimary(
-    GradingRgbm Brightness, GradingRgbm Contrast, GradingRgbm Gamma, GradingRgbm Offset, GradingRgbm Exposure, GradingRgbm Lift, GradingRgbm Gain,
-    float Saturation, float Vibrance, float Pivot, float PivotBlack, float PivotWhite, float ClampBlack, float ClampWhite) {
-    private const float LowerBound = 0.01f;
-
-    public static GradingPrimary Neutral(GradingStyle style)
-        => new(
-            GradingRgbm.Zero, GradingRgbm.Unit, GradingRgbm.Unit, GradingRgbm.Zero, GradingRgbm.Zero, GradingRgbm.Zero, GradingRgbm.Unit, 1f, 0f,
-            style.Map(log: -0.2f, linear: 0f, video: Metering.MiddleGray), 0f, 1f, float.NegativeInfinity, float.PositiveInfinity);
-
-    public Option<ColorTransform> Graded(GradingStyle style, Gamut working) {
-        float white = float.Max(PivotWhite, PivotBlack + LowerBound);
-        return style.Switch(
-            (Self: this, White: white),
-            log: static state => state.Self.Corrected(
-                state.Self.Brightness.Sum * (6.25f / 1023f), 0.5f + state.Self.Pivot * 0.5f, state.Self.Contrast.Product(),
-                state.Self.PivotBlack, state.White, Vector3.One / state.Self.Gamma.Product(LowerBound)),
-            linear: static state => {
-                Vector3 stops = state.Self.Exposure.Sum;
-                return state.Self.Corrected(state.Self.Offset.Sum, 0f, new(float.Exp2(stops.X), float.Exp2(stops.Y), float.Exp2(stops.Z)),
-                    0f, Metering.Light(state.Self.Pivot), state.Self.Contrast.Product(LowerBound));
-            },
-            video: static state => {
-                Vector3 lift = state.Self.Lift.Sum;
-                Vector3 scale = new Vector3(state.White - state.Self.PivotBlack)
-                    / Nonzero(new Vector3(state.White) / Nonzero(state.Self.Gain.Product()) + lift - new Vector3(state.Self.PivotBlack));
-                return state.Self.Corrected(
-                    state.Self.Offset.Sum + lift, state.Self.PivotBlack, scale, state.Self.PivotBlack, state.White, Vector3.One / state.Self.Gamma.Product(LowerBound));
-            }).Graded(working);
+        public GradingRgbm Exposure { get; init; } = GradingRgbm.Zero;
+        public GradingRgbm Offset { get; init; } = GradingRgbm.Zero;
+        [Description("Light added to black, which fades out toward 1")] public GradingRgbm Lift { get; init; } = GradingRgbm.Zero;
+        public GradingRgbm Contrast { get; init; } = GradingRgbm.Unit;
+        [Description("Stops from middle gray where contrast turns")] public float Pivot { get; init; }
     }
 
-    private PrimaryCorrection Corrected(Vector3 offset, float anchor, Vector3 scale, float low, float high, Vector3 power)
-        => new(offset, anchor, scale, low, high, power, Saturation, Vibrance, float.Min(ClampBlack, ClampWhite), ClampWhite);
+    [Description("A logarithmic signal, where brightness counts in printer points")]
+    public sealed record Log : GradingPrimary, IDomains<Log> {
+        public static Seq<DomainRule<Log>> Domains { get; } = GradingRgbm.Within<Log>(Scale.Free.Within(-100d, 100d), static state => state.Brightness)
+            + GradingRgbm.Within<Log>(Scale.Free.Within(LowerBound, 4d), static state => state.Contrast, static state => state.Gamma);
 
-    private static Vector3 Nonzero(Vector3 value) => Vector3.ConditionalSelect(Vector3.IsZero(value), Vector3.One, value);
-}
+        public GradingRgbm Brightness { get; init; } = GradingRgbm.Zero;
+        public GradingRgbm Contrast { get; init; } = GradingRgbm.Unit;
+        public GradingRgbm Gamma { get; init; } = GradingRgbm.Unit;
+        public float Pivot { get; init; } = -0.2f;
+        public float PivotBlack { get; init; }
+        public float PivotWhite { get; init; } = 1f;
+        [Description("Signal the controls act on")] public LutInput Input { get; init; } = LutInput.Log.Default;
+    }
 
-public sealed record GradingWheels(
-    GradingRgbm Global, GradingRgbm Shadows, GradingRgbm Midtones, GradingRgbm Highlights, float ShadowsEnd, float HighlightsStart, float HighlightsWidth,
-    float ShadowSaturation = 1f, float MidtoneSaturation = 1f, float HighlightSaturation = 1f) {
-    public Option<ColorTransform> Graded(Gamut working)
-        => ShadowSaturation is 1f && MidtoneSaturation is 1f && HighlightSaturation is 1f
-            && Seq(Global, Shadows, Midtones, Highlights).ForAll(static wheel => wheel.Product() == Vector3.One)
-            ? None
-            : Some<ColorTransform>(new ColorTransform.Wheels(this, working));
+    [Description("The signal of a display, by lift, gamma and gain")]
+    public sealed record Video : GradingPrimary, IDomains<Video> {
+        public static Seq<DomainRule<Video>> Domains { get; } = GradingRgbm.Within<Video>(Scale.Free.Within(-1d, 1d) with { Usual = Some((-0.2d, 0.2d)) }, static state => state.Lift, static state => state.Offset)
+            + GradingRgbm.Within<Video>(Scale.Free.Within(LowerBound, 4d) with { Usual = Some((0.5d, 1.5d)) }, static state => state.Gamma, static state => state.Gain);
+
+        public GradingRgbm Lift { get; init; } = GradingRgbm.Zero;
+        public GradingRgbm Gamma { get; init; } = GradingRgbm.Unit;
+        public GradingRgbm Gain { get; init; } = GradingRgbm.Unit;
+        public GradingRgbm Offset { get; init; } = GradingRgbm.Zero;
+        public float PivotBlack { get; init; }
+        public float PivotWhite { get; init; } = 1f;
+        [Description("Signal the controls act on")] public LutInput Input { get; init; } = LutInput.Encoded.Default;
+    }
+
+    private const float LowerBound = 0.01f;
+
+    public static GradingPrimary Default { get; } = new Video();
+
+    [Range(0f, 4f)] public float Saturation { get; init; } = 1f;
+    [Range(-1f, 1f)] public float Vibrance { get; init; }
+    [Description("Share of the hue a power on each channel keeps")][Range(0f, 1f)] public float PreserveHue { get; init; }
+    public float ClampBlack { get; init; } = float.NegativeInfinity;
+    public float ClampWhite { get; init; } = float.PositiveInfinity;
+
+    [Description("The grade on a signal of its own kind, one matrix where it only scales and offsets")]
+    public Option<ColorTransform> Graded(Gamut working) {
+        return this switch {
+            Linear { Exposure.Sum: var stops } linear => Corrected(
+                linear.Offset.Sum, 0f, new(float.Exp2(stops.X), float.Exp2(stops.Y), float.Exp2(stops.Z)), 0f, Metering.Light(linear.Pivot), linear.Contrast.Product(LowerBound), linear.Lift.Sum),
+            Log log => Corrected(
+                log.Brightness.Sum * (6.25f / 1023f), 0.5f + log.Pivot * 0.5f, log.Contrast.Product(),
+                log.PivotBlack, float.Max(log.PivotWhite, log.PivotBlack + LowerBound), Vector3.One / log.Gamma.Product(LowerBound)),
+            Video video => Lifted(video, video.Lift.Sum, video.PivotBlack, float.Max(video.PivotWhite, video.PivotBlack + LowerBound)),
+        };
+
+        Option<ColorTransform> Lifted(Video video, Vector3 lift, float black, float white)
+            => Corrected(
+                video.Offset.Sum + lift, black, new Vector3(white - black) / Nonzero(new Vector3(white) / Nonzero(video.Gain.Product()) + lift - new Vector3(black)),
+                black, white, Vector3.One / video.Gamma.Product(LowerBound));
+
+        Option<ColorTransform> Corrected(Vector3 offset, float anchor, Vector3 scale, float black, float white, Vector3 power, Vector3 raised = default)
+            => raised == Vector3.Zero && Saturation is 1f && Vibrance is 0f && ClampBlack is float.NegativeInfinity && ClampWhite is float.PositiveInfinity && power == Vector3.One
+                ? offset == Vector3.Zero && scale == Vector3.One ? None
+                    : new ColorTransform.Affine(Matrix4x4.CreateScale(scale) * Matrix4x4.CreateTranslation((offset - new Vector3(anchor)) * scale + new Vector3(anchor)))
+                : new ColorTransform.Primary(offset, anchor, scale, black, white, power, Saturation, Vibrance, float.Min(ClampBlack, ClampWhite), ClampWhite, working) {
+                    Lift = raised, PreserveHue = PreserveHue,
+                };
+
+        static Vector3 Nonzero(Vector3 value) => Vector3.ConditionalSelect(Vector3.IsZero(value), Vector3.One, value);
+    }
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => this switch {
+            Linear => Fin.Succ(EffectResult.Graded(input, Graded(context.Working))),
+            Log { Input: var signal } => Graded(input, context, signal),
+            Video { Input: var signal } => Graded(input, context, signal),
+        };
+
+    private Fin<Option<EffectResult>> Graded(Picture input, EffectContext context, LutInput signal)
+        => signal.Space.Map(space => EffectResult.Graded(input, Graded(space.Encoding.Gamut).Map(step => space.Around(context.Encoding, step))));
 }
 
 public sealed record ColorDecisionList(ColorTransform.Cdl Correction, LutInput Input) : IEffect<ColorDecisionList>, IDomains<ColorDecisionList> {
@@ -98,15 +133,12 @@ public sealed record ColorDecisionList(ColorTransform.Cdl Correction, LutInput I
             : Input.Space.Map(space => EffectResult.Graded(input, space.Around(context.Encoding, Correction)));
 }
 
-public sealed record ColorWheels(GradingWheels Wheels) : IEffect<ColorWheels>, IDomains<ColorWheels> {
-    public static ColorWheels Default { get; } = new(new GradingWheels(GradingRgbm.Unit, GradingRgbm.Unit, GradingRgbm.Unit, GradingRgbm.Unit, 0.333f, 0.55f, 0.45f));
+public sealed record ColorWheels(ColorTransform.Wheels Wheels) : IEffect<ColorWheels>, IDomains<ColorWheels> {
+    public static ColorWheels Default { get; } = new(new ColorTransform.Wheels(GradingRgbm.Unit, GradingRgbm.Unit, GradingRgbm.Unit, GradingRgbm.Unit, 0.333f, 0.55f, 0.45f));
 
     public static Seq<DomainRule<ColorWheels>> Domains { get; } = [
-        .. Seq<Expression<Func<ColorWheels, GradingRgbm>>>(
-                static state => state.Wheels.Global, static state => state.Wheels.Shadows, static state => state.Wheels.Midtones, static state => state.Wheels.Highlights)
-            .Bind(static wheel => DomainRule.Each(
-                wheel, static _ => Scale.Free.Within(0d, 4d) with { Usual = Some((0.5d, 1.5d)) },
-                static channel => channel.Red, static channel => channel.Green, static channel => channel.Blue, static channel => channel.Master)),
+        .. GradingRgbm.Within<ColorWheels>(Scale.Free.Within(0d, 4d) with { Usual = Some((0.5d, 1.5d)) },
+            static state => state.Wheels.Global, static state => state.Wheels.Shadows, static state => state.Wheels.Midtones, static state => state.Wheels.Highlights),
         .. Seq<Expression<Func<ColorWheels, float>>>(
                 static state => state.Wheels.ShadowsEnd, static state => state.Wheels.HighlightsStart, static state => state.Wheels.HighlightsWidth)
             .Map(static zone => DomainRule.Of(zone, static _ => Scale.Percent)),
@@ -114,7 +146,10 @@ public sealed record ColorWheels(GradingWheels Wheels) : IEffect<ColorWheels>, I
             static wheels => wheels.ShadowSaturation, static wheels => wheels.MidtoneSaturation, static wheels => wheels.HighlightSaturation),
     ];
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => EffectResult.Graded(input, Wheels.Graded(context.Working));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => Wheels is { ShadowSaturation: 1f, MidtoneSaturation: 1f, HighlightSaturation: 1f }
+            && Seq(Wheels.Global, Wheels.Shadows, Wheels.Midtones, Wheels.Highlights).ForAll(static wheel => wheel.Product() == Vector3.One)
+                ? Option<EffectResult>.None : EffectResult.Graded(input, Wheels with { Working = context.Working });
 }
 
 public sealed record PrimaryGrade(
@@ -127,14 +162,14 @@ public sealed record PrimaryGrade(
     public static PrimaryGrade Default { get; } = new();
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => EffectResult.Graded(input, (GradingPrimary.Neutral(GradingStyle.Linear) with {
+        => EffectResult.Graded(input, new GradingPrimary.Linear {
             Offset = GradingRgbm.Zero with { Master = -Black },
             Exposure = GradingRgbm.Zero with { Master = -White },
             Contrast = GradingRgbm.Unit with { Master = Contrast },
             Pivot = Pivot,
             Vibrance = Vibrance,
             Saturation = Saturation,
-        }).Graded(GradingStyle.Linear, context.Working));
+        }.Graded(context.Working));
 }
 
 public sealed record SceneExposure([property: Range(-SceneExposure.Reach, SceneExposure.Reach), Usual(-4d, 4d)] float Stops = 0f) : IEffect<SceneExposure> {

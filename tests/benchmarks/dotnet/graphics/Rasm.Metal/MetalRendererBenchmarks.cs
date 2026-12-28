@@ -25,8 +25,7 @@ public enum LookExecution {
 public class MetalRendererBenchmarks : FramePassBenchmarks {
     private static readonly Seq<ColorTransform> s_lookPrefix = [
         Exposure(0.35f),
-        (GradingPrimary.Neutral(GradingStyle.Linear) with { Contrast = GradingRgbm.Unit with { Master = 1.15f }, Saturation = 1.08f })
-            .Graded(GradingStyle.Linear, Gamut.Acescg)
+        new GradingPrimary.Linear { Contrast = GradingRgbm.Unit with { Master = 1.15f }, Saturation = 1.08f }.Graded(Gamut.Acescg)
             .IfNone(static () => throw new InvalidOperationException("Primary grade transform missing.")),
         new ColorTransform.GamutCompression(GamutCompression.Reference),
         (GradingTone.Neutral(GradingStyle.Linear) with { SContrast = 1.12f })

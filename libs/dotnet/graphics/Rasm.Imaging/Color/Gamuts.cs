@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
@@ -148,7 +149,8 @@ public sealed partial record Gamut : IConvertible<string> {
 
     // --- [CONVERSION]
 
-    internal Matrix4x4 MatrixTo(Gamut target) => this == target ? Matrix4x4.Identity : ToXyz * target.FromXyz;
+    [Description("Light in these primaries as light in the target's, with its white carried over")]
+    public Matrix4x4 MatrixTo(Gamut target) => this == target ? Matrix4x4.Identity : ToXyz * target.FromXyz;
 
     public Matrix4x4 Adapting(WhitePoint source, Option<WhitePoint> destination = default, Option<ChromaticAdaptation> transform = default)
         => ToXyz

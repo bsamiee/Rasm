@@ -196,9 +196,7 @@ public closed record CoverageSource {
     // --- [PLANES]
 
     private static Picture KeyedColor((Picture Pass, ColorEncoding Encoding) source, HueRange range)
-        => new Picture.Point(source.Pass.Straight, ColorTransform.Of([
-            source.Encoding.Transfer.Decode, range.Weight(GradingStyle.Linear, source.Encoding.Gamut),
-        ])).Opaque;
+        => new Picture.Masked(source.Pass.Converted(source.Encoding, ColorEncoding.Linear(source.Encoding.Gamut)), range.Selection(GradingStyle.Linear, source.Encoding.Gamut));
 
     private static Fin<Picture> Coarse(EffectContext context, Func<Matrix3x2, ProceduralField> field)
         => PixelExtent.Validated((context.Extent.Width + 3) / 4, (context.Extent.Height + 3) / 4).Map(Picture (extent) => new Picture.Generated(extent, field(

@@ -59,7 +59,7 @@ public sealed class TransformAndCalibrationTests {
 
     [Fact]
     public void ACurveThatReadsItsWhiteFromThePictureItCompressesHasNoInverse()
-        => Expect.FailedReason(new ColorTransform.ToneCurve(new ToneCurveShape.ReinhardExtended(FrameStatistic.White), 0f, Gamut.StandardRgb).Inverse(), ImagingReason.NoInverse);
+        => Expect.FailedReason(new ColorTransform.ToneCurve(new ToneCurveShape.Reinhard(FrameStatistic.White), 0f, Gamut.StandardRgb).Inverse(), ImagingReason.NoInverse);
 
     [Fact]
     public void AnAffineSequenceInvertsTranslationAndScalingInReverseOrder() {

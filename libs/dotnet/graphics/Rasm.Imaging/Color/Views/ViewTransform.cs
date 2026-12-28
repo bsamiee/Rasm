@@ -1,11 +1,9 @@
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using TinyEXR;
-using UnitsNet;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Color.Views;
@@ -80,26 +78,6 @@ public sealed partial class FilmicLook {
         => (ViewTables.Lattice("filmic_desat_33.cube"), _table.Traverse(ViewTables.Curve).As()).Apply(static (desaturation, curve) => ViewTransform.Filmic(desaturation, curve)).As();
 }
 
-public sealed record AcesRendering {
-    private static readonly ConditionalWeakTable<Gamut, Fin<Gamut>> s_cones = [];
-    private static readonly Gamut s_reachCone = s_cones.GetOrAdd(Gamut.Acescg, Cone).ThrowIfFail();
-
-    public static Matrix4x4 ReachToCone { get; } = Gamut.Acescg.MatrixTo(s_reachCone);
-    public static Matrix4x4 ReachFromCone { get; } = s_reachCone.MatrixTo(Gamut.Acescg);
-    public Luminance Peak { get; }
-    public Matrix4x4 LimitToCone { get; }
-    public Matrix4x4 LimitFromCone { get; }
-
-    private AcesRendering(Luminance peak, Gamut limit, Gamut cone) => (Peak, LimitToCone, LimitFromCone) = (peak, limit.MatrixTo(cone), cone.MatrixTo(limit));
-
-    internal static Fin<AcesRendering> Of(DisplayDevice device)
-        => from _ in Fault.Unless(device.Peak.Nits.ToDouble() is >= 100d and <= 10_000d, ImagingReason.Range, device.Peak)
-           from cone in s_cones.GetOrAdd(device.LimitingGamut, Cone)
-           select new AcesRendering(device.Peak, device.LimitingGamut, cone);
-
-    private static Fin<Gamut> Cone(Gamut gamut) => Gamut.Of(new(0.8336d, 0.1735d), new(2.3854d, -1.4659d), new(0.087d, -0.125d), gamut.Configuration.Rgb.WhitePoint);
-}
-
 public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Steps, Option<ColorEncoding> Signal) {
 
     private static readonly ColorEncoding s_agXScene = ColorEncoding.Linear(Gamut.EGamut);
@@ -149,7 +127,7 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
     public static ViewTransform Filmic(Lut3D desaturation, Option<Lut1D> look)
         => new(LutSpace.Filmic.Encoding, [
             LutSpace.Filmic.Into,
-            new ColorTransform.Cube(desaturation, LutInterpolation.Tetrahedral),
+            new ColorTransform.Cube(desaturation),
             new ColorTransform.Range(Some((0f, 0f)), Some((0.66f, 1f)), Clamps: false),
             .. look.Map<ColorTransform>(static curve => new ColorTransform.ChannelCurve(curve)).ToSeq(),
         ], look.Map(static _ => DisplayDevice.Srgb.Encoding));
@@ -167,8 +145,8 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
     public static ViewTransform AcesFitted { get; } = Of(ColorEncoding.Linear(Gamut.StandardRgb), new ColorTransform.FixedFunction(FixedFunctionStyle.AcesFitted));
 
     public static Fin<ViewTransform> Aces(DisplayDevice device)
-        => AcesRendering.Of(device).Map(rendering => new ViewTransform(
-            ColorEncoding.Linear(Gamut.Acescg), [new ColorTransform.Aces(rendering)], Some(ColorEncoding.Linear(device.LimitingGamut))));
+        => Fault.Unless(device.Peak.Nits.ToDouble() is >= 100d and <= 10_000d, ImagingReason.Range, device.Peak).Map(_ => new ViewTransform(
+            ColorEncoding.Linear(Gamut.Acescg), [new ColorTransform.Aces(device.Peak, device.LimitingGamut)], Some(ColorEncoding.Linear(device.LimitingGamut))));
 
     public static Fin<ViewTransform> Curve(Gamut basis, ToneCurveShape shape, float preserveHue = 1f, float purity = 0f, Vector3 inset = default, Vector3 rotation = default)
         => from valid in shape.Validated()

@@ -114,7 +114,7 @@ public sealed record MapDisplacement(
                 Picture height = new Picture.Point(plane, ColorTransform.Of([
                     new ColorTransform.Affine(Gamut.Columns(axis => new Vector3(Vector3.Dot(weights, axis)))),
                     new ColorTransform.Range(Some((0f, 0f)), None),
-                    new ColorTransform.ToneCurve(new ToneCurveShape.Reinhard(), 0f, context.Working),
+                    new ColorTransform.ToneCurve(ToneCurveShape.Reinhard.Unbounded, 0f, context.Working),
                 ]));
                 return softness is 0d ? height : new Picture.Filtered(height, new ImageFilter.Gaussian(softness * extent.ShortSide, WrapMode.Clamp));
             }
