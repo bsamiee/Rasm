@@ -12,12 +12,12 @@ from expression import Error, Ok, Option, option
 from expression.extra.result import catch
 import msgspec.structs
 import numpy
-from rasm.nodes.settings.contents import NodeContent
 
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed, Socket, Toggle, value_types
+from rasm.nodes.settings.contents import NodeContent
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import words

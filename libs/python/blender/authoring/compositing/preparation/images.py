@@ -12,8 +12,6 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
-from rasm.nodes.expressions.values import Expr
-from rasm.nodes.groups.definitions import group_input, NodeGroup
 
 from rasm.compositing.effects.inputs import captured, restored
 from rasm.compositing.effects.records import Prepared, Stage
@@ -26,6 +24,8 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned, written
 from rasm.image_data.images import load_image
 from rasm.image_data.settings import ImageSettings
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.trees.editing import set_group_tree
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.color.processors import color_space

@@ -7,11 +7,6 @@ from typing import Annotated, Final, override
 import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
-from rasm.nodes.expressions.conditions import menu_switch, switch, where
-from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
-from rasm.nodes.groups.definitions import NodeGroup
-from rasm.nodes.groups.functions import node_group
-from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import DerivedInputs
@@ -25,6 +20,11 @@ from rasm.compositing.stacks.graph import TermFiltering
 from rasm.compositing.stacks.recombination import LightGroups, Lobes, Recombined, TermFilter
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.nodes.expressions.conditions import menu_switch, switch, where
+from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.groups.functions import node_group
+from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import NodeInput, PanelToggle
 from rasm.records.faults import Outcome

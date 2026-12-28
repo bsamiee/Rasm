@@ -11,14 +11,14 @@ from expression import Ok, Some
 import msgspec
 import numpy
 import PyOpenColorIO
-from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.settings import images
-from rasm.nodes.settings.images import FileImage
 
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.settings import ImageSettings
+from rasm.nodes.expressions.values import Expr, Input
+from rasm.nodes.settings import images
+from rasm.nodes.settings.images import FileImage
 from rasm.rasters.files.multilayer import Layer, Multilayer
 from rasm.records.faults import Outcome
 from rasm.records.hashes import content_hash

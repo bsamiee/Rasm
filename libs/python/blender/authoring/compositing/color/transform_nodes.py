@@ -9,14 +9,14 @@ import bpy
 from expression import Ok, Some
 import numpy
 import PyOpenColorIO
+
+from rasm.compositing.color.luts import curved, latticed
+from rasm.compositing.color.transforms import AXES, cdl, gamut_compression
 from rasm.nodes.expressions.conditions import where
 from rasm.nodes.expressions.matrices import combine_matrix, transform_point
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, math, positive, vector_math
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.settings.curves import CurvePoints, Points
-
-from rasm.compositing.color.luts import curved, latticed
-from rasm.compositing.color.transforms import AXES, cdl, gamut_compression
 from rasm.rasters.color.lattices import Lattice, Rational
 from rasm.rasters.color.processors import optimized_group, processor
 from rasm.records.faults import Outcome

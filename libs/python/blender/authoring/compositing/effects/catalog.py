@@ -10,7 +10,6 @@ from types import MappingProxyType
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-from rasm.nodes.interfaces.controls import item_key
 from typing_extensions import TypeForm
 
 from rasm.addons.addon import Addon
@@ -28,6 +27,7 @@ from rasm.datablocks.ids.ownership import Ownership, OwnershipTag
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.nodes.interfaces.controls import item_key
 from rasm.rasters.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier

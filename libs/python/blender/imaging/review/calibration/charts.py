@@ -20,7 +20,6 @@ from rasm.addons.operators.results import Finished, OperatorResult, Report
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.forms import PropertyCallbacks
-from rasm.nodes.trees.insertion import insert_group, insert_on_links, select_node
 from rasm.compositing.luts.baking import Baking, extension, Writing
 from rasm.datablocks.rna.conditions import AllOf, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -35,12 +34,13 @@ from rasm.editors.interface.panels import Panel
 from rasm.editors.interface.properties import Property
 from rasm.editors.screens.node_editor import NodeEditor
 from rasm.materials.surfaces.color import color_matrix
+from rasm.nodes.trees.insertion import insert_group, insert_on_links, select_node
 from rasm.rasters.color.calibration import Calibration, Colors
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.files.luts import LutOutput
-from rasm.records.transactions import commit
 from rasm.records.faults import combined, Fault, Outcome
 from rasm.records.names import label
+from rasm.records.transactions import commit
 from rasm.review.calibration.editing import ChartEditing
 from rasm.review.calibration.patches import Need, PlacedChart
 
@@ -199,9 +199,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     routed = made if outlet is None else made.bind(partial(insert_on_links, outlet, scope=Some(rollback)))
                     return commit(routed.bind(partial(select_node, scope=Some(rollback))), rollback)
 
-            return chosen.edit(placed).map(
-                lambda _: Finished(reports=(*self.conditioned(found.fit), ("INFO", "Inserted calibration matrix")))
-            )
+            return chosen.edit(placed).map(lambda _: Finished(reports=(*self.conditioned(found.fit), ("INFO", "Inserted calibration matrix"))))
 
         return self.fitting(call).bind(lambda found: NodeEditor.of(call.context).bind(lambda chosen: spliced(chosen, found)))
 

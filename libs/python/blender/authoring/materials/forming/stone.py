@@ -6,12 +6,12 @@ from typing import Annotated, override
 
 import bpy
 import msgspec
-from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
 
 from rasm.materials.forming.fields import allotted, bodies, Body, Courses, deviate, patches, profile, ruggedness, tone
 from rasm.materials.forming.processes import Amount, Angle, Length, number, Offset, Process, Share, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.nodes.expressions.textures import Voronoi, WhiteNoise
+from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
 from rasm.nodes.interfaces.sockets import Fixed
 
 # --- [TYPES] ----------------------------------------------------------------------------

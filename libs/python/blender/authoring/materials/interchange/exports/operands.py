@@ -10,7 +10,6 @@ from typing import Final
 import bpy
 import numpy
 import PyOpenColorIO
-from rasm.nodes.expressions.values import ROTATION_AXES
 
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.materials.interchange.arithmetic import SCALAR_OPERATIONS, VECTOR_OPERATIONS
@@ -20,6 +19,7 @@ from rasm.materials.interchange.exports.fields import FIELD_OPERATIONS, float_va
 from rasm.materials.interchange.exports.networks import ShaderNetwork
 from rasm.materials.interchange.exports.sources import MaterialExport, socket_inputs
 from rasm.materials.texture_maps.sampling import MATERIALX_ADDRESS
+from rasm.nodes.expressions.values import ROTATION_AXES
 from rasm.nodes.trees.traversal import SocketOccurrence
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import data_library

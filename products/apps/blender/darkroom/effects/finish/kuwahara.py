@@ -5,11 +5,11 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok
 import msgspec
-from rasm.nodes.expressions.values import Expr, Input, math
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.nodes.expressions.values import Expr, Input, math
 from rasm.nodes.interfaces.sockets import NodeInput
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative

@@ -6,19 +6,19 @@ from typing import Annotated
 import bpy
 import msgspec
 import numpy
+
+from rasm.addons.addon import Addon
+from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.conditions import compare, menu_switches, switch, where
 from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, invert_matrix, multiply_matrices, separate_matrix, transform_direction, transform_point
+from rasm.nodes.expressions.textures import MapRange
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, math, mix, vector_math
 from rasm.nodes.geometry.attributes import named_attribute
 from rasm.nodes.geometry.evaluation import evaluate_fields
 from rasm.nodes.groups.functions import node_group
 from rasm.nodes.interfaces.controls import decode_controls
-from rasm.nodes.interfaces.panels import Interface
-
-from rasm.addons.addon import Addon
-from rasm.nodes.expressions import array_api
-from rasm.nodes.expressions.textures import MapRange
 from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.panels import Interface
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 

@@ -8,11 +8,11 @@ from typing import Annotated, Final, Literal, TYPE_CHECKING
 import bpy
 from expression import NOTHING, Option, option, Some
 import msgspec.structs
-from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES, declared_type, StructureType
-from rasm.nodes.settings.contents import Membered, Members, NodeContent
 
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
+from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES, declared_type, StructureType
+from rasm.nodes.settings.contents import Membered, Members, NodeContent
 from rasm.records.fields import Identifier
 
 if TYPE_CHECKING:

@@ -8,16 +8,16 @@ from expression import Ok, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.nodes.expressions.matrices import combine_matrix, transform_point
-from rasm.nodes.expressions.values import combine_xyz, Expr, math, vector_math
-from rasm.nodes.groups.functions import node_group
-from rasm.nodes.settings.curves import Points
-from rasm.nodes.settings.images import image_texture
 
 from rasm.compositing.color.transforms import AXES, space_item
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.settings import ImageSettings
+from rasm.nodes.expressions.matrices import combine_matrix, transform_point
+from rasm.nodes.expressions.values import combine_xyz, Expr, math, vector_math
+from rasm.nodes.groups.functions import node_group
+from rasm.nodes.settings.curves import Points
+from rasm.nodes.settings.images import image_texture
 from rasm.rasters.color.lattices import Lattice, Logarithmic, Rational, Uniform
 from rasm.rasters.color.processors import converted, processor
 from rasm.records.faults import Outcome

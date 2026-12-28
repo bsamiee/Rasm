@@ -6,11 +6,11 @@ from typing import Self
 
 import bpy
 import msgspec
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
 
 from rasm.materials.surfaces.closures import Bsdf, bsdf_inputs, bsdf_socket, input_value, socket_name
 from rasm.materials.surfaces.inputs import product, unit_factor, value_or
 from rasm.materials.surfaces.normals import tangent_normal, uv_frame
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

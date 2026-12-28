@@ -11,13 +11,6 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 import msgspec
 import PyOpenColorIO
-from rasm.nodes.groups.definitions import NodeGroup
-from rasm.nodes.groups.graphs import End, INPUTS, Link, Node, OUTPUTS
-from rasm.nodes.interfaces.controls import controls, decode_controls, item_key, Part, replace_controls
-from rasm.nodes.interfaces.panels import Interface
-from rasm.nodes.settings.contents import EditorSettings, SocketMap
-from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.sockets import socket_at
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration, Declarations
@@ -37,9 +30,16 @@ from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.editors.interface.items import Content, Layout
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.groups.graphs import End, INPUTS, Link, Node, OUTPUTS
+from rasm.nodes.interfaces.controls import controls, decode_controls, item_key, Part, replace_controls
+from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import value_types
+from rasm.nodes.settings.contents import EditorSettings, SocketMap
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import endpoints, links_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
+from rasm.nodes.trees.sockets import socket_at
 from rasm.rasters.color.processors import called
 from rasm.rasters.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed

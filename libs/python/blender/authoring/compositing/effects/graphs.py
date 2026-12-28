@@ -6,10 +6,6 @@ import bpy
 from expression import NOTHING, Ok, Option, option
 import msgspec
 import PyOpenColorIO
-from rasm.nodes.expressions.values import Expr, set_alpha
-from rasm.nodes.groups.definitions import group_input, NodeGroup
-from rasm.nodes.interfaces.controls import item_key, replace_controls
-from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 
 from rasm.addons.addon import Addon
 from rasm.compositing.color import transforms
@@ -22,6 +18,10 @@ from rasm.compositing.operations.blending import blended
 from rasm.compositing.operations.coordinates import PixelGrid, uv_mapped
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.ids.references import IdName
+from rasm.nodes.expressions.values import Expr, set_alpha
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.interfaces.controls import item_key, replace_controls
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.frames import Raster

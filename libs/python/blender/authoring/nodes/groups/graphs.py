@@ -13,12 +13,12 @@ import bpy
 from expression import Error, NOTHING, Nothing, Option, Some
 import msgspec
 import numpy
-from rasm.nodes.expressions.simplification import CHANNELS, fitted, input_shape, Inputs, shorter
-from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.settings.contents import Membered, Members, NodeContent
 
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
+from rasm.nodes.expressions.simplification import CHANNELS, fitted, input_shape, Inputs, shorter
+from rasm.nodes.expressions.values import Expr, Input
+from rasm.nodes.settings.contents import Membered, Members, NodeContent
 from rasm.nodes.trees.editing import node_class
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier

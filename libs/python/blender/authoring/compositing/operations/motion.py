@@ -8,10 +8,6 @@ from typing import Annotated, Final, Self
 import bpy
 from expression import Ok
 import msgspec
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
-from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.interfaces.panels import InterfacePanel
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.inputs import CompositorOwner, DerivedInputs, entry_values
@@ -22,7 +18,11 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, path_from_id
 from rasm.datablocks.rna.values import Value
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.interfaces.panels import InterfacePanel
 from rasm.nodes.interfaces.sockets import Socket
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.rasters.sampling.noise import SEED_BOUND
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Count, Identifier, NonNegative

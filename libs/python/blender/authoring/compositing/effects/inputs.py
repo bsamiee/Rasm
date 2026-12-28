@@ -8,9 +8,6 @@ from itertools import groupby
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
-from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.interfaces.panels import InterfacePanel
-from rasm.nodes.trees.keys import KeyedTree, runtime_properties
 from typing_extensions import TypeForm
 
 from rasm.addons.addon import Addon
@@ -19,8 +16,11 @@ from rasm.datablocks.rna.paths import rna, RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition, RnaOwner
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.menus import Choice, MenuItem
+from rasm.nodes.interfaces.panels import InterfacePanel
 from rasm.nodes.interfaces.sockets import Socket
+from rasm.nodes.trees.keys import KeyedTree, runtime_properties
 from rasm.nodes.trees.writes import written_member
 from rasm.records.faults import accumulated, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Identifier

@@ -5,9 +5,9 @@ from typing import Annotated
 
 import bpy
 import msgspec
-from rasm.nodes.groups.functions import node_group
 
 from rasm.addons.addon import Addon
+from rasm.nodes.groups.functions import node_group
 from rasm.nodes.trees.links import endpoints
 from rasm.testing.outcomes import settled
 

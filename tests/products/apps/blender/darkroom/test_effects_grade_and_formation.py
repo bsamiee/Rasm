@@ -11,7 +11,6 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
-from rasm.nodes.settings.curves import CurvePoints
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
@@ -22,6 +21,7 @@ from rasm.compositing.effects.records import Stage
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.blending import blended
 from rasm.datablocks.rna.values import Value
+from rasm.nodes.settings.curves import CurvePoints
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.faults import Reason

@@ -5,6 +5,7 @@ from typing import NotRequired, TYPE_CHECKING, TypedDict
 
 import bpy
 import msgspec
+
 from rasm.nodes.expressions.values import Input
 
 if TYPE_CHECKING:

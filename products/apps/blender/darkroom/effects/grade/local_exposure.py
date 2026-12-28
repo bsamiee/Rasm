@@ -5,14 +5,14 @@ from typing import Annotated, Final, override
 import bpy
 import msgspec
 import numpy
-from rasm.nodes.expressions.conditions import where
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.filters import bilateral
 from rasm.compositing.operations.masks import luminance
+from rasm.nodes.expressions.conditions import where
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.processors import GRAY
 from rasm.records.faults import Outcome

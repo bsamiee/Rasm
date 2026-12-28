@@ -12,9 +12,6 @@ import msgspec
 import numpy
 import OpenImageIO
 import PyOpenColorIO
-from rasm.nodes.expressions.conditions import menu_switch, switch
-from rasm.nodes.expressions.values import clamp, Expr, Input, mix, vector_math
-from rasm.nodes.settings.images import image_texture
 
 from rasm.addons.addon import Addon
 from rasm.compositing.color.transforms import space_item
@@ -30,7 +27,10 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.settings import ImageSettings
+from rasm.nodes.expressions.conditions import menu_switch, switch
+from rasm.nodes.expressions.values import clamp, Expr, Input, mix, vector_math
 from rasm.nodes.interfaces.sockets import Fixed, Socket
+from rasm.nodes.settings.images import image_texture
 from rasm.rasters.files.buffers import blue_noise_tpdf, Coding, Depth, IntegerDepth
 from rasm.rasters.files.formats import Format, Storage
 from rasm.rasters.files.images import ImageFile, read_file

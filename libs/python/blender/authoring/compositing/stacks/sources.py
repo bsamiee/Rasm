@@ -5,13 +5,13 @@ from functools import cache
 
 import bpy
 from expression import Ok
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.compositing.stacks.layers import Adjustment, LayerStack, NodeSource, RenderPass, StackLayer
 from rasm.compositing.stacks.recombination import Recombined
 from rasm.datablocks.rna.structs import bpy_type
 from rasm.nodes.trees.editing import new_group, new_node
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit

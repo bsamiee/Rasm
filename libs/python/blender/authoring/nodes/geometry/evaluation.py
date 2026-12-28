@@ -14,19 +14,19 @@ from expression.extra.result import catch
 import msgspec.structs
 import numpy
 from numpy.typing import ArrayLike, NDArray
-from rasm.nodes.expressions.values import Expr
-from rasm.nodes.geometry.attributes import store_named_attribute, STORED_ATTRIBUTES
-from rasm.nodes.groups.definitions import group_input, NodeGroup
-from rasm.nodes.groups.graphs import RESULT
-from rasm.nodes.interfaces.panels import Interface
-from rasm.nodes.interfaces.socket_types import base_socket
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.evaluation.geometry import attribute_values
 from rasm.datablocks.ids.ownership import Persistence
 from rasm.datablocks.rna.structs import struct_at
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.geometry.attributes import store_named_attribute, STORED_ATTRIBUTES
 from rasm.nodes.geometry.modifiers import attach_modifier
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.groups.graphs import RESULT
+from rasm.nodes.interfaces.panels import Interface
+from rasm.nodes.interfaces.socket_types import base_socket
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 

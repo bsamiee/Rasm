@@ -10,10 +10,6 @@ from expression import NOTHING, Option, Some
 from expression.extra.result import catch
 from mathutils import Color, Matrix, Vector
 import numpy
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
-from rasm.nodes.groups.functions import node_group
-from rasm.nodes.groups.graphs import Graph, OUTPUTS
-from rasm.nodes.interfaces.controls import item_key
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.dialogs import Popup
@@ -25,6 +21,10 @@ from rasm.datablocks.objects.creation import owned_object
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.rna.writes import written
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
+from rasm.nodes.groups.functions import node_group
+from rasm.nodes.groups.graphs import Graph, OUTPUTS
+from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import Fault, Outcome

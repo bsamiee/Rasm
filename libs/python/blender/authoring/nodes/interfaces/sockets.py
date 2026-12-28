@@ -12,10 +12,6 @@ from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.extra.result import catch
 import msgspec.structs
 import numpy
-from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.interfaces.socket_types import base_socket, declared_type, DefaultInput, StructureType
-from rasm.nodes.settings.contents import EditorSettings
-from rasm.nodes.trees.sockets import interface_sockets, socket_at
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdName
@@ -23,8 +19,12 @@ from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import bpy_type
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned
+from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.socket_types import base_socket, declared_type, DefaultInput, StructureType
+from rasm.nodes.settings.contents import EditorSettings
 from rasm.nodes.trees.editing import new_group, new_node
+from rasm.nodes.trees.sockets import interface_sockets, socket_at
 from rasm.nodes.trees.writes import writable_members
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier

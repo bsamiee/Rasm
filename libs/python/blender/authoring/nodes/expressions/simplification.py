@@ -8,9 +8,9 @@ import bpy
 import msgspec.structs
 import numpy
 from numpy.typing import NDArray
-from rasm.nodes.expressions.values import broadcast, combine_color, combine_xyz, Expr, Input, math, SCALAR_OPERANDS
 
 from rasm.datablocks.rna.values import Value
+from rasm.nodes.expressions.values import broadcast, combine_color, combine_xyz, Expr, Input, math, SCALAR_OPERANDS
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

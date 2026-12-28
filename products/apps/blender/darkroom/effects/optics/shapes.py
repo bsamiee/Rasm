@@ -8,10 +8,6 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok, Some
 import msgspec
-from rasm.nodes.expressions.conditions import menu_switch, switch
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, set_alpha, vector_math, vector_rotate
-from rasm.nodes.groups.functions import GroupFunction, node_group
-from rasm.nodes.settings.ramps import ColorRamp
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
@@ -42,9 +38,13 @@ from rasm.compositing.operations.shapes import (
     turned,
 )
 from rasm.datablocks.rna.enums import DescribedEnum
+from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.textures import MapRange, Noise
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, set_alpha, vector_math, vector_rotate
+from rasm.nodes.groups.functions import GroupFunction, node_group
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
+from rasm.nodes.settings.ramps import ColorRamp
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit

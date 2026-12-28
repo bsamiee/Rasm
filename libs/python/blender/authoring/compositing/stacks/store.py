@@ -11,10 +11,6 @@ from expression import NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import Seq, seq
 import msgspec
 import PyOpenColorIO
-from rasm.nodes.groups.definitions import NodeGroup
-from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.interfaces.items import ordered_items
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attached
@@ -35,7 +31,11 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned, written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.interfaces.items import ordered_items
 from rasm.nodes.trees.editing import new_group
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color import processors
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed

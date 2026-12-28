@@ -10,7 +10,6 @@ from typing import ClassVar
 import bpy
 from expression import Ok, Option, Some
 import msgspec
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration
@@ -26,6 +25,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier, Name
 from rasm.records.mappings import grouped

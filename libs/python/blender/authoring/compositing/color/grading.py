@@ -7,11 +7,11 @@ from typing import Annotated, ClassVar
 import bpy
 import msgspec
 import PyOpenColorIO
+
+from rasm.compositing.color.transforms import logarithmic, saturated
 from rasm.nodes.expressions.conditions import switch, where
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, vector_math
 from rasm.nodes.groups.functions import node_group
-
-from rasm.compositing.color.transforms import logarithmic, saturated
 from rasm.rasters.color.processors import GRAY, Stops
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative

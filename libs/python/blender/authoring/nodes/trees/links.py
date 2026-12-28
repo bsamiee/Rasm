@@ -9,10 +9,10 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option
 from expression.extra.result import catch
 import msgspec
-from rasm.nodes.interfaces.items import matched_items
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.writes import written
+from rasm.nodes.interfaces.items import matched_items
 from rasm.nodes.trees.editing import remove_item
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.transactions import commit, unwrap

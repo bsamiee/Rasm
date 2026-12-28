@@ -2,7 +2,6 @@
 
 import bpy
 from expression import Some
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.plugin import Extension
@@ -12,6 +11,7 @@ from rasm.compositing.panels.layer_commands import edit_layer
 from rasm.compositing.stacks.layers import LayerStack
 from rasm.compositing.stacks.store import LayerStackService
 from rasm.datablocks.operators import call_operator
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import endpoints
 from rasm.testing.bench import BenchmarkFixture, digest_bytes
 from rasm.testing.outcomes import settled

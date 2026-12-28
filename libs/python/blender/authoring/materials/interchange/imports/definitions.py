@@ -31,8 +31,6 @@ from msgspec import Struct
 from msgspec.structs import replace
 import numpy
 import PyOpenColorIO
-from rasm.nodes.expressions.values import broadcast, Expr, Input, math, mix, vector_math
-from rasm.nodes.settings.images import FileImage
 
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.units import length_scale
@@ -43,6 +41,8 @@ from rasm.materials.surfaces.closures import bsdf, conductor_bsdf
 from rasm.materials.surfaces.inputs import product, unit_factor
 from rasm.materials.surfaces.normals import displacement, uv_frame
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES, IMAGE_INTERPOLATION, image_texture
+from rasm.nodes.expressions.values import broadcast, Expr, Input, math, mix, vector_math
+from rasm.nodes.settings.images import FileImage
 from rasm.rasters.color.identifiers import named_space
 from rasm.rasters.color.processors import space_processor, WorkingSpace
 from rasm.records.faults import converted_value

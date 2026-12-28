@@ -2,11 +2,11 @@
 
 import bpy
 import numpy
+
+from rasm.addons.addon import Addon
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.geometry.attributes import named_attribute
 from rasm.nodes.geometry.evaluation import evaluate_fields
-
-from rasm.addons.addon import Addon
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

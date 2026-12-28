@@ -3,13 +3,13 @@
 from typing import Annotated
 
 import bpy
+
 from rasm.nodes.expressions.conditions import switch
 from rasm.nodes.expressions.matrices import combine_transform, invert_matrix, multiply_matrices, transform_direction, transform_point
 from rasm.nodes.expressions.values import boolean_math, clamp, Expr, Input, mix, vector_math
 from rasm.nodes.geometry.attributes import named_attribute, POSITION, store_named_attribute
-from rasm.nodes.groups.functions import node_group
-
 from rasm.nodes.geometry.queries import object_geometry, raycast, self_object_transform
+from rasm.nodes.groups.functions import node_group
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

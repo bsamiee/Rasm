@@ -12,9 +12,6 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 import msgspec.structs
-from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.settings.contents import NodeSettings, stamped_mark
-from rasm.nodes.trees.sockets import socket_at
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import OwnershipTag
@@ -27,6 +24,9 @@ from rasm.datablocks.rna.writes import differing
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.images import load_image
 from rasm.image_data.settings import ImageSettings
+from rasm.nodes.expressions.values import Expr, Input
+from rasm.nodes.settings.contents import NodeSettings, stamped_mark
+from rasm.nodes.trees.sockets import socket_at
 from rasm.nodes.trees.writes import applied_changes, written_member
 from rasm.records.faults import combined, Fault, Outcome
 from rasm.records.hashes import ContentHash

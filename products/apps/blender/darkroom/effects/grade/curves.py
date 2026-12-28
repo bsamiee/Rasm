@@ -9,9 +9,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.nodes.expressions.values import combine_color, Expr, Input, math
-from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.settings.curves import CurvePoints
 
 from rasm.addons.addon import Addon
 from rasm.compositing.color.curves import curve, mark_curves, periodic
@@ -21,7 +18,10 @@ from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.panels.viewers import READ
 from rasm.image_data.color.management import ColorspaceName
+from rasm.nodes.expressions.values import combine_color, Expr, Input, math
+from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Fixed
+from rasm.nodes.settings.curves import CurvePoints
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.processors import converted, lin_to_log
 from rasm.rasters.files.images import ImageFile

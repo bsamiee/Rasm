@@ -4,6 +4,7 @@ from typing import Annotated
 
 import bpy
 import msgspec
+
 from rasm.nodes.expressions.conditions import switch
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math
 from rasm.nodes.geometry.attributes import POSITION, store_named_attribute

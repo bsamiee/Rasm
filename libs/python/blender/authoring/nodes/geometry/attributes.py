@@ -8,6 +8,7 @@ import bpy
 from expression import Some
 import msgspec.structs
 import numpy
+
 from rasm.nodes.expressions.conditions import switch
 from rasm.nodes.expressions.values import Expr, Input, socket_type_of
 from rasm.nodes.expressions.zones import closure_zone, InputRecord, itemized, items, projected

@@ -8,16 +8,16 @@ import bpy
 from expression import NOTHING, Option
 import msgspec
 import PyOpenColorIO
-from rasm.nodes.expressions.conditions import menu_switch
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
-from rasm.nodes.groups.definitions import group_input
-from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE
 from rasm.compositing.effects.inputs import path_key, Step
 from rasm.compositing.operations.coordinates import FrameSpace, PixelGrid
+from rasm.nodes.expressions.conditions import menu_switch
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
+from rasm.nodes.groups.definitions import group_input
 from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.rasters.frames import Raster
 from rasm.records.faults import Outcome

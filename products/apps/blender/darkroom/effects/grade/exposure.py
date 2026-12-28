@@ -10,9 +10,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.nodes.expressions.values import Expr, Input, math
-from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -28,7 +25,10 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, path_from_id
 from rasm.nodes.expressions.textures import Noise
+from rasm.nodes.expressions.values import Expr, Input, math
+from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Socket
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.processors import Stops
 from rasm.rasters.files.images import ImageFile

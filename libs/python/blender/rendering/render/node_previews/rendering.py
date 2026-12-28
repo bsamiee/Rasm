@@ -10,10 +10,6 @@ from expression import NOTHING, Ok, option, Some
 from expression.extra.result import catch
 from mathutils import Vector
 import msgspec
-from rasm.nodes.expressions.values import Expr
-from rasm.nodes.groups.graphs import Graph
-from rasm.nodes.settings.contents import Members
-from rasm.nodes.trees.sockets import socket_at
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import BlenderReason, bpy_call
@@ -21,9 +17,13 @@ from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import assigned, written
 from rasm.materials.overrides import Clay, shaded
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.groups.graphs import Graph
+from rasm.nodes.settings.contents import Members
 from rasm.nodes.trees.editing import active_output, group_tree, new_node, set_group_tree, tree_of
 from rasm.nodes.trees.links import endpoints, new_link
 from rasm.nodes.trees.reconciliation import reconcile_tree
+from rasm.nodes.trees.sockets import socket_at
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.capture.results import intermediate
 from rasm.render.node_previews.targets import PreviewTarget, RenderKind

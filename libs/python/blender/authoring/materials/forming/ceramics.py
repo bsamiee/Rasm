@@ -5,12 +5,12 @@ from math import tau
 from typing import Annotated, override
 
 import msgspec
-from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
 
 from rasm.materials.forming.fields import allotted, bodies, deviate, gathered, patches, profile, ruggedness, strands
 from rasm.materials.forming.processes import Amount, Layer, Length, number, Offset, Process, Share, Substance, SurfaceState, Temperature
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.nodes.expressions.textures import WhiteNoise
+from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

@@ -4,12 +4,12 @@ from enum import auto
 from typing import Annotated
 
 import msgspec
-from rasm.nodes.expressions.conditions import menu_switches
-from rasm.nodes.expressions.values import Expr, Input
 
 from rasm.compositing.operations.motion import origin
 from rasm.compositing.operations.procedural import drawn, Gabor, Magic, Perlin, Voronoi, Wave, White
 from rasm.datablocks.rna.enums import DescribedEnum
+from rasm.nodes.expressions.conditions import menu_switches
+from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.rasters.sampling.noise import Seed
 

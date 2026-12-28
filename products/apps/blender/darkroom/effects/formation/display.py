@@ -10,7 +10,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.nodes.expressions.values import Expr, Input
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import Call, Operator
@@ -26,6 +25,7 @@ from rasm.compositing.panels.viewers import READ
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color.management import display_view, display_view_properties
+from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.analysis.metering import pq_peak
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS

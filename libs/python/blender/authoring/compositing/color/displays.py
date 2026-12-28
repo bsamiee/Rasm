@@ -8,7 +8,6 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Subscription
@@ -17,6 +16,7 @@ from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.writes import written
 from rasm.image_data.color.management import display_view
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.rasters.color.identifiers import named_space
 from rasm.rasters.color.processors import hdr, pq
 from rasm.rasters.color.viewing import DisplayView

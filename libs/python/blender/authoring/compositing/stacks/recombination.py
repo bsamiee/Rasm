@@ -7,13 +7,13 @@ from typing import Final, Self
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
+
+from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.lights.groups import LightGroupEdits
 from rasm.nodes.expressions.values import Expr, math, mix, set_alpha
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.panels import Interface, InterfacePanel
-
-from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.lights.groups import LightGroupEdits
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier

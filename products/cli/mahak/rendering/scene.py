@@ -17,7 +17,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
-from rasm.nodes.expressions.values import Expr, Input
 
 from rasm.datablocks.rna.structs import resolve_path
 from rasm.datablocks.rna.writes import assigned
@@ -31,6 +30,7 @@ from rasm.mahak.views.lights import Rig
 from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.nodes.expressions import values
+from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.trees.editing import emptied
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_oetf, xyz_to_oklab
 from rasm.rasters.files.buffers import by_rows

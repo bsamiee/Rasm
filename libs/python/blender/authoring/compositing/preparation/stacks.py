@@ -7,8 +7,6 @@ import itertools
 import bpy
 from expression import Error, Ok, Option, option, Some
 import msgspec
-from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.compositing.effects.camera_inputs import CameraFrame
 from rasm.compositing.effects.inputs import entered, restored
@@ -19,7 +17,9 @@ from rasm.compositing.stacks.layers import EFFECTS, LayerStack, OWNERSHIP, Rende
 from rasm.compositing.stacks.recombination import Recombined
 from rasm.compositing.stacks.store import LayerStackService, stacked_by
 from rasm.datablocks.ids.ownership import Persistence
+from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.trees.editing import new_group
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason

@@ -9,7 +9,6 @@ import bpy
 from expression import Ok, Option, option
 import msgspec
 import PyOpenColorIO
-from rasm.nodes.expressions.values import Expr, Input
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.file_browser import OpenFiles, SaveFile
@@ -26,6 +25,7 @@ from rasm.compositing.luts.files import reloaded
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import context_member
 from rasm.image_data.color.management import ColorspaceName
+from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.color.processors import bracketed, processor
 from rasm.rasters.files.luts import corrections

@@ -3,9 +3,9 @@
 from typing import Literal
 
 import bpy
-from rasm.nodes.expressions.values import Expr, Input, vector_math
 
 from rasm.materials.surfaces.closures import ports
+from rasm.nodes.expressions.values import Expr, Input, vector_math
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -10,9 +10,6 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Block
 import msgspec
 import PyOpenColorIO
-from rasm.nodes.groups.graphs import End, INPUTS, OUTPUTS
-from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.sockets import socket_at
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
@@ -36,8 +33,11 @@ from rasm.editors.interface.buttons import Button
 from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import AreaQuery
 from rasm.editors.screens.arrangements import EditorState
+from rasm.nodes.groups.graphs import End, INPUTS, OUTPUTS
 from rasm.nodes.trees.editing import new_node, remove_item
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import endpoints, links_of, new_link
+from rasm.nodes.trees.sockets import socket_at
 from rasm.rasters.color.processors import called
 from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.images import ImageFile

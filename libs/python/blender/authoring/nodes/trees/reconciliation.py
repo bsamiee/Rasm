@@ -11,13 +11,6 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-from rasm.nodes.expressions.values import Expr
-from rasm.nodes.groups.graphs import Graph, Link, Node, ZonePair
-from rasm.nodes.interfaces.items import DeclaredItems, is_zone, matched_items
-from rasm.nodes.interfaces.panels import Interface
-from rasm.nodes.settings.contents import NodeSettings
-from rasm.nodes.trees.interfaces import edited_interface
-from rasm.nodes.trees.keys import KeyedTree, NodeSockets
 
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.ids.blocks import copy_id, remove_ids
@@ -28,7 +21,14 @@ from rasm.datablocks.rna.structs import BpyStruct, owning_id
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, sequenced, written
 from rasm.nodes.errors import NodeReason
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.groups.graphs import Graph, Link, Node, ZonePair
+from rasm.nodes.interfaces.items import DeclaredItems, is_zone, matched_items
+from rasm.nodes.interfaces.panels import Interface
+from rasm.nodes.settings.contents import NodeSettings
 from rasm.nodes.trees.editing import group_tree, new_group, new_node, set_group_tree, tree_of
+from rasm.nodes.trees.interfaces import edited_interface
+from rasm.nodes.trees.keys import KeyedTree, NodeSockets
 from rasm.nodes.trees.layout import arrange_tree
 from rasm.nodes.trees.links import endpoints, links_of, preserve_links, reconcile_links, rerouted, SocketAddress, top_first
 from rasm.nodes.trees.matching import same_steps

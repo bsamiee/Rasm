@@ -11,8 +11,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
-from rasm.nodes.expressions.conditions import menu_switch, switch, where
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, vector_math
 
 from rasm.compositing.color.transforms import from_ycc, ycc
 from rasm.compositing.effects.camera_inputs import FRAME_SCALE
@@ -24,7 +22,9 @@ from rasm.compositing.operations.filters import blurred
 from rasm.compositing.operations.motion import Clock, origin
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions import array_api
+from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.textures import WhiteNoise
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, vector_math
 from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.arithmetic import gaussian
 from rasm.rasters.color.colorimetry import ycbcr_weights

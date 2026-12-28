@@ -9,14 +9,14 @@ import bpy
 from expression import NOTHING, Option, option, Some
 from expression.collections import seq
 import msgspec
-from rasm.nodes.expressions.values import Expr
-from rasm.nodes.groups.definitions import group_input, NodeGroup
-from rasm.nodes.interfaces.panels import Interface
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
 from rasm.datablocks.rna.conditions import Condition
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.interfaces.panels import Interface
 from rasm.records.faults import accumulated, Outcome
 from rasm.render.compositor_effects import add_effect, COLOR_INPUT, COLOR_RESULT, COMPOSITING, Enabled, keeping_active
 

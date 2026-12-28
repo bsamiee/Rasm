@@ -5,11 +5,11 @@ from typing import Annotated, override
 
 import bpy
 import msgspec
-from rasm.nodes.expressions.values import clamp, combine_color, combine_xyz, Expr, Input, math, mix, vector_math
 
 from rasm.materials.forming.fields import ruggedness
 from rasm.materials.forming.processes import Length, number, picked, Process, Share, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color
+from rasm.nodes.expressions.values import clamp, combine_color, combine_xyz, Expr, Input, math, mix, vector_math
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

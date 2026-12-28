@@ -5,11 +5,10 @@ from functools import reduce
 from itertools import accumulate, starmap
 from typing import Final
 
-from rasm.nodes.expressions.simplification import simplified
-from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
-
 from rasm.materials.surfaces.closures import Bsdf, bsdf_socket, stock_default
 from rasm.materials.surfaces.inputs import arithmetic, product
+from rasm.nodes.expressions.simplification import simplified
+from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

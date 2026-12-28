@@ -9,16 +9,16 @@ from typing import overload, override
 import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
+
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.nodes.expressions.conditions import menu_switch
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.groups.graphs import encode, Graph, INPUTS, Node, OUTPUTS
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.socket_types import StructureType
-from rasm.nodes.settings.contents import Members, NodeContent
-
-from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.nodes.interfaces.sockets import NodeInput, Socket
+from rasm.nodes.settings.contents import Members, NodeContent
 from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.reconciliation import in_edit, Reconciliation
 from rasm.records.faults import Outcome

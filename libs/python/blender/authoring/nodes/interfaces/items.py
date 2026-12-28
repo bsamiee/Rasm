@@ -13,8 +13,6 @@ import bpy
 from expression import Error, Option, try_downcast
 from expression.collections import seq
 import msgspec
-from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES, StructureType
-from rasm.nodes.settings.contents import ItemSettings, SocketMap
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import property_identifier
@@ -22,6 +20,8 @@ from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import definition_at, rna_definition
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned, differing
+from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES, StructureType
+from rasm.nodes.settings.contents import ItemSettings, SocketMap
 from rasm.nodes.trees.writes import recalled, remembered, writable_members
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier

@@ -7,14 +7,14 @@ from typing import Annotated, Final, TYPE_CHECKING, TypeGuard, TypeIs
 import bpy
 from expression import NOTHING, Option, Some
 import msgspec.structs
+
+from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.expressions.values import Expr, Input, socket_type_of
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.items import ItemCollection, SocketItem, SocketItems
 from rasm.nodes.interfaces.socket_types import StructureType
-from rasm.nodes.settings.contents import Members
-
-from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.interfaces.sockets import Fixed, Socket, takes_expression, value_types
+from rasm.nodes.settings.contents import Members
 from rasm.records.fields import Identifier
 
 if TYPE_CHECKING:

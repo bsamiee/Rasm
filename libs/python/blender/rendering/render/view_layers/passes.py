@@ -12,10 +12,6 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
-from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.groups.definitions import group_input, NodeGroup
-from rasm.nodes.interfaces.panels import Interface
-from rasm.nodes.trees.sockets import socket_at
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import call_operator
@@ -25,8 +21,12 @@ from rasm.datablocks.rna.paths import rna, RnaPath
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
+from rasm.nodes.expressions.values import Expr, Input
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.links import links_of
+from rasm.nodes.trees.sockets import socket_at
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier

@@ -9,14 +9,14 @@ from expression import NOTHING, Ok, Option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from rasm.nodes.expressions.values import Input
-from rasm.nodes.geometry.attributes import named_attribute, POSITION
-from rasm.nodes.geometry.evaluation import evaluate_fields
 
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import EffectScale, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.operations.motion import Clock
 from rasm.nodes.expressions.textures import Noise, Voronoi
+from rasm.nodes.expressions.values import Input
+from rasm.nodes.geometry.attributes import named_attribute, POSITION
+from rasm.nodes.geometry.evaluation import evaluate_fields
 from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.arithmetic import smoothstep
 from rasm.rasters.files.buffers import located, pixels

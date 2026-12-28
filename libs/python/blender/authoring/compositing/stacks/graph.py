@@ -12,14 +12,6 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Seq
 import msgspec
 import PyOpenColorIO
-from rasm.nodes.expressions.conditions import switch
-from rasm.nodes.expressions.values import Expr, math, set_alpha
-from rasm.nodes.groups.definitions import group_input, NodeGroup
-from rasm.nodes.groups.graphs import Graph, INPUTS, Node
-from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.interfaces.panels import Interface, InterfacePanel
-from rasm.nodes.interfaces.socket_types import DATA_TYPES
-from rasm.nodes.settings.contents import Members
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.camera_inputs import FRAME, FRAME_ASPECT, FRAME_SCALE
@@ -32,7 +24,15 @@ from rasm.compositing.operations.masks import KEY, luminance_group, mask_coverag
 from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, EFFECTS, LayerStack, NodeSource, OWNERSHIP, RenderPass, StackLayer, TITLE
 from rasm.compositing.stacks.recombination import Recombined, TermFilter
 from rasm.datablocks.rna.structs import bpy_type
+from rasm.nodes.expressions.conditions import switch
+from rasm.nodes.expressions.values import Expr, math, set_alpha
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.groups.graphs import Graph, INPUTS, Node
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
+from rasm.nodes.interfaces.socket_types import DATA_TYPES
 from rasm.nodes.interfaces.sockets import Socket
+from rasm.nodes.settings.contents import Members
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT

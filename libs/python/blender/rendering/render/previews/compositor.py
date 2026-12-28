@@ -12,10 +12,6 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from rasm.nodes.expressions.values import Expr
-from rasm.nodes.groups.definitions import NodeGroup
-from rasm.nodes.groups.graphs import Graph
-from rasm.nodes.interfaces.panels import Interface
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.inputs import inputs_of, restored
@@ -29,6 +25,10 @@ from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.pixels import write_pixels
 from rasm.image_data.settings import ImageSettings
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.groups.graphs import Graph
+from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.editing import set_group_tree
 from rasm.nodes.trees.traversal import nested

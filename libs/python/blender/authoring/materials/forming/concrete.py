@@ -3,12 +3,12 @@
 from typing import Annotated, override
 
 import msgspec
-from rasm.nodes.expressions.values import clamp, combine_xyz, Input, math, mix, positive, vector_math
 
 from rasm.materials.forming.fields import Courses, deviate, patches, profile, ruggedness
 from rasm.materials.forming.processes import Layer, Length, number, Offset, Place, Process, Share, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.nodes.expressions.textures import WhiteNoise
+from rasm.nodes.expressions.values import clamp, combine_xyz, Input, math, mix, positive, vector_math
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

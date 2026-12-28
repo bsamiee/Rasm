@@ -3,6 +3,7 @@
 from typing import Literal
 
 import bpy
+
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.socket_types import DATA_TYPES
 

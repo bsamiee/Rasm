@@ -16,7 +16,6 @@ from mathutils import Color
 import msgspec
 import numpy
 import PyOpenColorIO
-from rasm.nodes.expressions.values import Expr, Input, math, vector_math
 
 from rasm.image_data.settings import ImageSettings
 from rasm.materials.surfaces.anisotropy import aspect_fit, geometry_normal, lobe_inputs, Orientation
@@ -25,6 +24,7 @@ from rasm.materials.surfaces.inputs import arithmetic, given, product, unit_fact
 from rasm.materials.surfaces.layers import layered, mix_fields, mix_terms
 from rasm.materials.surfaces.normals import bump, displacement, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_fields, ImagePlane, ImageSource
+from rasm.nodes.expressions.values import Expr, Input, math, vector_math
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, completed, Outcome
 from rasm.records.files import remove_file

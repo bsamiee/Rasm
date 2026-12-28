@@ -7,11 +7,11 @@ from statistics import NormalDist
 from typing import Annotated, override
 
 import msgspec
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
 
 from rasm.materials.forming.fields import patches, resolved, ruggedness, strands
 from rasm.materials.forming.processes import Amount, Angle, chosen, Length, number, Offset, Place, Process, Share, Substance, SurfaceState
 from rasm.nodes.expressions.textures import Voronoi, WhiteNoise
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
 from rasm.nodes.interfaces.sockets import Fixed
 
 # --- [TYPES] ----------------------------------------------------------------------------

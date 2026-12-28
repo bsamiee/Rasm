@@ -9,20 +9,20 @@ from typing import Literal, Self, TYPE_CHECKING
 import bpy
 from expression import Error, NOTHING, Ok, Option, option
 import msgspec
-from rasm.nodes.interfaces.items import is_zone, SocketItems
-from rasm.nodes.interfaces.panels import Side
-from rasm.nodes.settings.contents import EditorSettings, ItemSettings, NodeContent, SocketMap
-from rasm.nodes.settings.curves import CurvePoints
-from rasm.nodes.settings.ramps import ColorRamp
-from rasm.nodes.trees.sockets import interface_of, interface_sockets, socket_index
 
 from rasm.datablocks.ids.ownership import OwnershipTag, property_identifier
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, struct_at
 from rasm.datablocks.rna.values import Value
+from rasm.nodes.interfaces.items import is_zone, SocketItems
+from rasm.nodes.interfaces.panels import Side
+from rasm.nodes.settings.contents import EditorSettings, ItemSettings, NodeContent, SocketMap
+from rasm.nodes.settings.curves import CurvePoints
+from rasm.nodes.settings.ramps import ColorRamp
 from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.links import SocketAddress
+from rasm.nodes.trees.sockets import interface_of, interface_sockets, socket_index
 from rasm.nodes.trees.writes import recalled, written_member
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier

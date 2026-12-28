@@ -10,7 +10,6 @@ from typing import ClassVar, Literal, Self
 
 import bpy
 import msgspec
-from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, vector_math
 
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.image_data.images import udim_path
@@ -18,6 +17,7 @@ from rasm.image_data.settings import ImageSettings
 from rasm.materials.surfaces.closures import bsdf, bsdf_inputs, openpbr_role
 from rasm.materials.surfaces.normals import bump, displacement, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_texture, ImagePlane, ImageSource
+from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, vector_math
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Finite, Unit
 from rasm.records.structs import Case

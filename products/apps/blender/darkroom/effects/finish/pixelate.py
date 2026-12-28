@@ -6,8 +6,6 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok
 import msgspec
-from rasm.nodes.expressions.conditions import menu_switch
-from rasm.nodes.expressions.values import Expr, Input, math, vector_math
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
@@ -17,7 +15,9 @@ from rasm.compositing.operations.filters import block_mean
 from rasm.compositing.operations.motion import Clock, origin
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import DescribedEnum
+from rasm.nodes.expressions.conditions import menu_switch
 from rasm.nodes.expressions.textures import Voronoi
+from rasm.nodes.expressions.values import Expr, Input, math, vector_math
 from rasm.nodes.interfaces.sockets import Fixed, NodeInput
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome

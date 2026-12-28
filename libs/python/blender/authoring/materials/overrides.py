@@ -11,7 +11,6 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 import msgspec
-from rasm.nodes.expressions.values import Expr, Input
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import BlenderReason
@@ -27,6 +26,7 @@ from rasm.materials.surfaces.closures import bsdf
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.materials.texture_maps.sampling import image_texture
 from rasm.materials.texture_maps.sets import Textured
+from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.fields import NonNegative, Unit

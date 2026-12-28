@@ -3,6 +3,7 @@
 from typing import Literal, TYPE_CHECKING
 
 import bpy
+
 from rasm.nodes.expressions.matrices import multiply_matrices
 from rasm.nodes.expressions.values import Expr, Input, SCALAR_SOCKETS, socket_type_of, vector_math
 from rasm.nodes.geometry.attributes import attribute_type, STORED_ATTRIBUTES

@@ -5,11 +5,11 @@ from math import tau
 from typing import Annotated
 
 import msgspec
-from rasm.nodes.expressions.conditions import menu_switches, switch
-from rasm.nodes.expressions.values import Expr, Input, math
 
 from rasm.compositing.operations.motion import Clock
 from rasm.nodes.expressions import array_api
+from rasm.nodes.expressions.conditions import menu_switches, switch
+from rasm.nodes.expressions.values import Expr, Input, math
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.rasters.arithmetic import periodic
 

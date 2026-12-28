@@ -7,11 +7,11 @@ from typing import Final, Literal
 
 import bpy
 from expression import NOTHING, Option, Some
-from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.groups.graphs import Graph, OUTPUTS
 
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.materials.surfaces.closures import ports
+from rasm.nodes.expressions.values import Expr, Input
+from rasm.nodes.groups.graphs import Graph, OUTPUTS
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import combined, Outcome

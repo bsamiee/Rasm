@@ -4,12 +4,12 @@ from typing import Annotated
 
 import bpy
 import msgspec
-from rasm.nodes.expressions.conditions import switch
-from rasm.nodes.expressions.matrices import invert_matrix, project_point
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
 
 from rasm.compositing.operations.coordinates import FrameSpace, uv_mapped
 from rasm.compositing.operations.optics import camera_info
+from rasm.nodes.expressions.conditions import switch
+from rasm.nodes.expressions.matrices import invert_matrix, project_point
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
 from rasm.nodes.interfaces.sockets import NodeInput
 
 # --- [TYPES] ----------------------------------------------------------------------------

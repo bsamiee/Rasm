@@ -8,7 +8,6 @@ from typing import Annotated, ClassVar, Final, Self
 import bpy
 from expression import NOTHING, Option, Some
 import msgspec
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
@@ -21,6 +20,7 @@ from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.editors.interface.buttons import Button
 from rasm.editors.interface.items import Content, Layout
 from rasm.editors.interface.panels import Panel
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT, Enabled

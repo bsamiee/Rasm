@@ -8,10 +8,10 @@ from typing import Final
 
 import bpy
 import msgspec
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import endpoints
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.mappings import grouped

@@ -8,14 +8,14 @@ from types import MappingProxyType
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
-from rasm.nodes.groups.definitions import NodeGroup
-from rasm.nodes.settings.contents import EditorSettings
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.datablocks.rna.structs import owning_id
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.settings.contents import EditorSettings
 from rasm.nodes.trees.editing import new_group_node
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.layout import LOCATION
 from rasm.nodes.trees.links import endpoints, links_of, set_links, SocketAddress, top_first
 from rasm.nodes.trees.writes import applied_changes, written_member

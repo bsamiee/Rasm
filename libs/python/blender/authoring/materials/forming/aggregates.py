@@ -6,11 +6,11 @@ from typing import Annotated, Final, override
 
 import bpy
 import msgspec
-from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, positive, vector_math
 
 from rasm.materials.forming.fields import bodies, cracked, gathered, packed, patches, profile, ruggedness
 from rasm.materials.forming.processes import Amount, Layer, Length, number, Process, Share, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color, Ior
+from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, positive, vector_math
 from rasm.nodes.interfaces.sockets import Fixed
 
 # --- [VALUES] ---------------------------------------------------------------------------

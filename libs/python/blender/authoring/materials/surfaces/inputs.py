@@ -5,6 +5,7 @@ from typing import Annotated, overload, TYPE_CHECKING
 
 import bpy
 import msgspec
+
 from rasm.nodes.expressions.simplification import simplified
 from rasm.nodes.expressions.values import clamp, elementwise, Expr, Input
 

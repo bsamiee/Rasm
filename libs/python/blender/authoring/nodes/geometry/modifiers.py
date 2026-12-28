@@ -9,14 +9,14 @@ from typing import TYPE_CHECKING
 import bpy
 from expression import NOTHING, Option, Some
 from expression.extra.result import catch
-from rasm.nodes.groups.definitions import NodeGroup
-from rasm.nodes.settings.contents import EditorSettings
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.values import Scalar, Value
 from rasm.datablocks.rna.writes import written
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.settings.contents import EditorSettings
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.faults import Fault, Outcome, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit

@@ -10,7 +10,6 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
-from rasm.nodes.groups.graphs import Graph
 
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Chord, Keymap
@@ -34,6 +33,7 @@ from rasm.editors.interface.panels import Panel
 from rasm.editors.interface.properties import Property
 from rasm.image_data.color.management import display_view
 from rasm.image_data.images import load_image
+from rasm.nodes.groups.graphs import Graph
 from rasm.rasters.files.formats import Format, Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason

@@ -7,13 +7,13 @@ from typing import Literal, override, TYPE_CHECKING
 import bpy
 from expression import Some
 import msgspec
-from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.settings.contents import EditorSettings
 
 from rasm.datablocks.rna.availability import find_struct
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
+from rasm.nodes.expressions.values import Expr, Input
+from rasm.nodes.settings.contents import EditorSettings
 from rasm.records.faults import Outcome
 from rasm.records.fields import Unit
 

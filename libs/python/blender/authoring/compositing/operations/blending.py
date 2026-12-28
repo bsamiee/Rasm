@@ -7,16 +7,16 @@ import bpy
 import msgspec
 import psdtags
 import PyOpenColorIO
-from rasm.nodes.expressions.conditions import menu_switch, switch
-from rasm.nodes.expressions.values import Expr, Input, mix, set_alpha
-from rasm.nodes.groups.definitions import group_input, NodeGroup
-from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 
 from rasm.compositing.color.transforms import straight
 from rasm.compositing.operations.masks import input_socket, mask_coverage, masked
 from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.nodes.expressions.conditions import menu_switch, switch
+from rasm.nodes.expressions.values import Expr, Input, mix, set_alpha
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.menus import MenuItems
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier

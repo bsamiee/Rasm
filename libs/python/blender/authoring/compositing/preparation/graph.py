@@ -12,12 +12,6 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
-from rasm.nodes.expressions.values import combine_color, Expr, vector_math
-from rasm.nodes.groups.definitions import group_input, NodeGroup
-from rasm.nodes.groups.graphs import INPUTS
-from rasm.nodes.interfaces.panels import Interface
-from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.sockets import socket_at
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.camera_inputs import CameraFrame
@@ -33,8 +27,14 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.restoration import temporary
+from rasm.nodes.expressions.values import combine_color, Expr, vector_math
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.groups.graphs import INPUTS
+from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.trees.editing import group_tree, new_node, set_group_tree
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import endpoints, links_of, new_link
+from rasm.nodes.trees.sockets import socket_at
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.color.processors import color_space
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason

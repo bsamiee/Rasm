@@ -11,14 +11,14 @@ from expression import Error, Ok, Some
 from expression.collections import seq
 from MaterialX.PyMaterialXCore import Document, Node
 from msgspec import Struct
-from rasm.nodes.expressions.values import Expr
-from rasm.nodes.settings.images import FileImage
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.materials.interchange.imports.definitions import Definitions, Instance
 from rasm.materials.interchange.imports.operations import PortValue
 from rasm.materials.surfaces.outputs import install_surface
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.settings.images import FileImage
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.layout import arrange_tree
 from rasm.records.faults import accumulated, converted_value, Fault, Faults, Outcome, Reason

@@ -9,7 +9,6 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import Call, Operator
@@ -37,6 +36,7 @@ from rasm.lights.worlds.backdrops import active_slots, Backdrop, BackdropSource,
 from rasm.lights.worlds.clouds import cloud_density, CLOUD_MATERIAL, CLOUD_MESH, CLOUD_OBJECT, cloud_place
 from rasm.lights.worlds.shaders import world_graph
 from rasm.nodes.trees.editing import emptied, tree_of
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import accumulated, Fault, Outcome
 from rasm.records.history import Retention

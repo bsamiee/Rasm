@@ -10,16 +10,16 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option
 import numpy
 import PyOpenColorIO
+
+from rasm.datablocks.rna.values import Value
+from rasm.image_data.color.management import display_view_properties, EmulationMode
 from rasm.nodes.expressions.conditions import compare, where
 from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, invert_matrix, multiply_matrices, transform_direction
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, set_alpha, vector_math
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.interfaces.panels import Interface
-from rasm.nodes.settings.contents import Members
-
-from rasm.datablocks.rna.values import Value
-from rasm.image_data.color.management import display_view_properties, EmulationMode
 from rasm.nodes.interfaces.sockets import Socket
+from rasm.nodes.settings.contents import Members
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
 from rasm.rasters.color.processors import lin_to_log, luma, processor
 from rasm.rasters.color.viewing import DisplayView

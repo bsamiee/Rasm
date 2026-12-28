@@ -12,8 +12,6 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Block, seq
 import msgspec
 import PyOpenColorIO
-from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
@@ -49,6 +47,8 @@ from rasm.editors.interface.presets import PresetList
 from rasm.editors.interface.properties import icon_view, Property
 from rasm.editors.theme import CLEAR
 from rasm.image_data.color.management import display_view
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.rasters.color import processors
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Depth

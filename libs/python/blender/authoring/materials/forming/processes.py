@@ -11,16 +11,16 @@ from typing import Annotated, get_type_hints, override, Self
 
 import bpy
 import msgspec
-from rasm.nodes.expressions.conditions import menu_switches
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, positive, vector_math
-from rasm.nodes.groups.functions import GroupFunction, node_group
-from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
 
 from rasm.materials.forming.fields import profile, resolved
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.materials.surfaces.normals import shading_vector, uv_frame
 from rasm.nodes.expressions.bundles import combine_bundle, separate_bundle
+from rasm.nodes.expressions.conditions import menu_switches
 from rasm.nodes.expressions.textures import WhiteNoise
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, positive, vector_math
+from rasm.nodes.groups.functions import GroupFunction, node_group
+from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
 from rasm.nodes.interfaces.menus import MenuItem
 
 # --- [TYPES] ----------------------------------------------------------------------------

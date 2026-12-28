@@ -8,17 +8,17 @@ from types import MappingProxyType
 import bpy
 from expression import Error, Ok, Some
 import msgspec
-from rasm.nodes.interfaces.panels import Interface, InterfacePanel
-from rasm.nodes.settings.contents import EditorSettings
-from rasm.nodes.trees.keys import Address, InterfaceItem, KeyedTree
-from rasm.nodes.trees.sockets import interface_of
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, written
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.sockets import Socket
+from rasm.nodes.settings.contents import EditorSettings
+from rasm.nodes.trees.keys import Address, InterfaceItem, KeyedTree
+from rasm.nodes.trees.sockets import interface_of
 from rasm.nodes.trees.writes import applied_changes, remembered, writable_members
 from rasm.records.faults import accumulated, completed, Fault, Outcome, typed
 from rasm.records.fields import Identifier

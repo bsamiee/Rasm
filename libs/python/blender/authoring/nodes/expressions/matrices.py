@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from functools import reduce
 
 import bpy
+
 from rasm.nodes.expressions.values import Expr, Input
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

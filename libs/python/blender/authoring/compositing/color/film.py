@@ -6,11 +6,11 @@ from typing import Annotated, Final, Self
 import bpy
 import msgspec
 import numpy
+
+from rasm.compositing.color.transforms import AXES, extreme
 from rasm.nodes.expressions.matrices import combine_matrix, invert_matrix, transform_direction
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
 from rasm.nodes.groups.functions import node_group
-
-from rasm.compositing.color.transforms import AXES, extreme
 from rasm.rasters.color.film import Film
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Unit

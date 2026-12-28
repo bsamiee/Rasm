@@ -4,9 +4,9 @@ from typing import Annotated
 
 import bpy
 import msgspec
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input
 
 from rasm.compositing.operations.coordinates import Border, extended, FrameSpace
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input
 from rasm.nodes.interfaces.sockets import NodeInput
 
 # --- [TYPES] ----------------------------------------------------------------------------

@@ -13,10 +13,6 @@ import numpy
 from numpy.typing import ArrayLike, NDArray
 import OpenImageIO
 import PyOpenColorIO
-from rasm.nodes.geometry.attributes import named_attribute, POSITION
-from rasm.nodes.geometry.evaluation import evaluate_fields
-from rasm.nodes.interfaces.controls import decode_controls, item_key
-from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 import scipy
 from scipy.sparse import csr_array
 from scipy.spatial import cKDTree
@@ -31,6 +27,10 @@ from rasm.compositing.operations.optics import IRIS
 from rasm.compositing.operations.procedural import based, bases, Basis, drawn, Perlin, Voronoi
 from rasm.image_data.color.management import working_space
 from rasm.nodes.expressions.textures import Noise
+from rasm.nodes.geometry.attributes import named_attribute, POSITION
+from rasm.nodes.geometry.evaluation import evaluate_fields
+from rasm.nodes.interfaces.controls import decode_controls, item_key
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.rasters.arithmetic import ARRAYS
 from rasm.rasters.camera.apertures import Aperture
 from rasm.rasters.camera.lenses import fringed

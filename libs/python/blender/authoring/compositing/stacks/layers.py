@@ -10,13 +10,13 @@ from typing import Final, final, Self
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
-from rasm.nodes.interfaces.controls import item_key
 
 from rasm.compositing.effects.entries import Pinned, StackEnd, Toward
 from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.operations.blending import Blend
 from rasm.compositing.stacks.recombination import Recombined
 from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.nodes.interfaces.controls import item_key
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.lenses import Lens

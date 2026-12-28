@@ -7,12 +7,12 @@ from typing import Annotated
 import bpy
 import msgspec
 import PyOpenColorIO
-from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
-from rasm.nodes.groups.definitions import NodeGroup
 
 from rasm.compositing.operations.emission import Gradient, Incandescence, Tint
 from rasm.compositing.operations.masks import LUMINANCE, luminance_group
 from rasm.datablocks.rna.enums import DescribedEnum
+from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
+from rasm.nodes.groups.definitions import NodeGroup
 from rasm.rasters.color.processors import Stops
 from rasm.records.faults import Outcome
 from rasm.render.compositor_effects import COLOR_INPUT

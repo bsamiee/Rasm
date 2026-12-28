@@ -6,7 +6,6 @@ from typing import Annotated
 import bpy
 from expression import NOTHING, Ok, Some
 import pytest
-from rasm.nodes.interfaces.controls import item_key
 
 from rasm.blender_host.addons import Registered
 from rasm.compositing.effects.camera_inputs import FRAME_METERS
@@ -22,6 +21,7 @@ from rasm.compositing.stacks.layers import Adjustment, Edit, LayerStack, RenderP
 from rasm.compositing.stacks.registration import LayerStacks
 from rasm.datablocks.rna.units import parse_length
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.records.faults import Reason
 from rasm.render.compositor_effects import Enabled

@@ -9,9 +9,6 @@ from typing import Annotated, Final, Literal
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, set_alpha
-from rasm.nodes.groups.definitions import NodeGroup
-from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES
 
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.ids.references import IdName
@@ -20,6 +17,9 @@ from rasm.datablocks.rna.enums import enum_flag, enum_items
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import PropertyCollection
 from rasm.datablocks.rna.values import Value
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, set_alpha
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash

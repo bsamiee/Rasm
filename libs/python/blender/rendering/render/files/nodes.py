@@ -11,8 +11,6 @@ from expression import Error, Ok, Option, option, try_downcast
 from expression.collections import seq
 from idprop.types import IDPropertyGroup
 import msgspec
-from rasm.nodes.interfaces.items import ordered_items
-from rasm.nodes.settings.contents import ItemSettings, SocketMap
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import property_identifier
@@ -20,6 +18,8 @@ from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned, differing
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.nodes.interfaces.items import ordered_items
+from rasm.nodes.settings.contents import ItemSettings, SocketMap
 from rasm.nodes.trees.links import links_of, set_links, SocketAddress, top_first
 from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Identifier

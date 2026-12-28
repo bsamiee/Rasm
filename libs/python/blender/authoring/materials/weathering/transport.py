@@ -6,16 +6,16 @@ from typing import Annotated
 
 import bpy
 import msgspec.structs
+
+from rasm.materials.weathering.events import Contents, Crossing, Exposed, Fate, Load, Packet, Stored, ZERO
 from rasm.nodes.expressions.conditions import compare, switch
 from rasm.nodes.expressions.matrices import combine_transform, invert_matrix, multiply_matrices, transform_direction
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, float_to_integer, Input, integer_math, math, positive, vector_math
 from rasm.nodes.expressions.zones import mapped, repeat_zone, simulation_zone
 from rasm.nodes.geometry.attributes import capture_attribute, evaluate_at_index, INDEX, POSITION
-from rasm.nodes.groups.functions import node_group
-
-from rasm.materials.weathering.events import Contents, Crossing, Exposed, Fate, Load, Packet, Stored, ZERO
 from rasm.nodes.geometry.meshes import accumulate_field, domain_size, EdgeFaces, face_corner_sum, face_of_corner, join_geometry, mesh_to_points, next_edge_value, sum_points_on_faces
 from rasm.nodes.geometry.queries import sample_index, self_object_transform
+from rasm.nodes.groups.functions import node_group
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

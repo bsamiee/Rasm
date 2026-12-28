@@ -9,23 +9,23 @@ from itertools import chain
 import bpy
 from expression import Error, Ok, option, Some
 import numpy
-from rasm.nodes.expressions.values import combine_xyz, Input, socket_type_of
-from rasm.nodes.groups.definitions import group_input, NodeGroup
-from rasm.nodes.groups.graphs import RESULT
-from rasm.nodes.interfaces.panels import Interface
-from rasm.nodes.interfaces.socket_types import base_socket
-from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.sockets import socket_index
 
 from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.rna.structs import path_from_id, struct_at
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.restoration import temporary
 from rasm.materials.baking.passes import Channel, Closures, Displacement, Normals, ShaderField, Signal
+from rasm.nodes.expressions.values import combine_xyz, Input, socket_type_of
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.groups.graphs import RESULT
+from rasm.nodes.interfaces.panels import Interface
+from rasm.nodes.interfaces.socket_types import base_socket
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.editing import new_group, new_node, set_group_tree
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import links_of, new_link
 from rasm.nodes.trees.reconciliation import reconcile_tree
+from rasm.nodes.trees.sockets import socket_index
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.transactions import remove_on_exit
 

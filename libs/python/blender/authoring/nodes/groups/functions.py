@@ -13,17 +13,17 @@ from typing import get_type_hints, Protocol, TypeIs
 import bpy
 from expression import Error, Ok, Some
 import msgspec
+
+from rasm.datablocks.ids.references import IdName
+from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.values import Expr, Input, socket_type_of
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.groups.graphs import encode, RESULT
 from rasm.nodes.interfaces.controls import item_key, Part, parts
-from rasm.nodes.interfaces.panels import shown
-from rasm.nodes.settings.contents import Members, NodeContent
-
-from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.rna.values import Value
 from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.panels import shown
 from rasm.nodes.interfaces.sockets import Socket, takes_expression
+from rasm.nodes.settings.contents import Members, NodeContent
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
 

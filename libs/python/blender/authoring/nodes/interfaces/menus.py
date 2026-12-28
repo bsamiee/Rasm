@@ -10,14 +10,14 @@ from typing import get_args, override, Self, TypeAliasType
 import bpy
 from expression import Option, option
 import msgspec
-from rasm.nodes.interfaces.items import DeclaredItems, Item, ItemCollection, NodeItems
-from rasm.nodes.interfaces.socket_types import StructureType
-from rasm.nodes.trees.sockets import socket_at
 
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing
+from rasm.nodes.interfaces.items import DeclaredItems, Item, ItemCollection, NodeItems
+from rasm.nodes.interfaces.socket_types import StructureType
+from rasm.nodes.trees.sockets import socket_at
 from rasm.nodes.trees.writes import written_member
 from rasm.records.faults import combined, Outcome, typed
 from rasm.records.names import label

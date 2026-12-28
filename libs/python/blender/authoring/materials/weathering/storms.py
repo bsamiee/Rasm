@@ -4,15 +4,15 @@ from typing import Annotated
 
 import bpy
 import msgspec
-from rasm.nodes.expressions.matrices import combine_transform, invert_matrix, transform_direction, transform_point
-from rasm.nodes.expressions.values import boolean_math, Expr, Input, math, positive, vector_math
-from rasm.nodes.geometry.attributes import POSITION
-from rasm.nodes.groups.functions import node_group
 
 from rasm.materials.weathering.events import Exposed
 from rasm.materials.weathering.transport import Exposure, Flow, Pores, simulate, Solute, transport, Wetting
+from rasm.nodes.expressions.matrices import combine_transform, invert_matrix, transform_direction, transform_point
+from rasm.nodes.expressions.values import boolean_math, Expr, Input, math, positive, vector_math
+from rasm.nodes.geometry.attributes import POSITION
 from rasm.nodes.geometry.meshes import join_geometry
 from rasm.nodes.geometry.queries import object_geometry, raycast, self_object_transform, transform_geometry
+from rasm.nodes.groups.functions import node_group
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

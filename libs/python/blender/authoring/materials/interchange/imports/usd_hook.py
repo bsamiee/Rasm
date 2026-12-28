@@ -9,7 +9,6 @@ from typing import Final, override, Protocol
 import bpy
 from expression import Error, Ok, Option
 from expression.collections import seq
-from rasm.nodes.settings.images import FileImage
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import bpy_call
@@ -18,6 +17,7 @@ from rasm.materials.interchange.bindings import ar, shade, usd
 from rasm.materials.interchange.imports.definitions import Definitions
 from rasm.materials.interchange.imports.materials import install_material, MaterialPlan
 from rasm.materials.interchange.imports.usd_graphs import material_plans
+from rasm.nodes.settings.images import FileImage
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.textures.errors import MaterialXError
 

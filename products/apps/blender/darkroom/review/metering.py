@@ -5,7 +5,6 @@ from typing import Final
 
 import bpy
 from expression import option
-from rasm.nodes.interfaces.controls import item_key
 
 from rasm.addons.keymaps import Chord, MouseButton
 from rasm.addons.operators.operator import Call, Operator
@@ -20,6 +19,7 @@ from rasm.editors.interface.panels import Panel
 from rasm.editors.interface.text import Label
 from rasm.editors.interface.tools import Tool, Toolbar
 from rasm.editors.rectangles import Rect
+from rasm.nodes.interfaces.controls import item_key
 from rasm.records.faults import Fault, Outcome, Reason
 
 from ..catalog import effect_chain

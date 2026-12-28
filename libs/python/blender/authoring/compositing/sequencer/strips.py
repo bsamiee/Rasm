@@ -13,8 +13,6 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
-from rasm.nodes.groups.definitions import NodeGroup
-from rasm.nodes.interfaces.controls import item_key
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
@@ -38,6 +36,8 @@ from rasm.datablocks.rna.writes import written
 from rasm.editors.interface.buttons import Button
 from rasm.editors.interface.menus import Append, Menu
 from rasm.editors.screens.arrangements import EditorState
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.rasters.color.processors import called
 from rasm.records.faults import combined, Fault, Outcome, Reason, typed

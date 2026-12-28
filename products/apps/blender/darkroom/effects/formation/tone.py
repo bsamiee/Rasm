@@ -14,9 +14,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.nodes.expressions.conditions import menu_switch
-from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.interfaces.controls import item_key
 
 from rasm.addons.addon import Addon
 from rasm.compositing.color import tone_curves
@@ -27,6 +24,9 @@ from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.panels.viewers import READ
 from rasm.image_data.color.management import ColorspaceName
+from rasm.nodes.expressions.conditions import menu_switch
+from rasm.nodes.expressions.values import Expr, Input
+from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed, NodeInput
 from rasm.rasters.analysis.metering import Extent, Samples

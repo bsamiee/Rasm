@@ -12,8 +12,6 @@ from expression import Ok, option, Some
 from expression.collections import Block
 from expression.extra.result import catch
 import msgspec
-from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.dialogs import Popup
@@ -36,7 +34,9 @@ from rasm.datablocks.rna.structs import bpy_type, BpyStruct, context_member
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.images import load_image
+from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.trees.editing import new_node, set_group_tree
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.lenses import Lens

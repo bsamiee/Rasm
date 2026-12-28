@@ -10,7 +10,6 @@ from typing import ClassVar, override, Self, TYPE_CHECKING
 import bpy
 from expression import Ok, Option, Some
 import msgspec.structs
-from rasm.nodes.interfaces.socket_types import StructureType
 
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.rna.availability import find_struct
@@ -18,6 +17,7 @@ from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.nodes.interfaces.socket_types import StructureType
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.mappings import grouped

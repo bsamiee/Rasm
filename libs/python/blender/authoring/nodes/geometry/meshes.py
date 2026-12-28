@@ -6,11 +6,11 @@ from typing import Final, Literal, TYPE_CHECKING
 
 import bpy
 import msgspec
+
 from rasm.nodes.expressions.conditions import compare
 from rasm.nodes.expressions.values import boolean_math, Expr, Input, integer_math, socket_type_of
 from rasm.nodes.expressions.zones import InputRecord, mapped
 from rasm.nodes.geometry.attributes import attribute_type, capture_attribute, evaluate_at_index, INDEX
-
 from rasm.nodes.geometry.queries import sample_index
 
 if TYPE_CHECKING:

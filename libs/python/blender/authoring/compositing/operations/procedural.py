@@ -6,17 +6,17 @@ from typing import Annotated, Final, get_args
 
 import bpy
 import msgspec
-from rasm.nodes.expressions.conditions import menu_switches, switch
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
-from rasm.nodes.interfaces.controls import controls, decode_controls, item_key, replace_controls
-from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import chosen, path_key, Step
 from rasm.compositing.operations.motion import origin
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions import textures
+from rasm.nodes.expressions.conditions import menu_switches, switch
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
+from rasm.nodes.interfaces.controls import controls, decode_controls, item_key, replace_controls
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Identifier, Positive

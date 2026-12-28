@@ -3,13 +3,13 @@
 from math import sqrt
 
 import bpy
-from rasm.nodes.expressions.conditions import switch
-from rasm.nodes.expressions.matrices import separate_matrix
-from rasm.nodes.expressions.values import Expr, Input, math, positive, vector_math
 
 from rasm.compositing.operations.coordinates import PixelGrid, uv_mapped
 from rasm.compositing.operations.filters import filtered
 from rasm.compositing.operations.optics import camera_info
+from rasm.nodes.expressions.conditions import switch
+from rasm.nodes.expressions.matrices import separate_matrix
+from rasm.nodes.expressions.values import Expr, Input, math, positive, vector_math
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

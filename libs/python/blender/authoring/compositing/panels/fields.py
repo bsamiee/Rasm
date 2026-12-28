@@ -9,15 +9,15 @@ import bpy
 from expression import NOTHING, Option, Some
 import msgspec
 import msgspec.inspect
-from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.settings.contents import NodeContent
 from typing_extensions import TypeForm
 from typing_inspection.introspection import AnnotationSource, inspect_annotation
 
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
+from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed
+from rasm.nodes.settings.contents import NodeContent
 from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------

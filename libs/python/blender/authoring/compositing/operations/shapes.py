@@ -10,14 +10,14 @@ from typing import Final, get_args, Self, TYPE_CHECKING
 import bpy
 from expression import Option, option
 import msgspec
-from rasm.nodes.expressions.conditions import compare, menu_switches, switch, where
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
-from rasm.nodes.interfaces.panels import Interface
 
 from rasm.compositing.operations.coordinates import FrameSpace
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.expressions import array_api
+from rasm.nodes.expressions.conditions import compare, menu_switches, switch, where
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.rasters.arithmetic import periodic, WaveProfile
 

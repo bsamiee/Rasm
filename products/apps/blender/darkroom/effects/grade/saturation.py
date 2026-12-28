@@ -3,14 +3,14 @@
 from typing import Annotated, Final, override
 
 import msgspec
-from rasm.nodes.expressions.conditions import switch
-from rasm.nodes.expressions.values import Expr, Input, math, vector_math
 
 from rasm.compositing.color.transforms import AXES
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.masks import luminance
+from rasm.nodes.expressions.conditions import switch
+from rasm.nodes.expressions.values import Expr, Input, math, vector_math
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative
 

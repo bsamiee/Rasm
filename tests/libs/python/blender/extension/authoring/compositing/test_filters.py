@@ -10,9 +10,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import pytest
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, vector_math
-from rasm.nodes.geometry.attributes import named_attribute
-from rasm.nodes.geometry.evaluation import evaluate_fields
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.pixels import assert_pixels_close
@@ -22,6 +19,9 @@ from rasm.compositing.operations import filters, shapes
 from rasm.compositing.operations.coordinates import Border, extended, folded, FrameSpace, pin_rows, pinned
 from rasm.compositing.operations.filters import bilateral, block_mean
 from rasm.compositing.operations.shapes import Join
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, vector_math
+from rasm.nodes.geometry.attributes import named_attribute
+from rasm.nodes.geometry.evaluation import evaluate_fields
 from rasm.rasters.frames import Homography, Quad
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled

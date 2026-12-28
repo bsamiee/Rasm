@@ -7,9 +7,9 @@ from math import e, pi, sqrt
 
 import bpy
 import msgspec
-from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
 
 from rasm.nodes.expressions.textures import MapRange, Noise, Voronoi, WhiteNoise
+from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

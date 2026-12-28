@@ -11,9 +11,6 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
-from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.settings.contents import EditorSettings
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.compositing.effects.inputs import entry_value
 from rasm.compositing.operations.blending import MODE, OPACITY, photoshop
@@ -21,6 +18,9 @@ from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, LayerStac
 from rasm.compositing.stacks.store import LayerStackService, nested_tree
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.values import Value
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.settings.contents import EditorSettings
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Coded, Depth, unassociated
 from rasm.rasters.files.documents import Document, DocumentLayers, LayerGroup, PixelLayer

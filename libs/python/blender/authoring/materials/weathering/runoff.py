@@ -5,17 +5,16 @@ from typing import Annotated
 
 import bpy
 import msgspec.structs
-from rasm.nodes.expressions.conditions import compare, switch
-from rasm.nodes.expressions.matrices import combine_transform, invert_matrix, multiply_matrices, transform_point
-from rasm.nodes.expressions.values import boolean_math, clamp, Expr, float_to_integer, Input, math, positive, vector_math
-from rasm.nodes.expressions.zones import foreach_zone, repeat_zone
-from rasm.nodes.geometry.attributes import capture_attribute, evaluate_at_index, INDEX, named_attribute, POSITION, store_named_attribute
-from rasm.nodes.groups.functions import node_group
 
 from rasm.materials.surfaces.inputs import Factor
 from rasm.materials.weathering.deposition import accumulated
 from rasm.materials.weathering.events import Crossing, Fate, Load, Packet, Received, ZERO
+from rasm.nodes.expressions.conditions import compare, switch
+from rasm.nodes.expressions.matrices import combine_transform, invert_matrix, multiply_matrices, transform_point
 from rasm.nodes.expressions.textures import Noise
+from rasm.nodes.expressions.values import boolean_math, clamp, Expr, float_to_integer, Input, math, positive, vector_math
+from rasm.nodes.expressions.zones import foreach_zone, repeat_zone
+from rasm.nodes.geometry.attributes import capture_attribute, evaluate_at_index, INDEX, named_attribute, POSITION, store_named_attribute
 from rasm.nodes.geometry.meshes import (
     accumulate_field,
     domain_size,
@@ -40,6 +39,7 @@ from rasm.nodes.geometry.queries import (
     self_object_transform,
     transform_geometry,
 )
+from rasm.nodes.groups.functions import node_group
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

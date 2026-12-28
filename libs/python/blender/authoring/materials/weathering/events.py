@@ -7,11 +7,11 @@ from typing import Annotated, Final, Self, TYPE_CHECKING
 
 import bpy
 import msgspec.structs
+
+from rasm.materials.weathering.attributes import geometry_attribute
 from rasm.nodes.expressions.conditions import compare, switch
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math
 from rasm.nodes.geometry.attributes import capture_attribute, evaluate_at_index, INDEX, named_attribute, store_named_attribute
-
-from rasm.materials.weathering.attributes import geometry_attribute
 from rasm.nodes.geometry.meshes import EdgeFaces, next_edge_value, separate_geometry
 
 if TYPE_CHECKING:

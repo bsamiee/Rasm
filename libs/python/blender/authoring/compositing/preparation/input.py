@@ -10,18 +10,18 @@ from expression import NOTHING
 from expression.collections import seq
 import OpenImageIO
 import PyOpenColorIO
-from rasm.nodes.groups.graphs import INPUTS
-from rasm.nodes.settings.contents import member_paths
-from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.sockets import socket_at
 
 from rasm.addons.addon import Addon
 from rasm.compositing.preparation.graph import StagedScene
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.restoration import temporary
+from rasm.nodes.groups.graphs import INPUTS
+from rasm.nodes.settings.contents import member_paths
 from rasm.nodes.trees.editing import new_node
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import new_link
+from rasm.nodes.trees.sockets import socket_at
 from rasm.rasters.color.processors import color_space
 from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile

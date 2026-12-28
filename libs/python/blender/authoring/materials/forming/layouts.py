@@ -6,11 +6,11 @@ from math import pi, sqrt
 from typing import Annotated, override
 
 import msgspec
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
 
 from rasm.materials.forming.fields import bodies, Courses, deviate, patches, profile, ruggedness, strands
 from rasm.materials.forming.processes import Amount, Angle, Layer, Length, number, Offset, picked, Place, Process, Share, Substance, SurfaceState, Years
 from rasm.materials.surfaces.inputs import Color
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
 from rasm.nodes.interfaces.sockets import Fixed
 
 # --- [TYPES] ----------------------------------------------------------------------------

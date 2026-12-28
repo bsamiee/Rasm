@@ -7,10 +7,10 @@ from functools import cache
 import bpy
 from expression import Ok, option
 from expression.collections import seq
-from rasm.nodes.expressions.values import Expr
 
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.writes import written
+from rasm.nodes.expressions.values import Expr
 from rasm.nodes.trees.editing import new_group, new_node
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.transactions import remove_on_exit

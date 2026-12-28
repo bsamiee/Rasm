@@ -12,10 +12,6 @@ from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import Block, seq
 import msgspec
 import msgspec.inspect
-from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.interfaces.panels import InterfacePanel
-from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.sockets import interface_sockets
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
@@ -42,7 +38,11 @@ from rasm.editors.interface.items import Content, Layout
 from rasm.editors.interface.lists import UIList
 from rasm.editors.interface.panels import EditorRegion, Panel
 from rasm.editors.interface.properties import properties, Property, value_cell
+from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.panels import InterfacePanel
+from rasm.nodes.trees.keys import KeyedTree
+from rasm.nodes.trees.sockets import interface_sockets
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.lenses import Lens

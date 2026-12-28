@@ -6,8 +6,6 @@ from typing import Annotated, Final, override
 import msgspec
 import numpy
 import PyOpenColorIO
-from rasm.nodes.expressions.conditions import menu_switch
-from rasm.nodes.expressions.values import Expr, Input
 
 from rasm.compositing.color.grading import Contrast, LiftGammaGain, Linear, Log
 from rasm.compositing.color.transforms import converted_color
@@ -15,6 +13,8 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.image_data.color.management import ColorspaceName
+from rasm.nodes.expressions.conditions import menu_switch
+from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.color.processors import converted, GRAY

@@ -4,13 +4,13 @@ from contextlib import ExitStack
 
 import bpy
 from expression import Some
-from rasm.nodes.groups.definitions import group_input, NodeGroup
-from rasm.nodes.interfaces.panels import Interface
-from rasm.nodes.trees.insertion import insert_group, insert_on_links, select_node
 
 from rasm.addons.addon import Addon
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.editing import new_group
+from rasm.nodes.trees.insertion import insert_group, insert_on_links, select_node
 from rasm.nodes.trees.links import new_link
 from rasm.testing.outcomes import settled
 

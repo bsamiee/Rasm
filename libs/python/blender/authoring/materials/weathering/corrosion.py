@@ -4,12 +4,12 @@ from enum import Enum
 from typing import Annotated, override
 
 import msgspec
-from rasm.nodes.expressions.values import clamp, Expr, Input, math, mix, positive
 
 from rasm.materials.forming.fields import bodies, gathered, ruggedness, spread_since
 from rasm.materials.forming.processes import Amount, Layer, Length, number, picked, Process, Share, Substance, SurfaceState, Temperature, Years
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.materials.weathering.deposits import Preference
+from rasm.nodes.expressions.values import clamp, Expr, Input, math, mix, positive
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

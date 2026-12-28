@@ -9,13 +9,13 @@ from typing import Final, Literal
 import bpy
 from msgspec import Struct
 from msgspec.structs import replace
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
 
 from rasm.materials.interchange.arithmetic import SCALAR_OPERATIONS, VECTOR_OPERATIONS
 from rasm.materials.surfaces.closures import mix_shader
 from rasm.materials.surfaces.inputs import product
 from rasm.materials.surfaces.normals import bump, tangent_normal, uv_frame
 from rasm.materials.weathering.attributes import geometry_attribute
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.graph import component_count, component_index
 

@@ -7,7 +7,6 @@ import bpy
 from expression import Ok
 import msgspec
 import PyOpenColorIO
-from rasm.nodes.expressions.values import Expr, Input
 
 from rasm.addons.addon import Addon
 from rasm.compositing.color.transforms import color_balance
@@ -15,6 +14,7 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.panels.viewers import READ
+from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.sockets import NodeInput
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.colorimetry import WhitePoint

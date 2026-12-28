@@ -11,14 +11,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.nodes.expressions.conditions import menu_switches
-from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
-from rasm.nodes.geometry.attributes import named_attribute
-from rasm.nodes.geometry.evaluation import evaluate_fields
-from rasm.nodes.groups.definitions import NodeGroup
-from rasm.nodes.interfaces.controls import decode_controls, item_key
-from rasm.nodes.interfaces.panels import Interface, InterfacePanel
-from rasm.nodes.settings.ramps import ColorRamp
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -26,8 +18,16 @@ from rasm.compositing.effects.inputs import chosen, path_key, Step
 from rasm.compositing.operations.masks import LUMINANCE, luminance_group
 from rasm.compositing.operations.procedural import cased
 from rasm.datablocks.rna.values import Value
+from rasm.nodes.expressions.conditions import menu_switches
+from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
+from rasm.nodes.geometry.attributes import named_attribute
+from rasm.nodes.geometry.evaluation import evaluate_fields
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.interfaces.controls import decode_controls, item_key
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.sockets import NodeInput, Socket
+from rasm.nodes.settings.ramps import ColorRamp
 from rasm.rasters.color import colorimetry
 from rasm.rasters.color.processors import rgb, Stops, WorkingSpace
 from rasm.records.faults import Outcome

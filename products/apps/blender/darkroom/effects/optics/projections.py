@@ -7,8 +7,6 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok
 import msgspec
-from rasm.nodes.expressions.conditions import menu_switch
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math, vector_rotate
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
@@ -18,6 +16,8 @@ from rasm.compositing.operations.optics import camera_info, seen, to_camera_spac
 from rasm.compositing.operations.shapes import turned
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions import array_api
+from rasm.nodes.expressions.conditions import menu_switch
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math, vector_rotate
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.camera.panoramas import Equirectangular, folded, from_polar, Panoramas, to_polar
 from rasm.records.faults import Outcome

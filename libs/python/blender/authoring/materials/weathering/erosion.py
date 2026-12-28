@@ -3,10 +3,10 @@
 from typing import Annotated, override
 
 import msgspec
-from rasm.nodes.expressions.values import clamp, math, mix, positive
 
 from rasm.materials.forming.fields import patches, ruggedness
 from rasm.materials.forming.processes import Length, Process, Share, SurfaceState, Years
+from rasm.nodes.expressions.values import clamp, math, mix, positive
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

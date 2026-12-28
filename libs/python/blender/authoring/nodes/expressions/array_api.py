@@ -5,9 +5,8 @@ Pass the module where a formula takes its array namespace, as numpy is passed fo
 
 from math import e
 
-from rasm.nodes.expressions.values import clamp, combine_xyz, elementwise, Expr, vector_math
-
 from rasm.nodes.expressions import conditions
+from rasm.nodes.expressions.values import clamp, combine_xyz, elementwise, Expr, vector_math
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

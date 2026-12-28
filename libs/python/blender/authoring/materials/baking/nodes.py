@@ -13,7 +13,6 @@ from mathutils import Color
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from rasm.nodes.expressions.values import Expr, Input, vector_math, vector_rotate
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.units import length_scale
@@ -27,6 +26,7 @@ from rasm.materials.surfaces.anisotropy import geometry_normal
 from rasm.materials.surfaces.closures import openpbr_role, openpbr_term, PRINCIPLED_INPUTS, stock_default
 from rasm.materials.surfaces.inputs import arithmetic, product
 from rasm.materials.surfaces.normals import tangent_normal
+from rasm.nodes.expressions.values import Expr, Input, vector_math, vector_rotate
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.textures.materials.derived import height_slope

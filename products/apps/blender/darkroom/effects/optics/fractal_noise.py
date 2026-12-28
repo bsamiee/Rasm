@@ -4,8 +4,6 @@ from typing import Annotated, Final, override
 
 import bpy
 import msgspec
-from rasm.nodes.expressions.conditions import switch
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
@@ -14,7 +12,9 @@ from rasm.compositing.operations.emission import Incandescence
 from rasm.compositing.operations.motion import Clock
 from rasm.compositing.operations.procedural import Perlin
 from rasm.compositing.operations.shapes import turned
+from rasm.nodes.expressions.conditions import switch
 from rasm.nodes.expressions.textures import MapRange, Noise
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
 from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
