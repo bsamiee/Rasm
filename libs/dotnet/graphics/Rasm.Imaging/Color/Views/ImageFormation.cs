@@ -121,11 +121,7 @@ public closed record ToneMapping {
         public static FilmicView Default { get; } = new(FilmicLook.MediumContrast);
     }
 
-    public sealed record FilmPrint(FilmProcess Process) : ToneMapping, IDomains<FilmPrint> {
-        public static Seq<DomainRule<FilmPrint>> Domains { get; } = [
-            DomainRule.Of(static (FilmPrint state) => state.Process, static state => FilmProcess.Presets.Offered(state.Process)),
-        ];
-
+    public sealed record FilmPrint(FilmProcess Process) : ToneMapping {
         public static FilmPrint Default { get; } = new(FilmProcess.Default);
     }
 

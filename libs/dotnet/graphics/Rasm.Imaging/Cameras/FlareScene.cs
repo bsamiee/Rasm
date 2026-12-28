@@ -53,13 +53,13 @@ public sealed record PlacedLamp(Lamp Lamp, Either<Vector2, Vector4> Place, bool 
 public sealed partial record LensPrescription {
     [Description("No glass, which reflects nothing")] public static LensPrescription Empty { get; } = new() { Faces = [] };
 
-    public override string ToString() => Faces.IsEmpty ? nameof(Empty) : Presets.Titled(this);
+    static Option<string> INamedValues<LensPrescription>.Described(LensPrescription value) => value.Faces.IsEmpty ? nameof(Empty) : None;
 }
 
 [Description("Light that lamps and the bright parts of a picture leave in a lens and in the air before it: elements drawn by hand, ghosts traced through the glass, images of the picture and shafts")]
 public sealed partial record FlareScene : IEffect<FlareScene>, IDomains<FlareScene> {
     public static Seq<DomainRule<FlareScene>> Domains { get; } = [
-        DomainRule.Of(static (FlareScene state) => state.Glass, static state => LensPrescription.Empty.Cons(LensPrescription.Presets.Offered(state.Glass)).Distinct()),
+        DomainRule.Of(static (FlareScene state) => state.Glass, static state => LensPrescription.Empty.Cons(LensPrescription.Presets.Map(static preset => preset.Value)).Add(state.Glass).Distinct()),
     ];
 
     [Description("Lamps seen through the lens, each with shafts of its own")] public Seq<FlareSource> Lamps { get; init; } = [FlareSource.Default];

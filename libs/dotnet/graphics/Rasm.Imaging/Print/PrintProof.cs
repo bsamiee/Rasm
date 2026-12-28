@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
+using Rasm.Editing.Fields;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Media;
@@ -27,14 +28,6 @@ public closed record Printing : ProceduralField {
     public sealed record Captured(SheetSurface Sheet, Vector2 Size, SheetCapture Capture, uint Page) : Printing;
 
     public sealed record Form(Seq<BrushStroke> Strokes, Seq<(Structure_source Kind, Picture Picture)> Guides, float Smoothing) : Printing;
-}
-
-public sealed partial record ScannedPicture {
-    public override string ToString() => Presets.Titled(this);
-}
-
-public sealed partial record ScreenMark {
-    public override string ToString() => Presets.Titled(this);
 }
 
 public sealed partial record PrintPlate {
@@ -93,13 +86,11 @@ public sealed partial record PrintProof {
     private const float StepsToARow = 3f;
     private static readonly Seq<(int Run, int Rise)> s_turns = [(3, 0), (3, 1), (2, 2), (1, 3), (0, 3), (-1, 3), (-2, 2), (-3, 1)];
 
-    public override string ToString() => Presets.Titled(this);
-
     // --- [PLATES]
 
     [Description("Plates in print order by the name their files carry, with a number after one that repeats")]
     public Seq<(string Name, PrintPlate Plate)> Named() {
-        Seq<string> names = Plates.Map(static plate => plate.Name.IfNone(() => PrintInk.Presets.Titled(plate.Ink))).Strict();
+        Seq<string> names = Plates.Map(static plate => plate.Name.IfNone(() => Item.Of(plate.Ink).Name)).Strict();
         return names.Map((name, index) => (names.Take(index).Count(earlier => string.Equals(earlier, name, StringComparison.Ordinal)) switch {
             0 => name,
             var repeats => string.Create(CultureInfo.InvariantCulture, $"{name} {repeats + 1}"),
