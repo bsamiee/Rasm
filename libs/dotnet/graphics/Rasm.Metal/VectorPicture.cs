@@ -514,7 +514,7 @@ internal sealed class VectorRows {
                     position = Point(point.Position), leading = Point(point.Leading), top = Point(point.Top), trailing = Point(point.Trailing), bottom = Point(point.Bottom), color = Straight(point.Color),
                 }));
                 return Placed(mesh, Matrix3x2.Identity, new vector_paint {
-                    kind = vector_paint_kind.mesh, first = first, count = (uint)mesh.Points.Count, columns = (uint)mesh.Columns, smoothness = mesh.Smoothness, interpolation = space,
+                    kind = vector_paint_kind.mesh, first = first, count = (uint)mesh.Points.Count, columns = (uint)mesh.Columns, smoothness = mesh.Smoothness, mixing = space,
                 });
             }),
             VectorPaint.Image image => Pictured(image),
@@ -533,19 +533,19 @@ internal sealed class VectorRows {
         => Matrix3x2.Invert(frame * paint.Transform, out Matrix3x2 inverse) ? Added(_paints, row with { frame = inverse, tint = Straight(paint.Tint) })
             : flat.Map(color => Plain(paint, color)).IfNone(() => Added(_paints, new vector_paint()));
 
-    private Option<vector_interpolation> Mixed(ColourSpace space)
+    private Option<shading_color_mixing> Mixed(ColourSpace space)
         => space switch {
-            ColourSpace.Oklab => vector_interpolation.oklab,
-            ColourSpace.Oklch => vector_interpolation.oklch,
-            ColourSpace.Rgb when _page == ColorEncoding.Srgb => vector_interpolation.encoded,
-            ColourSpace.RgbLinear when _page.Transfer is Transfer.Linear => vector_interpolation.encoded,
+            ColourSpace.Oklab => shading_color_mixing.oklab,
+            ColourSpace.Oklch => shading_color_mixing.oklch,
+            ColourSpace.Rgb when _page.Gamut == Gamut.StandardRgb => shading_color_mixing.encoded,
+            ColourSpace.RgbLinear => shading_color_mixing.linear,
             _ => None,
         };
 
     private Fin<uint> Ramped(VectorPaint.Gradient gradient) {
         ColorRamp ramp = gradient.Ramp;
-        (ColourSpace space, vector_interpolation mixed) = (ramp is ColorRamp.Smooth smooth ? Mixed(smooth.Space).Map(found => (smooth.Space, found)) : None)
-            .IfNone((ColourSpace.Oklab, vector_interpolation.oklab));
+        (ColourSpace space, shading_color_mixing mixed) = (ramp is ColorRamp.Smooth smooth ? Mixed(smooth.Space).Map(found => (smooth.Space, found)) : None)
+            .IfNone((ColourSpace.Oklab, shading_color_mixing.oklab));
         (Matrix3x2 frame, vector_paint paint) = gradient switch {
             VectorPaint.Linear line => (Framed(line.Start, line.End - line.Start), new vector_paint { kind = vector_paint_kind.linear }),
             VectorPaint.Radial disc => (Framed(disc.Center, disc.Radius), new vector_paint {
@@ -562,7 +562,7 @@ internal sealed class VectorRows {
                 count = (uint)_stops.Count - first,
                 across = gradient.Wrap,
                 down = gradient.Wrap,
-                interpolation = mixed,
+                mixing = mixed,
             }, stops[^1].Color);
         });
 
