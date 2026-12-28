@@ -13,7 +13,7 @@ public import VectorLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @safe public final class MaterialProgram: Sendable {
-    @MemberwiseInit(.public) public struct Domain: LibraryRecord, Sendable {
+    @MemberwiseInit(.public) public struct Domain: @unsafe LibraryRecord, Sendable {
         public var placement: material_placement
         public var width: Int
         public var height: Int
@@ -43,7 +43,7 @@ public import VectorLayout
         }
     }
 
-    @MemberwiseInit(.public) public struct Supply: LibraryRecord, Sendable {
+    @MemberwiseInit(.public) public struct Supply: @unsafe LibraryRecord, Sendable {
         @Init(label: "_") public var texture: any MTLTexture
         @Init(label: "as") public var lanes: MaterialLanes
         @Init(label: "within") public var radius: Float = 0
@@ -73,7 +73,7 @@ public import VectorLayout
         public var flatness: Float = 0
     }
 
-    @MemberwiseInit(.public) public struct Outline: LibraryRecord, Sendable {
+    @MemberwiseInit(.public) public struct Outline: @unsafe LibraryRecord, Sendable {
         public enum Source: Equatable, Sendable { case mask(Mask), drawing(Drawing) }
 
         @Init(label: "_") public var source: Source
@@ -98,7 +98,7 @@ public import VectorLayout
         }
     }
 
-    @MemberwiseInit(.public) public struct Environment: LibraryRecord, Sendable {
+    @MemberwiseInit(.public) public struct Environment: @unsafe LibraryRecord, Sendable {
         public var supplies: [Supply] = []
         public var relaxation: Relief_relaxation? = nil
         public var exposure: Relief_sky_view? = nil
@@ -230,7 +230,9 @@ extension MaterialProgram.Environment: Equatable {
             case (nil, _?), (_?, nil): false
             }
         }
-        return one.supplies == other.supplies && same(one.relaxation, other.relaxation) && same(one.exposure, other.exposure) && same(one.weathering, other.weathering) && same(one.wash, other.wash)
-            && same(one.grouping, other.grouping) && one.outline == other.outline && one.finest == other.finest
+        let passes: [Bool] = [
+            same(one.relaxation, other.relaxation), same(one.exposure, other.exposure), same(one.weathering, other.weathering), same(one.wash, other.wash), same(one.grouping, other.grouping)
+        ]
+        return passes.allSatisfy(\.self) && one.finest == other.finest && one.supplies == other.supplies && one.outline == other.outline
     }
 }

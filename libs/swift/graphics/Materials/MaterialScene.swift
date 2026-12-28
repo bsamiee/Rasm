@@ -217,7 +217,7 @@ extension MaterialSurface: Equatable {
         }
     }
 
-    public struct Shape: LibraryRecord, Sendable {
+    public struct Shape: @unsafe LibraryRecord, Sendable {
         public enum Form: Sendable {
             case plane
             case sphere

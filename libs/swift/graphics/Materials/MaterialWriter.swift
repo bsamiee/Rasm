@@ -230,7 +230,7 @@ struct PlainRecord: Sendable {
 
     @unsafe func node(in arena: RecordArena) -> material_node {
         let held = unsafe arena.copy(bytes)
-        unsafe lists.forEach { list in
+        lists.forEach { list in
             let first = unsafe list.count == 0 ? nil : UnsafePointer(arena.copy(list.rows).assumingMemoryBound(to: field_knot.self))
             unsafe held.storeBytes(of: field_knot_rows(first: first, count: UInt32(list.count), offset: 0), toByteOffset: list.offset, as: field_knot_rows.self)
         }

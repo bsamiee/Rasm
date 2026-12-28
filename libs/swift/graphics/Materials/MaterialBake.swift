@@ -27,7 +27,7 @@ public enum MaterialLanes: Sendable {
 }
 
 @safe public final class MaterialBake: Sendable {
-    public struct Plane: LibraryRecord, Sendable {
+    public struct Plane: @unsafe LibraryRecord, Sendable {
         public var texture: any MTLTexture
         public var lanes: MaterialLanes
         public var light: Viewing_lamp?
@@ -44,7 +44,7 @@ public enum MaterialLanes: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct Window: LibraryRecord, Sendable {
+    @MemberwiseInit(.public) public struct Window: @unsafe LibraryRecord, Sendable {
         public var planes: [Plane] = []
         public var rows: (any MTLTexture)? = nil
         public var rowMask: UInt64 = MaterialMaps.allRows
@@ -62,7 +62,7 @@ public enum MaterialLanes: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct Instance: LibraryRecord, Sendable {
+    @MemberwiseInit(.public) public struct Instance: @unsafe LibraryRecord, Sendable {
         public var textures: [(any MTLTexture)?] = []
         public var object: UInt32 = 0
         public var instance: UInt32 = 0

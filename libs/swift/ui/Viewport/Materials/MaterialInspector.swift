@@ -217,14 +217,17 @@ private struct MaterialControlRow: View {
     }
 
     private func color(_ numbers: [Double]) -> some View {
-        let color = Binding(
-            get: { SwiftUI.Color(SwiftUI.Color.Resolved(colorSpace: .sRGBLinear, red: Float(numbers[0]), green: Float(numbers[1]), blue: Float(numbers[2]))) },
+        let lanes: [Float] = numbers.map { number in Float(number) }
+        let color = Binding<SwiftUI.Color>(
+            get: { SwiftUI.Color(SwiftUI.Color.Resolved(colorSpace: .sRGBLinear, red: lanes[0], green: lanes[1], blue: lanes[2])) },
             set: { color in
                 let picked = color.resolve(in: EnvironmentValues())
-                editing.change(.set(control.place, [picked.linearRed, picked.linearGreen, picked.linearBlue].map(Double.init) + numbers.dropFirst(3)), control.place)
+                let light: [Double] = [Double(picked.linearRed), Double(picked.linearGreen), Double(picked.linearBlue)]
+                editing.change(.set(control.place, light + numbers.dropFirst(3)), control.place)
             })
         let held = control.following.first { held in !held.isHeld }
-        let knots = [Float(0), 1].map { at in FieldResponse.Knot(at, SIMD4(Float(numbers[0]), Float(numbers[1]), Float(numbers[2]), Float(numbers.dropFirst(3).first ?? 1))) }
+        let value = SIMD4<Float>(lanes[0], lanes[1], lanes[2], lanes.count > 3 ? lanes[3] : 1)
+        let knots = [FieldResponse.Knot(0, value), FieldResponse.Knot(1, value)]
         return MaterialFollower(place: control.place, held: held, knots: knots, numbers: numbers, editing: editing) {
             ColorPicker(selection: color, supportsOpacity: false) { Text(verbatim: control.parameter.title) }
         }
@@ -244,7 +247,8 @@ private struct MaterialNumber: View {
         let value = Binding(get: { shown(number) }, set: { value in editing.change(.set(place, stored(value)), place) })
         let held = control.following.first { held in held.lanes.contains(lane ?? 0) && !held.isHeld }
         let unit = Text(verbatim: parameter.displayUnit?.symbol ?? (parameter.code == "1" ? "" : parameter.code))
-        let knots = zip([Float(0), 1], [parameter.usual.lowerBound, parameter.usual.upperBound]).map { at, end in FieldResponse.Knot(at, Float(min(max(end, -1e6), 1e6))) }
+        let ends: [Float] = [parameter.usual.lowerBound, parameter.usual.upperBound].map { end in Float(min(max(end, -1e6), 1e6)) }
+        let knots = [FieldResponse.Knot(0, ends[0]), FieldResponse.Knot(1, ends[1])]
         let isWhole = held.map { held in held.lanes.count > 1 } ?? false
         MaterialFollower(place: isWhole ? control.place : place, held: held, knots: knots, numbers: isWhole ? numbers : [number], editing: editing) {
             switch scale.isBounded && !parameter.flags.contains(.seed) {

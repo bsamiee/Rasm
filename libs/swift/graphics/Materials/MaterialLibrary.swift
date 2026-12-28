@@ -285,7 +285,7 @@ extension RecordArena {
     }
 
     @unsafe func lowered<Value: LibraryRecord>(_ values: [Value], in library: MaterialLibrary) throws(RenderingError) -> (first: UnsafePointer<Value.Record>?, count: Int) {
-        let records = try unsafe values.map { value throws(RenderingError) in try unsafe value.record(in: library, arena: self) }
+        let records = try values.map { value throws(RenderingError) in try unsafe value.record(in: library, arena: self) }
         return unsafe (buffer(records), records.count)
     }
 

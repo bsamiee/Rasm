@@ -9,7 +9,7 @@ internal import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @safe public final class MaterialSampler: Sendable {
-    @MemberwiseInit(.public) public struct Points: LibraryRecord, Sendable {
+    @MemberwiseInit(.public) public struct Points: @unsafe LibraryRecord, Sendable {
         public var places: any MTLTexture
         public var steps: any MTLTexture
         public var slots: (any MTLTexture)? = nil
