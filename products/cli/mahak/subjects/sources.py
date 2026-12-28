@@ -78,14 +78,9 @@ class Anchor(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forb
     attributes: Annotated[frozenset[Attribute], msgspec.Meta(min_length=1)]
 
 
-class Source(Protocol):
-    """Contract for any resolved subject source (captured evidence, material design, print, or map set)."""
-
-    def describe(self, medium: Medium, /) -> str:
-        """Human-readable summary of what was read."""
-
-    def load(self, subject: str, /) -> "Outcome[Evidence | Mapping[str, Drawing]]":
-        """Returns captured evidence directly, or drawable surfaces keyed by specimen name."""
+class _Source(Protocol):
+    def describe(self, medium: Medium, /) -> str: ...
+    def load(self, subject: str, /) -> "Outcome[Evidence | Mapping[str, Drawing]]": ...
 
 
 class Evidence(msgspec.Struct, frozen=True, kw_only=True):
@@ -160,7 +155,7 @@ class Subject(SubjectSpec, frozen=True, kw_only=True):
     """Resolved subject with its portable specifier, source implementation, and base folder."""
 
     word: str
-    source: Source
+    source: _Source
     folder: Path = Path()
 
 

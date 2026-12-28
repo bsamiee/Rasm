@@ -119,7 +119,11 @@ def _render_views(surface: Surface, region: SurfaceRegion, out: Path, /) -> Repo
     mark_step("forming")
     body, medium = _build_mesh(surface, region, maps)
     unwrap(create_object(SCENE_NAMESPACE, body.mesh, scene.collection))
-    if (cover := maps.sampled("sheet_coverage")) is not None and cover.any() and (lifted := unwrap(sheet_mesh(maps, body.points, body.normals, body.quads, body.uv_coords(surface.extent), SCENE_NAMESPACE))) is not None:
+    if (
+        (cover := maps.sampled("sheet_coverage")) is not None
+        and cover.any()
+        and (lifted := unwrap(sheet_mesh(maps, body.points, body.normals, body.quads, body.uv_coords(surface.extent), SCENE_NAMESPACE))) is not None
+    ):
         unwrap(create_object(SCENE_NAMESPACE, lifted, scene.collection))
     if first.backdrop is not None:
         _add_backdrop(scene, max(region.size), first.backdrop + body.depth)

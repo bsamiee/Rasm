@@ -279,7 +279,9 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def _calibration_gaps(self) -> Mapping[str, tuple[str, ...]]:
         missing = (f"has no settled scale for {self.comparison.medium}",)
-        return {judge: self._calibrations[judge].gaps_for(judgment) if judge in self._calibrations else missing for judge, judgment in self._complete_judges.items() if judge not in self._excluded_judges}
+        return {
+            judge: self._calibrations[judge].gaps_for(judgment) if judge in self._calibrations else missing for judge, judgment in self._complete_judges.items() if judge not in self._excluded_judges
+        }
 
     @cached_property
     def _counted_judges(self) -> Mapping[str, Judgment]:

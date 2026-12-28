@@ -25,7 +25,6 @@ from rasm.records.structs import layered
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _UNNAMED_SHOT: Final = Shot(width=math.inf, elevation=None, form=None, lights=tuple(Light), rate=1.0)
-_HORIZON_RATIO: Final = 4.0
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -299,7 +298,7 @@ class Frame(_FrameBase, frozen=True, kw_only=True, omit_defaults=True):
     @property
     def horizon_offset(self) -> float:
         """Meters above frame center where an oblique perspective view reaches the horizon cutoff."""
-        return math.inf if self.distance is None or not self.is_oblique else self.distance * math.tan(math.radians(self.elevation)) * (1.0 - 1.0 / _HORIZON_RATIO)
+        return math.inf if self.distance is None or not self.is_oblique else self.distance * math.tan(math.radians(self.elevation)) * (1.0 - 1.0 / 4.0)
 
     @property
     def footprint(self) -> tuple[float, float, float, float]:

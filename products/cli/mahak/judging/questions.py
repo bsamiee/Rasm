@@ -187,9 +187,13 @@ class Session(msgspec.Struct, frozen=True, kw_only=True):
                 for at, rating in enumerate(ratings):
                     side = self.sides[rating.position]
                     yield (rating.picture, side) not in sizes, f"$.ratings[{at}].picture is no picture of the {rating.position}"
-                    yield from ((is_invalid_defect(defect, side), f"$.ratings[{at}].defects[{nth}] names no loss inside a picture of the {rating.position}") for nth, defect in enumerate(rating.defects))
+                    yield from (
+                        (is_invalid_defect(defect, side), f"$.ratings[{at}].defects[{nth}] names no loss inside a picture of the {rating.position}") for nth, defect in enumerate(rating.defects)
+                    )
             case Diagnosis(differences=differences):
-                yield from ((is_invalid_defect(held.defect, Side.CANDIDATE), f"$.differences[{at}].defect names no loss inside a picture of the {Side.CANDIDATE}") for at, held in enumerate(differences))
+                yield from (
+                    (is_invalid_defect(held.defect, Side.CANDIDATE), f"$.differences[{at}].defect names no loss inside a picture of the {Side.CANDIDATE}") for at, held in enumerate(differences)
+                )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -301,7 +305,9 @@ def diagnosis_sessions(comparison: Comparison, marked: tuple[Difference, ...], /
     """Builds a post-reveal diagnosis session showing top blind defects at full size beside the reference."""
     opposite = grouped((own.file, other) for own, other in comparison.matching.pairs)
     shown = tuple((nth, held, comparison.pictures[held.defect.picture], max(CROP_SIZE, round(1.5 * held.defect.across))) for nth, held in enumerate(marked[:CLIP_RUN], 1))
-    pictures = {f"{side}-{nth}.webp": frame.crop_around(held.defect.x, held.defect.y, size) for nth, held, own, size in shown for side, frame in zip(Side, (own, *opposite.get(own.file, ())), strict=False)}
+    pictures = {
+        f"{side}-{nth}.webp": frame.crop_around(held.defect.x, held.defect.y, size) for nth, held, own, size in shown for side, frame in zip(Side, (own, *opposite.get(own.file, ())), strict=False)
+    }
     names = tuple(f"{Side.CANDIDATE}-{nth}.webp" for nth, *_ in shown)
     marks = tuple(copy.replace(held, defect=held.defect.in_frame(own, pictures[name], name)) for name, (_, held, own, _) in zip(names, shown, strict=True))
     lines = (

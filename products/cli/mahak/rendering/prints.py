@@ -152,7 +152,9 @@ class PrintDesign(msgspec.Struct, frozen=True, kw_only=True):
     def load(self, subject: str, /) -> Outcome[Mapping[str, Drawing]]:
         """Compiles one worker drawing per sheet variant in this edition."""
         pieces = {name: self.document.select_variant(name) for name in self.document.variants} or {"": Ok(self.document)}
-        return combined(keyed(pieces.items()), self.press()).bind(lambda held, source: keyed((name, _compile_print(copy.replace(self, document=piece), source, subject)) for name, piece in held.items()))
+        return combined(keyed(pieces.items()), self.press()).bind(
+            lambda held, source: keyed((name, _compile_print(copy.replace(self, document=piece), source, subject)) for name, piece in held.items())
+        )
 
 
 class _PrintImage(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, tag="picture", tag_field="stage"):

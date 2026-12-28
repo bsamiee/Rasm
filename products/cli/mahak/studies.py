@@ -86,7 +86,9 @@ class _Study(msgspec.Struct, frozen=True, kw_only=True):
         earlier = replace(held.sources, revision="") if explicit_source else held.sources
         settings, sources = (self.settings, typed) if self.candidates else (overlay(self.settings, held.settings), overlay(typed, earlier))
         judge = self.settings.judge if isinstance(self.settings.judge, _CliJudges) or not named_study else held.settings.judge or self.settings.judge
-        return type(self)(name=held.name, candidates=self.candidates or held.candidates, settings=replace(settings, judge=(*judge,)), sources=sources, materials="" if explicit_source else held.materials)
+        return type(self)(
+            name=held.name, candidates=self.candidates or held.candidates, settings=replace(settings, judge=(*judge,)), sources=sources, materials="" if explicit_source else held.materials
+        )
 
 
 class _ComparisonPlan(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
@@ -284,7 +286,13 @@ async def compare(
 
     near = ", ".join(sorted(file.parent.name for file in home.parent.glob("*/study.json")))
     none = Fault.of(Reason.ABSENT, home.parent, f"It holds {near}" if near else None, member=f"study {home.name}")
-    found = _Study.record_file(home).found().map(lambda held: typed.merged_over(held.default_value(typed), named_study=study is not None)).filter_with(lambda opened: opened.candidates != (), lambda _: none)
+    found = (
+        _Study
+        .record_file(home)
+        .found()
+        .map(lambda held: typed.merged_over(held.default_value(typed), named_study=study is not None))
+        .filter_with(lambda opened: opened.candidates != (), lambda _: none)
+    )
     match combined(load_grades(own, given, beside), found).bind(seat_run):
         case Error() as stopped:
             yield stopped

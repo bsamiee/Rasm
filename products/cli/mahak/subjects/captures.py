@@ -20,7 +20,7 @@ from numpy.typing import NDArray
 from rasm.lighting_design.rigs.skies import PhotographedSky
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.sources import Evidence, Lookup, Place, Provenance, Route, Subject, SubjectSpec
-from rasm.mahak.views.frames import Conditions, Factor, Frame, Ruler, Side, STANDARD_LIGHTS, standard_frames, view_conditions
+from rasm.mahak.views.frames import Conditions, Factor, Frame, Ruler, Side, standard_frames, STANDARD_LIGHTS, view_conditions
 from rasm.mahak.views.lights import Light, SKY_PATTERN, Standpoint, SunAngles
 from rasm.mahak.views.shots import Channel, View
 from rasm.rasters.analysis.metering import gray_tint
@@ -164,7 +164,11 @@ def load_captures(lookup: Lookup, place: Place, rows: tuple[Capture, ...], /) ->
     def load_all(said: Capture, /) -> Outcome[Subject]:
         usual = Capture(provenance=lookup.provenance), said, Capture(width=lookup.width, provenance=Provenance(specimen=name, input=name))
         explicit = frozenset(folder / row.file for row in rows)
-        found = tuple((_load_capture(own, folder, lookup.cache), (folder / row.file).exists() or not has_magic(row.file)) for row in rows for own in _expand_capture(lookup, folder, layered(row, *usual), explicit))
+        found = tuple(
+            (_load_capture(own, folder, lookup.cache), (folder / row.file).exists() or not has_magic(row.file))
+            for row in rows
+            for own in _expand_capture(lookup, folder, layered(row, *usual), explicit)
+        )
         omitted = tuple(fault.message for outcome, named in found if isinstance(outcome, Error) and not named for fault in outcome.error)
         kept = tuple(outcome for outcome, named in found if named or isinstance(outcome, Ok))
         return accumulated(kept or (outcome for outcome, _ in found)).map(partial(build_subject, omitted))

@@ -219,34 +219,13 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
             omitted=whole.omitted,
             rasters=whole.rasters,
         )
-        return Ok(held._build_trials(tuple(pair for pair in beside.pairs if pair[0].crop)))
-
-    def _build_trials(self, squares: tuple[tuple[Frame, Frame], ...], /) -> Self:
-        draw, real, alone = self.rng("trials"), self.reference_provenance.route.recorded, self.anchor is None
-        visible = tuple(pair for pair in squares or self.matching.pairs if pair[0].channel is None and pair[0].content != pair[1].content)
-        distinct = tuple({pair[0].identity: pair for pair in {pair[1].identity: pair for pair in visible}.values()}.values())
-        ordered_pairs = sorted(shuffled(draw, distinct), key=lambda pair: not pair[0].crop or min(frame.resolution for frame in pair) < CROP_SIZE)
-        samples = tuple(tuple(frame.specimen for frame in side) for side in zip(*ordered_pairs, strict=True))
-        ranked = sorted((max(side[:at].count(side[at]) for side in samples), at) for at in range(len(ordered_pairs)))
-        chosen = tuple(ordered_pairs[at] for rank, at in ranked if alone or not rank)[: self.sample_limits[1]]
-        tests = tuple(pair_orders if draw.integers(2) else pair_orders[::-1] for pair_orders in starmap(partial(Pair.both_orders, Role.TEST), chosen))
-
-        photographs = tuple((view[-1],) for view in self.views if real and alone and view[-1].channel is None)
-        small = islice((view for view in _uncropped(photographs) if view[0].is_whole_still), 2)
-        halves = tuple(part for view in small for part in crop_view_alike(view, self.seed, (3, CROP_SIZE)))
-        real_ones = combinations((frame for (frame,) in shuffled(draw, (*photographs, *halves))), 2)
-        alike = (pair for pair in real_ones if (pair[0].names, bool(pair[0].gray)) == (pair[1].names, bool(pair[1].gray)) and not pair[0].differences(pair[1]) and align_frame_pair(*pair) == pair)
-        controls = (Pair(role=Role.REFERENCE, left=left.file, right=right.file) for left, right in islice(alike, 2))
-        spoiled = chain.from_iterable(Pair.both_orders(Role.DEGRADED, other, other) for _, other in chosen[:1] if alone)
-
-        rows = (*(test for test, _ in tests), *(copy.replace(swap, role=Role.SWAPPED) for _, swap in tests), *controls, *spoiled)
-        ordered = tuple(copy.replace(pair, file=f"pair-{nth:02}.png") for nth, pair in enumerate(shuffled(draw, rows), 1))
-        names = {(pair.right, pair.left): pair.file for pair in ordered if pair.role is Role.TEST}
-        return copy.replace(self, controls=tuple(part for (part,) in halves), pairs=tuple(copy.replace(pair, twin=names.get((pair.left, pair.right), "")) for pair in ordered))
+        return Ok(_build_trials(held, tuple(pair for pair in beside.pairs if pair[0].crop)))
 
     def match_exposure(self) -> Outcome[Self]:
         """Matches mean linear luminance of candidate tracks to the reference whenever exposure is uncalibrated."""
-        unlit = tuple(pair for pair in self.matching.pairs if self.medium.uses_controlled_lighting and not pair[0].crop and pair[0].channel is None and Factor.EXPOSURE in pair[0].unknown | pair[1].unknown)
+        unlit = tuple(
+            pair for pair in self.matching.pairs if self.medium.uses_controlled_lighting and not pair[0].crop and pair[0].channel is None and Factor.EXPOSURE in pair[0].unknown | pair[1].unknown
+        )
         linear = srgb_eotf(numpy.arange(256) / 255.0)
 
         def apply_gains(levels: tuple[float, ...], /) -> Self:
@@ -340,6 +319,30 @@ def shuffled[T](rng: numpy.random.Generator, rows: tuple[T, ...], /) -> tuple[T,
     return tuple(rows[at] for at in rng.permutation(len(rows)))
 
 
+def _build_trials(comparison: Comparison, squares: tuple[tuple[Frame, Frame], ...], /) -> Comparison:
+    draw, real, alone = comparison.rng("trials"), comparison.reference_provenance.route.recorded, comparison.anchor is None
+    visible = tuple(pair for pair in squares or comparison.matching.pairs if pair[0].channel is None and pair[0].content != pair[1].content)
+    distinct = tuple({pair[0].identity: pair for pair in {pair[1].identity: pair for pair in visible}.values()}.values())
+    ordered_pairs = sorted(shuffled(draw, distinct), key=lambda pair: not pair[0].crop or min(frame.resolution for frame in pair) < CROP_SIZE)
+    samples = tuple(tuple(frame.specimen for frame in side) for side in zip(*ordered_pairs, strict=True))
+    ranked = sorted((max(side[:at].count(side[at]) for side in samples), at) for at in range(len(ordered_pairs)))
+    chosen = tuple(ordered_pairs[at] for rank, at in ranked if alone or not rank)[: comparison.sample_limits[1]]
+    tests = tuple(pair_orders if draw.integers(2) else pair_orders[::-1] for pair_orders in starmap(partial(Pair.both_orders, Role.TEST), chosen))
+
+    photographs = tuple((view[-1],) for view in comparison.views if real and alone and view[-1].channel is None)
+    small = islice((view for view in _uncropped(photographs) if view[0].is_whole_still), 2)
+    halves = tuple(part for view in small for part in crop_view_alike(view, comparison.seed, (3, CROP_SIZE)))
+    real_ones = combinations((frame for (frame,) in shuffled(draw, (*photographs, *halves))), 2)
+    alike = (pair for pair in real_ones if (pair[0].names, bool(pair[0].gray)) == (pair[1].names, bool(pair[1].gray)) and not pair[0].differences(pair[1]) and align_frame_pair(*pair) == pair)
+    controls = (Pair(role=Role.REFERENCE, left=left.file, right=right.file) for left, right in islice(alike, 2))
+    spoiled = chain.from_iterable(Pair.both_orders(Role.DEGRADED, other, other) for _, other in chosen[:1] if alone)
+
+    rows = (*(test for test, _ in tests), *(copy.replace(swap, role=Role.SWAPPED) for _, swap in tests), *controls, *spoiled)
+    ordered = tuple(copy.replace(pair, file=f"pair-{nth:02}.png") for nth, pair in enumerate(shuffled(draw, rows), 1))
+    names = {(pair.right, pair.left): pair.file for pair in ordered if pair.role is Role.TEST}
+    return copy.replace(comparison, controls=tuple(part for (part,) in halves), pairs=tuple(copy.replace(pair, twin=names.get((pair.left, pair.right), "")) for pair in ordered))
+
+
 def _uncropped[P: tuple[Frame, ...]](views: Iterable[P], /) -> Iterator[P]:
     held = tuple(views)
     cropped = {view[0].source_key for view in held if view[0].crop}
@@ -408,7 +411,9 @@ def prepare_comparison(catalog: Catalog, subject: Subject, selection: Selection,
             lacks = crossed is not None and frame.light == Light.TRANSMITTED and Factor.THICKNESS in frame.unknown
             return copy.replace(frame, thickness=crossed, unknown=frame.unknown - {Factor.THICKNESS}) if lacks else frame
 
-        captured = {side: copy.replace(own, frames=tuple((fill_thickness(frame), path) for frame, path in own.frames)) for side, own in zip(subjects, sources, strict=True) if isinstance(own, Evidence)}
+        captured = {
+            side: copy.replace(own, frames=tuple((fill_thickness(frame), path) for frame, path in own.frames)) for side, own in zip(subjects, sources, strict=True) if isinstance(own, Evidence)
+        }
         surfaces = {side: own for side, own in zip(subjects, sources, strict=True) if not isinstance(own, Evidence)}
         absent = frozenset(channel for held in surfaces.values() for drawing in held.values() if isinstance(drawing, MapSetDrawing) for channel in drawing.missing_channels)
         views, opposite = tuple(view for view in medium.views if view in (selection.view or View)), tuple(frame for evidence in captured.values() for frame, _ in evidence.frames)

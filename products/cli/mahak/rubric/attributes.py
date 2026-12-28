@@ -191,7 +191,9 @@ def rubric_tables(attributes: Iterable[Attribute] = tuple(Attribute), /) -> str:
     """Markdown tables for the requested attributes, defect severities, and scoring scale."""
     return "\n\n".join((
         markdown_table(("Key", "Attribute", "Question it answers"), ((attribute.value, attribute.label, attribute.question) for attribute in attributes)),
-        markdown_table(("Defect", "Found", "Highest grade with one, two, three or more"), ((severity.value, severity.found, ", ".join(f"{grade:g}" for grade in severity.leaves)) for severity in Severity)),
+        markdown_table(
+            ("Defect", "Found", "Highest grade with one, two, three or more"), ((severity.value, severity.found, ", ".join(f"{grade:g}" for grade in severity.leaves)) for severity in Severity)
+        ),
         markdown_table(("Grade", "Reads as"), ((f"{grade:g}", reading) for grade, reading in SCALE.items())),
         f"Half steps are allowed below {HALF_STEP_LIMIT:g}.",
     ))

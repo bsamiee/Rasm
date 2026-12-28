@@ -12,7 +12,6 @@ app.command(f"{_PACKAGE}.rendering.pictures:draw", help="Draw subjects at any wi
 app.command(f"{_PACKAGE}.filming.capture:capture", help="Solve and draw stated events and film looks on this Mac, a clip over each ground.")
 app.command(f"{_PACKAGE}.subjects.captures:shots", help="List the standard views of a medium as capture entries.")
 
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["app"]

@@ -20,7 +20,7 @@ from rasm.mahak.options import Machines, Selection, Sources
 from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rendering.workers import Renderer, run_worker
 from rasm.mahak.subjects.sources import Evidence, Subject
-from rasm.mahak.views.frames import Conditions, Frame, Side, STANDARD_LIGHTS, standard_frames
+from rasm.mahak.views.frames import Conditions, Frame, Side, standard_frames, STANDARD_LIGHTS
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.regions import place_regions
 from rasm.mahak.views.shots import STILL_SIZE, View
@@ -131,10 +131,7 @@ async def draw(
         above = lights if chosen.light else STANDARD_LIGHTS[:1]
         stills = (frame for frame in standard_frames(Side.CANDIDATE, dict.fromkeys(chosen.view), lights, thickness=chosen.thickness) if frame.light and not frame.is_clip)
         return (
-            *(
-                _square_frame(across, stated, pixels=chosen.pixels or STILL_SIZE, thickness=chosen.thickness, backdrop=backdrop)
-                for across, stated in product(dict.fromkeys(width), above)
-            ),
+            *(_square_frame(across, stated, pixels=chosen.pixels or STILL_SIZE, thickness=chosen.thickness, backdrop=backdrop) for across, stated in product(dict.fromkeys(width), above)),
             *(copy.replace(frame, columns=chosen.pixels or frame.columns, rows=chosen.pixels or frame.rows) for frame in stills),
         )
 

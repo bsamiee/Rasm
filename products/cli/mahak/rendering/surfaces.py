@@ -127,7 +127,11 @@ def procedural_surface(evaluator: SurfaceLibrary | Program, region: SurfaceRegio
     match evaluator, first.form:
         case Program(), Form.OBJECT:
             body, build_face = _build_object_surface(evaluator, region, up)
-            whole, rough, back = build_face(0, columns), lambda _: _apply_normals(unwrap(build_face(0, GRID_CELLS).maps(shading))), lambda: _apply_normals(unwrap(build_face(1, GRID_CELLS).maps(shading)))
+            whole, rough, back = (
+                build_face(0, columns),
+                lambda _: _apply_normals(unwrap(build_face(0, GRID_CELLS).maps(shading))),
+                lambda: _apply_normals(unwrap(build_face(1, GRID_CELLS).maps(shading))),
+            )
         case _:
             body, whole, rough, back = None, make_raster(region.pitch, (rows, columns)), sample_coarse, None
     shading = *OpenPBR.properties(whole.listing), "slope", "coat_slope", "color"

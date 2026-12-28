@@ -85,7 +85,11 @@ class View(FieldEnum):
         (Attribute.RELIEF, Attribute.SHINE, Attribute.LIGHT_WITHIN, Attribute.BEAUTY),
         Shot(width=0.1, elevation=35.0, form=Form.OBJECT, lights=(Light.STUDIO, Light.SUN, Light.DUSK, Light.TRANSMITTED)),
     )
-    MOVING_LIGHT = "moving-light", (Attribute.SHINE, Attribute.MOTION, Attribute.HISTORY), Shot(width=0.1, lights=(Light.RAKING,), seconds=6.0, rate=60.0, light_sweep_deg=360.0, pixels=(CROP_SIZE, CROP_SIZE))
+    MOVING_LIGHT = (
+        "moving-light",
+        (Attribute.SHINE, Attribute.MOTION, Attribute.HISTORY),
+        Shot(width=0.1, lights=(Light.RAKING,), seconds=6.0, rate=60.0, light_sweep_deg=360.0, pixels=(CROP_SIZE, CROP_SIZE)),
+    )
     APPROACH = "approach", (Attribute.MOTION,), Shot(width=4.0, lights=(Light.SUN,), seconds=6.0, rate=60.0, zoom_ratio=0.025, pixels=(CROP_SIZE, CROP_SIZE))
     SAMPLES = "samples", (Attribute.VARIETY,), Shot(width=1.0, lights=(Light.OVERCAST,), places=4, pixels=(CROP_SIZE, CROP_SIZE))
     MAPS = "maps", (Attribute.COLOR, Attribute.RELIEF, Attribute.SHINE, Attribute.FORMATION), Shot(width=1.0, channels=tuple(Channel), pixels=(CROP_SIZE, CROP_SIZE))

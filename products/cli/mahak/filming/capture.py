@@ -252,11 +252,15 @@ def _capture_take(libraries: _MetalLibraries, source: Path, shoot: Shoot, name: 
             stage.mkdir()
             ledger = RecordFile(path=stage / CAPTURE_MANIFEST, decoder=msgspec.json.Decoder(Entry))
             pieces = completed(map(partial(_record_run, libraries, take, source.parent, stage), runs))
-            return combined(identity, pieces).bind(lambda lib_id, recorded: ledger.write(msgspec.structs.replace(build_manifest(lib_id, digest, runs[0]), captures=tuple(chain.from_iterable(recorded)))))
+            return combined(identity, pieces).bind(
+                lambda lib_id, recorded: ledger.write(msgspec.structs.replace(build_manifest(lib_id, digest, runs[0]), captures=tuple(chain.from_iterable(recorded))))
+            )
 
         used = filter(None, (libraries.effects, runs[0].solvers))
         identity = accumulated(library.identity for library in used).map(lambda hashes: "-".join(held.hex()[:12] for held in hashes))
-        return atomic_write(folder, populate).map(lambda path: _CaptureResult(subject=shoot.name, take=name, manifest=path / CAPTURE_MANIFEST, clips=sum(len(run.clips) for run in runs), pictures=take.count))
+        return atomic_write(folder, populate).map(
+            lambda path: _CaptureResult(subject=shoot.name, take=name, manifest=path / CAPTURE_MANIFEST, clips=sum(len(run.clips) for run in runs), pictures=take.count)
+        )
 
     if shoot.waits:
         return Error(Fault.of(Reason.UNMET, shoot.name, member=shoot.waits))

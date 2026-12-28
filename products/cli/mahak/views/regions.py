@@ -10,7 +10,7 @@ import msgspec
 import numpy
 
 from rasm.mahak.rubric.attributes import CONTEST_PAIRS
-from rasm.mahak.views.frames import Conditions, Factor, Frame, Side, STANDARD_LIGHTS, standard_frames, view_conditions
+from rasm.mahak.views.frames import Conditions, Factor, Frame, Side, standard_frames, STANDARD_LIGHTS, view_conditions
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.matching import group_tracks, sample_clip_frames, sample_crop_boxes
 from rasm.mahak.views.shots import SCALE_SPAN, View
