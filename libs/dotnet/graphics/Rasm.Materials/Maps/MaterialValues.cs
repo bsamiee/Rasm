@@ -46,16 +46,16 @@ public sealed record MaterialValues {
     public Seq<material_property> Properties => material_texel.Stored.Map(static channel => channel.Property).Filter(Includes).Strict();
 
     [Description("Whether a property is known to be the same everywhere, for a derived one through every source of it")]
-    public bool Includes(material_property property) => property.Sources.ForAll(source => source.Lanes.All(Lanes.Contains));
+    public bool Includes(material_property property) => property.Sources.ForAll(source => source.Floats.All(Lanes.Contains));
 
     internal Seq<(MaterialChannel Channel, int Lane, float Value)> Omitted(Seq<material_property> written)
         => material_texel.Stored.Bind(channel => toSeq(Enumerable.Range(0, channel.Lanes))
-            .Filter(lane => Lanes.Contains((int)channel.Property + lane) && !written.Exists(property => property.Lanes.Contains((int)channel.Property + lane)))
+            .Filter(lane => Lanes.Contains((int)channel.Property + lane) && !written.Exists(property => property.Floats.Contains((int)channel.Property + lane)))
             .Map(lane => (channel, lane, Texel.Values(channel.Property)[lane]))).Strict();
 
     // --- [CHANGES]
 
-    public MaterialValues With(material_property property, ReadOnlySpan<float> values) => new(Texel.With(property, values), Lanes.TryAddRange(property.Lanes), Varying.RemoveRange(property.Lanes));
+    public MaterialValues With(material_property property, ReadOnlySpan<float> values) => new(Texel.With(property, values), Lanes.TryAddRange(property.Floats), Varying.RemoveRange(property.Floats));
 
     public MaterialValues With(material_property property, int lane, float value) {
         material_texel texel = Texel;
@@ -70,7 +70,7 @@ public sealed record MaterialValues {
 
     internal MaterialValues Mapped(material_property property, Func<Vector4, Vector4> value) => new(Texel.With(property, value(Texel.Values(property))), Lanes, Varying);
 
-    internal MaterialValues Without(material_property property) => new(Texel.With(property, property.Channel.Unformed.AsSpan()), Lanes.RemoveRange(property.Lanes), Varying.RemoveRange(property.Lanes));
+    internal MaterialValues Without(material_property property) => new(Texel.With(property, property.Channel.Unformed.AsSpan()), Lanes.RemoveRange(property.Floats), Varying.RemoveRange(property.Floats));
 
     internal MaterialValues Shared(MaterialValues other) {
         MaterialValues both = Of(Texel, other.Texel);

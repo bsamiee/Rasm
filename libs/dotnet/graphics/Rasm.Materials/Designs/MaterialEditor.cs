@@ -354,7 +354,7 @@ public static class MaterialEditor {
         => Scaled(parameter.Unit, parameter.Code, whole, from low in parameter.Low from high in parameter.High where low < high select (low, high))
             .Within(parameter.Least.IfNone(double.NegativeInfinity), parameter.Most.IfNone(double.PositiveInfinity));
 
-    private static Scale Scaled(parameter_unit unit, string code, bool whole, Option<(double Low, double High)> usual) {
+    internal static Scale Scaled(parameter_unit unit, string code, bool whole, Option<(double Low, double High)> usual) {
         int decimals = usual.Map(static range => int.Clamp(2 - (int)double.Floor(double.Log10(range.High - range.Low)), 0, 6)).IfNone(2);
         return Quantity(unit).Map(static key => new Scale(Notation.Storing(key))).IfNone(() => (unit, whole) switch {
             (parameter_unit.one, true) => Scale.Count,
