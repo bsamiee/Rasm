@@ -155,16 +155,15 @@ struct Layer_pair {
 
 template <typename Geometry>
 [[gnu::always_inline]] static inline auto changed(const effect_transition_scene& scene, const Geometry& geometry, const Transition_location at, const Layer_pair<Layer_picture> pictures) -> float4 {
-    return transition_drawn(scene, geometry, at, pictures);
-}
-
-[[gnu::always_inline]] static inline auto changed(
-    const effect_transition_scene& scene, const effect_transition_prisms& settings, const Transition_location at, const Layer_pair<Layer_picture> pictures) -> float4 {
-    const bool arriving = !pictures.first.local;
-    const auto& second = pictures.second;
-    const Layer_pair<Layer_picture>::Side back{second.layer, second.destination, second.local, second.mirrored, arriving ? 1.0F - settings.ground.a : 1.0F};
-    const auto card = with<&effect_transition_prisms::turn, &effect_transition_prisms::ground>(settings, M_PI_F, arriving ? float4(0.0F) : settings.ground);
-    return transition_drawn(scene, card, at, Layer_pair<Layer_picture>{pictures.first, back, pictures.moves, pictures.guides, pictures.lane});
+    if constexpr (metal::is_same_v<Geometry, thread effect_transition_prisms>) {
+        const bool arriving = !pictures.first.local;
+        const auto& second = pictures.second;
+        const Layer_pair<Layer_picture>::Side back{second.layer, second.destination, second.local, second.mirrored, arriving ? 1.0F - geometry.ground.a : 1.0F};
+        const auto card = with<&effect_transition_prisms::turn, &effect_transition_prisms::ground>(geometry, M_PI_F, arriving ? float4(0.0F) : geometry.ground);
+        return transition_drawn(scene, card, at, Layer_pair<Layer_picture>{pictures.first, back, pictures.moves, pictures.guides, pictures.lane});
+    } else {
+        return transition_drawn(scene, geometry, at, pictures);
+    }
 }
 
 template <typename Geometry>
