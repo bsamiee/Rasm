@@ -74,6 +74,20 @@ struct Differential {
     auto field() const -> Dual<2> { return {value, float2(slope)}; }
 };
 
+struct Filtered {
+    float value;
+    metal::packed_float2 slope;
+    float variance;
+
+    Filtered(const Dual<2> sample = {})
+        : value(sample.value), slope(sample.slope), variance(sample.variance) {}
+
+    Filtered(const Differential sample)
+        : Filtered(sample.field()) {}
+
+    auto field() const -> Dual<2> { return {value, float2(slope), metal::float2x2(0.0F), variance}; }
+};
+
 struct Surface_corner {
     struct Offset {
         Differential distance;
@@ -222,6 +236,13 @@ struct Surface_unit {
     auto piece(Dual<2> edge) const -> Surface_piece;
 };
 
+struct Surface_spread {
+    float oxide;
+    float deposit;
+    float wear;
+    float heat;
+};
+
 struct Surface_state {
     metal_surface_properties surface;
     Surface_surroundings surroundings;
@@ -235,7 +256,8 @@ struct Surface_state {
     Dual<2> gap;
     float gap_depth MEANING("Meters the joint lies below the faces, above 0 where it waits to be cut and below 0 once it was");
     Dual<2> pores;
-    Differential moisture MEANING("Share of the pores that holds liquid. The surface keeps its dry color, and the texel takes the wet one from here");
+    Filtered cells MEANING("Share of the body hollow in cells too fine for a filler, a scratch or the eye, which pores counts too"){};
+    Filtered moisture MEANING("Share of the pores that holds liquid. The surface keeps its dry color, and the texel takes the wet one from here");
     float moisture_ior MEANING("Refractive index of that liquid") = 1.333F;
     float oxide;
     float deposit;
@@ -258,8 +280,9 @@ struct Surface_state {
     Surface_corner corner{};
     Dual<2> hardness MEANING("Mohs over 10") = material_texel_unformed().hardness;
     float body_hardness MEANING("Mohs over 10, mean over the face the grain in view lies in, 0 where it is all one matter") = 0.0F;
-    Dual<2> pore_depth MEANING("Meters the open pores reach below the face"){};
+    Dual<2> pore_depth MEANING("Meters the pores opened() counts reach below the face"){};
     float heat MEANING("Kelvin the piece reached in firing, 0 where it was never fired") = 0.0F;
+    Surface_spread spread MEANING("Variance over the texel of the numbers of those names, where a mixture averaged them"){};
     float age MEANING("Years since this face was laid or opened, infinite where it is as old as the body") = INFINITY;
     float contact MEANING("Meters through the air to the nearest other piece, 0 where they touch") = INFINITY;
     float corner_distance MEANING("Meters to the nearest inside corner") = INFINITY;
@@ -277,13 +300,20 @@ struct Surface_state {
 
     auto shape(float reach) const -> Surface_shape;
 
+    auto opened() const -> Dual<2> {
+        const Dual<2> fine = cells.field();
+        return cells.value > 0.0F ? saturate((pores - fine) / max(1.0F - fine, FLT_EPSILON)) : pores;
+    }
+
     auto metal_bands() const -> Band_spectrum { return conductor.total() > 0.0F ? conductor : Band_spectrum::reflecting(surface.conductor.rgb); }
 
     [[gnu::always_inline]] auto dominated_by(const metal_surface_properties other, const float share) const -> bool { return other.opacity * share > surface.opacity * (1.0F - share); }
 
     [[gnu::always_inline]] auto replaced(const metal_surface_properties other, const Dual<2> share, const uint kind, const Dual<2> open = 0.0F) const -> Surface_state {
-        return with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores>(
-            phase_mixed(surface, other, share.value), dominated_by(other, share.value) ? kind : constituent, mix(pores, open, share));
+        const Dual<2> left = mix(pores, open, share);
+        const float kept = safe_div(metal::min(left.value, pores.value), pores.value, 1.0F);
+        return with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::cells>(
+            phase_mixed(surface, other, share.value), dominated_by(other, share.value) ? kind : constituent, left, cells.field() * kept);
     }
 
     [[gnu::always_inline]] auto raised(const Dual<2> rise) const -> Surface_state { return with<&Surface_state::height, &Surface_state::coat>(height + rise, coat + rise); }
