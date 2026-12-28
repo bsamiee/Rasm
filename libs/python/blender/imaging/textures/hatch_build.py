@@ -30,11 +30,14 @@ class MaterialLibraryHook(BuildHookInterface[BuilderConfig]):
 
         target = Path("materials/shaders/materials.metallib")
         destinations = (*files(target), *((target.with_name("libmeshes.dylib"),) if native else ()))
-        if Path(self.root, destinations[0]).is_file():
+        missing = tuple(str(file) for file in destinations if not Path(self.root, file).is_file())
+        if not missing:
             build_data["artifacts"] = [str(file) for file in destinations]
             return
 
-        root = next(root for root in Path(self.root).parents if (root / "CMakePresets.json").is_file())
+        root = next((root for root in Path(self.root).parents if (root / "CMakePresets.json").is_file()), None)
+        if root is None:
+            raise FileNotFoundError(f"This source distribution holds no {', '.join(missing)}. Build it on {self.config['platform']}, or build the wheel from a checkout")
         project, meshes = self.config["projects"]
         build = root / ".artifacts" / "cmake" / self.config["configuration"]
         sources = (*files(build / project / f"{project}.metallib"), build / meshes / f"lib{meshes}.dylib") if native else (self._listed(root / "libs/cpp"),)

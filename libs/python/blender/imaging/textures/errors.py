@@ -20,7 +20,7 @@ class TextureReason(StrEnum):
 
 
 class MaterialFailure(msgspec.Struct, frozen=True):
-    """Native operation, status code and its name in the listing, retained as the cause of a fault."""
+    """What the native library answered, as the cause of a fault, its operation, status code and the name of that status kept beside the message."""
 
     operation: str
     status: int
@@ -29,7 +29,7 @@ class MaterialFailure(msgspec.Struct, frozen=True):
 
     @override
     def __str__(self) -> str:
-        return f"{self.operation} ({self.category}) {self.message}"
+        return self.message
 
 
 class MaterialXError(ValueError):

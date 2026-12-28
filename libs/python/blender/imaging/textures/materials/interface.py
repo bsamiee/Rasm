@@ -3,9 +3,11 @@
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext
 import ctypes
+from enum import StrEnum
 from functools import cache, cached_property, reduce
 from pathlib import Path
-from typing import Self
+from types import MappingProxyType
+from typing import Final, Self
 from weakref import finalize
 
 from expression import Error, Ok
@@ -14,6 +16,16 @@ import numpy
 
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.textures.errors import MaterialFailure, TextureReason
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_REASONS: Final[Mapping[str, StrEnum]] = MappingProxyType({
+    "invalid": Reason.INVALID,
+    "missing": Reason.INVALID,
+    "out_of_memory": TextureReason.OUT_OF_MEMORY,
+    "stalled": TextureReason.STALLED,
+    "unsupported": TextureReason.UNSUPPORTED,
+})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -58,8 +70,8 @@ class Record(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @cached_property
     def members(self) -> Mapping[str, Field]:
-        """Data fields by their names in the native declaration."""
-        return {field.name: field for field in self.fields if isinstance(field, Field)}
+        """Data fields by their names in the native declaration, those it reserves left out."""
+        return {field.name: field for field in self.fields if isinstance(field, Field) and field.name != "reserved"}
 
 
 class Interface(msgspec.Struct, frozen=True, kw_only=True):
@@ -89,6 +101,8 @@ class Native(msgspec.Struct, frozen=True, eq=False):
     @classmethod
     def load(cls, path: Path, interface: Interface, pool: Callable[[], AbstractContextManager[object]] = nullcontext, /) -> Outcome[Self]:
         """Loads a library built from the headers the listing measured."""
+        if not path.is_file():
+            return Error(Fault.of(Reason.ABSENT, path.parent, "This installation reads the material listing, and forms or edits no design", member=path.name))
         try:
             structure = _structures(frozenset(interface.records.items()), frozenset(interface.scalars.items()))
             image = ctypes.CDLL(str(path.resolve()))
@@ -97,7 +111,7 @@ class Native(msgspec.Struct, frozen=True, eq=False):
             return Error(Fault.of(Reason.UNREADABLE, path, error))
         except (AttributeError, KeyError, ValueError) as error:
             return Error(Fault.of(Reason.FAILED, path, error))
-        return Ok(cls(image, table.contents, interface, structure, pool)) if table else Error(Fault.of(Reason.FAILED, path, "Incompatible material interface"))
+        return Ok(cls(image, table.contents, interface, structure, pool)) if table else Error(Fault.of(Reason.INVALID, path, "It was built from other declarations than the listing it is opened with"))
 
     def called(self, operation: str, subject: object, /, *arguments: object) -> Outcome[None]:
         """Calls an operation that answers with a status, a refusal carrying the message and place the library gives."""
@@ -112,7 +126,7 @@ class Native(msgspec.Struct, frozen=True, eq=False):
         finally:
             self.table.error_destroy(failure)
         category = next(name for name, code in statuses.items() if code == status)
-        return Error(Fault.of(TextureReason.__members__.get(category.upper(), Reason.FAILED), subject, MaterialFailure(operation, status, category, message), member=place or None))
+        return Error(Fault.of(_REASONS.get(category, Reason.FAILED), subject, MaterialFailure(operation, status, category, message), member=place or None))
 
     def made(self, kind: str, operation: str, subject: object, /, *arguments: object) -> "Outcome[ctypes._Pointer[ctypes.Structure]]":
         """Calls an operation that fills its last argument with a new object, released once nothing refers to the handle."""
