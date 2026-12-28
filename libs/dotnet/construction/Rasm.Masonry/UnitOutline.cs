@@ -129,36 +129,42 @@ public sealed record UnitOutline(Seq<UnitCorner> Corners) {
 
     // --- [CUTS]
 
-    public Seq<UnitOutline> Less(UnitOutline opening, double tolerance) {
-        (Seq<Side> own, Seq<Side> saw) = (Sides, opening.Sides);
-        Seq<(double Here, double There)> met = toSeq(own.Map((side, index) => saw.Map((other, at) =>
-                side.Crossings(other, tolerance).Map(hit => (Here: Around(index + hit.Here, own.Count), There: Around(at + hit.There, saw.Count)))).Flatten()).Flatten()
+    public Seq<UnitOutline> Less(UnitOutline opening, double tolerance) => Cut(opening, within: false, tolerance);
+
+    public Seq<UnitOutline> Within(UnitOutline region, double tolerance) => Cut(region, within: true, tolerance);
+
+    private Seq<UnitOutline> Cut(UnitOutline other, bool within, double tolerance) {
+        (Seq<Side> own, Seq<Side> saw) = (Sides, other.Sides);
+        Seq<(double Here, double There)> met = toSeq(own.Map((side, index) => saw.Map((edge, at) =>
+                side.Crossings(edge, tolerance).Map(hit => (Here: Around(index + hit.Here, own.Count), There: Around(at + hit.There, saw.Count)))).Flatten()).Flatten()
             .OrderBy(static hit => hit.Here)).Fold(Seq<(double Here, double There)>(), static (held, hit) =>
                 held.Last.Exists(prior => hit.Here - prior.Here <= Station) ? held : held.Add(hit));
-        Seq<Run> kept = met.Zip(met.Tail + met.Head.ToSeq()).Map(static pair => new Run(pair.First, pair.Second)).Filter(run => Outside(run.Start.Here, run.End.Here)).Strict();
+        Seq<Run> kept = met.Zip(met.Tail + met.Head.ToSeq()).Map(static pair => new Run(pair.First, pair.Second)).Filter(run => Kept(run.Start.Here, run.End.Here)).Strict();
         Seq<Run> runs = kept.Filter(run => !kept.Exists(prior => prior.End == run.Start))
             .Map(first => new Run(first.Start, kept.Fold(first.End, (end, _) => kept.Find(next => next.Start == end).Map(static next => next.End).IfNone(end)))).Strict();
         return met.Count < 2
-            ? Outside(0d, 1d) ? [this] : []
-            : kept.Count == met.Count ? [this] : Joined(own, saw, runs).Filter(piece => piece.Area > tolerance * tolerance).Strict();
+            ? Kept(0d, 1d) ? [this] : within && Contains(other.Corners[0].Place) ? [other] : []
+            : kept.Count == met.Count ? [this] : Joined(own, saw, runs, within).Filter(piece => piece.Area > tolerance * tolerance).Strict();
 
-        bool Outside(double from, double to) {
+        bool Kept(double from, double to) {
             double middle = (from + Euclid.Modulus(to - from, own.Count) / 2d) % own.Count;
             Side side = own[(int)middle];
-            return !opening.Contains(side.At(middle % 1d) + 4d * tolerance * side.Inward(middle % 1d));
+            return within == other.Contains(side.At(middle % 1d) + 4d * tolerance * side.Inward(middle % 1d));
         }
 
         static double Around(double station, int count) => (double.Abs(station - double.Round(station)) <= Station ? double.Round(station) : station) % count;
     }
 
-    private static Seq<UnitOutline> Joined(Seq<Side> own, Seq<Side> saw, Seq<Run> runs) {
-        Seq<int> next = runs.Map(run => toSeq(Range(0, runs.Count)).MinBy(index => Euclid.Modulus(run.End.There - runs[index].Start.There, saw.Count))).Strict();
+    private static Seq<UnitOutline> Joined(Seq<Side> own, Seq<Side> saw, Seq<Run> runs, bool forward) {
+        Seq<int> next = runs.Map(run => toSeq(Range(0, runs.Count)).MinBy(index =>
+            Euclid.Modulus((forward ? 1d : -1d) * (runs[index].Start.There - run.End.There), saw.Count))).Strict();
         return toSeq(Range(0, runs.Count))
             .Map(first => first.Cons(toSeq(SuperEnumerable.Generate(next[first], at => next[at]).TakeWhile(at => at != first).Take(runs.Count))).Strict())
             .Filter(static cycle => cycle.ForAll(at => at >= cycle[0]))
             .Map(cycle => new UnitOutline(cycle.Bind(at => Path(own, runs[at].Start.Here, runs[at].End.Here)
-                + Path(saw, runs[next[at]].Start.There, runs[at].End.There).Rev().Map(static side => side.Reversed with { Sawn = true }))
-                .Map(static side => side.Corner).Strict()));
+                + Sawn(runs[at].End.There, runs[next[at]].Start.There).Map(static side => side with { Sawn = true })).Map(static side => side.Corner).Strict()));
+
+        Seq<Side> Sawn(double from, double to) => forward ? Path(saw, from, to) : Path(saw, to, from).Rev().Map(static side => side.Reversed).Strict();
     }
 
     private static Seq<Side> Path(Seq<Side> sides, double from, double to) {

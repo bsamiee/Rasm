@@ -40,8 +40,10 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, UnitOutline
         };
     }
 
-    public Seq<MasonryUnit> Less(UnitOutline opening, double tolerance) {
-        Seq<UnitOutline> pieces = Outline.Less(opening, tolerance);
-        return pieces is [var only] ? [this with { Outline = only }] : pieces.Map((piece, index) => this with { Outline = piece, Piece = pieces.Count * Piece + index });
-    }
+    public Seq<MasonryUnit> Less(UnitOutline opening, double tolerance) => Pieces(Outline.Less(opening, tolerance));
+
+    public Seq<MasonryUnit> Within(UnitOutline region, double tolerance) => Pieces(Outline.Within(region, tolerance));
+
+    private Seq<MasonryUnit> Pieces(Seq<UnitOutline> pieces)
+        => pieces is [var only] ? [this with { Outline = only }] : pieces.Map((piece, index) => this with { Outline = piece, Piece = pieces.Count * Piece + index }).Strict();
 }

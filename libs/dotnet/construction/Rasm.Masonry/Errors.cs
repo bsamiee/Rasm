@@ -43,6 +43,11 @@ public sealed partial class MasonryReason : IFaultReason {
     public static readonly MasonryReason AbutmentFlat = new("Flatter and the end stones break off");
     public static readonly MasonryReason AbutmentSteep = new("Steeper and the stones slide down");
 
+    // --- [BONDS]
+
+    public static readonly MasonryReason BondUnstated = new("The bond names a division it does not state, or one inside itself");
+    public static readonly MasonryReason BondUnreadable = new("The bond is not written as divisions of units");
+
     // --- [LOADS]
 
     public static readonly MasonryReason GravityOutsideSection = new("Gravity acts across the arch face");
