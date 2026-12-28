@@ -16,7 +16,7 @@
         "width": 13.0,
         "missing": "Openings set into a wall, each with its own depth, frame and pane",
         "formed": [
-            { "stage": "material_fired_clay", "base": "pressed", "clays": { "red": { "color": [0.204, 0.131, 0.106] } } },
+            {"stage": "material_fired_clay", "base": "pressed", "clays": {"red": {"body": {"matrix": {"body": {"color": [0.204, 0.131, 0.106]}}}}}},
             {
                 "stage": "material_pointing",
                 "base": "cement",
