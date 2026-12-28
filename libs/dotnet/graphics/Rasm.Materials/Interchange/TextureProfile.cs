@@ -38,9 +38,9 @@ public sealed partial record TextureLane(MaterialChannel Channel, int Index = 0,
 
     [Description("Lane of the surface it stands for, where a derived one shows a stored one as it is")]
     internal (material_property Property, int Index) Stored => (Channel, Index) switch {
-        ({ Property: material_property.color }, 3) => (material_property.geometry_opacity, 0),
-        ({ Property: material_property.color }, var index) => (material_property.@base, index),
-        ({ Derived: true, Lanes: 1 }, var index) => (Channel.Sources[0], index),
+        ( { Property: material_property.color }, 3) => (material_property.geometry_opacity, 0),
+        ( { Property: material_property.color }, var index) => (material_property.@base, index),
+        ( { Derived: true, Lanes: 1 }, var index) => (Channel.Sources[0], index),
         var (channel, index) => (channel.Property, index),
     };
 
