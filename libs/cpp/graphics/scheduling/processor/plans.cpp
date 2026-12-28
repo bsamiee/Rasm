@@ -146,17 +146,17 @@ auto run(const scheduling_plan& plan, std::span<const Supplied> supplied, std::u
         const bool required = resource.source == scheduling_source_caller || resource.source == scheduling_source_previous;
         const auto claimed = [&](const scheduling_resource& other) { return other.source == scheduling_source_caller && other.role == resource.role; };
         const bool available = resource.source == scheduling_source_next && std::ranges::none_of(resources, claimed);
-        const bool given = found != supplied.end() && (required || resource.source == scheduling_source_prepared || available);
+        const bool given = found != supplied.end() && (required || available);
         const auto store = [&] {
             const auto& placed = held.emplace_back(given ? Held{.image = found->image, .buffer = borrowed(static_cast<std::byte*>(found->buffer), resource.bytes)}
                                                    : resource.kind == scheduling_resource_kind_buffer ? Held{.buffer = buffers.emplace_back(resource.bytes)}
                                                                                                       : Held{.image = &rasters.emplace_back(shape_of(resource)).image()});
             const auto prepare = [&](const scheduling_plan& made) {
-                std::vector<Supplied> known{std::from_range, supplied};
-                known.push_back({.role = resource.role, .image = placed.image, .buffer = placed.buffer.data()});
+                std::vector<Supplied> known{Supplied{.role = resource.role, .image = placed.image, .buffer = placed.buffer.data()}};
+                known.append_range(supplied);
                 return run(made, known, workers);
             };
-            return !given && resource.source == scheduling_source_prepared && resource.made != nullptr ? prepare(*resource.made) : std::expected<void, std::string>{};
+            return resource.source == scheduling_source_prepared && resource.made != nullptr ? prepare(*resource.made) : std::expected<void, std::string>{};
         };
         return required && !given ? std::unexpected{std::format("the plan reads role {}, which nothing supplies", resource.role)} : store();
     };
