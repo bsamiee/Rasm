@@ -246,7 +246,6 @@ struct Level {
     metal::array<metal::texture2d<float, metal::access::sample>, imaging_erosion_role_positions> given [[texture(5)]]) {
     constexpr float speedup = 16.0F;
     constexpr float capillary = 0.0027F;
-    constexpr float adhering = 5.0e-5F;
     const imaging_erosion_storm storm = process->storm;
     const uint2 pixel = grid_position();
     const uint2 extent = texture_extent(stances);
@@ -301,7 +300,7 @@ struct Level {
     write_bound(winds, float4(push * ((1.0F - stilled) * metal::max(1.0F + speedup * raised, 0.0F)), 0.0F, 0.0F), pixel);
     const float under = -(stance.z + metal::dot(slope, stance.xy)) * metal::rsqrt(1.0F + metal::length_squared(slope));
     const auto caught = [&] { return horizon(falling, 10.0F * metal::max(process->ground.scale, step_length()), height - capillary, -INFINITY) > safe_div(-stance.z, steepness, INFINITY); };
-    const auto clinging = [&] { return metal::max(adhering, 1.85F * capillary * metal::sqrt(1.0F - under * under) / metal::powr(under, 1.5F)); };
+    const auto clinging = [&] { return metal::max(process->ground.clinging, 1.85F * capillary * metal::sqrt(1.0F - under * under) / metal::powr(under, 1.5F)); };
     arrivals.write(float4(arriving * float(borders.chart(pixel) != 0U), under > 0.0F && !caught() ? clinging() / storm.film : INFINITY, 0.0F), pixel);
 }
 

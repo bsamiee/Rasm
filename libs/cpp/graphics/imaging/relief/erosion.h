@@ -47,6 +47,8 @@ typedef struct SUBJECT(relief) imaging_erosion_ground {
     packed_float2 fixing PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e6F, "Share of each that stains the ground per meter it runs. The rest dries where the water ends, as a rim") USUAL(0.0F, 10.0F);
     packed_float2 redissolving PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "Share of what each left dry that the next storm takes up again as readily as from its source, all of a salt and none of rust");
+    float clinging PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Depth of water a face that looks down holds until it dries, 0.03 mm on glass and 0.06 to 0.1 on plastics. What is over it lets go")
+        USUAL(0.00003F, 0.0001F);
 #ifdef __METAL_VERSION__
     MEANING("Share of loose earth's loss that a bed gives up, over the hardness 0.1 of such earth") auto yielding(const float hardness) const -> float {
         return metal::powr(1.0F + 100.0F * hardness * hardness, -0.5F * selectivity);
@@ -94,7 +96,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_erosion_role : 
 } imaging_erosion_role;
 
 static_assert(sizeof(Relief_crossing) == 36U && alignof(Relief_crossing) == 4U);
-static_assert(sizeof(imaging_erosion_storm) == 64U && sizeof(imaging_erosion_ground) == 80U && sizeof(imaging_erosion) == 164U && alignof(imaging_erosion) == 4U);
+static_assert(sizeof(imaging_erosion_storm) == 64U && sizeof(imaging_erosion_ground) == 84U && sizeof(imaging_erosion) == 168U && alignof(imaging_erosion) == 4U);
 static_assert(__builtin_offsetof(imaging_erosion_storm, scatter) == 28U && __builtin_offsetof(imaging_erosion_storm, dust) == 48U && __builtin_offsetof(imaging_erosion_ground, dissolving) == 56U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
