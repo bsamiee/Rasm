@@ -102,6 +102,7 @@ struct Void_candidates {
     const uint2 size [[threads_per_threadgroup]]) {
     constexpr float sparse = 0.1F;
     constexpr float opening_width = 0.5F;
+    constexpr float zero_code = 128.0F / 255.0F;
     threadgroup float4 cached[palette_limit_cached];
     constant imaging_error_diffusion& spread = settings.errors;
     const Quantized held = settings.rounding;
@@ -159,6 +160,8 @@ struct Void_candidates {
     const float across = weighed(spread.columns, metal::min(later, spread.columns * uint(int(diffusion_front_rows) - row.distance)));
     const auto inside = [&](const int2 at) { return metal::all(at >= 0) && metal::all(at < int2(extent)); };
     const auto placed = [&](const uint place) { return int2(row.column(first_place + int(place)), row.row) - origin; };
+    const auto stored = [](const float4 error) { return plates ? 0.25F * error + zero_code : error; };
+    const auto restored = [](const float4 kept) { return plates ? 4.0F * (kept - zero_code) : kept; };
     const auto arriving = [&](const int2 at) {
         return fold(Steps<2U>(), float4(0.0F), [&](const uint side, const float4 other) {
             const int back = 2 * int(side) - 1;
@@ -167,7 +170,7 @@ struct Void_candidates {
                 const int source = at.y + back * step;
                 const int2 from(at.x - Front_row::heading(source + origin.y) * (int(tap % spread.columns) - int(spread.offset)), source);
                 const bool passes = inside(from) && (opens ? pass.run > 0U : step <= row.distance);
-                return passes ? sum + spread.weights[spread.columns + tap] * errors.read(uint2(from)) : sum;
+                return passes ? sum + spread.weights[spread.columns + tap] * restored(errors.read(uint2(from))) : sum;
             };
             return fold(Steps<palette_limit_weights>(row.way == back ? 0U : later), other, taken);
         });
@@ -197,7 +200,7 @@ struct Void_candidates {
             const float4 along = fold(
                 Steps<palette_limit_weights>(metal::min(ahead, place)), float4(0.0F), [&](const uint tap, const float4 sum) { return sum + spread.weights[own + tap] * passed[place - 1U - tap]; });
             const float4 arrived = opens ? metal::saturate(1.0F - 0.5F * rarity) * (passed[place] - handed) : passed[place];
-            const float4 settled = (metal::is_null_texture(standing) ? float4(0.0F) : standing.sample(edge_linear, shading::sample_position(uint2(at)) / float(diffusion_front_rows))) / coverage;
+            const float4 settled = (metal::is_null_texture(standing) ? float4(0.0F) : restored(standing.sample(edge_linear, shading::sample_position(uint2(at)) / float(diffusion_front_rows)))) / coverage;
             const float4 wanted = metal::clamp(tone + settled + (along + arrived) / coverage, 2.0F * darkest - brightest, 2.0F * brightest - darkest);
             const int2 behind = at - int2(0, row.way == 0 ? 1 : row.way);
             const float4 above = opens || metal::is_null_texture(laid) || !inside(behind) ? tone : laid.read(uint2(behind));
@@ -218,7 +221,7 @@ struct Void_candidates {
         const float4 halved = opens ? 0.5F * mean() : float4(0.0F);
         each(places, [&](const uint place) {
             const int2 at = placed(place);
-            inside(at) ? errors.write(passed[place] - halved, uint2(at)) : void();
+            inside(at) ? errors.write(stored(passed[place] - halved), uint2(at)) : void();
         });
     };
     inside(int2(0, row.row - origin.y)) ? diffuse() : void();

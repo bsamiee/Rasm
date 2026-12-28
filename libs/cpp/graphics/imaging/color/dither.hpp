@@ -34,7 +34,8 @@ inline auto diffuse(scheduling::Plan& plan, const imaging_dither& dither, const 
         return spread.weights[tap] > 0.0F ? tap / spread.columns + 1U : held;
     });
     const std::array reach{front * (diffusion_front_run / 2U + spread.columns) + 2U * diffusion_front_line, front + rows};
-    const auto carried = scheduling::plane(scheduling_format_rgba16_float, content.extent[0], content.extent[1]);
+    const auto sized = [&](scheduling_format format) { return scheduling::plane(format, content.extent[0], content.extent[1]); };
+    const auto carried = sized(from.plane != 0U ? scheduling_format_rgba8_unorm : scheduling_format_rgba16_float);
     const auto errors = plan.scratch(carried);
     const auto laid = spread.clustering > 0.0F ? plan.scratch(carried) : Resource::none;
     const auto run = [&](std::uint32_t number, Resource output, Resource standing) {
@@ -64,7 +65,7 @@ inline auto diffuse(scheduling::Plan& plan, const imaging_dither& dither, const 
         });
     };
     run(0U, Resource::none, Resource::none);
-    run(1U, picture, reduced(plan, errors, carried, static_cast<std::uint32_t>(std::countr_zero(front)), {}));
+    run(1U, picture, reduced(plan, errors, sized(scheduling_format_rgba16_float), static_cast<std::uint32_t>(std::countr_zero(front)), {}));
 }
 
 }
