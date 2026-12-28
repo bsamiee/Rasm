@@ -40,7 +40,7 @@ internal static class RenderPicture {
     internal const int ProxySide = 480;
     private static readonly PixelExtent s_proxy = PixelExtent.Validated(ProxySide, ProxySide).ThrowIfFail();
 
-    private const int LoupeSide = 21;
+    internal const int LoupeSide = 21;
     private static readonly Fraction s_reachQuantile = Fraction.Clamped(0.96f);
 
     private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
@@ -148,7 +148,7 @@ internal static class RenderPicture {
            from chain in IO.lift(stack)
            let area = crop.IfNone(UnitRect.Unit)
            let key = new PictureKey(workspace.Picture.SourceId, workspace.Picture.Revision, new PictureKind.Graded(chain), area, extent) { Fine = fine }
-           from image in Backed(PictureCache.Of(workspace.Document).GetOrRender(key, () => fine ? Native(frame, chain, area, extent) : Proxy(frame, chain, extent, crop)))
+           from image in Backed(PictureCache.Of(workspace.Document).GetOrRender(key, () => fine ? frame.Part(chain.Supplied(frame.Source.Roles), frame.Extent.Pixels(area, least: 1), extent, ColorEncoding.Srgb) : Proxy(frame, chain, extent, crop)))
            select image;
 
     internal static ItemPicture.Live Thumbnail(Workspace workspace, Fin<EffectChain> stack, Option<UnitRect> crop = default, Option<SKSizeI> pixels = default,
@@ -240,16 +240,6 @@ internal static class RenderPicture {
 
     private static IO<TextureLease> Proxy(GradedFrame frame, EffectChain chain, PixelExtent extent, Option<UnitRect> crop = default)
         => frame.Proxy(ProxySide, proxy => proxy.Run(chain.Supplied(frame.Source.Roles), extent, crop: crop.Map(area => proxy.Extent.Pixels(area, least: 1)), output: Some(ColorEncoding.Srgb)));
-
-    private static IO<TextureLease> Native(GradedFrame frame, EffectChain chain, UnitRect crop, PixelExtent extent) {
-        Rectangle area = frame.Extent.Pixels(crop, least: 1);
-        int pad = int.Max(extent.Width, extent.Height) / 2;
-        Rectangle padded = Rectangle.Intersect(new Rectangle(0, 0, frame.Extent.Width, frame.Extent.Height), Rectangle.Inflate(area, pad, pad));
-        Rectangle inner = new(area.X - padded.X, area.Y - padded.Y, area.Width, area.Height);
-        return frame.Run<Unit>(static graph => (graph.Root.Converted(graph.Context.Encoding, ColorEncoding.Srgb), Reading.Pure(unit).As()),
-                chain.Supplied(frame.Source.Roles), extent, crop: Some(inner), window: Some(padded))
-            .Map(static ran => ran.Picture);
-    }
 
     private static IO<ImageSource> Backed(IO<TextureLease> texture) => texture.Bind(static lease => IO.lift(() => MetalImages.Backed(lease.Texture, lease, s_srgb)));
 

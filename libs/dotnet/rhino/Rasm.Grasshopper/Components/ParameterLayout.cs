@@ -26,9 +26,9 @@ internal sealed class ParameterLayout {
     internal ParameterLayout(Component owner, PortSet ports) {
         Inputs = [.. owner.Parameters.Inputs];
         Outputs = [.. owner.Parameters.Outputs];
-        Seq<(Name Key, int Index)> inputs = Inputs.Map(static (parameter, index) => (Wire.Keyed(parameter), index)).Strict();
+        Seq<(Name Key, int Index)> inputs = Inputs.Map(static (parameter, index) => (PortCodec.Keyed(parameter), index)).Strict();
         _indices = toHashMap(inputs.Map<((Side, Name), int)>(static row => ((Side.Input, row.Key), row.Index))
-            + Outputs.Map<((Side, Name), int)>(static (parameter, index) => ((Side.Output, Wire.Keyed(parameter)), index)));
+            + Outputs.Map<((Side, Name), int)>(static (parameter, index) => ((Side.Output, PortCodec.Keyed(parameter)), index)));
         _series = ports.Variable
             ? toHashMap(toSeq(inputs.Where(static row => row.Key.IsIndexed).GroupBy(static row => row.Key.Label, StringComparer.Ordinal))
                 .Map(static group => (new Name(group.Key), toSeq(group.Select(static row => row.Index)).Strict())))
@@ -50,8 +50,8 @@ internal sealed class ParameterLayout {
     // --- [CREATION]
 
     internal static Fin<AbstractParameter> Created(Port port)
-        => from initial in port.Wire.Initial(port)
-           from parameter in port.Wire.Create(port)
+        => from initial in port.Codec.Initial(port)
+           from parameter in port.Codec.Create(port)
            from configured in Try.lift(() => {
                parameter.Modifiers = port.Modifiers;
                parameter.HardMetaData = port.HardMeta;
@@ -104,7 +104,7 @@ internal sealed class ParameterLayout {
     }
 
     private static Fin<(LanguageExt.HashSet<Guid> Used, Seq<(Port Port, IParameter Parameter)> Rows)> Planned(Seq<Port> ports, Seq<IParameter> held, bool resize) {
-        Seq<(IParameter Parameter, Name Key)> existing = held.Map(static parameter => (parameter, Wire.Keyed(parameter))).Strict();
+        Seq<(IParameter Parameter, Name Key)> existing = held.Map(static parameter => (parameter, PortCodec.Keyed(parameter))).Strict();
         ILookup<Name, (IParameter Parameter, Name Key)> keys = existing.ToLookup(static row => row.Key);
         ILookup<string, (IParameter Parameter, Name Key)> names = existing.ToLookup(static row => row.Parameter.Nomen.Name, StringComparer.Ordinal);
         ILookup<string, (IParameter Parameter, Name Key)> indexed = existing.Where(static row => row.Key.IsIndexed)
@@ -119,7 +119,7 @@ internal sealed class ParameterLayout {
             return port.Placement is Placement.Repeated repeat
                 ? Repeated(port, repeat, toSeq(aliases.SelectMany(name => indexed[name.Label]).Where(Free).DistinctBy(static row => row.Key.Index)).Strict())
                 : [(port, Optional(aliases.SelectMany(name => keys[name]).Concat(names[port.Nomen.Name].Where(static row => row.Key == Name.Empty))
-                    .Where(Free).OrderByDescending(row => port.Wire.Fits(row.Parameter)).FirstOrDefault().Parameter))];
+                    .Where(Free).OrderByDescending(row => port.Codec.Fits(row.Parameter)).FirstOrDefault().Parameter))];
         }
 
         (_, Seq<(Port Port, Option<IParameter> Match)> matched) = ports.Fold(
@@ -128,7 +128,7 @@ internal sealed class ParameterLayout {
                 return (rows.Choose(static row => row.Match).Fold(state.Used, static (ids, parameter) => ids.Add(parameter.InstanceId)), state.Rows + rows);
             });
         Seq<(Port Port, Option<IParameter> Former, Option<IParameter> Kept)> resolved = matched
-            .Map(static row => (row.Port, Former: row.Match, Kept: row.Match.Filter(row.Port.Wire.Fits))).Filter(row => resize || row.Kept.IsSome).Strict();
+            .Map(static row => (row.Port, Former: row.Match, Kept: row.Match.Filter(row.Port.Codec.Fits))).Filter(row => resize || row.Kept.IsSome).Strict();
         return resolved.Traverse(row => row.Kept.Match(
                     Some: static parameter => Fin.Succ(parameter),
                     None: () => Created(row.Port).Map(created => row.Former.Map(former => Replacing(former, created)).IfNone(created)))
@@ -153,9 +153,9 @@ internal sealed class ParameterLayout {
         parameter.Requirement = port.Requirement;
         Access access = parameter.Access;
         parameter.AccessVariability = port.Variability;
-        parameter.CustomValues.Set(Wire.KeyName, port.Key.ToString());
-        _ = !created && parameter is IParameter<int> choices && port.Wire.Storage is Wire<int> { Indexed: true } wire
-            ? Restored(choices, wire.Presets)
+        parameter.CustomValues.Set(PortCodec.KeyName, port.Key.ToString());
+        _ = !created && parameter is IParameter<int> choices && port.Codec.Storage is PortCodec<int> { Indexed: true } codec
+            ? Restored(choices, codec.Presets)
             : unit;
         _ = port.Placement switch {
             Placement.Optional option => Modularity(parameter.CustomValues, option),

@@ -310,7 +310,7 @@ file static class BrepBooleans {
         return Cut(solid, cutters, () => Intersection(owner: null, [solid], tools, tolerance, manifoldOnly, stopOnFirstError: false, tryLooserTolerance: false), () => {
             Brep[]? made = Brep.CreateBooleanIntersection([solid], tools, tolerance, manifoldOnly);
             bool exact = made is null || Diagnosis.Located(tolerance, toSeq(made), DefectKind.LooseEdges).IsEmpty;
-            return exact ? made : Calls.Disposed(toSeq(made)).Return<Brep[]?>(null);
+            return exact ? made : Calls.Disposed(toSeq(made)).Return(default(Brep[]));
         });
     }
 

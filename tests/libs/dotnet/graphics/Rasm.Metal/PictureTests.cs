@@ -44,7 +44,7 @@ public sealed class PictureTests {
         Picture input = TextureSamples.Pass([new(0.25f, 0.5f, 1f, 1f), new(0.125f, 0.375f, 2f, 1f)], extent);
         EffectKind<SceneExposure> brighter = EffectKind.Of<SceneExposure>("brighter", EffectStage.SceneLight, EffectFamily.Grading) with { Exposure = 1f };
         EffectGraph graph = EffectChain.Validated([
-            EffectSamples.Entry(new PrimaryGrade(Black: 0.125f)) with { Mix = 0.5f },
+            EffectSamples.Entry<GradingPrimary>(new GradingPrimary.Linear { Offset = GradingRgbm.Zero with { Master = -0.125f } }) with { Mix = 0.5f },
             EffectSamples.Entry(brighter, new SceneExposure(1f)),
         ]).ThrowIfFail().Graph(new Picture.Frame(), new EffectContext(extent, Gamut.StandardRgb, DisplayDevice.Srgb), EffectFiles.Create()).Run();
 

@@ -83,15 +83,14 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     public IO<EffectContext> Context(PixelExtent extent) => IO.lift(Planned).Bind(chain => Scene(extent, extent, chain.Needs.RequestedGuides, None, chain.Needs, None, loaded: false));
 
     internal IO<EffectGraph> Graph(
-        PixelExtent source, PixelExtent size, Seq<PlaneRole> held, IO<PixelFrame> subject, EffectNeeds? additional = null,
-        Option<Rectangle> window = default, Option<Picture> input = default)
-        => IO.lift(Planned).Bind(chain => Graph(chain, source, size, held, subject, Optional(additional), window, input));
+        PixelExtent source, PixelExtent size, Seq<PlaneRole> held, IO<PixelFrame> subject, EffectNeeds? additional = null, Option<Picture> input = default)
+        => IO.lift(Planned).Bind(chain => Graph(chain, source, size, held, subject, Optional(additional), input));
 
     private IO<EffectGraph> Graph(EffectChain chain, PixelExtent source, PixelExtent size, Seq<PlaneRole> held, IO<PixelFrame> subject,
-        Option<EffectNeeds> additional = default, Option<Rectangle> window = default, Option<Picture> input = default) {
+        Option<EffectNeeds> additional = default, Option<Picture> input = default) {
         EffectNeeds needs = additional.Fold(chain.Needs, static (needs, more) => needs + more);
-        return Scene(size, source, held, needs.Subject ? Some(subject) : None, needs, window, loaded: false).Bind(context =>
-            chain.Graph(Windowed(input.IfNone(static () => new Picture.Frame()), source, size, Resampling.Lanczos, window), context, Files));
+        return Scene(size, source, held, needs.Subject ? Some(subject) : None, needs, None, loaded: false).Bind(context =>
+            chain.Graph(Scaled(input.IfNone(static () => new Picture.Frame()), source, size, Resampling.Lanczos), context, Files));
     }
 
     private IO<EffectContext> Scene(

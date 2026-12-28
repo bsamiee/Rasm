@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using Darkroom.Looks;
 using Darkroom.Output.Formats;
@@ -143,6 +144,14 @@ internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPat
     internal Fin<EffectChain> Grade(PlannedFile file)
         => file is PlannedFile.Print { Output.UsesGrade: false } ? EffectChain.Empty
             : file.Frame.Bind(frame => Grades.Find(frame.Entry)).IfNone(() => Request.Stack);
+
+    [Description("The picture of a print among the frames delivered with it. One whose look reads a frame nobody has rendered fails by the number of that frame")]
+    internal IO<T> Reading<T>(RhinoDoc doc, PlannedFile.Print print, Func<RenderedView, IO<T>> read)
+        => KeptFrames.Reading(doc, print.Source, KeptSize.Print, shown => read(Request.Views.Find(view => view.Entry.Id == print.View).Bind(static view => view.Entry.Series).Match(
+            Some: series => shown with {
+                Shot = KeptFrames.Shot(series, toSeq(Files.OfType<PlannedFile.Print>()).Filter(file => file.View == print.View).Map(static file => file.Source).Distinct().Strict()).Map(Some),
+            },
+            None: () => shown)));
 
     // --- [PLANNING]
 

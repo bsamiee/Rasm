@@ -25,6 +25,7 @@ public sealed partial class GradingStyle {
 }
 
 [Description("Gains of one zone of light, with the place it starts at and how far it runs, in the numbers of a style")]
+[DefaultProperty(nameof(Master))]
 public sealed record GradingRgbmsw(
     [property: Range(0.01f, 1.99f)] float Red, [property: Range(0.01f, 1.99f)] float Green, [property: Range(0.01f, 1.99f)] float Blue, [property: Range(0.01f, 1.99f)] float Master,
     [property: Range(-10f, 10f)] float Start, [property: Range(-10f, 10f)] float Width) {

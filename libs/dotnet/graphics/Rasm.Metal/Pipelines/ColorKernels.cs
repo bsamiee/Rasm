@@ -89,7 +89,7 @@ internal static class ColorKernels {
                 source = fit.Source.Parameters(), target = fit.Target.Parameters(), onset = fit.Onset, peak = fit.Peak, inverted = fit.Inverted.Flag,
             }).Called(ShaderFunction.ImagingGamutFit)],
             ColorTransform.SelectiveColor selective => Call(KernelRecord.Of(bind => new Selective_color_parameters {
-                families = selective.Inks.Hues.IsEmpty ? default : bind(Knotted(Families(selective.Inks.Hues))),
+                families = selective.Inks.Hues.IsEmpty ? default : bind(Families(selective.Inks.Hues)),
                 whites = Ink(selective.Inks.Whites), neutrals = Ink(selective.Inks.Neutrals), blacks = Ink(selective.Inks.Blacks),
                 luminance = selective.Working.Luminance, middle = Metering.MiddleGray, reach = selective.Inks.Reach, response = selective.Response, monochrome = selective.Monochrome,
             })),
@@ -184,11 +184,11 @@ internal static class ColorKernels {
 
     private static Ink_change Ink(InkChange change) => new() { ink = change.Ink, black = change.Black };
 
-    [Description("Density each channel gains by hue. A family holds its ink with a slope of 0, and those of a turn before and after lead across its ends")]
-    private static Seq<(Arr<Vector3> Knots, Option<float> Period)> Families(Seq<(float Center, InkChange Change)> hues) {
-        Seq<(float Center, Vector3 Density)> around = toSeq(Seq(-1f, 0f, 1f).Bind(turn => hues.Map(hue => (Center: hue.Center + turn, Density: hue.Change.Ink + new Vector3(hue.Change.Black))))
-            .OrderBy(static hue => hue.Center)).Strict();
-        return Seq(0, 1, 2).Map(channel => (toArray(around.Map(hue => new Vector3(hue.Center, hue.Density[channel], 0f))), Some(0f)));
+    [Description("Density each channel gains by hue. A turn before and after the stated one closes the curves")]
+    private static Fin<PixelFrame> Families(Seq<(float Center, InkChange Change)> hues) {
+        Seq<(float Center, InkChange Change)> ordered = toSeq(hues.OrderBy(static hue => hue.Center)).Strict();
+        Seq<(float Center, Vector3 Density)> around = Seq(-1f, 0f, 1f).Bind(turn => ordered.Map(hue => (hue.Center + turn, hue.Change.Ink + new Vector3(hue.Change.Black)))).Strict();
+        return Knotted(Seq(0, 1, 2).Map<(Arr<Vector3> Knots, Option<float> Period)>(channel => ([.. around.Map(family => new Vector3(family.Center, family.Density[channel], 0f))], Some(0f))));
     }
 
     private static unsafe (Aces_rendering Rendering, Picture Tables) Rendered((float Peak, Gamut Limit) display) {

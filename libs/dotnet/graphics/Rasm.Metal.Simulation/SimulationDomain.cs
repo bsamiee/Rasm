@@ -66,7 +66,7 @@ public sealed record SimulationShape([property: Description("Middle of the box i
 
     internal simulation_shape Record(BoundFields fields)
         => new() {
-            center = Center, extent = Extent, turn = Turn, radius = (float)Rounding.Meters, field = Field.Map(fields.Number).IfNone(0u), lane = (field_lane)Lane,
+            center = Center, extent = Extent, turn = Turn, radius = (float)Rounding.Meters, field = Field.Map(fields.Number).IfNone(0u), lane = Lane,
             measure = Distance ? simulation_shape_measure.distance : simulation_shape_measure.coverage,
         };
 }

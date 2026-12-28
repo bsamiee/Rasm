@@ -61,13 +61,13 @@ internal sealed record DocumentGrade(EffectChain Stack, Option<Guid> ActiveLook)
 internal static class EffectStack {
     extension(EffectChain stack) {
         public Option<Effect> Base<T>() where T : class, IEffect<T>
-            => stack.Effects.Find(static effect => effect is Effect<T> { Plain: true });
+            => EffectCatalog.Standard.Kinds.Find(static kind => kind is EffectKind<T>).Bind(kind => stack.Effects.Find(effect => effect.Plain && effect.Kind == kind));
 
         public bool IsBase(Effect effect)
             => (effect switch {
                 Effect<SceneExposure> => stack.Base<SceneExposure>(),
                 Effect<WhiteBalance> => stack.Base<WhiteBalance>(),
-                Effect<PrimaryGrade> => stack.Base<PrimaryGrade>(),
+                Effect<GradingPrimary> => stack.Base<GradingPrimary>(),
                 Effect<ToneZones> => stack.Base<ToneZones>(),
                 _ => Option<Effect>.None,
             }).Exists(held => held.Id == effect.Id);

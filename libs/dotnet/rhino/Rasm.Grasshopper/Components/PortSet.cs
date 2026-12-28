@@ -252,8 +252,8 @@ public sealed record PortSet {
                 Fail: static error => error is ManyErrors many ? many.Errors : Seq(error))
             + ports.Zip(declared, Option<Error> (port, expected) => (side, port.Placement) switch {
                 _ when port.Key == Name.Empty => Some<Error>(Fault.Of(RhinoReason.Missing, (side, port.Nomen.Name))),
-                _ when port.Wire.Item != port.ValueType => Some<Error>(Fault.Of(RhinoReason.Mismatched, (port.Key, port.ValueType, port.Wire.Item))),
-                (Side.Output, _) when !port.Wire.CanWrite => Some<Error>(Fault.Of(RhinoReason.Unwritable, port.Key)),
+                _ when port.Codec.Item != port.ValueType => Some<Error>(Fault.Of(RhinoReason.Mismatched, (port.Key, port.ValueType, port.Codec.Item))),
+                (Side.Output, _) when !port.Codec.CanWrite => Some<Error>(Fault.Of(RhinoReason.Unwritable, port.Key)),
                 (Side.Output, Placement.Repeated or Placement.Panel or Placement.Pinned or Placement.Viewport) =>
                     Some<Error>(Fault.Of(RhinoReason.Unsupported, (side, port.Key, port.Placement))),
                 (Side.Input, Placement.Panel) when !port.HasDefault => Some<Error>(Fault.Of(RhinoReason.Missing, port.Key)),
@@ -261,7 +261,7 @@ public sealed record PortSet {
                     Some<Error>(Fault.Of(RhinoReason.Mismatched, (port.Key, port.Access))),
                 (Side.Input, Placement.Repeated repeat) when repeat.Minimum < 0 || repeat.Maximum < repeat.Minimum || port.Key.IsIndexed =>
                     Some<Error>(Fault.Of(RhinoReason.Invalid, (port.Key, repeat))),
-                (Side.Input, Placement.Repeated) when parameters.Exists(candidate => Wire.Repeats(candidate.Key, port.Key)) =>
+                (Side.Input, Placement.Repeated) when parameters.Exists(candidate => PortCodec.Repeats(candidate.Key, port.Key)) =>
                     Some<Error>(Fault.Of(RhinoReason.Repeated, (side, port.Key))),
                 (Side.Input, Placement.Repeated) when port.Access is not Access.Twig => Some<Error>(Fault.Of(RhinoReason.Mismatched, (port.Key, port.Access))),
                 (Side.Input, Placement.Wired or Placement.Optional) when !expected.Shared && port.Access == expected.Access

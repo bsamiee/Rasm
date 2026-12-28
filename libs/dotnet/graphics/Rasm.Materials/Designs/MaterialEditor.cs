@@ -7,6 +7,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Files;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Shading;
 using UnitsNet;
 using UnitsNet.Units;
@@ -336,7 +337,7 @@ public static class MaterialEditor {
     private static Seq<Driver> Drivers(MaterialStep step, string path, MaterialParameter parameter, Func<MaterialProperty, int, Option<EmpiricalDistribution>> spread) {
         field_reach reach = parameter is MaterialParameter.Valued { PerPiece: true } ? field_reach.piece : field_reach.texel;
         Seq<Driver> offered = step.Fields.Filter(field => field.Name.IsSome && !ReferenceEquals(field, step))
-            .Map(field => Drive(field, FieldDriver.Of(field.Key, parameter.Lanes > 1 && field.Stage.Lanes > 1 ? field_lane.each : field_lane.x, reach), field.Title)).Strict();
+            .Map(field => Drive(field, FieldDriver.Of(field.Key, parameter.Lanes > 1 && field.Stage.Lanes > 1 ? FieldLane.Each : FieldLane.X, reach), field.Title)).Strict();
         return (offered + step.Numbers(path).Map(static held => held.Curves).IfNone([]).Filter(curve => !offered.Exists(driver => driver.Key == curve.Driver))
             .Choose(curve => from held in FieldDriver.Read(curve.Driver)
                              from field in step.Fields.Find(field => string.Equals(field.Key, held.Field, StringComparison.Ordinal))

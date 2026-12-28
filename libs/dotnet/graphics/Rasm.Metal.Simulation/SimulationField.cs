@@ -197,7 +197,7 @@ internal sealed record BoundFields(Seq<SimulationField> Fields, Seq<BoundField> 
 
     private unsafe field_control Control(FollowedNumber number, PinnedMemory pins)
         => new() {
-            field = Number(number.Field), lane = (field_lane)number.Lane, offset = (uint)number.Offset, lanes = number.Lanes, scalar = parameter_scalar.float32,
+            field = Number(number.Field), lane = number.Lane, offset = (uint)number.Offset, lanes = number.Lanes, scalar = parameter_scalar.float32,
             response = new field_response {
                 blend = field_blend.linear, knots = new() { first = pins.Of<field_knot>(number.Knots.ToArray()), count = (uint)number.Knots.Count },
             },
