@@ -21,17 +21,19 @@ public sealed partial record LightingSetup {
     [Description("Form a saved setup takes in every host. A part, a gel or the whole can also stand there by the key of a stock one, or change it")]
     public static JsonTypeInfo<LightingSetup> Json => SetupJson.Info;
 
-    [Description("Every look under each name people ask for it by. A name that tells a side stands for the look with its key on that side")]
+    [Description("Every look under each name people ask for it by. A name that tells a side stands for the look with its key on that side, beside the look itself")]
     public static Seq<Preset<LightingSetup>> Named
         => Presets.Bind(static look => {
             bool right = look.Value.Lamps.Exists(static lamp => lamp.Role is LightRigRole.Key && lamp.Toward.X > 0f) != look.Value.Mirrored;
-            (Seq<string> across, Seq<string> own) = look.Synonyms.Partition(name => name.Split(' ').Contains(right ? "left" : "right", StringComparer.Ordinal));
-            return (look with { Synonyms = own }).Cons(across.Map(name => look with {
+            (Seq<string> sided, Seq<string> own) = look.Synonyms.Partition(static name => Tells(name, "left") || Tells(name, "right"));
+            return (look with { Synonyms = own }).Cons(sided.Map(name => look with {
                 Key = name.Replace(' ', '_'),
                 Title = $"{char.ToUpperInvariant(name[0])}{name[1..]}",
-                Value = look.Value with { Mirrored = !look.Value.Mirrored },
+                Value = look.Value with { Mirrored = look.Value.Mirrored != (Tells(name, "right") != right) },
                 Synonyms = [],
             }));
+
+            static bool Tells(string name, string side) => name.Split(' ').Contains(side, StringComparer.Ordinal);
         }).Strict();
 }
 
@@ -157,8 +159,10 @@ file sealed class StockConverter<T>(Seq<Preset<T>> stock, JsonSerializerOptions 
         });
     }
 
+    [Description("The stock one of that key, or the one another of its names stands for")]
     private JsonObject Stock(string key)
-        => stock.Find(preset => string.Equals(preset.Key, key, StringComparison.Ordinal)).Bind(preset => Optional(JsonSerializer.SerializeToNode(preset.Value, members)?.AsObject()))
+        => (stock.Find(preset => string.Equals(preset.Key, key, StringComparison.Ordinal))
+            || stock.Find(preset => preset.Synonyms.Exists(name => string.Equals(name.Replace(' ', '_'), key, StringComparison.Ordinal)))).Bind(preset => Optional(JsonSerializer.SerializeToNode(preset.Value, members)?.AsObject()))
             .IfNone(() => throw new JsonException($"{key} is no {typeof(T).Name}"));
 }
 
