@@ -2,11 +2,13 @@
 
 from collections.abc import Mapping
 from enum import auto, StrEnum
+from pathlib import Path
 from typing import Annotated
 
 import msgspec
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
+from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import Channel, Form, View
 
@@ -126,6 +128,18 @@ class Captures(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=
     families: frozenset[str] = frozenset()
     reference: Name | None = None
     anchor: Anchor | None = None
+
+
+class Evidence(msgspec.Struct, frozen=True, kw_only=True):
+    """The native pictures acquired from one source, with what acquiring them found."""
+
+    frames: tuple[tuple[Frame, Path], ...]
+    identity: str
+    provenance: Provenance
+    captures: tuple[Capture, ...] = ()
+    faults: tuple[str, ...] = ()
+    omitted: tuple[str, ...] = ()
+    motion: Mapping[str, float] = {}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
