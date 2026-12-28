@@ -9,6 +9,7 @@
         <SupportedPlatforms>macOS</SupportedPlatforms>
         <RecordForm>Followed</RecordForm>
         <RecordFixed>simulation_particle_emission;simulation_ocean_sea;simulation_ocean_swell;simulation_ocean_gain;simulation_reaction_parameters</RecordFixed>
+        <RecordUpright>simulation_particle_air.wind;simulation_particle_gravity.acceleration</RecordUpright>
         <RecordUsings>Rasm.Imaging.Shading;Rasm.Metal.Pipelines</RecordUsings>
     </PropertyGroup>
 
@@ -44,7 +45,6 @@
         <RecordType Include="$(RootNamespace).FluidSource" Declaration="simulation_fluid_source" />
         <RecordType Include="$(RootNamespace).AmbientFluid" Declaration="simulation_medium" />
         <RecordType Include="$(RootNamespace).OceanFoam" Declaration="simulation_foam" />
-        <RecordType Include="$(RootNamespace).ParticleGravity" Declaration="simulation_particle_gravity" />
         <RecordType Include="$(RootNamespace).ParticleSource.Children" Declaration="simulation_particle_child_source" />
         <RecordType Include="$(RootNamespace).ParticleSource.Grid" Declaration="simulation_particle_grid_source" />
         <RecordType Include="$(RootNamespace).SimulationBody" Declaration="simulation_body" />

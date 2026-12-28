@@ -88,7 +88,7 @@ def lanes: .lane_names // ["x", "y", "z", "w"][:.lanes];
 
 def properties: . as $record | choices as $choices | .parameters[] | select((given or .counts != null or .when != null) | not) | . as $member
     | (if IN(.path; $choices[]) then {type: (.enumeration | typed), form: "union", cases: cased($record), bodiless: bodiless($record)} else shape end) as $shape | (.path | pascal) as $name
-    | {$name, $member, $shape, lane: 0, type: $shape.type, title: (if .title == (.path | spoken) then null else .title end)}
+    | {$name, $member, $shape, lane: 0, upright: IN("\($record.name).\($member.path)"; $upright | split(";")[]), type: $shape.type, title: (if .title == (.path | spoken) then null else .title end)}
     | if ($member | optional) or $shape.bodiless != null then .type = "Option<\($shape.type)>" elif $member.kind == "rows" then .type = "Seq<\($shape.type)>" elif $member.count != null then .type = "Seq<\($shape.type)>" | .counter = (first($record.parameters[] | select(.counts == $member.path) | .path) // null) else . end
     | if ($member.lanes // 1) == 1 or ($shape.form | IN("color", "vector")) then .
       elif $member.count != null then error("\($record.name).\($member.path) lists vectors of \($shape.type), which no property states")
@@ -103,7 +103,7 @@ def bound($quantity): if . == null then null elif $quantity == null then figure(
     else (. + 0 | tojson) as $text | if $quantity.power != "" and ($text | test("[eE]")) then "\($text)d * 1\($quantity.power)d" else "\($text)\($quantity.power)d\($quantity.factor)" end end;
 
 def literal($values; $at): .member as $member | .shape as $shape
-    | ($values[$at] | arrays // []) as $stated | [range($member.lanes // 1) as $lane | if $lane < ($stated | length) then $stated[$lane] // infinite else 0 end | if . < ($member.least // .) then $member.least elif . > ($member.most // .) then $member.most else . end] as $lanes
+    | ($values[$at] | arrays // []) as $given | (if .upright and $given != [] then [$given[0], 0 - $given[2], $given[1]] else $given end) as $stated | [range($member.lanes // 1) as $lane | if $lane < ($stated | length) then $stated[$lane] // infinite else 0 end | if . < ($member.least // .) then $member.least elif . > ($member.most // .) then $member.most else . end] as $lanes
     | $lanes[.lane] as $value | (if .follows then " \($shape.type)" else "" end) as $named
     | if $shape.form == "seed" then $values["\($at).seed"][0]? // 0 | tojson
       elif $shape.form == "color" then "new\($named)(Rasm.Imaging.Color.Gamut.StandardRgb.Configuration, Wacton.Unicolour.ColourSpace.RgbLinear, \($lanes | map(figure("d")) | join(", ")))"
