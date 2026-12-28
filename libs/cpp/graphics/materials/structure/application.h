@@ -107,7 +107,6 @@ struct Application_sample {
     Dual<2> rise MEANING("Meters the tool raised or cut, over the mean of the layer") = 0.0F;
     Dual<2> load MEANING("Matter laid over the mean") = 1.0F;
     Dual<2> cover MEANING("Share of the face the passes touched") = 1.0F;
-    float3 spread = 0.0F;
     Strand_guide path MEANING("Way along the pass on top as the tool ran, and across it, from the middle of its patch") = {};
     uint key MEANING("Draw of that pass") = 0U;
     uint day MEANING("Draw of the day it was laid on, 0 for a face worked without a stop") = 0U;
