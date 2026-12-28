@@ -39,7 +39,7 @@ def quantities: def held($type; $unit): {type: "UnitsNet.\($type)", from: "Units
         "N.m-1": held("ForcePerLength"; "NewtonsPerMeter"), "N.m-3": held("SpecificWeight"; "NewtonsPerCubicMeter"),
         "K": held("Temperature"; "Kelvins"), "K{difference}": held("TemperatureDelta"; "Kelvins"), "K-1": held("CoefficientOfThermalExpansion"; "PerKelvin"),
         "J": held("Energy"; "Joules"), "J.kg-1": held("SpecificEnergy"; "JoulesPerKilogram"), "J.kg-1.K-1": held("SpecificEntropy"; "JoulesPerKilogramKelvin"),
-        "W.m-2": held("Irradiance"; "WattsPerSquareMeter"), "W.m-3": held("PowerDensity"; "WattsPerCubicMeter"), "cd.m-2": held("Luminance"; "CandelasPerSquareMeter"),
+        "W.m-2": held("Irradiance"; "WattsPerSquareMeter"), "W.m-3": held("PowerDensity"; "WattsPerCubicMeter"), "cd.m-2": held("Luminance"; "CandelasPerSquareMeter"), "lx": held("Illuminance"; "Lux"),
         "s": {type: "NodaTime.Duration", from: "NodaTime.Duration.FromSeconds", to: "TotalSeconds", power: "", factor: ""}
     };
 

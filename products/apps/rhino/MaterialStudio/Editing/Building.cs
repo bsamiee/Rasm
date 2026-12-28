@@ -70,7 +70,7 @@ internal sealed class Building {
     private const double Extremes = 0.02;
 
     internal static ObjectForming Forming { get; } = new(new SurfaceMeasurement(
-        UnitsNet.Length.FromMeters(Finest), new SurfaceMeasures((WallMeasure.All.Map(static measure => measure.Property) + LaidObject.Reads).Distinct().Strict())));
+        UnitsNet.Length.FromMeters(Finest), new SurfaceMeasures(WallMeasure.All.Map(static measure => measure.Property).Strict())));
 
     private readonly RhinoDoc _document;
     private readonly Atom<Seq<SurfaceTarget>> _asked = Atom(Seq<SurfaceTarget>());
@@ -125,7 +125,7 @@ internal sealed class Building {
 
     private IO<Unit> Replaced(Seq<ReachedSurface> reached)
         => (from earlier in _reading.Exchange(static held => held with { IsMeasuring = true, Refusal = None })
-            from made in Scopes.Acquired(Forming.Measurement.Measure(_document, reached, earlier.Walls), fresh => Released(fresh, earlier.Walls))
+            from made in Scopes.Acquired(Forming.Measurement.Measure(_document, reached, earlier.Walls), fresh => SurfaceMeasurement.Dropped(fresh, earlier.Walls))
             from read in MaterialBake.InBackground(IO.lift(() => BuildingReading.Of(made)))
             from settled in Settled(read)
             select settled).BracketFail();
@@ -133,10 +133,7 @@ internal sealed class Building {
     private IO<Unit> Told(Func<BuildingReading, BuildingReading> change) => _reading.Exchange(change).Map(static _ => unit);
 
     private IO<Unit> Settled(BuildingReading next)
-        => Scopes.Clear(_colors) >> _reading.Exchange(_ => next).Bind(prior => Released(prior.Walls, next.Walls));
-
-    private static IO<Unit> Released(Seq<MeasuredObject> walls, Seq<MeasuredObject> kept)
-        => IO.lift(() => Calls.Disposed(walls.Filter(wall => !kept.Exists(held => ReferenceEquals(held.Mesh, wall.Mesh)))));
+        => Scopes.Clear(_colors) >> _reading.Exchange(_ => next).Bind(prior => SurfaceMeasurement.Dropped(prior.Walls, next.Walls));
 
     // --- [COLORS]
 

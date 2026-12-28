@@ -26,13 +26,12 @@ internal enum ShaderFunction {
     ColorProgram, ColorProgramFragment, CornerColors, DepthMeters, Distance, EffectFlameDrawn, EffectPrismDelays,
     EffectPrismPicture, EffectPopulationLayer, EffectPopulationLayerVaried, EffectStarField, EffectStarFieldVaried, EffectTransitionContainer, EffectTransitionCurtain, EffectTransitionFlat, EffectTransitionGenie, EffectTransitionMelt,
     EffectTransitionMorph, EffectTransitionPage, EffectTransitionPanels, GamutCheck, ImagingColorMoves,
-    ImagingCubicUpsample, ImagingDeband, ImagingDefectsFound, ImagingDepthVeil, ImagingDigest, ImagingEdgeMatte,
-    ImagingExtremum, ImagingExtremumRuns, ImagingFilmDamage, ImagingFilmExposure, ImagingFilmGate,
+    ImagingCubicUpsample, ImagingDeband, ImagingDepthVeil, ImagingDigest, ImagingEdgeMatte,
+    ImagingFilmDamage, ImagingFilmExposure, ImagingFilmGate,
     ImagingFlickerRemoved, ImagingFringesRemoved,
-    ImagingGamutFit, ImagingLightLeak, ImagingNoiseDeviations,
-    ImagingNoiseFiltered, ImagingNoiseHalved, ImagingNoiseMeasurement, ImagingNoiseMerged, ImagingNoiseRestored, ImagingNoiseStabilized,
-    ImagingOverlaid, ImagingPeakKey, ImagingPictureGrain, ImagingReferencePicture, ImagingRepairDifferences, ImagingRepaired, ImagingResidualRestored,
-    ImagingScopeCells, ImagingScopeTallies, ImagingSelectiveGrade, ImagingSharpen, ImagingSpreadJoined, ImagingSpreadReduced,
+    ImagingGamutFit, ImagingLightLeak,
+    ImagingOverlaid, ImagingPeakKey, ImagingPictureGrain, ImagingReferencePicture, ImagingResidualRestored,
+    ImagingScopeCells, ImagingScopeTallies, ImagingSelectiveGrade, ImagingSharpen,
     ImagingTransfer, NegativeDesaturation, Opaque, PbrNeutral, PixelConversion, PopulationRelax, Premultiply,
     PresentConvert, PresentConvertArray, PresentCopy, PresentCopyArray, Quantized, RampTotals, Reciprocal, ToneCurveLogarithmic, ToneCurveRational,
     ToneCurveSegmented, ToneCurveSigmoid, UnitNormals, Unpremultiply,
@@ -193,7 +192,7 @@ public static partial class ShaderTypes {
 
     internal static partial Adaptive_sharpen_parameters Parameters(this ImageFilter.AdaptiveSharpen source, Light_weights light);
 
-    internal static partial Defect_search Parameters(this ImageFilter.DefectRepair source, Light_weights light);
+    internal static partial Defect_search Parameters(this ImageFilter.Defects source, Light_weights light);
 
     [MapProperty(nameof(ImageFilter.FringeRemoval.HueWidth), nameof(Fringe_removal.width))]
     internal static partial Fringe_removal Parameters(this ImageFilter.FringeRemoval source, Light_weights light);

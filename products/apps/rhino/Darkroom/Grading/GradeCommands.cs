@@ -55,7 +55,8 @@ internal static class GradeCommands {
                     from written in Written(run, stack, new EffectEdit.Insert(kind.First with { Id = Guid.CreateVersion7() }))
                     select written),
             ("Remove", Editing(run, static (_, _, effect) => IO.pure<EffectEdit>(new EffectEdit.Remove(effect.Id)))),
-            ("On", Editing(run, static (_, _, effect) => IO.pure<EffectEdit>(new EffectEdit.Replace(effect with { On = !effect.On })))),
+            ("On", Switched(run, on: true)),
+            ("Off", Switched(run, on: false)),
             ("Set", Set(run)),
             ("Preset", Preset(run)),
             ("Where", Editing(run, static (doc, _, effect) => Where(doc).Map<EffectEdit>(where => new EffectEdit.Replace(effect with { Where = where })))),
@@ -64,14 +65,14 @@ internal static class GradeCommands {
                     Default = stack.Effects.Map(static (entry, index) => (entry.Id, Position: index + 1)).Find(row => row.Id == effect.Id).Map(static row => row.Position),
                 }).Ask(doc).Map<EffectEdit>(entered => new EffectEdit.Move(effect.Id, entered.Value - 1)))))) { Refusal = Refused },
         new("DarkroomLook", static run => Worked(run, "Command.Look",
-            ("Apply", Looking(run, static library => library.Stacks.Map(static Look (stack) => stack), AppliedLook)),
-            ("Keep", Kept(run)),
+            ("Restore", Looking(run, static library => library.Stacks.Map(static Look (stack) => stack), AppliedLook)),
+            ("Save", Saved(run)),
             ("Import", Imported(run)),
             ("Export", Looking(run, static library => library.Looks, static (command, _, look) => Export(command.Document, look))),
             ("Update", Looking(run, static library => library.Stacks.Filter(static look => look.Place.Writable).Map(static Look (look) => look),
                 static (command, library, look) => ReadStack(command.Document)
                     .Bind(stack => Edited(command, library, new LookEdit.Updated(look.Id, stack))))),
-            ("Place", Looking(run, WritableLooks, static (command, library, look) => Chosen(command.Document, "Command.Place",
+            ("MoveTo", Looking(run, WritableLooks, static (command, library, look) => Chosen(command.Document, "Command.Place",
                 library.SavePlaces.Filter(place => place != look.Place), static place => Wording.Place(place, LocalText.Culture))
                 .Bind(place => Edited(command, library, new LookEdit.Moved(look.Id, place))))),
             ("Rename", Looking(run, WritableLooks, static (command, library, look) =>
@@ -92,13 +93,15 @@ internal static class GradeCommands {
                from applied in LookLibrary.Apply(run.Document, look, target.Effect.Id, Wording.AppliedLook(look.Name, LocalText.Culture))
                select applied;
 
-        static IO<Unit> Kept(CommandRun run)
+        static IO<Unit> Switched(CommandRun run, bool on) => Editing(run, (_, _, effect) => IO.pure<EffectEdit>(new EffectEdit.Replace(effect with { On = on })));
+
+        static IO<Unit> Saved(CommandRun run)
             => from current in LookLibrary.ReadWithGrade(run.Document)
                let id = Guid.CreateVersion7()
                from name in Named(run.Document)
                from place in Chosen(run.Document, "Command.Place", current.Looks.SavePlaces, static place => Wording.Place(place, LocalText.Culture))
-               from kept in Edited(run, current.Looks, new LookEdit.Saved(new Look.Stack(id, name, place, current.Grade.Stack)))
-               select kept;
+               from saved in Edited(run, current.Looks, new LookEdit.Saved(new Look.Stack(id, name, place, current.Grade.Stack)))
+               select saved;
 
         static IO<Unit> Imported(CommandRun run)
             => LookFile(run.Document, FileChoice.Open).Bind(file => LookLibrary.Import(run.Document, file));
@@ -167,24 +170,28 @@ internal static class GradeCommands {
            select unit;
 
     private static IO<FilePath> LookFile(RhinoDoc doc, FileChoice choice)
-        => Prompt.Of(Wording.Write(LocalText.Culture, choice == FileChoice.Open ? "Look.Import" : "Look.Export"), new FileRequest(new FileRules(choice) {
-            Kinds = [(Wording.Write(LocalText.Culture, "Command.WhichLook"), [$".{CodecKind.Json.Key}"])],
-        })).Ask(doc);
+        => Filed(doc, choice, choice == FileChoice.Open ? "Look.Import" : "Look.Export", "Command.WhichLook", CodecKind.Json.Key);
 
     private static IO<Unit> Edited(CommandRun run, LookLibrary library, LookEdit edit)
         => LookLibrary.Edit(run.Document, edit, Wording.Undo(edit, library, LocalText.Culture));
 
-    private static string LookChoice(Look look)
-        => Wording.Write(LocalText.Culture, "Command.LookChoice", ("name", look.DisplayName(LocalText.Culture)),
-            ("place", Wording.Place(look.Place, LocalText.Culture)));
+    private static string LookChoice(Look look) => Placed(look.DisplayName(LocalText.Culture), look.Place);
 
-    private static IO<string> Named(RhinoDoc doc, Option<string> current = default)
-        => Prompt.Of(Wording.Write(LocalText.Culture, "Command.Name"), new ValueRequest<string>(new Domain<string>.Text(new TextRules())) {
+    // --- [PROMPTS]
+
+    internal static string Placed(string name, LookPlace place)
+        => Wording.Write(LocalText.Culture, "Command.LookChoice", ("name", name), ("place", Wording.Place(place, LocalText.Culture)));
+
+    internal static IO<string> Named(RhinoDoc doc, Option<string> current = default, string prompt = "Command.Name")
+        => Prompt.Of(Wording.Write(LocalText.Culture, prompt), new ValueRequest<string>(new Domain<string>.Text(new TextRules())) {
             Default = current,
             Entry = TextEntry.Literal,
         }).Ask(doc).Map(static entered => entered.Value.Trim());
 
-    // --- [PROMPTS]
+    internal static IO<FilePath> Filed(RhinoDoc doc, FileChoice choice, string prompt, string kind, params Seq<string> extensions)
+        => Prompt.Of(Wording.Write(LocalText.Culture, prompt), new FileRequest(new FileRules(choice) {
+            Kinds = [(Wording.Write(LocalText.Culture, kind), extensions.Map(static extension => $".{extension.TrimStart('.')}"))],
+        })).Ask(doc);
 
     internal static IO<Unit> Worked(CommandRun run, string prompt, params Seq<(string Verb, IO<Unit> Work)> commands)
         => Chosen(run.Document, prompt, commands, static command => command.Verb).Bind(static command => command.Work).OnMainThread;

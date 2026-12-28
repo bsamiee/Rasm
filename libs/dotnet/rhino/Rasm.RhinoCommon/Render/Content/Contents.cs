@@ -67,6 +67,16 @@ public sealed record ContentChange(uint Document, RenderContentKind Kind, Option
     public bool Covers(Guid id) => Content.ForAll(content => content == id);
 }
 
+public sealed record ContentRows<TRow> where TRow : notnull {
+    internal ContentRows(Seq<(Guid Id, TRow Row)> held) => (Held, Rows) = (held, held.Map(static entry => entry.Row).Strict());
+
+    internal Seq<(Guid Id, TRow Row)> Held { get; }
+
+    public Seq<TRow> Rows { get; }
+
+    public Option<TRow> Find(Guid id) => Held.Find(entry => entry.Id == id).Map(static entry => entry.Row);
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Contents {
@@ -185,6 +195,21 @@ public static class Contents {
     // --- [FINDING]
 
     public static IO<Seq<T>> Rows<T>(RhinoDoc doc) where T : RenderContent => IO.lift(() => Listed<T>(doc)).OnMainThread;
+
+    [Description("A row for each content of a document. A content that changes has its own row read again, and the others stay as they were read")]
+    public static ReadModel<ContentRows<TRow>> Rows<T, TRow>(Func<T, TRow> read) where T : RenderContent where TRow : notnull {
+        return new(HostEvent.Empty<uint>(), All) {
+            Updates = doc => Changes.In(doc).Choose(change => Conversions.Present(Lists<T>(change.Kind), change.Content))
+                .Choose(named => Some((ContentRows<TRow> rows) => named.Match(Some: id => IO.lift(() => Reread(doc, rows, id)), None: () => All(doc)))),
+        };
+
+        IO<ContentRows<TRow>> All(RhinoDoc doc) => Rows<T>(doc).Map(contents => new ContentRows<TRow>(contents.Map(content => (content.Id, Row: read(content))).Strict()));
+
+        ContentRows<TRow> Reread(RhinoDoc doc, ContentRows<TRow> rows, Guid id) {
+            Seq<(Guid Id, TRow Row)> live = Live<T>(doc, id).Map(content => (Id: id, Row: read(content))).ToSeq();
+            return new(rows.Find(id).IsSome ? rows.Held.Bind(entry => entry.Id == id ? live : Seq(entry)).Strict() : rows.Held + live);
+        }
+    }
 
     public static IO<Option<T>> TryFind<T>(RhinoDoc doc, ContentRef address) where T : RenderContent
         => IO.lift(Fin<Option<T>> () => address switch {

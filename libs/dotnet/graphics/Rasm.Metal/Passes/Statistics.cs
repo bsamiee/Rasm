@@ -41,7 +41,6 @@ internal static class Statistics {
     }
 
     internal static PixelExtent Texel { get; } = PixelExtent.Validated(1, 1).ThrowIfFail();
-    internal static PixelExtent Bounds { get; } = PixelExtent.Validated(2, 1).ThrowIfFail();
 
     private const uint PaletteTurns = 20;
     private const int Columns = (int)InternalMetalTypes.measured_columns;
@@ -101,6 +100,7 @@ internal static class Statistics {
             Measurement.Lighting lighting => Tables(lighting).Map(static table => table.Area).Aggregate(Rectangle.Union) switch {
                 var sheet => At(sheet.Width, sheet.Height, sample => Light(sample, lighting)),
             },
+            Measurement.Noise noise => (sample => Profiled(sample, noise), source => Window(noise.Region, source).Bind(region => PixelExtent.Validated(1 + Sizes(noise, region.Size), 1))),
             Measurement.Patches patches => At(patches.Placement.Chart.Columns, patches.Placement.Chart.Rows, sample => Patches(sample, patches.Placement)),
         };
         return Work.Transform(input, (input.Content, measurement),
@@ -122,8 +122,8 @@ internal static class Statistics {
         => (measured.Input, measured.Measurement) switch {
             (var input, Measurement.Difference difference) when Stored(input) != Stored(difference.Reference)
                 => (Straight(input), difference with { Reference = Straight(difference.Reference) }),
-            (var input, Measurement.Lighting measurement)
-                => (input.Content.Code() is metal_pixel_alpha.straight ? new Picture.Positional(input, new PositionalOperation.Alpha(AlphaConvention.Associated)) : input, measurement),
+            (var input, Measurement.Lighting or Measurement.Noise)
+                => (input.Content.Code() is metal_pixel_alpha.straight ? new Picture.Positional(input, new PositionalOperation.Alpha(AlphaConvention.Associated)) : input, measured.Measurement),
             (var input, Measurement.Scope { Kind: VideoScope.Chromaticity { Signal.Transfer: not Transfer.Linear } color } scope)
                 => (Straight(new Picture.Point(input, color.Signal.Decode)), scope with { Kind = Lit(color) }),
             (var input, Measurement.ScopeCells { Kind: VideoScope.Chromaticity { Signal.Transfer: not Transfer.Linear } color } scope)
@@ -277,8 +277,8 @@ internal static class Statistics {
 
     private static unsafe IO<Unit> Tallied(Sample sample, imaging_scope scope, IMTLBuffer counts)
         => from tallied in sample.Target.Scope.Record(nameof(Planners.imaging_measurement_plan), pins => Asked(pins, [scope.pixels]) with {
-               scope = pins.Of<imaging_scope_view>(new[] { new imaging_scope_view { drawing = new imaging_scope_drawing { scope = scope } } }),
-           }, sample.Target.Extent, [(imaging_measurement_role.tallies, new PlannedSource(counts))], [
+            scope = pins.Of<imaging_scope_view>(new[] { new imaging_scope_view { drawing = new imaging_scope_drawing { scope = scope } } }),
+        }, sample.Target.Extent, [(imaging_measurement_role.tallies, new PlannedSource(counts))], [
                (imaging_measurement_role.picture, sample.Target.Source), (imaging_measurement_role.selection, sample.Within),
            ])
            from written in sample.Target.Scope.Dispatch(KernelRecord.Of(scope).Called(ShaderFunction.ImagingScopeTallies) with { Buffers = [new BufferRange(counts)] }, sample.Target.Destination, [])
@@ -324,6 +324,29 @@ internal static class Statistics {
                 ], keeps: lighting.Clip.Map(_ => (object)(typeof(Measurement.Lighting), lighting.Shaped)))
             from placed in target.Scope.Copy(target.Destination, tables.Map(static table => (table.Image, new Rectangle(Point.Empty, table.Area.Size), table.Area.Location)))
             select placed).Bracket();
+    }
+
+    // --- [NOISE]
+
+    [Description("Sizes of grain a part of a picture holds, until one texel is left")]
+    private static int Sizes(Measurement.Noise noise, Size part) => int.Min(noise.Levels, 1 + BitOperations.Log2((uint)int.Max(part.Width, part.Height)));
+
+    private static IO<Unit> Profiled(Sample sample, Measurement.Noise noise)
+        => (from alike in IO.lift(Fault.Unless(sample.Within.IsNone, ImagingReason.Unsupported, (noise.GetType(), nameof(noise.Within))))
+            from extent in IO.lift(PixelExtent.Validated(sample.Region.Width, sample.Region.Height))
+            from part in extent == sample.Target.Extent ? IO.pure(sample.Target.Source)
+                : from cut in sample.Target.Scope.Scratch(extent, format: sample.Target.Source.FeatureChannelFormat)
+                  from copied in sample.Target.Scope.Copy(cut, [(sample.Target.Source, sample.Region, Point.Empty)])
+                  select (MPSImage)cut
+            from measured in Restoration.Profiled(sample.Target with { Source = part, Extent = extent }, new ImageFilter.NoiseReduction(1f, 1f, Sizes(noise, sample.Region.Size)) {
+                SmoothShare = (float)noise.Smooth, Clipping = noise.Clipping,
+            })
+            select measured).Bracket();
+
+    private static Fin<NoiseProfile> Profiled(ReadOnlySpan<Vector4> row, Measurement.Noise noise) {
+        Seq<NoisePower> sizes = toSeq(row[1..].ToArray()).Map(static power => new NoisePower(power.X, power.Y)).Strict();
+        NoiseProfile found = new(row[0].X, row[0].Y) { Sizes = sizes };
+        return Fault.Unless(found.Shot > 0f, ImagingReason.NoSamples, noise).Map(_ => found);
     }
 
     // --- [CHARTS]
@@ -387,6 +410,7 @@ internal static class Statistics {
                     Place = Some(found.Place),
                 })).Map(static found => found.Joined())),
             Measurement.Lighting lighting => Answered(lighting, Answer(Lit(texels, lighting, measured.Working), measured.Working)),
+            Measurement.Noise noise => Answered(noise, Profiled(texels.Span.GetRowSpan(0), noise)),
             Measurement.Patches patches => Answered(patches, toSeq(texels.Span.ToArray().Cast<Vector4>())
                 .Map((texel, patch) => Fault.Unless(texel.W > 0f, ImagingReason.NoSamples, patches.Placement.Chart.D50.Count, patch).Map(_ => texel.AsVector3()))
                 .Traverse(identity).As()

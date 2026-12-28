@@ -92,34 +92,22 @@ public closed class ProfileLine {
 
     // --- [CASES]
 
-    public sealed class Struck(ArcChain half, Option<Complex> tangentEnd = default) : ProfileLine {
-        private readonly double _straight = tangentEnd.Map(end => Complex.Abs(end - half.End)).IfNone(0d);
-
-        private readonly Lazy<Option<ArcChain>> _whole = new(() => tangentEnd.IsNone
-            ? half.Symmetric(Complex.Zero, Complex.ImaginaryOne).ToOption() : None);
+    public sealed class Struck(ArcChain half) : ProfileLine {
+        private readonly Lazy<Option<ArcChain>> _whole = new(() => half.Symmetric(Complex.Zero, Complex.ImaginaryOne).ToOption());
 
         public ArcChain Half { get; } = half;
 
-        public Option<Complex> TangentEnd { get; } = tangentEnd;
-
         public Option<ArcChain> Whole => _whole.Value;
 
-        public override double Length => Half.Length + _straight;
+        public override double Length => Half.Length;
 
         public override Seq<CircularArc> Arcs => Half.Arcs;
 
-        public override Seq<double> Stations => Half.Stations.Map(station => station * ArcShare).Filter(static station => station < 1d);
-
-        private double ArcShare => Half.Length / Length;
+        public override Seq<double> Stations => Half.Stations.Filter(static station => station < 1d);
 
         private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) {
-            double arcShare = ArcShare;
-            return (share > arcShare ? TangentEnd : None).Match<(Complex Point, Complex Tangent, Option<int> Arc)>(
-                Some: end => (end + (Half.End - end) * ((1d - share) / (1d - arcShare)), (end - Half.End) / _straight, None),
-                None: () => {
-                    (Complex point, Complex tangent, int arc) = Half.Locate(share / arcShare);
-                    return (point, tangent, Some(arc));
-                });
+            (Complex point, Complex tangent, int arc) = Half.Locate(share);
+            return (point, tangent, Half.Arcs[arc].IsLine ? None : Some(arc));
         }
     }
 

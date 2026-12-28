@@ -61,16 +61,11 @@ public closed record Mark {
 public sealed record CompassStroke(CircularArc Arc) {
     internal const double Reach = 10d;
 
-    internal const double Snapped = 1e6;
-
     public bool Enclosing { get; init; }
     public Seq<Complex> FrontEnds { get; init; }
     public Seq<Complex> BackEnds { get; init; }
 
     public bool CenterInReach => Arc.Radius <= Reach;
-
-    [Description("Whether the stroke is a line snapped between two points, held as an arc too flat to tell from it")]
-    public bool Straight => Arc.Radius >= Snapped / 2d;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -156,7 +156,7 @@ const plugin = Plugin({
                     const compileFiles = [...node.inputs, ...compiles.flatMap(Struct.get('supplied'))];
                     const assembles = node.implicit.some(Struct.get('copied')) || linked.some((reference) => reference.linked && reference.copied);
                     const configured = (each: typeof node) => each.implicit.filter(({ configuration }) => configuration !== '');
-                    const natives = assembles ? Array.dedupeWith(closure.flatMap(configured), (left, right) => left.name === right.name) : [];
+                    const natives = assembles && node.platforms.some((system) => system === platform) ? Array.dedupeWith(closure.flatMap(configured), (left, right) => left.name === right.name) : [];
                     const prerequisites = [
                         ...(configured(node).length === 0 ? [`^${buildName}`] : [...linked.map(({ target }) => target.name), ...node.implicit.filter(({ configuration }) => configuration === '').map(Struct.get('name'))].map((name) => ({ target: buildName, projects: [name] }))),
                         ...natives.map(({ name, configuration }) => ({ target: buildName, projects: [name], configuration })),

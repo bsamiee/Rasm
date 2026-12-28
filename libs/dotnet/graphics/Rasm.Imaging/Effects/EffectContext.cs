@@ -265,6 +265,10 @@ public sealed record EffectClock(NodaTime.Duration Clock, float Pace) {
         (NodaTime.Duration held, uint period) = Hold.Map(hold => hold.At(time)).IfNone((time, 0u));
         return (time, held, period);
     }
+
+    [Description("Time of the shot at which this clock reads another time. None for a clock that stands still, and for a picture without a time")]
+    public Option<NodaTime.Duration> When(EffectContext context, NodaTime.Duration time)
+        => context.Time.Filter(_ => Pace is not 0f).Map(now => now - (At(context).Time - time) / Pace);
 }
 
 [ValueObject<NodaTime.Duration>(SkipIParsable = true, AdditionOperators = OperatorsGeneration.None, SubtractionOperators = OperatorsGeneration.None,

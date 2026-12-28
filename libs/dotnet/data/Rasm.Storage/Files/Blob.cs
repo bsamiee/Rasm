@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using NodaTime;
 using Rasm.Storage.Digests;
 using Rasm.Traversals;
@@ -111,6 +112,11 @@ public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Diges
                                  .Map(static opened => opened.IfNone(noneValue: false)),
                      None: static () => IO.pure(value: false)))),
         });
+
+    [Description("Receipts of the files that still hold what was written, one per file")]
+    public static IO<Seq<FileReceipt>> Standing(Store store, Seq<FileReceipt> receipts)
+        => receipts.Distinct().MapM(receipt => store.Run(receipt.Confirm()).Map(found => found ? Some(receipt) : None))
+            .Map(static rows => toSeq(rows.Somes().DistinctBy(static receipt => receipt.Key, StringComparer.Ordinal)).Strict());
 
     internal IO<bool> VerifyBytes(Stream content)
         => ContentDigest.Compute(Digest.Kind, content, ByteCount).Map(actual => actual == Digest)

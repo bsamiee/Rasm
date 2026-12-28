@@ -93,12 +93,13 @@ internal static class SceneLighting {
             .. Seq((Command: "PointLight", Style: LightStyle.WorldPoint), (Command: "Spotlight", Style: LightStyle.WorldSpot), (Command: "RectangularLight", Style: LightStyle.WorldRectangular),
                     (Command: "LinearLight", Style: LightStyle.WorldLinear), (Command: "DirectionalLight", Style: LightStyle.WorldDirectional))
                 .Map(row => (Word(LocalText.Culture, row.Style.ToString()), Option<string>.None, Drawn(workspace, row.Command))),
-            .. StudioRig.Items.Choose(rig => rig.Lights.ToOption().Map(lights => (rig.Title, Some(Word(LocalText.Culture, "Rig")), Rigged(workspace, lights)))),
-            .. RigMatch.Items.Map(match => (match.Title, Some(likePicture),
+            .. (StudioRig.Presets + StudioDay.Presets.Map(static day => day.Map(static value => value.Rig)))
+                .Choose(rig => rig.Value.Lights.ToOption().Map(lights => (rig.Title, Some(Word(LocalText.Culture, "Rig")), Rigged(workspace, lights)))),
+            .. RigMatch.Presets.Map(match => (match.Title, Some(likePicture),
                 from file in StockDialog.File(likePicture, new FileRules(FileChoice.Open) { Kinds = [(likePicture, toSeq(ImageFile.Extensions))] }, workspace.Document)
                 from photograph in ImageFile.Read(file.To())
                 from renderer in MetalRenderer.Default
-                from rig in renderer.Measured(match.Arranged(photograph))
+                from rig in renderer.Measured(match.Value.Arranged(photograph))
                 from lights in IO.lift(rig.Lights)
                 from placed in Rigged(workspace, lights)
                 select placed)),

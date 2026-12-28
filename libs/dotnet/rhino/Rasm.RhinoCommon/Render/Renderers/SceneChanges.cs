@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Viewport.Cameras;
@@ -9,17 +10,24 @@ namespace Rasm.RhinoCommon.Render.Renderers;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("What changed since the last changes were taken, by the ids Rhino gives. A row without a value names what is gone")]
 public sealed record SceneChanges {
     public static SceneChanges None { get; } = new();
     public Option<CameraView> View { get; init; }
     public Option<LinearWorkflow> Workflow { get; init; }
+
+    [Description("Instances a person is dragging")]
     public HashMap<uint, Transform> Transforms { get; init; }
+
+    [Description("Lights a person is dragging")]
     public HashMap<Guid, Light> DynamicLights { get; init; }
     public Option<RenderSettings> Settings { get; init; }
     public HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> Environments { get; init; }
     public Option<SceneSkylight> Skylight { get; init; }
     public Option<Light> Sun { get; init; }
-    public HashMap<Guid, Option<SceneLight>> Lights { get; init; }
+    public HashMap<Guid, Option<(Light Light, Option<uint> MaterialId)>> Lights { get; init; }
+
+    [Description("Materials of instances that keep their mesh and place")]
     public HashMap<uint, uint> Materials { get; init; }
     public HashMap<Guid, Option<SceneMesh>> Meshes { get; init; }
     public HashMap<uint, Option<SceneInstance>> Instances { get; init; }
@@ -31,6 +39,7 @@ public sealed record SceneChanges {
 
     public bool IsEmpty => this == None;
 
+    [Description("Whether light reaches the scene another way, so what a denoiser gathered no longer holds")]
     public bool Relights
         => Workflow.IsSome || Settings.IsSome || Skylight.IsSome || Sun.IsSome || Ground.IsSome || Display.IsSome
         || !DynamicLights.IsEmpty || !Environments.IsEmpty || !Lights.IsEmpty || !ClippingPlanes.IsEmpty;
@@ -64,8 +73,6 @@ public sealed record SceneChanges {
         };
 }
 
-public sealed record SceneLight(Light Light, Option<uint> MaterialId);
-
 public sealed record SceneMesh(Mesh Mesh, Seq<TexturePlacement> Mappings, Transform OcsTransform, Option<ObjectAttributes> Attributes, Option<GeometryBase> Original) {
     internal MeshLandmarks Landmarks { get; init; } = MeshLandmarks.Unknown;
 }
@@ -73,14 +80,10 @@ public sealed record SceneMesh(Mesh Mesh, Seq<TexturePlacement> Mappings, Transf
 public sealed record SceneInstance(Guid MeshId, uint MaterialId, Transform Transform, Guid ObjectId, int Layer) {
     public Option<Guid> ParentId { get; init; }
     public Option<ObjectAttributes> Attributes { get; init; }
-    public Seq<SceneAncestor> Ancestry { get; init; }
+    public Seq<Rhino.Render.ChangeQueue.MeshInstance.AncestryRecord> Ancestry { get; init; }
 }
 
-public sealed record SceneAncestor(Guid ReferenceId, Guid DefinitionId, Option<ObjectAttributes> ReferenceAttributes, Transform Transform);
-
-public sealed record SceneEnvironment(Guid Id, uint RenderHash) {
-    public Seq<Guid> Instances { get; init; }
-}
+public sealed record SceneEnvironment(Guid Id, uint RenderHash);
 
 public sealed record SceneGround(
     bool Enabled, double Altitude, bool IsShadowOnly, bool ShowUnderside, Option<uint> MaterialId, Vector2d TextureScale, Vector2d TextureOffset, double TextureRotation);
@@ -101,7 +104,11 @@ public sealed record SceneClip(Plane Plane, Option<double> Depth, ClipParticipat
         };
 }
 
-public sealed record InstanceMotion(Transform Now, Option<Transform> Before);
+[Description("Where an instance stands, and where its present geometry stood in the pass before. Without that it has no past")]
+public sealed record InstanceMotion(Transform Now, Option<Transform> Before) {
+    [Description("Takes a point of the instance to where it was in the pass before, in units of the model")]
+    public Option<Transform> Back => Now.TryGetInverse(out Transform inverse) ? Before.Map(before => before * inverse) : None;
+}
 
 internal sealed record MeshLandmarks(int Vertices, int Faces, ImmutableArray<Point3d> Points) {
     private const int Count = 8;

@@ -21,7 +21,7 @@ public enum ListChange {
 [BenchmarkCategory("Render")]
 public class ContentRowsBenchmarks {
     private static readonly ReadModel<ContentRows<(Guid Id, string Name, uint Hash)>> s_materials =
-        ContentRows.Of<RenderMaterial, (Guid Id, string Name, uint Hash)>(static material => (material.Id, material.Name, material.RenderHash));
+        Contents.Rows<RenderMaterial, (Guid Id, string Name, uint Hash)>(static material => (material.Id, material.Name, material.RenderHash));
 
     private RhinoBenchHost.Scope? _scope;
     private IO<ContentRows<(Guid Id, string Name, uint Hash)>>? _read;

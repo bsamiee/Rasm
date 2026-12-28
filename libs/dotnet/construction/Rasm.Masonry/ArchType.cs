@@ -322,7 +322,7 @@ public sealed partial class ArchType {
         Pin = s_crowning,
         Marking = static profile => [
             new Mark.Trace(ArchProfile.Foot, -ArchProfile.Foot) { Line = MarkLine.Guide, Whole = true },
-            .. profile.Arcs.At(1).Map(static arc => arc.Center).Filter(static center => center.Imaginary > -1.7).Map(static center => Seq<Mark>(
+            .. profile.Arcs.At(1).Filter(static arc => !arc.IsLine).Map(static arc => arc.Center).Filter(static center => center.Imaginary > -1.7).Map(static center => Seq<Mark>(
                 new Mark.Trace(center.Real, center) { Line = MarkLine.Guide },
                 new Mark.Trace(-Complex.Conjugate(center), center) { Line = MarkLine.Guide, Whole = true })).IfNone([]),
         ],
