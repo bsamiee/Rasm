@@ -5,6 +5,8 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #endif
@@ -75,7 +77,7 @@ template <typename Color>
 [[gnu::always_inline]] static inline auto ornament_painted(const imaging_ornament_picture picture, const Ornament_sample laid, const float light, const Color color) -> float4 {
     const auto ink = [&](const imaging_ornament_color entry) { return premultiply(color(entry)); };
     const float half_lip = 0.25F * laid.breadth * picture.lip;
-    const float edged = picture.rim > 0.0F && half_lip > 0.0F ? picture.rim * band_coverage(laid.edge + half_lip, half_lip).value * laid.seen : 0.0F;
+    const float edged = picture.rim > 0.0F && half_lip > 0.0F ? picture.rim * outline_coverage(laid.edge + half_lip, 2.0F * half_lip).value * laid.seen : 0.0F;
     const float covered = metal::saturate(metal::mix(laid.band.value, laid.height.value, picture.shade) + edged);
     const float4 ground = metal::mix(ink(imaging_ornament_color_ground), ink(imaging_ornament_color_lit_ground), light);
     const float4 strap = metal::mix(ink(imaging_ornament_color_strand), ink(imaging_ornament_color_other_strand), metal::mix(0.5F, float(laid.strand & 1U), laid.seen));
