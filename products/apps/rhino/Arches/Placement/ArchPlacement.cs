@@ -111,7 +111,7 @@ internal static class ArchPlacement {
         => stage.Site.Match(
             Some: site => site switch {
                 PlacementSite.Review review => Reviewing(run.Document, stage, review),
-                PlacementSite.Span span => Held(run.Document, stage, "Crown of arch or rise", ArchParameters.Rise, stage.Risen(span.Draft), Some(stage.Risen(span.Draft)), span.Ground,
+                PlacementSite.Span span => Held(run.Document, stage, "Crown of arch or rise", ArchParameters.Rise, stage.Risen(span.Draft), Some, span.Ground,
                     state => Prepare(run, stage, span.Ground, state)),
                 PlacementSite.Springing or PlacementSite.Placed => stage.Begun.Match(
                     Succ: begun => Held(run.Document, stage, "End of span", stage.BothSides ? ArchParameters.BothFeet : ArchParameters.Span, begun, stage.Repeated, site.Ground,
@@ -131,11 +131,11 @@ internal static class ArchPlacement {
             None: () => request);
 
     private static Prompt<PlacementSession> Held(RhinoDoc doc, PlacementSession stage, string text, Property<ArchState, double> value,
-        ArchState start, Option<ArchState> repeated, ArchGround ground, Func<ArchState, IO<PlacementSession>> then) {
+        ArchState start, Func<ArchState, Option<ArchState>> repeated, ArchGround ground, Func<ArchState, IO<PlacementSession>> then) {
         Prompt<PlacementSession> asked = Prompt.Of(text, Cutting(stage, new WidgetRequest<ArchState>(ArchWidget.Prompted, start) {
             Holding = Some<Property<ArchState>>(value), Viewport = Some<ViewportTarget>(ground.View.Viewport),
         }), then);
-        return repeated.Bind(state => value.Read(state).Map(length => asked.OnEnter(then(state), RhinoQuantities.Of(doc).Write(Scale.Length.Notation, length)))).IfNone(asked);
+        return repeated(start).Bind(state => value.Read(state).Map(length => asked.OnEnter(then(state), RhinoQuantities.Of(doc).Write(Scale.Length.Notation, length)))).IfNone(asked);
     }
 
     private static IO<PlacementSession> Prepare(CommandRun run, PlacementSession stage, ArchGround ground, ArchState state) {

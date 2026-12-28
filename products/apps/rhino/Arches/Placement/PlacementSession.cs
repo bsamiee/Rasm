@@ -170,8 +170,8 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
 
     // --- [STAGES]
 
-    public Option<ArchState> Repeated
-        => Reach > 0d ? Begun.Bind(begun => begun.Spanned(BothSides ? 0.5 : 0d, (span, still) => span.Reaching(Reach / Metres, still))).ToOption() : None;
+    public Option<ArchState> Repeated(ArchState begun)
+        => Reach > 0d ? begun.Spanned(BothSides ? 0.5 : 0d, (span, still) => span.Reaching(Reach / Metres, still)).ToOption() : None;
 
     public Fin<ArchState> Begun
         => from ground in Site.Map(static site => site.Ground).ToFin(Fault.Of(RhinoReason.Missing, nameof(Site)))

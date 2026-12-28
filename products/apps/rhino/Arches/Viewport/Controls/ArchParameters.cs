@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Linq.Expressions;
+using System.Runtime.CompilerServices;
 using Arches.Placement;
 using Arches.Viewport.Inspection;
 using MathNet.Numerics;
@@ -37,7 +38,7 @@ internal sealed partial class RingBack {
     private static ArchOrder Flat(UnitKind kind, double width, double proud) => new() { Strip = true, Length = 2d, Thickness = width, Kind = kind with { Projection = proud } };
 
     public static RingBack Of(Seq<ArchOrder> orders)
-        => orders.Last.Bind(static last => toSeq(Items).Find(back => back.Orders(1d, 0d).Last.Exists(outermost => outermost.Kind == last.Kind with { Projection = 0d }))).IfNone(Nothing);
+        => orders.Last.Bind(static last => toSeq(Items).Find(back => back.Orders(1d, 0d).Last.Exists(outermost => outermost.Kind.Is(last.Kind)))).IfNone(Nothing);
 }
 
 [SmartEnum]
@@ -57,6 +58,7 @@ internal sealed partial class ScreenLay {
 }
 
 internal sealed record RingOrders(int Rings, double RingStep, ArchOrder Bearing, Option<ArchOrder> Strip) {
+    private static readonly ConditionalWeakTable<ArchRing, RingOrders> s_orders = [];
     private static readonly ArchOrder s_strip = new() { Strip = true, Thickness = 0.5, Kind = UnitKind.Strip };
 
     internal double Header { get; init; }
@@ -82,7 +84,8 @@ internal sealed record RingOrders(int Rings, double RingStep, ArchOrder Bearing,
                 + (Chequer > 0 && place < Rings - 1 ? Seq(new ArchOrder { Headers = Chequer, Open = true, Kind = UnitKind.Chequer with { Projection = ring.Kind.Projection } }) : [])).Flatten()
             + Back.Orders(BackWidth / Header, BackProud)).Strict();
 
-    private static (int Headers, double Share) Summed(Seq<ArchOrder> laid) => (laid.Sum(static order => order.Headers), laid.Sum(static order => order.Headers * order.Thickness));
+    private static (int Headers, double Share) Summed(Seq<ArchOrder> laid)
+        => laid.Fold((Headers: 0, Share: 0d), static (total, order) => (checked(total.Headers + order.Headers), total.Share + order.Headers * order.Thickness));
 
     private static double HeaderOf(ArchRing ring) => Summed(ring.Orders) switch { var (headers, share) => (ring.Crown - (headers - 1) * ring.Joint) / share };
 
@@ -95,7 +98,18 @@ internal sealed record RingOrders(int Rings, double RingStep, ArchOrder Bearing,
         return (first - pace, pace);
     }
 
-    internal static RingOrders Of(ArchRing ring) {
+    internal static RingOrders Of(ArchRing ring) => s_orders.GetValue(ring, Read);
+
+    internal ArchRing Applied(ArchRing ring, bool pulled) {
+        ILookup<UnitKind, ArchOrder> prior = ring.Orders.ToLookup(static order => order.Kind with { Projection = 0d });
+        Seq<ArchOrder> orders = toSeq(Laid.Index().GroupBy(static row => row.Item.Kind with { Projection = 0d }).SelectMany(group => {
+            Seq<Option<double>> depths = toSeq(prior[group.Key].Select(static order => order.Depth)).Strict();
+            return group.Select((row, index) => (row.Index, Order: row.Item with { Depth = depths.At(index).Flatten() }));
+        }).OrderBy(static row => row.Index).Select(static row => row.Order)).Strict();
+        return ring with { Orders = orders, Crown = pulled ? Thickness(ring, orders) : ring.Crown };
+    }
+
+    private static RingOrders Read(ArchRing ring) {
         Seq<ArchOrder> bearing = ring.Orders.Filter(static order => order.Bears && !order.Kind.Is(UnitKind.Dentil)).Strict();
         (RingBack back, double header) = (RingBack.Of(ring.Orders), HeaderOf(ring));
         ArchOrder outermost = ring.Orders[^1];
@@ -450,20 +464,9 @@ internal static class ArchParameters {
             Detents = [new(state.Depth, "Full depth")],
         });
 
-    private static Seq<ArchOrder> Orders(ArchRing ring, RingOrders orders) {
-        Seq<ArchOrder> laid = orders.Laid;
-        return laid.Map((order, index) => {
-            bool Same(ArchOrder other) => other.Kind with { Projection = order.Kind.Projection } == order.Kind;
-            int prior = laid.Take(index).Filter(Same).Count;
-            return order with { Depth = ring.Orders.Filter(Same).At(prior).Bind(static held => held.Depth) };
-        }).Strict();
-    }
-
     private static Property<ArchState, T> Laid<T>(Expression<Func<RingOrders, T>> member, bool pulled = false) where T : notnull
         => Property.Of(member).Under<ArchState>(static state => state.Arch.Ring.Map(RingOrders.Of),
-            (state, orders) => state.Fitted(state.Arch with {
-                Ring = state.Arch.Ring.Map(ring => ring with { Orders = Orders(ring, orders), Crown = pulled ? RingOrders.Thickness(ring, orders.Laid) : ring.Crown }),
-            }));
+            (state, orders) => state.Fitted(state.Arch with { Ring = state.Arch.Ring.Map(ring => orders.Applied(ring, pulled)) }));
 
     private static Property<ArchState, int> Pulled(Expression<Func<RingOrders, int>> member, Func<RingOrders, int, RingOrders> counted, Func<ArchState, Limit> most) {
         Property<ArchState, int> laid = Laid(member, pulled: true);

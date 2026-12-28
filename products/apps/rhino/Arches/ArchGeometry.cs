@@ -25,18 +25,13 @@ internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
 
     public bool IsCrown => Unit.Address is { Place: 0, Course: 0, Layer: 0 };
 
-    public Interval Through {
-        get {
-            (double front, double back) = Unit.Through(Bay.Depth, Bay.Length);
-            return new(front, back);
-        }
-    }
+    public Interval Through => Unit.Through(Bay.Depth, Bay.Length) switch { var (front, back) => new(front, back) };
 
     public Seq<double> Measures
-        => Seq(Through.T0, Through.T1).Bind(depth => Bay.Splayed(Unit.Face, depth).Shell.Bind(corner => {
-            Point3d at = Bay.At(corner.Position) + depth * Bay.Inward;
-            return Seq(at.X, at.Y, at.Z, corner.Bulge);
-        })).Strict();
+        => Seq(Through.T0, Through.T1).Bind(depth => {
+            Func<Complex, Point3d> project = Bay.Projected(depth);
+            return Unit.Face.Shell.Bind(corner => project(corner.Position) switch { var at => Seq(at.X, at.Y, at.Z, corner.Bulge) });
+        }).Strict();
 
     internal (DefinitionMetadata Definition, Rhino.Geometry.Plane Frame) Form(int layer, double tolerance) {
         Complex along = Complex.FromPolarCoordinates(1d, Unit.Along.Phase);
@@ -70,11 +65,16 @@ internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
 
     public Seq<Complex> Face => Unit.Face.Flattened(Drawn)[0];
 
-    public (Seq<Point3d> Front, Seq<Point3d> Back) Outline => (Bay.At(Face).Map(Bay.AtDepth(Through.T0)).Strict(), Bay.At(Face).Map(Bay.AtDepth(Through.T1)).Strict());
+    public (Seq<Point3d> Front, Seq<Point3d> Back) Outline
+        => Face switch { var face => (face.Map(Bay.Projected(Through.T0)).Strict(), face.Map(Bay.Projected(Through.T1)).Strict()) };
 
-    public Seq<(Point3d Front, Point3d Back)> Corners
-        => (Unit.Beds.IsEmpty || Bay.Ring.Exists(static ring => ring.CourseHeight > 0d) ? Unit.Face.Shell.Map(static corner => corner.Position) : Unit.Beds.Bind(static bed => Seq(bed.Intrados, bed.Extrados)))
-            .Map(at => Bay.At(at)).Map(at => (Bay.AtDepth(Through.T0)(at), Bay.AtDepth(Through.T1)(at)));
+    public Seq<(Point3d Front, Point3d Back)> Corners {
+        get {
+            Func<Complex, Point3d> front = Bay.Projected(Through.T0), back = Bay.Projected(Through.T1);
+            return (Unit.Beds is { IsEmpty: false } beds && !Bay.Ring.Exists(static ring => ring.CourseHeight > 0d)
+                ? beds.Bind(static bed => Seq(bed.Intrados, bed.Extrados)) : Unit.Face.Shell.Map(static corner => corner.Position)).Map(at => (front(at), back(at)));
+        }
+    }
 
     // --- [DATA]
 
@@ -232,7 +232,7 @@ internal static class ArchGeometry {
         (double tolerance, double scale) = (conditions.Tolerances.Absolute, bay.Length * metres);
         return from face in Opening(tolerance / bay.Length, bay, bay.Floor)
                select new Placed<MasonryOpening>(bay.Facing.Origin, bay.Facing.XAxis / metres, bay.Up / metres, bay.Inward / metres, new MasonryOpening(face.Placed(0d, scale)) {
-                   Back = Conversions.Present(!bay.Ring.ForAll(static ring => ring.Square), bay.Splayed(face, bay.Depth).Placed(0d, scale)),
+                   Back = bay.Ring.Filter(static ring => !ring.Square).Map(_ => bay.Splayed(face, bay.Depth).Placed(0d, scale)),
                    Span = scale,
                    Ends = bay.Ends.Scaled(metres),
                    Depth = bay.Depth * metres,

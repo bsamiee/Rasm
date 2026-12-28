@@ -157,13 +157,10 @@ internal sealed record ArchWall(double Top, double Depth) {
                 Point3d point = bay.Facing.PointAt(across * bay.Length, double.Lerp(low, high, share) * bay.Length);
                 Line axis = new(point, bay.AtDepth(1d)(point));
                 double lead = 2d * tolerances.Absolute;
-                return Crossings(wall, axis, depths, tolerances).Map(spans => {
-                    Seq<Option<Interval>> neighbors = spans.Map(static span => Some(span));
-                    return spans.Zip(Option<Interval>.None.Cons(neighbors).Zip(neighbors.Skip(1).Add(None)))
-                        .Find(row => Touches(row.First, tolerances.Absolute / axis.Length)).Map(row => new Leaf(axis, row.First, new Interval(
-                            row.Second.First.Map(prior => prior.T1 + lead).IfNone(depths.T0 - lead),
-                            row.Second.Second.Map(after => after.T0 - lead).IfNone(depths.T1 + lead))));
-                });
+                return Crossings(wall, axis, depths, tolerances).Map(spans => spans.Map(static (span, index) => (Span: span, Index: index))
+                    .Find(row => Touches(row.Span, tolerances.Absolute / axis.Length)).Map(row => new Leaf(axis, row.Span, new Interval(
+                        row.Index > 0 ? spans[row.Index - 1].T1 + lead : depths.T0 - lead,
+                        row.Index + 1 < spans.Count ? spans[row.Index + 1].T0 - lead : depths.T1 + lead))));
             }).As().Map(static rows => rows.Somes().Strict())
             : Seq<Leaf>();
     }

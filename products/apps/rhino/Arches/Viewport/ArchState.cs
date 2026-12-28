@@ -48,11 +48,11 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
 
     internal Option<(double Start, double Pitch, int Count)> Courses {
         get {
-            Arch arch = Arch;
-            return toSeq(arch.Wall.Map(static wall => wall.Courses).IfNone(WallCourses)
-                .Filter(course => course.X.IsParallelTo(arch.Span.Frame.XAxis) is not 0 && course.Z.IsParallelTo(arch.Span.Frame.ZAxis) is not 0)
-                .OrderBy(course => double.Abs(arch.Facing.DistanceTo(course.Origin)))).Head
-                .Map(course => (Start: (course.Origin - arch.Span.Frame.Origin) * arch.Up, Pitch: course.Y * arch.Up, Count: int.CreateSaturating(course.Value)))
+            (Plane frame, Plane face) = (Arch.Span.Frame, Arch.Facing);
+            return Optional(Arch.Wall.Map(static wall => wall.Courses).IfNone(WallCourses)
+                .Filter(course => course.X.IsParallelTo(frame.XAxis) is not 0 && course.Z.IsParallelTo(frame.ZAxis) is not 0)
+                .MinBy(course => double.Abs(face.DistanceTo(course.Origin))))
+                .Map(course => (Start: (course.Origin - frame.Origin) * Arch.Up, Pitch: course.Y * Arch.Up, Count: int.CreateSaturating(course.Value)))
                 .Filter(static course => course.Pitch is not 0d && course.Count > 0);
         }
     }
@@ -132,15 +132,14 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
             },
             None: () => Fitted(Arch with { Span = span })));
 
-    private Fin<ArchState> Bay(int bay)
-        => Arch.Stood.At(bay).Map(one => this with { Arch = one, Placed = one, Stored = one }).ToFin(Fault.Of(ArchReason.NoArch, bay));
+    private ArchState Bay(Arch one) => this with { Arch = one, Placed = one, Stored = one };
 
     private Fin<ArchState> Within(Key target, Commit<ArchState> commit, Seq<int> bays)
-        => Arch.Varied(bays.Map<(int, Func<Arch, Fin<Arch>>)>(bay => (bay, _ => Bay(bay).Bind(one => commit.Change(target, one)).Map(static one => one.Arch))).Strict()).Map(With);
+        => Arch.Varied(bays.Map<(int, Func<Arch, Fin<Arch>>)>(bay => (bay, one => commit.Change(target, Bay(one)).Map(static next => next.Arch))).Strict()).Map(With);
 
     public static StateSource<ArchState> OneBay(StateSource<ArchState> row, int bay)
         => new(row.Targets.Map(targets => targets.Filter(static target => target.Value.Touched)
-                .Choose(target => target.Value.Bay(bay).ToOption().Map(one => target with { Value = one })).Strict()), row.Changed,
+                .Choose(target => target.Value.Arch.Stood.At(bay).Map(one => target with { Value = target.Value.Bay(one) })).Strict()), row.Changed,
             commit => row.Write(new Commit<ArchState>(commit.Name, (target, state) => state.Touched ? state.Within(target, commit, [bay]) : state))) { Atomic = row.Atomic };
 
     public static StateSource<ArchState> EveryBay(StateSource<ArchState> row)
@@ -175,7 +174,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
                 (Arch current, Seq<Guid> parts) = read.Selected.Find(one.Owned.Owner).IfNone((one.Owned.State, Seq(one.Owned.Owner)));
                 return new ArchState(current, Nearest(current, read.All), read.Metres) {
                     Owner = one.Owned.Owner, Parts = parts, Stored = one.Owned.State, Touched = touched.ForAll(one.Owned.Owner.Equals),
-                    Thrust = one.Thrust, Menu = one.Menu, Primary = read.Primary, Snap = ArchSnap.Current,
+                    Thrust = one.Thrust, Menu = one.Menu, Primary = read.Primary,
                 };
             },
             static state => ((state.Owner, state.Arch == state.Placed ? state.Stored : state.Arch), state.Thrust, state.Menu));
@@ -183,9 +182,10 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
 
     public static Seq<(Key Id, Arch Bay)> Nearest(Arch arch, Seq<(Guid Owner, Arch Arch)> all) {
         Point3d at = arch.Span.Frame.Origin;
-        return toSeq(all.Bind(row => row.Arch.Stood.Map((bay, index) => (
-            Id: new Key.Ordinal((uint)index).Under(new Key.Named(row.Owner.ToString("N"))), Bay: bay, Distance: bay.Span.DistanceTo(at))))
-            .OrderBy(static row => row.Distance).Select(static row => (row.Id, row.Bay))).Strict();
+        return toSeq(all.Bind(static row => {
+            Key.Named owner = new(row.Owner.ToString("N"));
+            return row.Arch.Stood.Map((bay, index) => (Id: new Key.Ordinal((uint)index).Under(owner), Bay: bay));
+        }).OrderBy(row => row.Bay.Span.DistanceTo(at))).Strict();
     }
 
     internal static Option<RhinoObject> OwnerOf(RhinoObject member)

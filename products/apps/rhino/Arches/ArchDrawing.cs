@@ -17,7 +17,6 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Documents.Views;
-using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.PlugIns.Notices;
@@ -73,9 +72,16 @@ internal static class ArchDrawing {
 
     private static Fin<(Sheet Sheet, DrawingMarks Marks)> Laid(DocumentUnits units, DrawingScale scale, Arch arch) {
         DraftingConvention practice = units.Length.IsKnownUnitSystem(out UnitSystem system) && system is UnitSystem.Inches or UnitSystem.Feet ? DraftingConvention.Ncs : DraftingConvention.Iso;
+        Seq<((Arch Bay, Seq<ArchStone> Stones) First, int Count)> elevations = toSeq(ArchGeometry.Shown(arch)
+            .GroupBy(row => (row.Bay.Shape, row.Bay.Ring, row.Bay.Stilt, row.Bay.Ends, Span: units.Format(row.Bay.Length),
+                Springer: row.Stones.Find(static stone => stone.Unit.Kind.Is(UnitKind.Springer)).Map(static stone => stone.Unit.Face)))
+            .Select(static alike => (alike.First(), alike.Count()))).Strict();
         return toSeq(practice.Sizes.OrderBy(static size => size.Area)).Choose(size => {
             StyleMetrics style = new(size, scale, practice);
-            DrawingMarks marks = Elevations(units, style, arch);
+            DrawingMarks marks = elevations.Map(row => Elevation(units, style, row.First.Bay, row.First.Stones, row.Count))
+                .Fold(new DrawingMarks(), (row, next) => (from before in row.Bounds
+                                                          from own in next.Bounds
+                                                          select row + next.Moved(before.Right - own.Left + 4 * style.TitleHeight, UnitsNet.Length.Zero)).IfNone(next));
             return from box in marks.Bounds
                    from sheet in Seq(SheetOrientation.Landscape, SheetOrientation.Portrait).Map(way => new Sheet(size, way, practice))
                        .Find(sheet => box.Width <= sheet.DrawingSpace.Width && box.Height + 4 * style.TitleHeight <= sheet.DrawingSpace.Height)
@@ -86,21 +92,13 @@ internal static class ArchDrawing {
         }).Head.ToFin(Fault.Of(ArchReason.SheetSmall, scale));
     }
 
-    private static DrawingMarks Elevations(DocumentUnits units, StyleMetrics style, Arch arch)
-        => toSeq(ArchGeometry.Shown(arch).GroupBy(row => (row.Bay.Shape, row.Bay.Ring, row.Bay.Stilt, row.Bay.Ends, Span: units.Format(row.Bay.Length),
-                Springer: row.Stones.Find(static stone => stone.Unit.Kind.Is(UnitKind.Springer)).Map(static stone => stone.Unit.Face))))
-            .Map(alike => Elevation(units, style, alike.First().Bay, alike.First().Stones, alike.Count()))
-            .Fold(new DrawingMarks(), (row, next) => (from before in row.Bounds
-                                                      from own in next.Bounds
-                                                      select row + next.Moved(before.Right - own.Left + 4 * style.TitleHeight, UnitsNet.Length.Zero)).IfNone(next));
-
     // --- [ELEVATION]
 
     private static DrawingMarks Elevation(DocumentUnits units, StyleMetrics style, Arch arch, Seq<ArchStone> stones, int count) {
         double size = style.Scale.ToPaper(Quantities.From(arch.Length, units.Length)).Millimeters.ToDouble();
         (double turn, double letter) = (double.CopySign(1d, arch.Shape.Rise), style.Height.Millimeters.ToDouble() / size);
         UnitsNet.Length first = style.Dimensions.FirstOffset;
-        Seq<Complex> contour = arch.Contour.Map(at => at.ToComplex(arch.Facing) / arch.Length).Strict();
+        Seq<Complex> contour = arch.Envelope;
         double edge = contour.Map(static at => double.Abs(at.Real)).Max(0.5d);
         double top = contour.Map(static at => at.Imaginary).Max(0d);
         Seq<Mark> marks = arch.Shape.Marks(arch.Section);

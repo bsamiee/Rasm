@@ -508,7 +508,7 @@ internal static class ArchParts {
     internal static PropertyHandle<ArchState, double> Left { get; } = Jambed(static ring => ring.LeftJamb, static ring => ring.RightJamb, -1d);
     internal static PropertyHandle<ArchState, double> Right { get; } = Jambed(static ring => ring.RightJamb, static ring => ring.LeftJamb, 1d);
 
-    private static Option<RingBack> Backed(ArchState state) => state.Arch.Ring.Map(static ring => RingBack.Of(ring.Orders)).Filter(static back => back != RingBack.Nothing);
+    private static Option<RingBack> Backed(ArchState state) => state.Arch.Ring.Map(static ring => RingOrders.Of(ring).Back).Filter(static back => back != RingBack.Nothing);
 
     public static Seq<PropertyHandle<ArchState>> Controls { get; } = [
         s_springings,

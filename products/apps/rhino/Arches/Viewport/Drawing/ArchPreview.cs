@@ -159,12 +159,14 @@ internal static class ArchPreview {
         }));
     }
 
-    private static Seq<WidgetPart> OutlineStones(Seq<ArchStone> stones, WidgetStyle seams, WidgetStyle rear)
-        => stones.IsEmpty ? [] : [
-            Linework(rear, stones.Map<Primitive>(static stone => GuideDrawing.Path(stone.Outline.Back, closed: true))
+    private static Seq<WidgetPart> OutlineStones(Seq<ArchStone> stones, WidgetStyle seams, WidgetStyle rear) {
+        Seq<(Seq<Point3d> Front, Seq<Point3d> Back)> outlines = stones.Map(static stone => stone.Outline).Strict();
+        return outlines.IsEmpty ? [] : [
+            Linework(rear, outlines.Map<Primitive>(static outline => GuideDrawing.Path(outline.Back, closed: true))
                 + stones.Bind(static stone => stone.Corners).Distinct().Map<Primitive>(static edge => new Primitive.Path(edge.Front, edge.Back))),
-            Linework(seams, stones.Map<Primitive>(static stone => GuideDrawing.Path(stone.Outline.Front, closed: true))),
+            Linework(seams, outlines.Map<Primitive>(static outline => GuideDrawing.Path(outline.Front, closed: true))),
         ];
+    }
 
     // --- [PROFILES]
 
@@ -199,24 +201,25 @@ internal static class ArchPreview {
 
     // --- [CHANGES]
 
-    private static readonly Func<ArchState, Point3d> s_top = static state => state.Arch.Top;
-    private static readonly Func<ArchState, Point3d> s_crown = static state => state.Arch.Section.Map(section => state.Arch.At(section.Outer(1d, section.Ring.KeyProjection))).IfNone(state.Arch.Top);
-    private static readonly Func<ArchState, Point3d> s_foot = static state => state.Arch.Span.End;
-    private static readonly Func<ArchState, Point3d> s_back = static state => state.Arch.Back(state.Arch.Span.End);
-    private static readonly Func<ArchState, Point3d> s_end = static state => state.Arch.Stood.Last.Map(static bay => bay.Span.End).IfNone(state.Arch.Span.End);
+    private static readonly Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> s_told = Changes();
 
-    private static readonly Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> s_first = [
-        (ArchParameters.Type, s_top), (ArchParameters.Lobes, s_top), (ArchParameters.Crown, s_top), (ArchParameters.Span, s_foot), (ArchParameters.Rise, s_top), (ArchParameters.Ramp, static state => state.Arch.Foot(state.Arch.Ramp < 0d)), (ArchParameters.Stilt, s_foot),
-    ];
-
-    private static readonly Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> s_last = [
-        (ArchParameters.Bays, s_end), (ArchParameters.Pier, s_end), (ArchParameters.Depth, s_back), (ArchParts.Left.Value, static state => state.Arch.Back(state.Arch.Span.Start)),
-        (ArchParts.Right.Value, s_back), (ArchParameters.Slope, s_foot), (ArchParameters.Heading, s_foot), (ArchParameters.Tilt, s_top),
-    ];
-
-    private static readonly Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> s_told = (s_first
-        + ArchParts.All.Map(static handle => handle.Value).Filter(static value => value.Key != ArchParameters.Thrust.Key && !(s_first + s_last).Exists(row => row.Of.Key == value.Key))
-            .Map(static value => (Of: value, At: s_crown)) + s_last).Strict();
+    private static Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> Changes() {
+        static Point3d Top(ArchState state) => state.Arch.Top;
+        static Point3d Foot(ArchState state) => state.Arch.Span.End;
+        static Point3d Back(ArchState state) => state.Arch.Back(Foot(state));
+        static Point3d End(ArchState state) => state.Arch.Stood.Last.Map(static bay => bay.Span.End).IfNone(Foot(state));
+        Func<ArchState, Point3d> crown = static state => state.Arch.Section.Map(section => state.Arch.At(section.Outer(1d, section.Ring.KeyProjection))).IfNone(() => Top(state));
+        Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> first = [
+            (ArchParameters.Type, Top), (ArchParameters.Lobes, Top), (ArchParameters.Crown, Top), (ArchParameters.Span, Foot), (ArchParameters.Rise, Top),
+            (ArchParameters.Ramp, static state => state.Arch.Foot(state.Arch.Ramp < 0d)), (ArchParameters.Stilt, Foot),
+        ];
+        Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> last = [
+            (ArchParameters.Bays, End), (ArchParameters.Pier, End), (ArchParameters.Depth, Back), (ArchParts.Left.Value, static state => state.Arch.Back(state.Arch.Span.Start)),
+            (ArchParts.Right.Value, Back), (ArchParameters.Slope, Foot), (ArchParameters.Heading, Foot), (ArchParameters.Tilt, Top),
+        ];
+        HashSet<Key> placed = toHashSet((first + last).Map(static row => row.Of.Key)).Add(ArchParameters.Thrust.Key);
+        return [.. first, .. ArchParts.All.Filter(handle => !placed.Contains(handle.Value.Key)).Map(handle => (handle.Value, crown)), .. last];
+    }
 
     private static bool Apart(double from, double to) => double.Abs(from - to) > RhinoMath.ZeroTolerance;
 
@@ -224,13 +227,14 @@ internal static class ArchPreview {
         (ArchSpan was, ArchSpan now) = (before.Arch.Span, after.Arch.Span);
         bool left = was.Start.DistanceTo(now.Start) > was.End.DistanceTo(now.End);
         return before.Arch == after.Arch || after.Menu.IsSome ? Widget.Empty
-            : (s_told.Find(row => Differs(row.Of)).Map(row => row.Of.Key == ArchParameters.Span.Key && left
-                    ? Told(row.Of.Name, Value(row.Of, before), Value(row.Of, after), was.Start, now.Start)
-                    : Told(row.Of.Name, Value(row.Of, before), Value(row.Of, after), row.At(before), row.At(after)))
+            : (s_told.Find(row => Differs(row.Of)).Map(row => {
+                bool start = row.Of.Key == ArchParameters.Span.Key && left;
+                return Told(row.Of.Name, Value(row.Of, before), Value(row.Of, after), start ? was.Start : row.At(before), start ? now.Start : row.At(after));
+            })
                 || before.Arch.Stood.Zip(after.Arch.Stood).Find(static pair => Apart(pair.First.Length, pair.Second.Length)).Map(pair =>
                     Told("Opening", Readout.Length(pair.First.Length), Readout.Length(pair.Second.Length), pair.First.Span.End, pair.Second.Span.End))
-                || Conversions.Present(Apart(was.Frame.Origin.DistanceTo(now.Frame.Origin), 0d),
-                    Echoed(before.Arch, after.Arch, Readout.Of($"Moved {Readout.Length(was.Frame.Origin.DistanceTo(now.Frame.Origin))}"), was.Frame.Origin, now.Frame.Origin)))
+                || Some(was.Frame.Origin.DistanceTo(now.Frame.Origin)).Filter(static distance => Apart(distance, 0d))
+                    .Map(distance => Echoed(before.Arch, after.Arch, Readout.Of($"Moved {Readout.Length(distance)}"), was.Frame.Origin, now.Frame.Origin)))
                 .IfNone(Widget.Empty);
 
         bool Differs(Property<ArchState> of)

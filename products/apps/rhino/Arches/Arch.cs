@@ -80,14 +80,16 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     // --- [OUTLINES]
 
-    internal Seq<Point3d> Contour
-        => s_contours.GetValue(this, static arch => new(() => arch.At(s_envelopes.GetOrAdd((arch.Shape, arch.Section, arch.Floor),
+    internal Seq<Point3d> Contour => s_contours.GetValue(this, static arch => new(() => arch.At(arch.Envelope))).Value;
+
+    internal Seq<Complex> Envelope
+        => s_envelopes.GetOrAdd((Shape, Section, Floor),
             static key => key.Section.Map(section => section.Outline(key.Floor)).IfNone(() => {
                 Seq<Complex> line = key.Shape.Profile.Line.Sampled();
                 return (Sill(line[0]) + line + Sill(line[^1])).Strict();
 
                 Seq<Complex> Sill(Complex foot) => key.Floor < foot.Imaginary - ArchProfile.Tolerance ? [new(foot.Real, key.Floor)] : [];
-            }))))).Value;
+            }));
 
     public Point3d At(Complex at) => Facing.PointAt(at.Real * Length, at.Imaginary * Length);
 
@@ -99,22 +101,33 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     public double Widened(double depth) => 1d + Ring.Map(ring => ring.Splay(depth)).IfNone(0d) / Length;
 
     public Func<Point3d, Point3d> AtDepth(double depth) {
-        Rhino.Geometry.Plane frame = Facing;
-        return point => At(Splayed(point.ToComplex(frame) / Length, depth)) + depth * Inward;
+        (Rhino.Geometry.Plane frame, double length) = (Facing, Length);
+        Func<Complex, Point3d> project = Projected(depth);
+        return point => project(point.ToComplex(frame) / length);
+    }
+
+    internal Func<Complex, Point3d> Projected(double depth) {
+        (Rhino.Geometry.Plane frame, double length) = (Facing, Length);
+        Func<Complex, Complex> splay = Splay(depth);
+        Vector3d offset = depth * Inward;
+        return at => splay(at) switch { var point => frame.PointAt(point.Real * length, point.Imaginary * length) + offset };
     }
 
     internal Func<Point3d, Point3d> Back => AtDepth(Depth);
 
-    private Complex Splayed(Complex at, double depth) {
-        double widening = Widened(depth);
-        return new(widening * at.Real + Ring.Map(ring => ring.Skew(depth)).IfNone(0d) / Length, at.Imaginary + (widening - 1d) * double.Max(0d, at.Imaginary - Shape.Slope * double.Clamp(at.Real, -0.5d, 0.5d)));
+    private Func<Complex, Complex> Splay(double depth) {
+        (double widening, double skew) = (Widened(depth), Ring.Map(ring => ring.Skew(depth)).IfNone(0d) / Length);
+        return at => new(widening * at.Real + skew, at.Imaginary + (widening - 1d) * double.Max(0d, at.Imaginary - Shape.Slope * double.Clamp(at.Real, -0.5d, 0.5d)));
     }
 
-    public ArcPolygon Splayed(ArcPolygon face, double depth)
-        => new(face.Shell.Map(corner => corner with { Position = Splayed(corner.Position, depth) }).Strict());
+    public ArcPolygon Splayed(ArcPolygon face, double depth) {
+        Func<Complex, Complex> splay = Splay(depth);
+        return new(face.Shell.Map(corner => corner with { Position = splay(corner.Position) }).Strict());
+    }
 
     public (Line Front, Line Back) Footprint(bool outsideRing = false) {
-        Point3d End(bool left) => Section.Filter(_ => outsideRing).Map(section => Facing.PointAt(section.JambAt(Floor, left).Real * Length, -Springing))
+        Option<RingSection> outer = outsideRing ? Section : None;
+        Point3d End(bool left) => outer.Map(section => Facing.PointAt(section.JambAt(Floor, left).Real * Length, -Springing))
             .IfNone(() => left ? Span.Start : Span.End);
         Line front = new(End(left: true), End(left: false));
         return (front, Ring.Map(_ => Back).Map(back => new Line(back(front.From), back(front.To))).IfNone(front));
@@ -134,8 +147,11 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     internal bool RingsMeet => Row.Rail.IsNone && !Row.Piers.IsEmpty && Piers.Map((pier, bay) => pier < FeetAfter(bay) - RhinoMath.ZeroTolerance).Exists(identity);
 
-    private double Widest(Func<int, double> width)
-        => toSeq(Range(0, int.Max(1, Row.Bays - 1))).Filter(bay => Row.Piers.IsEmpty || bay % Row.Piers.Count == PierBay % Row.Piers.Count).Map(width).Max(0d);
+    private double Widest(Func<int, double> width) {
+        int step = int.Max(1, Row.Piers.Count);
+        int first = step is 1 ? 0 : PierBay % step;
+        return toSeq(Range(0, int.Max(1, Row.Bays - 1))).Filter(bay => bay % step == first).Map(width).Max(0d);
+    }
 
     internal double FootLimit
         => Row.Piers.IsEmpty || Row.Rail.IsNone ? double.PositiveInfinity : toSeq(Range(0, int.Max(0, Row.Bays - 1))).Choose(bay => {
@@ -216,9 +232,11 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         => (other.Shape, other.Ring, other.Stilt) != (Shape, Ring, Stilt) || double.Abs(other.Length - Length) > RhinoMath.SqrtEpsilon * Length;
 
     private Fin<Arch> Owning(Seq<Arch> bays, Seq<(int Bay, Option<Arch> Own)> changes) {
-        Arcade row = Row with { Own = toSeq(Range(0, Row.Bays)).Map(index => changes.Find(change => change.Bay == index).Map(static change => change.Own).IfNone(() => Row.OwnAt(index))).Strict() };
-        return from lead in bays.At(row.Lead).ToFin(Fault.Of(ArchReason.NoArch, row.Lead))
-               from span in row.Lead == Row.Lead ? Span : lead.Span.Reaching(Length, 0d)
+        HashMap<int, Option<Arch>> edited = toHashMap(changes.DistinctBy(static change => change.Bay));
+        Arcade row = Row with { Own = toSeq(Range(0, Row.Bays)).Map(index => edited.Find(index).IfNone(() => Row.OwnAt(index))).Strict() };
+        int index = row.Lead;
+        return from lead in bays.At(index).ToFin(Fault.Of(ArchReason.NoArch, index))
+               from span in index == Row.Lead ? Span : lead.Span.Reaching(Length, 0d)
                from fitted in (this with { Span = span }).Rowed(row)
                select fitted;
     }

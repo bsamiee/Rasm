@@ -42,8 +42,7 @@ internal static class ThrustSolutions {
 
     private static readonly ParameterSpan s_crowns = ParameterSpan.Validated(0.004d, 0.5d).ThrowIfFail();
 
-    private static readonly Computations<Seq<Section>, Seq<Detent>> s_thinnest = new(new SemaphoreSlim(1),
-        static (section, token) => Try.lift(() => Thinnest(section, token)).Run().IfFail(Seq<Detent>()));
+    private static readonly Computations<Seq<Section>, Seq<Detent>> s_thinnest = new(new SemaphoreSlim(1), Thinnest);
 
     // --- [SECTIONS]
 

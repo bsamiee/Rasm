@@ -127,7 +127,7 @@ internal static class ArchMenu {
     }
 
     private static Point3d Crown(Arch arch) => arch.Ring.IsNone ? arch.Top
-        : arch.Facing.Origin + arch.Up * arch.Contour.Max(point => (point - arch.Facing.Origin) * arch.Up);
+        : arch.At(new Complex(0d, arch.Envelope.Max(static point => point.Imaginary)));
 
     // --- [CHOICES]
 
@@ -261,7 +261,7 @@ internal static class ArchMenu {
         Fin<ArchState> Stones(ArchState held) => ArchParameters.Ring.Written(held, stone ? 0d : held.Stone.Crown * held.Metres);
         Fin<ArchState> Key(ArchState held) => ArchParameters.Keystone.Written(held, !keyed);
         Fin<ArchState> Pin(ArchState held) => held with { Thrust = !current.Thrust };
-        Option<string> Requires(string message) => Conversions.Present(state.Targets.Exists(static held => held.Arch.Ring.IsNone), message);
+        bool bare = state.Targets.Exists(static held => held.Arch.Ring.IsNone);
         WidgetStyle style = Lettered(GuideDrawing.Ink, size, selected: false);
         bool placed = current.Owner != Guid.Empty;
         bool cut = placed && !WallOpening.Cuts.CutBy(state.Document, current.Owner, current.Arch).IsEmpty;
@@ -275,7 +275,7 @@ internal static class ArchMenu {
             => Edit(state, style, property.Key, name, help, change, stay: false, reason);
 
         bool keep = placed && (cut || state.Targets.Tail.Exists(held => !WallOpening.Cuts.CutBy(state.Document, held.Owner, held.Arch).IsEmpty));
-        Option<string> split = Requires("Every selected arch needs stones");
+        Option<string> split = Conversions.Present(bare, "Every selected arch needs stones");
         StripTile Move(string name, string help, bool copy) => Action(new Key.Named(name), name, help, None,
             new StateEdit((on, at, viewport) => close.Ran(on, at) >> MainLoop.Post((viewport || current.Menu.Bind(static held => held.Viewport)).Traverse(port =>
                 ArchEditing.Transformed(state.Document, state.Targets.Map(static target => target.Owner).Strict(), current.Arch.Span.Frame, port, name, copy,
@@ -303,9 +303,9 @@ internal static class ArchMenu {
         return [
             Change(ArchParameters.Ring, stone ? "Line only" : "Add stones", stone ? "Take the stones away" : "Lay stones on this line", None, Stones),
             Change(ArchParameters.Keystone, keyed ? "Remove keystone" : "Add keystone", keyed ? "Level the crown stone" : "Raise and widen the crown stone",
-                Requires("A line has no stones"), Key),
+                Conversions.Present(bare, "A line has no stones"), Key),
             Change(ArchParameters.Thrust, current.Thrust ? "Hide thrust" : "Show thrust", "Line the weight takes through the stones",
-                Requires("A line carries nothing"), Pin),
+                Conversions.Present(bare, "A line carries nothing"), Pin),
             .. document.Map(static tile => new Offer(tile)),
         ];
     }
@@ -315,7 +315,7 @@ internal static class ArchMenu {
             Ink = Some<WidgetPaint>(GuideDrawing.Ink), Fill = WidgetStyleSheet.Tint(GuideDrawing.Ground, 0.91d),
             FontSize = Some<Scalar>(11d), Inset = new Vector2d(4d, 2d), Reveal = WidgetReveal.Always,
         };
-        return new Widget(arch.Stood.Bind(ArchStone.Shown).Map((stone, index) => new WidgetPart(
+        return new Widget(ArchGeometry.Shown(arch).Bind(static row => row.Stones).Map((stone, index) => new WidgetPart(
             new Primitive.Label(ThrustSolutions.Numbered(index + 1), stone.Bay.At(stone.Unit.Middle))) { Style = label, Role = WidgetRole.Measure }).Strict());
     }
 }

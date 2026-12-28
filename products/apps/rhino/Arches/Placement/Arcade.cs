@@ -49,12 +49,10 @@ internal sealed record Arcade(int Bays = 1) {
             return (turn * double.Max(0d, -ramp), turn * double.Max(0d, ramp));
         }).Strict();
         Seq<double> heights = feetAt.Zip(feetAt.Tail).Scan(0d, static (height, pair) => height + pair.First.Right - pair.Second.Left).Strict();
-        Seq<Point3d> feet = starts.Zip(heights, (along, up) => arch.Span.Start + arch.Span.Frame.XAxis * (along - starts[Lead])
-            + arch.Span.Frame.YAxis * (up - heights[Lead]));
-        return widths.Zip(feet).Traverse(bay => {
-            Point3d start = bay.Second;
-            return ArchSpan.Validated(start, start + arch.Span.Frame.XAxis * bay.First, arch.Span.Normal);
-        }).As();
+        int lead = Lead;
+        Plane frame = arch.Span.Frame;
+        Seq<Point3d> feet = starts.Zip(heights, (along, up) => arch.Span.Start + frame.XAxis * (along - starts[lead]) + frame.YAxis * (up - heights[lead]));
+        return widths.Zip(feet, (width, start) => ArchSpan.Validated(start, start + frame.XAxis * width, arch.Span.Normal)).Traverse(identity).As();
     }
 }
 
