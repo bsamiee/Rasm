@@ -352,10 +352,10 @@ internal static class ArchParts {
         => Quiet(handle.Gripped(grip => grip with { Role = WidgetRole.Axis, Tooltip = tooltip, Shown = Some(Fits(grip, arch, section.Length / 8d, 28d)) }), 3, 12d, 95d);
 
     [Description("A grip that draws orders out of a ring where they stand. It rests where none of them would stand and moves a pace for each, both in the measure of the ring")]
-    private static Handle Pulled(Bound value, Arch arch, RingSection section, double station, (double Rest, double Pace) reach, string tooltip, params Seq<Primitive> drawn) {
+    private static Handle Pulled(Bound value, Arch arch, RingSection section, double station, (double Offset, double Pace) reach, string tooltip, params Seq<Primitive> drawn) {
         Point3d inside = arch.At(section.Inner(station));
         Vector3d thickness = (arch.At(section.Outer(station)) - inside) / section.Ring.Crown;
-        Ray3d ray = new(inside + reach.Rest * thickness, thickness / thickness.Length);
+        Ray3d ray = new(inside + reach.Offset * thickness, thickness / thickness.Length);
         Plane plane = new(ray.Position, ray.Direction, Vector3d.CrossProduct(arch.Facing.ZAxis, ray.Direction));
         return Spare(Handles.Along(value, ray, reach.Pace * thickness.Length).Gripped(grip => grip with { Primitives = drawn, Frame = new PartFrame.Sized(plane) }), arch, section, tooltip);
     }

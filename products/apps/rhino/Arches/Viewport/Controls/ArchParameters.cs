@@ -101,7 +101,7 @@ internal sealed record RingOrders(int Rings, [property: Description("How far eac
         => Summed(orders) switch { var (headers, share) => HeaderOf(ring) * share + (headers - 1) * ring.Joint };
 
     [Description("How far out of the soffit a count of orders reaches: where none would stand, and how much each one adds")]
-    internal static (double Rest, double Pace) Reach(ArchRing ring, Func<int, RingOrders> counted) {
+    internal static (double Offset, double Pace) Reach(ArchRing ring, Func<int, RingOrders> counted) {
         double first = Thickness(ring, counted(1).Laid);
         double pace = Thickness(ring, counted(2).Laid) - first;
         return (first - pace, pace);
