@@ -121,7 +121,7 @@ public sealed class CustomObjectDefinition<T>(
         HostEvent<Seq<Guid>> changed = lifecycle.Choose(args => Some(Affected(args.TheObject).Add(args.ObjectId)))
             + DocumentEvents.ObjectReplacing.In(doc).Choose(args => Some(Affected(args.OldRhinoObject) + Affected(args.NewRhinoObject)))
             + DocumentEvents.ObjectReplaced.In(doc).Choose(static args => Some(Seq(args.Deleted.Id, args.Added.Id)))
-            + DocumentEvents.UserDataTransformed.In(doc).Choose(args => Some(Affected(args.Owner)))
+            + DocumentEvents.UserDataTransformed.In(doc).Choose(args => Some(args.Revision.Find().Match(Some: Affected, None: () => Seq(args.Revision.Id))))
             + DocumentEvents.AttributesChanged.In(doc).Choose(args => Some(Affected(args.RhinoObject)
                 + Conversions.Rows(args.OldAttributes?.GetGroupList()).Bind(GroupRoots)))
             + DocumentEvents.GroupsChanged.In(doc).Choose(args => Some(GroupRoots(args.GroupIndex)

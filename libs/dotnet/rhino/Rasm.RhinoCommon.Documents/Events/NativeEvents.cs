@@ -141,7 +141,7 @@ public static class EventRow {
 
     public static EventRow<TEvent>.Watched Of<TEvent, TRaised, TCase>(rhino_event_flags kind, Func<TRaised, Option<TCase>> read)
         where TEvent : class where TRaised : RaisedEvent where TCase : class, TEvent
-        => new(typeof(TCase), kind, raised => Optional(raised as TRaised).Bind(read).Map<TEvent>(static found => found));
+        => new(typeof(TCase), kind, raised => read((TRaised)raised).Map<TEvent>(static found => found));
 
     public static EventRow<TEvent> Of<TEvent, TCase>(HostEvent<TCase> source) where TEvent : class where TCase : class, TEvent
         => new EventRow<TEvent>.Hosted(typeof(TCase), source.Choose(static found => Some<TEvent>(found)));
