@@ -88,7 +88,7 @@ struct Drawn_unit {
         const float3 laid = normal_draws(int4(int(unit.element), 1, 0, 0), cut.seed).xyz;
         const auto turned = [](const metal::float2x2 frame, const Surface_location at) { return metal::float3x3(float3(frame[0], 0.0F), float3(frame[1], 0.0F), float3(0.0F, 0.0F, 1.0F)) * at; };
         const Surface_location upright = place * float3(1.0F, -1.0F, 1.0F);
-        const Surface_location beside{upright.point + float3(copy - float2(unit.middle), 0.0F), upright.dx, upright.dy};
+        const Surface_location beside{upright.point + float3(copy - float2(unit.middle), 0.0F), upright.dx, upright.dy, upright.outward};
         const Surface_location within = turned(metal::transpose(rotation(along)), beside);
         const Surface_location raw = turned(rotation(cut.turn * draws.w), within) * float3(1.0F, -1.0F, 1.0F);
         const float3 size(float2(unit.size), unit.depth);
@@ -100,7 +100,7 @@ struct Drawn_unit {
                 .along = float3(along, 0.0F),
                 .address = int3(unit.address[0], unit.address[1], unit.address[2]),
                 .projection = unit.projection},
-            {raw.point + draws.xyz * float3(cut.spread), raw.dx, raw.dy},
+            raw.shifted(draws.xyz * float3(cut.spread)),
             plane_axis(beside, cut.tilt * laid.xy) + (cut.rise * laid.z + unit.projection)
         };
     }
