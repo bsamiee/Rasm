@@ -54,9 +54,9 @@ public sealed record Plant(string Kind, PlantSymbol Symbol, PlantStatus Status, 
         Seq<(UnitsNet.Length X, UnitsNet.Length Y)> stem = [(-half, UnitsNet.Length.Zero), (-half, baseHeight), (half, baseHeight), (half, UnitsNet.Length.Zero)];
         return Fault.Unless(SheetBounds.Positive(Height) && SheetBounds.Positive(Crown) && SheetBounds.Positive(Stem) && ClearStem >= UnitsNet.Length.Zero && ClearStem < Height,
                 DraftingReason.Range, this)
-            .Map(_ => new DrawingMarks(Symbol.Form(style).Rims.Map(line => (Status.Stroke(style, Status.Crown), line.Map(at =>
-                    (width * at.X, baseHeight + (top - baseHeight) * ((at.Y + 1d) / 2d))).Strict()))
-                + (baseHeight > UnitsNet.Length.Zero ? Seq((Status.Stroke(style, Status.Stem), stem)) : []), Key: [Key(style)]));
+            .Map(_ => new DrawingMarks(Symbol.Form(style).Rims.Map(line => (Style: Status.Stroke(style, Status.Crown), Points: line.Map(at =>
+                    (X: width * at.X, Y: baseHeight + (top - baseHeight) * ((at.Y + 1d) / 2d))).Strict()))
+                + (baseHeight > UnitsNet.Length.Zero ? Seq((Style: Status.Stroke(style, Status.Stem), Points: stem)) : []), Key: [Key(style)]));
     }
 
     private (string Name, DrawingMarks Sample) Key(StyleMetrics style) => ($"{Kind}, {Status.Name}", Symbol.Key(Status, style).Sample);
