@@ -1,7 +1,6 @@
 internal import Algorithms
 public import Color
 internal import Encoding
-internal import Foundation
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -91,17 +90,16 @@ public import ShadingLayout
             imaging_layers_role(rawValue: imaging_layers_role.laid.rawValue + UInt32(index)).map { role in (role, Pass.Plan.Resource?.some(.texture(texture))) }
         }
         let reading = Dictionary(uniqueKeysWithValues: laid).merging([.ground: isOnto ? nil : ground.map { .texture($0) }]) { _, ground in ground }
-        let starts = chains.reductions(0) { start, chain in RecordArena.aligned(start + chain.record.chain.count) }.dropLast()
-        let bytes = chains.reduce(into: Data()) { bytes, chain in bytes += Data(count: RecordArena.aligned(bytes.count) - bytes.count) + chain.record.chain }
+        let bytes = chains.map { chain in chain.record.chain }
         return Pass.Plan(reading: reading, writing: [.picture: .texture(target)], library: .imaging) { request, storage, size, refusal in
-            records.withUnsafeBufferPointer { records in
-                unsafe bytes.withUnsafeBytes { bytes in
-                    let fields = unsafe starts.map { start in unsafe bytes.baseAddress.unsafelyUnwrapped + start }
-                    return fields.withUnsafeBufferPointer { fields in
-                        let stack = unsafe imaging_layers(
-                            layers: records.baseAddress, layer_count: records.count, fields: fields.baseAddress, field_count: fields.count, canvas: canvas, onto: isOnto ? 1 : 0)
-                        return withUnsafePointer(to: stack) { stack in unsafe imaging_layers_plan(stack, request, storage, size, refusal) }
-                    }
+            let arena = RecordArena()
+            defer { withExtendedLifetime(arena) {} }
+            let fields = unsafe bytes.map { chain in unsafe UnsafeRawPointer(arena.copy(chain)) }
+            return records.withUnsafeBufferPointer { records in
+                fields.withUnsafeBufferPointer { fields in
+                    let stack = unsafe imaging_layers(
+                        layers: records.baseAddress, layer_count: records.count, fields: fields.baseAddress, field_count: fields.count, canvas: canvas, onto: isOnto ? 1 : 0)
+                    return withUnsafePointer(to: stack) { stack in unsafe imaging_layers_plan(stack, request, storage, size, refusal) }
                 }
             }
         }
