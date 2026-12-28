@@ -4,9 +4,11 @@
 #include <objc/NSObjCRuntime.h>
 #include <objc/objc.h>
 
+#include <algorithm>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <map>
 #include <memory>
@@ -87,7 +89,13 @@ auto pixel_type(MTLPixelFormat format) -> MTLDataType;
 
 auto texel_bytes(MTLPixelFormat format) -> std::size_t;
 
-inline constexpr auto borrowed = [](void* _Nullable texture) static->id<MTLTexture> _Nullable { return (__bridge id<MTLTexture>)texture; };
+inline constexpr auto borrowed = [](void* _Nullable texture) static->id<MTLTexture> _Nullable {
+#ifdef __OBJC__
+    return (__bridge id<MTLTexture>)texture;
+#else
+    return id<MTLTexture>{texture};
+#endif
+};
 
 inline auto independent(const std::ranges::random_access_range auto& outputs, const std::ranges::input_range auto&... inputs) -> bool {
     return std::ranges::all_of(std::views::enumerate(outputs), [&](const auto& entry) {
@@ -99,7 +107,7 @@ inline auto independent(const std::ranges::random_access_range auto& outputs, co
 
 auto levels_of(id<MTLTexture> _Nullable texture, std::size_t first, std::size_t count = 1U, MTLTextureSwizzleChannels channels = MTLTextureSwizzleChannelsDefault) -> id<MTLTexture> _Nullable;
 
-auto fill(id<MTLTexture> texture, std::span<const std::byte> texels) -> void;
+MEANING("Writes whole rows of a texture, from the one named on") auto fill(id<MTLTexture> texture, std::span<const std::byte> texels, std::size_t from = 0U) -> void;
 
 auto read(id<MTLTexture> texture, std::span<std::byte> texels) -> void;
 
