@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using NodaTime;
+using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -94,7 +95,11 @@ public sealed partial class LightingAspect {
     // --- [SURROUNDINGS]
 
     public static readonly LightingAspect Background = new(
-        static _ => new ViewportStyle { Background = new ViewportBackground { Source = DisplayPipelineAttributes.FrameBufferFillMode.Renderer, Renderer = RendererBackground.ByDocument } },
+        static _ => new ViewportStyle {
+            Background = new ViewportBackground {
+                Source = DisplayPipelineAttributes.FrameBufferFillMode.Renderer, Renderer = Conversions.Present(Native.Available, RendererBackground.ByDocument),
+            },
+        },
         static (from, to) => Environment(RenderSettings.EnvironmentUsage.Background)(from, to) >> IO.lift(() => ignore(
             (to.BackgroundColorTop, to.BackgroundColorBottom, to.TransparentBackground, to.ScaleBackgroundToFit) =
                 (from.BackgroundColorTop, from.BackgroundColorBottom, from.TransparentBackground, from.ScaleBackgroundToFit))),
