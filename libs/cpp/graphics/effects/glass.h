@@ -210,7 +210,7 @@ struct Glass {
         const auto place = [&](const float at) { return position + Glass_ray::through(normal, at).offset(form.surface.height, held.lift); };
         const float4 behind = lens_light(content, place, held.lens, metal::max(pixel, held.frost));
         const float4 passed = behind * float4(absorbed * (open * (backed ? 1.0F - illumination.mirrored(facing.z, index) : 1.0F)), 1.0F);
-        const float4 body = blend_normal_premul(passed, premultiply(float4(tint * illumination.room(normal, 1.0F), 1.0F), cloud));
+        const float4 body = source_over(passed, premultiply(float4(tint * illumination.room(normal, 1.0F), 1.0F), cloud));
         const auto returned = [&] {
             const float bend = 0.5F * (index - 1.0F);
             const float grain = safe_div(held.frost, 2.0F * held.lift * bend);
@@ -219,10 +219,10 @@ struct Glass {
         };
         const float line = outline_coverage(form.distance + 0.5F * held.rim, held.rim, pixel);
         const float away = metal::saturate(-metal::dot(form.slope, float2(held.room.bearing)));
-        const float4 tinted = blend_normal_premul(body, inks[shader_glass_ink_tint]);
-        const float4 recessed = blend_normal_premul(tinted, inks[shader_glass_ink_recess] * (held.recess * line * away));
+        const float4 tinted = source_over(body, inks[shader_glass_ink_tint]);
+        const float4 recessed = source_over(tinted, inks[shader_glass_ink_recess] * (held.recess * line * away));
         return {
-            blend_normal_premul(recessed, inks[shader_glass_ink_rim] * (line * illumination.edge(form.slope))),
+            source_over(recessed, inks[shader_glass_ink_rim] * (line * illumination.edge(form.slope))),
             illumination.reflected(normal, index, form.slope_variance) + (backed ? returned() : float3(0.0F))
         };
     }

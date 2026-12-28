@@ -137,7 +137,7 @@ static inline auto wetted_fibers(const float3 dry, const material_fiber fiber, c
         const float ratio = fiber.ior / outside;
         return 8.0F * M_1_PI_F * load / fiber.diameter * mean_dielectric_fresnel(metal::max(ratio, 1.0F / ratio));
     };
-    return layer_reflectance(turned(1.0F) * absorption_ratio(dry), float3(turned(index)), ground);
+    return kubelka_munk_reflectance(turned(1.0F) * kubelka_munk_ratio(dry), float3(turned(index)), ground);
 }
 
 static inline auto cut_fibers(const material_fiber fiber, const float3 color, const Surface_location at, const float3 axis, const float roughness) -> metal_surface_properties {

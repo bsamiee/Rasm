@@ -68,7 +68,7 @@ template <typename Pictures>
     const float2 uv = 0.5F + (metal::saturate(local / extent) - 0.5F) * widths / metal::max(widths.x, widths.y);
     const auto shown = [&] {
         const float4 picture = dissolved(pictures, uv, uv, crossing(at.progress, dissolve));
-        return blend_normal_premul(shade * picture.a, picture * filled);
+        return source_over(shade * picture.a, picture * filled);
     };
     return filled > 0.0F || shade.a > 0.0F ? shown() : float4(0.0F);
 }

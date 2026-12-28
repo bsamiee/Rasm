@@ -104,8 +104,8 @@ inline auto material_culm::operator()(const Surface_state held) const -> Surface
     const float cloud = fibers.sample_mottle(grain.location(), branch(stalk, 5U));
     const float2 piece = float2(fibers.variety, fibers.soaking) * triangular_quantile(unit_draws(int4(as_type<int>(held.element), 0, 0, 0), seed).xy);
     const float shade = metal::exp(piece.x + cloud + fibers.contrast * bundle.value);
-    const auto toned = [&](const float3 color) { return deep_reflectance(absorption_ratio(color) * shade, float3(1.0F)); };
-    const float3 vascular = deep_reflectance(absorption_ratio(float3(strand)) * (shade * metal::exp(piece.y)), float3(1.0F));
+    const auto toned = [&](const float3 color) { return kubelka_munk_reflectance(kubelka_munk_ratio(color) * shade, float3(1.0F)); };
+    const float3 vascular = kubelka_munk_reflectance(kubelka_munk_ratio(float3(strand)) * (shade * metal::exp(piece.y)), float3(1.0F));
     const float3 tissue = metal::mix(toned(float3(ground)), toned(float3(node)), crossing.value);
     const Dual<2> covered = skin_depth > 0.0F ? coverage(radius - grain.growth - skin_depth) : Dual<2>();
     const Dual<2> exposed = hollow * (1.0F - covered);

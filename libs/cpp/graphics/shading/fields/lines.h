@@ -112,7 +112,7 @@ static inline auto isoline_band(const Scalar scalar, const Ramp ramp, const meta
         const float tone = metal::saturate(safe_div(mapped - lines.range[0], lines.range[1] - lines.range[0], metal::step(lines.range[0], mapped)));
         const float4 color = ramp_sample(ramp, 0U, ramp.get_width(), 0.0F, tone);
         const float coverage = marks > 0.0F ? marks * (1.0F - metal::saturate(gap())) : 0.0F;
-        return metal::saturate(sample.y) * blend_normal_premul(premultiply(color), with_coverage(float4(lines.ink), coverage));
+        return metal::saturate(sample.y) * source_over(premultiply(color), with_coverage(float4(lines.ink), coverage));
     };
     return valid(sample) ? covered() : float4(0.0F);
 }
@@ -205,7 +205,7 @@ static inline auto surface_print(const metal::texture2d<float, metal::access::re
             const float4 paper = projected_paper(world.xyz, dx, dy, turn, axis);
             return mark == metal_surface_mark_code_hatch ? hatched<Filter>(paper, marks, tone) : dotted(paper, marks, tone);
         });
-        return metal::saturate(world.w) * blend_normal_premul(premultiply(float4(marks.paper)), with_coverage(float4(marks.ink), stroke));
+        return metal::saturate(world.w) * source_over(premultiply(float4(marks.paper)), with_coverage(float4(marks.ink), stroke));
     };
     return world.w > 0.0F && metal::all(metal::isfinite(world.xyz)) ? covered() : float4(0.0F);
 }

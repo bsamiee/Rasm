@@ -104,7 +104,7 @@ template <typename Table>
             const float kept = metal::exp(-flame.soot * density * thickness / radius);
             return Marched{next, float4(held.light.rgb + held.light.a * (1.0F - kept) * ramp_sample(glow, 0U, glow.get_width(), 0.0F, heat).rgb, held.light.a * kept)};
         }).light;
-        return blend_normal_premul(color, float4(passed.rgb, 1.0F - passed.a));
+        return source_over(color, float4(passed.rgb, 1.0F - passed.a));
     };
     return still - beside * beside + swing > -3.0F * sheet ? marched() : color;
 }
@@ -129,7 +129,7 @@ template <typename Table>
         const float body = metal::saturate(share * scatter_disc(ember, across, 0.0F, span));
         const float light = ember.gain * (body + share * embers.halo * spread * spread);
         const float3 hot = ramp_sample(glow, 0U, glow.get_width(), 0.0F, 1.0F - ember.age).rgb;
-        return blend_normal_premul(held, float4(light * hot + embers.reflected * body, body));
+        return source_over(held, float4(light * hot + embers.reflected * body, body));
     });
 }
 #endif

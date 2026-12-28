@@ -101,7 +101,7 @@ inline auto material_medium::reflecting(const float3 color, const float share, c
     constexpr float densest = 1.0F - 0x1p-10F;
     const float returned = metal::min(share, densest);
     const float3 turned(returned / ((1.0F - returned) * transport_share * thickness));
-    return {float3(host.absorption) + 0.5F * transport_share * turned * absorption_ratio(color), turned, 0.0F, host.ior, host.dispersion};
+    return {float3(host.absorption) + 0.5F * transport_share * turned * kubelka_munk_ratio(color), turned, 0.0F, host.ior, host.dispersion};
 }
 
 inline auto material_medium::transmitted(const float distance) const -> float4 {
@@ -158,7 +158,7 @@ static inline auto recolored(const metal_surface_properties surface, const float
 static inline auto tinted(const float3 color, const float3 tint) -> float3 {
     constexpr float palest = 0.98F;
     const float3 held = metal::min(color, palest);
-    return deep_reflectance(absorption_ratio(held) * metal::powr(tint, (held + 1.0F) / (held - 1.0F)), float3(1.0F));
+    return kubelka_munk_reflectance(kubelka_munk_ratio(held) * metal::powr(tint, (held + 1.0F) / (held - 1.0F)), float3(1.0F));
 }
 
 static inline auto beneath(const metal_surface_properties host, const float3 color) -> metal_surface_properties {

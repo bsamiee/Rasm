@@ -808,7 +808,7 @@ inline auto material_log_anatomy::reflectance(const float3 ratio, const float de
     const float mean = metal::mix(earlywood_density, latewood_density, latewood);
     const float absorbed = mean > 0.0F ? density * (wall_density - mean) : 1.0F;
     const float scattered = mean > 0.0F ? mean * (wall_density - density) : 1.0F;
-    return deep_reflectance(ratio * absorbed, float3(scattered));
+    return kubelka_munk_reflectance(ratio * absorbed, float3(scattered));
 }
 
 inline auto material_log_anatomy::tissue(const float ripe) const -> float3 {
@@ -817,9 +817,9 @@ inline auto material_log_anatomy::tissue(const float ripe) const -> float3 {
     const float soaked = ripe * extractive_share;
     const float3 planed = metal::mix(float3(sapwood), float3(heartwood), ripe) - open * deposit_share * float3(deposit);
     const float3 body = between_lumens(metal::max(planed, 0.0F), M_2_PI_F, open, deposit_share);
-    const float3 clear = absorption_ratio(metal::clamp((body - soaked * float3(extractive)) / metal::max(1.0F - soaked, darkest), darkest, 1.0F));
+    const float3 clear = kubelka_munk_ratio(metal::clamp((body - soaked * float3(extractive)) / metal::max(1.0F - soaked, darkest), darkest, 1.0F));
     const auto toned = [&](const float3 ratio) { return metal::mix(reflectance(ratio, earlywood_density), reflectance(ratio, latewood_density), latewood); };
-    return fold(Steps<3U>(), clear, [&](const uint, const float3 ratio) { return ratio * safe_div(clear, absorption_ratio(toned(ratio)), float3(1.0F)); });
+    return fold(Steps<3U>(), clear, [&](const uint, const float3 ratio) { return ratio * safe_div(clear, kubelka_munk_ratio(toned(ratio)), float3(1.0F)); });
 }
 
 // --- [DEFECTS]
@@ -897,17 +897,17 @@ inline auto material_log::grown(const Surface_state held, const Wood_cut cut) co
     const float late = year.late.value;
     const float leaning = wood.affinity < 0.0F ? (1.0F - late) / metal::max(1.0F - year.share.value, FLT_EPSILON) : late / metal::max(year.share.value, FLT_EPSILON);
     const float taken = metal::saturate(ripe * wood.extractive_share * year.grade.y * metal::exp(board.y) * metal::mix(1.0F, leaning, metal::abs(wood.affinity))) * (1.0F - point.resin);
-    const float3 clear = metal::mix(wood.tissue(ripe), absorption_ratio(float3(stem.branches.color)), point.resin) * (1.0F + point.bark);
+    const float3 clear = metal::mix(wood.tissue(ripe), kubelka_munk_ratio(float3(stem.branches.color)), point.resin) * (1.0F + point.bark);
     const float shade = metal::exp(board.x + cloud + fibers.contrast * strand.bundle.value) * (1.0F + wood.ray_tone * radiating.value)
                         / (1.0F + wood.ray_tone * metal::saturate(wood.broad_rays.share() + wood.fine_rays.share()));
     const float3 grown_color =
-        metal::mix(wood.reflectance(clear * shade, metal::mix(gravity.value, usual, radiating.value)), deep_reflectance(absorption_ratio(float3(wood.extractive)) * shade, float3(1.0F)), taken);
+        metal::mix(wood.reflectance(clear * shade, metal::mix(gravity.value, usual, radiating.value)), kubelka_munk_reflectance(kubelka_munk_ratio(float3(wood.extractive)) * shade, float3(1.0F)), taken);
     const auto stained = [&] {
         const material_log_stain spot = defects.stain;
         const Log_stain_sample spread = spot.reached(straight.location(), branch(tree, 18U));
         const float held_in = kept_to(spot.sapwood, ripe);
-        const float3 soaked = metal::mix(absorption_ratio(grown_color), absorption_ratio(float3(spot.color)), spot.strength * spread.body * held_in);
-        return deep_reflectance(metal::mix(soaked, absorption_ratio(float3(spot.border)), spread.border * held_in), float3(1.0F));
+        const float3 soaked = metal::mix(kubelka_munk_ratio(grown_color), kubelka_munk_ratio(float3(spot.color)), spot.strength * spread.body * held_in);
+        return kubelka_munk_reflectance(metal::mix(soaked, kubelka_munk_ratio(float3(spot.border)), spread.border * held_in), float3(1.0F));
     };
     const float3 tint = defects.stain.share > 0.0F ? stained() : grown_color;
 
@@ -935,7 +935,7 @@ inline auto material_log::grown(const Surface_state held, const Wood_cut cut) co
         density,
         pore,
         solid.value,
-        absorption_ratio(finished.base.rgb)
+        kubelka_munk_ratio(finished.base.rgb)
     };
 }
 

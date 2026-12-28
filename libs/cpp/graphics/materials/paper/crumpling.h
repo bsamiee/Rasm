@@ -44,7 +44,7 @@ struct Crumple_relief {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto shade_crease(const metal_surface_properties sheet, const float strain, const float split) -> metal_surface_properties {
-    const auto scattered = [&](const float3 color) { return strain > 0.0F ? deep_reflectance(absorption_ratio(color), float3(1.0F + strain)) : color; };
+    const auto scattered = [&](const float3 color) { return strain > 0.0F ? kubelka_munk_reflectance(kubelka_munk_ratio(color), float3(1.0F + strain)) : color; };
     return with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::roughness, &metal_surface_properties::opacity>(sheet,
         float4(scattered(sheet.base.rgb), sheet.base.a),
         float4(scattered(sheet.subsurface.rgb), metal::mix(sheet.subsurface.a, 1.0F, split * sheet.thin_wall)),

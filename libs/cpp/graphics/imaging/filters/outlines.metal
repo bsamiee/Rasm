@@ -143,5 +143,5 @@ INSTANTIATE_KERNEL("outlines_silhouette", outline_marks, Outlines_silhouette_par
     constexpr auto clamp = metal_wrap_mode_code_clamp;
     const float coverage =
         parameters.wobble > 0.0F ? bilinear(labels, at + 0.5F, clamp, clamp, float2(0.0F), [&](const float4 label) { return float4(inked(label)); }).r : inked(labels.read(position));
-    output.write(coverage > 0.0F ? blend_normal_premul(coverage * light.read(uint2(0U)), held) : held, position);
+    output.write(coverage > 0.0F ? source_over(coverage * light.read(uint2(0U)), held) : held, position);
 }

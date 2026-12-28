@@ -132,7 +132,7 @@ struct Suspension {
         const float3 density = (wash.read(id).rgb + settled.read(id).rgb) / source.a;
         const float3 paper = float3(record.paper_white);
         const float scattering = record.scattering * metal::dot(density, float3(1.0F / 3.0F));
-        const float3 reflected = scattering > 0.0F ? layer_reflectance(0.5F * density, float3(scattering), paper) : paper * metal::exp(-density);
+        const float3 reflected = scattering > 0.0F ? kubelka_munk_reflectance(0.5F * density, float3(scattering), paper) : paper * metal::exp(-density);
         return float4(source.a * reflected + excess, source.a);
     };
     output.write(source.a > 0.0F ? painted() : source, id);

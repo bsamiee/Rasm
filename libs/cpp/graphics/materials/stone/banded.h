@@ -221,11 +221,11 @@ static inline auto mix_minerals(const material_banded_mineral* const minerals, c
         const material_constituent one = minerals[index].body;
         return Mean{
             sum.lanes + parts[index] * metal::float3x4(float4(one.color, one.scattering), float4(one.free_path, one.metalness), float4(roughness_power(one.roughness), one.ior, 0.0F, 0.0F)),
-            sum.absorption + parts[index] * absorption_ratio(float3(one.color))
+            sum.absorption + parts[index] * kubelka_munk_ratio(float3(one.color))
         };
     });
     return {
-        .color = metal::mix(deep_reflectance(absorption, float3(1.0F)), lanes[0].rgb, segregation),
+        .color = metal::mix(kubelka_munk_reflectance(absorption, float3(1.0F)), lanes[0].rgb, segregation),
         .free_path = lanes[1].xyz,
         .scattering = lanes[0].w,
         .roughness = metal::sqrt(metal::sqrt(lanes[2].x)),
@@ -610,8 +610,8 @@ inline auto material_banded::sectioned(const Surface_state held, const float ope
         const Rock_section buried = section_at(-outward * reach);
         const material_constituent ground = body_of(buried, buried.texture);
         const float3 extinction = (0.5F * reach) / metal::max(float3(mean.free_path), FLT_EPSILON);
-        const float3 scattering = extinction / (1.0F + absorption_ratio(float3(mean.color)));
-        return layer_reflectance(extinction - scattering, scattering, float3(ground.color));
+        const float3 scattering = extinction / (1.0F + kubelka_munk_ratio(float3(mean.color)));
+        return kubelka_munk_reflectance(extinction - scattering, scattering, float3(ground.color));
     };
     const float power = (1.0F - texture.pores.value) * roughness_power(mean.roughness) + texture.wall_power;
     const auto made = with<&material_constituent::color, &material_constituent::roughness>(mean, clarity > 0.0F ? seen_through() : float3(mean.color), metal::sqrt(metal::sqrt(power)));

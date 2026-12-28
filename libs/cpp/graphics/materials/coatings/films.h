@@ -274,7 +274,7 @@ static inline auto shade_film(const thread material_film& film, const Pigment la
     const float starved = film.hunger * metal::exp(-2.0F * safe_div(thickness, film.thickness));
     const float3 ground = metal::saturate(surface_color(bare.surface));
     const float surface = metal::mix(1.0F, film.ior, bound);
-    const float3 body = layer.over(Band_spectrum::reflecting(ground)).mapped([&](const float4 within) { return emerging(within, surface); }).color();
+    const float3 body = layer.over(Band_spectrum::reflecting(ground)).mapped([&](const float4 within) { return saunderson_external(within, surface); }).color();
     const auto face = roughened(dielectric_surface(body, 1.0F - (1.0F - film.roughness) * (1.0F - starved) * bound), spread, bare.site);
     const auto veil = with<&metal_surface_properties::diffuse_roughness,
         &metal_surface_properties::specular,

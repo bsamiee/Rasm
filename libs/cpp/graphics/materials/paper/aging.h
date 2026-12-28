@@ -71,7 +71,7 @@ inline auto material_paper_aging::operator()(const Surface_state held) const -> 
     const float dose = browned + (foxing * spacing > 0.0F ? spotted() : 0.0F) + (stain > 0.0F ? dried() : 0.0F);
     const auto aged = [&] {
         const Sheet_body body = Sheet_body::of(sheet_light(held.surface));
-        const auto darkened = lit_through(held.surface, Sheet_body{body.absorption + body.scattering * absorption_ratio(float3(color)) * dose, body.scattering}.light());
+        const auto darkened = lit_through(held.surface, Sheet_body{body.absorption + body.scattering * kubelka_munk_ratio(float3(color)) * dose, body.scattering}.light());
         return held.with<&Surface_state::surface>(with<&metal_surface_properties::fluorescence>(darkened, held.surface.fluorescence * float4(float3(1.0F), metal::exp(-dose))));
     };
     return dose > 0.0F ? aged() : held;

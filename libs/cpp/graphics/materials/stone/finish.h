@@ -183,7 +183,7 @@ struct Stone_tool {
     }
 };
 
-static inline auto bruised(const float3 color, const float bruising) -> float3 { return bruising > 0.0F ? deep_reflectance(absorption_ratio(color), float3(1.0F + bruising)) : color; }
+static inline auto bruised(const float3 color, const float bruising) -> float3 { return bruising > 0.0F ? kubelka_munk_reflectance(kubelka_munk_ratio(color), float3(1.0F + bruising)) : color; }
 
 static inline auto planed(const Surface_state held, const Dual<2> retained, const Dual<2> rise) -> Surface_state {
     const Dual<2> thickness = held.coat.without_unresolved_variance() - held.height.without_unresolved_variance();

@@ -71,11 +71,11 @@ static inline auto answered(const Knots knots, const uint count, const field_ble
     const uint last = metal::max(count, 1U) - 1U;
     const bool tinted = blend == field_blend_pigment;
     const auto shown = [&](const float4 held) {
-        const float3 seen = deep_reflectance(metal::abs(held.rgb), float3(1.0F));
+        const float3 seen = kubelka_munk_reflectance(metal::abs(held.rgb), float3(1.0F));
         return tinted ? float4(metal::select(seen, 1.0F / seen, held.rgb < 0.0F), held.a) : held;
     };
     const auto mixable = [&](const float4 value) {
-        const float3 mass = absorption_ratio(metal::min(value.rgb, 1.0F / metal::max(value.rgb, FLT_MIN)));
+        const float3 mass = kubelka_munk_ratio(metal::min(value.rgb, 1.0F / metal::max(value.rgb, FLT_MIN)));
         return tinted ? float4(metal::copysign(mass, 1.0F - value.rgb), value.a) : value;
     };
     const auto knot = [&](const uint index) {

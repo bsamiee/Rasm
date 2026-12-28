@@ -28,7 +28,7 @@ struct Sheet_body {
         return {loss * turned, turned};
     }
 
-    auto light() const -> shading::Sheet { return {layer_reflectance(absorption, scattering, float3(0.0F)), layer_transmittance(absorption, scattering)}; }
+    auto light() const -> shading::Sheet { return {kubelka_munk_reflectance(absorption, scattering, float3(0.0F)), kubelka_munk_transmittance(absorption, scattering)}; }
 
     friend auto operator+(const Sheet_body a, const Sheet_body b) -> Sheet_body { return {a.absorption + b.absorption, a.scattering + b.scattering}; }
 
@@ -37,7 +37,7 @@ struct Sheet_body {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto sheet_body(const float3 color, const float scattering) -> Sheet_body { return {absorption_ratio(color) * scattering, float3(scattering)}; }
+static inline auto sheet_body(const float3 color, const float scattering) -> Sheet_body { return {kubelka_munk_ratio(color) * scattering, float3(scattering)}; }
 
 static inline auto laid_over(const shading::Sheet above, const shading::Sheet below) -> shading::Sheet {
     const float3 passed = safe_div(above.transmitted, 1.0F - above.reflected * below.reflected);

@@ -49,7 +49,7 @@ typedef struct ROLE(wear, 0.3F) material_stain {
 
 template <typename Absorption>
 static inline auto redyed(const Surface_state held, const Absorption absorption) -> Surface_state {
-    const auto seen = [&](const float3 color) { return deep_reflectance(metal::max(absorption(absorption_ratio(color)), 0.0F), float3(1.0F)); };
+    const auto seen = [&](const float3 color) { return kubelka_munk_reflectance(metal::max(absorption(kubelka_munk_ratio(color)), 0.0F), float3(1.0F)); };
     const auto toned = [&](const float4 color) { return float4(seen(color.rgb), color.a); };
     return held.with<&Surface_state::surface>(with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::fuzz>(
         held.surface, toned(held.surface.base), toned(held.surface.subsurface), toned(held.surface.fuzz)));
@@ -57,14 +57,14 @@ static inline auto redyed(const Surface_state held, const Absorption absorption)
 
 inline auto material_dye::operator()(const Surface_state held) const -> Surface_state {
     const float taken = depth * metal::mix(1.0F, 2.0F * held.pores.value, absorption) * uneven(held.stock.point, reach, brownian, mottling, held.stock.footprint(), seed);
-    const float3 bath = taken * absorption_ratio(color);
+    const float3 bath = taken * kubelka_munk_ratio(color);
     return depth > 0.0F ? redyed(held, [&](const float3 own) { return own + bath; }) : held;
 }
 
 inline auto material_fading::operator()(const Surface_state held) const -> Surface_state {
     const float crown = metal::saturate(held.shape(crest).convexity.x * crest);
     const float dose = uneven(held.stock.point, reach, brownian, unevenness, held.stock.footprint(), seed) * (exposure * held.surroundings.visibility.value + rubbing * crown);
-    const float3 bare = absorption_ratio(undyed);
+    const float3 bare = kubelka_munk_ratio(undyed);
     return redyed(held, [&](const float3 own) { return bare + (own - bare) * metal::exp(-dose); });
 }
 
@@ -83,7 +83,7 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
         0.0F,
         spilled,
         [&](const float before, const float drawn, const Strewn_level level) { return before + metal::mix(level.share * strength, drawn, level.seen); });
-    return redyed(held, [&](const float3 own) { return own + left * absorption_ratio(color); });
+    return redyed(held, [&](const float3 own) { return own + left * kubelka_munk_ratio(color); });
 }
 
 #endif

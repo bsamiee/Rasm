@@ -221,7 +221,7 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
         const uint slot = place(count - 1U - rank);
         const float2 coverage = copies.covers[slot];
         const float weight = metal::saturate(copies.latest[slot].element.gain * copies.latest[slot].element.share);
-        return inverted ? metal::max(held, float4(1.0F - coverage.x, coverage.y, 0.0F, 0.0F) * weight) : blend_normal_premul(held, shape_paint(coverage, fill, outline) * weight);
+        return inverted ? metal::max(held, float4(1.0F - coverage.x, coverage.y, 0.0F, 0.0F) * weight) : source_over(held, shape_paint(coverage, fill, outline) * weight);
     });
     output.write(inverted ? shape_paint(float2(1.0F - drawn.x, drawn.y), fill, outline) : drawn, position);
 }

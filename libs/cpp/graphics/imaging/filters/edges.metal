@@ -34,7 +34,7 @@ inline auto hexcone_saturation(const float3 rgb) -> float {
 [[stitchable]] auto edge_source_hue(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 {
     const float value = channel_range(color.rgb).y;
     const float2 sector = color.r >= value ? float2(color.g - color.b, 0.0F) : color.g >= value ? float2(color.b - color.r, 2.0F) : float2(color.r - color.g, 4.0F);
-    const float phase = (safe_div(sector.x, sat(color.rgb)) + sector.y) / 3.0F;
+    const float phase = (safe_div(sector.x, chroma(color.rgb)) + sector.y) / 3.0F;
     return float4(float2(metal::cospi(phase), metal::sinpi(phase)) * (hexcone_saturation(color.rgb) / math_tau), 0.0F, color.a);
 }
 
@@ -84,7 +84,7 @@ inline auto hexcone_saturation(const float3 rgb) -> float {
     const float coverage = seed.x >= 0 ? painted() : 0.0F;
     const float4 ink = line.read(uint2(0U)) * coverage;
     const float4 paper = under.read(metal::min(position, texture_extent(under) - 1U)) * parameters.floor;
-    output.write(blend_normal_premul(paper, ink), position);
+    output.write(source_over(paper, ink), position);
 }
 
 [[kernel]] void edge_matte(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> source [[texture(1)]], constant Edge_matte& edge [[buffer(0)]]) {

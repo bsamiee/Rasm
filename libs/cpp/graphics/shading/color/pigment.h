@@ -74,13 +74,13 @@ struct Pigment {
 // --- [INTERFACE]
 
 template <typename T>
-static inline auto emerging(const T within, const float index, const float outer = 0.0F, const float highlight = 0.0F) -> T {
+static inline auto saunderson_external(const T within, const float index, const float outer = 0.0F, const float highlight = 0.0F) -> T {
     const float inner = mean_dielectric_fresnel(1.0F / index);
     return highlight * outer + (1.0F - outer) * (1.0F - inner) * within / (1.0F - inner * within);
 }
 
 template <typename T>
-static inline auto beneath(const T seen, const float index, const float outer = 0.0F, const float highlight = 0.0F) -> T {
+static inline auto saunderson_internal(const T seen, const float index, const float outer = 0.0F, const float highlight = 0.0F) -> T {
     const float inner = mean_dielectric_fresnel(1.0F / index);
     const T reached = metal::max(seen - highlight * outer, T(0.0F));
     return reached / ((1.0F - outer) * (1.0F - inner) + inner * reached);
@@ -89,36 +89,36 @@ static inline auto beneath(const T seen, const float index, const float outer = 
 // --- [TWO_FLUX]
 
 template <typename T>
-static inline auto absorption_ratio(const T reflectance) -> T {
+static inline auto kubelka_munk_ratio(const T reflectance) -> T {
     const T bounded = metal::clamp(reflectance, 1.0e-3F, 1.0F);
     return (1.0F - bounded) * (1.0F - bounded) / (2.0F * bounded);
 }
 
 template <typename T>
-static inline auto deep_reflectance(const T absorption, const T scattering) -> T {
+static inline auto kubelka_munk_reflectance(const T absorption, const T scattering) -> T {
     return safe_div(scattering, absorption + scattering + metal::sqrt(absorption * (absorption + 2.0F * scattering)));
 }
 
 template <typename T>
-static inline auto layer_reflectance(const T absorption, const T scattering, const T ground) -> T {
+static inline auto kubelka_munk_reflectance(const T absorption, const T scattering, const T ground) -> T {
     const T depth = 2.0F * metal::sqrt(absorption * (absorption + 2.0F * scattering));
     const T passed = metal::exp(-depth);
     const T rate = 1.0F / exprel(-depth, passed);
-    const T turned = scattering * deep_reflectance(absorption, scattering);
+    const T turned = scattering * kubelka_munk_reflectance(absorption, scattering);
     return (scattering + ground * (rate * passed - turned)) / (rate + turned - scattering * ground);
 }
 
 template <typename T>
-static inline auto layer_transmittance(const T absorption, const T scattering) -> T {
+static inline auto kubelka_munk_transmittance(const T absorption, const T scattering) -> T {
     const T depth = metal::sqrt(absorption * (absorption + 2.0F * scattering));
     const T passed = metal::exp(-depth);
     const T rate = 1.0F / exprel(-2.0F * depth, passed * passed);
-    return rate * passed / (rate + scattering * deep_reflectance(absorption, scattering));
+    return rate * passed / (rate + scattering * kubelka_munk_reflectance(absorption, scattering));
 }
 
 template <typename T>
 static inline auto reflectance_scaled(const T color, const T absorption, const T scattering = T(1.0F)) -> T {
-    return metal::select(deep_reflectance(absorption_ratio(color) * absorption, scattering), color, absorption == scattering);
+    return metal::select(kubelka_munk_reflectance(kubelka_munk_ratio(color) * absorption, scattering), color, absorption == scattering);
 }
 
 static inline auto pigment_mix(const float3 from, const float3 to, const float share) -> float3 {
@@ -150,7 +150,7 @@ static inline auto crowding(const float solids) -> float {
 // --- [PIGMENTS]
 
 inline auto Pigment::from(const float3 color, const float scattering) -> Pigment {
-    return {Band_spectrum::reflecting(color).mapped([&](const float4 seen) { return absorption_ratio(seen) * scattering; }), scattering};
+    return {Band_spectrum::reflecting(color).mapped([&](const float4 seen) { return kubelka_munk_ratio(seen) * scattering; }), scattering};
 }
 
 inline auto Pigment::from(const metal_colorant colorant, const float binder, const float solids) -> Pigment {
@@ -158,7 +158,7 @@ inline auto Pigment::from(const metal_colorant colorant, const float binder, con
     const thread metal_pigment& body = colorant.pigment;
     const Band_spectrum measured = Band_spectrum::loaded(&body.reflectance[0]);
     const Band_spectrum seen = measured.total() > 0.0F ? measured : Band_spectrum::reflecting(float3(body.color));
-    const Band_spectrum ratio = seen.mapped([&](const float4 band) { return absorption_ratio(beneath(band, reference)); });
+    const Band_spectrum ratio = seen.mapped([&](const float4 band) { return kubelka_munk_ratio(saunderson_internal(band, reference)); });
     const float coarser = metal::exp2(colorant.grind);
     const bool resolved = body.index * body.grain > 0.0F;
     const auto turned = [&](const float surrounding, const float grain) {
@@ -180,11 +180,11 @@ inline auto Pigment::dissolved(const metal_dissolved_colorant colorant, const fl
 }
 
 inline auto Pigment::over(const Band_spectrum ground) const -> Band_spectrum {
-    return {layer_reflectance(absorption.shorter, scattering.shorter, ground.shorter), layer_reflectance(absorption.longer, scattering.longer, ground.longer)};
+    return {kubelka_munk_reflectance(absorption.shorter, scattering.shorter, ground.shorter), kubelka_munk_reflectance(absorption.longer, scattering.longer, ground.longer)};
 }
 
 inline auto Pigment::opaque() const -> Band_spectrum {
-    return absorption.mapped(scattering, [](const float4 absorbed, const float4 scattered) { return deep_reflectance(absorbed, scattered); });
+    return absorption.mapped(scattering, [](const float4 absorbed, const float4 scattered) { return kubelka_munk_reflectance(absorbed, scattered); });
 }
 
 inline auto Pigment::direct() const -> Band_spectrum {
@@ -202,7 +202,7 @@ static inline auto scattering_ratio(const float grain, const float before, const
     const float filled = open * metal::saturate(moisture);
     const float bridged = metal::smoothstep(1.0F - open, 1.0F, moisture);
     const float remaining = metal::max(metal::mix(1.0F, scattering_ratio(surface.ior, 1.0F, liquid), filled), clearest);
-    const auto soaked = [&](const float4 dry) { return float4(deep_reflectance(absorption_ratio(dry.rgb), float3(remaining)), dry.a); };
+    const auto soaked = [&](const float4 dry) { return float4(kubelka_munk_reflectance(kubelka_munk_ratio(dry.rgb), float3(remaining)), dry.a); };
     return with<&metal_surface_properties::base,
         &metal_surface_properties::subsurface,
         &metal_surface_properties::subsurface_radius,

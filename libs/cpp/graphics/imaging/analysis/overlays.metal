@@ -9,7 +9,7 @@
 namespace {
 
 auto inked(const float4 color, const metal_table_texture ink, const float opacity) -> float4 {
-    return opacity > 0.0F ? blend_normal_premul(color, metal::saturate(opacity) * ink.read(uint2(0U))) : color;
+    return opacity > 0.0F ? source_over(color, metal::saturate(opacity) * ink.read(uint2(0U))) : color;
 }
 
 }

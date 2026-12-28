@@ -138,11 +138,11 @@ inline auto material_bark::operator()(const Surface_state held) const -> Surface
     const float recent = scale.fresh * (1.0F - open.value);
     const float depth = scale.shade * metal::exp(variety * triangular_quantile(unit_draws(int4(as_type<int>(plate), 0, 0, 0), seed).x));
     const auto toned = [&](const metal_surface_properties surface, const float3 further, const float roughness) {
-        const float3 absorbed = depth * metal::max(absorption_ratio(surface.base.rgb) + further, 0.0F);
+        const float3 absorbed = depth * metal::max(kubelka_munk_ratio(surface.base.rgb) + further, 0.0F);
         return with<&metal_surface_properties::base, &metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
-            surface, float4(deep_reflectance(absorbed, float3(1.0F)), 1.0F), roughness, roughness);
+            surface, float4(kubelka_munk_reflectance(absorbed, float3(1.0F)), 1.0F), roughness, roughness);
     };
-    const auto weathered = toned(face.surface, recent * (absorption_ratio(float3(fresh)) - absorption_ratio(float3(skin.color))), fourth_mean(face.surface.roughness, fresh_roughness, recent));
+    const auto weathered = toned(face.surface, recent * (kubelka_munk_ratio(float3(fresh)) - kubelka_munk_ratio(float3(skin.color))), fourth_mean(face.surface.roughness, fresh_roughness, recent));
     const Surface_state sound = face.with<&Surface_state::surface, &Surface_state::constituent>(weathered, uint(material_bark_part_scale));
     const auto torn = [&] {
         const Surface_state inside = held.with<&Surface_state::stock>(stem) >> cork;
