@@ -10,7 +10,7 @@
 #include <mutex>
 
 #include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/schedule.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "pixels.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/viewport/passes.hpp"
@@ -34,7 +34,7 @@ public:
 
     auto device() const -> id<MTLDevice> _Nonnull { return pipelines_.device(); }
 
-    auto schedule() -> graphics::scheduling::Schedule { return {*machine_, queue_, scheduling_pace_frame}; }
+    auto queue() const -> const graphics::scheduling::Queue& { return *queue_; }
 
     auto raster(bool cut) const -> id<MTLRenderPipelineState> _Nonnull { return raster_[cut ? 1UZ : 0UZ]; }
 
@@ -45,14 +45,9 @@ public:
     auto stage(const Appearance& appearance) -> std::expected<viewport::Stage, values::Rhino_error>;
 
 private:
-    Engine(std::unique_ptr<graphics::scheduling::Machine> machine,
-        id<MTL4CommandQueue> _Nonnull queue,
-        id<MTLLibrary> _Nonnull library,
-        std::array<id<MTLRenderPipelineState>, 2> raster,
-        id<MTLDepthStencilState> _Nonnull nearest);
+    Engine(std::shared_ptr<graphics::scheduling::Queue> queue, id<MTLLibrary> _Nonnull library, std::array<id<MTLRenderPipelineState>, 2> raster, id<MTLDepthStencilState> _Nonnull nearest);
 
-    std::unique_ptr<graphics::scheduling::Machine> machine_;
-    id<MTL4CommandQueue> _Nonnull queue_;
+    std::shared_ptr<graphics::scheduling::Queue> queue_;
     id<MTLLibrary> _Nonnull library_;
     std::array<id<MTLRenderPipelineState>, 2> raster_;
     id<MTLDepthStencilState> _Nonnull nearest_;
