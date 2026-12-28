@@ -120,6 +120,16 @@ struct Chains {
 
 auto content_of(const uint plane) -> warp_content { return static_cast<warp_content>(warp_contents >> 4U * plane & 0xFU); }
 
+auto plane_count() -> uint { return (uint(sizeof(uint) * CHAR_BIT) - metal::clz(warp_contents) + 3U) / 4U; }
+
+MEANING("Pixels of the first plane that has a picture, in which places are counted") auto source_extent(const device uchar* const buffer, const device Warp_frame* const frames) -> uint2 {
+    const uint count = reinterpret_cast<const device Warp_sampling*>(buffer)->frames;
+    return fold(Steps<uint(warp_most_planes)>(plane_count()), uint2(0U), [&](const uint plane, const uint2 held) {
+        const auto picture = frames[plane * count].picture;
+        return held.x > 0U || metal::is_null_texture(picture) ? held : texture_extent(picture);
+    });
+}
+
 auto holds(const warp_content content) -> bool {
     return fold(Steps<uint(warp_most_planes)>(), false, [&](const uint plane, const bool held) { return held || content_of(plane) == content; });
 }
@@ -134,7 +144,7 @@ auto holds(const warp_content content) -> bool {
     const device uchar* const buffer [[buffer(0)]],
     const device Warp_frame* const frames [[buffer(1)]]) {
     const uint2 pixel = grid_position();
-    const uint2 held = texture_extent(frames[0].picture);
+    const uint2 held = source_extent(buffer, frames);
     const Chains chains = Chains::over(buffer, held, holds(warp_content_normal) || holds(warp_content_depth) || holds(warp_content_inverse_depth));
     const float2 extent = chains.extent;
     const float2 start = chains.start(pixel);
@@ -148,7 +158,7 @@ auto holds(const warp_content content) -> bool {
     const bool glazed = !metal::is_null_texture(sampling.softened);
     const float frosted = glazed ? metal::min(metal::abs(strength(start)), 1.0F) : 0.0F;
 
-    each(Steps<uint(warp_most_planes)>((uint(sizeof(uint) * CHAR_BIT) - metal::clz(warp_contents) + 3U) / 4U), [&](const uint plane) __attribute__((always_inline)) {
+    each(Steps<uint(warp_most_planes)>(plane_count()), [&](const uint plane) __attribute__((always_inline)) {
         const device Warp_frame* const own = frames + plane * sampling.frames;
         const Source source{own, sampling, extent, float2(held), float2(texture_extent(own[0].picture)), sampling.filter(content_of(plane) == warp_content_color)};
         const auto exact = [&] {
