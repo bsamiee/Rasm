@@ -2,6 +2,7 @@
     {
         "name": "macaque",
         "medium": "print",
+        "reference": "mezzotint",
         "families": ["intaglio"],
         "formed": [
             { "stage": "picture", "file": "pictures/macaque.jpg", "width": 0.15 },
