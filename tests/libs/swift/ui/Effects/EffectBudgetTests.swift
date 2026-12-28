@@ -5,6 +5,7 @@ internal import Foundation
 internal import ImagingLayout
 internal import Interface
 internal import Rendering
+internal import ShadingLayout
 internal import SwiftUI
 internal import Testing
 
