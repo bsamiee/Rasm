@@ -6,8 +6,7 @@ def implicit_library:
 
 def references($labels):
     def named: $labels[.] // ($labels[ltrimstr("fnd:")] | values | "fnd:\(.)") // .;
-    (.. | objects | keys_unsorted[] as $key | select($key | endswith("function_descriptor")) | .[$key] | strings) |= named
-    | (.. | objects | .function_descriptors? | arrays | .[] | strings) |= named;
+    (.. | objects | keys_unsorted[] as $key | select($key | test("function_descriptors?$")) | .[$key] | (strings, (arrays | .[] | strings))) |= named;
 
 def merged: . as $rows | .[0]
     | (arrays | $rows | add | unique),
