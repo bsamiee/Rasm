@@ -537,6 +537,7 @@
     "Queue.AfterStart": "Starts about {start}",
     "Queue.NoTime": "After first frame",
     "Queue.NoViewOn": "No view is on",
+    "Queue.Typed": "Write it like {example}",
     "Queue.NoneFailed": "No view is left to render again",
     "Queue.NoRoom": "No room for the last {frames, plural, one {# frame} other {# frames}}. {missing} are missing",
     "Queue.OtherFrame": "{view} · {done} of {total}",

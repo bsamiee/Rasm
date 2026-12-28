@@ -16,5 +16,7 @@
     "Loading {0}": "تحميل \u2068{0}\u2069",
     "Loading plug-ins": "تحميل الإضافات",
     "Preparing viewports": "تجهيز نوافذ العرض",
-    "Rhino Templates": "قوالب Rhino"
+    "Rhino Templates": "قوالب Rhino",
+    "{0} cannot be “{1}”. {2}": "لا يمكن أن يكون \u2068{0}\u2069 «\u2068{1}\u2069». {2}",
+    "“{0}” must end in {1}": "يجب أن ينتهي «\u2068{0}\u2069» بأحد هذه: \u2068{1}\u2069"
 }
