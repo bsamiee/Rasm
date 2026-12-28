@@ -86,7 +86,9 @@ static inline auto tube_flicker(const thread effect_layer_tube& tube) -> float {
     return metal::mix(1.0F, metal::mix(draw(tick), draw(tick + 1), smootherstep(metal::fract(tube.flickers))), tube.flicker);
 }
 
-[[gnu::always_inline]] static inline auto drawn(const thread effect_layer_tube& tube, const Site at) -> Lit_layer {
+template <typename Layer>
+[[gnu::always_inline]] static inline auto drawn(const thread effect_layer_tube& tube, const Layer_site<Layer> layer) -> Lit_layer {
+    const Site at = layer;
     const device effect_layer_region* const regions = at.items<effect_layer_region>();
     const auto breaks = reinterpret_cast<const device effect_layer_tube_break*>(regions + tube.regions);
     const auto outline = [&](const Site from) { return outline_contour(from, tube.source, tube.flow, regions, tube.regions); };
