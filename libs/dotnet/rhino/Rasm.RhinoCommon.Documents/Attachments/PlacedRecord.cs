@@ -16,7 +16,7 @@ public sealed record PlacedValue<T>(PlacedObject Placed, Option<T> Kept, T Usual
     public T Value => Kept.IfNone(Usual);
 }
 
-internal sealed record Keeper(RhinoObject Object, Guid Name, string Place, bool Open);
+internal sealed record Keeper(RhinoObject Object, Guid Name, string Place, Transform Placement, bool Open);
 
 [Description("""
     Value kept for an object wherever it stands. For a piece inside a block it lies on the outermost instance, so each instance has its own and a copy takes it along.
@@ -24,6 +24,9 @@ internal sealed record Keeper(RhinoObject Object, Guid Name, string Place, bool 
     """)]
 public sealed record PlacedRecord<T>(
     Func<RhinoObject, string, Fin<Option<T>>> Stored, Func<string, Option<T>, Step<ObjectAttributes>> Store, Func<Seq<Guid>, T> Usual) {
+    [Description("Takes a value kept inside a block to where the piece stands in the model. Omit for one that holds no place")]
+    public Option<Func<T, Transform, Fin<T>>> Transformed { get; init; }
+
     private sealed record Held(Seq<Keeper> Way, PlacedValue<T> Value);
 
     private sealed record Change(PlacedValue<T> Answer, Guid Owner, Step<ObjectAttributes> Step, Seq<(Guid Member, string Key, Step<ObjectAttributes> Step)> Inner);
@@ -40,7 +43,11 @@ public sealed record PlacedRecord<T>(
     }
 
     private Fin<Option<T>> First(Seq<Keeper> keepers)
-        => keepers.Map(keeper => Stored(keeper.Object, keeper.Place)).Find(static found => found.IsFail || found.Exists(static held => held.IsSome)).IfNone(static () => Option<T>.None);
+        => keepers.Map(Kept).Find(static found => found.IsFail || found.Exists(static held => held.IsSome)).IfNone(static () => Option<T>.None);
+
+    private Fin<Option<T>> Kept(Keeper keeper)
+        => Stored(keeper.Object, keeper.Place).Bind(found => Transformed.Filter(_ => !keeper.Placement.IsIdentity)
+            .Match(Some: follow => found.Traverse(value => follow(value, keeper.Placement)).As(), None: () => Fin.Succ(found)));
 
     // --- [WRITES]
 
@@ -102,7 +109,9 @@ public static class PlacedRecord {
     // --- [STORES]
 
     public static PlacedRecord<T> Of<T>(DictionaryCodec<T> codec, Func<Seq<Guid>, T> usual) {
-        return new((holder, place) => At(place).Read(holder), (place, value) => At(place).Edit<ObjectAttributes>(_ => Fin.Succ(value)), usual);
+        return new((holder, place) => At(place).Read(holder), (place, value) => At(place).Edit<ObjectAttributes>(_ => Fin.Succ(value)), usual) {
+            Transformed = codec.Transformed,
+        };
 
         DictionaryCodec<T> At(string place) => codec with { Name = codec.Name + place };
     }
@@ -129,12 +138,14 @@ public static class PlacedRecord {
 
     internal static Func<PlacedObject, Fin<Seq<Keeper>>> Ways() {
         Func<InstanceDefinition, Fin<FrozenDictionary<Guid, Guid>>> names = memoUnsafe<InstanceDefinition, Fin<FrozenDictionary<Guid, Guid>>>(Names);
-        return placed => placed.Within.Zip(placed.Within.Tail.Map<RhinoObject>(static inner => inner).Add(placed.Object), (outer, member) =>
+        return placed => Way(placed, placed.Within.Scan(Transform.Identity, static (held, outer) => held * outer.InstanceXform).Strict());
+
+        Fin<Seq<Keeper>> Way(PlacedObject placed, Seq<Transform> placements) => placed.Within.Zip(placed.Within.Tail.Map<RhinoObject>(static inner => inner).Add(placed.Object), (outer, member) =>
                 names(outer.InstanceDefinition).Bind(held => held.TryGetValue(member.Id, out Guid name) ? Fin.Succ(name) : Fault.Of(RhinoReason.Missing, member.Id))
                     .Map(name => (Object: member, Name: name, Open: !member.IsReference && outer.InstanceDefinition.UpdateType is not InstanceDefinitionUpdateType.Linked)))
             .Traverse(identity).As()
             .Map(inner => (Object: placed.Owner, Name: placed.Owner.Id, Open: !placed.Owner.IsReference).Cons(inner).Strict())
-            .Map(static way => way.Map((step, depth) => new Keeper(step.Object, step.Name, Place(way.Skip(depth + 1).Map(static inner => inner.Name).Strict()), step.Open)).Strict());
+            .Map(static way => way.Map((step, depth) => new Keeper(step.Object, step.Name, Place(way.Skip(depth + 1).Map(static inner => inner.Name).Strict()), placements[depth], step.Open)).Strict());
 
         static string Place(Seq<Guid> inner)
             => inner.IsEmpty ? "" : $" {ContentKeys.Of(nameof(PlacedObject), hash => inner.Fold(hash, static (held, name) => held.Id(name))).Id:N}";
