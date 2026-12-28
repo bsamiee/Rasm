@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using CsCheck;
 using Microsoft.Extensions.Logging.Abstractions;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
@@ -28,11 +29,18 @@ public sealed class SessionTests {
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public async Task ConcurrentCallersEachRunOnTheMainThread() {
-        int[] tickets = [.. Enumerable.Range(0, 16)];
-        int[] completed = await Fixtures.TogetherAsync([.. tickets.Select(static ticket =>
-            new Func<Task<int>>(() => RhinoHost.RunAsync(IO.lift(() => RhinoApp.IsOnMainThread ? ticket : -1).OnMainThread)))]);
-        Assert.Equal(tickets, completed);
+    public Task ConcurrentCallersEachRunOnTheMainThread()
+        => Gen.Int[2, 16].SampleAsync(static async callers => {
+            int[] tickets = [.. Enumerable.Range(0, callers)];
+            int[] completed = await Fixtures.TogetherAsync([.. tickets.Select(static ticket =>
+                new Func<Task<int>>(() => RhinoHost.RunAsync(IO.lift(() => RhinoApp.IsOnMainThread && !RhinoApp.InvokeRequired ? ticket : -1).OnMainThread)))]);
+            Assert.Equal(tickets, completed);
+        });
+
+    [Fact]
+    public async Task ExceptionOnTheMainThreadReturnsAsTheRunFailure() {
+        InvalidOperationException thrown = new(nameof(ExceptionOnTheMainThreadReturnsAsTheRunFailure));
+        Assert.Same(thrown, (await IO.lift(Unit () => throw thrown).OnMainThread.RequireFailureAsync()).Single<Error>().ToException());
     }
 
     // --- [LIFETIME]

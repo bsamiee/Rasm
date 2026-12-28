@@ -40,6 +40,10 @@ TEST_CASE_METHOD(test::Headless_document, "Closing a headless document retires o
     REQUIRE(still_live.has_value());
     REQUIRE(&*still_live == live);
     REQUIRE(still_live->AddPointObject(ON_3dPoint{1.0, 0.0, 0.0}) != nullptr);
+    CHECK(test::off_main_thread([this] {
+        const test::Headless_document on_worker;
+        return on_worker.serial() == CRhinoDoc::NullRuntimeSerialNumber && !on_worker.document() && !on_worker.ready() && !document();
+    }));
 }
 
 TEST_CASE_METHOD(test::Headless_document, "The save in progress is read only on Rhino's main thread", test::Headless_document::tags) {

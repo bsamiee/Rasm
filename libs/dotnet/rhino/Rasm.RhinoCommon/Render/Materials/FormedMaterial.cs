@@ -56,8 +56,6 @@ public sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurface
 
     // --- [DESIGN]
 
-    public static Fin<IDesignForming> Forming => DesignMaterial.Forming;
-
     [Description("The design it takes its look from, or none where the model no longer holds it")]
     public Option<DesignMaterial> Source => Optional(DocumentOwner ?? DocumentAssoc).Bind(doc => Binding.Read().ToOption().Bind(surface => Contents.Live<DesignMaterial>(doc, surface.Design)));
 

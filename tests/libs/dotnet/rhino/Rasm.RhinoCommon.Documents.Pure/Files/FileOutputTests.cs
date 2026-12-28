@@ -8,17 +8,21 @@ namespace Rasm.RhinoCommon.Documents.Pure.Tests.Files;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class FileOutputTests {
-    private static readonly OutputFolder s_beside = OutputFolder.Validated("//renders/final").ThrowIfFail();
+    [Fact]
+    public void ARelativeOutputFolderRequiresASavedDocument() => Expect.FailedReason(OutputFolder.Validated("//renders/final").ThrowIfFail().Of(None), RhinoReason.Missing);
 
     [Fact]
-    public void ARelativeOutputFolderRequiresASavedDocument() => Expect.FailedReason(s_beside.Of(None), RhinoReason.Missing);
+    public void SavingAsADifferentVersionMovesRelativeOutputAndPreservesDotsInTheFileStem() {
+        OutputFolder beside = OutputFolder.Validated("//renders/final").ThrowIfFail();
+        Stem name = Stem.Validated("").ThrowIfFail();
+        string previous = Path.Combine(Path.GetTempPath(), "draft");
+        string current = Path.Combine(Path.GetTempPath(), "issue");
+        Option<FilePath> draft = Some(FilePath.From(Path.Combine(previous, "tower.v1.3dm")).ThrowIfFail());
+        Option<FilePath> issued = Some(FilePath.From(Path.Combine(current, "tower.v2.3dm")).ThrowIfFail());
 
-    [Fact]
-    public void OutputBesideADocumentTakesItsFolderAndItsNameUpToTheLastDot() {
-        string folder = Path.Combine(Path.GetTempPath(), "issue");
-        Option<FilePath> document = Some(FilePath.From(Path.Combine(folder, "tower.v2.3dm")).ThrowIfFail());
-
-        Assert.Equal(Path.Combine(folder, "renders", "final"), s_beside.Of(document).ThrowIfFail().To());
-        Assert.Equal("tower.v2", Stem.Validated("").ThrowIfFail().Of(document).ThrowIfFail().To());
+        Assert.Equal(Path.Combine(previous, "renders", "final"), beside.Of(draft).ThrowIfFail().To());
+        Assert.Equal("tower.v1", name.Of(draft).ThrowIfFail().To());
+        Assert.Equal(Path.Combine(current, "renders", "final"), beside.Of(issued).ThrowIfFail().To());
+        Assert.Equal("tower.v2", name.Of(issued).ThrowIfFail().To());
     }
 }

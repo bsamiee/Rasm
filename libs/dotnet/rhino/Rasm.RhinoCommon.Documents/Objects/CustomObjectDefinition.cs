@@ -58,6 +58,8 @@ public sealed class CustomObjectDefinition<T>(
     private const string Family = nameof(Family);
     private const string Duplication = nameof(Duplication);
     private const string Movement = nameof(Movement);
+    private const string Placed = nameof(Placed);
+    private const string Corners = nameof(Corners);
     private const string TransformRefusal = nameof(TransformRefusal);
 
     private readonly ConditionalWeakTable<RhinoObject, CachedState> _cache = [];
@@ -99,7 +101,8 @@ public sealed class CustomObjectDefinition<T>(
         return from entry in StoredEntry(geometry).Filter(static pair => Count(pair.Stored) > 0).ToFin(Fault.Of(RhinoReason.Missing, Codec.Name))
                from editable in Fault.Unless(!entry.Stored.TryGetString(TransformRefusal, out string reason), RhinoReason.Unsupported, (owner.Id, reason))
                let stamp = Stamp(geometry)
-               from current in Fault.Unless(Current(stamp, entry.Stored) && Intact(owner, entry.Stored), RhinoReason.Mismatched, owner.Id)
+               from motion in Since(geometry, stamp, entry.Stored).Filter(_ => Count(entry.Stored) is 1 || Multipart(owner, entry.Stored).IsSome)
+                   .ToFin(Fault.Of(RhinoReason.Mismatched, owner.Id))
                let serial = owner.RuntimeSerialNumber
                let userDictSerial = entry.UserDict.ChangeSerialNumber
                let storedSerial = entry.Stored.ChangeSerialNumber
@@ -109,9 +112,9 @@ public sealed class CustomObjectDefinition<T>(
                    && cached.StoredSerial == storedSerial
                    && cached.GeometryStamp == stamp
                    ? cached.Value
-                   : Decoded(entry.Stored).Map(decoded => {
-                       _cache.AddOrUpdate(owner, new CachedState(serial, userDictSerial, storedSerial, stamp, decoded));
-                       return decoded;
+                   : Decoded(entry.Stored).Bind(decoded => motion.IsIdentity ? decoded : Transformed(decoded, motion)).Map(followed => {
+                       _cache.AddOrUpdate(owner, new CachedState(serial, userDictSerial, storedSerial, stamp, followed));
+                       return followed;
                    })
                select state;
     }
@@ -258,10 +261,19 @@ public sealed class CustomObjectDefinition<T>(
             ? unchecked((int)ContentKeys.Of(nameof(Point), hash => hash.Number(point.Location.X).Number(point.Location.Y).Number(point.Location.Z)))
             : unchecked((int)geometry.DataCRC(0));
 
-    private static bool Current(GeometryBase geometry, ArchivableDictionary stored) => Current(Stamp(geometry), stored);
-
     private static bool Current(int stamp, ArchivableDictionary stored)
         => !stored.ContainsKey(TransformRefusal) && (!stored.TryGetInteger(GeometryStamp, out int held) || held == stamp);
+
+    private static bool Follows(GeometryBase geometry, ArchivableDictionary stored, Transform motion)
+        => !stored.ContainsKey(TransformRefusal) && stored.TryGetValue(Corners, out object held) && held is IEnumerable<double> places
+            && geometry.KeepsCorners(toSeq(places.Chunk(3)).Map(static at => new Point3d(at[0], at[1], at[2])).Strict(), motion);
+
+    private static Option<Transform> Motion(GeometryBase geometry, ArchivableDictionary stored)
+        => geometry.SharedDictionary.Bind(shared => stored.TryGetValue(Placed, out object value) && value is Transform placed && placed.TryGetInverse(out Transform back)
+            ? Some(shared.Transform * back) : None).Filter(motion => Follows(geometry, stored, motion));
+
+    private static Option<Transform> Since(GeometryBase geometry, int stamp, ArchivableDictionary stored)
+        => Current(stamp, stored) ? Some(Transform.Identity) : Motion(geometry, stored).Filter(static motion => !motion.IsIdentity);
 
     private string GroupName(Guid owner) => $"{Codec.Name} {owner:N}";
 
@@ -273,8 +285,6 @@ public sealed class CustomObjectDefinition<T>(
 
     private static Option<RhinoObject> UniqueRoot(Seq<RhinoObject> roots)
         => roots.Take(2).Strict() is { Count: 1 } only ? only.Head : None;
-
-    private bool Intact(RhinoObject owner, ArchivableDictionary stored) => Count(stored) is 1 || Multipart(owner, stored).IsSome;
 
     private Option<Assembly> Multipart(RhinoObject owner, ArchivableDictionary stored) {
         return Count(stored) > 1 && owner.Document is { } doc ? Resolved(doc) : None;
@@ -297,11 +307,13 @@ public sealed class CustomObjectDefinition<T>(
     private Option<Seq<RhinoObject>> Complete(RhinoObject root, ArchivableDictionary stored, Seq<RhinoObject> members) {
         int count = Count(stored);
         Transform movement = Track(stored);
+        Option<Transform> since = Since(root.Geometry, Stamp(root.Geometry), stored);
         Guid family = FamilyOf(stored);
         Option<(Guid Root, Guid Turn)> origin = Copied(root).Map(static copy => (copy.Root, copy.Turn));
         Seq<(RhinoObject Member, string Key)> parts = members.Choose(member => Stored(member.Geometry).Filter(part =>
                 (member.Id == root.Id ? Count(part) == count : Count(part) is 0)
-                && FamilyOf(part) == family && Track(part) == movement && Current(member.Geometry, part)
+                && FamilyOf(part) == family && Track(part) == movement
+                && since.Exists(motion => motion.IsIdentity ? Current(Stamp(member.Geometry), part) : Follows(member.Geometry, part, motion))
                 && Copied(member).Map(static copy => (copy.Root, copy.Turn)) == origin)
                 .Map(part => (Member: member, Key: KeyOf(part)))).Strict();
         return Conversions.Present(count > 1 && members.Count == count && parts.Count == count && parts.Exists(part => part.Member.Id == root.Id)
@@ -313,7 +325,9 @@ public sealed class CustomObjectDefinition<T>(
 
     private Fin<Unit> Write(GeometryBase geometry, ArchivableDictionary encoded, int parts, string key, Lineage lineage, RhinoObject owner) {
         Invalidate(owner);
+        double[] corners = [.. geometry.Corners.Bind(static at => Seq(at.X, at.Y, at.Z))];
         return Fault.Unless(encoded.Set(GeometryStamp, Stamp(geometry)) && encoded.Set(PartCount, parts) && encoded.Set(PartKey, key)
+            && encoded.Set(Placed, geometry.SharedDictionary.Map(static shared => shared.Transform).IfNone(Transform.Identity)) && encoded.Set(Corners, corners)
             && encoded.Set(Movement, lineage.Movement) && encoded.Set(Family, lineage.Family)
             && lineage.Copies.ForAll(birth => encoded.Set(Duplication, birth))
             && geometry.UserDictionary.Set(Codec.Name, encoded), RhinoReason.Unwritable, Codec.Name);
@@ -477,6 +491,11 @@ public sealed class CustomObjectDefinition<T>(
     public IO<Unit> Observe(RhinoDoc doc)
         => Scopes.Attached(
             from index in Index.In(doc)
+            from standing in ObjectTarget.All.InSpace(ActiveSpace.None).In(doc)
+            let unread = standing.Count(owner => HasState(owner) && State(owner).IsFail)
+            from told in when(unread > 0, Said($"{unread} {Named(unread > 1)} can no longer be edited by {(unread is 1 ? "its" : "their")} values. The shape stays as it is")).As()
+            from reshaped in index.Changed.Within(change => when(toSeq(change.Before.Keys).Exists(id => !change.After.ContainsKey(id)
+                && CurrentOwner(doc, id).Exists(owner => !IsDetached(owner))), Said($"The {Description.Singular} was reshaped by hand and keeps that shape. Undo to edit it by its values again")).As())
             let pending = Pending(doc)
             let document = doc.RuntimeSerialNumber
             from before in DocumentEvents.ObjectsTransforming.In(doc).Choose(args => Conversions.Present(args.ObjectsWillBeCopied, args))
@@ -491,6 +510,8 @@ public sealed class CustomObjectDefinition<T>(
             from restored in DocumentEvents.ObjectUndeleted.In(doc).Subscribe(args =>
                 Optional(args.TheObject).Filter(member => Copied(member).IsSome).Iter(member => QueueCopy(doc, member.RuntimeSerialNumber)))
             select unit);
+
+    private static IO<Unit> Said(string text) => IO.lift(() => RhinoApp.WriteLine(text)).OnMainThread;
 
     [Description("Groups what an edit copied and puts back parts it deleted alone. In a document under Observe, the undo step of the edit does it as it closes")]
     public IO<Unit> Settled(RhinoDoc doc) => Settled(Pending(doc), doc.RuntimeSerialNumber);
@@ -555,8 +576,7 @@ public sealed class CustomObjectDefinition<T>(
             from returned in toSeq(toSeq(deleted).Choose(Gone).OrderByDescending(static row => Count(row.Stored)))
                 .MapM(row => IO.lift(() => Missed(row.Part, row.Stored)).Bind(missed => when(missed,
                     Calls.Accepted(() => doc.Objects.Undelete(row.Part.RuntimeSerialNumber))).As().Map(_ => missed)))
-            from told in when(returned.Exists(identity),
-                IO.lift(() => RhinoApp.WriteLine($"Parts of the {Description.Singular} were put back, as it is one object"))).As()
+            from told in when(returned.Exists(identity), Said($"Parts of the {Description.Singular} were put back, as it is one object")).As()
             select unit);
 
         Option<(RhinoObject Part, ArchivableDictionary Stored)> Gone(uint serial)
@@ -566,7 +586,7 @@ public sealed class CustomObjectDefinition<T>(
         bool Missed(RhinoObject part, ArchivableDictionary stored) {
             Seq<ArchivableDictionary> live = toSeq(Groups(doc, part).Bind(group => GroupMembers(doc, group.Index)).DistinctBy(static member => member.Id))
                 .Choose(member => Stored(member.Geometry)).Filter(held => FamilyOf(held) == FamilyOf(stored)).Strict();
-            return live.ForAll(held => !string.Equals(KeyOf(held), KeyOf(stored), StringComparison.Ordinal))
+            return CurrentOwner(doc, part.Id).IsNone && live.ForAll(held => !string.Equals(KeyOf(held), KeyOf(stored), StringComparison.Ordinal))
                 && (Count(stored) > 0 ? !live.IsEmpty : live.Exists(root => Count(root) > live.Count));
         }
     }
@@ -617,23 +637,27 @@ public sealed class CustomObjectDefinition<T>(
 
     internal Unit Moved(RhinoObject owner, Either<Transform, SpaceMorph> change) {
         Invalidate(owner);
-        return Stored(owner.Geometry).Filter(stored => !stored.ContainsKey(TransformRefusal) && (Count(stored) is 0 || stored.Version == Codec.Version)).Iter(stored => {
-            Fin<ArchivableDictionary> next = change.Match(
-                Left: transform => Count(stored) is 0 ? stored.Clone() : Decoded(stored).Bind(state => Transformed(state, transform)).Bind(Codec.ToDictionary),
-                Right: morph => Morphed.Filter(_ => Count(stored) is 1).ToFin(Fault.Of(RhinoReason.Unsupported, morph))
-                    .Bind(move => Decoded(stored).Bind(state => move(state, morph))).Bind(Codec.ToDictionary));
-            Transform prior = Track(stored);
-            Transform movement = change.Match(Left: transform => transform * prior, Right: _ => prior);
-            ignore(next.Bind(encoded => Write(owner.Geometry, encoded, Count(stored), KeyOf(stored), new Lineage(FamilyOf(stored), movement, Copies(stored)), owner)).IfFail(error => {
-                ArchivableDictionary detached = stored.Clone();
-                ignore(Fault.Unless(detached.Set(TransformRefusal, error.Message) && owner.Geometry.UserDictionary.Set(Codec.Name, detached),
-                    RhinoReason.Unwritable, owner.Id).IfFail(static failure => Session.Failed(failure)));
-                return (Count(stored) > 0
-                    ? ignore(IO.lift(() => RhinoApp.WriteLine(
-                        $"The transform changed the {Description.Singular} beyond its editable definition. Undo the transform to restore parametric editing.")).RunSafe())
-                    : unit).Return(Session.Failed(error));
-            }));
-        });
+        GeometryBase geometry = owner.Geometry;
+        return (from stored in Stored(geometry)
+                where !stored.ContainsKey(TransformRefusal) && (Count(stored) is 0 || stored.Version == Codec.Version)
+                from since in change.Match(Left: _ => Motion(geometry, stored), Right: static _ => Some(Transform.Identity))
+                select (Stored: stored, Since: since)).Iter(held => {
+                    (ArchivableDictionary stored, Transform since) = held;
+                    Fin<ArchivableDictionary> next = change.Match(
+                        Left: _ => Count(stored) is 0 ? stored.Clone() : Decoded(stored).Bind(state => Transformed(state, since)).Bind(Codec.ToDictionary),
+                        Right: morph => Morphed.Filter(_ => Count(stored) is 1).ToFin(Fault.Of(RhinoReason.Unsupported, morph))
+                            .Bind(move => Decoded(stored).Bind(state => move(state, morph))).Bind(Codec.ToDictionary));
+                    Transform prior = Track(stored);
+                    Transform movement = change.Match(Left: transform => transform * prior, Right: _ => prior);
+                    ignore(next.Bind(encoded => Write(geometry, encoded, Count(stored), KeyOf(stored), new Lineage(FamilyOf(stored), movement, Copies(stored)), owner)).IfFail(error => {
+                        ArchivableDictionary detached = stored.Clone();
+                        ignore(Fault.Unless(detached.Set(TransformRefusal, error.Message) && geometry.UserDictionary.Set(Codec.Name, detached),
+                            RhinoReason.Unwritable, owner.Id).IfFail(static failure => Session.Failed(failure)));
+                        return (Count(stored) > 0
+                            ? ignore(Said($"The transform changed the {Description.Singular} beyond its editable definition. Undo the transform to restore parametric editing.").RunSafe())
+                            : unit).Return(Session.Failed(error));
+                    }));
+                });
     }
 
     internal string Named(bool plural) => plural ? Description.Plural : Description.Singular;
@@ -653,7 +677,7 @@ public sealed class CustomObjectDefinition<T>(
         Invalidate(owner);
         GeometryBase geometry = source.Geometry;
         Stored(geometry).Iter(stored => {
-            if (!stored.ContainsKey(TransformRefusal) && !Current(geometry, stored)) {
+            if (!stored.ContainsKey(TransformRefusal) && Since(geometry, Stamp(geometry), stored).IsNone) {
                 _ = owner.Geometry.UserDictionary.Remove(Codec.Name);
                 return;
             }

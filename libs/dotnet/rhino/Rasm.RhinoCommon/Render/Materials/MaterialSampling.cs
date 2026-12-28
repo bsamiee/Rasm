@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
@@ -25,6 +27,17 @@ public static class MaterialSampling {
         internal Seq<material_property> Folded { get; init; }
         internal Option<string> Reason { get; init; }
         internal Func<material_texel, Vector4, Vector3> Read { get; init; } = static (_, sample) => new Vector3(sample.X);
+    }
+
+    [Description("How a property comes back from the slots it fills: its own, and for a weight the color beside it")]
+    private sealed record Reading(material_property Property, TextureType Role, Func<(double Emission, double Relief, double Radius), Vector4, Vector4, Vector4> Value) {
+        internal Option<TextureType> Beside { get; init; }
+
+        internal bool States((double Emission, double Relief, double Radius) spans) => Property switch {
+            material_property.coat_height => spans.Relief > 0d,
+            material_property.subsurface_radius => spans.Radius > 0d,
+            _ => true,
+        };
     }
 
     private static readonly Seq<Channel> s_channels = [
@@ -74,6 +87,24 @@ public static class MaterialSampling {
         new(TextureType.PBR_Displacement, material_property.coat_height, "displacement", "disp", "height", "heightmap"),
     ];
 
+    private static readonly Seq<Reading> s_readings = [
+        new(material_property.@base, TextureType.PBR_BaseColor, static (_, color, _) => color with { W = 1f }),
+        new(material_property.conductor, TextureType.PBR_Metallic, static (_, weight, color) => color with { W = weight.X }) { Beside = TextureType.PBR_BaseColor },
+        new(material_property.specular_roughness, TextureType.PBR_Roughness, static (_, value, _) => value),
+        new(material_property.geometry_opacity, TextureType.PBR_Alpha, static (_, value, _) => value),
+        new(material_property.visibility, TextureType.PBR_AmbientOcclusion, static (_, value, _) => value),
+        new(material_property.coat_roughness, TextureType.PBR_ClearcoatRoughness, static (_, value, _) => value),
+        new(material_property.geometry_normal, TextureType.Bump, static (_, packed, _) => Unpacked(packed)),
+        new(material_property.geometry_coat_normal, TextureType.PBR_ClearcoatBump, static (_, packed, _) => Unpacked(packed)),
+        new(material_property.coat, TextureType.PBR_Clearcoat, static (_, weight, _) => new Vector4(Vector3.One, weight.X)),
+        new(material_property.fuzz, TextureType.PBR_Sheen, static (_, weight, _) => new Vector4(Vector3.One, weight.X)),
+        new(material_property.subsurface, TextureType.PBR_Subsurface, static (_, weight, color) => color with { W = weight.X }) { Beside = TextureType.PBR_SubsurfaceScattering },
+        new(material_property.subsurface_radius, TextureType.PBR_SubsurfaceScatteringRadius, static (spans, share, _) => new Vector4((float)(spans.Radius * share.X))),
+        new(material_property.transmission, TextureType.Opacity, static (_, covered, _) => new Vector4(Vector3.One, 1f - covered.X)),
+        new(material_property.emission, TextureType.PBR_Emission, static (spans, light, _) => light with { W = light.AsVector3() == Vector3.Zero ? 0f : (float)spans.Emission }),
+        new(material_property.coat_height, TextureType.PBR_Displacement, static (spans, raised, _) => new Vector4((float)(spans.Relief * (raised.X - 0.5f)))),
+    ];
+
     private const string OneHighlight = "Rhino has one highlight, so the haze is taken into it";
 
     private static readonly FrozenDictionary<TextureType, Channel> s_byRole = s_channels.ToFrozenDictionary(static slot => slot.Role);
@@ -108,6 +139,8 @@ public static class MaterialSampling {
 
     private static Vector3 Packed(Vector3 normal)
         => (normal switch { { X: 0f, Y: 0f, Z: 0f } => Vector3.UnitZ, var stated => Vector3.Normalize(stated) } + Vector3.One) * 0.5f;
+
+    private static Vector4 Unpacked(Vector4 packed) => new(Vector3.Normalize(packed.AsVector3() * 2f - Vector3.One), 0f);
 
     // --- [SLOTS]
 
@@ -206,6 +239,44 @@ public static class MaterialSampling {
 
     internal static Fin<PixelFrame> Recoded(PixelFrame stored, float from, float to)
         => Power(from).Bind(held => Encoded(stored.As(new PixelContent.Colors(AlphaConvention.Straight, held)), to));
+
+    // --- [RESTORING]
+
+    [Description("The properties behind slots of a material, colors in linear light. A slot without a picture has its level everywhere. Those asked for alone are read, or all where none is named")]
+    internal static IO<MaterialMaps> Restored(
+        Seq<MaterialSlot> slots, Func<MaterialSlot, IO<Option<PixelFrame>>> picture, (double Emission, double Relief, double Radius) spans, Seq<material_property> properties) {
+        Seq<material_property> wanted = properties.Bind(static property => property.Sources).Distinct().Strict();
+        Seq<(Reading Reading, MaterialSlot Slot, Option<MaterialSlot> Beside)> rows = s_readings
+            .Filter(reading => reading.States(spans) && (wanted.IsEmpty || reading.Property.Sources.Exists(source => wanted.Exists(asked => asked == source))))
+            .Choose(reading => Of(reading.Role).Map(slot => (reading, slot, reading.Beside.Bind(Of)))).Strict();
+        return from shared in toSeq(rows.Choose(static row => row.Beside).DistinctBy(static slot => slot.Role)).Strict().MapM(slot => picture(slot).Map(frame => (slot.Role, Frame: frame)))
+               from read in rows.MapM(row => from own in Picture(shared, row.Slot)
+                                             from beside in row.Beside.Traverse(slot => Picture(shared, slot)).As()
+                                             from plane in MaterialBake.InBackground(IO.lift(() => Plane(row, own, beside.Bind(identity))))
+                                             select plane)
+               from texel in IO.lift(PixelExtent.Validated(1, 1))
+               let shape = read.Choose(static row => row.Varying).Head.Map(static plane => (plane.Extent, plane.Window)).IfNone((texel, new Rectangle(0, 0, 1, 1)))
+               from maps in MaterialBake.InBackground(IO.lift(() => MaterialMaps.Of(MaterialValues.Empty,
+                   read.Map(row => row.Varying.IfNone(() => PropertyPlane.Of(row.Property, shape.Extent, shape.Window, _ => row.Level))).Strict())))
+               select maps;
+
+        Option<MaterialSlot> Of(TextureType role) => slots.Find(slot => slot.Role == role);
+
+        IO<Option<PixelFrame>> Picture(Seq<(TextureType Role, Option<PixelFrame> Frame)> held, MaterialSlot slot)
+            => held.Find(row => row.Role == slot.Role).Match(Some: static row => IO.pure(row.Frame), None: () => picture(slot));
+
+        Fin<(material_property Property, Vector4 Level, Option<PropertyPlane> Varying)> Plane((Reading Reading, MaterialSlot Slot, Option<MaterialSlot> Beside) row, Option<PixelFrame> own, Option<PixelFrame> beside) {
+            (Vector4 level, Vector4 other) = (Level(row.Slot), row.Beside.Map(Level).IfNone(Vector4.One));
+            (Func<int, Vector4> read, Func<int, Vector4> next) = (Texels(own, level), Texels(beside, other));
+            return (own || beside).Traverse(shape => Fault.Unless(Seq(own, beside).Somes().ForAll(frame => (frame.Extent, frame.Window) == (shape.Extent, shape.Window)), RhinoReason.Mismatched, row.Reading.Property)
+                    .Map(_ => PropertyPlane.Of(row.Reading.Property, shape.Extent, shape.Window, index => row.Reading.Value(spans, read(index), next(index))))).As()
+                .Map(plane => (row.Reading.Property, row.Reading.Value(spans, level, other), plane));
+        }
+
+        static Vector4 Level(MaterialSlot slot) => slot.Level is [var red, var green, var blue, ..] ? new Vector4(red, green, blue, 1f) : Vector4.One;
+
+        static Func<int, Vector4> Texels(Option<PixelFrame> frame, Vector4 level) => frame.Match<Func<int, Vector4>>(Some: static held => index => held[index], None: () => _ => level);
+    }
 
     // --- [PUBLISHING]
 

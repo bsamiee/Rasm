@@ -248,7 +248,7 @@ internal sealed class CommandScope {
         };
 
         PlannedResource Textured(Option<IMTLTexture> texture)
-            => Placed(texture.Map(static held => (IMTLResource)held)) with { Version = texture.Filter(_ => filled).Map(held => _versions.GetValueOrDefault(held.Handle)).IfNone(0UL) };
+            => Placed(texture.Map(static held => (IMTLResource)held)) with { Version = texture.Filter(_ => filled).Map(VersionOf).IfNone(0UL) };
 
         PlannedResource Placed(Option<IMTLResource> held) => new(role, held, filled);
     }
@@ -496,6 +496,19 @@ internal sealed class CommandScope {
     private IMTLTexture Dated(IMTLTexture texture, UInt128 digest, UInt128 content = default) {
         _versions[texture.Handle] = (ulong)new XxHash128().Integer(digest).Integer(content).GetCurrentHashAsUInt128() | 1UL;
         return texture;
+    }
+
+    [Description("The number of a texture, taken from the one it is a view of where it has none of its own. 0 for one that can change")]
+    private ulong VersionOf(IMTLTexture texture)
+        => _versions.TryGetValue(texture.Handle, out ulong own) ? own : Optional(texture.ParentTexture).Map(VersionOf).Filter(static held => held is not 0UL)
+            .Map(held => (ulong)new XxHash128().Integer(held).Integer((ulong)texture.ParentRelativeLevel).Integer((ulong)texture.ParentRelativeSlice).GetCurrentHashAsUInt128() | 1UL)
+            .IfNone(0UL);
+
+    [Description("States that a texture copied from others holds the same for as long as they do. It has to stand until the commands end")]
+    internal IMTLTexture Following(IMTLTexture copy, Seq<IMTLTexture> sources) {
+        Seq<ulong> versions = sources.Map(VersionOf).Strict();
+        return versions.Exists(static version => version is 0UL)
+            ? copy : Dated(copy, new XxHash128().Rows(versions, static (held, version) => held.Integer(version)).GetCurrentHashAsUInt128());
     }
 
     private Unit Recorded(Node node, Made made, int stage) {

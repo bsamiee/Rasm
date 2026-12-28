@@ -86,7 +86,7 @@ internal static unsafe class Impressions {
 
     private static Seq<Slot> Ground(PrintedSheet sheet) {
         Option<SheetSurface> beneath = sheet.Ground.Map(ground => ground.Under(sheet.View));
-        return [Slot.Of(print_role.beneath, beneath.Map(static surface => surface.Reflectance).ToSeq()), Slot.Of(print_role.beneath_relief, beneath.Map(static surface => surface.Relief).ToSeq()),
+        return [Slot.Of(print_role.beneath, beneath.Map(static surface => surface.Reflectance).ToSeq()), Slot.Of(print_role.beneath_relief, beneath.Bind(static surface => surface.Relief).ToSeq()),
             Slot.Of(print_role.back, sheet.Back.Map(back => back.Behind(sheet.View)).ToSeq())];
     }
 
@@ -163,21 +163,24 @@ internal static unsafe class Impressions {
         return slot.Planes switch {
             Planes.Single => IO.pure(slot.Pictures.Map(picture => (slot.Role, new PlannedSource(picture))).Strict()),
             Planes.Stacked => from images in slot.Pictures.MapM(scope.Image)
-                              from image in images is [var only] ? IO.pure(only) : Together(images)
-                              from stack in Layers(image)
+                              from stack in images is [var only] ? Layers(only) : Together(images)
                               select Seq((slot.Role, new PlannedSource(Some(stack)))),
             Planes.Separate => from image in scope.Image(slot.Pictures[0])
                                from planes in scope.Slices(image)
                                select planes.Map((plane, index) => (slot.Role + (uint)index, new PlannedSource(plane))).Strict(),
         };
 
-        IO<MPSImage> Together(Seq<MPSImage> images)
+        IO<IMTLTexture> Together(Seq<MPSImage> images)
             => from extent in IO.lift(images[0].Dimensions)
                from matched in IO.lift(Fault.Unless(images.ForAll(image => (image.Width, image.Height) == (images[0].Width, images[0].Height)), ImagingReason.Mismatch, extent))
-               from stack in scope.Scratch(extent, 4 * images.Count)
-               from planes in scope.Slices(stack)
+               from stack in scope.Rented(() => new MTLTextureDescriptor {
+                   TextureType = MTLTextureType.k2DArray, PixelFormat = MTLPixelFormat.RGBA32Float, Width = (nuint)extent.Width, Height = (nuint)extent.Height,
+                   ArrayLength = (nuint)images.Count, StorageMode = MTLStorageMode.Private, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
+               })
+               from wrapped in scope.Wrap(stack)
+               from planes in scope.Slices(wrapped)
                from copied in images.Zip(planes).IterM(pair => scope.Copy(pair.First, pair.Second, extent))
-               select (MPSImage)stack;
+               select scope.Following(stack, images.Map(static image => image.Texture));
     }
 
     private static IO<IMTLTexture> Layers(MPSImage image)

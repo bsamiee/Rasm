@@ -25,8 +25,9 @@ public sealed class ArchiveGraphTests {
         model.AllLayers.Add(openings);
         Layer[] layers = [.. model.AllLayers];
         using ObjectAttributes inherited = new() { LayerIndex = layers[0].Index, MaterialIndex = materials[1].Index, MaterialSource = ObjectMaterialSource.MaterialFromLayer };
+        using ObjectAttributes own = new() { LayerIndex = layers[1].Index };
         model.Objects.AddPoint(Point3d.Origin, inherited);
-        Guid stated = model.Objects.AddPoint(Point3d.Origin);
+        Guid stated = model.Objects.AddPoint(Point3d.Origin, own);
         ObjectAttributes broken = Assert.Single(model.Objects, row => row.Id == stated).Attributes;
         (broken.MaterialSource, broken.MaterialIndex) = (ObjectMaterialSource.MaterialFromObject, layers[2].Index);
 
@@ -36,6 +37,8 @@ public sealed class ArchiveGraphTests {
         Assert.Equal([(layers[0].Id, RelationKind.LayerMaterial, materials[0].Id)],
             graph.Components.Edges.Where(static edge => edge.Target.Type is ModelComponentType.Material).Select(static edge => (edge.Source.Id, edge.Kind, edge.Target.Id)));
         Assert.Equal(new DanglingLink(stated, RelationKind.UsesMaterial, layers[2].Index), Assert.Single(graph.Dangling, link => link.Source == stated));
+        ComponentRelation placed = Assert.Single(graph.Components.Edges, edge => edge.Source.Id == stated);
+        Assert.Equal((RelationKind.OnLayer, layers[1].Id), (placed.Kind, placed.Target.Id));
     }
 
     [Fact]

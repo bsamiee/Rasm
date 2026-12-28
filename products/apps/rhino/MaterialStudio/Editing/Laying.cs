@@ -41,9 +41,9 @@ internal sealed class LaidWall {
     }
 
     internal static IO<LaidWall> Read(StudioState state, MaterialFinish finish, PlacedObject placed, MaterialOverrides overrides)
-        => from faces in LaidFace.Worn(state.Document, state.Units, finish, new ReachedSurface(placed, []))
-           from flat in IO.lift(Fault.Unless(!faces.IsEmpty, RhinoReason.Unsupported, nameof(WallFace)))
-           from laid in MaterialBake.InBackground(faces.MapM(face => (face with { Own = face.Own.Map(_ => overrides) }).Laid(finish)))
+        => from surface in LaidSurface.Worn(state.Document, state.Units, finish, new ReachedSurface(placed, []))
+           from flat in IO.lift(Fault.Unless(!surface.Faces.IsEmpty, RhinoReason.Unsupported, nameof(WallFace)))
+           from laid in MaterialBake.InBackground(surface.Faces.MapM(face => (face with { Own = face.Own.Map(_ => overrides) }).Laid(finish)))
            select new LaidWall(placed.Path, overrides, laid);
 
     internal Option<(Complex At, MaterialPiece Piece)> Lands(FaceHit hit)
