@@ -136,6 +136,13 @@ auto by_number(const glz::generic& root, std::span<const std::string> steps) -> 
     });
 }
 
+auto by_name(const glz::generic& root, std::span<const std::string> steps) -> std::vector<std::string> {
+    return std::views::indices(steps.size()) | std::views::transform([&](std::size_t index) {
+        const std::string name{found(root, steps.first(index + 1U)).transform([](const glz::generic& row) static { return text_in(row, "name"); }).value_or(std::string_view{})};
+        return index_of(steps[index]) && is_name(name) ? name : steps[index];
+    }) | std::ranges::to<std::vector>();
+}
+
 // --- [DECODING]
 
 auto fields_of(const Catalog& catalog, std::map<std::string, Step>& held, const glz::generic& value, const std::string& place) -> std::expected<void, Refusal> {
@@ -678,6 +685,52 @@ auto part_of(const Catalog& catalog, const Document& whole, const std::string& p
                            });
 }
 
+// --- [REFERENCES]
+
+auto renamed_place(const Document& held, const Document& next, const std::string& stated, const std::string& before, const std::string& after) -> std::string {
+    const auto mine = document_json(held);
+    const auto theirs = document_json(next);
+    const auto words = tokens(stated);
+    const auto number = [](const Document& document, const glz::generic& root, std::span<const std::string> steps) static {
+        const auto place = tokens(whole_place(document, place_of(steps)));
+        return found(root, place).transform([&](const glz::generic&) { return by_number(root, place); });
+    };
+    return place_of(std::ranges::fold_left(words, std::vector<std::string>{}, [&](std::vector<std::string> made, const std::string& word) {
+        const auto stood = word == before ? number(held, mine, std::span{words}.first(made.size() + 1U)) : std::nullopt;
+        made.push_back(word);
+        const bool moves = stood && number(next, theirs, made) != stood;
+        made.back() = !moves ? word : is_name(after) ? after : tokens(*stood).back();
+        return made;
+    }));
+}
+
+auto retold(const glz::generic& value, std::optional<const glz::generic&> one, std::optional<const glz::generic&> other, const std::string& before, const std::string& after) -> glz::generic {
+    const auto at = [](std::optional<const glz::generic&> held, const std::string& token) static {
+        return held.and_then([&](const glz::generic& row [[clang::lifetimebound]]) { return found(row, std::span{&token, 1UZ}); });
+    };
+    const auto told = [](std::optional<const glz::generic&> held) static {
+        return held.transform([](const glz::generic& row) static { return row.is_string() ? std::string_view{row.get_string()} : text_in(row, "field"); }).value_or(std::string_view{});
+    };
+    return value.data.visit(Overloaded{
+        [&](const std::string& held) { return glz::generic(std::string_view{held == before && told(one) == before && told(other) == after ? after : held}); },
+        [&](const glz::generic::array_t& held) {
+            return glz::generic(numbered(held) | std::views::transform([&](const auto& row) {
+                const auto& [index, item] = row;
+                const auto token = indexed({}, index);
+                return retold(item, at(one, token), at(other, token), before, after);
+            }) | std::ranges::to<glz::generic::array_t>());
+        },
+        [&](const glz::generic::object_t& held) {
+            return glz::generic(held | std::views::transform([&](const auto& row) {
+                const bool moves = row.first == before && at(one, before) && !at(other, before) && at(other, after);
+                const auto& next = moves ? after : row.first;
+                return std::pair{next, retold(row.second, at(one, row.first), at(other, next), before, after)};
+            }) | std::ranges::to<glz::generic::object_t>());
+        },
+        [&](const One_of<std::nullptr_t, bool, double> auto&) { return value; }
+    });
+}
+
 // --- [EDITING]
 
 struct Editor {
@@ -693,7 +746,13 @@ struct Editor {
         const auto shipped = steps.size() > 2U && steps.front() == "chains" ? catalog.get().chains.find(steps[1]) : catalog.get().chains.end();
         const bool brings = shipped != catalog.get().chains.end() && !document.chains.contains(steps[1]);
         const auto bring = [&] { return chain_of(catalog, document.chains[steps[1]], laid_parts(shipped->second), joined("chains", steps[1]), {}); };
-        return (brings ? bring() : accepted()).and_then([&] { return keyed ? retitle_key(wanted, steps) : titles ? retitle_value(wanted, steps) : write(wanted, steps); });
+        const auto retitle = [&] { return keyed ? retitle_key(wanted, steps) : retitle_value(wanted, steps); };
+        const auto followed = [&] {
+            const auto earlier = document;
+            return retitle().transform([&] { follow(earlier, wanted, steps); });
+        };
+        const bool alone = !titles || document.variants.empty() || steps.front() == "variants";
+        return (brings ? bring() : accepted()).and_then([&] { return !titles ? write(wanted, steps) : alone ? retitle() : followed(); });
     }
 
     auto write(const Change& wanted, std::span<const std::string> steps) -> std::expected<void, Refusal> {
@@ -725,6 +784,46 @@ struct Editor {
             return accepted();
         };
         return write(wanted, steps).and_then([&] { return after != nullptr && !before.empty() && *after != before ? follow() : accepted(); });
+    }
+
+    auto renamed(const Change& wanted) const -> std::optional<Document> {
+        Editor other{.catalog = catalog, .graph = graph, .document = document};
+        return other.change(wanted) ? std::optional{std::move(other.document)} : std::nullopt;
+    }
+
+    auto follow(const Document& earlier, const Change& wanted, std::span<const std::string> steps) -> void {
+        const auto root = document_json(earlier);
+        const auto at = by_name(root, steps.first(steps.size() - 1U));
+        const auto before = as<std::string>(found(root, steps)).value_or(at.back());
+        const auto after = as<std::string>(std::optional<const glz::generic&>{wanted.value}).value_or(before);
+        const Change named{.place = joined(place_of(at), "name"), .value = wanted.value};
+        const auto told = [&](const glz::generic::object_t& edits) {
+            Editor former{.catalog = catalog, .graph = graph, .document = earlier};
+            former.document.variants.clear();
+            glz::generic::object_t kept{};
+            std::ranges::for_each(edits, [&](const auto& row) {
+                const auto place = whole_place(former.document, row.first);
+                const bool names = std::ranges::contains(tokens(row.first), before) || std::ranges::contains(tokens(place), before);
+                const auto next = names ? former.renamed(named) : std::nullopt;
+                const auto moved = [&](const std::string& stated) {
+                    return next.transform([&](const Document& later) { return renamed_place(former.document, later, stated, before, after); }).value_or(stated);
+                };
+                const auto key = moved(row.first);
+                const auto there = moved(place);
+                const bool stands = former.change({.place = place, .value = row.second}).has_value();
+                const auto changed = stands && text_of(row.second).contains(before) ? former.renamed(named) : std::nullopt;
+                kept[key] = changed
+                                .transform([&](const Document& later) {
+                                    const auto mine = document_json(former.document);
+                                    const auto theirs = document_json(later);
+                                    return retold(row.second, found(mine, tokens(place)), found(theirs, tokens(there)), before, after);
+                                })
+                                .value_or(row.second);
+            });
+            return kept;
+        };
+        std::ranges::for_each(
+            document.variants | std::views::values | std::views::take(index_of(before) || before == after ? 0U : document.variants.size()), [&](Variant& held) { held.edits = told(held.edits); });
     }
 
     auto restore(const std::string& place) -> std::expected<void, Refusal> {
@@ -898,12 +997,16 @@ struct Editor {
     }
 
     auto blend(const Document& other, const Source& field) -> std::expected<void, Refusal> {
+        const auto around = [](Step step) static {
+            step.record = {};
+            return text_of(json_of(step));
+        };
         const auto lists = [&](std::vector<Step>& mine, const std::vector<Step>& theirs, const std::string& place) {
             return each(std::views::indices(std::max(mine.size(), theirs.size())), [&](std::size_t index) {
                 const auto at = indexed(place, index);
                 const auto* const definition = index < mine.size() ? mine[index].record.definition : nullptr;
-                const bool paired = index < mine.size() && index < theirs.size() && definition == theirs[index].record.definition && mine[index].chain == theirs[index].chain;
-                return !paired                 ? refused(material_refusal_unfit, at, "is another stage in the variant, so no field carries one into the other")
+                const bool paired = index < mine.size() && index < theirs.size() && definition == theirs[index].record.definition && around(mine[index]) == around(theirs[index]);
+                return !paired                 ? refused(material_refusal_unfit, at, "is another stage in the variant or takes other surfaces and fields, so no field carries one into the other")
                        : definition == nullptr ? accepted()
                                                : carry(mine[index].record, theirs[index].record, field, at);
             });
@@ -915,7 +1018,18 @@ struct Editor {
                 return lists(row.second, theirs != other.given.end() ? theirs->second : std::vector<Step>{}, joined("given", row.first));
             });
         };
-        return lists(document.formed, other.formed, "formed").and_then([&] { return lists(document.weathered, other.weathered, "weathered"); }).and_then(given);
+        const auto defined = [&](const std::string& list, const auto& mine, const auto& theirs, auto json) {
+            return each(theirs, [&](const auto& row) -> std::expected<void, Refusal> {
+                const auto held = mine.find(row.first);
+                const bool same = held != mine.end() && text_of(json(held->second)) == text_of(json(row.second));
+                return same ? accepted() : refused(material_refusal_unfit, joined(list, row.first), "is another in the variant, and a field carries the numbers of stages alone");
+            });
+        };
+        return lists(document.formed, other.formed, "formed")
+            .and_then([&] { return lists(document.weathered, other.weathered, "weathered"); })
+            .and_then(given)
+            .and_then([&] { return defined("fields", document.fields, other.fields, step_json); })
+            .and_then([&] { return defined("chains", document.chains, other.chains, chain_json); });
     }
 
     auto variant(const std::string& name, const std::string& place) -> std::expected<void, Refusal> {

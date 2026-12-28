@@ -345,8 +345,9 @@ auto stated_in(const Record& record) -> std::vector<std::string> {
     }) | std::ranges::to<std::vector>();
 }
 
-auto state_only(Record& record, std::span<const std::string> places) -> void {
-    std::ranges::for_each(values_in(record), [&](const auto& held) { held.value.get().stated = std::ranges::contains(places, held.seat.place); });
+auto state_only(Record& record, std::vector<std::string> places) -> void {
+    std::ranges::sort(places);
+    std::ranges::for_each(values_in(record), [&](const auto& held) { held.value.get().stated = std::ranges::binary_search(places, held.seat.place); });
 }
 
 auto state_differences(Record& record, const Record& standard) -> void {
@@ -365,9 +366,9 @@ auto list_at(const Record& record [[clang::lifetimebound]], std::string_view pat
     return !holds ? std::nullopt : last ? std::optional<const std::vector<Record>&>{record.values[*index].records} : list_at(record.values[*index].records.front(), path.substr(dot + 1U));
 }
 
-auto entry_names(const material_parameter& parameter, std::span<const std::reference_wrapper<const Record>> scope) -> std::optional<std::vector<std::string>> {
-    return std::ranges::fold_left(scope, std::optional<std::vector<std::string>>{}, [&](std::optional<std::vector<std::string>> outer, const Record& held) {
-        return list_at(held, parameter.part).transform([](const std::vector<Record>& rows) static { return listed_names(rows, &Record::name); }).or_else([&] { return std::move(outer); });
+auto entry_rows(const material_parameter& parameter, std::span<const std::reference_wrapper<const Record>> scope) -> std::optional<const std::vector<Record>&> {
+    return std::ranges::fold_left(scope, std::optional<const std::vector<Record>&>{}, [&](std::optional<const std::vector<Record>&> outer, const Record& held) {
+        return list_at(held, parameter.part).or_else([&] { return outer; });
     });
 }
 
@@ -378,9 +379,9 @@ auto name_entries(Record& record, std::vector<std::reference_wrapper<const Recor
         const auto counts = [&](const Control& control) { return parameter.kind == material_parameter_kind_entry && control.lanes[0] >= 1.0; };
         std::ranges::for_each(value.records, [&](Record& entry) { name_entries(entry, scope); });
         std::ranges::for_each(value.controls | std::views::filter(counts), [&](Control& control) {
-            const auto names = entry_names(parameter, scope).value_or(std::vector<std::string>{});
+            const auto rows = entry_rows(parameter, scope);
             const auto index = static_cast<std::size_t>(control.lanes[0]) - 1U;
-            control.name = index < names.size() ? names[index] : std::string{};
+            control.name = rows && index < rows->size() ? (*rows)[index].name : std::string{};
             control.lanes[0] = control.name.empty() ? control.lanes[0] : 0.0;
         });
     });
@@ -1053,16 +1054,19 @@ struct Writer {
         };
         const auto named = [&] -> std::expected<void, Refusal> {
             const auto entry = [&] -> std::expected<std::uint32_t, Refusal> {
-                const auto around = entry_names(parameter, scope);
-                const auto names = around.value_or(std::vector<std::string>{});
-                const auto found = std::ranges::find(names, held.name);
+                const auto counted = [&](const std::vector<Record>& rows) -> std::expected<std::uint32_t, Refusal> {
+                    const auto found = std::ranges::find(rows, held.name, &Record::name);
+                    return found != rows.end() ? std::expected<std::uint32_t, Refusal>{static_cast<std::uint32_t>(found - rows.begin() + 1)}
+                                               : refused(material_refusal_unknown,
+                                                     place,
+                                                     std::format("is {}, no entry of {}. {}", quoted(held.name), parameter.part, offered(held.name, listed_names(rows, &Record::name))));
+                };
+                const auto around = entry_rows(parameter, scope);
                 const auto apart = [&] {
                     tell(place, held.name);
                     return 0U;
                 };
-                return !around                ? std::expected<std::uint32_t, Refusal>{apart()}
-                       : found != names.end() ? std::expected<std::uint32_t, Refusal>{static_cast<std::uint32_t>(found - names.begin() + 1)}
-                                              : refused(material_refusal_unknown, place, std::format("is {}, no entry of {}. {}", quoted(held.name), parameter.part, offered(held.name, names)));
+                return around ? counted(*around) : std::expected<std::uint32_t, Refusal>{apart()};
             };
             const auto spoken = [&] -> std::expected<std::uint32_t, Refusal> {
                 const auto told = [&] {
@@ -1605,9 +1609,10 @@ auto preset_record(const Catalog& catalog, const Definition& definition, std::st
 auto updated(const Catalog& catalog, const Record& record) -> Record { return laid_on(catalog, record, std::nullopt, true); }
 
 auto state_changes(Record& record, const Record& usual) -> void {
-    const auto before = stated_in(record);
+    auto before = stated_in(record);
+    std::ranges::sort(before);
     state_differences(record, usual);
-    std::ranges::for_each(values_in(record), [&](const auto& held) { held.value.get().stated = held.value.get().stated || std::ranges::contains(before, held.seat.place); });
+    std::ranges::for_each(values_in(record), [&](const auto& held) { held.value.get().stated = held.value.get().stated || std::ranges::binary_search(before, held.seat.place); });
 }
 
 // --- [CONVERSIONS]
