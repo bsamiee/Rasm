@@ -2,12 +2,9 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/vectors.h"
 
 #ifndef __METAL_VERSION__
-#include <simd/common.h>
-#include <simd/conversion.h>
-#include <simd/matrix_types.h>
-#include <simd/types.h>
 #include <stddef.h>
 #include <stdint.h>
 #endif

@@ -1,11 +1,5 @@
 #include "windows.h"
 
-#include <simd/common.h>
-#include <simd/conversion.h>
-#include <simd/matrix.h>
-#include <simd/vector_make.h>
-#include <simd/vector_types.h>
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -17,6 +11,7 @@
 #include <tuple>
 
 #include "drawings.h"
+#include "graphics/shading/vectors.h"
 #include "paints.h"
 #include "paths.h"
 #include "tiles.h"

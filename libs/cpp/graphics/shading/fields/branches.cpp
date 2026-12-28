@@ -1,10 +1,5 @@
 #include "branches.h"
 
-#include <simd/common.h>
-#include <simd/geometry.h>
-#include <simd/vector_make.h>
-#include <simd/vector_types.h>
-
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -18,6 +13,7 @@
 
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/vectors.h"
 
 namespace {
 

@@ -4,9 +4,8 @@
 #include <metal_stdlib>
 #else
 #include <stdint.h> // IWYU pragma: export
-#if __STDC_HOSTED__ && __has_include(<simd/packed.h>)
-#include <simd/packed.h>       // IWYU pragma: export
-#include <simd/vector_types.h> // IWYU pragma: export
+#if __STDC_HOSTED__ && __has_include(<math.h>)
+#include "vectors.h" // IWYU pragma: export
 #endif
 #endif
 
@@ -27,7 +26,7 @@ extern "C" {
 typedef metal::texture2d<float, metal::access::read> metal_table_texture;
 typedef metal::texture3d<float, metal::access::sample> metal_table_texture_3d;
 #else
-#if !__STDC_HOSTED__ || !__has_include(<simd/packed.h>)
+#if !__STDC_HOSTED__ || !__has_include(<math.h>)
 typedef struct packed_float2 {
     float x;
     float y;
@@ -187,6 +186,15 @@ static inline auto periodic_box_average(const float phase, const float span, con
     };
     return tail > 0.0F ? partial() : span > 0.0F ? mean : average(point, 0.0F);
 }
+
+template <typename T>
+static inline auto linearstep(const T low, const T high, const T value) -> T {
+#pragma METAL fp math_mode(safe)
+    const T start = 0.5F * low;
+    return metal::saturate(safe_div(0.5F * value - start, 0.5F * high - start));
+}
+
+static inline auto modulated(const float level, const float depth) -> float { return metal::max(metal::fma(depth, 2.0F * level - 1.0F, 1.0F), 0.0F); }
 
 template <typename T>
 static inline auto smootherstep(const T t) -> T {
