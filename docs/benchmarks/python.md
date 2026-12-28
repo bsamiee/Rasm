@@ -19,14 +19,14 @@ Suites declare `rasm-testing[bench]` in their uv root's `bench` group, which bri
 ```text
 tests/
 ├── benchmarks/python/
-│   ├── libraries/<category>/  # rasm-bench-<category>, library interpreter
+│   ├── <category>/<package>/  # rasm-bench-<package>, library interpreter
 │   └── blender/               # Blender uv root and interpreter
 │       ├── libraries/<package>/  # rasm-bench-blender-libraries, headless
 │       ├── extension/         # rasm-bench-extension, inside Blender
 │       └── <product>/         # rasm-bench-<product>, inside Blender
 └── support/python/
     ├── testing/bench.py       # rasm.testing.bench
-    └── blender_host/bench/    # rasm.blender_host.bench: scenes, devices, Cycles log
+    └── blender_host/          # rasm.blender_host: benchmarks.py, scenes.py, cycles_log.py
 ```
 
 - Projects are uv members without `[build-system]`, and Blender projects take a `suites` row in `.config/nx.json`
@@ -65,7 +65,7 @@ Passes of `rasm.testing.bench` run outside timed rounds, and cases merge their r
 
 - Executor pins `PYTHONHASHSEED`, and `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, and `VECLIB_MAXIMUM_THREADS` at 1
 - Reports go to `<benchmarkPath>/<member>.bench.json`, or to the mode's folder under the Blender suite's artifact folder
-- `rasm-blender-pytest` installs the packed extension and runs pytest inside Blender with `--python-use-system-env`, so the hash seed holds
+- `blender-pytest` installs the packed extension and runs pytest inside Blender with `--python-use-system-env`, so the hash seed holds
 - Blender sessions add a `__session__` entry with resident, undo, and footprint memory, and refuse a round under 98% of its time on performance cores
 - Cases rendering through Cycles under `gpu` add `render_ns`, `render_sample_ns`, and `render_peak_bytes` of each measured render
 
