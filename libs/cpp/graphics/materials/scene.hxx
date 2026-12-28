@@ -78,6 +78,16 @@ enum __attribute__((flag_enum)) material_part_flags : uint32_t {
     material_part_flags_pane MEANING("Light may cross it as a clear pane, whose color its shadow takes") = 1U << 1U
 };
 
+struct material_strands {
+    DEVICE_POINTER(material_strand_point) points MEANING("Control points of Catmull-Rom strands");
+    DEVICE_POINTER(packed_float3x3) depths MEANING("Second order spherical harmonics of the logarithm of one plus the count of fibers toward a light, by squares, products and first powers");
+    packed_float3 origin;
+    float pitch;
+    uint32_t columns;
+    uint32_t rows;
+    uint32_t layers;
+};
+
 struct material_part {
     material_texel uniform_texel MEANING("Rows every texel shares");
 #ifdef __METAL_VERSION__
@@ -87,7 +97,7 @@ struct material_part {
 #endif
     uint64_t varying MEANING("Bit of every row of the texel the maps hold, in the order of their slices");
     DEVICE_POINTER(material_vertex) vertices;
-    DEVICE_POINTER(material_strand_point) points MEANING("Control points of Catmull-Rom strands");
+    DEVICE_POINTER(material_strands) strands;
     DEVICE_POINTER(uint32_t) indices MEANING("Corners of each triangle, null where they follow one another, or the first control point of each segment");
     DEVICE_POINTER(uint32_t) objects MEANING("Part each triangle belongs to, which counts on from the object of the shape, null for one");
     DEVICE_POINTER(material_rim) rims MEANING("How each triangle ends, null where the surface goes on smoothly over every edge");

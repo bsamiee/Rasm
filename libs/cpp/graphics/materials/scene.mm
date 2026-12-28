@@ -268,7 +268,7 @@ struct Section {
     std::size_t surface{};
     std::size_t triangles{};
     std::uint64_t vertices{};
-    std::uint64_t points{};
+    std::uint64_t strands{};
     std::uint64_t indices{};
     std::uint64_t objects{};
     std::uint64_t rims{};
@@ -791,7 +791,7 @@ auto part_of(const Placed_shape& shape, const Section& section) -> material_part
         .rows = handle(surface.rows),
         .varying = surface.rows != nil ? surface.row_mask : 0U,
         .vertices = section.vertices,
-        .points = section.points,
+        .strands = section.strands,
         .indices = section.indices,
         .objects = section.objects,
         .rims = section.rims,
@@ -1168,12 +1168,109 @@ auto pend_mesh(const Library& library, const material_shape& shape, const Placed
     return std::move(storing.outcome).transform(arranged);
 }
 
+// --- [STRANDS]
+
+auto strand_depths(std::span<const material_strand_point> controls, std::span<const std::uint32_t> starts, const material_bounds& bounds) {
+    struct Cell {
+        float density;
+        simd_float3 squares;
+        simd_float3 products;
+
+        auto projected(simd_float3 way) const -> float {
+            const auto along = simd_dot(squares, way * way) + 2.0F * simd_dot(products, way * way.yzx);
+            return std::sqrt(density * std::max(0.0F, density - along));
+        }
+    };
+
+    constexpr float radii_per_cell = 16.0F;
+    constexpr float cells_across = 64.0F;
+    const auto extent = loaded(bounds.most) - loaded(bounds.least);
+    const auto radius = std::ranges::max(controls | std::views::transform(&material_strand_point::radius));
+    const auto pitch = std::max({radii_per_cell * radius, simd_reduce_max(extent) / cells_across, std::numeric_limits<float>::min()});
+    const auto count = [&](float length) { return whole(std::ceil(length / pitch)); };
+    const auto columns = count(extent.x);
+    const auto rows = count(extent.y);
+    const auto layers = count(extent.z);
+    const auto volume = columns * rows * layers;
+    const auto index = [&](std::uint32_t x, std::uint32_t y, std::uint32_t z) { return x + columns * (y + rows * z); };
+    const auto cell = [](float distance, std::uint32_t size) static { return std::min(static_cast<std::uint32_t>(std::max(distance, 0.0F)), size - 1U); };
+    std::vector<Cell> cells(volume);
+    std::ranges::for_each(starts, [&](std::uint32_t first) {
+        const auto point = [&](std::size_t offset) {
+            const auto& at = controls[first + offset];
+            const auto place = (loaded(at.position) - loaded(bounds.least)) / pitch;
+            return simd_float4{place.x, place.y, place.z, at.radius / pitch};
+        };
+        const auto from = point(1U);
+        const auto to = point(2U);
+        const auto entering = 0.5F * (to - point(0U));
+        const auto leaving = 0.5F * (point(3U) - from);
+        const auto bend = 3.0F * (to - from) - 2.0F * entering - leaving;
+        const auto turn = entering + leaving - 2.0F * (to - from);
+        const auto speed = std::max({simd_length(entering.xyz), simd_length(entering.xyz + bend.xyz), simd_length(leaving.xyz)});
+        const auto pieces = whole(std::ceil(speed));
+        const auto along = [&](float t) { return from + t * (entering + t * (bend + t * turn)); };
+        std::ranges::for_each(std::views::indices(pieces), [&](std::uint32_t piece) {
+            const auto a = along(static_cast<float>(piece) / static_cast<float>(pieces));
+            const auto b = along(static_cast<float>(piece + 1U) / static_cast<float>(pieces));
+            const auto middle = 0.5F * (a + b);
+            const auto span = b.xyz - a.xyz;
+            const auto length = simd_length(span);
+            const auto axis = length > 0.0F ? span / length : simd_float3(0.0F);
+            const auto density = 2.0F * std::max(middle.w, 0.0F) * length;
+            auto& at = cells[index(cell(middle.x, columns), cell(middle.y, rows), cell(middle.z, layers))];
+            at.density += density;
+            at.squares += density * axis * axis;
+            at.products += density * axis * axis.yzx;
+        });
+    });
+
+    std::vector<packed_float3x3> depths(volume);
+    std::vector<float> through(volume);
+    constexpr auto steps = std::views::iota(-1, 2);
+    auto directions = std::views::cartesian_product(steps, steps, steps) | std::views::filter([](auto step) static {
+        const auto [x, y, z] = step;
+        return x != 0 || y != 0 || z != 0;
+    });
+    std::ranges::for_each(directions, [&](auto step) {
+        const auto [x, y, z] = step;
+        const auto backward = z != 0 ? z > 0 : y != 0 ? y > 0 : x > 0;
+        const simd_float3 offset{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)};
+        const auto distance = simd_length(offset);
+        const auto way = offset / distance;
+        const auto axes = x * x + y * y + z * z;
+        const auto weight = axes == 1 ? 1.0F / 21.0F : axes == 2 ? 4.0F / 105.0F : 9.0F / 280.0F;
+        std::ranges::for_each(std::views::indices(volume), [&](std::uint32_t order) {
+            const auto at = backward ? volume - order - 1U : order;
+            const auto next_x = at % columns + static_cast<std::uint32_t>(x);
+            const auto next_y = at / columns % rows + static_cast<std::uint32_t>(y);
+            const auto next_z = at / (columns * rows) + static_cast<std::uint32_t>(z);
+            const auto beyond = next_x < columns && next_y < rows && next_z < layers ? through[index(next_x, next_y, next_z)] : 0.0F;
+            const auto crossed = distance * cells[at].projected(way);
+            through[at] = beyond + crossed;
+            const auto share = weight * std::log1p(beyond + 0.5F * crossed);
+            auto& depth = depths[at];
+            depth.c0 = stored(loaded(depth.c0) + share * (7.5F * way * way - 1.5F));
+            depth.c1 = stored(loaded(depth.c1) + share * 15.0F * way * way.yzx);
+            depth.c2 = stored(loaded(depth.c2) + share * 3.0F * way);
+        });
+    });
+    return std::pair{material_strands{.origin = bounds.least, .pitch = pitch, .columns = columns, .rows = rows, .layers = layers}, std::move(depths)};
+}
+
 auto pend_strands(const Library& library, const material_shape& shape) -> std::expected<Pending_form, Failure> {
     Storing storing{.memory = library.queue->memory()};
     const auto controls = data::outcomes::borrowed(shape.points, shape.point_count);
     const auto starts = data::outcomes::borrowed(shape.segments, shape.segment_count);
     const id<MTLBuffer> points = storing.copy(controls);
     const id<MTLBuffer> segments = storing.copy(starts);
+    const auto reach = [](const material_strand_point& at) static { return around(at.position, at.radius); };
+    const auto bounds = std::ranges::fold_left(controls | std::views::transform(reach), nowhere, joined);
+    auto [grid, depths] = strand_depths(controls, starts, bounds);
+    const id<MTLBuffer> shade = storing.copy(depths);
+    grid.points = points.gpuAddress;
+    grid.depths = shade.gpuAddress;
+    const id<MTLBuffer> strands = storing.copy(std::array{grid});
     const auto arranged = [&] {
         MTL4AccelerationStructureCurveGeometryDescriptor* const geometry = [MTL4AccelerationStructureCurveGeometryDescriptor new];
         geometry.controlPointBuffer = MTL4BufferRange{points.gpuAddress, controls.size_bytes()};
@@ -1188,12 +1285,8 @@ auto pend_strands(const Library& library, const material_shape& shape) -> std::e
         geometry.curveBasis = MTLCurveBasisCatmullRom;
         geometry.curveEndCaps = MTLCurveEndCapsSphere;
         geometry.opaque = YES;
-        const auto reach = [](const material_strand_point& at) static { return around(at.position, at.radius); };
         return Pending_form {
-            .form =
-                {.sections = {{.points = points.gpuAddress, .indices = segments.gpuAddress}},
-                    .reached = {points, segments},
-                    .bounds = std::ranges::fold_left(controls | std::views::transform(reach), nowhere, joined)},
+            .form = {.sections = {{.strands = strands.gpuAddress, .indices = segments.gpuAddress}}, .reached = {points, segments, shade, strands}, .bounds = bounds},
             .descriptor = structured(@[ geometry ], false)
         };
     };

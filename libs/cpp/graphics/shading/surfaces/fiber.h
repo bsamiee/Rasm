@@ -60,17 +60,8 @@ struct Fiber {
             const float cosine = metal::sqrt((1.0F - sine) * (1.0F + sine));
             const float3 side = -axes[1];
             const float offset = metal::clamp(metal::dot(normal, side), -1.0F, 1.0F);
-            const float bent = metal::clamp(offset * cosine * metal::rsqrt(metal::max(ior * ior - sine * sine, FLT_EPSILON)), -1.0F, 1.0F);
-            const float inside = safe_div(metal::sqrt((1.0F - bent) * (1.0F + bent)), refraction_cosine(cosine, ior));
-
-            const float mirrored = dielectric_fresnel(cosine * metal::sqrt(1.0F - offset * offset), ior);
-            const float3 passed = metal::exp(-2.0F * inside * absorption);
-            const float3 crossed = (1.0F - mirrored) * (1.0F - mirrored) * passed;
-            const float3 returned = mirrored * passed;
-            const metal::float4x3 shares(float3(mirrored), crossed, crossed * returned, safe_div(crossed, 1.0F - returned) * returned * returned);
-
-            constexpr float4 order(0.0F, 1.0F, 2.0F, 2.0F);
-            const float4 leaning = optics.tilt * (3.0F * order - 2.0F);
+            const Scattering light = split(ior, sine, cosine, offset);
+            const float4 leaning = optics.tilt * (3.0F * orders - 2.0F);
             const float4 leaned = metal::cos(leaning);
             const float4 risen = metal::sin(leaning);
             const float deviation = metal::dot(longitudinal_roughness_fit, float3(optics.roughness, optics.roughness * optics.roughness, metal::powr(optics.roughness, 20.0F)));
@@ -79,20 +70,57 @@ struct Fiber {
             const float azimuthal = metal::dot(side, passage.variance * side);
             return {
                 .frame = metal::float3x3(axes[2], side, axes[0]),
-                .shares = shares,
+                .shares = light.shares,
                 .sines = sine * leaned + cosine * risen,
                 .cosines = metal::abs(cosine * leaned - sine * risen),
                 .variances = variance * float4(1.0F, 0.25F, 4.0F, 4.0F),
-                .headings = 2.0F * (metal::asin(offset) - order * metal::asin(bent)) + M_PI_F * order,
+                .headings = light.headings,
                 .turning = M_PI_F * M_PI_F * M_PI_F / 24.0F * turning * turning + azimuthal,
-                .outgoing = {.mirrored = shares * float4(1.0F)},
+                .outgoing = {.mirrored = light.shares * float4(1.0F)},
                 .metamerism = metamerism,
                 .glow = glow,
             };
         });
     }
 
+    template <typename Around, typename Count>
+    auto lit(const Passage& passage, const Around& around, const Count& count) const -> Seen_light {
+        const auto lobes = (*this)(passage);
+        constexpr uint samples = 4U;
+        const float ior = optics.ior / passage.ior;
+        const auto accumulated = [&](const uint sample, const metal::float2x3 sum) {
+            const float offset = (float(sample) + 0.5F) / float(samples);
+            const auto light = split(ior, 0.0F, 1.0F, offset);
+            return sum + metal::float2x3(light.shares * float4(1.0F), light.shares * float4(-metal::cos(light.headings.xyz), 0.0F));
+        };
+        const auto mean = fold(Steps<samples>(), metal::float2x3(float3(0.0F), float3(0.0F)), accumulated) * (1.0F / float(samples));
+        const float3 forward = mean[1] * metal::exp(-0.5F * lobes.turning);
+        const float3 extinction = 1.0F - forward;
+        const auto passed = [&](const float3 way) { return metal::exp(-count(way) * extinction); };
+        return lobes.lit(around, passed, metal::saturate(safe_div(mean[0] - forward, extinction)));
+    }
+
 private:
+    static constexpr constant float4 orders = float4(0.0F, 1.0F, 2.0F, 2.0F);
+
+    struct Scattering {
+        metal::float4x3 shares;
+        float4 headings;
+    };
+
+    auto split(const float ior, const float sine, const float cosine, const float offset) const -> Scattering {
+        const float bent = metal::clamp(offset * cosine * metal::rsqrt(metal::max(ior * ior - sine * sine, FLT_EPSILON)), -1.0F, 1.0F);
+        const float inside = safe_div(metal::sqrt((1.0F - bent) * (1.0F + bent)), refraction_cosine(cosine, ior));
+        const float mirrored = dielectric_fresnel(cosine * metal::sqrt(1.0F - offset * offset), ior);
+        const float3 passed = metal::exp(-2.0F * inside * absorption);
+        const float3 crossed = (1.0F - mirrored) * (1.0F - mirrored) * passed;
+        const float3 returned = mirrored * passed;
+        return {
+            metal::float4x3(float3(mirrored), crossed, crossed * returned, safe_div(crossed, 1.0F - returned) * returned * returned),
+            2.0F * (metal::asin(offset) - orders * metal::asin(bent)) + M_PI_F * orders
+        };
+    }
+
     struct Lobes {
         metal::float3x3 frame;
         metal::float4x3 shares;
@@ -166,16 +194,48 @@ private:
 
         template <typename Around>
         auto lit(const Around& around) const -> Seen_light {
+            return lit(around, [](const float3) { return float3(1.0F); }, float3(0.0F));
+        }
+
+        template <typename Around, typename Passed>
+        auto lit(const Around& around, const Passed& passed, const float3 albedo) const -> Seen_light {
+            struct Look {
+                float3 radiance;
+                float3 through;
+            };
+
             const float nearer = metal::precise::tanh(0.5F * M_PI_F / logistic_width());
             const float front = 0.5F + 0.5F * nearer * nearer;
-            const auto sides = [&](const auto found) { return 0.5F * (found(Mirror_lobe::lambertian(normal())) + found(Mirror_lobe::lambertian(-normal()))); };
-            const auto ring = [&] { return sides([&](const Mirror_lobe side) { return around.arriving(side); }); };
-            const auto sent = [&](const uint order, const float3 sum) { return sum + contribution(front * shares[int(order)], [&] { return around.arriving(blob(order, nearer)); }); };
-            const float3 surrounded = fold(Steps<3U>(), contribution(shares * float4(float3(1.0F - front), 1.0F), ring), sent);
+            const auto look = [&](const Look sum, const Mirror_lobe lobe, const float3 share) {
+                const float3 through = share * passed(lobe.axis);
+                return Look{sum.radiance + contribution(through, [&] { return around.arriving(lobe); }), sum.through + through};
+            };
+            const auto side = [&](const float sign) { return Mirror_lobe::lambertian(sign * normal()); };
+            const float3 ring = 0.5F * (shares * float4(float3(1.0F - front), 1.0F));
+            const Look sides = look(look(Look{}, side(1.0F), ring), side(-1.0F), ring);
+            const Look direct = fold(Steps<3U>(), sides, [&](const uint order, const Look sum) { return look(sum, blob(order, nearer), front * shares[order]); });
+            const float3 scattered = albedo * metal::fdim(outgoing.mirrored, direct.through);
+            const auto cone = [&] {
+                constexpr uint quarters = 4U;
+                return fold(Steps<quarters>(), Look{}, [&](const uint index, const Look sum) {
+                    const float2 across = bearing(math_tau * float(index) / float(quarters));
+                    const float3 axis = frame * float3(-sines[1], cosines[1] * across);
+                    return look(sum, Mirror_lobe::lambertian(axis), float3(1.0F / float(quarters)));
+                });
+            };
+            const Look diffuse = metal::any(scattered > 0.0F) ? cone() : Look{};
+            const float3 escape = 1.0F - albedo + albedo * diffuse.through;
+            const float3 returned = safe_div(scattered, escape);
+            const float spread = safe_div(variances[0], luminance(escape));
+            const auto response = [&](const Directions_run run) {
+                const float sine = metal::clamp(metal::dot(run.middle, frame[0]), -1.0F, 1.0F);
+                return passed(run.middle) * (evaluate(run) + returned * (along(sine, spread)[1] / math_tau));
+            };
             const float fineness = 1.0F / (3.0F * metal::min3(variances[1], turning, 1.0F / 24.0F));
-            const float3 shone = around.gathered(Axial_response{frame[0], metal::sqrt(variances[1]), fineness, [&](const Directions_run run) { return evaluate(run); }, metamerism});
-            const auto excited = [&](const Mirror_lobe side) { return around.received(side, cosine_response(float3(0.0F)), glow).glow; };
-            return {surrounded + shone + (glow.yield > 0.0F ? (1.0F - shares[0]) * sides(excited) : float3(0.0F)), float3(0.0F)};
+            const float3 shone = around.gathered(Axial_response{frame[0], metal::sqrt(variances[1]), fineness, response, metamerism});
+            const auto excited = [&](const Mirror_lobe lobe) { return passed(lobe.axis).b * around.received(lobe, cosine_response(float3(0.0F)), glow).glow; };
+            const auto glowing = [&] { return 0.5F * (1.0F - shares[0]) * (excited(side(1.0F)) + excited(side(-1.0F))); };
+            return {direct.radiance + returned * diffuse.radiance + shone + (glow.yield > 0.0F ? glowing() : float3(0.0F)), float3(0.0F)};
         }
 
     private:

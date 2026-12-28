@@ -12,6 +12,7 @@
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
@@ -584,8 +585,20 @@ auto triangle_patch(const device material_shape_instance& shape, const device ma
 
 // --- [STRANDS]
 
+auto strand_depth(const device material_strands& grid, const float3 position) -> metal::float3x3 {
+    const uint3 last = uint3(grid.columns, grid.rows, grid.layers) - 1U;
+    const float3 place = metal::clamp((position - float3(grid.origin)) / grid.pitch - 0.5F, float3(0.0F), float3(last));
+    const float3 share = metal::fract(place);
+    return fold(Steps<8U>(), metal::float3x3(0.0F), [&](const uint corner, const metal::float3x3 sum) {
+        const uint3 step = (uint3(corner) >> uint3(0U, 1U, 2U)) & 1U;
+        const uint3 at = metal::min(uint3(place) + step, last);
+        const float3 weight = metal::select(1.0F - share, share, step != 0U);
+        return sum + (weight.x * weight.y * weight.z) * transform(grid.depths[at.x + grid.columns * (at.y + grid.rows * at.z)]);
+    });
+}
+
 auto strand_patch(const device material_shape_instance& shape, const device material_part& part, const uint segment, const float share, const float3 hit) -> Patch {
-    const device material_strand_point* const control = part.points + part.indices[segment];
+    const device material_strand_point* const control = part.strands->points + part.indices[segment];
     const auto along = [&](const auto of) { return metal::catmull_rom(share, of(control[0]), of(control[1]), of(control[2]), of(control[3])); };
     const auto position = [](const device material_strand_point& at) { return float3(at.position); };
     const float3 leaning = metal::catmull_rom_derivative(share, position(control[0]), position(control[1]), position(control[2]), position(control[3]));
@@ -757,10 +770,11 @@ auto opening_at(const device material_tables& tables, const thread Hit& hit, con
 
 // --- [SCATTERING]
 
-[[gnu::always_inline]] auto fiber_response(const shading_surface_fiber optics, const thread Shading_point& at, const Passage passage) {
+auto fiber_at(const shading_surface_fiber optics, const Shading_point& at) -> Fiber { return Fiber::of(optics, at.texel.surface, at.patch.plane.across, at.texel.outward); }
+
+[[gnu::always_inline]] auto fiber_passage(const Shading_point& at, const Passage& passage) -> Passage {
     const auto spread = Microfacets{at.texel.base_slope_covariance}.tensor(at.texel.frame);
-    const Fiber fiber = Fiber::of(optics, at.texel.surface, at.patch.plane.across, at.texel.outward);
-    return Scattering_response{viewed(fiber, with<&Passage::variance>(passage, passage.variance + spread))};
+    return with<&Passage::variance>(passage, passage.variance + spread);
 }
 
 [[gnu::always_inline]] auto diffuse_exit_surface() -> shading_surface_properties { return with<&shading_surface_properties::specular>(dielectric_surface(float3(1.0F), 1.0F), float4(0.0F)); }
@@ -909,14 +923,25 @@ struct Scene {
         return with<&material_path::radiance, &material_path::reflected>(path, float3(path.radiance) + kept.radiance, float3(path.reflected) + kept.mirrored);
     }
 
-    auto lit(const Ray ray, const thread Shading_point& at, const uint part, const float opacity) const -> Seen_light {
+    auto lit(const Ray ray, const Shading_point& at, const Hit hit, const float opacity) const -> Seen_light {
         const bool opens = view->round == 0U;
         const auto shone = [&] {
             const uint before = view->round * material_shaded_lamps;
             const Environment sky{opens ? view->environment : with<&shading_light_environment::gain>(view->environment, float3(0.0F))};
             const Masked_room room{sky, Masks{view->masks, opens ? view->mask_count : 0U}, at.patch.point};
             const Surroundings around{room, Lamps<material_shaded_lamps>{lights + before, metal::subsat(view->light_count, before)}, at.patch.point};
-            const auto strand = [&] { return fiber_response(tables->parts[part].fiber, at, at.texel.passage(-ray.direction, view->exterior_ior)).response.lobes.lit(around); };
+            const auto strand = [&] {
+                const device material_part& part = tables->parts[hit.part];
+                const auto depth = strand_depth(*part.strands, at.patch.local);
+                const auto axes = transform(tables->instances[hit.instance].frame.axes);
+                const auto count = [&](const float3 toward) {
+                    const float3 way = toward * axes;
+                    const float crossed = metal::dot(way, depth[0] * way + depth[1] * way.yzx + depth[2]);
+                    return at.texel.surface.opacity * metal::max(0.0F, expm1(crossed) - at.patch.radius / part.strands->pitch);
+                };
+                const Passage passage = at.texel.passage(-ray.direction, view->exterior_ior);
+                return fiber_at(part.fiber, at).lit(fiber_passage(at, passage), around, count);
+            };
             const auto layers = [&] {
                 const Lit_surface surface = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&shading_surface_properties::emission>(at.texel.surface, float4(0.0F)));
                 return surface.lit(around, -ray.direction, view->exterior_ior, view->white_luminance);
@@ -1092,7 +1117,7 @@ struct Scene {
         const uint first = 3U * path.bounce + 1U;
         const metal::float3x4 random(draws(first), draws(first + 1U), draws(first + 2U));
         const Passage passage = at.texel.passage(emerging ? at.texel.frame[2] : -float3(path.direction), view->exterior_ior);
-        const auto strand = [&]() __attribute__((always_inline)) { return left(fiber_response(part.fiber, at, passage), path, at, hit.distance, random); };
+        const auto strand = [&]() __attribute__((always_inline)) { return left(Scattering_response{viewed(fiber_at(part.fiber, at), fiber_passage(at, passage))}, path, at, hit.distance, random); };
         const auto layers = [&]() __attribute__((always_inline)) {
             const auto& material = at.texel.surface;
             const bool splits = material.dispersion * material.transmission.a * (1.0F - at.texel.walled()) > 0.0F;
@@ -1598,7 +1623,7 @@ template <bool Traces>
         const Shading_point at = shown();
         const float covered = hit.missed() ? 0.0F : Traces ? 1.0F : at.texel.surface.opacity;
         const bool opens = view.round == 0U;
-        Gathered_light{picture, reflected}.gather(view.frame, opens, target, scene.lit(ray, at, hit.part, covered), covered * float(opens));
+        Gathered_light{picture, reflected}.gather(view.frame, opens, target, scene.lit(ray, at, hit, covered), covered * float(opens));
     };
     !metal::is_null_texture(places) ? pointed() : metal::is_null_texture(picture) ? guided() : view.surfaces != 0U ? surfaced() : lit();
 }
