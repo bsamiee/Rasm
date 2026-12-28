@@ -237,6 +237,139 @@ public sealed class LutFormatTests(Fixtures fixtures) {
         Expect.Close([17f / 255f, 85f / 255f, 1f], lattice.Data.Slice(3 * row, 3), 1e-6f);
     }
 
+    // --- [VOLUMES]
+
+    private static readonly float[] s_volume = [.. from blue in Enumerable.Range(0, 2) from green in Enumerable.Range(0, 2) from red in Enumerable.Range(0, 2)
+                                                   from value in new[] { red, green / 3f, blue / 5f } select value];
+
+    private static string Rows(bool redFirst, float white, bool numbered = false)
+        => string.Join('\n', Enumerable.Range(0, 8).Select(row => {
+            (int first, int last) = (row % 2, row / 4);
+            (int red, int blue) = redFirst ? (first, last) : (last, first);
+            string colors = string.Create(CultureInfo.InvariantCulture, $"{red * white} {row / 2 % 2 * white / 3f} {blue * white / 5f}");
+            return numbered ? string.Create(CultureInfo.InvariantCulture, $"{row} {colors}") : colors;
+        }));
+
+    public static TheoryData<LutFormat, string, string> Volumes { get; } = new() {
+        { LutFormat.Itx, "LUT_3D_SIZE 2\n\n", Rows(redFirst: true, 1f) },
+        { LutFormat.PanasonicVlt, "# panasonic vlt file version 1.0\n# source vlt file \"look\"\nLUT_3D_SIZE 2\n\n", Rows(redFirst: true, 4095f) },
+        { LutFormat.DaVinciDat, "3DLUTSIZE 2\n\n", Rows(redFirst: false, 1f) },
+        { LutFormat.PandoraM3d, "channel 3d\nin 8\nout 65536\nformat lut\nvalues red green blue\n", Rows(redFirst: false, 65535f, numbered: true) },
+        { LutFormat.PandoraMga, "channel 3d\nin 8\nout 65536\nformat lut\nvalues red green blue\n", Rows(redFirst: false, 65535f, numbered: true) },
+        { LutFormat.NukeVectorField, "#Inventor V2.1 ascii\ngrid_size 2 2 2\nglobal_transform 0.5 0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0 1\ndata\n", Rows(redFirst: false, 1f) },
+        { LutFormat.Truelight, "# Truelight Cube v2.0\n# lutLength 2\n# iDims 3\n# oDims 3\n# width 2 2 2\n\n# InputLUT\n0 0 0\n1 1 1\n\n# Cube\n", $"{Rows(redFirst: true, 1f)}\n\n# end\n" },
+        { LutFormat.Houdini, "Version\t2\nFormat\tany\nType\t3D\nFrom\t0 1\nTo\t0 1\nBlack\t0\nWhite\t1\nLength\t2\nLUT:\n{\n", $"{Rows(redFirst: true, 1f)}\n}}\n" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Volumes), DisableDiscoveryEnumeration = true)]
+    public async Task AVolumeReadsAndWritesInTheValueOrderAndScaleOfItsFormat(LutFormat format, string head, string rows) {
+        ColorTransform decoded = format.Decode(Encoding.UTF8.GetBytes(head + rows)).ThrowIfFail();
+        await using MemoryStream stream = new();
+        await format.Encode(new ColorTransform.Cube(Lut3D.From(2, s_volume, Vector3.Zero, Vector3.One).ThrowIfFail(), LutInterpolation.Tetrahedral), "look", FileMetadata.Empty)
+            .ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
+
+        Expect.Close(s_volume, Assert.IsType<ColorTransform.Cube>(Assert.Single(decoded.Steps)).Lattice.Data, 1e-6f);
+        Assert.StartsWith(head, Encoding.UTF8.GetString(stream.ToArray()), StringComparison.Ordinal);
+        ColorTransform reopened = format.Decode(stream.ToArray()).ThrowIfFail();
+        Expect.Close(s_volume, Assert.IsType<ColorTransform.Cube>(Assert.Single(reopened.Steps)).Lattice.Data, 1e-6f);
+    }
+
+    [Fact]
+    public void NukeScalesItsTransformByTheGridSizeBeforeTheVolume() {
+        ColorTransform decoded = LutFormat.NukeVectorField.Decode(Encoding.UTF8.GetBytes(
+            $"#Inventor V2.1 ascii\ngrid_size 2 2 2\nglobal_transform 1 0 0 0  0 1 0 0  0 0 1 0  0 0 0 1\ndata\n{Rows(redFirst: false, 1f)}")).ThrowIfFail();
+
+        Assert.Equal(Matrix4x4.CreateScale(2f), Assert.IsType<ColorTransform.Affine>(decoded.Steps[0]).Matrix);
+        Assert.IsType<ColorTransform.Cube>(decoded.Steps[1]);
+    }
+
+    [Fact]
+    public void PandoraRefusesRowsOutOfTheirNumberedOrder()
+        => Expect.FailedReason(LutFormat.PandoraM3d.Decode(Encoding.UTF8.GetBytes(
+            $"channel 3d\nin 8\nout 256\nformat lut\nvalues red green blue\n{Rows(redFirst: false, 255f, numbered: true).Replace("\n3 ", "\n9 ", StringComparison.Ordinal)}")),
+            ImagingReason.Malformed);
+
+    [Fact]
+    public void TruelightStoresItsInputCurveInStepsOfTheCube() {
+        string cube = string.Join('\n', Enumerable.Repeat("0.5 0.5 0.5", 27));
+        ColorTransform decoded = LutFormat.Truelight.Decode(Encoding.UTF8.GetBytes(
+            $"# Truelight Cube v2.0\n# a note\n# lutLength 3\n# iDims 3\n# oDims 3\n# width 3 3 3\n\n# InputLUT\n0 0 0\n0.5 1 1.5\n2 2 2\n\n# Cube\n{cube}\n\n# end\n")).ThrowIfFail();
+
+        Expect.Close([0f, 0f, 0f, 0.25f, 0.5f, 0.75f, 1f, 1f, 1f], Assert.IsType<ColorTransform.ChannelCurve>(decoded.Steps[0]).Table.Data, 0f);
+        Assert.Equal(3, Assert.IsType<ColorTransform.Cube>(decoded.Steps[1]).Lattice.Size);
+    }
+
+    [Theory]
+    [InlineData("<look><LUT><size>\"2\"</size><data>\"{0}\"</data></LUT></look>", true)]
+    [InlineData("<look><mask><name>face</name></mask><LUT><size>\"2\"</size><data>\"{0}\"</data></LUT></look>", false)]
+    public void AnIridasLookHoldsLittleEndianFloatsAndRefusesAMaskedOne(string document, bool readable) {
+        string words = string.Join("\n      ", s_volume.Select(static value => Convert.ToHexString(BitConverter.GetBytes(BitConverter.IsLittleEndian ? value : BitConverter.Int32BitsToSingle(
+            BinaryPrimitives.ReverseEndianness(BitConverter.SingleToInt32Bits(value)))))));
+        Fin<ColorTransform> decoded = LutFormat.IridasLook.Decode(Encoding.UTF8.GetBytes(document.Replace("{0}", words, StringComparison.Ordinal)));
+
+        if (readable) Expect.Close(s_volume, Assert.IsType<ColorTransform.Cube>(decoded.ThrowIfFail()).Lattice.Data, 0f);
+        else _ = Expect.FailedReason(decoded, ImagingReason.Unsupported);
+    }
+
+    // --- [LUT]
+
+    [Fact]
+    public async Task ALutExtensionReadsBothAHoudiniCurveAndADiscreetTable() {
+        string houdini = await fixtures.PathAsync("houdini.lut");
+        string discreet = await fixtures.PathAsync("discreet.lut");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(houdini, "Version\t1\nFormat\tany\nType\tC\nFrom\t-1 3\nTo\t0 1\nBlack\t0\nWhite\t1\nLength\t3\nLUT:\nRGB {\n\t0\n\t0.25 1\n}\n", cancellation);
+        await File.WriteAllTextAsync(discreet, "# film to video\nLUT: 3 2 256\n\n0\n255\n51\n204\n102\n153\n", cancellation);
+
+        Lut1D curve = Assert.IsType<ColorTransform.ChannelCurve>(await LutFormat.Read(houdini).RunAsync(cancellation)).Table;
+        Lut1D table = Assert.IsType<ColorTransform.ChannelCurve>(await LutFormat.Read(discreet).RunAsync(cancellation)).Table;
+
+        Assert.Equal((new Vector3(-1f), new Vector3(3f)), (curve.DomainMinimum, curve.DomainMaximum));
+        Expect.Close([0f, 0f, 0f, 0.25f, 0.25f, 0.25f, 1f, 1f, 1f], curve.Data, 0f);
+        Expect.Close([0f, 0.2f, 0.4f, 1f, 0.8f, 0.6f], table.Data, 1e-6f);
+    }
+
+    [Fact]
+    public void HoudiniPlacesItsCurveBeforeTheCube() {
+        ColorTransform decoded = LutFormat.Houdini.Decode(Encoding.UTF8.GetBytes(
+            $"Version 3\nFormat any\nType 3D+1D\nFrom 0 2\nTo 0 1\nBlack 0\nWhite 1\nLength 2 3\nLUT:\nPre {{\n0\n0.75\n1\n}}\n3D {{\n{Rows(redFirst: true, 1f)}\n}}\n")).ThrowIfFail();
+
+        Lut1D shaper = Assert.IsType<ColorTransform.ChannelCurve>(decoded.Steps[0]).Table;
+        Assert.Equal(new Vector3(2f), shaper.DomainMaximum);
+        Expect.Close([0.75f, 0.75f, 0.75f], shaper.Data.Slice(3, 3), 0f);
+        Expect.Close(s_volume, Assert.IsType<ColorTransform.Cube>(decoded.Steps[1]).Lattice.Data, 1e-6f);
+    }
+
+    [Theory]
+    [InlineData("LUT: 1 2 65536f", 2, 15_360, 1f)]
+    [InlineData("LUT: 1 2 65536f", 2, 16_384, 2f)]
+    [InlineData("LUT: 1 2 65536", 2, 65_535, 1f)]
+    [InlineData("LUT: 1 2 1024", 2, 1023, 1f)]
+    [InlineData("LUT: 1 256", 256, 255, 1f)]
+    [InlineData("LUT: 1 256", 256, 15_360, 1f)]
+    [InlineData("LUT: 1 256", 256, 65_535, 1f)]
+    [InlineData("# one table alone", 256, 255, 1f)]
+    public void ADiscreetTableReadsItsCodesAtTheDepthItStatesOrReaches(string head, int length, int code, float expected) {
+        string rows = string.Join('\n', Enumerable.Repeat("0", length - 1).Append(code.ToString(CultureInfo.InvariantCulture)));
+
+        Lut1D table = Assert.IsType<ColorTransform.ChannelCurve>(LutFormat.Discreet.Decode(Encoding.UTF8.GetBytes($"{head}\n{rows}\n")).ThrowIfFail()).Table;
+
+        Expect.Close([expected, expected, expected], table.Data[^3..], 0f);
+    }
+
+    [Fact]
+    public async Task ADiscreetTableWritesLightAboveWhiteAsHalfCodes() {
+        float[] rows = [.. Enumerable.Range(0, 256).SelectMany(static row => new[] { row / 255f, row / 51f, 0f })];
+        await using MemoryStream stream = new();
+        await LutFormat.Discreet.Encode(new ColorTransform.ChannelCurve(Lut1D.From(rows, Vector3.Zero, Vector3.One).ThrowIfFail(), HueAdjust: false), "scene", FileMetadata.Empty)
+            .ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
+
+        string[] lines = Encoding.UTF8.GetString(stream.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal("LUT: 3 256 65536f", lines[0]);
+        Assert.Equal(["15360", "17664", "0"], [lines[256], lines[512], lines[768]], StringComparer.Ordinal);
+    }
+
     // --- [DDS]
 
     private static byte[] VolumeDds() {
