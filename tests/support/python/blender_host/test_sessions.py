@@ -269,8 +269,9 @@ def test_overlay_covers_the_editor(window):
     finally:
         bpy.types.SpaceView3D.draw_handler_remove(handle, "WINDOW")
     assert before.shape == after.shape
-    assert after[-1, 0, :3] == pytest.approx((1.0, 0.0, 1.0), abs=0.02)
-    assert before[-1, 0, :3] != pytest.approx((1.0, 0.0, 1.0), abs=0.02)
+    middle = after.shape[0] // 2, after.shape[1] // 2
+    assert after[middle][:3] == pytest.approx((1.0, 0.0, 1.0), abs=0.02)
+    assert before[middle][:3] != pytest.approx((1.0, 0.0, 1.0), abs=0.02)
 
 
 def test_until_fails_with_what_it_waited_for(window):
