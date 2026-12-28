@@ -63,6 +63,10 @@ typedef struct rhino_view_image {
 
 [[gnu::nothrow]] rhino_status rhino_view_capture_read(const rhino_view_capture* capture, rhino_rows images);
 
+[[gnu::nothrow]] rhino_status rhino_view_render_start(rhino_session* session, const rhino_view_capture* capture, rhino_handle* render);
+
+[[gnu::nothrow]] rhino_status rhino_view_render_read(rhino_session* session, rhino_handle render, rhino_view_layer layer, rhino_rows images);
+
 [[gnu::nothrow]] rhino_status rhino_print_tile_read(const CRhinoPrintInfo* print_info, const rhino_uuid* _Nullable mode, rhino_region tile, rhino_rows pixels);
 
 #pragma clang assume_nonnull end
