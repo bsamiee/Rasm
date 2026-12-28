@@ -17,7 +17,6 @@ namespace Rasm.Imaging.Files;
 
 public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelContent Content, Func<Rectangle, IO<PixelFrame>> Read) {
     private const long HeldBytes = 1L << 28;
-    private static readonly PixelExtent s_single = PixelExtent.Validated(1, 1).ThrowIfFail();
 
     public bool Integers { get; init; }
 
@@ -227,7 +226,7 @@ public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelCont
             PixelReader stream = streams[row.Index];
             return (Rectangle.Intersect(stream.Window, Rectangle.FromLTRB(0, row.Top, extent.Width, bottom)) switch {
                 { Width: > 0, Height: > 0 } region => stream.Covering(region),
-                _ => IO.lift(() => new PixelFrame(new Point(-1, -1), s_single, extent, stream.Content, static block => block.Clear())),
+                _ => IO.lift(() => new PixelFrame(new Point(-1, -1), PixelExtent.Single, extent, stream.Content, static block => block.Clear())),
             }).Bind(frame => step(row.Index, (row.Top, bottom), frame));
         });
     }

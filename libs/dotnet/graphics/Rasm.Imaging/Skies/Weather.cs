@@ -179,18 +179,18 @@ public sealed record WetPane : IEffect<WetPane> {
         int steps = int.Max(int.CreateSaturating(double.Ceiling(double.Abs(Clock.Pace) / rate / Step.TotalSeconds)), 1);
         double pace = steps * rate;
         UInt128 key = new XxHash128().Integer(context.Alone.Key()).Integer(BitConverter.DoubleToUInt64Bits(pace)).GetCurrentHashAsUInt128();
-        return (Picture.Table([Vector4.Zero]), PixelExtent.Validated(1, 1)).Apply(static (nothing, least) => (Nothing: nothing, Least: least)).As().Bind(passing => {
+        return Picture.Table([Vector4.Zero]).Bind(nothing => {
             return Built(context.Number * steps);
 
             Fin<PaneFrame> Built(int number) {
                 NodaTime.Duration moment = NodaTime.Duration.FromSeconds(number / pace);
-                return context.Alone.At(moment).Map(static held => (WetPane)held).Map(pane => new PaneFrame(pane, passing.Nothing) {
+                return context.Alone.At(moment).Map(static held => (WetPane)held).Map(pane => new PaneFrame(pane, nothing) {
                     Number = number,
                     Key = new XxHash128().Integer(key).Integer(number).GetCurrentHashAsUInt128(),
                     Earlier = earlier => Built(earlier).Map(StreamFrame (before) => before),
                     Time = pane.Clock.At(context with { Time = Some(moment) }).Time,
                     Interval = Some(NodaTime.Duration.FromSeconds(double.Abs(pane.Clock.Pace) / pace)),
-                    Passing = Some(passing.Least),
+                    Passing = Some(PixelExtent.Single),
                 });
             }
         });

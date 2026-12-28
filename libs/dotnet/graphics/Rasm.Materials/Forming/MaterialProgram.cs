@@ -93,7 +93,7 @@ public sealed unsafe class MaterialProgram : IDisposable {
     // --- [FORMING]
 
     [Description("Tile of one texel, at the width the material shows itself")]
-    internal material_domain Usual => Domain(UnitsNet.Length.Zero, PixelExtent.Validated(1, 1).ThrowIfFail());
+    internal material_domain Usual => Domain(UnitsNet.Length.Zero, PixelExtent.Single);
 
     internal material_domain Domain(UnitsNet.Length width, PixelExtent extent)
         => Native.Retained(address => Library.Table->program_domain_read((material_program*)address, (float)width.Meters, (uint)extent.Width, (uint)extent.Height));

@@ -197,8 +197,7 @@ internal static unsafe class ReconstructedPicture {
                 PixelFormat = MTLPixelFormat.R16Float, Width = 1, Height = 1, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite, StorageMode = MTLStorageMode.Private,
             })
               from wrapped in scope.Wrap(texture)
-              from texel in IO.lift(PixelExtent.Validated(1, 1))
-              from sampled in PictureOperations.Resized(scope, image, texel)
+              from sampled in PictureOperations.Resized(scope, image, PixelExtent.Single)
               from converted in scope.Copy(sampled, wrapped)
               select texture);
 

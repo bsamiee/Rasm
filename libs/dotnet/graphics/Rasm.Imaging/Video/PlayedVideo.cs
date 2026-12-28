@@ -165,11 +165,10 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
         return from drives in Drives.Traverse(Playing).As()
                from wall in Wall.Traverse(Opened).As()
                from tile in Tile.Traverse(Opened).As()
-               from least in PixelExtent.Validated(1, 1)
                from later in Following(context, light)
                select new PlayedFrame(this with { Display = Display.Map(display => Fitted ? Shaped(display) : display) }, input.Converted(context.Encoding, light)) {
                    Time = time, Held = held, Runs = Clock.Pace is not 0f && context.Time.IsSome,
-                   Later = later, Drives = drives, Wall = wall, Tile = tile, Window = drawn.Window || Some((drawn.Canvas, Point.Empty)), Passing = Some(least),
+                   Later = later, Drives = drives, Wall = wall, Tile = tile, Window = drawn.Window || Some((drawn.Canvas, Point.Empty)), Passing = Some(PixelExtent.Single),
                };
 
         Display Shaped(Display display)

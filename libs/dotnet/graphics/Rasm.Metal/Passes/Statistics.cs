@@ -220,11 +220,10 @@ internal static class Statistics {
         Seq<ImageFilter.Correlation> box = width is 1 ? [] : [new(width, 1, taps, WrapMode.Clamp), new(1, width, taps, WrapMode.Clamp)];
         return from area in IO.lift(Window(difference.Interior, analysis))
                from bounded in IO.lift(Fault.Unless(width <= TexturePool.MaximumExtent, MetalReason.Oversize, width))
-               from texel in IO.lift(PixelExtent.Validated(1, 1))
                from rows in IO.lift(PixelExtent.Validated(Columns, 2))
                from values in scope.Scratch(size)
                from table in scope.Scratch(rows)
-               from quantile in scope.Scratch(texel)
+               from quantile in scope.Scratch(PixelExtent.Single)
                from measured in scope.Record(sample.Asked([imaging_measurement_role.quantities, imaging_measurement_role.readings, imaging_measurement_role.ranks],
                    [error, error with { reading = imaging_reading.errors }],
                    (pins, asked) => Ranked(pins, asked, [(float)difference.Quantile], imaging_ranks_order.first), difference.Reference), size, values, table, quantile)
@@ -233,7 +232,7 @@ internal static class Statistics {
                    from answer in scope.Scratch(analysis)
                    from weighed in scope.Record(PictureOperations.Correlated(held, [kernel], imaging_correlation_joining.sum), analysis, answer)
                    select (MPSImage)answer)
-               from hotspot in scope.Scratch(texel)
+               from hotspot in scope.Scratch(PixelExtent.Single)
                from found in scope.Record(Alone(new Sample(boxed, shading_color_alpha.premultiplied, sample.Working), Colors(area), imaging_measured_column.peak), analysis, hotspot)
                from placed in scope.Copy(destination, [
                    (hotspot, new Rectangle(0, 0, 1, 1), Point.Empty), (quantile, new Rectangle(0, 0, 1, 1), new Point(1, 0)),

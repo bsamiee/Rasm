@@ -597,12 +597,10 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
 
     [Description("The frame of a shot that is drawn. One before it finds its coverage alone, which the next goes on from")]
     private Fin<Option<PartedFrame>> Streamed(Picture input, double rate, EffectContext context)
-        => from keys in StreamFrame.Keys(context, [], context.Number + 1, number => NodaTime.Duration.FromSeconds(number / rate))
-           from passing in PixelExtent.Validated(1, 1)
-           from drawn in Framed(context.Number, (input, rate, keys, passing), context)
-           select drawn;
+        => StreamFrame.Keys(context, [], context.Number + 1, number => NodaTime.Duration.FromSeconds(number / rate))
+            .Bind(keys => Framed(context.Number, (input, rate, keys), context));
 
-    private Fin<Option<PartedFrame>> Framed(int number, (Picture Input, double Rate, Seq<UInt128> Keys, PixelExtent Passing) shot, EffectContext context)
+    private Fin<Option<PartedFrame>> Framed(int number, (Picture Input, double Rate, Seq<UInt128> Keys) shot, EffectContext context)
         => from held in context.Ahead(number, None).BindFail(error => number == context.Number ? (State: (IEffect)this, shot.Input, Context: context) : error)
            from settings in ((Cutout)held.State).Parted(held.Input, held.Context)
            from before in context.Neighbor(number - 1)
@@ -610,7 +608,7 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
                Number = number,
                Key = shot.Keys[number],
                Earlier = earlier => Framed(earlier, shot, context).Bind(found => found.ToFin(Fault.Of(ImagingReason.Missing, (nameof(Matte), earlier))))
-                   .Map(StreamFrame (frame) => frame with { Settings = frame.Settings with { Part = ForegroundPart.Coverage }, Passing = Some(shot.Passing) }),
+                   .Map(StreamFrame (frame) => frame with { Settings = frame.Settings with { Part = ForegroundPart.Coverage }, Passing = Some(PixelExtent.Single) }),
                Time = NodaTime.Duration.FromSeconds(number / shot.Rate),
                Interval = Some(NodaTime.Duration.FromSeconds(1d / shot.Rate)),
                Motion = before.Map(earlier => (held.Context.Motion(held.Input, earlier.Input), ShadingTypes.shading_motion_field_displacement((float)(-1d / shot.Rate)))),

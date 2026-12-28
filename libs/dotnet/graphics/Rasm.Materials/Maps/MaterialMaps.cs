@@ -24,7 +24,6 @@ public sealed record MaterialMaps {
     }
 
     private const int BlockTexels = 64;
-    private static readonly PixelExtent s_texel = PixelExtent.Validated(1, 1).ThrowIfFail();
 
     private readonly ImmutableArray<PropertyPlane> _stored;
     private readonly HashSet<int> _stated;
@@ -65,7 +64,7 @@ public sealed record MaterialMaps {
                from aligned in Fault.Unless(held.Map(static plane => (plane.Window, plane.Extent)).Distinct().Count <= 1, ImagingReason.Mismatch, held.Map(static plane => plane.Window))
                from maps in held.Head.Match(
                    Some: first => Even(values, first.Extent, first.Window, new MapPlacement.Tile()).Holding(values, held),
-                   None: () => Even(values, s_texel, new Rectangle(0, 0, 1, 1), new MapPlacement.Constant())).Valid
+                   None: () => Even(values, PixelExtent.Single, new Rectangle(0, 0, 1, 1), new MapPlacement.Constant())).Valid
                select maps;
     }
 

@@ -22,6 +22,7 @@ namespace Rasm.Imaging.Pixels;
 
 [ComplexValueObject(SkipFactoryMethods = true)]
 public sealed partial class PixelExtent {
+    public static PixelExtent Single { get; } = new(1, 1);
     public static PixelExtent Reference { get; } = new(1920, 1080);
 
     public int Width { get; }

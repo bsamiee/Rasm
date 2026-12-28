@@ -19,9 +19,8 @@ public sealed record PointCells(
         double held = cells.Fold(1d, static (product, along) => product * along);
         return from sized in Fault.Unless(side > 0f && held < int.MaxValue, ImagingReason.Range, (box.Size, reach))
                from placed in Fault.Unless(points.Count > 0 && points.Stride >= 3 * sizeof(float) && points.Stride % sizeof(float) is 0, ImagingReason.Mismatch, (points.Count, points.Stride))
-               from one in PixelExtent.Validated(1, 1)
                let grid = new simulation_neighbor_grid { lower = box.Origin, reach = side, cells = cells.Map(static along => (uint)along).ToArray(), stride = (uint)(points.Stride / sizeof(float)) }
-               let run = new KernelRun(new KernelPlan(typeof(PointCells).Assembly, BundledNativeLibrary.Export(nameof(Planners.simulation_neighbors_plan)), one, () => Stated(grid, points.Count)) {
+               let run = new KernelRun(new KernelPlan(typeof(PointCells).Assembly, BundledNativeLibrary.Export(nameof(Planners.simulation_neighbors_plan)), PixelExtent.Single, () => Stated(grid, points.Count)) {
                    Reads = [((uint)simulation_neighbors_role.points, points), .. count.Map(static rows => ((uint)simulation_neighbors_role.count, (KernelResource)rows)).ToSeq()],
                    Writes = [(uint)simulation_neighbors_role.starts, (uint)simulation_neighbors_role.order],
                }, KernelOutput.Rows.Of<uint>((int)held + 1), new KernelOutput.Rows(points.Count, 2 * sizeof(uint)))

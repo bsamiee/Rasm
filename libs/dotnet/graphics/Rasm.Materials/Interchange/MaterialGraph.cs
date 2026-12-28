@@ -255,7 +255,7 @@ internal sealed class MaterialGraph {
 
     private MaterialGraph(Seq<Root> roots, FrozenDictionary<XElement, PixelFrame> pictures) {
         (_roots, _pictures) = (roots, pictures);
-        _size = toSeq(pictures.Values).Map(static picture => picture.Size).OrderByDescending(static size => (long)size.Width * size.Height).FirstOrDefault(PixelExtent.Validated(1, 1).ThrowIfFail());
+        _size = toSeq(pictures.Values).Map(static picture => picture.Size).OrderByDescending(static size => (long)size.Width * size.Height).FirstOrDefault(PixelExtent.Single);
         _outputs = memoUnsafe<(XElement Node, string Output), Option<Signal>>(row => Output(row.Node, row.Output));
     }
 
