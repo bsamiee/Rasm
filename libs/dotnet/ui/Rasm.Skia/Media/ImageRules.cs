@@ -1,8 +1,7 @@
 using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Media;
 using SkiaSharp;
 
-namespace Rasm.Skia;
+namespace Rasm.Skia.Media;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -83,34 +82,20 @@ public sealed record ImageRules {
     }
 }
 
-public closed record FootprintPolicy {
-    public sealed record Inherited : FootprintPolicy;
-
-    public sealed record Exact : FootprintPolicy;
-
-    public sealed record Bucketed(int Step = 64) : FootprintPolicy {
-        public Factor Growth { get; init; } = new(0.25f);
-
-        internal double Tier(double pixels) {
-            double step = int.Max(1, Step);
-            double growth = 1d + (float)Growth;
-            double units = double.Ceiling(double.Max(1d, (pixels - Tolerance) / step));
-            double exponent = double.Ceiling(double.Log(units, growth));
-            double lower = double.Ceiling(double.Pow(growth, exponent - 1d));
-            return step * (lower >= units ? lower : double.Max(units, double.Ceiling(double.Pow(growth, exponent))));
-        }
-    }
-
+public sealed record FootprintPolicy {
     private const double Tolerance = 1e-3;
 
-    public static FootprintPolicy Default { get; } = new Inherited();
+    public static FootprintPolicy Default { get; } = new();
+    public static FootprintPolicy Exact { get; } = new() { Step = 0u };
 
+    public Option<uint> Step { get; init; }
+    public Factor Growth { get; init; } = new(0.25f);
     public Option<SKSizeI> IntrinsicLimit { get; init => field = value.Filter(Positive); }
     public Option<SKSizeI> Budget { get; init => field = value.Filter(Positive); }
     public Option<Factor> Detail { get; init; }
 
     public FootprintPolicy Inherit(FootprintPolicy inherited) {
-        FootprintPolicy merged = (this is Inherited ? inherited with { Detail = Detail | inherited.Detail } : this) with {
+        FootprintPolicy merged = (Step.IsSome ? this : inherited with { Detail = Detail | inherited.Detail }) with {
             IntrinsicLimit = IntrinsicLimit | inherited.IntrinsicLimit,
             Budget = Budget | inherited.Budget,
         };
@@ -123,15 +108,20 @@ public closed record FootprintPolicy {
         SKSizeI limit = Seq(source, IntrinsicLimit, Budget).Fold(new SKSizeI(int.MaxValue, int.MaxValue), Capped);
         double major = double.Max(width, height);
         double pixels = major * DeviceScale(scale) * (float)Detail.IfNone(Factor.Unit);
-        double requested = this switch {
-            Inherited or Exact => pixels,
-            Bucketed bucket => bucket.Tier(pixels),
-        };
+        double requested = Step.Filter(static step => step > 0u).Map(step => Tier(pixels, step)).IfNone(pixels);
         double rate = double.Min(requested / major, double.Min(limit.Width / width, limit.Height / height));
         return (width, height) is ( > 0d and < double.PositiveInfinity, > 0d and < double.PositiveInfinity)
             ? new SKSizeI(Length(width, limit.Width), Length(height, limit.Height)) : SKSizeI.Empty;
 
         int Length(double size, int maximum) => int.Clamp(int.CreateSaturating(double.Ceiling(size * rate - Tolerance)), 1, maximum);
+    }
+
+    private double Tier(double pixels, double step) {
+        double growth = 1d + (float)Growth;
+        double units = double.Ceiling(double.Max(1d, (pixels - Tolerance) / step));
+        double exponent = double.Ceiling(double.Log(units, growth));
+        double lower = double.Ceiling(double.Pow(growth, exponent - 1d));
+        return step * (lower >= units ? lower : double.Max(units, double.Ceiling(double.Pow(growth, exponent))));
     }
 
     internal static float DeviceScale(float scale) => scale is > 0f and < float.PositiveInfinity ? scale : 1f;
