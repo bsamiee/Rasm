@@ -104,6 +104,17 @@ public sealed class MaterialMapsTests {
     }
 
     [Fact]
+    public void FacesLaidApartKeepTheirTexelsAndTheGapTakesTheirMean() {
+        static MaterialMaps Face(float age, float lot)
+            => MaterialMaps.Of(MaterialValues.Empty.With(material_property.lot, [lot, 0f]), [PropertyPlane.Of(material_property.age, Row(new(age), new(age + 2f)))]).ThrowIfFail();
+        MaterialMaps wall = MaterialMaps.Laid(PixelExtent.Validated(5, 1).ThrowIfFail(), new MapPlacement.Unwrapped(), [(new(0, 0), Face(0f, 3f)), (new(3, 0), Face(10f, 4f))]).ThrowIfFail();
+        float[] Read(material_property property) => [.. Enumerable.Range(0, 5).Select(x => wall.Sample(new(x, 0), property).IfNone(Vector4.Zero).X)];
+
+        Assert.Equal([0f, 2f, 6f, 10f, 12f], Read(material_property.age));
+        Assert.Equal([3f, 3f, 0f, 4f, 4f], Read(material_property.lot));
+    }
+
+    [Fact]
     public void ARangeStatedWithAPlaneIsTakenInPlaceOfItsSamples() {
         LaneRange stated = new(new(-1f, 0f, 0f, 0f), new(3f, 0f, 0f, 0f));
 

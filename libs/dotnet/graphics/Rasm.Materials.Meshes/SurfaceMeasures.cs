@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Geometry.Meshes;
@@ -40,6 +41,22 @@ public sealed record SurfaceMeasures(params Seq<material_property> Properties) {
                planes.Flatten().Filter(plane => Asks(plane.Property)).Strict());
 
     private bool Asks(material_property property) => Properties.Exists(asked => asked == property);
+
+    [Description("Depth of rain a face looking this way gets with nothing around it, for a unit on open ground. Rain measured on a wall over this is the share its surroundings leave it")]
+    public float OpenRain(Vector3 facing) {
+        const int Rings = 16;
+        const int Turns = 32;
+        Vector3 up = Vector3.Normalize(Up);
+        Vector3 fall = Rain.fall == Vector3.Zero ? -up : Vector3.Normalize(Rain.fall);
+        Vector3 across = Vector3.Normalize(Vector3.Cross(fall, float.Abs(fall.X) < 0.9f ? Vector3.UnitX : Vector3.UnitY));
+        Vector3 beside = Vector3.Cross(fall, across);
+        return Enumerable.Range(0, Rings * Turns).Average(index => {
+            (int ring, int turn) = int.DivRem(index, Turns);
+            (float stray, float straight) = float.SinCos(Rain.gusts * float.Sqrt((ring + 0.5f) / Rings));
+            (float back, float side) = float.SinCos(float.Tau * (turn + 0.5f) / Turns);
+            return float.Max(0f, -Vector3.Dot(facing, (straight * fall) + (stray * ((side * across) + (back * beside)))));
+        }) / float.Max(0.1f, -Vector3.Dot(fall, up));
+    }
 }
 
 internal sealed record MeasuredPlace(SurfaceMeasures Asked, MeshScene Scene, int Body, MeshAtlas Atlas, PixelExtent Extent, ReadOnlyMemory<mesh_site> Sites) {

@@ -151,6 +151,8 @@ public sealed class PropertyPlane {
         }
     }
 
+    internal PropertyPlane At(PixelExtent extent, Point corner) => new(Channel, extent, new Rectangle(corner, Window.Size), _rows, _stride, _first, Range, Storage);
+
     internal PropertyPlane Seen(MaterialChannel channel, int first = 0)
         => new(channel, Extent, Window, _rows, _stride, _first + first, Range.Part(first, channel.Lanes), channel.Lanes == Channel.Lanes ? Storage : default);
 
@@ -182,6 +184,13 @@ public sealed class PropertyPlane {
     internal void Write(int row, int left, ReadOnlySpan<Vector4> values) {
         if (!Storage.IsEmpty)
             Laned(MemoryMarshal.Cast<Vector4, float>(values).AsSpan2D(values.Length, 4), 0, Storage.Span.GetRowSpan(row).Slice(left * _stride, values.Length * _stride).AsSpan2D(values.Length, _stride), 0, _stride);
+    }
+
+    internal void Fill(Vector4 value) {
+        using SpanOwner<Vector4> line = SpanOwner<Vector4>.Allocate(Window.Width);
+        line.Span.Fill(value);
+        for (int row = 0; row < Storage.Height; row++)
+            Write(row, 0, line.Span);
     }
 
     internal PropertyPlane Mapped(Func<Vector4, Vector4> value) => Of(Channel, Extent, Window, (row, line) => {
