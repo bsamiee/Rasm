@@ -293,8 +293,6 @@ static inline auto strand_width(const Dual<2> distance, const metal::float2x2 fo
     return {metal::length(span), distance.curvature * (footprint * safe_normalize(span))};
 }
 
-static inline auto fiber_edge_radius(const float width) -> float { return metal::sqrt(1.0F - 8.0F / 9.0F * metal::saturate(width)); }
-
 static inline auto fiber_edge_radius(const Dual<2> width) -> Dual<2> { return sqrt(1.0F - (8.0F / 9.0F) * saturate(width)); }
 
 // --- [FIBERS]

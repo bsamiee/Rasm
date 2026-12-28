@@ -244,7 +244,6 @@ struct Yarn_section {
     float streak;
     float shade;
     float along;
-    float lift;
     Dual<2> radius;
     float fiber;
     float projected_run;
@@ -409,7 +408,7 @@ inline auto material_yarn::swayed(const uint key, const float length, const floa
 
 struct Yarn_slub {
     Dual<2> swell;
-    float dye;
+    float share MEANING("Share of its fibers in a yarn there");
     float3 color;
 };
 
@@ -425,8 +424,8 @@ static inline auto yarn_slub(const material_yarn yarn, const uint key, const Dua
             const float reach = metal::min(0.5F * slub.length * (0.5F + draw.z), cell);
             const Dual<2> t = (along - (site + draw.x) * cell) / reach;
             const Dual<2> s = max(0.0F, 1.0F - squared(t));
-            const float dye = slub.share * s.value;
-            return Yarn_slub{held.swell + (2.0F * draw.w * slub.swell) * squared(s), held.dye + dye, held.color + dye * float3(slub.color)};
+            const float share = slub.share * s.value;
+            return Yarn_slub{held.swell + (2.0F * draw.w * slub.swell) * squared(s), held.share + share, held.color + share * float3(slub.color)};
         });
     });
 }
@@ -540,12 +539,11 @@ static inline auto yarn_section(const material_yarn yarn, const Yarn_path path, 
             .crest = path.crest.value,
             .worn = worn.value,
             .wear = worn.slope,
-            .slub = metal::saturate(slub.dye),
-            .slub_color = safe_div(slub.color, float3(slub.dye)),
+            .slub = metal::saturate(slub.share),
+            .slub_color = safe_div(slub.color, float3(slub.share)),
             .streak = yarn.streaks > 0.0F ? Strand_sway::drawn(branch(path.key, 5U + ply.index), distance.value / streaks.pitch.x, int(streaks.count.x)).value.x : 0.0F,
             .shade = changes.value.z,
             .along = path.along.value,
-            .lift = path.lift.value,
             .radius = path.radius,
             .fiber = yarn.fiber.diameter,
             .projected_run = run,
@@ -656,35 +654,27 @@ static inline auto sample_yarn_crest(
 
 // --- [APPEARANCE]
 
-static inline auto thinned_dye(const material_yarn yarn, const float3 dyed, const float worn) -> float3 {
+MEANING("Color a depth of wear lays bare: the dye thinning through its ring, then the core") template <typename Gathered>
+static inline auto worn_color(const material_yarn yarn, const float3 dyed, const float crest, const float worn, const Gathered gathered) -> float3 {
     const auto thinned = [&] {
         const float3 load = metal::mix(kubelka_munk_ratio(dyed), kubelka_munk_ratio(float3(yarn.core)), yarn.dye_fade * metal::saturate(worn / yarn.dye_depth));
         return kubelka_munk_reflectance(load, float3(1.0F));
     };
-    return yarn.dye_depth * yarn.dye_fade * worn > 0.0F ? thinned() : dyed;
+    const float bared = yarn.dye_depth > 0.0F ? metal::smoothstep(yarn.dye_depth, yarn.dye_depth + yarn.fiber.diameter, worn) : 0.0F;
+    return metal::mix(yarn.dye_depth * yarn.dye_fade * worn > 0.0F ? thinned() : dyed, float3(yarn.core), gathered(metal::mix(yarn.core_share * crest, 1.0F, bared)));
 }
 
-static inline auto exposed_core(const material_yarn yarn, const float crest, const float worn) -> float {
-    return metal::mix(yarn.core_share * crest, 1.0F, yarn.dye_depth > 0.0F ? metal::smoothstep(yarn.dye_depth, yarn.dye_depth + yarn.fiber.diameter, worn) : 0.0F);
-}
-
-struct Slub_mean {
-    float swell;
-    float share;
-    float3 color;
-};
-
-static inline auto average_slubs(const material_yarn yarn) -> Slub_mean {
-    const Slub_mean mean = fold(Steps<field_rows_limit>(yarn.slubs.count), Slub_mean{}, [&](const uint row, const Slub_mean held) {
+static inline auto average_slubs(const material_yarn yarn) -> Yarn_slub {
+    const Yarn_slub mean = fold(Steps<field_rows_limit>(yarn.slubs.count), Yarn_slub{}, [&](const uint row, const Yarn_slub held) {
         const material_slub slub = yarn.slubs.first[row];
         const float thick = metal::saturate(slub.frequency * slub.length);
         const float share = slub.share * thick * (2.0F / 3.0F + (16.0F / 35.0F) * slub.swell);
-        return Slub_mean{held.swell + (8.0F / 15.0F) * thick * slub.swell, held.share + share, held.color + share * float3(slub.color)};
+        return Yarn_slub{held.swell + (8.0F / 15.0F) * thick * slub.swell, held.share + share, held.color + share * float3(slub.color)};
     });
-    return {mean.swell, metal::saturate(mean.share / (1.0F + mean.swell)), safe_div(mean.color, float3(mean.share))};
+    return {mean.swell, metal::saturate(mean.share / (1.0F + mean.swell.value)), safe_div(mean.color, float3(mean.share))};
 }
 
-static inline auto average_yarn_width(const material_yarn yarn) -> float { return yarn.diameter * (1.0F + average_slubs(yarn).swell); }
+static inline auto average_yarn_width(const material_yarn yarn) -> float { return yarn.diameter * (1.0F + average_slubs(yarn).swell.value); }
 
 template <typename Gathered>
 static inline auto spun_color(const material_yarn yarn, const float3 dyed, const uint ply, const Gathered gathered) -> float3 {
@@ -714,13 +704,13 @@ static inline auto spun_color(const material_yarn yarn, const float3 dyed, const
 
 static inline auto average_yarn_color(const material_yarn yarn, const float3 dyed, const float crest = 1.0F) -> float3 {
     constexpr uint places = 8U;
-    const Slub_mean slubs = average_slubs(yarn);
-    const float3 spun = metal::mix(spun_color(yarn, dyed, ~0U, [](const float share) { return share; }), slubs.color, slubs.share);
+    const auto evenly = [](const float share) { return share; };
+    const Yarn_slub slubs = average_slubs(yarn);
+    const float3 spun = metal::mix(spun_color(yarn, dyed, ~0U, evenly), slubs.color, slubs.share);
     return fold(Steps<places>(), float3(0.0F), [&](const uint place, const float3 sum) {
         const float across = (float(place) + 0.5F) / float(places);
         const float raised = crest * (1.0F - across * across);
-        const float worn = yarn.abrasion * raised;
-        return sum + metal::mix(thinned_dye(yarn, spun, worn), float3(yarn.core), exposed_core(yarn, raised, worn)) / float(places);
+        return sum + worn_color(yarn, spun, raised, yarn.abrasion * raised, evenly) / float(places);
     });
 }
 
@@ -743,9 +733,8 @@ static inline auto shade_yarn_section(const material_yarn yarn, const Yarn_secti
             const float parts = amount > 0.0F ? among() : 0.0F;
             return metal::mix(parts, float(fine.rank < parts), finest.value * fibers.coherence.value);
         };
-        const float crest = section.crest * section.facing * section.facing;
         const float3 spun = metal::mix(spun_color(yarn, dyed, section.ply, gathered), section.slub_color, gathered(section.slub));
-        const float3 mixed = metal::mix(thinned_dye(yarn, spun, section.worn), float3(yarn.core), gathered(exposed_core(yarn, crest, section.worn)));
+        const float3 mixed = worn_color(yarn, spun, section.crest * section.facing * section.facing, section.worn, gathered);
         const float variances = metal::saturate(bundles.variance) + finest.value * finest.value / 3.0F;
         const float mottle = fiber.mottle * fibers.coherence.value;
         const float tone = yarn.shade * (section.shade - 0.5F * yarn.shade) + mottle * (bundles.tone + finest.value * fine.tone - 0.5F * mottle * variances);
@@ -819,7 +808,7 @@ material_dyeing::operator()(
 // --- [FROM_AFAR]
 
 static inline auto yarn_rounding(const material_yarn yarn, const float flatness, const float exposed) -> float {
-    const float edge = metal::min3(fiber_edge_radius(metal::max(yarn.looseness, yarn.fiber.diameter * metal::sqrt(flatness) / yarn.diameter)), exposed, 1.0F - 0x1p-16F);
+    const float edge = metal::min3(fiber_edge_radius(metal::max(yarn.looseness, yarn.fiber.diameter * metal::sqrt(flatness) / yarn.diameter)).value, exposed, 1.0F - 0x1p-16F);
     const float fringe = (exposed - edge) * edge * edge / (1.0F - edge * edge);
     return flatness * flatness * (metal::atanh(edge) - edge + fringe) / exposed * (2.0F / metal::max(yarn.fullness, 2.0F));
 }
