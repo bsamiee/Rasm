@@ -1,7 +1,7 @@
 """Deliverables and single exports of a finished render, and what Darkroom adds to Blender's output settings."""
 
 from collections.abc import Iterable
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, TYPE_CHECKING
@@ -14,7 +14,7 @@ from bl_ui.space_node import NODE_MT_node
 from bl_ui.space_view3d import VIEW3D_MT_object_context_menu
 import bpy
 from cycles.ui import CYCLES_RENDER_PT_bake, CYCLES_RENDER_PT_passes
-from expression import snd
+from expression import identity, snd
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
@@ -24,7 +24,7 @@ from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.screens.image_editor import image_shown
 from rasm.compositing.effects.color.dither import diffuse
-from rasm.datablocks.rna.structs import BpyStruct
+from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.documents import Document
 from rasm.rasters.files.formats import Quality
@@ -40,7 +40,6 @@ from rasm.render.paths.templates import ScenePaths
 from rasm.render.resolution.controls import FrameSize
 from rasm.render.view_layers.controls import LayerControls
 from rasm.review.history import HISTORY
-from rasm.review.proof import destined
 
 from ..catalog import effect_chain
 from ..views import of_views, on_screen
@@ -52,8 +51,9 @@ if TYPE_CHECKING:
 
 
 def _still(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, addon: Addon) -> None:
-    """Draws the still export with the destination the scene is proofed for."""
-    values = {} if context.scene is None else destined(addon, context.scene)
+    """Draws the still export, which starts from the display and depth of the file chosen in the list."""
+    chosen = context_member(context, bpy.types.Scene).bind(partial(delivery.proofed, addon)).to_option().bind(identity)
+    values = chosen.map(lambda file: {"display": file.display, "depth": file.storage.depth.name}).default_value({})
     Button(OperatorCall(exports.still, values), text="Export Still...", icon="FILE_IMAGE").draw(layout, context, addon)
 
 

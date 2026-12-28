@@ -4,6 +4,7 @@ from typing import Final
 
 from bl_ui.space_image import IMAGE_HT_header
 import bpy
+from expression import Option
 
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Chord, Keymap
@@ -13,6 +14,7 @@ from rasm.compositing.color.displays import scene_view
 from rasm.compositing.effects.color.exposure import gain
 from rasm.datablocks.rna.structs import context_member
 from rasm.rasters.color.viewing import DisplayView
+from rasm.rasters.files.buffers import Depth
 from rasm.records.faults import combined, Outcome
 from rasm.review.comparison import ComparisonLayout, EffectComparison
 from rasm.review.frames import Frames
@@ -21,6 +23,7 @@ from rasm.review.readings import Scopes
 from rasm.review.viewer import HistoryBrowser, hold_original
 
 from ..catalog import effect_chain
+from ..render.export import delivery
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -35,11 +38,16 @@ def exposed(addon: Addon, scene: bpy.types.Scene) -> Outcome[DisplayView]:
     return combined(formed(addon, scene), gain(addon, scene)).map(DisplayView.exposed)
 
 
+def delivered(addon: Addon, scene: bpy.types.Scene) -> Outcome[Option[tuple[str, Depth]]]:
+    """Reads the display and depth of the file chosen in the list of deliverables."""
+    return delivery.proofed(addon, scene).map(lambda held: held.map(lambda file: (file.display, file.storage.depth)))
+
+
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 frames: Final = Frames()
 scopes: Final = Scopes(frames=frames)
-proof: Final = SoftProof(frames=frames)
+proof: Final = SoftProof(frames=frames, destination=delivered, follows=(delivery.record.attachment,))
 history: Final = HistoryBrowser(icon="SPLIT_VERTICAL", view=exposed)
 comparison: Final = EffectComparison(
     catalog=effect_chain.catalog,

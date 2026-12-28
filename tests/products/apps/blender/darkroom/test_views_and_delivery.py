@@ -94,8 +94,11 @@ def test_each_view_shows_its_own_render_and_is_delivered_for_print_and_web(exten
             assert views.HISTORY[addon].shown(bpy.context).map(lambda shown: shown.origin.camera_name) == Some(camera_name(scene))
 
     assert settled(call_operator(addon.name(bpy.types.Operator, delivery.starting.key), {})) == {"FINISHED"}
-    (web,) = (row for row in settled(delivery.settings(addon)).deliverables if row.name == "Web")
-    web.longest_side = 32
+    settings = settled(delivery.settings(addon))
+    (at,) = (index for index, row in enumerate(settings.deliverables) if row.name == "Web")
+    settings.active, settings.deliverables[at].longest_side = at, 32
+    proofed = settled(extension.module("review.image_editor").proof.destination(addon, camera_scene))
+    assert proofed.map(lambda held: (held[0], held[1].name)) == Some(("sRGB", "UINT8"))
     paths = tuple(settled(deliver()) for deliver in settled(delivery.files(addon, settled(views.of_views(addon, bpy.context)))))
     assert all(path.is_relative_to(render_output_directory) for path in paths)
     files = {(path.parent.name, path.stem): OpenImageIO.ImageBuf(str(path)) for path in paths}

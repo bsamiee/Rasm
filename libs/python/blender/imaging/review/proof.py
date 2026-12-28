@@ -1,6 +1,6 @@
 """Soft proof of a picture for the display encoding and bit depth it is delivered in."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from functools import cached_property, partial
 from typing import Annotated, Final, Self, TYPE_CHECKING
 
@@ -213,12 +213,6 @@ def draw_proof(state: tuple[gpu.types.GPUTexture, tuple[tuple[gpu.types.GPUTextu
             return
 
 
-def destined(addon: Addon, scene: bpy.types.Scene, /) -> Mapping[str, str]:
-    """Returns the scene's destination as the settings of a still export."""
-    held = addon.log.to_option(DESTINATION.read(addon, scene))
-    return held.map(lambda chosen: {"display": chosen.display or scene.display_settings.display_device, "depth": chosen.depth}).default_value({})
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Destination", "SoftProof", "destined"]
+__all__ = ["Destination", "SoftProof"]
