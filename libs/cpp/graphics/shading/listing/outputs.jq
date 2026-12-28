@@ -30,60 +30,13 @@ def facts($read): ($read | .digest = $ARGS.named.interface) as $book
             $name, title: ($name | sub("^[a-z]+_"; "") | titled), meaning: .notes.meaning[0], family: ($book.homes[$name] | family($book)), flags: (if .flags then true else null end), cases: (.cases | stated_cases)} | present))
     } + (($ARGS.named.exports | split(" ")) as $exports | if $exports == [] then {} else interface($book; $exports; []; ["field_kind"]) end) + required($book; extended($book));
 
-# --- [SCHEMA]
-
-def reference: {"$ref": "#/$defs/\(.)"};
-
-def number($member): {type: (if $member.scalar // "float32" == "float32" then "number" else "integer" end), minimum: $member.least, maximum: $member.most} | present;
-
-def lanes($member): number($member) as $number | if $member.lanes == 1 and $member.count == null then $number
-    else {type: "array", items: (if $member.count == null or $member.lanes == 1 then $number else {anyOf: [$number, lanes($member | .count = null)]} end), minItems: (if $member.count == null then $member.lanes else 0 end), maxItems: ($member.lanes * ($member.count // 1))} end;
-
-def answers($member): {type: "array", items: {type: "array", prefixItems: [{type: "number"}, lanes($member)], minItems: 2, maxItems: 2}};
-
-def followed($member): {type: "object", properties: {
-    field: {anyOf: [{type: "string", description: "Name of a field the look states under fields"}, {type: "object", properties: {stage: {type: "string"}}}]},
-    lane: {enum: ["x", "y", "z", "w", "each", "luminance"]}, knots: answers($member), value: lanes($member), blend: {type: "string"}, measure: {type: "string"}, reach: {type: "string"}, follows: {type: "boolean"}, extent: {type: "array", items: {type: "number"}, minItems: 2, maxItems: 2}}, additionalProperties: false};
-
-def allowed($book): . as $member
-    | if .kind == "part" and .count == null or (.pointer and .count == 1) then .part | reference
-      elif .kind | IN("rows", "part") then [$book.fields[.part][]] as $only
-          | (.part | reference | if $only | length != 1 then . else {anyOf: [., (if $only[0].kind | IN("entry", "surface") then {type: "string", description: "A row of names of one character each"} else empty end), {type: "number", description: $only[0].title}]} end) as $entry
-          | {anyOf: [{type: "array", items: $entry, maxItems: .count} | present, {type: "object", additionalProperties: {anyOf: [$entry, {type: "null"}]}}]}
-      elif .kind == "field" then followed({lanes: 1}).properties.field
-      elif .kind == "picture" then {anyOf: [{type: "string", description: "Path of the picture"}, (select($book.records[$member.type].notes.slot != null) | followed({lanes: 4}))]}
-      elif .kind == "choice" then {enum: (.cases | map(.name))} | if $member.flags then {anyOf: [., {type: "array", items: .}]} else . end
-      elif .kind == "response" then {anyOf: [lanes($member), answers($member), {type: "object", properties: {knots: answers($member), blend: {type: "string"}, measure: {type: "string"}}, additionalProperties: false}]}
-      elif .kind | IN("entry", "surface", "word") then {anyOf: [lanes($member), {type: "string", description: {entry: "Name of an entry of \($member.part)", surface: "Name of a surface", word: "A word other lists join it by"}[.kind]}]}
-      else {anyOf: [lanes($member), (($book.constants[.type] // {} | keys) | if . == [] then empty else {enum: .} end), followed($member), {type: "object", patternProperties: {"^\\[[0-9]+\\]$": true}, additionalProperties: false},
-          (select($member.lanes > 1 and $member.count == null) | {type: "array", items: {anyOf: [number($member), followed($member | .lanes = 1)]}, minItems: $member.lanes, maxItems: $member.lanes})]} end
-    | . + ($member | {title, description: .meaning} | present);
-
-def schema: . as $book
-    | ($book.fields | keys_unsorted) as $records
-    | {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        type: "object",
-        properties: ({"$schema": {type: "string"}, synonyms: {type: "object", additionalProperties: {type: "array", items: {type: "string"}}}} + (claimed | map({key: ., value: {type: "object"}}) | from_entries)
-            + ($records | map({key: ., value: {type: "object", additionalProperties: reference}}) | from_entries)),
-        additionalProperties: false,
-        "$defs": ($records | map(. as $record | {enum: (($book.documents[.] // {} | keys_unsorted) + ($book.constants[.] // {} | keys))} as $names | {key: ., value: {
-            anyOf: [$names, {
-                type: "object",
-                properties: ({base: $names, fields: {type: "object", additionalProperties: {type: "object"}}, name: {type: "string"}, title: {type: "string"}, family: {type: "string"}, synonyms: {type: "array", items: {type: "string"}}, source: {type: "string", description: "Where a measured value comes from"}}
-                    + ($book.fields[$record] | with_entries(select((.value.supplied | not) and .key != "name")) | map_values(allowed($book)))),
-                additionalProperties: false
-            }]
-        }}) | from_entries)
-    };
-
 # --- [LOOKS_AS_CODE]
 
 def steps: [scan("\\w+|\\[\\d+\\]") | if startswith("[") then .[1:-1] | tonumber else . end];
 
 def shipped(made): (.symbolic = true) as $book | looks($book; .record as $record | .name | IN($book.chosen[$record][]?);
-    .record as $record | "\($record | ascii_downcase)_\(.name)" as $symbol | preset | if [.. | objects | .follows?, .responses?, .pictures? | values] == [] and all($book.fields[$record][]; .pointer | not) then . + {$book, $record, $symbol} | made
-        else "\($symbol) follows a field, or holds a picture or a pointer, so no constant states it\n" | stderr | empty end);
+    .record as $record | "\($record | ascii_downcase)_\(.name)" as $symbol | preset | if [.. | objects | .follows?, .responses?, .pictures?, .measured? | values] == [] and all($book.fields[$record][]; .pointer | not) then . + {$book, $record, $symbol} | made
+        else "\($symbol) follows a field, or holds a picture, a pointer or a path, so no constant states it\n" | stderr | empty end);
 
 def assigned($book; $record; literal): def reached: reduce (.[] | strings) as $step ({part: $record}; $book.fields[.part][$step]);
     (.values | to_entries[] | (.key | steps) as $path | ($path | reached) as $member | .value
@@ -168,5 +121,5 @@ def dense: .values |= with_entries(if .value | type == "object" then .value |= .
 
 # --- [ENTRY_POINTS] ----------------------------------------------------------------------
 
-$ARGS.named.output as $output | if $output == "measured" then filled | del(.state) | .records[].presets[] |= dense else book($ARGS.named; IN($output; "facts", "schema") and joined; claimed) as $book
-    | if $output == "schema" then $book | schema elif $output == "constants" then $book | constants elif $output == "limits" then $book | limits elif $output == "swift" then $book | swift else facts($book) end end
+$ARGS.named.output as $output | if $output == "measured" then filled | del(.state) | .records[].presets[] |= dense else book($ARGS.named; $output == "facts" and joined; claimed) as $book
+    | if $output == "constants" then $book | constants elif $output == "limits" then $book | limits elif $output == "swift" then $book | swift else facts($book) end end
