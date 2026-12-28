@@ -12,6 +12,7 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+import threading
 from typing import Final, Self
 
 import anyio
@@ -106,9 +107,10 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
                 return sent
 
     async def sent(self, files: Mapping[str, bytes | Path], work: tuple[Work, ...], /) -> Outcome[tuple[Worker, Mapping[Path, tuple[str, ...]]]]:
-        """Draws windows sharing the files that form their surface and keeps each as it is done, with what refused the rest by their folder."""
+        """Draws windows sharing the files that form their surface and keeps each as it is done, with what refused the rest by their folder. A drawing given up ends its machine with it."""
         jobs = {f"jobs/{at:03}/{name}": content for at, held in enumerate(work) for name, content in (("job.json", msgspec.json.encode(held.job)), *held.maps.items())}
         request = {REQUEST: msgspec.json.encode(drawing_code()), **files, **jobs}
+        stopped = threading.Event()
         here = (str(Path(sys.executable).with_name("mahak")), "draw", *(("--blender", str(self.blender)) if self.blender is not None else ()))
 
         def exchanged() -> Outcome[tuple[Worker, Mapping[Path, tuple[str, ...]]]]:
@@ -130,10 +132,13 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
                     case _:
                         return faults
 
-            done = run_with_files(("mahak", "draw") if self.words else here, request, received, command=self.words, scratch=self.folder)
+            done = run_with_files(("mahak", "draw") if self.words else here, request, received, command=self.words, scratch=self.folder, stopped=stopped)
             return done.map_error(told).bind(lambda _: Ok((workers[0], refused)) if workers else Error(Fault.of(Reason.ABSENT, "the drawing machine", member="answer")))
 
-        return await to_thread.run_sync(exchanged, limiter=self.limiter)
+        try:
+            return await to_thread.run_sync(exchanged, abandon_on_cancel=True, limiter=self.limiter)
+        finally:
+            stopped.set()
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
