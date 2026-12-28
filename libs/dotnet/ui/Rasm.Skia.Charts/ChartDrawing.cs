@@ -132,7 +132,8 @@ internal sealed class ChartDrawing {
     private bool HasAxes
         => _layers.IsEmpty || _layers.Exists(layer => layer.Series.Placement.Match(
             Some: static placement => placement.Measured,
-            None: () => layer.Series.Marks.Current.IsSome || _chart.Plane.IsSome || Seq(_chart.X, _chart.Y, layer.Series.X, layer.Series.Y).Exists(static fit => fit is not null)));
+            None: () => layer.Series.Marks.Current.IsSome || _chart.Plane.IsSome || Seq(_chart.X, _chart.Y, layer.Series.X, layer.Series.Y).Exists(static fit => fit is not null)
+                || _chart.Tools.Exists(static tool => tool is Interaction.Navigate { Plane: { Value.IsSome: true } or { Default.IsSome: true } })));
 
     private StyleSheet Rules => _color.Map(static color => color.Rules).IfNone(StyleSheet.Empty);
 
@@ -444,7 +445,7 @@ internal sealed class ChartDrawing {
     // --- [DESCRIPTION]
 
     internal Seq<(Series Series, SeriesSummary Summary, Seq<TabularDatum> Rows)> Table
-        => _shown.Map(layer => (layer.Series,
+        => _shown.Map(layer => (layer.Series with { Unit = layer.Series.Unit || layer.Plane.Dimension(PhysicalAxis.Vertical).Bind(static axis => axis.Unit) },
             layer.Marks.Traced.IsSome ? Statistics(layer) : Statistics(layer) with {
                 Distribution = FiveNumberSummary.Of(Samples.Immutable([.. layer.Marks.Observations.Choose(static held => held.Value).Map(static value => (float)value)])).ToOption(),
             },
