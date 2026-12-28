@@ -85,7 +85,7 @@ internal sealed class GraphicScene : IDisposable {
     }
 }
 
-internal sealed class GraphicDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, Rectangle, Fin<Unit>>>> picture) {
+file sealed class GraphicDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, Rectangle, Fin<Unit>>>> picture) {
     private const float ModeWidth = -1f;
 
     // --- [COMMANDS]
@@ -143,8 +143,8 @@ internal sealed class GraphicDrawing(Func<DisplayImage, IO<Func<DisplayPipeline,
 
     private static IO<Func<DisplayPipeline, Fin<Unit>>> Geometry(Graphic.Geometry drawn)
         => drawn.Finish switch {
-            Color color => Wired(drawn, new DisplayPen { Color = color }),
-            DisplayPen pen => Wired(drawn, pen),
+            Color color => Wireframe(drawn, new DisplayPen { Color = color }),
+            DisplayPen pen => Wireframe(drawn, pen),
             DisplayMaterial material => Batch(drawn.Shapes, piece => piece is Mesh mesh && !drawn.Faces.IsEmpty
                 ? IO.lift(drawn.Faces.Traverse(face => Conversions.Within(face.Index, mesh.Faces.Count)).As()).Bind(_ => {
                     int[] faces = [.. drawn.Faces.Map(static face => face.Index)];
@@ -192,7 +192,7 @@ internal sealed class GraphicDrawing(Func<DisplayImage, IO<Func<DisplayPipeline,
 
     // --- [STROKES]
 
-    private static IO<Func<DisplayPipeline, Fin<Unit>>> Wired(Graphic.Geometry drawn, DisplayPen pen)
+    private static IO<Func<DisplayPipeline, Fin<Unit>>> Wireframe(Graphic.Geometry drawn, DisplayPen pen)
         => Batch(drawn.Shapes, piece => piece.DuplicateFaces(drawn.Faces).Bind(part => Wires(part, pen, drawn)));
 
     private static IO<Func<DisplayPipeline, Fin<Unit>>> Wires(GeometryBase piece, DisplayPen pen, Graphic.Geometry drawn) {

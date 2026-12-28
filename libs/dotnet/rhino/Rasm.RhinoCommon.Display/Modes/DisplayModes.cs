@@ -106,9 +106,9 @@ public static class DisplayModes {
     // --- [READS]
 
     [Description("Everything a mode looks like, as it stands in Rhino now or as Rhino ships it")]
-    public static IO<ViewportStyle> Style(Guid mode, bool shipped = false) => ModeStore.With(mode, shipped, ViewportStyle.Read);
+    public static IO<ViewportStyle> Style(Guid mode, bool builtIn = false) => ModeStore.With(mode, builtIn, ViewportStyle.Read);
 
-    public static IO<HashMap<ModeKey, string>> Rows(Guid mode, bool shipped = false) => ModeStore.With(mode, shipped, ModeStore.Rows).Map(static table => table.Rows);
+    public static IO<HashMap<ModeKey, string>> Rows(Guid mode, bool builtIn = false) => ModeStore.With(mode, builtIn, ModeStore.Rows).Map(static table => table.Rows);
 
     public static IO<DisplayModeDefinition> Definition(Guid mode)
         => With(mode, static draft => from rows in ModeStore.Rows(draft) from style in ModeStore.Style(draft) select (Rows: rows, Style: style))

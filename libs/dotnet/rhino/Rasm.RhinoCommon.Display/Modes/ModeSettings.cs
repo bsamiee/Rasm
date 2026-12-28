@@ -26,7 +26,7 @@ internal static class ModeSettings {
     private const string Lighting = "Lighting";
     private const string Objects = "Objects";
 
-    private static readonly HashMap<ModeKey, ModeValue> s_unrowed = HashMap<ModeKey, ModeValue>();
+    private static readonly HashMap<ModeKey, ModeValue> s_emptyRows = HashMap<ModeKey, ModeValue>();
 
     private static readonly Seq<(PointStyle Style, int Stored)> s_gripStyles = [
         (PointStyle.ControlPoint, 100), (PointStyle.ActivePoint, 101), (PointStyle.RoundControlPoint, 102), (PointStyle.RoundActivePoint, 103), (PointStyle.DiamondControlPoint, 104),
@@ -47,7 +47,7 @@ internal static class ModeSettings {
             static (style, attributes, _) => style with { Background = ViewportBackground.Read(attributes) with { Renderer = style.Background.Renderer } },
             static (change, attributes) => {
                 change.Background.Apply(attributes);
-                return s_unrowed;
+                return s_emptyRows;
             }),
         Row(static style => style.Background.Picture, new ModeKey(View, "BackgroundBitmap"), static text => Optional(text).Filter(static path => path.Length > 0),
             static path => new ModeValue.Packaged(path)),
@@ -385,7 +385,7 @@ internal static class ModeSettings {
     internal static Fin<HashMap<ModeKey, ModeValue>> Write(DisplayPipelineAttributes attributes, ViewportStyle change)
         => from placed in Fault.Unless(change.Changes().Rows.ForAll(static row => s_settings.Exists(setting => row.Key.Within(setting.Field)) || s_unstored.Exists(row.Key.Within)),
                RhinoReason.Unsupported, change)
-           from rows in s_settings.FoldM(s_unrowed, (rows, setting) => setting.Write(change, attributes).Map(next => ModeValue.Overlaid(rows, next))).As()
+           from rows in s_settings.FoldM(s_emptyRows, (rows, setting) => setting.Write(change, attributes).Map(next => ModeValue.Overlaid(rows, next))).As()
            select rows;
 
     // --- [KINDS]
@@ -397,7 +397,7 @@ internal static class ModeSettings {
         Func<DisplayPipelineAttributes, T, Fin<HashMap<ModeKey, ModeValue>>> write) where T : notnull
         => new(field.Key,
             (style, attributes, rows) => field.Write.Map(set => set(style, read(attributes, rows)).ThrowIfFail()).IfNone(style),
-            (change, attributes) => field.Read(change).Flatten().Map(value => write(attributes, value)).IfNone(s_unrowed));
+            (change, attributes) => field.Read(change).Flatten().Map(value => write(attributes, value)).IfNone(s_emptyRows));
 
     private static ModeSetting Limited<T>(Property<ViewportStyle, Option<T>> field, Seq<T> values, ModeSetting setting) where T : notnull
         => setting with {
@@ -412,7 +412,7 @@ internal static class ModeSettings {
 
     private static ModeSetting Constant<T>(Key line, Expression<Func<ViewportLineStyle, Option<T>>> member, T value) where T : notnull {
         Property<ViewportStyle, Option<T>> field = Property.Of<ViewportStyle, Option<T>>(line, Property.Keyed(member));
-        return Limited(field, [value], Of(field, (_, _) => Some(value), static (_, _) => s_unrowed)) with { Constant = true };
+        return Limited(field, [value], Of(field, (_, _) => Some(value), static (_, _) => s_emptyRows)) with { Constant = true };
     }
 
     // --- [HOST_MEMBERS]
@@ -420,7 +420,7 @@ internal static class ModeSettings {
     private static ModeSetting Host<T>(Expression<Func<ViewportStyle, Option<T>>> field, Func<DisplayPipelineAttributes, Option<T>> read, Action<DisplayPipelineAttributes, T> write) where T : notnull
         => Of(Property.Of(field), (attributes, _) => read(attributes), (attributes, value) => {
             write(attributes, value);
-            return s_unrowed;
+            return s_emptyRows;
         });
 
     private static (Func<DisplayPipelineAttributes, T> Read, Action<DisplayPipelineAttributes, T> Write) Opened<T>(Expression<Func<DisplayPipelineAttributes, T>> member) {

@@ -27,12 +27,12 @@ internal static class ModeStore {
     internal static IO<Option<ModeTable>> Existing(Guid id)
         => DisplayModes.With(id, Rows).Map(Some) | @catch(static error => error.Only(RhinoReason.Missing), IO.pure(Option<ModeTable>.None));
 
-    internal static IO<T> With<T>(Guid id, bool shipped, Func<DisplayModeDescription, IO<T>> body) => DisplayModes.With(id, draft => (shipped ? Shipped(draft) : unitIO) >> body(draft));
+    internal static IO<T> With<T>(Guid id, bool builtIn, Func<DisplayModeDescription, IO<T>> body) => DisplayModes.With(id, draft => (builtIn ? LoadBuiltIn(draft) : unitIO) >> body(draft));
 
-    private static IO<Unit> Shipped(DisplayModeDescription draft) => IO.lift(() => Write(draft, builtIn: true));
+    private static IO<Unit> LoadBuiltIn(DisplayModeDescription draft) => IO.lift(() => Write(draft, builtIn: true));
 
     private static IO<T> Based<T>(Guid id, bool registered, Func<DisplayModeDescription, IO<T>> body)
-        => DisplayModes.With(id, draft => (registered || !Native.Available ? unitIO : Shipped(draft) | @catch(static error => error.Only(RhinoReason.Missing), unitIO)) >> body(draft));
+        => DisplayModes.With(id, draft => (registered || !Native.Available ? unitIO : LoadBuiltIn(draft) | @catch(static error => error.Only(RhinoReason.Missing), unitIO)) >> body(draft));
 
     internal static IO<ModeTable> Rows(DisplayModeDescription draft)
         => (Native.Available
@@ -157,7 +157,7 @@ internal static class ModeStore {
 
     // --- [UPDATES]
 
-    internal static IO<Option<Guid>> Restore(Guid id) => With(id, shipped: true, Publish);
+    internal static IO<Option<Guid>> Restore(Guid id) => With(id, builtIn: true, Publish);
 
     internal static IO<Option<Guid>> Edit(Guid id, ViewportStyle style, HashMap<ModeKey, string> rows, Seq<Step<DisplayModeDescription>> steps) {
         return (style.IsEmpty && rows.IsEmpty && steps.IsEmpty, Native.Available) switch {

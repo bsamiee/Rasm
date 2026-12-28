@@ -179,20 +179,20 @@ internal sealed record ModePatch(ModeTable Table, HashMap<ModeKey, ModeValue> Ke
     internal ModePatch WithoutRegistration
         => new(Table.Unregistered, Keys.Filter(static (key, _) => !key.IsRegistration));
 
-    public static Fin<ModePatch> Of(HashMap<ModeKey, ModeValue> keys, Option<ModeTable> current = default, Option<FolderPath> package = default) {
+    internal static Fin<ModePatch> Of(HashMap<ModeKey, ModeValue> keys, Option<ModeTable> current = default, Option<FolderPath> package = default) {
         HashMap<ModeKey, ModeValue> stated = keys.Map((key, value) => value.Over((ModeValue)
             current.Bind(held => held.Rows.Find(key)).Bind(ModeValue.Number<int>).IfNone(0)));
         return toSeq<(ModeKey Key, ModeValue Value)>(stated).Traverse(row => row.Value.Formatted(package).Map(text => (row.Key, text))).As()
             .Map(rows => new ModePatch(new ModeTable(toHashMap(rows)), stated));
     }
 
-    public ModePatch Applying(ModeTable current, ModeTable target)
+    internal ModePatch Applying(ModeTable current, ModeTable target)
         => new(target, Keys.Filter((key, _) => target.Rows.Find(key) != current.Rows.Find(key))
             .AddOrUpdateRange(Seq(ModeKey.PipelineId, ModeKey.DerivedFrom).Choose(key =>
                 Conversions.Present(target.Rows.Find(key) != current.Rows.Find(key), key)
                     .Bind(held => target.Rows.Find(held).Bind(parseGuid).Map(id => (held, (ModeValue)id))))));
 
-    public Fin<Unit> Verify(Guid id, ModeTable live)
+    internal Fin<Unit> Verify(Guid id, ModeTable live)
         => toSeq(Keys.Filter((key, value) => !Table.Rows.Find(key).Exists(text => live.Rows.Find(key).Exists(held => value.Holds(held, text)))).Keys).Strict() switch {
             { IsEmpty: true } => unit,
             var rejected => Fault.Of(RhinoReason.Declined, (id, Keys: rejected)),
