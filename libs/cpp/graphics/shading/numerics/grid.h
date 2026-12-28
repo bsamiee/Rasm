@@ -29,8 +29,6 @@ struct Grid {
 
     auto steepness() const -> float3 { return metal::select(float3(0.0F), 1.0F / (spacing * spacing), cells > 1); }
 
-    auto diffusing(const float rate, const float interval) const -> float { return metal::min(rate, 0.5F / (interval * metal::dot(steepness(), 1.0F))); }
-
     auto holds(const int3 cell) const -> bool { return metal::all(cell >= 0 && cell < cells); }
 
     auto wrapped(const int3 cell) const -> int3 { return metal::select(cell, cell - cells * int3(metal::floor((float3(cell) + 0.5F) / float3(cells))), joined); }
@@ -105,14 +103,6 @@ template <typename Value>
 template <typename Read>
 static inline auto volume_slope(const float3 spacing, const Read read) -> float3 {
     return along_axes([&](const uint axis) { return read(axis_unit(axis)) - read(-axis_unit(axis)); }) / (2.0F * spacing);
-}
-
-template <typename Read>
-static inline auto laplacian(const Grid grid, const Read read) {
-    const auto center = read(int3(0));
-    const float3 steepness = grid.steepness();
-    const auto along = [&](const uint axis) { return steepness[axis] * (read(axis_unit(axis)) + read(-axis_unit(axis)) - 2.0F * center); };
-    return along(0U) + along(1U) + along(2U);
 }
 
 #endif

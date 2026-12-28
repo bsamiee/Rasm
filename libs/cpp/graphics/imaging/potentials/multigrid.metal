@@ -62,15 +62,25 @@ inline auto grid_over(const multigrid_box box, const Cells cells) -> Grid {
     return {count, float3(0.0F), float3(box.size) / float3(count), holds(box.open, 0U), holds(box.open, 3U), holds(box.joined, 0U)};
 }
 
+template <typename Value>
+inline auto lanes(const float4 value) -> Value {
+    if constexpr (metal::is_same_v<Value, float>) {
+        return value.r;
+    } else {
+        return value;
+    }
+}
+
+template <typename Value>
 struct Conductance {
     Grid grid;
     int3 cell;
     float3 below;
     float3 above;
-    float drain;
+    Value drain;
 
     template <typename Openness>
-    static auto between(const Grid grid, const int3 cell, const float drain, const Openness openness) -> Conductance {
+    [[gnu::always_inline]] static auto between(const Grid grid, const int3 cell, const Value drain, const Openness openness) -> Conductance {
         constexpr float half_cell = 2.0F;
         const float4 own = openness(uint3(cell));
         const auto beyond = [&](const uint axis) { return grid.beside(cell, axis_unit(axis), own.w, [&](const int3 next) { return openness(uint3(next))[axis]; }); };
@@ -82,32 +92,34 @@ struct Conductance {
     }
 
     template <typename Cells>
-    static auto of(const Grid grid, const int3 cell, const Cells faces, const Cells drains) -> Conductance {
-        const float drain = metal::is_null_texture(drains) ? 0.0F : layered(drains).read(uint3(cell)).r;
+    [[gnu::always_inline]] static auto of(const Grid grid, const int3 cell, const Cells faces, const Cells drains) -> Conductance {
+        const Value drain = metal::is_null_texture(drains) ? Value(0.0F) : lanes<Value>(layered(drains).read(uint3(cell)));
         return between(grid, cell, drain, [&](const uint3 at) { return metal::is_null_texture(faces) ? float4(1.0F) : layered(faces).read(at); });
     }
 
-    auto total() const -> float { return metal::dot(below + above, 1.0F) + drain; }
+    auto total() const -> Value { return metal::dot(below + above, 1.0F) + drain; }
 
     template <typename Read>
-    auto gathered(const Read read) const -> float {
-        const auto side = [&](const float share, const int3 step) { return share > 0.0F ? share * grid.beside(cell, step, 0.0F, read) : 0.0F; };
-        return metal::dot(along_axes([&](const uint axis) { return side(below[axis], -axis_unit(axis)) + side(above[axis], axis_unit(axis)); }), 1.0F);
+    auto gathered(const Read read) const -> Value {
+        const auto side = [&](const float share, const int3 step) { return share > 0.0F ? share * grid.beside(cell, step, Value(0.0F), read) : Value(0.0F); };
+        const auto along = [&](const uint axis) { return side(below[axis], -axis_unit(axis)) + side(above[axis], axis_unit(axis)); };
+        return along(0U) + along(1U) + along(2U);
     }
 
     template <typename Read>
-    auto balanced(const float source, const Read read) const -> float {
+    auto balanced(const Value source, const Read read) const -> Value {
         return safe_div(gathered(read) - source, total());
     }
 };
 
+template <typename Value>
 struct Bottom_cell {
     float3 below;
     float3 above;
     ushort3 before;
     ushort3 after;
-    float source;
-    float share;
+    Value source;
+    Value share;
     float drain;
     uint parity;
 
@@ -115,26 +127,26 @@ struct Bottom_cell {
     static auto of(const Grid grid, const uint index, const Cells source, const Cells faces, const Cells drains) -> Bottom_cell {
         const int3 size = grid.cells;
         const int3 cell = int3(cell_of(index, uint3(size)));
-        const Conductance conductance = Conductance::of(grid, cell, faces, drains);
-        const float share = safe_div(1.0F, conductance.total());
+        const Conductance<Value> conductance = Conductance<Value>::of(grid, cell, faces, drains);
+        const Value share = safe_div(Value(1.0F), conductance.total());
         const auto beside = [&](const uint axis, const int way) { return grid.beside(cell, way * axis_unit(axis), -1, [&](const int3 next) { return next.x + size.x * (next.y + size.y * next.z); }); };
         const int3 before = along_axes([&](const uint axis) { return beside(axis, -1); });
         const int3 after = along_axes([&](const uint axis) { return beside(axis, 1); });
         return {
-            .below = metal::select(float3(0.0F), share * conductance.below, before >= 0),
-            .above = metal::select(float3(0.0F), share * conductance.above, after >= 0),
+            .below = metal::select(float3(0.0F), conductance.below, before >= 0),
+            .above = metal::select(float3(0.0F), conductance.above, after >= 0),
             .before = ushort3(metal::max(before, 0)),
             .after = ushort3(metal::max(after, 0)),
-            .source = layered(source).read(uint3(cell)).r,
+            .source = lanes<Value>(layered(source).read(uint3(cell))),
             .share = share,
-            .drain = conductance.drain,
+            .drain = float4(conductance.drain).r,
             .parity = uint(cell.x + cell.y + cell.z) & 1U
         };
     }
 
-    auto balanced(const threadgroup float* const values, const float surplus) const -> float {
-        const auto held = [&](const ushort3 at) { return float3(values[at.x], values[at.y], values[at.z]); };
-        return metal::dot(below, held(before)) + metal::dot(above, held(after)) - share * (source - surplus);
+    auto balanced(const threadgroup Value* const values, const float surplus) const -> Value {
+        const auto along = [&](const uint axis) { return below[axis] * values[before[axis]] + above[axis] * values[after[axis]]; };
+        return share * (along(0U) + along(1U) + along(2U) - (source - surplus));
     }
 };
 
@@ -144,7 +156,7 @@ struct Bottom_cell {
 
 // --- [MULTIGRID]
 
-template <typename Space>
+template <typename Space, typename Value>
 [[kernel]] void relax(decltype(Space::template Cells<metal::access::read_write>::held) solution [[texture(0)]],
     const decltype(Space::template Cells<metal::access::read>::held) source [[texture(1)]],
     const decltype(Space::template Cells<metal::access::read>::held) faces [[texture(2)]],
@@ -159,13 +171,13 @@ template <typename Space>
     const float3 ratio = grid.spacing / below.spacing;
     const auto correction = [&](const int3 at) {
         const float3 place = (float3(at) + 0.5F) * ratio;
-        return layered(coarse).sample(grid_linear, below.coordinate(place)).r * below.fallen(place);
+        return lanes<Value>(layered(coarse).sample(grid_linear, below.coordinate(place))) * below.fallen(place);
     };
-    const auto guess = [&](const int3 at) { return (multigrid_blank != 0U ? 0.0F : stored.read(uint3(at)).r) + (multigrid_corrected != 0U ? correction(at) : 0.0F); };
-    cell.x < grid.cells.x ? stored.write(float4(Conductance::of(grid, cell, faces, drains).balanced(layered(source).read(uint3(cell)).r, guess)), uint3(cell)) : void();
+    const auto guess = [&](const int3 at) { return (multigrid_blank != 0U ? Value(0.0F) : lanes<Value>(stored.read(uint3(at)))) + (multigrid_corrected != 0U ? correction(at) : Value(0.0F)); };
+    cell.x < grid.cells.x ? stored.write(float4(Conductance<Value>::of(grid, cell, faces, drains).balanced(lanes<Value>(layered(source).read(uint3(cell))), guess)), uint3(cell)) : void();
 }
 
-template <typename Space>
+template <typename Space, typename Value>
 [[kernel]] void restricted(decltype(Space::template Cells<metal::access::write>::held) coarse [[texture(0)]],
     const decltype(Space::template Cells<metal::access::read>::held) solution [[texture(1)]],
     const decltype(Space::template Cells<metal::access::read>::held) source [[texture(2)]],
@@ -177,12 +189,12 @@ template <typename Space>
     const Grid grid = grid_over(box, wanted);
     const auto remaining = [&](const uint3 at) {
         const auto left = [&] {
-            const Conductance conductance = Conductance::of(grid, int3(at), faces, drains);
-            const auto stored = [&](const int3 beside) { return layered(solution).read(uint3(beside)).r; };
-            return conductance.total() > 0.0F ? wanted.read(at).r - conductance.gathered(stored) + conductance.total() * stored(int3(at)) : 0.0F;
+            const Conductance<Value> conductance = Conductance<Value>::of(grid, int3(at), faces, drains);
+            const auto stored = [&](const int3 beside) { return lanes<Value>(layered(solution).read(uint3(beside))); };
+            return metal::select(Value(0.0F), lanes<Value>(wanted.read(at)) + conductance.total() * stored(int3(at)) - conductance.gathered(stored), conductance.total() > 0.0F);
         };
         const bool even = ((at.x + at.y + at.z) & 1U) == 0U;
-        return even ? left() : 0.0F;
+        return even ? left() : Value(0.0F);
     };
     layered(coarse).write(float4(block_mean<3U>(Blocks::between(wanted, layered(coarse)), index, remaining)), index);
 }
@@ -193,14 +205,14 @@ template <typename Space>
     const decltype(Space::template Cells<metal::access::read>::held) faces [[texture(2)]],
     const decltype(Space::template Cells<metal::access::read>::held) drains [[texture(3)]]) {
     const uint3 index = grid_index();
-    const Blocks blocks = Blocks::between(layered(faces), layered(coarse));
+    const Blocks blocks = metal::is_null_texture(faces) ? Blocks::between(layered(drains), layered(pooled)) : Blocks::between(layered(faces), layered(coarse));
     const auto opened = [&](const uint axis) { return block_mean<3U>(blocks.face(axis), index, [&](const uint3 at) { return layered(faces).read(at)[axis]; }); };
-    layered(coarse).write(float4(along_axes(opened), block_mean<3U>(blocks, index, [&](const uint3 at) { return layered(faces).read(at).w; })), index);
-    metal::is_null_texture(pooled) ? void() : layered(pooled).write(float4(block_mean<3U>(blocks, index, [&](const uint3 at) { return layered(drains).read(at).r; })), index);
+    metal::is_null_texture(coarse) ? void() : layered(coarse).write(float4(along_axes(opened), block_mean<3U>(blocks, index, [&](const uint3 at) { return layered(faces).read(at).w; })), index);
+    metal::is_null_texture(pooled) ? void() : layered(pooled).write(float4(block_mean<3U>(blocks, index, [&](const uint3 at) { return layered(drains).read(at); })), index);
 }
 
-template <typename Space>
-[[kernel, required_threads_per_threadgroup(multigrid_bottom_lanes, 1, 1)]] void settled(decltype(Space::template Cells<metal::access::write>::held) solution [[texture(0)]],
+template <typename Space, typename Value>
+[[kernel, required_threads_per_threadgroup(multigrid_bottom_lanes, 1, 1)]] void settled(decltype(Space::template Cells<metal::access::read_write>::held) solution [[texture(0)]],
     const decltype(Space::template Cells<metal::access::read>::held) source [[texture(1)]],
     const decltype(Space::template Cells<metal::access::read>::held) faces [[texture(2)]],
     const decltype(Space::template Cells<metal::access::read>::held) drains [[texture(3)]],
@@ -208,7 +220,7 @@ template <typename Space>
     const uint lane [[thread_index_in_threadgroup]],
     const uint part [[simdgroup_index_in_threadgroup]],
     const uint parts [[simdgroups_per_threadgroup]]) {
-    threadgroup float values[multigrid_bottom_cells];
+    threadgroup Value values[multigrid_bottom_cells];
     threadgroup float3 subtotals[group_threads / 32U];
     threadgroup float3 whole;
     constexpr uint turns = multigrid_bottom_cells / multigrid_bottom_lanes;
@@ -216,33 +228,37 @@ template <typename Space>
     const Grid grid = grid_over(solve.box, layered(source));
     const uint3 size = uint3(grid.cells);
     const uint count = metal::min(size.x * size.y * size.z, uint(multigrid_bottom_cells));
-    const auto cells = collected<turns>([&](const uint turn) { return Bottom_cell::of(grid, metal::min(lane + turn * multigrid_bottom_lanes, count - 1U), source, faces, drains); });
+    const auto cells = collected<turns>([&](const uint turn) { return Bottom_cell<Value>::of(grid, metal::min(lane + turn * multigrid_bottom_lanes, count - 1U), source, faces, drains); });
     const auto each_own = [&](const auto body) { each_share<turns>(count, worker, [&](const uint index) { body(index, cells[index / multigrid_bottom_lanes]); }); };
-    each_own([&](const uint index, const Bottom_cell) { values[index] = 0.0F; });
+    each_own([&](const uint index, const Bottom_cell<Value>) { values[index] = multigrid_blank != 0U ? Value(0.0F) : lanes<Value>(layered(solution).read(cell_of(index, size))); });
     const float3 own = fold_share<turns>(count, worker, float3(0.0F), [&](const uint index, const float3 summed) {
-        const Bottom_cell cell = cells[index / multigrid_bottom_lanes];
-        const float wet = float(cell.share > 0.0F);
-        return summed + float3(wet * cell.source, wet, cell.drain);
+        const Bottom_cell<Value> cell = cells[index / multigrid_bottom_lanes];
+        const float wet = float(float4(cell.share).r > 0.0F);
+        return summed + float3(wet * float4(cell.source).r, wet, cell.drain);
     });
     const float3 total = group_sum(own, subtotals, whole, {part, parts});
     const float surplus = metal::any(grid.open_below | grid.open_above) || total.z > 0.0F ? 0.0F : safe_div(total.x, total.y);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(Steps<2U * multigrid_most_sweeps>(2U * solve.sweeps), [&](const uint pass) {
-        each_own(
-            [&](const uint index, const Bottom_cell cell) { cell.parity == (pass & 1U) ? void(values[index] = metal::mix(values[index], cell.balanced(values, surplus), solve.relaxation)) : void(); });
+        each_own([&](const uint index, const Bottom_cell<Value> cell) {
+            cell.parity == (pass & 1U) ? void(values[index] = metal::mix(values[index], cell.balanced(values, surplus), solve.relaxation)) : void();
+        });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     });
-    each_own([&](const uint index, const Bottom_cell) { layered(solution).write(float4(values[index]), cell_of(index, size)); });
+    each_own([&](const uint index, const Bottom_cell<Value>) { layered(solution).write(float4(values[index]), cell_of(index, size)); });
 }
 
-INSTANTIATE("imaging_multigrid_relax", kernel, relax, Deep);
-INSTANTIATE("imaging_multigrid_relax_flat", kernel, relax, Flat);
-INSTANTIATE("imaging_multigrid_restrict", kernel, restricted, Deep);
-INSTANTIATE("imaging_multigrid_restrict_flat", kernel, restricted, Flat);
+INSTANTIATE("imaging_multigrid_relax", kernel, relax, Deep, float);
+INSTANTIATE("imaging_multigrid_relax_lanes", kernel, relax, Deep, float4);
+INSTANTIATE("imaging_multigrid_relax_flat", kernel, relax, Flat, float);
+INSTANTIATE("imaging_multigrid_restrict", kernel, restricted, Deep, float);
+INSTANTIATE("imaging_multigrid_restrict_lanes", kernel, restricted, Deep, float4);
+INSTANTIATE("imaging_multigrid_restrict_flat", kernel, restricted, Flat, float);
 INSTANTIATE("imaging_multigrid_faces", kernel, coarsened, Deep);
 INSTANTIATE("imaging_multigrid_faces_flat", kernel, coarsened, Flat);
-INSTANTIATE("imaging_multigrid_bottom", kernel, settled, Deep);
-INSTANTIATE("imaging_multigrid_bottom_flat", kernel, settled, Flat);
+INSTANTIATE("imaging_multigrid_bottom", kernel, settled, Deep, float);
+INSTANTIATE("imaging_multigrid_bottom_lanes", kernel, settled, Deep, float4);
+INSTANTIATE("imaging_multigrid_bottom_flat", kernel, settled, Flat, float);
 
 // --- [STEERING]
 
@@ -275,7 +291,7 @@ static inline auto add_sum(device metal::atomic_float* const sum, const float sh
     constant multigrid_box& box [[buffer(1)]]) {
     const uint3 index = grid_index();
     const auto stored = [&](const int3 beside) { return way.read(uint2(beside.xy)).r; };
-    const Conductance conductance = Conductance::of(grid_over(box, layered(way)), int3(index), faces, drains);
+    const Conductance<float> conductance = Conductance<float>::of(grid_over(box, layered(way)), int3(index), faces, drains);
     const float own = stored(int3(index));
     const float bent = conductance.gathered(stored) - conductance.total() * own;
     curved.write(float4(bent), index.xy);

@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "graphics/scheduling/plan.h"
@@ -60,6 +61,7 @@ public:
         scheduling_resource_kind kind;
         scheduling::Resource faces{};
         scheduling::Resource drains{};
+        scheduling_format format{scheduling_format_r32_float};
     };
 
     struct Equation {
@@ -67,18 +69,20 @@ public:
         scheduling::Resource source;
     };
 
-    Multigrid(scheduling::Plan& plan, const multigrid_box& box, const Level& finest);
+    Multigrid(scheduling::Plan& plan, const multigrid_box& box, const Level& finest, float reach = std::numeric_limits<float>::infinity());
 
     auto solve(scheduling::Plan& plan, const Equation& equation, std::uint32_t cycles) const -> void;
     auto steer(scheduling::Plan& plan, const Equation& equation, std::uint32_t cycles) const -> void;
 
 private:
     auto cycle(scheduling::Plan& plan, const Equation& equation, bool guessed, std::size_t level = 0U) const -> void;
+    auto sweep(scheduling::Plan& plan, const Level& fine, const Equation& equation, bool blank, scheduling::Resource corrected = {}) const -> void;
     auto descend(scheduling::Plan& plan, const Equation& equation, bool guessed, std::size_t level) const -> void;
-    auto settle(scheduling::Plan& plan, const Equation& equation) const -> void;
+    auto settle(scheduling::Plan& plan, const Equation& equation, bool guessed) const -> void;
 
     multigrid_box box_;
     std::vector<Level> levels_;
+    bool local_{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

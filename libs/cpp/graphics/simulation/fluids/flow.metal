@@ -127,9 +127,7 @@ MEANING("Velocity a source gives at a point: held back along its rim, and carryi
     const float3 load = loads.read(index).rgb;
     const float moved = moment.heaviness(loads).yielding(load.xz) / step.air.density;
     const auto toward = [&](const float rate, const float3 wanted) { return -expm1(-rate * step.interval) / step.interval * (wanted - current); };
-    const auto smoothed = [&] { return grid.diffusing(fluid.viscosity, step.interval) * laplacian(grid, [&](const int3 beside) { return moment.flow(place + float3(beside)); }); };
-    const float3 slowed = fluid.viscosity > 0.0F ? smoothed() : float3(0.0F);
-    const float4 own(slowed + confined(moment, fluid.confinement, vorticity, place) + toward(fluid.drag, moment.flow.outside(place).xyz), load.y / step.interval);
+    const float4 own(confined(moment, fluid.confinement, vorticity, place) + toward(fluid.drag, moment.flow.outside(place).xyz), load.y / step.interval);
     const float4 driven = fold_feeds(step, rows, grid, point, flow_followed != 0U, own, [&](const Fed& fed, const float4 summed) {
         const simulation_fluid_source source = fed.feed.source;
         const float active = fed.feed.active;
@@ -164,12 +162,14 @@ MEANING("Velocity a source gives at a point: held back along its rim, and carryi
 }
 
 [[kernel]] void simulation_velocity(metal::texture3d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture3d<float> velocity [[texture(1)]],
-    const metal::texture3d<float> faces [[texture(2)]],
-    const metal::texture3d<float> predicted [[texture(3)]],
-    const metal::texture3d<float> acceleration [[texture(4)]],
-    const metal::texture3d<float, metal::access::read> loads [[texture(5)]],
-    const metal::texture3d<float> walls [[texture(6)]],
+    metal::texture3d<float, metal::access::write> source [[texture(1)]],
+    metal::texture3d<float, metal::access::write> drains [[texture(2)]],
+    const metal::texture3d<float> velocity [[texture(3)]],
+    const metal::texture3d<float> faces [[texture(4)]],
+    const metal::texture3d<float> predicted [[texture(5)]],
+    const metal::texture3d<float> acceleration [[texture(6)]],
+    const metal::texture3d<float, metal::access::read> loads [[texture(7)]],
+    const metal::texture3d<float> walls [[texture(8)]],
     constant simulation_fluid_frame& step [[buffer(0)]],
     const device uchar* const rows [[buffer(1)]]) {
     const uint3 index = grid_index();
@@ -200,9 +200,23 @@ MEANING("Velocity a source gives at a point: held back along its rim, and carryi
             const float speed = metal::length(flow(place) - walls.sample(grid_linear, across).xyz);
             return wall + (driven - wall) / metal::fma(step.interval * resistance, speed, 1.0F);
         };
-        return resistance > 0.0F ? screened() : driven;
+        return float2(resistance > 0.0F ? screened() : driven, fluid.viscosity);
     };
-    output.write(dithered(float4(along_axes(advanced), 0.0F), uint4(index, 0U), step.turn), index);
+    const auto motion = collected<3U>(advanced);
+    const float3 speed = along_axes([&](const uint axis) { return motion[axis].x; });
+    const auto viscous = [&] {
+        const float3 rate = along_axes([&](const uint axis) { return motion[axis].y; });
+        const bool3 closed = index == 0U && !flow.grid.joined && !flow.grid.open_below;
+        const bool3 blocked = metal::is_null_texture(faces) ? bool3(false) : faces.read(index).xyz <= 0.0F;
+        const float3 wall = metal::is_null_texture(walls) ? float3(0.0F) : walls.read(index).xyz;
+        const float3 start = metal::select(metal::select(speed, wall, blocked), float3(0.0F), closed);
+        const float pin = metal::max(1.0F, metal::dot(flow.grid.steepness(), 1.0F)) / FLT_EPSILON;
+        const float3 drain = 1.0F / metal::max(metal::select(step.interval * rate, float3(0.0F), closed || blocked), 1.0F / pin);
+        source.write(float4(-start * drain, 0.0F), index);
+        drains.write(float4(drain, pin), index);
+        output.write(float4(start, 0.0F), index);
+    };
+    metal::is_null_texture(source) ? output.write(dithered(float4(speed, 0.0F), uint4(index, 0U), step.turn), index) : viscous();
 }
 
 // --- [PROJECTION]

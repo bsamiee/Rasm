@@ -100,12 +100,18 @@ struct Transport {
         const metal::texture3d<float, metal::access::read> loads) -> Transport {
         const Moment moment = Moment::of(step, velocity, velocity, faces);
         const float interval = step.interval / float(step.parts);
-        return {fine, moment.flow, moment.heaviness(loads), provisional, pressure, interval, interval * fine.diffusing(step.numbers.fluid.diffusivity, interval)};
+        return {fine, moment.flow, moment.heaviness(loads), provisional, pressure, interval, interval * step.numbers.fluid.diffusivity};
     }
 
     auto position(const float3 place) const -> float3 { return place * float3(flow.grid.cells) / float3(fine.cells); }
 
     auto opened(const int3 cell) const -> bool { return flow.open(position(float3(cell) + 0.5F)) > 0.0F; }
+
+    static auto aperture(const Grid fine, const Flow flow, const float3 place, const uint axis) -> float {
+        const float3 shift = 0.5F * float3(axis_unit(axis));
+        const float3 face = place * float3(flow.grid.cells) / float3(fine.cells);
+        return metal::is_null_texture(flow.faces) ? 1.0F : metal::saturate(flow.faces.sample(grid_linear, flow.grid.coordinate(face + shift))[axis]);
+    }
 
     auto boundary(const int3 cell, const uint axis) const -> Exchange {
         const int3 upper = fine.around(cell);
@@ -116,7 +122,7 @@ struct Transport {
         const auto exchange = [&] {
             const float3 shift = 0.5F * float3(axis_unit(axis));
             const float3 place = position(float3(upper) + 0.5F - shift);
-            const float share = !above || metal::is_null_texture(flow.faces) ? 1.0F : metal::saturate(flow.faces.sample(grid_linear, flow.grid.coordinate(place + shift))[axis]);
+            const float share = above ? aperture(fine, flow, float3(upper) + 0.5F - shift, axis) : 1.0F;
             const auto outlet = [&] {
                 const int3 at = metal::min(metal::max(int3(metal::floor(place - shift)), int3(0)), flow.grid.cells - 1);
                 return provisional.read(uint3(at))[axis] + heaviness.yielding(heaviness.surplus(at)) * 2.0F * pressure.read(uint3(at)).r / flow.grid.spacing[axis];
@@ -368,4 +374,68 @@ struct Standing {
     });
     const Stained arrived = transport.opened(cell) ? load.unpacked(own, filled(index, step.part + 1U)) : Stained{resting(step, fine.center(cell)), float4(0.0F)};
     Records{output, output_color, output_age}.write(arrived, index, 1U, step.turn * step.parts + step.part);
+}
+
+// --- [DIFFUSION]
+
+[[kernel]] void simulation_diffusion(metal::texture3d<float, metal::access::write> amounts [[texture(0)]],
+    metal::texture3d<float, metal::access::write> source [[texture(1)]],
+    metal::texture3d<float, metal::access::write> stains [[texture(2)]],
+    metal::texture3d<float, metal::access::write> stain_source [[texture(3)]],
+    metal::texture3d<float, metal::access::write> weights [[texture(4)]],
+    metal::texture3d<float, metal::access::write> drains [[texture(5)]],
+    const metal::texture3d<float, metal::access::read> matter [[texture(6)]],
+    const metal::texture3d<float, metal::access::read> color [[texture(7)]],
+    const metal::texture3d<float, metal::access::read> age [[texture(8)]],
+    const metal::texture3d<float> faces [[texture(9)]],
+    constant simulation_fluid_frame& step [[buffer(0)]]) {
+    const uint3 index = grid_index();
+    const int3 cell = int3(index);
+    const Grid fine = grid_over(step.domain, matter);
+    const Gas gas = gas_of(step);
+    const Grid coarse = metal::is_null_texture(faces) ? fine : grid_over(step.domain, faces);
+    const Flow flow{coarse, metal::texture3d<float>(), faces, &step.outside};
+    const auto open = [&](const int3 at) { return pictured(faces, fine, float3(at) + 0.5F, float4(1.0F)).w > 0.0F; };
+    const Matter held = Matter::of(matter.read(index));
+    const float volume = gas.volume(held);
+    const float mass = 1.0F / volume;
+    const bool free = open(cell);
+    const auto passing = [&](const uint axis) {
+        const float3 place = float3(cell) + 0.5F - 0.5F * float3(axis_unit(axis));
+        const float across = fine.beside(cell, -axis_unit(axis), mass, [&](const int3 before) {
+            const float neighbor = 1.0F / gas.volume(Matter::of(matter.read(uint3(before))));
+            return open(before) ? 0.5F * (mass + neighbor) : 0.0F;
+        });
+        return across * Transport::aperture(fine, flow, place, axis);
+    };
+    const float4 conductance = free ? float4(along_axes(passing), mass) : float4(0.0F);
+    const float drain = mass / (step.interval * step.numbers.fluid.diffusivity);
+    const float4 shares = held.lanes() * float4(1.0F, 1.0F, volume, 1.0F);
+    const float3 below = metal::select(float3(0.0F), conductance.xyz, fine.open_below && cell == 0);
+    const float3 above = metal::select(float3(0.0F), float3(conductance.w), fine.open_above && cell == fine.cells - 1);
+    const float incoming = 2.0F * metal::dot(below + above, fine.steepness()) * resting(step, fine.center(cell)).excess;
+    amounts.write(shares, index);
+    source.write(-drain * shares - float4(incoming, 0.0F, 0.0F, 0.0F), index);
+    weights.write(conductance, index);
+    drains.write(float4(drain), index);
+    const auto stained = [&] {
+        const float4 stain = volume * Stains{color, age}.read(index);
+        stains.write(stain, index);
+        stain_source.write(-drain * stain, index);
+    };
+    metal::is_null_texture(stains) ? void() : stained();
+}
+
+[[kernel]] void simulation_diffused(metal::texture3d<float, metal::access::write> output [[texture(0)]],
+    metal::texture3d<float, metal::access::write> output_color [[texture(1)]],
+    metal::texture3d<float, metal::access::write> output_age [[texture(2)]],
+    const metal::texture3d<float, metal::access::read> amounts [[texture(3)]],
+    const metal::texture3d<float, metal::access::read> stains [[texture(4)]],
+    const metal::texture3d<float, metal::access::read> drains [[texture(5)]],
+    constant simulation_fluid_frame& step [[buffer(0)]]) {
+    const uint3 index = grid_index();
+    const float mass = drains.read(index).r * (step.interval * step.numbers.fluid.diffusivity);
+    const Matter held = Matter::of(amounts.read(index) * float4(1.0F, 1.0F, mass, 1.0F)).bounded();
+    const float4 stained = metal::is_null_texture(stains) ? float4(0.0F) : metal::max(mass * stains.read(index), 0.0F);
+    Records{output, output_color, output_age}.write({held, stained}, index, 2U, step.turn);
 }
