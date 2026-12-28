@@ -71,10 +71,10 @@ struct Tree_child {
 };
 
 struct Tree_writer {
-    device field_tree* tree;
+    device uchar* bytes;
     constant field_tree& layout;
 
-    auto nodes() const -> device field_tree_node* { return reinterpret_cast<device field_tree_node*>(tree + 1); }
+    auto nodes() const -> device field_tree_node* { return reinterpret_cast<device field_tree_node*>(bytes + sizeof(field_tree)); }
 
     auto leaves() const -> device field_tree_leaf* { return reinterpret_cast<device field_tree_leaf*>(nodes() + layout.node_count); }
 
@@ -185,18 +185,18 @@ struct Painted_order {
 }
 
 [[kernel]] void vector_tree_leaves(
-    const device uint2* const pairs [[buffer(0)]], const device vector_edge* const gathered [[buffer(1)]], device field_tree* const tree [[buffer(2)]], constant field_tree& layout [[buffer(3)]]) {
+    const device uint2* const pairs [[buffer(0)]], const device vector_edge* const gathered [[buffer(1)]], device uchar* const tree [[buffer(2)]], constant field_tree& layout [[buffer(3)]]) {
     const uint index = grid_index().x;
     const auto placed = [&] {
         const vector_edge edge = gathered[pairs[index].y];
         const auto place = [](const packed_float2 at) { return packed_float3(float3(float2(at), 0.0F)); };
         Tree_writer{tree, layout}.leaves()[index] = {place(edge.start), edge.along.x, place(edge.control), edge.along.y, place(edge.end), 0U, edge.half_width, packed_float2(edge.side), field_none};
     };
-    index == 0U ? void(*tree = layout) : void();
+    index == 0U ? void(*reinterpret_cast<device field_tree*>(tree) = layout) : void();
     index < layout.leaf_count ? placed() : void();
 }
 
-[[kernel]] void vector_tree_nodes(device field_tree* const tree [[buffer(0)]], constant field_tree& layout [[buffer(1)]], constant uint& level [[buffer(2)]]) {
+[[kernel]] void vector_tree_nodes(device uchar* const tree [[buffer(0)]], constant field_tree& layout [[buffer(1)]], constant uint& level [[buffer(2)]]) {
     const uint index = grid_index().x;
     const Tree_writer writer{tree, layout};
     const auto held = collected<field_tree_children>([&](const uint lane) { return writer.child(level, field_tree_children * index + lane); });

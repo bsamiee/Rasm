@@ -921,7 +921,10 @@ struct Clip_cover {
         };
         Tile_walk{placed[held.placed].tiles}(held, cross, [](const int, const uint, const int) {});
     };
-    const bool complete = fold(
-        Steps<__builtin_offsetof(vector_room, edges) / sizeof(uint)>(), true, [&](const uint field, const bool fits) { return fits && (&totals.found.placed)[field] <= (&totals.room.placed)[field]; });
-    (complete && index < totals.found.arcs) ? traced() : void();
+    const device vector_room& found = totals.found;
+    const device vector_room& room = totals.room;
+    const bool complete = found.placed <= room.placed && found.curves <= room.curves && found.pieces <= room.pieces && found.arcs <= room.arcs && found.strips <= room.strips
+                          && found.tiles <= room.tiles && found.crowded <= room.crowded && found.row_shapes <= room.row_shapes && found.references <= room.references && found.segments <= room.segments
+                          && found.middles <= room.middles;
+    (complete && index < found.arcs) ? traced() : void();
 }

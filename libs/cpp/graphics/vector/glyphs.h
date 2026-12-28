@@ -191,15 +191,17 @@ struct Pixel_parallelogram {
 };
 
 struct Glyph_outlines {
-    const device vector_glyph_set* set;
+    const device uchar* bytes;
 
-    auto outlines() const -> const device vector_glyph_outline* { return reinterpret_cast<const device vector_glyph_outline*>(set + 1); }
+    auto header() const -> const device vector_glyph_set& { return *reinterpret_cast<const device vector_glyph_set*>(bytes); }
 
-    auto curves() const -> const device vector_glyph_curve* { return reinterpret_cast<const device vector_glyph_curve*>(outlines() + set->outline_count); }
+    auto outlines() const -> const device vector_glyph_outline* { return reinterpret_cast<const device vector_glyph_outline*>(bytes + sizeof(vector_glyph_set)); }
 
-    auto bands() const -> const device vector_glyph_band* { return reinterpret_cast<const device vector_glyph_band*>(curves() + set->curve_count); }
+    auto curves() const -> const device vector_glyph_curve* { return reinterpret_cast<const device vector_glyph_curve*>(outlines() + header().outline_count); }
 
-    auto entries() const -> const device uint* { return reinterpret_cast<const device uint*>(bands() + set->band_count); }
+    auto bands() const -> const device vector_glyph_band* { return reinterpret_cast<const device vector_glyph_band*>(curves() + header().curve_count); }
+
+    auto entries() const -> const device uint* { return reinterpret_cast<const device uint*>(bands() + header().band_count); }
 
     auto coverage(const uint index, const Glyph_footprint pixel, const float2 blur = 0.0F, const float weight = 0.0F) const -> float {
         struct Walk {

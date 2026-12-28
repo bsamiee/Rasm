@@ -46,7 +46,7 @@ struct Channel_distances {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[vertex]] auto vector_glyph_vertex(const device vector_glyph* const glyphs [[buffer(0)]],
-    const device vector_glyph_set* const set [[buffer(1)]],
+    const device uchar* const set [[buffer(1)]],
     const device vector_glyph_picture* const pictures [[buffer(2)]],
     constant packed_float2& viewport [[buffer(3)]],
     const uint corner [[vertex_id]],
@@ -81,7 +81,7 @@ struct Channel_distances {
 
 [[fragment]] auto vector_glyph_fragment(const Glyph_vertex_out input [[stage_in]],
     const device vector_glyph* const glyphs [[buffer(0)]],
-    const device vector_glyph_set* const set [[buffer(1)]],
+    const device uchar* const set [[buffer(1)]],
     const device vector_glyph_picture* const pictures [[buffer(2)]],
     const device half4* const texels [[buffer(3)]]) -> float4 {
     const Glyph_footprint pixel = Glyph_footprint::of(input.local, input.position.w);
