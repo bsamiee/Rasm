@@ -12,8 +12,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.nodes.expressions.conditions import menu_switch, switch, where
-from rasm.nodes.expressions.values import combine_color, Component, Expr, Input, math, mix, set_alpha, vector_math
 
 from rasm.addons.operators.file_browser import SaveFile
 from rasm.addons.operators.operator import Call, Operator
@@ -26,14 +24,16 @@ from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.operations.coordinates import Border, extended, shorter
 from rasm.compositing.operations.filters import blurred
-from rasm.compositing.operations.masks import edge
+from rasm.compositing.operations.masks import edge, MaskOutline
 from rasm.compositing.operations.optics import chief_ray, confusion, radial
 from rasm.compositing.operations.shapes import box, ellipse, turned
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.expressions import array_api
+from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.textures import MapRange
+from rasm.nodes.expressions.values import combine_color, Component, Expr, Input, math, mix, set_alpha, vector_math
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.arithmetic import ARRAYS
@@ -47,7 +47,6 @@ from rasm.render.resolution.overscan import FrameSize
 from rasm.render.resolution.regions import Whole
 
 from ..operations.filters import bokeh_blurred, iris_convolved
-from ..operations.masks import MaskOutline
 from ..operations.optics import Iris
 
 # --- [TYPES] ----------------------------------------------------------------------------

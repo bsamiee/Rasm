@@ -9,9 +9,6 @@ from typing import Annotated, Final, override
 import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
-from rasm.nodes.expressions.conditions import menu_switch, switch
-from rasm.nodes.expressions.values import clamp, combine_color, Expr, Input, math, mix
-from rasm.nodes.settings.ramps import ColorRamp
 
 from rasm.compositing.effects.camera_inputs import FRAME_SCALE
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -20,17 +17,19 @@ from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.contours import creases, depth_contours, identity_changes, tone_contours, world_scale
 from rasm.compositing.operations.coordinates import PixelGrid
 from rasm.compositing.operations.filters import blurred
-from rasm.compositing.operations.masks import centered_stroke, stroke_field
+from rasm.compositing.operations.masks import centered_stroke, grayscale, stroke_field
 from rasm.compositing.operations.optics import camera_info
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import DescribedEnum
+from rasm.nodes.expressions.conditions import menu_switch, switch
+from rasm.nodes.expressions.values import clamp, combine_color, Expr, Input, math, mix
 from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
+from rasm.nodes.settings.ramps import ColorRamp
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.view_layers.passes import CryptomatteKind, DEPTH, PassRequest
 
 from ..operations.filters import antialiased
-from ..operations.masks import grayscale
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

@@ -8,21 +8,20 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok
 import msgspec
-from rasm.nodes.expressions.conditions import menu_switch
-from rasm.nodes.expressions.values import clamp, Component, Expr, Input, math, mix, set_alpha, vector_math
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
 from rasm.compositing.operations.coordinates import shorter, uv_mapped
 from rasm.compositing.operations.halftones import Dot, screen, separated
+from rasm.compositing.operations.masks import grayscale
 from rasm.compositing.operations.motion import Clock, origin
 from rasm.datablocks.rna.enums import DescribedEnum
+from rasm.nodes.expressions.conditions import menu_switch
+from rasm.nodes.expressions.values import clamp, Component, Expr, Input, math, mix, set_alpha, vector_math
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import Unit
-
-from ..operations.masks import grayscale
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

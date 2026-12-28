@@ -6,22 +6,21 @@ from typing import Annotated, Final, override
 from expression import Ok
 import msgspec
 import PyOpenColorIO
-from rasm.nodes.expressions.conditions import menu_switch, switch
-from rasm.nodes.expressions.values import combine_color, Expr, Input, math, mix, vector_math
-from rasm.nodes.settings.ramps import ColorRamp
 
 from rasm.compositing.color.transforms import hsy
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
 from rasm.compositing.operations.coordinates import PixelGrid
+from rasm.compositing.operations.masks import grayscale
 from rasm.datablocks.rna.enums import DescribedEnum
+from rasm.nodes.expressions.conditions import menu_switch, switch
+from rasm.nodes.expressions.values import combine_color, Expr, Input, math, mix, vector_math
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import PanelToggle
+from rasm.nodes.settings.ramps import ColorRamp
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import NonNegative, Unit
-
-from ..operations.masks import grayscale
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

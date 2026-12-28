@@ -7,9 +7,6 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok, option
 import msgspec
-from rasm.nodes.expressions.conditions import switch
-from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, set_alpha, vector_math
-from rasm.nodes.settings.images import FileImage, image_texture
 
 from rasm.compositing.color.transforms import extreme
 from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE
@@ -17,9 +14,12 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.coordinates import FrameSpace, PixelGrid, uv_mapped
-from rasm.compositing.operations.masks import centered_stroke, luminance
+from rasm.compositing.operations.masks import centered_stroke, luminance, Mask
 from rasm.compositing.panels.fields import FilePath
+from rasm.nodes.expressions.conditions import switch
+from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, set_alpha, vector_math
 from rasm.nodes.interfaces.sockets import PanelToggle
+from rasm.nodes.settings.images import FileImage, image_texture
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.processors import GRAY
 from rasm.records.faults import Outcome
@@ -27,7 +27,6 @@ from rasm.records.fields import NonNegative, Unit
 from rasm.render.compositor_effects import Enabled
 
 from ..operations.filters import antialiased, neighbor, percentile, statistic
-from ..operations.masks import Mask
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
