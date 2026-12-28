@@ -1,4 +1,5 @@
 project(rasm-imaging VERSION 0.1.0 DESCRIPTION "Grade, filter, composite, warp and measure pictures with Metal kernels, and give them the look of film, print, paint or video")
+include("${CMAKE_CURRENT_LIST_DIR}/../shading/listing/listing.cmake")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -10,5 +11,6 @@ if(APPLE)
     target_frameworks(${PROJECT_NAME} PRIVATE Metal Foundation)
 endif()
 target_interface(${PROJECT_NAME})
+target_limits(${PROJECT_NAME} graphics/imaging)
 target_sources(${PROJECT_NAME} PUBLIC FILE_SET HEADERS FILES analysis/pyramids.hpp analysis/scores.hpp filters/distance_transform.hpp filters/downsampling.hpp)
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi rasm-shading PRIVATE rasm-outcomes)

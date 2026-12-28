@@ -8,7 +8,8 @@ let cDialect = "-std=c2y"
 let nativeInclude = "-I\(Context.packageDirectory)/libs/cpp"
 let disabledClangWarnings = [
     "align-mismatch", "c++98-compat-pedantic", "c23-extensions", "lifetime-safety-lifetimebound-violation", "missing-designated-field-initializers", "missing-include-dirs",
-    "objc-missing-property-synthesis", "padded", "pre-c11-compat", "pre-c23-compat", "selector-type-mismatch", "shadow-header", "switch-default", "thread-safety-negative"
+    "objc-missing-property-synthesis", "padded", "pre-c11-compat", "pre-c23-compat", "selector-type-mismatch", "shadow-header", "switch-default", "thread-safety-negative",
+    "undefined-func-template"
 ]
 let cSettings: [CSetting] = [.unsafeFlags([cDialect]), .treatAllWarnings(as: .error), .enableWarning("everything")] + disabledClangWarnings.map { .disableWarning($0) }
 let cxxSettings: [CXXSetting] = [.unsafeFlags(["-std=c++2d"]), .treatAllWarnings(as: .error), .enableWarning("everything")] + disabledClangWarnings.map { .disableWarning($0) }
@@ -145,7 +146,9 @@ func library(
 }
 
 func layout(_ name: String, _ path: String, _ dependencies: [String] = [], exclude: [String], sources: [String], c: [CSetting]? = nil) -> Target {
-    .target(name: name, dependencies: dependencies.map(dependency), path: path, exclude: exclude, sources: sources, publicHeadersPath: ".", cSettings: c, cxxSettings: layoutSettings)
+    .target(
+        name: name, dependencies: dependencies.map(dependency), path: path, exclude: exclude, sources: sources, publicHeadersPath: ".", cSettings: c, cxxSettings: layoutSettings,
+        plugins: ["PresetsPlugin"])
 }
 
 func suites(of subject: Target, at folder: String? = nil, _ suite: Suite) -> [Target] {
