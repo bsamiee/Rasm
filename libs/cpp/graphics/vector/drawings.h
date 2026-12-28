@@ -87,8 +87,27 @@ typedef struct vector_instances {
     float row_shift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a column by which every second row moves, 0.5 for a brick or a half drop");
 } vector_instances;
 
+// --- [QUERIES]
+
+typedef struct vector_query {
+    uint32_t view MEANING("View the points lie in");
+    uint32_t point_count MEANING("0 where nothing is asked");
+    uint32_t hit_count PARAMETER(parameter_unit_one, 1U, 4096U, "Rows each point receives, from the topmost node down") USUAL(1U, 16U);
+    float reach PARAMETER(parameter_unit_pixel, 0.0F, 1024.0F, "Pixels from a node at which it still counts, beside the view as far as its spread. 0 finds only what a point lies on")
+        USUAL(0.0F, 16.0F);
+} vector_query;
+
+typedef struct vector_hit {
+    uint32_t id MEANING("Name of the node");
+    uint32_t copy MEANING("Copy of it within one repeat, vector_none past the last hit");
+    int32_t cell MEANING("Repeat along a row, and row, it lies in")[2];
+    float distance MEANING("Pixels to the edge of what shows of the node, negative inside, and no farther than the reach");
+    packed_float2 direction MEANING("Unit direction out of the node, 0 where its edge lies past the reach");
+} vector_hit;
+
 static_assert(sizeof(vector_node) == 48U && alignof(vector_node) == 4U);
 static_assert(sizeof(vector_shape) == 20U && sizeof(vector_group) == 44U && sizeof(vector_placement) == 40U && sizeof(vector_instances) == 56U);
+static_assert(sizeof(vector_query) == 16U && sizeof(vector_hit) == 28U && alignof(vector_hit) == 4U);
 
 #ifndef __METAL_VERSION__
 
@@ -156,6 +175,7 @@ typedef struct vector_viewing {
     uint64_t scratch MEANING("Bytes the tiles with the most nodes may take while they composite, in batches where they need more. 0 for 64 megabytes");
     uint32_t blended MEANING("1 to state draws that blend the views over what the color result holds, for a render pass of the caller");
     uint32_t reserved;
+    vector_query query;
 } vector_viewing;
 
 typedef enum __attribute__((enum_extensibility(closed))) vector_picture_role : uint32_t {
@@ -168,6 +188,8 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_picture_role : u
     vector_picture_role_stroke MEANING("Distance along the path, half width, pressure, side"),
     vector_picture_role_identity MEANING("Name of the topmost node"),
     vector_picture_role_drawing MEANING("Bytes vector_drawing_write made, in a buffer"),
+    vector_picture_role_points MEANING("Points of the query as packed_float2, in the drawing"),
+    vector_picture_role_hits MEANING("Rows of vector_hit, those of one point together"),
     vector_picture_role_counts MEANING("What the counting passes found. Read it back and ask again with its bytes, until a plan no longer writes it"),
     vector_picture_role_levels MEANING("This role and those after it hold what the views keep between plans. A plan makes each one the request does not hold"),
     vector_picture_role_placed,

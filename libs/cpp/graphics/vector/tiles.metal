@@ -92,21 +92,16 @@ struct Arrangement {
         return {batch, within / count, batches[batch].first_item + within % count};
     }
 
-    static auto cell_of(constant vector_batch& batch, const uint copy) -> int2 {
-        const uint repeat = copy / metal::max(batch.placement_count, 1U);
-        return int2(batch.cell[0], batch.cell[1]) + int2(repeat % batch.cells[0], repeat / batch.cells[0]);
-    }
-
     auto seed(const Placed_instance own) const -> uint {
         constant vector_batch& batch = batches[own.batch];
-        const uint2 cell = uint2(cell_of(batch, own.copy));
+        const uint2 cell = uint2(repeat_of(batch, own.copy));
         return branch(branch(branch(own.item, cell.x), cell.y), own.copy % metal::max(batch.placement_count, 1U));
     }
 
     auto copy_space(const uint at, const uint copy) const -> Placed_space {
         constant vector_batch& batch = batches[at];
         const uint each_repeat = metal::max(batch.placement_count, 1U);
-        const float2 cell(cell_of(batch, copy));
+        const float2 cell(repeat_of(batch, copy));
         const float shift = metal::abs(metal::fmod(cell.y, 2.0F)) * batch.row_shift;
         const float2 moved = (cell.x + shift) * float2(batch.column) + cell.y * float2(batch.row);
         const auto stated = [&] { return drawing.placements()[batch.first_placement + copy % each_repeat]; };
@@ -137,12 +132,6 @@ struct Arrangement {
     }
 
     // --- [TILES]
-
-    static auto shared(const vector_tile_range one, const vector_tile_range other) -> vector_tile_range {
-        const uint2 first = metal::max(one.first, other.first);
-        const uint2 end = metal::min(one.first + one.extent, other.first + other.extent);
-        return {first, metal::all(first < end) ? end - first : uint2(0U)};
-    }
 
     auto touched(const uint at, const metal::float3x3 matrix) const -> vector_tile_range {
         const device vector_item& item = drawing.items()[at];
@@ -181,7 +170,7 @@ struct Arrangement {
         const auto within = [&](const uint, const Walk held) {
             const device vector_level& level = drawing.levels()[held.level];
             const bool clipped = (level.flags & vector_level_flags_clipped) != 0 && level.clip != own.item;
-            return Walk{level.parent, clipped ? shared(held.tiles, touched(level.clip, space(clip_of(level.clip)).matrix)) : held.tiles};
+            return Walk{level.parent, clipped ? shared_tiles(held.tiles, touched(level.clip, space(clip_of(level.clip)).matrix)) : held.tiles};
         };
         return fold(Steps<vector_nesting_limit>(), Walk{drawing.items()[own.item].level, touched(own.item, matrix)}, within, [&](const Walk held) {
             return held.level != vector_none && held.level != window.root && held.tiles.extent.x > 0U;
@@ -434,7 +423,8 @@ struct Clip_cover {
             fits ? tiles : none,
             arrangement.seed(own),
             scaled ? Arrangement::plane_scale(space.matrix) : 1.0F,
-            first_span
+            first_span,
+            own.copy
         };
         each(Steps<vector_window_tiles * vector_window_strips>(fits ? count : 0U), [&](const uint strip) { strips[first + strip] = {0U, 0U, 0, vector_none, at}; });
     };

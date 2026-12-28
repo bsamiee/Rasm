@@ -396,25 +396,29 @@ struct Tile_region {
         return bool2(winding_filled(winding.x, rule), winding_filled(winding.y, rule));
     }
 
+    auto clipped(const uint level, const float2 one, const float2 other) const -> bool2 {
+        return within(level, [&](const uint own) {
+            const Clip clip = clip_of(own);
+            return clip.row != vector_none ? filled(clip.row, levels[own].clip, one, other) : bool2(clip.covers);
+        });
+    }
+
+    auto shown(const vector_reference reference, const bool2 seen, const float2 one, const float2 other) const -> bool2 {
+        const auto inside = [&] { return seen && (reference.tile != vector_none ? filled(reference.tile, reference.placed, one, other) : bool2(true)); };
+        return metal::any(seen) && !unseen(placed[reference.placed].level) ? inside() : bool2(false);
+    }
+
     auto covered(const float2 one, const float2 other) const -> bool2 {
         struct Cover {
             Within clip;
             bool2 found;
         };
 
-        const auto clipped = [&](const uint level) {
-            return within(level, [&](const uint own) {
-                const Clip clip = clip_of(own);
-                return clip.row != vector_none ? filled(clip.row, levels[own].clip, one, other) : bool2(clip.covers);
-            });
-        };
         const auto joined = [&](const uint index, const Cover held) {
             const vector_reference reference = references[list.first + list.count - 1U - index];
             const uint level = placed[reference.placed].level;
-            const bool2 seen = level == held.clip.level ? held.clip.seen : clipped(level);
-            const bool drawn = metal::any(seen) && !unseen(level);
-            const auto inside = [&] { return reference.tile != vector_none ? filled(reference.tile, reference.placed, one, other) : bool2(true); };
-            return Cover{{level, seen}, held.found || (drawn ? seen && inside() : bool2(false))};
+            const bool2 seen = level == held.clip.level ? held.clip.seen : clipped(level, one, other);
+            return Cover{{level, seen}, held.found || shown(reference, seen, one, other)};
         };
         return fold(Steps<vector_item_limit>(list.count), Cover{{vector_none, bool2(true)}, bool2(false)}, joined, [](const Cover held) { return !metal::all(held.found); }).found;
     }
@@ -429,23 +433,30 @@ struct Tile_region {
     }
 
     template <typename State, typename Step>
+    [[gnu::always_inline]] auto over_clips(const uint level, const State start, const Step step) const -> State {
+        struct Walk {
+            uint level;
+            State state;
+        };
+
+        const auto crossed = [&](const uint, const Walk at) {
+            const uint row = (levels[at.level].flags & vector_level_flags_clipped) != 0 ? clip_of(at.level).row : uint(vector_none);
+            return Walk{levels[at.level].parent, row != vector_none ? step(row, at.state) : at.state};
+        };
+        return fold(Steps<vector_nesting_limit>(), Walk{level, start}, crossed, [](const Walk at) { return at.level != vector_none; }).state;
+    }
+
+    template <typename State, typename Step>
     [[gnu::always_inline]] auto over_rows(const State start, const Step step) const -> State {
         struct Walk {
             uint level;
             State state;
         };
 
-        const auto clips = [&](const uint first, const State before) {
-            const auto crossed = [&](const uint, const Walk at) {
-                const uint row = (levels[at.level].flags & vector_level_flags_clipped) != 0 ? clip_of(at.level).row : uint(vector_none);
-                return Walk{levels[at.level].parent, row != vector_none ? step(row, at.state) : at.state};
-            };
-            return fold(Steps<vector_nesting_limit>(), Walk{first, before}, crossed, [](const Walk at) { return at.level != vector_none; }).state;
-        };
         const auto visited = [&](const uint index, const Walk held) {
             const vector_reference reference = references[list.first + index];
             const uint level = placed[reference.placed].level;
-            const State before = level == held.level ? held.state : clips(level, held.state);
+            const State before = level == held.level ? held.state : over_clips(level, held.state, step);
             return Walk{level, reference.tile != vector_none ? step(reference.tile, before) : before};
         };
         return fold(Steps<vector_item_limit>(list.count), Walk{vector_none, start}, visited).state;
@@ -454,9 +465,16 @@ struct Tile_region {
 
 // --- [EDGES]
 
+constexpr constant float edge_clearance MEANING("Pixels beside an outline at which a side of it is looked at") = 0x1p-7F;
+
+static inline auto left_of(const Quadratic_arc arc, const float t) -> float2 {
+    const float2 along = arc.velocity(t);
+    const float2 heading = safe_normalize(metal::any(along != 0.0F) ? along : arc.end - arc.start);
+    return float2(-heading.y, heading.x);
+}
+
 struct Edge_search {
     static constexpr constant float least_step MEANING("Pixels along an outline between two looks at its sides, where others lie close") = 0.5F;
-    static constexpr constant float clearance MEANING("Pixels beside it at which a side is looked at") = 0x1p-7F;
 
     Tile_region region;
     Quadratic_arc arc;
@@ -497,8 +515,8 @@ struct Edge_search {
     MEANING("Whether the outline of a node or of its clip runs here, and no earlier one along the same line") auto leads(const float2 at) const -> bool {
         const auto passes = [&](const vector_segment segment) {
             const Quadratic_arc other{float2(segment.start), float2(segment.control), float2(segment.end)};
-            const bool close = metal::all(at >= metal::min(other.start, other.end) - clearance) && metal::all(at <= metal::max(other.start, other.end) + clearance);
-            return close && metal::length_squared(other.closest(at).offset) < clearance * clearance;
+            const bool close = metal::all(at >= metal::min(other.start, other.end) - edge_clearance) && metal::all(at <= metal::max(other.start, other.end) + edge_clearance);
+            return close && metal::length_squared(other.closest(at).offset) < edge_clearance * edge_clearance;
         };
         const bool2 found = region.over_rows(bool2(false), [&](const uint row, const bool2 before) {
             return region.outlines.over_segments<vector_item_limit>(region.outlines.tiles[row], before, [&](const vector_segment segment, const bool2 held) {
@@ -509,9 +527,7 @@ struct Edge_search {
     }
 
     MEANING("1 where the nodes cover the left side alone, -1 for the right side alone") auto side(const float t) const -> int {
-        const float2 along = arc.velocity(t);
-        const float2 heading = safe_normalize(metal::any(along != 0.0F) ? along : arc.end - arc.start);
-        const float2 left = clearance * float2(-heading.y, heading.x);
+        const float2 left = edge_clearance * left_of(arc, t);
         const float2 at = arc.at(t);
         const bool2 inside = region.covered(at + left, at - left);
         return inside.x != inside.y && leads(at) ? (inside.x ? 1 : -1) : 0;

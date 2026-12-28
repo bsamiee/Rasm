@@ -183,6 +183,67 @@ struct Tree_writer {
     }
 };
 
+struct Node_reach {
+    float squared MEANING("Square of the distance to the edge of what shows of a node");
+    float2 offset MEANING("From the point to that edge");
+    float2 outward;
+    bool inside;
+};
+
+struct Node_search {
+    Tile_region region;
+    vector_reference node;
+    float2 point;
+
+    auto level() const -> uint { return region.placed[node.placed].level; }
+
+    auto shown(const float2 one, const float2 other) const -> bool2 { return region.shown(node, region.clipped(level(), one, other), one, other); }
+
+    auto nearer(const vector_segment segment, const Node_reach held) const -> Node_reach {
+        const Quadratic_arc arc{float2(segment.start), float2(segment.control), float2(segment.end)};
+        const Quadratic_nearest nearest = arc.closest(point);
+        const float2 corner = float2(region.tile) * float(vector_tile_side) - edge_clearance;
+        const float2 place = point + nearest.offset;
+        const float squared = metal::length_squared(nearest.offset);
+        const bool here = metal::all(place >= corner) && metal::all(place <= corner + float(vector_tile_side) + 2.0F * edge_clearance);
+        const auto faced = [&] {
+            const float room = metal::min(2.0F * edge_clearance / metal::max(metal::length(arc.velocity(nearest.parameter)), FLT_MIN), 0.5F);
+            const float t = metal::clamp(nearest.parameter, room, 1.0F - room);
+            const float2 left = left_of(arc, t);
+            const float2 at = arc.at(t);
+            const bool2 sides = shown(at + edge_clearance * left, at - edge_clearance * left);
+            return sides.x != sides.y ? Node_reach{squared, nearest.offset, sides.x ? -left : left, held.inside} : held;
+        };
+        return here && squared < held.squared ? faced() : held;
+    }
+
+    auto operator()(const Node_reach held) const -> Node_reach {
+        const auto searched = [&](const uint row, const Node_reach before) {
+            return region.outlines.over_segments<vector_item_limit>(
+                region.outlines.tiles[row], before, [&](const vector_segment segment, const Node_reach nearest) { return nearer(segment, nearest); });
+        };
+        const Node_reach clipped = region.over_clips(level(), held, searched);
+        return node.tile != vector_none ? searched(node.tile, clipped) : clipped;
+    }
+};
+
+struct Painted_order {
+    uint4 copy;
+    uint item;
+
+    static auto of(const vector_found found) -> Painted_order {
+        return {uint4(found.batch, as_type<uint>(found.hit.cell[1]) ^ 0x80000000U, as_type<uint>(found.hit.cell[0]) ^ 0x80000000U, found.hit.copy), found.item};
+    }
+
+    auto same(const Painted_order other) const -> bool { return metal::all(copy == other.copy) && item == other.item; }
+
+    auto below(const Painted_order other) const -> bool {
+        const bool4 apart = copy != other.copy;
+        const uint lane = apart.x ? 0U : apart.y ? 1U : apart.z ? 2U : 3U;
+        return metal::any(apart) ? copy[lane] < other.copy[lane] : item < other.item;
+    }
+};
+
 struct Channel_distances {
     float3 exact;
     float3 extended;
@@ -270,6 +331,120 @@ struct Channel_distances {
     };
     const auto measured = [&] { output.write(Edge_distance{Path_tree{tree}}(float2(pixel) + float2(part.corner), part.reach, inside), at); };
     metal::all(at < uint2(output.get_width(), output.get_height())) ? measured() : void();
+}
+
+// --- [QUERIES]
+
+[[kernel]] void vector_query_window(const device uchar* const drawing [[buffer(0)]],
+    const device vector_level* const levels [[buffer(1)]],
+    const device vector_placed* const placed [[buffer(2)]],
+    const device vector_strip* const strips [[buffer(3)]],
+    const device vector_tile* const tiles [[buffer(4)]],
+    const device vector_segment* const segments [[buffer(5)]],
+    const device packed_float2* const points [[buffer(6)]],
+    device vector_found* const found [[buffer(7)]],
+    constant vector_window& window [[buffer(8)]],
+    constant vector_batch* const batches [[buffer(9)]],
+    constant vector_query_part& part [[buffer(10)]]) {
+    constexpr float side = float(vector_tile_side);
+    const uint index = grid_index().x;
+    const float reach = part.query.reach;
+    const uint most = part.query.hit_count;
+    const Drawing_block block{drawing};
+    const float3 projected = transform(window.matrix) * float3(float2(points[index]), 1.0F);
+    const float2 point = projected.xy / projected.z;
+    const float2 grid(window_grid(window));
+    const float2 low = metal::floor((point - reach) / side);
+    const float2 high = metal::floor((point + reach) / side);
+    const bool met = projected.z > 0.0F && metal::all(low < grid) && metal::all(high >= 0.0F);
+    const uint2 first = uint2(metal::clamp(low, 0.0F, grid - 1.0F));
+    const vector_tile_range asked{first, met ? uint2(metal::clamp(high, 0.0F, grid - 1.0F)) - first + 1U : uint2(0U)};
+    device vector_found* const rows = found + (size_t(index) * part.window_count + part.window) * most;
+    const auto searched = [&](const uint shape, const vector_tile_range within) {
+        const device vector_placed& own = placed[shape];
+        const auto visited = [&](const uint at, const Node_reach before) {
+            const uint2 tile = within.first + uint2(at % within.extent.x, at / within.extent.x);
+            const Strip_place place = strip_at(own, tile);
+            const vector_strip strip = strips[place.strip];
+            const bool crossed = (strip.crossed & place.bit()) != 0U;
+            const auto reached = [&] {
+                const Tile_region region{levels, placed, strips, nullptr, block, {window, tiles, segments, nullptr}, {}, tile};
+                const Node_search search{region, {shape, crossed ? place.row_in(strip) : uint(vector_none)}, point};
+                const bool holds = metal::all(float2(tile) == metal::floor(point / side)) && search.shown(point, point).x;
+                const Node_reach known{before.squared, before.offset, before.outward, before.inside || holds};
+                return reach > 0.0F ? search(known) : known;
+            };
+            return crossed || (strip.covered & place.bit()) != 0U ? reached() : before;
+        };
+        return fold(Steps<vector_window_tiles * vector_window_tiles>(within.extent.x * within.extent.y), Node_reach{reach * reach, float2(0.0F), float2(0.0F), false}, visited);
+    };
+    const auto listed = [&](const uint above, const uint written) {
+        const uint shape = part.placed_count - 1U - above;
+        const device vector_placed& own = placed[shape];
+        const device vector_item& item = block.items()[own.item];
+        const vector_tile_range within = shared_tiles(own.tiles, asked);
+        const auto tested = [&] {
+            const Node_reach reached = searched(shape, within);
+            const bool edged = reached.squared < reach * reach;
+            const auto stored = [&] {
+                const float apart = edged ? metal::sqrt(reached.squared) : reach;
+                const float2 way = apart > edge_clearance ? reached.offset / apart : reached.outward;
+                const float2 outward = metal::dot(way, reached.outward) < 0.0F ? -way : way;
+                constant vector_batch& batch = batches[own.batch];
+                const int2 cell = repeat_of(batch, own.copy);
+                rows[written] = {
+                    {item.id, own.copy % metal::max(batch.placement_count, 1U), {cell.x, cell.y}, reached.inside ? -apart : apart, packed_float2(outward)}, own.batch, own.item, uint(reached.inside)
+                };
+                return written + 1U;
+            };
+            return reached.inside || edged ? stored() : written;
+        };
+        return item.paint != vector_none && within.extent.x > 0U ? tested() : written;
+    };
+    const uint written = fold(Steps<vector_item_limit>(part.placed_count), 0U, listed, [&](const uint held) { return held < most && asked.extent.x > 0U; });
+    each(Steps<vector_item_limit>(most - written), [&](const uint rest) { rows[written + rest].item = vector_none; });
+}
+
+[[kernel]] void vector_query_hits(const device vector_found* const found [[buffer(0)]], device vector_hit* const hits [[buffer(1)]], constant vector_query_part& part [[buffer(2)]]) {
+    struct Taken {
+        Painted_order last;
+        bool ended;
+    };
+
+    const uint index = grid_index().x;
+    const uint most = part.query.hit_count;
+    const uint count = part.window_count * most;
+    const device vector_found* const rows = found + size_t(index) * count;
+    device vector_hit* const own = hits + size_t(index) * most;
+    const Steps<vector_item_limit> steps(count);
+    fold(Steps<vector_item_limit>(most), Taken{{uint4(~0U), ~0U}, false}, [&](const uint rank, const Taken before) {
+        const uint topmost = fold(steps, uint(vector_none), [&](const uint at, const uint held) {
+            const Painted_order order = Painted_order::of(rows[at]);
+            const auto higher = [&] { return held == vector_none || Painted_order::of(rows[held]).below(order); };
+            return rows[at].item != vector_none && order.below(before.last) && higher() ? at : held;
+        });
+        const auto joined = [&] {
+            const Painted_order order = Painted_order::of(rows[topmost]);
+            const vector_found nearest = fold(steps, vector_found(rows[topmost]), [&](const uint at, const vector_found held) {
+                const vector_found other = rows[at];
+                const auto both = [&] {
+                    vector_found closer = metal::abs(other.hit.distance) < metal::abs(held.hit.distance) ? other : held;
+                    closer.inside = other.inside | held.inside;
+                    return closer;
+                };
+                return other.item != vector_none && Painted_order::of(other).same(order) ? both() : held;
+            });
+            const float apart = metal::abs(nearest.hit.distance);
+            own[rank] = nearest.hit;
+            own[rank].distance = nearest.inside != 0U ? -apart : apart;
+            return Taken{order, false};
+        };
+        const auto emptied = [&] {
+            own[rank] = {0U, vector_none, {0, 0}, part.query.reach, packed_float2(0.0F)};
+            return Taken{before.last, true};
+        };
+        return before.ended || topmost == vector_none ? emptied() : joined();
+    });
 }
 
 // --- [OUTLINES]

@@ -188,6 +188,21 @@ struct Drawing {
     auto view() const -> vector_view { return {.transform = scene, .background = background, .origin = {origin.x, origin.y}, .extent = {viewport.x, viewport.y}, .regions = 64U, .flatness = 0x1p-9F}; }
 };
 
+struct Answer {
+    std::uint32_t id;
+    float distance;
+    std::array<float, 2> direction;
+
+    static auto of(const vector_hit& hit) -> Answer {
+        const auto rounded = [](float value) static { return std::round(value * 64) / 64 + 0.0F; };
+        return {hit.copy == vector_none ? std::uint32_t{vector_none} : hit.id, rounded(hit.distance), {rounded(hit.direction.x), rounded(hit.direction.y)}};
+    }
+
+    auto operator==(const Answer&) const -> bool = default;
+};
+
+constexpr auto none = [](float reach) static { return Answer{vector_none, reach, {0, 0}}; };
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr auto polygon = [](std::span<const simd_float2> corners) static {
@@ -223,6 +238,24 @@ auto drawn(const Drawing& drawing, std::vector<vector_view> views, vector_pictur
 }
 
 auto rendered(const Drawing& drawing, vector_picture_role role = vector_picture_role_color) -> std::vector<std::array<float, 4>> { return drawn(drawing, {drawing.view()}, role, drawing.viewport); }
+
+auto hits_of(const Drawing& drawing, std::span<const packed_float2> points, std::uint32_t hit_count, float reach) -> std::vector<vector_hit> {
+    @autoreleasepool {
+        const Operation_stage stage{drawing.viewport.x, drawing.viewport.y};
+        const auto block = test::metal::block_of(drawing.stated());
+        CAPTURE(block.error_or(""));
+        REQUIRE(block);
+        test::metal::Picture_run picture{stage.session.get(), stage.device, *block, {drawing.view()}, drawing.viewport.x, drawing.viewport.y};
+        const auto hits = picture.hits(points, hit_count, reach);
+        CAPTURE(hits.error_or({}).size());
+        REQUIRE(hits);
+        return *hits;
+    }
+}
+
+auto answers_to(const Drawing& drawing, std::span<const packed_float2> points, std::uint32_t hit_count, float reach) -> std::vector<Answer> {
+    return hits_of(drawing, points, hit_count, reach) | std::views::transform(Answer::of) | std::ranges::to<std::vector>();
+}
 
 template <int Side = 32, typename Inside>
 auto supersampled(simd_uint2 viewport, Inside inside) -> std::vector<double> {
@@ -1095,6 +1128,51 @@ TEST_CASE("Distance ends at the outline of all nodes together, within their clip
         return std::clamp(simd_length(simd_max(beyond, simd_double2{0, 0})) + std::min(simd_reduce_max(beyond), 0.0), -reach, reach);
     }) | std::ranges::to<std::vector>();
     CHECK_THAT(distances, Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 2e-3}));
+}
+
+TEST_CASE("A query names the nodes at each point from the top down, within their clips and as far as it reaches", "[gpu][vector]") {
+    Drawing drawing{.viewport = {48, 48}};
+    const auto ink = drawing.solid(1, 1, 1, 1);
+    drawing.draw(drawing.outline(rectangle(4, 4, 20, 20)), ink);
+    drawing.draw(drawing.outline(rectangle(10, 10, 30, 20)), ink);
+    drawing.group({.clip = drawing.outline(rectangle(0, 0, 16, 48))}, [&] { drawing.draw(drawing.outline(rectangle(8, 6, 36, 14)), ink); });
+    const std::array<packed_float2, 4> points{simd_float2{12.5F, 12}, simd_float2{18, 12}, simd_float2{26, 8}, simd_float2{46, 46}};
+    const auto found = answers_to(drawing, points, 4U, 3);
+    CHECK(found
+          == std::vector<Answer>{
+              {3, -3, {0, 0}},
+              {1, -2, {0, -1}},
+              {0, -3, {0, 0}},
+              none(3),
+              {3, 2, {1, 0}},
+              {1, -2, {0, -1}},
+              {0, -3, {0, 0}},
+              none(3),
+              {1, 2, {0, -1}},
+              {0, 2, {1, 0}},
+              none(3),
+              none(3),
+              none(3),
+              none(3),
+              none(3),
+              none(3)
+          });
+    CHECK(answers_to(drawing, std::span{points}.first(2U), 2U, 0) == std::vector<Answer>{{3, 0, {0, 0}}, {1, 0, {0, 0}}, {1, 0, {0, 0}}, {0, 0, {0, 0}}});
+}
+
+TEST_CASE("A query finds a node past the edge of a window, and the copy of a cell a point lies on", "[gpu][vector]") {
+    Drawing wide{.viewport = {2'100, 16}};
+    wide.draw(wide.outline(rectangle(2'050, 4, 10, 8)), wide.solid(1, 1, 1, 1));
+    const std::array<packed_float2, 1> beside{simd_float2{2'047, 8}};
+    CHECK(answers_to(wide, beside, 1U, 4) == std::vector<Answer>{{0, 3, {-1, 0}}});
+    Drawing repeated{.viewport = {48, 48}};
+    repeated.copies({.column = {16, 0}, .row = {0, 16}}, [&] { repeated.draw(repeated.outline(rectangle(2, 2, 8, 8)), repeated.solid(1, 1, 1, 1)); });
+    const std::array<packed_float2, 1> on{simd_float2{37, 21}};
+    const auto hit = hits_of(repeated, on, 1U, 0).front();
+    CHECK(hit.id == 1U);
+    CHECK(hit.copy == 0U);
+    CHECK(hit.cell[0] == 2);
+    CHECK(hit.cell[1] == 1);
 }
 
 TEST_CASE("Coverage is the share the nodes cover, whatever their opacity", "[gpu][vector]") {

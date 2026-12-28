@@ -218,6 +218,7 @@ struct vector_placed {
     uint32_t seed MEANING("Random draws that stay with the shape and its copy in every window");
     float unit MEANING("Units of the stroke in one unit of its spans");
     uint32_t first_span MEANING("First of the spans measured in this view, vector_none where those of the path serve");
+    uint32_t copy MEANING("Copy of the batch, over all repeats of the window");
 };
 
 struct vector_measured_instance {
@@ -252,6 +253,20 @@ struct vector_crowded_tile {
     uint32_t placed;
     uint32_t tile;
     uint32_t place MEANING("Column in the lower half, row in the upper");
+};
+
+struct vector_found {
+    vector_hit hit;
+    uint32_t batch;
+    uint32_t item MEANING("vector_none past the last");
+    uint32_t inside;
+};
+
+struct vector_query_part {
+    vector_query query;
+    uint32_t window MEANING("Number of the window among those of the view");
+    uint32_t window_count;
+    uint32_t placed_count;
 };
 
 struct vector_dense_request {
@@ -293,6 +308,7 @@ static_assert(sizeof(vector_room) == 44U && sizeof(vector_totals) == 128U && siz
 static_assert(sizeof(vector_tile_range) == 16U && alignof(vector_tile_range) == 8U);
 static_assert(sizeof(vector_placed) == 104U && alignof(vector_placed) == 8U && __builtin_offsetof(vector_placed, tiles) == 72U);
 static_assert(sizeof(vector_strip) == 20U && sizeof(vector_tile) == 16U && sizeof(vector_segment) == 32U && sizeof(vector_crowded_tile) == 12U);
+static_assert(sizeof(vector_found) == 40U && sizeof(vector_query_part) == 28U);
 static_assert(sizeof(vector_reference) == 8U && sizeof(vector_tile_list) == 16U && sizeof(vector_row_shapes) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -360,6 +376,17 @@ static inline auto window_grid(constant vector_window& window) -> uint2 { return
 
 static inline auto window_drawn(constant vector_window& window, const uint2 pixel) -> bool {
     return metal::all(pixel - uint2(window.first[0], window.first[1]) < uint2(window.drawn[0], window.drawn[1]));
+}
+
+static inline auto repeat_of(constant vector_batch& batch, const uint copy) -> int2 {
+    const uint repeat = copy / metal::max(batch.placement_count, 1U);
+    return int2(batch.cell[0], batch.cell[1]) + int2(repeat % batch.cells[0], repeat / batch.cells[0]);
+}
+
+static inline auto shared_tiles(const vector_tile_range one, const vector_tile_range other) -> vector_tile_range {
+    const uint2 first = metal::max(one.first, other.first);
+    const uint2 end = metal::min(one.first + one.extent, other.first + other.extent);
+    return {first, metal::all(first < end) ? end - first : uint2(0U)};
 }
 
 static inline auto strips_across(const vector_tile_range tiles) -> uint {

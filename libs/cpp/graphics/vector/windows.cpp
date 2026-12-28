@@ -544,6 +544,7 @@ public:
             const auto target = plan_.get().result(role, plane(scheduling_format_any, request.width, request.height));
             std::ranges::for_each(seen, [&](std::size_t at) { distance(windows_[at], kept(at), slice(tree_rows, trees, windows_[at].view), target); });
         });
+        std::ranges::for_each(std::views::repeat(viewing_.query, plan_.get().wants(vector_picture_role_hits) ? 1 : 0), [&](const vector_query& query) { answer(query, totals, kept); });
     }
 
 private:
@@ -741,6 +742,28 @@ private:
         plan_.get().add(over("vector_distances", window.record.drawn[0], window.record.drawn[1]), std::move(arguments), {.records = {Record{window.record}, Record{window.part}}});
     }
 
+    auto answer(const vector_query& query, std::span<const vector_totals> totals, const auto& kept) -> void {
+        const auto own = std::views::indices(windows_.size()) | std::views::filter([&](std::size_t at) { return windows_[at].view == query.view; }) | std::ranges::to<std::vector>();
+        const auto rows = std::uint64_t{query.point_count} * query.hit_count;
+        const Slice drawing{.resource = drawing_, .offset = 0U};
+        const Slice points{.resource = plan_.get().required(vector_picture_role_points, buffer(std::uint64_t{query.point_count} * sizeof(packed_float2))), .offset = 0U};
+        const Slice hits{.resource = plan_.get().result(vector_picture_role_hits, buffer(rows * sizeof(vector_hit))), .offset = 0U};
+        const Slice found{.resource = plan_.get().scratch(buffer(rows * own.size() * sizeof(vector_found))), .offset = 0U};
+        const auto part = [&](std::size_t rank) {
+            return vector_query_part{
+                .query = query, .window = static_cast<std::uint32_t>(rank), .window_count = static_cast<std::uint32_t>(own.size()), .placed_count = totals[own[rank]].found.placed
+            };
+        };
+        std::ranges::for_each(std::views::indices(own.size()), [&](std::size_t rank) {
+            const auto& window = windows_[own[rank]];
+            const auto held = kept(own[rank]);
+            state(over("vector_query_window", query.point_count),
+                {drawing, held.levels, held.placed, held.strips, held.tiles, held.segments, points, found.written()},
+                {Record{window.record}, Record{window.batches}, Record{part(rank)}});
+        });
+        state(over("vector_query_hits", query.point_count), {found, hits.written()}, {Record{part(0UZ)}});
+    }
+
     auto results_of(const scheduling_request& request) -> std::vector<Result> {
         constexpr std::array roles{
             std::pair{vector_result_constant_color, vector_picture_role_color},
@@ -858,6 +881,17 @@ auto makeable(const scheduling_request& request) -> std::expected<void, scheduli
     return within("request.wanted", request.wanted & results & ~made, 0U, 0U);
 }
 
+auto answerable(const vector_viewing& viewing, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
+    const auto& query = viewing.query;
+    const auto checked = [&] {
+        return every(within("query.view", query.view, 0.0, static_cast<double>(viewing.view_count) - 1.0),
+            within("query.point_count", query.point_count, 1U, std::uint32_t{vector_item_limit}),
+            within("query.hit_count", query.hit_count, 1U, 4096U),
+            within("query.reach", query.reach, 0.0F, 1024.0F));
+    };
+    return (request.wanted >> vector_picture_role_hits & 1U) != 0U ? checked() : std::expected<void, scheduling_refusal>{};
+}
+
 auto planned(const vector_viewing& viewing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const Block block{viewing.drawing};
     const auto views = listed(viewing.views, viewing.view_count);
@@ -868,7 +902,7 @@ auto planned(const vector_viewing& viewing, const scheduling_request& request) -
             return windowed(block, view, row, distances).transform([&](std::vector<Window> made) { std::ranges::move(made, std::back_inserter(windows)); });
         });
     };
-    return makeable(request).and_then(gather).and_then([&]() -> std::expected<Plan, scheduling_refusal> {
+    return makeable(request).and_then([&] { return answerable(viewing, request); }).and_then(gather).and_then([&]() -> std::expected<Plan, scheduling_refusal> {
         static_assert(sizeof(vector_totals) % vector_block_alignment == 0U);
         const auto found = listed(static_cast<const vector_totals*>(viewing.counts), viewing.counts != nullptr ? windows.size() : 0UZ);
         const bool counted = !found.empty() && std::ranges::all_of(found, fits);
