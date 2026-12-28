@@ -351,7 +351,7 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
     const auto sawn = [&](const Dual<2> below) -> Surface_state {
         constexpr float packing = 0.7F;
         constexpr float fullest = 0.95F;
-        const Aggregate_sample pore = aired ? air.pores(at) : Aggregate_sample{};
+        const Packed pore = aired ? air.pores(at) : Packed{};
         const Dual<2> open = aired ? pore.occupied_share() : Dual<2>();
         const auto stacked = [&](const Laid_ply ply, const Surface_state before) -> Surface_state {
             const Surface_state body = before.with<&Surface_state::surface, &Surface_state::constituent>(matrix, 0U);
@@ -380,7 +380,7 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
             const auto pitted = [&](const Surface_state cured) {
                 return cured.replaced(matrix, open, 2U)
                     .with<&Surface_state::pores, &Surface_state::local_visibility>(max(cured.pores, open), cured.local_visibility * (1.0F - 0.5F * open.value))
-                    .raised(pore.relief);
+                    .raised(pore.front.relief);
             };
             switch (ply.ply.body) {
             case material_ply_body_sheet:

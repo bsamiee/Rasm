@@ -124,7 +124,7 @@ template <typename Rich>
         const auto one = [&](const thread Impression& before, const Boolean_element<2> mark) -> Impression {
             const Surface_location middle = at.shifted(float3(mark.local.value() * -mark.radius, 0.0F)).widened(0.0F);
             const auto lying = [&] {
-                const float drawn = correlated_draw(mark.draw.w, middle.point.xy, float3(clustering.reach).xy, clustering.likeness, float2(at.sides[0].x, at.sides[1].y), leans);
+                const float drawn = clustering.alike(mark.draw.w, middle, leans);
                 const auto local = rotation(-lay - turn * (2.0F * drawn - 1.0F)) * mark.local;
                 return squared(local[0]) + squared(local[1]) * (narrowing * narrowing);
             };

@@ -177,7 +177,7 @@
     },
     "material_inclusion": {
         "valve": {
-            "bodies": { "grading": { "sieves": [{ "opening": 0.0136, "passing": 1.0 }] }, "shape": { "flatness": 0.45, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.0066, "alignment": 0.24, "patch": 0.19, "segregation": 1.0 },
+            "bodies": { "grading": { "sieves": [{ "opening": 0.0136, "passing": 1.0 }] }, "shape": { "flatness": 0.45, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.0066, "alignment": 0.24, "clustering": { "reach": [0.19, 0.19, 0.19], "contrast": 0.35 } },
             "outline": { "amplitude": 6.9e-5, "wavelength": 0.0062, "hurst": 0.8, "ductility": 0.5 },
             "wall": 0.1,
             "broken": 0.5,
@@ -186,7 +186,7 @@
             "concentration": 0.95
         },
         "crinoid": {
-            "bodies": { "grading": { "sieves": [{ "opening": 0.0064, "passing": 1.0 }] }, "shape": { "flatness": 1.0, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.0017, "alignment": 0.045, "patch": 0.16, "segregation": 0.69 },
+            "bodies": { "grading": { "sieves": [{ "opening": 0.0064, "passing": 1.0 }] }, "shape": { "flatness": 1.0, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.0017, "alignment": 0.045, "clustering": { "reach": [0.16, 0.16, 0.16], "contrast": 0.24 } },
             "outline": { "amplitude": 7.2e-5, "wavelength": 0.0064, "hurst": 0.8, "ductility": 0.5 },
             "wall": 0.3,
             "concentration": 0.8
@@ -194,7 +194,7 @@
         "hash": { "bodies": { "grading": { "sieves": [{ "opening": 0.0051, "passing": 1.0 }] }, "shape": { "flatness": 0.59, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.013, "alignment": 0.24 }, "outline": { "amplitude": 0.00034, "wavelength": 0.003, "hurst": 0.8, "ductility": 0.5 }, "concentration": 0.6 },
         "ooid": { "bodies": { "grading": { "sieves": [{ "opening": 0.00104, "passing": 1.0 }] }, "shape": { "flatness": 1.0, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.6, "alignment": 0.62 }, "outline": { "amplitude": 8.8e-6, "wavelength": 0.001, "hurst": 0.8, "ductility": 0.5 }, "concentration": 0.8 },
         "lens": {
-            "bodies": { "grading": { "sieves": [{ "opening": 0.0336, "passing": 1.0 }] }, "shape": { "flatness": 0.36, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.0013, "film": 0.006, "alignment": 1.0, "patch": 0.67, "segregation": 1.0 },
+            "bodies": { "grading": { "sieves": [{ "opening": 0.0336, "passing": 1.0 }] }, "shape": { "flatness": 0.36, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.0013, "film": 0.006, "alignment": 1.0, "clustering": { "reach": [0.67, 0.67, 0.67], "contrast": 0.35 } },
             "outline": { "amplitude": 0.00067, "wavelength": 0.012, "hurst": 0.8, "ductility": 0.5 },
             "concentration": 0.8,
             "draping": 1.0
@@ -729,8 +729,7 @@
                         "shape": { "flatness": 0.8, "flatness_spread": 0.15, "elongation": 0.7, "elongation_spread": 0.2, "roundness": 0.6, "roundness_spread": 0.25 },
                         "volume": 0.74,
                         "film": 0.0004,
-                        "patch": 0.2,
-                        "segregation": 0.3
+                        "clustering": { "reach": [0.2, 0.2, 0.2], "contrast": 0.1 }
                     },
                     "outline": { "amplitude": 0.0002, "wavelength": 0.003, "hurst": 0.6, "ductility": 0.3 },
                     "mineral": "fragments",
@@ -1130,7 +1129,19 @@
                     "name": "gashes",
                     "base": "hairlines",
                     "fractures": {
-                        "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": -0.42 }, "spacing": 0.028, "length": 0.09, "aperture": 0.0022, "sheets": 2, "taper": 0.6, "branches": 0, "bands": { "share": 0.2, "size": 0.05, "finest": 0.025, "hurst": 0.5, "border": 0.00208, "stretch": 14.0 }, "seed": 12, "depth": 0.0765 },
+                        "network": {
+                            "walls": { "amplitude": 0.00328 },
+                            "attitude": { "strike": -0.42 },
+                            "spacing": 0.028,
+                            "length": 0.09,
+                            "aperture": 0.0022,
+                            "sheets": 2,
+                            "taper": 0.6,
+                            "branches": 0,
+                            "bands": { "share": 0.2, "size": 0.05, "finest": 0.025, "hurst": 0.5, "border": 0.00208, "stretch": 14.0 },
+                            "seed": 12,
+                            "depth": 0.0765
+                        },
                         "filling": { "body": { "color": [0.6, 0.59, 0.56] } }
                     }
                 },
@@ -1166,7 +1177,10 @@
                 {
                     "name": "gashes",
                     "base": "hairlines",
-                    "fractures": { "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": -0.2 }, "spacing": 0.05, "length": 0.07, "taper": 0.6, "branches": 0, "bands": { "share": 0.3, "size": 0.09, "finest": 0.045, "hurst": 0.5, "border": 0.00893, "stretch": 3.89 }, "seed": 22, "depth": 0.0595 }, "filling": { "body": { "color": [0.4, 0.35, 0.26] } } }
+                    "fractures": {
+                        "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": -0.2 }, "spacing": 0.05, "length": 0.07, "taper": 0.6, "branches": 0, "bands": { "share": 0.3, "size": 0.09, "finest": 0.045, "hurst": 0.5, "border": 0.00893, "stretch": 3.89 }, "seed": 22, "depth": 0.0595 },
+                        "filling": { "body": { "color": [0.4, 0.35, 0.26] } }
+                    }
                 },
                 {
                     "name": "fine_threads",
@@ -1265,7 +1279,7 @@
             "inclusions": [
                 {
                     "name": "knots",
-                    "bodies": { "grading": { "sieves": [{ "opening": 0.0396, "passing": 1.0 }] }, "shape": { "flatness": 0.45, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.0016, "film": 0.009, "alignment": 1.0, "patch": 0.59, "segregation": 1.0 },
+                    "bodies": { "grading": { "sieves": [{ "opening": 0.0396, "passing": 1.0 }] }, "shape": { "flatness": 0.45, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.0016, "film": 0.009, "alignment": 1.0, "clustering": { "reach": [0.59, 0.59, 0.59], "contrast": 0.35 } },
                     "outline": { "amplitude": 0.0013, "wavelength": 0.018, "hurst": 0.8, "ductility": 0.5 },
                     "mineral": "dolomite",
                     "concentration": 0.95,
@@ -1319,8 +1333,7 @@
                         "shape": { "flatness": 0.33, "elongation": 1.0, "roundness": 1.0 },
                         "volume": 0.011,
                         "alignment": 0.11,
-                        "patch": 0.11,
-                        "segregation": 0.83
+                        "clustering": { "reach": [0.11, 0.11, 0.11], "contrast": 0.29 }
                     },
                     "outline": { "amplitude": 0.0002, "wavelength": 0.0031, "hurst": 0.8, "ductility": 0.5 },
                     "mineral": "ochre",
@@ -1352,7 +1365,7 @@
                 },
                 {
                     "name": "reeds",
-                    "bodies": { "grading": "tivoli", "shape": { "flatness": 1.0, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.16, "alignment": 0.68, "patch": 0.18, "segregation": 0.69 },
+                    "bodies": { "grading": "tivoli", "shape": { "flatness": 1.0, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.16, "alignment": 0.68, "clustering": { "reach": [0.18, 0.18, 0.18], "contrast": 0.24 } },
                     "stretch": 20.0,
                     "mineral": "spar",
                     "concentration": 0.7,
@@ -1376,7 +1389,7 @@
                 "bubbles": null,
                 "[2]": {
                     "name": "concretions",
-                    "bodies": { "grading": { "sieves": [{ "opening": 0.148, "passing": 1.0 }] }, "shape": { "flatness": 0.59, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.01, "film": 0.043, "alignment": 0.81, "patch": 1.4, "segregation": 1.0 },
+                    "bodies": { "grading": { "sieves": [{ "opening": 0.148, "passing": 1.0 }] }, "shape": { "flatness": 0.59, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.01, "film": 0.043, "alignment": 0.81, "clustering": { "reach": [1.4, 1.4, 1.4], "contrast": 0.35 } },
                     "outline": { "amplitude": 0.0043, "wavelength": 0.087, "hurst": 0.8, "ductility": 0.5 },
                     "mineral": "spar",
                     "concentration": 0.45,
@@ -1473,7 +1486,7 @@
                 {
                     "name": "valve",
                     "base": "valve",
-                    "bodies": { "volume": 0.012, "segregation": 0.69 },
+                    "bodies": { "volume": 0.012, "clustering": { "contrast": 0.24 } },
                     "mineral": "spar",
                     "hosts": [
                         { "stratum": "shelly", "content": 2.4 },
@@ -1588,7 +1601,7 @@
             "inclusions": [
                 {
                     "name": "cavity",
-                    "bodies": { "grading": { "sieves": [{ "opening": 0.042, "passing": 1.0 }] }, "shape": { "flatness": 0.42, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.00054, "alignment": 0.81, "patch": 0.72, "segregation": 1.0 },
+                    "bodies": { "grading": { "sieves": [{ "opening": 0.042, "passing": 1.0 }] }, "shape": { "flatness": 0.42, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.00054, "alignment": 0.81, "clustering": { "reach": [0.72, 0.72, 0.72], "contrast": 0.35 } },
                     "outline": { "amplitude": 0.00098, "wavelength": 0.017, "hurst": 0.8, "ductility": 0.5 },
                     "mineral": "milk",
                     "concentration": 0.7,
@@ -1809,7 +1822,7 @@
             "inclusions": [
                 {
                     "name": "nodules",
-                    "bodies": { "grading": { "sieves": [{ "opening": 0.021, "passing": 1.0 }] }, "shape": { "flatness": 0.33, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.0081, "alignment": 1.0, "patch": 0.48, "segregation": 0.69 },
+                    "bodies": { "grading": { "sieves": [{ "opening": 0.021, "passing": 1.0 }] }, "shape": { "flatness": 0.33, "elongation": 1.0, "roundness": 1.0 }, "volume": 0.0081, "alignment": 1.0, "clustering": { "reach": [0.48, 0.48, 0.48], "contrast": 0.24 } },
                     "outline": { "amplitude": 0.00078, "wavelength": 0.007, "hurst": 0.8, "ductility": 0.5 },
                     "mineral": "quartz",
                     "concentration": 0.8

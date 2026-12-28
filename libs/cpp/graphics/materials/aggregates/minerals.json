@@ -99,7 +99,7 @@
             ]
         },
         "concrete": {
-            "packing": { "grading": "concrete", "shape": "weathered", "volume": 0.55, "film": 0.0001, "patch": 0.3, "segregation": 0.2, "seed": 16 },
+            "packing": { "grading": "concrete", "shape": "weathered", "volume": 0.55, "film": 0.0001, "clustering": { "reach": [0.3, 0.3, 0.3], "contrast": 0.07 }, "seed": 16 },
             "parts": [
                 { "name": "sandstone", "kind": "sandstone", "share": 0.42, "fining": 0.1 },
                 { "name": "basalt", "kind": "basalt", "share": 0.2 },

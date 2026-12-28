@@ -13,8 +13,7 @@
             },
             "shape": "bubble",
             "volume": 0.0044,
-            "patch": 0.25,
-            "segregation": 0.8,
+            "clustering": { "reach": [0.25, 0.25, 0.25], "contrast": 0.28 },
             "seed": 8
         },
         "air_on_timber": {
@@ -123,8 +122,7 @@
                 "shape": { "base": "crushed", "facets": 0.36, "breakage": 0.88 },
                 "volume": 0.56,
                 "film": 0.0005,
-                "patch": 0.3,
-                "segregation": 0.35,
+                "clustering": { "reach": [0.3, 0.3, 0.3], "contrast": 0.12 },
                 "seed": 20
             },
             "parts": [
@@ -148,8 +146,7 @@
                 "shape": "river",
                 "volume": 0.58,
                 "film": 0.0003,
-                "patch": 0.2,
-                "segregation": 0.2,
+                "clustering": { "reach": [0.2, 0.2, 0.2], "contrast": 0.07 },
                 "seed": 21
             },
             "parts": [
