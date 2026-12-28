@@ -7,12 +7,13 @@ from typing import ClassVar, Self
 
 import av
 from av.video.reformatter import ColorRange, Colorspace, Interpolation
-from expression import Error, Ok
+from expression import Error, Ok, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.rasters.files.images import CicpCode
+from rasm.rasters.files.buffers import applied
+from rasm.rasters.files.images import cicp_to_srgb, CicpCode
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
 
@@ -24,7 +25,8 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
 
     `size` is upright columns and rows. Times are seconds from the first picture, and `rate` is the
     average the container states. `cicp` holds the ITU-T H.273 primaries, transfer and matrix, 2 where
-    the file states none, and whether codes span the full range.
+    the file states none, and whether codes span the full range. `make` and `model` name the camera of
+    a recording that states them.
     """
 
     suffixes: ClassVar[frozenset[str]] = frozenset({".avi", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".mts", ".mxf", ".webm", ".wmv"})
@@ -32,6 +34,8 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
     size: tuple[int, int]
     rate: float | None
     cicp: CicpCode
+    make: str | None
+    model: str | None
     times: tuple[float, ...]
     durations: tuple[float, ...]
     hashes: tuple[ContentHash, ...]
@@ -49,6 +53,7 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
                 if not container.streams.video:
                     return Error(Fault.of(Reason.ABSENT, path, member="video stream"))
                 stream = container.streams.video[0]
+                make, model = (next((held for name in (f"com.apple.quicktime.{key}", f"com.android.{key}", key) if (held := container.metadata.get(name))), None) for key in ("make", "model"))
                 rate = None if stream.average_rate is None else float(stream.average_rate)
                 rows = tuple(
                     (_seconds(frame, frame.best_effort_timestamp), _seconds(frame, frame.duration), codes.shape, _cicp(frame), content_hash(cls, codes.shape, memoryview(codes)))
@@ -62,13 +67,23 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
                     times = tuple(time - first for time, *_ in rows)
                     last = rows[-1][1] or (1.0 / rate if rate else 0.0)
             return Ok(
-                cls(path=path, size=(width, height), rate=rate, cicp=cicp, times=times, durations=(*(after - before for before, after in pairwise(times)), last), hashes=tuple(row[-1] for row in rows))
+                cls(
+                    path=path,
+                    size=(width, height),
+                    rate=rate,
+                    cicp=cicp,
+                    make=make,
+                    model=model,
+                    times=times,
+                    durations=(*(after - before for before, after in pairwise(times)), last),
+                    hashes=tuple(row[-1] for row in rows),
+                )
             )
 
         return _decoded(path, measured)
 
     def frames[T](self, numbers: Iterable[int], use: Callable[[int, NDArray[numpy.uint8]], Outcome[T]], /) -> Outcome[tuple[T, ...]]:
-        """Passes each numbered picture to `use` as eight-bit RGB codes, holding one at a time and stopping at the first fault.
+        """Passes each numbered picture to `use` as eight-bit RGB codes for an sRGB display, holding one at a time and stopping at the first fault.
 
         `numbers` ascend from zero, and every picture up to the last one decodes once.
 
@@ -114,10 +129,17 @@ def _cicp(frame: av.VideoFrame, /) -> CicpCode:
 
 
 def _upright(frame: av.VideoFrame, /) -> NDArray[numpy.uint8]:
-    """Converts a picture to RGB through its own matrix, BT.709 where an untagged one has 720 rows or more and BT.601 below, as players do."""
+    """Converts a picture to an sRGB display through its own color tags, by the BT.709 matrix where an untagged one has 720 rows or more and BT.601 below, as players do."""
     stated = frame.colorspace if frame.colorspace in Colorspace else Colorspace.ITU709 if frame.height >= 720 else Colorspace.ITU601
     smooth = Interpolation.BICUBIC | Interpolation.ACCURATE_RND | Interpolation.FULL_CHR_H_INT
-    return numpy.ascontiguousarray(numpy.rot90(frame.to_ndarray(format="rgb24", src_colorspace=stated, interpolation=smooth), round(frame.rotation / 90)))
+    match cicp_to_srgb(_cicp(frame)):
+        case Some(display):
+            stored = frame.to_ndarray(format="rgb48le", src_colorspace=stated, interpolation=smooth)
+            shown = applied(display, numpy.divide(stored, numpy.iinfo(stored.dtype).max, dtype=numpy.float32), alpha_channel=-1)
+            codes = numpy.rint(shown.clip(0.0, 1.0) * numpy.iinfo(numpy.uint8).max).astype(numpy.uint8)
+        case _:
+            codes = frame.to_ndarray(format="rgb24", src_colorspace=stated, interpolation=smooth)
+    return numpy.ascontiguousarray(numpy.rot90(codes, round(frame.rotation / 90)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
