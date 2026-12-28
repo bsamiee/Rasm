@@ -19,7 +19,6 @@
 #include "delivery.hpp"
 #include "domain.hpp"
 #include "graphics/materials/bake.h"
-#include "graphics/materials/comparison.h"
 #include "graphics/materials/library.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
