@@ -96,6 +96,10 @@ typedef struct SUBJECT(light) Display_screen {
 typedef struct SUBJECT(light) Display_phosphor {
     packed_float3 decay PARAMETER(parameter_unit_second, 0.0F, 100.0F, "Time each color glows on until it falls to 1/e, 0 for light that ends with its drive") LANES("red", "green", "blue")
         USUAL(0.0F, 0.1F);
+    packed_float3 tail PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Share of its light each color gives after that first drop, fading as a power of time until the next stroke, as sulfides do. 0 for none")
+        LANES("red", "green", "blue");
+    packed_float3 power PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Power of time that share fades by, 0 for an even glow from stroke to stroke") LANES("red", "green", "blue") USUAL(0.5F, 2.0F);
     shading_primaries primaries;
 } Display_phosphor;
 
@@ -216,12 +220,12 @@ static_assert(sizeof(Display_wall) == 36U && alignof(Display_wall) == 4U);
 static_assert(sizeof(Display_screen) == 728U && alignof(Display_screen) == 4U);
 static_assert(sizeof(Display_view) == 88U && alignof(Display_view) == 4U);
 static_assert(sizeof(Display_response) == 32U && alignof(Display_response) == 4U);
-static_assert(sizeof(Display_phosphor) == 44U && alignof(Display_phosphor) == 4U);
+static_assert(sizeof(Display_phosphor) == 68U && alignof(Display_phosphor) == 4U);
 static_assert(sizeof(Display_beam) == 84U && alignof(Display_beam) == 4U);
 static_assert(sizeof(Display_backlight) == 24U && alignof(Display_backlight) == 4U);
 static_assert(sizeof(Display_cells) == 148U && alignof(Display_cells) == 4U);
 static_assert(sizeof(Display_projection) == 40U && alignof(Display_projection) == 4U);
-static_assert(sizeof(imaging_display) == 1044U && alignof(imaging_display) == 4U);
+static_assert(sizeof(imaging_display) == 1068U && alignof(imaging_display) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -520,15 +524,35 @@ static inline auto brightest(const Display_view view) -> float { return view.hea
 
 static inline auto shutter(const Display_view view, const float rate, const float down) -> float2 { return rate * float2(view.opening + view.readout * down, view.shutter); }
 
-static inline auto emitted(const float3 energy, const float3 prior, const float3 decay, const float duty, const float3 phase, const float2 window, const float peak) -> float3 {
-    const float3 fall = metal::max(decay, FLT_EPSILON);
-    const auto given = [&](const float3 light, const float3 time, const bool begun) {
-        const float3 held = metal::clamp(light / peak - fall, duty, 1.0F);
-        const float3 since = time - held;
+struct Afterglow {
+    float3 fall;
+    float3 tail;
+    float3 slowing;
+
+    auto trailed(const float3 since) const -> float3 { return expm1(slowing * log1p(since / fall)); }
+
+    auto lasting() const -> float3 { return 1.0F / ((1.0F - tail) / fall + tail * slowing / (fall * trailed(float3(1.0F)))); }
+
+    auto given(const float3 since, const bool begun) const -> float3 {
         const float3 ended = metal::floor(since) + 1.0F;
         const float3 started = begun ? -expm1(-ended / fall) : float3(1.0F);
         const float3 stored = metal::exp(-metal::fract(since) / fall) * started / -expm1(-1.0F / fall);
-        return light / (held + fall) * (held * metal::floor(time) + metal::min(metal::fract(time), held) + fall * (ended - stored));
+        const float3 trailing = metal::select(float3(0.0F), ended - 1.0F + trailed(metal::fract(since)) / trailed(float3(1.0F)), begun ? ended > 0.0F : bool3(true));
+        return metal::mix(ended - stored, trailing, tail);
+    }
+};
+
+static inline auto afterglow(const Display_phosphor phosphor, const float rate) -> Afterglow {
+    constexpr float least = 0x1p-10F;
+    const float3 slowing = 1.0F - float3(phosphor.power);
+    return {metal::max(rate * float3(phosphor.decay), FLT_EPSILON), float3(phosphor.tail), metal::select(slowing, float3(least), metal::abs(slowing) < least)};
+}
+
+static inline auto emitted(const float3 energy, const float3 prior, const Afterglow glow, const float duty, const float3 phase, const float2 window, const float peak) -> float3 {
+    const float3 fall = glow.lasting();
+    const auto given = [&](const float3 light, const float3 time, const bool begun) {
+        const float3 held = metal::clamp(light / peak - fall, duty, 1.0F);
+        return light / (held + fall) * (held * metal::floor(time) + metal::min(metal::fract(time), held) + fall * glow.given(time - held, begun));
     };
     const auto until = [&](const float3 time) {
         const float3 begun = metal::max(time, 0.0F);
@@ -626,8 +650,8 @@ struct Raster {
             const Footprint at{float2(seen.center.x / size.x, line / lines), float2(seen.extent.x / size.x, 0.0F)};
             const float phase = (metal::fmod(metal::floor(line) + behind, float(passes)) + at.center.y) / float(passes);
             const Beam landed = landed_at(at);
-            const float3 decay = screen->rate * float3(display->phosphor.decay);
-            const float3 light = emitted(gathered() * landed.energy, gathered() * older(at, landed), decay, 0.0F, float3(phase), shutter(view, screen->rate, sight.down), limit);
+            const float3 light =
+                emitted(gathered() * landed.energy, gathered() * older(at, landed), afterglow(display->phosphor, screen->rate), 0.0F, float3(phase), shutter(view, screen->rate, sight.down), limit);
             const float3 radius = metal::max(landed.radius, light * pitch / limit);
             const float3 width = metal::sqrt(radius * radius + height * height);
             const float3 away = metal::min(metal::abs(place - error - line * pitch) / width, 1.0F);
@@ -650,7 +674,7 @@ static inline auto quantized(const float3 light, const float levels, const float
     return levels > 1.0F ? metal::powr(metal::clamp(metal::rint(metal::powr(metal::saturate(light), 1.0F / gamma) * steps + shift), 0.0F, steps) / steps, gamma) : light;
 }
 
-static inline auto pulsed(const float3 now, const float3 prior, const float3 decay, const uint subfields, const float2 window) -> float3 {
+static inline auto pulsed(const float3 now, const float3 prior, const Afterglow glow, const uint subfields, const float2 window) -> float3 {
     constexpr float lit_share = 0.6F;
     const Steps<display_subfield_limit> pulses(subfields);
     const float whole = float((1U << pulses.count) - 1U);
@@ -660,7 +684,7 @@ static inline auto pulsed(const float3 now, const float3 prior, const float3 dec
         const float share = float(1U << index) / whole;
         const float start = (1.0F - lit_share) * float(index + 1U) / float(pulses.count) + lit_share * (share - 1.0F / whole);
         const auto given = [&](const uint3 level) { return share * float3((level >> index) & 1U); };
-        return held + emitted(given(lit), given(before), decay, lit_share * share, float3(start), window, INFINITY);
+        return held + emitted(given(lit), given(before), glow, lit_share * share, float3(start), window, INFINITY);
     });
 }
 
@@ -699,16 +723,16 @@ template <typename Display, typename Masked, typename Read, typename Zones>
     };
     const auto glowing = [&] {
         const float2 window = shutter(view, screen->rate, sight.down);
-        const float3 decay = screen->rate * float3(display->phosphor.decay);
         const float rows = float(metal::max(cells->scan, 1U));
         const float rounds = float(metal::max(cells->sequence, 1U));
+        const Afterglow glow = afterglow(display->phosphor, cells->subfields > 0U ? screen->rate : rounds * screen->rate);
         const float3 turn = cells->sequence > 0U ? float3(0.0F, 1.0F, 2.0F) / 3.0F : float3(0.0F);
         const auto lit = [&](const float4 passed, const Footprint cell) {
             const float3 now = state(cell, false);
             const float3 before = window.y > 0.0F ? state(cell, true) : now;
             const float phase = metal::fract(metal::floor(safe_div(cell.center.y, tile.y)) / rows);
-            const auto pulses = [&] { return pulsed(now, before, decay, cells->subfields, window); };
-            const auto steady = [&] { return emitted(now, before, rounds * decay, cells->sequence > 0U ? 1.0F / 3.0F : 1.0F / rows, turn + phase, window * rounds, INFINITY); };
+            const auto pulses = [&] { return pulsed(now, before, glow, cells->subfields, window); };
+            const auto steady = [&] { return emitted(now, before, glow, cells->sequence > 0U ? 1.0F / 3.0F : 1.0F / rows, turn + phase, window * rounds, INFINITY); };
             return passed.rgb * (cells->subfields > 0U && window.y > 0.0F ? pulses() : steady());
         };
         const float3 resolved = mask(seen, float2(cells->core), lit);
