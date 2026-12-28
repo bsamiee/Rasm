@@ -4,8 +4,8 @@ import bpy
 from mathutils import Vector
 import numpy
 import pytest
-from rasm.addons.lifecycle.identity import Identity
 
+from rasm.addons.addon import Addon
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.scenes import use_cycles
 from rasm.materials.forming.placement import form_material
@@ -55,13 +55,13 @@ def lit_wall(camera_scene: bpy.types.Scene) -> bpy.types.Object:
 @pytest.mark.timeout(300)
 @pytest.mark.parametrize("recipe", RECIPES)
 def test_cycles_compiles_each_recipe_and_its_wall_returns_light(
-    recipe: str, identity: Identity, lit_wall: bpy.types.Object, scene: bpy.types.Scene, pytestconfig: pytest.Config, capfd: pytest.CaptureFixture[str]
+    recipe: str, addon: Addon, lit_wall: bpy.types.Object, scene: bpy.types.Scene, pytestconfig: pytest.Config, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Fit the shader of a whole chain of processes in the 255 stack slots Cycles has, and keep its picture as `recipes/<recipe>.png` with the session's evidence.
 
     Cycles prints an error for a shader that needs more slots and renders it black.
     """
-    settled(form_material(lit_wall, RECIPES[recipe], identity.manifest.id, name=recipe))
+    settled(form_material(lit_wall, RECIPES[recipe], addon.manifest.id, name=recipe))
     picture = pytestconfig.getoption("--blender-artifacts") / "recipes" / f"{recipe}.png"
     picture.parent.mkdir(exist_ok=True)
     use_cycles(scene, resolution=(480, 300), film_transparent=False)
