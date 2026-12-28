@@ -40,7 +40,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_edge_trace_role
     imaging_edge_trace_role_edges MEANING("White along every edge, one pixel wide, and black elsewhere")
 } imaging_edge_trace_role;
 
-typedef struct imaging_edge_trace {
+typedef struct SUBJECT(pattern) imaging_edge_trace {
     imaging_edge_source source MEANING("Quantity whose steps are edges, any but a hue");
     float deviation PARAMETER(parameter_unit_pixel, 0.5F, 64.0F, "Standard deviation of the softening under which finer detail shows no edge") USUAL(1.0F, 3.0F);
     float low PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Height of a step, in the unit of the measure, that carries on an edge already begun") USUAL(0.02F, 0.2F);
@@ -71,7 +71,7 @@ typedef struct imaging_contour_mark {
     float limit MEANING("Light for a mask, radians for a crease, and for a silhouette the bend in depth as a share of the depth itself");
 } imaging_contour_mark;
 
-typedef struct imaging_contour_line {
+typedef struct SUBJECT(pattern) imaging_contour_line {
     packed_float4 color MEANING("Linear light, premultiplied");
     float width PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Width of the line, and the most a width in meters may take") USUAL(1.0F, 12.0F);
     float meters PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width in the scene at the depth of the mark, 0 for a width in pixels alone") USUAL(0.0F, 0.05F);
@@ -82,7 +82,7 @@ typedef struct imaging_contour_line {
     uint32_t seed MEANING("Another number gives other strays and gaps");
 } imaging_contour_line;
 
-typedef struct imaging_contour_sheet {
+typedef struct SUBJECT(pattern) imaging_contour_sheet {
     shading_camera_lens lens MEANING("Lens the depth is seen through, for widths in meters and for silhouettes");
     imaging_canvas canvas MEANING("Lengths and time the fields are read in. Their third length is the depth of the mark in meters, so a line can thin or fade with it");
     packed_float4 paper MEANING("Light under the lines where no picture lies there, premultiplied");
@@ -99,7 +99,7 @@ typedef struct imaging_contour_search {
 
 // --- [LINES]
 
-typedef struct Coherent_lines {
+typedef struct SUBJECT(pattern) Coherent_lines {
     packed_float4 ink;
     packed_float4 paper;
     Light_weights light MEANING("Shares of the channels in the light a line stands out by");

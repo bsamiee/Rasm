@@ -8,7 +8,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_pulp {
+typedef struct SUBJECT(color) material_pulp {
     material_strands fibers MEANING("Fibers seen one by one at the face, with their dimensions and alignment");
     packed_float3 color COLOR("Color of a thick stack of the paper, linear Rec.709");
     float weight PARAMETER(parameter_unit_kilogram_per_square_meter, 0.001F, 2.0F, "Mass of a square meter of the sheet") USUAL(0.005F, 0.4F);
@@ -24,7 +24,7 @@ typedef struct material_pulp {
     float lift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of their thickness those fibers stand out of the face, low where the sheet dried against a smooth cylinder") USUAL(0.1F, 0.8F);
 } material_pulp;
 
-typedef struct material_mold {
+typedef struct SUBJECT(pattern) material_mold {
     material_interlacing wires MEANING("Wires the water drained through, as laid wires under the chain wires that hold them, or a woven mesh");
     material_interlacing ribs
         MEANING("Wooden ribs beneath, whose section states the further pulp they draw to themselves, seen as a shadow beside each chain line. The seed and the place in the list of "
@@ -45,7 +45,7 @@ typedef struct material_mold {
 #endif
 } material_mold;
 
-typedef struct material_paper_inclusion {
+typedef struct SUBJECT(pattern) material_paper_inclusion {
     material_strands strands MEANING("Bark fibers, silk threads, shives, petals or flecks, by their length, width and number");
     packed_float3 color COLOR("Color of a thick layer of them, linear Rec.709");
     float scattering PARAMETER(parameter_unit_square_meter_per_kilogram, 0.0F, 500.0F, "Light a kilogram of them over a square meter turns back") USUAL(2.0F, 40.0F);
@@ -55,7 +55,7 @@ typedef struct material_paper_inclusion {
 
 ROWS(material_paper_inclusion);
 
-typedef struct ROLE(substance, 0.1F) material_paper {
+typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_paper {
     material_pulp pulp;
     material_mold mold;
     material_paper_inclusion_rows inclusions MEANING("Matter strewn in the vat or laid on the wet sheet, each kind over the one before");
@@ -72,7 +72,7 @@ typedef struct ROLE(substance, 0.1F) material_paper {
     STAGE
 } material_paper;
 
-typedef struct ROLE(finish, 0.05F) material_paper_coating {
+typedef struct ROLE(finish, 0.05F) SUBJECT(light) material_paper_coating {
     packed_float3 color COLOR("Color of a thick layer of the coating, linear Rec.709");
     float weight PARAMETER(parameter_unit_kilogram_per_square_meter, 0.0F, 0.2F, "Mean mass laid on a square meter of one side, 0 for an uncoated sheet") USUAL(0.005F, 0.03F);
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 300.0F, 5000.0F, "Mass over volume of the dried coating") USUAL(1100.0F, 1700.0F);

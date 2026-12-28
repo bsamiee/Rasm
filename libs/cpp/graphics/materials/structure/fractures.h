@@ -33,7 +33,7 @@ constexpr constant float uniform_box = 12.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_fracture_filling {
+typedef struct SUBJECT(pattern) material_fracture_filling {
     material_constituent body MEANING("Mineral that filled the opening");
     material_constituent core MEANING("Mineral that filled what was left, the first one where it states none");
     material_constituent margin MEANING("Residue along the walls, of the mineral itself where it states none");
@@ -74,7 +74,7 @@ typedef struct material_fracture_filling {
 #endif
 } material_fracture_filling;
 
-typedef struct material_fracture_network {
+typedef struct SUBJECT(pattern) material_fracture_network {
     material_roughness walls MEANING("Departure of a wall from its plane");
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between the oldest fractures across the set") USUAL(0.01F, 2.0F);
     float length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of the oldest fractures, or of a fragment along the set") USUAL(0.01F, 4.0F);
@@ -146,7 +146,7 @@ typedef struct material_fracture_network {
 #endif
 } material_fracture_network;
 
-typedef struct material_fracture_motion {
+typedef struct SUBJECT(motion) material_fracture_motion {
     float slip PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Distance the sides slid over the opening");
     float offset PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Distance the two sides of a sheet moved along each other, falling to 0 at its ends, below 0 the other way") USUAL(0.0F, 0.02F);
     float rotation PARAMETER(parameter_unit_radian, 0.0F, 3.14F, "Largest turn of the material carried by a divided fragment about its center");
@@ -156,7 +156,7 @@ typedef struct material_fracture_motion {
     float curl_reach PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance from the edge over which a fragment lifts, 0 for none") USUAL(0.001F, 0.05F);
 } material_fracture_motion;
 
-typedef struct ROLE(finish, 1.0F) material_fractures {
+typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_fractures {
     material_fracture_network network;
     material_fracture_motion motion;
     material_fracture_filling filling;

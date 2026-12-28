@@ -68,7 +68,7 @@ typedef struct Primary_parameters {
 
 typedef enum __attribute__((enum_extensibility(closed))) Grading_limit : uint32_t { grading_limit_zones = 16U } Grading_limit;
 
-typedef struct imaging_tone_zone {
+typedef struct SUBJECT(color) imaging_tone_zone {
     float red PARAMETER(parameter_unit_one, 0.01F, 1.99F, "Light of the zone in red, darker below 1 and brighter above") USUAL(0.5F, 1.5F);
     float green PARAMETER(parameter_unit_one, 0.01F, 1.99F, "The same in green") USUAL(0.5F, 1.5F);
     float blue PARAMETER(parameter_unit_one, 0.01F, 1.99F, "The same in blue") USUAL(0.5F, 1.5F);
@@ -77,7 +77,7 @@ typedef struct imaging_tone_zone {
     float width PARAMETER(parameter_unit_one, -10.0F, 10.0F, "Levels the zone takes, and for shadows and highlights the level where it is whole");
 } imaging_tone_zone;
 
-typedef struct imaging_tone_zones {
+typedef struct SUBJECT(color) imaging_tone_zones {
     imaging_tone_zone blacks;
     imaging_tone_zone shadows;
     imaging_tone_zone midtones;

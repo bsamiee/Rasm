@@ -28,14 +28,14 @@ enum {
     metal_cluster_knots = 16
 };
 
-typedef struct metal_attitude_parameters {
+typedef struct SUBJECT(pattern) metal_attitude_parameters {
     packed_float3 turn PARAMETER(parameter_unit_radian, -__FLT_MAX__, __FLT_MAX__, "Heading in the plane, tilt out of it and spin about the element's own axis") USUAL(-3.1415927F, 3.1415927F)
         LANES("heading", "tilt", "spin");
     packed_float3 spread PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Farthest an element departs from each angle to either side") LANES("heading", "tilt", "spin");
     packed_float3 rate PARAMETER(parameter_unit_radian_per_second, 0.0F, __FLT_MAX__, "Fastest tumble about each axis") LANES("heading", "tilt", "spin");
 } metal_attitude_parameters;
 
-typedef struct metal_scatter_parameters {
+typedef struct SUBJECT(pattern) metal_scatter_parameters {
     metal_varying_parameters density MEANING("Share of cells that hold an element. Few elements over fine cells fall at random, a full lattice is even");
     metal_varying_parameters size MEANING("Radius a draw of 1 takes, in the units of the field");
     metal_varying_parameters gain MEANING("Light or weight a draw of 1 takes");
@@ -71,7 +71,7 @@ typedef struct metal_scatter_parameters {
     uint32_t flying MEANING("Levels wrap as the view flies past them");
 } metal_scatter_parameters;
 
-typedef struct metal_cluster_parameters {
+typedef struct SUBJECT(pattern) metal_cluster_parameters {
     float core PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of the dense center as a share of the cluster's");
     float falloff PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Exponent of density beyond the core. 0 is even, 1 a globular halo, 2 a Plummer sphere") USUAL(0.0F, 4.0F);
     float flattening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest shortening of one axis");
@@ -105,7 +105,7 @@ typedef enum __attribute__((enum_extensibility(closed))) field_scatter_reading :
     field_scatter_reading_within MEANING("Place inside the element on top along its own axes, in shares of its radius from its middle, then its draw and its radius, all 0 where none stands")
 } field_scatter_reading;
 
-typedef struct field_scatter {
+typedef struct SUBJECT(pattern) field_scatter {
     metal_scatter_parameters elements MEANING("Elements over the plane of its place, in the lengths of its basis. Its time is added to that of the field");
     field_placement place SUBJECT(pattern);
     uint32_t clock FIELD("Field whose seconds the elements live by, counted from 1, 0 for the time of the picture");

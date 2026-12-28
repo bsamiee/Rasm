@@ -37,7 +37,7 @@ enum { material_film_coats = 16 };
 
 // --- [FILM]
 
-typedef struct material_film {
+typedef struct SUBJECT(light) material_film {
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Mean thickness one coat dries to, 0 for no film") USUAL(0.00002F, 0.002F);
     uint32_t coats PARAMETER(parameter_unit_one, 0, material_film_coats, "Coats laid one after another, each once the last had dried, 1 at 0") USUAL(1, 6);
     float shrinkage PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of a wet coat lost as it dries, which draws its level face back onto the relief") USUAL(0.0F, 0.85F);
@@ -67,7 +67,7 @@ typedef struct material_film {
 #endif
 } material_film;
 
-typedef struct material_pigmentation {
+typedef struct SUBJECT(color) material_pigmentation {
     metal_colorant_rows colorants MEANING("Substances dispersed in the film, a clear binder taking the rest");
     metal_dissolved_colorant_rows dyes MEANING("Substances dissolved in that binder, each by its weight, as a dye in shellac or a metal oxide in glass");
     float hunger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Gloss lost where open pores drink the binder of a thin film");
@@ -96,7 +96,7 @@ typedef struct SUBJECT(light) material_flakes {
 #endif
 } material_flakes;
 
-typedef struct material_runs {
+typedef struct SUBJECT(relief) material_runs {
     float spacing PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between places where the film can run");
     float hold PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Thickest wet coat that hangs without running, 0 for one that never runs") USUAL(0.00005F, 0.001F);
     float length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of the longest run, which hangs on past the border of the film");
@@ -111,7 +111,7 @@ typedef struct material_runs {
 #endif
 } material_runs;
 
-typedef struct material_wrinkles {
+typedef struct SUBJECT(relief) material_wrinkles {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance between the ridges of a skin that dried over a film still wet, 0 for none") USUAL(0.0003F, 0.006F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Mean height of those ridges over the creases between them") USUAL(0.00002F, 0.0005F);
     float onset PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Thickness of dry film past which it wrinkles, 0 where all of it did") USUAL(0.0F, 0.0005F);
@@ -122,7 +122,7 @@ typedef struct material_wrinkles {
 
 // --- [COATING]
 
-typedef struct material_coating {
+typedef struct SUBJECT(form) material_coating {
     material_film film;
     material_pigmentation pigments;
     material_flakes flakes MEANING("Metal or mica floating at the top of the coat");
@@ -150,7 +150,7 @@ typedef struct material_coating {
 
 ROWS(material_coating);
 
-typedef struct ROLE(finish, 0.3F) material_paint {
+typedef struct ROLE(finish, 0.3F) SUBJECT(color) material_paint {
     material_coating_rows coats MEANING("Coats from the ground outward, as primer, color and varnish or one limewash over another, each with its own recipe, tool, age and loss");
     material_detachment loss MEANING("Failure of the whole paint from what it lies on, each coat drawing back from the one beneath");
     float undercoat PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that time each coat under the top one has been open, 0 where the top one alone lets go") USUAL(0.7F, 1.0F);

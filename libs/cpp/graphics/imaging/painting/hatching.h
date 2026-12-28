@@ -23,7 +23,7 @@ typedef enum __attribute__((enum_extensibility(closed))) Hatch_tool : uint32_t {
     hatch_tool_knife MEANING("Takes ink away where the picture is light, out of what the pens lay in any order, or out of solid ink where every layer cuts")
 } Hatch_tool;
 
-typedef struct Hatch_layer {
+typedef struct SUBJECT(pattern) Hatch_layer {
     Stroke_marks marks;
     float spacing PARAMETER(parameter_unit_one, 1.0F, 4096.0F, "Pixels between rows");
     float pitch PARAMETER(parameter_unit_one, 0.05F, 256.0F, "Distance between strokes along a row, in spacings. Below their length strokes overlap");
@@ -41,7 +41,7 @@ typedef struct Hatch_layer {
     Hatch_tool tool MEANING("Whether the strokes lay ink or cut white lines, whose widths follow the light");
 } Hatch_layer;
 
-typedef struct Hatching {
+typedef struct SUBJECT(pattern) Hatching {
     packed_float4 ink;
     packed_float4 paper;
     packed_float3 luminance;
@@ -213,7 +213,7 @@ static inline auto hatched(const Hatching record, const Layers layers, const Row
 extern "C" {
 #endif
 
-typedef struct imaging_hatching_work {
+typedef struct SUBJECT(pattern) imaging_hatching_work {
     Hatching hatching MEANING("The plan counts its layers");
     const Hatch_layer* _Nullable layers;
     uint32_t layer_count;

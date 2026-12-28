@@ -12,14 +12,14 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_curve_corner {
+typedef struct SUBJECT(pattern) material_curve_corner {
     packed_float2 place PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Place of the corner in clear spans from the middle of the springing line, y up");
     float bulge PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Bulge of the side that leaves it: tangent of a quarter of its arc, 0 straight, above 0 to the right of the way the curve runs");
 } material_curve_corner;
 
 ROWS(material_curve_corner);
 
-typedef struct material_ring {
+typedef struct SUBJECT(pattern) material_ring {
     float crown PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness at the crown") USUAL(0.1F, 0.5F);
     float springing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness at the springing") USUAL(0.1F, 0.5F);
     float unit PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of a voussoir with its joint halfway through the ring, where no count is given") USUAL(0.05F, 0.3F);
@@ -36,7 +36,7 @@ typedef enum material_sliver : uint32_t {
     material_sliver_merged MEANING("Laid as one with the unit beside it")
 } material_sliver;
 
-typedef struct material_zone {
+typedef struct SUBJECT(pattern) material_zone {
     material_curve_corner_rows curve MEANING("Corners the edge runs through in turn");
     material_ring_rows rings MEANING("Rings on the curve, from the soffit out");
     packed_float2 place PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of its springing line on the wall, y up");

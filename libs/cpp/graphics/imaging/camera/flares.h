@@ -125,7 +125,7 @@ typedef struct SUBJECT(light) imaging_flare_element {
     imaging_flare_answer answer;
 } imaging_flare_element;
 
-typedef struct imaging_flare {
+typedef struct SUBJECT(light) imaging_flare {
     Lens lens;
     metal_noise_source_parameters dust MEANING("Noise of the rays of a star");
     float reflected PARAMETER(parameter_unit_one, 0.0F, 1.0e+6F, "Factor on the light the faces of the glass reflect, 1 as in nature") USUAL(0.0F, 4.0F);
@@ -183,7 +183,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_role : ui
     imaging_flare_role_light MEANING("Light of all parts, linear, which glare takes as its spread. Alpha holds the share of the picture the shafts hold back")
 } imaging_flare_role;
 
-typedef struct imaging_flare_scene {
+typedef struct SUBJECT(light) imaging_flare_scene {
     imaging_flare flare;
     const imaging_lamp* _Nullable lamps;
     const imaging_flare_element* _Nullable elements;

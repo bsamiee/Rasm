@@ -27,20 +27,20 @@ typedef enum __attribute__((enum_extensibility(closed))) material_decoration_ste
     material_decoration_step_over MEANING("On the fired glaze, fixed by a cooler fire of its own")
 } material_decoration_step;
 
-typedef struct material_luster {
+typedef struct SUBJECT(light) material_luster {
     packed_float3 metal REFLECTANCE("Reflectance of the metal head-on, linear Rec.709");
     float metalness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its highlight that is metal, 1 for leaf, less for the scattered grains of a luster, 0 for an enamel");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of its face");
     float cover PARAMETER(parameter_unit_micrometer, 0.0F, 2.0F, "Clear glass over the metal, whose interference turns the color of its highlight") USUAL(0.0F, 0.5F);
 } material_luster;
 
-typedef struct material_decoration_line {
+typedef struct SUBJECT(pattern) material_decoration_line {
     material_pigmentation color MEANING("What it was drawn with");
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Width of the line, 0 for none") USUAL(0.0F, 0.003F);
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Thickness of its color") USUAL(0.00001F, 0.0002F);
 } material_decoration_line;
 
-typedef struct material_decoration {
+typedef struct SUBJECT(pattern) material_decoration {
     material_pigmentation color MEANING("What it was painted with");
     material_decoration_line outline MEANING("Line along its edge, done in the same step, or in grease where it parts one glaze from the next");
     material_motif motif;
@@ -74,7 +74,7 @@ typedef struct material_piece_glaze {
 
 ROWS(material_piece_glaze);
 
-typedef struct ROLE(finish, 0.6F) material_ceramic_glazing {
+typedef struct ROLE(finish, 0.6F) SUBJECT(light) material_ceramic_glazing {
     material_piece_glaze_rows glazes MEANING("Glazes by piece, the first that holds a piece covering it. A piece none holds stays bare clay");
     material_decoration_rows decorations MEANING("What was cut, trailed, dipped and painted on, in the order it was done");
     material_cut_tile tile MEANING("Tile the pieces were cut from once it was glazed");

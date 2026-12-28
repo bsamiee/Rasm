@@ -31,7 +31,7 @@ typedef struct effect_image {
     shading_color_encoding encoding MEANING("Form of the colors of the picture, premultiplied");
 } effect_image;
 
-typedef struct effect_grade {
+typedef struct SUBJECT(tone) effect_grade {
     uint32_t count PARAMETER(parameter_unit_one,
         0U,
         color_program_limit_steps,
@@ -42,12 +42,12 @@ typedef struct effect_display {
     Display_view view MEANING("How the display is looked at. Its imaging_display follows the record");
 } effect_display;
 
-typedef struct effect_mosaic {
+typedef struct SUBJECT(pattern) effect_mosaic {
     float block PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Side of a tile, evened out so whole tiles fill the layer") USUAL(4.0F, 64.0F);
     imaging_mosaic_setting setting MEANING("Joint, rim and lamp of the tiles. The first color of the effect fills the joints");
 } effect_mosaic;
 
-typedef struct effect_glyph_mosaic {
+typedef struct SUBJECT(pattern) effect_glyph_mosaic {
     float pitch PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Side of the cell of a glyph, evened out so whole cells fill the layer") USUAL(6.0F, 64.0F);
     float follow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which a glyph turns along the edge it lies on");
     uint32_t tinted PARAMETER(parameter_unit_one, 0U, 1U, "1 to draw glyphs in the first color of the effect, 0 in the color of the picture under them");

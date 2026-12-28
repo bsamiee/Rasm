@@ -24,7 +24,7 @@
 
 // --- [LINKS]
 
-typedef struct material_link_wire {
+typedef struct SUBJECT(form) material_link_wire {
     float width PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Width of the wire across the link, seen on a link lying flat") USUAL(0.0005F, 0.008F);
     float thickness PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Thickness of the wire through the link") USUAL(0.0005F, 0.008F);
     float crown PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of the thickness a hammered face loses from its middle to its edges") USUAL(0.0F, 0.4F);
@@ -36,7 +36,7 @@ typedef struct material_link_wire {
 #endif
 } material_link_wire;
 
-typedef struct material_link_join {
+typedef struct SUBJECT(form) material_link_join {
     float place PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Place of the join around the link, from its right end over its lower side");
     float stray PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Standard deviation of that place from link to link") USUAL(0.0F, 0.1F);
     float length PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Length over which the ends lap or were upset at a weld, 0 for a link punched whole or butted") USUAL(0.0F, 0.01F);
@@ -57,7 +57,7 @@ typedef struct material_link_join {
 #endif
 } material_link_join;
 
-typedef struct material_link_plate {
+typedef struct SUBJECT(form) material_link_plate {
     float width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of a scale hung in place of wire, 0 for a link of wire") USUAL(0.01F, 0.05F);
     float length PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of the scale from its upper edge to its tip") USUAL(0.01F, 0.08F);
     float point PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shape of the tip, 0 for half a circle and 1 for a leaf drawn to a point");
@@ -65,7 +65,7 @@ typedef struct material_link_plate {
     float keel PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Rise of a ridge raised down its middle, over the width") USUAL(0.0F, 0.1F);
 } material_link_plate;
 
-typedef struct material_link {
+typedef struct SUBJECT(form) material_link {
     material_link_wire wire;
     material_link_join join;
     material_link_plate plate;
@@ -95,7 +95,7 @@ ROWS(material_link);
 
 // --- [MAIL]
 
-typedef struct ROLE(substance, 0.1F) material_mail {
+typedef struct ROLE(substance, 0.1F) SUBJECT(pattern) material_mail {
     material_link_rows links MEANING("Links of one cell, the rows of mail repeating it. A chain is a cell of two links as wide as the pitch of both");
     packed_float2 cell PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Width of that cell along a row and height across the rows") USUAL(0.004F, 0.05F);
     float shift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of each row of cells over the one before, over their width");

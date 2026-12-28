@@ -47,7 +47,7 @@ struct Application_ground {
 };
 #endif
 
-typedef struct ROLE(finish, 0.5F) material_application {
+typedef struct ROLE(finish, 0.5F) SUBJECT(relief) material_application {
     packed_float2 pass PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Side of a patch worked in one direction and width of the tool across it, 0 for a layer thrown or poured all at once");
     float length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of a patch along its passes, from 1 to 8 sides, 0 for one as long as its side. A patch one tool wide is a single stroke")
         USUAL(0.0F, 1.0F);

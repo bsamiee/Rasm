@@ -18,7 +18,7 @@ constexpr constant uint row_neighbors = 9U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_regions {
+typedef struct SUBJECT(form) material_regions {
     float belly PARAMETER(parameter_unit_one, -6.0F, 6.0F, "Doublings toward the belly, the flanks and the pits of the limbs, where skin lies loose") USUAL(-2.0F, 2.0F);
     float neck PARAMETER(parameter_unit_one, -6.0F, 6.0F, "Doublings toward the neck") USUAL(-2.0F, 3.0F);
 #ifdef __METAL_VERSION__
@@ -26,7 +26,7 @@ typedef struct material_regions {
 #endif
 } material_regions;
 
-typedef struct material_anatomy {
+typedef struct SUBJECT(form) material_anatomy {
     float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of the spine, from head to tail");
     float spine PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Distance of the spine from the origin");
     float breadth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance either side of the spine over which the back keeps its skin") USUAL(0.02F, 0.5F);
@@ -49,7 +49,7 @@ typedef struct material_anatomy {
 #endif
 } material_anatomy;
 
-typedef struct material_rows {
+typedef struct SUBJECT(form) material_rows {
     packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between rows along the spine and between neighbors of a row, at the spine") USUAL(0.0002F, 0.03F);
     float nesting PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Share of its length a scale reaches between those of the next row, none for upright rows and 0.5 for diamonds");
     float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of each row over the one before, in neighbors, 0.5 for diagonal rows");
