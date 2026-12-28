@@ -325,9 +325,11 @@ inline auto material_pigmentation::dissolved(const float reduction) const -> Pig
     return fold(Steps<field_rows_limit>(dyes.count), Pigment{}, [&](const uint index, const Pigment held) { return held + Pigment::dissolved(dyes.first[index], reduction); });
 }
 
-inline auto material_pigmentation::mixture(const float ior, const Dual<2> thickness) const -> Film_mixture {
-    const Pigment body = dispersed(ior) + dissolved();
-    return {body * thickness.value, thickness * body.scattering.longer.x};
+[[gnu::always_inline]] inline auto material_pigmentation::mixture(const float ior, const Dual<2> thickness) const -> Film_mixture {
+    return by_reference([&]() __attribute__((always_inline)) -> Film_mixture {
+        const Pigment body = dispersed(ior) + dissolved();
+        return {body * thickness.value, thickness * body.scattering.longer.x};
+    });
 }
 
 [[gnu::always_inline]] static inline auto shade_film(const material_film film,
@@ -558,7 +560,7 @@ template <typename Body, typename Top>
                     below.sealed,
                     with<&Film_laying::worn, &Film_laying::load>(flowed, max(laying.worn - covering(index), 0.0F), flowed.load * (1.0F - spared)),
                     [&](const Dual<2> thickness) __attribute__((always_inline)) { return coat.pigments.mixture(coat.film.ior, thickness); },
-                    [](const Surface_state painted, const Dual<2>) { return painted; },
+                    [](const Surface_state& painted, const Dual<2>) __attribute__((always_inline)) { return painted; },
                     gone);
                 const Dual<2> failed = max(below.failed, gone.share);
                 const Dual<2> opened = 1.0F - (1.0F - below.opened) * (1.0F - own.opened) * safe_div(1.0F - failed, 1.0F - below.failed, 1.0F);
@@ -571,7 +573,7 @@ template <typename Body, typename Top>
             };
             return coat.film.thickness > 0.0F && spared < 1.0F ? coated() : below;
         });
-        const auto rolled = [&] {
+        const auto rolled = [&]() __attribute__((always_inline)) {
             const material_coating stated = coats.first[all.back];
             const float open = metal::saturate(safe_div(all.roll.years, metal::max(loss.age, stated.loss.age)));
             const auto coat = with<&material_coating::pigments>(stated, with<&material_pigmentation::chalking>(stated.pigments, stated.pigments.chalking * open));
