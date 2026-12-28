@@ -1,8 +1,9 @@
 """Properties forwarding a member another object already holds."""
 
-from collections.abc import Container, Iterable
+from collections.abc import Container, Iterable, Iterator
 import enum
 import functools
+from itertools import chain
 import operator
 import types
 from typing import override, Self
@@ -27,8 +28,9 @@ from mypy.nodes import (
     Statement,
     StrExpr,
     SuperExpr,
+    TypeInfo,
 )
-from mypy.types import OVERRIDE_DECORATOR_NAMES
+from mypy.types import CallableType, get_proper_type, Instance, OVERRIDE_DECORATOR_NAMES, TupleType, Type, TypeAliasType, UnionType
 from refurb.checks.common import is_equivalent
 
 from refurb_taraz.modules import Module
@@ -69,6 +71,21 @@ def _named(value: Expression, owner: str, name: str, modules: Container[str], /)
             return False
 
 
+def _unions(part: Type | None, /) -> Iterator[frozenset[TypeInfo]]:
+    """Classes each union within a type holds side by side, a recursive alias left closed."""
+    match part:
+        case UnionType(items=items):
+            return chain((frozenset(member.type for member in map(get_proper_type, items) if isinstance(member, Instance)),), chain.from_iterable(map(_unions, items)))
+        case TypeAliasType(is_recursive=False):
+            return _unions(get_proper_type(part))
+        case Instance(args=parts) | TupleType(items=parts):
+            return chain.from_iterable(map(_unions, parts))
+        case CallableType(arg_types=arguments, ret_type=answer):
+            return chain.from_iterable(map(_unions, (*arguments, answer)))
+        case _:
+            return iter(())
+
+
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
@@ -76,6 +93,7 @@ class ErrorForwardingProperty(Rule):
     """Property returning a member another object holds, unchanged, so one value has two names.
 
     A property that gives a member of a held library value the name it has in the project (`key` for `self.path.stem`) states what the library cannot and passes.
+    One that gives its class the member another class declares passes where a function of the module takes or returns either, as its readers ask both for one name.
 
     Bad:
 
@@ -121,6 +139,8 @@ class ErrorForwardingProperty(Rule):
                 case _:
                     return None
 
+        unions = tuple(chain.from_iterable(_unions(function.type) for function in file.nodes(FuncDef)))
+
         def forwarding(statement: Statement) -> tuple[tuple[Context, str, Expression], ...]:
             """The property a class body statement declares forwarding a member: a decorated getter alone or with plain accessors, or a property call of a forwarding getter and its docstring."""
             match statement:
@@ -139,6 +159,7 @@ class ErrorForwardingProperty(Rule):
                     all(isinstance(decorator, RefExpr) and (decorator.fullname in _PROPERTIES or decorator.fullname in OVERRIDE_DECORATOR_NAMES) for decorator in decorators)
                     and _forwarded(returned, parameter.variable.name, cached=any(isinstance(decorator, RefExpr) and decorator.fullname == _CACHED for decorator in decorators))
                     and not _named(returned, parameter.variable.name, function.name, file.project.modules)
+                    and not any(function.info in union and any(function.name in other.names for other in union - {function.info}) for union in unions)
                     and (not function.is_explicit_override or (isinstance(returned, SuperExpr) and returned.name == function.name))
                     and all(plain(returned, other) for other in others)
                 ):

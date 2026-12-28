@@ -78,6 +78,17 @@ CASES = frozendict(
                 return self.computed()
 
             relay = property(attrgetter("state.number"))  # expect: TRZ122 `relay`
+
+        class Counted:
+            def __init__(self, state: State) -> None:
+                self.state = state
+
+            @property
+            def number(self) -> int:
+                return self.state.number
+
+        def total(rows: tuple[Counted | State, ...]) -> int:
+            return sum(row.number for row in rows)
     """),
     descriptors=dedent("""\
         from functools import partial
@@ -120,7 +131,10 @@ REPAIRS = frozendict(
 
 
 def test_only_mutable_fields_forwarding_properties_and_bound_partials_report(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:
-    """A record lacking `frozen=True` or holding a mutable field, a property returning another object's attribute, and a class attribute holding a `partial` report, and a nontrivial accessor, a property naming what a library value states, a `staticmethod` partial, and a local partial pass."""
+    """A record lacking `frozen=True` or holding a mutable field, a property returning another object's attribute, and a class attribute holding a `partial` report.
+
+    A nontrivial accessor, a property that names a library value or shares its name with a class a function takes beside its own, and a static or local partial pass.
+    """
     assert unmatched == ((), ())
 
 
