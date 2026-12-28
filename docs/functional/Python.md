@@ -144,6 +144,7 @@ def loaded(path: Path, /) -> Outcome[Order]:
 - `accumulated(map(loaded, paths))` reads every result and keeps every fault. `completed` stops at the first and leaves later effects unstarted
 - `combined(size, name).map(Entry)` keeps the faults of independent results and hands each value over as its own argument, `bind` to a fallible step
 - `bind` continues with a step that depends on the value before it and stops at the first fault
+- `present(subject, member, value)` returns what an option or an optional value holds, or the fault naming the member its subject lacks
 
 Members of `Result` and `Option` cover the rest:
 - `traverse(f, block)` calls `f` from last to first and returns the first error in input order, so keep `f` free of effects
@@ -205,7 +206,7 @@ def textured(target: IdReference[bpy.types.Material], planes: Mapping[str, NDArr
 - Push an undo step after a write outside an operator (`bpy.ops.ed.undo_push(message=...)`), as it joins the artist's next step without one
 - Name RNA members through their class (`bpy.types.Light.bl_rna.properties["type"]`), and read labels, limits and enum items from that definition
 - Type an identifier Blender defines by its `rna_enums` literal, and a closed choice of your own by an enum
-- Turn a `None` return into an absent fault with `option.of_optional`, and catch the class a call raises (`RuntimeError` from an operator)
+- Turn a `None` return into an absent fault with `present(scene, "camera", scene.camera)`, and catch the class a call raises (`RuntimeError` from an operator)
 - Prefer data-block members to `bpy.ops`, which reads the context and acts on the whole selection
 - Edit under one scope and report once. Operators, scripts and commands call the same function and differ in how they show its result
 - Read `bpy.context` and `bpy.data` inside functions, as both are restricted while Blender imports and registers an extension

@@ -149,7 +149,7 @@ Distribution rules:
 Blender extension manifests
 - `blender_manifest.toml` beside a virtual `pyproject.toml` declares a Python-backed extension
 - `blender_manifest.toml` holds `version` and `license`. The extension’s `pyproject.toml` states `version = "0.0.0"`, as uv builds a member to read a `dynamic` version
-- Manifests a uv root owns state no `platforms` and no `[build]` table, as `pack` derives both from its lock
+- Manifests a uv root owns state no `[build]` table, as `pack` derives it from the lock. They state `platforms` only to leave out a system the lock requires, where an extension is of no use without its library
 - Manifests under `tests/`, or beside `test_*.py` or `bench_*.py`, are probes, which get no `install` or release
 
 PEP 723 scripts outside the workspace:
@@ -312,7 +312,8 @@ Release rules:
 - Library wheels carry importable sources and `py.typed`. Native stub wheels carry generated `.pyi` files
 - Packages that ship a native library link `libs/python/graphics/bindings/hatch_build.py`. `[tool.hatch.build.hooks.custom]` states its CMake projects, their configuration, the platforms they are packed on (`darwin-arm64`, `linux-x86_64`), and the headers its listing comes from where nothing is built
 - Packages of files alone, such as pictures a CMake project writes, link it too. They name those in `files` and leave out `headers`, and `platforms` where the files fit any. `configuration` names a preset for each system (`{ darwin = "xcode", linux = "release" }`) where none builds on all
-- Nx schedules those builds on those platforms, and the hook packs each library with what the build wrote beside it. Files keep the name of their project, as one library loads another by it, and `<project>-processor`, the library a project builds without Metal, takes it too. `WHEEL_PLATFORM=any` asks the hook for the wheel without them, which holds the listing
+- Nx schedules those builds on those platforms, and `uv build --wheel` in a checkout packs each library with what the build wrote beside it. Files keep the name of their project, as one library loads another by it, and `<project>-processor`, the library a project builds without Metal, takes it too
+- Source distributions hold the listing and no library, so `uv build` makes the wheel for any platform out of them. In a release the first system by name (`aarch64-darwin` before `x86_64-linux`) makes both, whatever the order of `platforms`, and every other one adds its own wheel alone
 - An editable install gets the listing in its environment. Read it through `rasm.bindings.listing.installed`, as it lies apart from the modules there
 - `uv build --no-create-gitignore` leaves the archive directory to the root ignore rules
 
@@ -325,8 +326,8 @@ Extension archives of `pack`:
 - Packages without a fitting wheel stop `pack`, local ones included, as Blender builds no sdist. Tag `linux_x86_64` fits no platform, as it states no glibc
 - `vendored.py` stages first-party wheel portions under the extension's private package, out of site-packages, and rewrites `import` statements
 - `pack` keeps member `pyproject.toml` and `uv.lock` out of the stage and writes `platforms` and `wheels` into the staged manifest
-- `pack` builds for the running platform, or every supported platform when the lock omits the host. `-c release` builds every supported platform
-- One host packs every archive of a release. Run it on the host building the native library an extension ships, as `build` there also writes the `any` wheel without the library, which the archives of other systems take
+- `pack` builds for the running platform, or every supported platform when the lock omits the host. `-c release` builds those a release makes on it
+- A release packs each archive once. Every system the wheels of an extension name packs its own, and the first of them by name also those of the systems no wheel names. It makes the `any` wheels too, which those archives take in place of the library
 - `--split-platforms` writes one archive per platform of an extension bundling wheels or reaching a local wheel tagged for a system, and other extensions get one archive
 - Outputs of `pack` name archives of its version and platforms, as a cache hit leaves other files. State `outputs` beside another `platforms`
 - `vendored.py` rewrites archives with fixed member order, times, and modes, so equal inputs give equal bytes
