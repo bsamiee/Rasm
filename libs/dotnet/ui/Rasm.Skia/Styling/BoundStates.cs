@@ -1,7 +1,6 @@
 using Rasm.Editing.Properties;
-using Rasm.Skia.Styling;
 
-namespace Rasm.Skia.Controls.Fields;
+namespace Rasm.Skia.Styling;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

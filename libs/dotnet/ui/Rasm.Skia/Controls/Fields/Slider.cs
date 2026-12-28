@@ -5,7 +5,6 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
@@ -17,168 +16,204 @@ namespace Rasm.Skia.Controls.Fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Slider<T>(Bound<T> Value) : View.Component where T : notnull {
+public abstract record Slider : View.Component {
+    public ControlKind Kind { get; init; } = ControlKind.Bar;
+    public Option<ValueTrack> Track { get; init; }
+    public Option<View> Label { get; init; }
+    public Seq<View> Behind { get; init; }
+    public bool Ends { get; init; }
+    public bool Snaps { get; init; }
+    public Option<int> Primary { get; init; }
+    public Option<double> Neutral { get; init; }
+    public Option<Factor> Fine { get; init; }
+    public Option<(Factor Pitch, Factor Spacing, Seq<Factor> Steps)> Ladder { get; init; }
+    internal Option<Key> SharedColumns { get; init; }
+
+    private protected Slider() { }
+
+    public bool ShowsName(Context context)
+        => Kind == ControlKind.Scrub || ((Kind == ControlKind.Bar || Kind == ControlKind.Dial)
+            && context.Style<SliderStyle>().Combine(Style.Rules.Of<SliderStyle>()).Caption.Exists(static place => place.ShowsName));
+}
+
+public sealed record Slider<T>(Bound<T> Value) : Slider where T : notnull {
     private static readonly StyleSheet s_span = Inked(StyleRole.Span, new ColorValue.Hue(HueRole.Mark));
     private static readonly StyleSheet s_soft = Inked(StyleRole.Handle, new ColorValue.Ink(Ink.Soft));
     private static readonly StyleSheet s_mark = Inked(StyleRole.Handle, new ColorValue.Hue(HueRole.Mark));
 
-    public ControlKind Kind { get; init; } = ControlKind.Bar;
-    public PhysicalAxis Along { get; init; } = PhysicalAxis.Horizontal;
-    public bool Filled { get; init; } = true;
-    public bool Ends { get; init; }
-    public Seq<View> Behind { get; init; }
-    public Option<Factor> Fine { get; init; }
-    public bool Snaps { get; init; }
-    public Option<int> Primary { get; init; }
-    public Option<double> Neutral { get; init; }
-    internal Option<Key> SharedColumns { get; init; }
-    public BoxSizing Thumb { get; init; } = BoxSizing.Content;
-    public AxisRange Band { get; init; } = AxisRange.Unit;
-    public Option<Func<(View Track, View Entry), View>> Presentation { get; init; }
-    public Option<(Factor Pitch, Factor Spacing, Seq<Factor> Steps)> Ladder { get; init; }
-
     private static StyleSheet Inked(StyleRole role, ColorValue color) => new([(role, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(color)) })]);
 
     public override View Drawn(Context context)
-        => Numbers.Of<T>().Match(
-            Some: numbers => Shown(new(numbers, Value, Value.Formatted(context.Format), Fine, Neutral, Ends), context),
+        => Value.Measured(context.Format).Match(
+            Some: measured => Shown(measured, context.Style<SliderStyle>(), context),
             None: () => new Readout<T>(Value).Drawn(context));
 
-    private View Shown(NumericField<T> field, Context context) {
-        View entry = field.Entry;
-        int rising = context.RightToLeft ? -1 : 1;
-        View Standard(Option<View> label) {
-            View bar = Barred(field, label);
-            return Value.Settable && (field.Scale.HasStep || field.Numbers.Ordered)
-                ? Between(Along, bar.Grown(), Along == PhysicalAxis.Horizontal ? rising : -1) with { Gap = Gap.Row }
-                : bar;
-        }
-
-        Flex Between(PhysicalAxis along, View middle, int last)
-            => new(along, Arrow(field, context.Theme.Host.Repeat, -last), middle, Arrow(field, context.Theme.Host.Repeat, last)) { Align = UnitPoint.Center };
-        View Stepper() => Between(PhysicalAxis.Horizontal, entry.Stretched(PhysicalAxis.Horizontal), rising);
-
-        View face = Presentation.Match(
-            Some: draw => draw((Barred(field, None), entry)),
-            None: () => Kind.SwitchPartially(
-                (Slider: this, Field: field, Entry: entry, Standard: (Func<Option<View>, View>)Standard, Stepper: (Func<View>)Stepper),
-                @default: static (held, _) => held.Standard(held.Entry),
-                scrub: static held => held.Slider.Scrubbed(held.Field, held.Entry),
-                stepper: static held => held.Stepper(),
-                meter: static held => held.Standard(None)));
+    private View Shown(Measurement<T> value, SliderStyle style, Context context) {
+        Measurement<T> measured = value with {
+            Fine = Fine,
+            Ordered = Ends,
+            Neutral = Neutral || style.MarksDefault.Filter(identity).Bind(_ => Value.Default).Bind(rest => value.Numbers.Read(rest) is [var only] ? Some(only) : None),
+        };
+        ValueTrack track = Track.IfNone(Kind == ControlKind.Dial ? ValueTrack.Dial : ValueTrack.Bar) switch {
+            ValueTrack.Arc when measured.Scale.Curve is ScaleCurve.Periodic => ValueTrack.Ring,
+            var stated => stated,
+        };
+        View face = Kind.SwitchPartially(
+            (Slider: this, Measured: measured, Style: style, Track: track, Context: context),
+            @default: static (held, _) => held.Slider.Captioned(held.Measured, held.Style, held.Track, held.Context),
+            meter: static held => held.Slider.Captioned(held.Measured, held.Style with { Caption = CaptionPlace.Hidden }, held.Track, held.Context),
+            stepper: static held => held.Slider.Between(held.Measured, ValueTrack.Bar, held.Measured.Entry.Stretched(PhysicalAxis.Horizontal), held.Context) with { Style = StyleRole.Field },
+            scrub: static held => held.Slider.Scrubbed(held.Measured) with { Style = StyleRole.Field },
+            text: static held => new Layers(held.Measured.Entry));
         return (face with {
-            Key = Value.Key,
-            Style = Presentation.IsSome ? face.Style : new(Filled ? StyleRole.Field : StyleRole.Track),
-            Behavior = face.Behavior with { Help = Kind == ControlKind.Meter ? Some(field.Text) : face.Behavior.Help },
+            Behavior = face.Behavior with { Help = Kind == ControlKind.Meter ? Some(measured.Reading) : face.Behavior.Help },
             Spoken = face.Spoken.Combine(Accessible.Derived with {
                 Role = Value.Settable ? AccessRole.Group : AccessRole.Status,
-                Orientation = Along,
-                Value = field.Spoken,
+                Orientation = track is ValueTrack.Line ? Some(track.Along) : None,
+                Value = measured.Text.Map<AccessValue>(static text => new AccessValue.Text(text)),
             }),
-        }).Showing(Value).Stretched(Along);
+        }).Showing(Value).Stretched(track.Along);
     }
 
-    private Layers Barred(NumericField<T> field, Option<View> label) {
-        Seq<int> indices = toSeq(Range(0, field.Values.Map(static shown => shown.Count).IfNone(1))).Strict();
-        Seq<View> tracks = field.Numbers.Ordered || Ends
-            ? [Track(field, indices)]
-            : indices.Map(index => Track(field, [index]));
-        return new Layers((tracks.Count is 1 ? tracks : Seq<View>(new Flex(Along, tracks) { Gap = Gap.Row })) + label.ToSeq()) {
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-        };
-    }
+    // --- [CAPTIONS]
 
-    private View Track(NumericField<T> field, Seq<int> held) {
-        Option<View> span = Some(field.Scale).Filter(static scale => !scale.Endless).Bind(scale => field.Values.Match(
-            Some: shown => Spanned(scale, held.Choose(index => shown.At(index))),
-            None: () => field.Range.Bind(range => Spanned(scale, [range.Low, range.High])).Map(static mixed => mixed.WithState(StyleState.Mixed))));
-        Part.Drag<T> drag = field.Drag(held, At, (at, gear) => field.Ticks.Quantized(Along.Of(at), gear), Snaps);
-        return (drag with {
-            Face = (key, at) => drag.Face(key, at) with {
-                BoxSizing = Thumb,
-                Style = new(StyleRole.Handle) { Rules = Primary.Map(index => key == Grips.Keyed(index) ? s_mark : s_soft).IfNone(StyleSheet.Empty) },
+    private View Captioned(Measurement<T> measured, SliderStyle style, ValueTrack track, Context context) {
+        CaptionPlace place = style.Caption.IfNone(CaptionPlace.Within);
+        bool within = place == CaptionPlace.Within;
+        bool boxed = track is ValueTrack.Line && style.Band.IsNone;
+        View drawn = Tracks(measured, style, track, within && track is ValueTrack.Arc ? Some(measured.Entry) : None);
+        View box = track is ValueTrack.Arc ? drawn
+            : Arrowed(new Layers(within ? [drawn, measured.Entry] : [drawn]) { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } }) with {
+                Style = boxed ? new(StyleRole.Field) { States = Value.States } : ElementStyle.None,
+            };
+        return place.Beside.Match(
+            Some: beside => {
+                Option<View> refusal = Value.Refused.Map<View>(error => Form.Refusal(Value.Key, error));
+                View name = (refusal || Label).IfNone(() => new Text(Value.Name) { Role = TypeRole.Label, MaxLines = 1 });
+                Key caption = name.Key.IfNone(Value.Key.Caption());
+                View text = place.ShowsName
+                    ? new Flex(PhysicalAxis.Horizontal, name.Stretched(PhysicalAxis.Horizontal) with { Key = caption }, measured.Entry) {
+                        Align = UnitPoint.Leading,
+                        Gap = Gap.Inner,
+                    }.Stretched(PhysicalAxis.Horizontal)
+                    : measured.Entry;
+                View sized = boxed || track is ValueTrack.Arc ? box : box.Resized(track.Along.Cross, Thickness());
+                return new Flex(beside, place.Leads ? Seq(text, sized.Stretched(track.Along)) : Seq(sized.Stretched(track.Along), text)) {
+                    Align = UnitPoint.Leading,
+                    Gap = Gap.Inner,
+                    BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+                    Spoken = !place.ShowsName ? Accessible.Derived
+                        : refusal.IsSome ? Accessible.Derived with { Relations = new AccessRelations { ErrorMessage = caption } }
+                        : Accessible.Derived with { LabelledBy = caption },
+                };
             },
-        }).Drawn(PlotPlane.Track.Unit(Along), Behind
-            + (Filled ? [] : Seq(new Layers { Style = StyleRole.Track }.Stretched(Along)))
-            + span.ToSeq()
-            + field.Ticks.Marked.Map(mark => (View)new Mark(new Figure.Path([
-                Along.With(new Vector2(Band.From), mark.Share), Along.With(new Vector2(Band.To), mark.Share)])) { Style = new(mark.Role) })).Grown();
+            None: () => within || boxed || track is ValueTrack.Arc ? box : box.Resized(track.Along.Cross, Thickness()));
 
-        Vector2 At(double share) => FieldGrips.OnTrack(Along, share);
+        Sizing Thickness()
+            => style.Thumb.Map(thumb => track.Along.Cross.Map(horizontal: thumb.Width, vertical: thumb.Height)).Filter(static size => size is Sizing.Fixed)
+                .IfNone(() => new Sizing.Fixed(new StyleLength(context.Length(StyleRole.Handle, LengthProperty.Extent))));
+
+        View Arrowed(View middle)
+            => Value.Settable && style.ShowsArrows.IfNone(true) && (measured.Scale.HasStep || measured.Numbers.Ordered) ? Between(measured, track, middle.Grown(), context) : middle;
     }
 
-    private Grid Scrubbed(NumericField<T> field, View entry) {
-        Scale scale = field.Scale;
-        int channel = Primary.Filter(static index => index >= 0).Filter(index => field.Values.ForAll(shown => index < shown.Count)).IfNone(0);
+    // --- [TRACKS]
+
+    private View Tracks(Measurement<T> measured, SliderStyle style, ValueTrack track, Option<View> center) {
+        Seq<int> indices = toSeq(Range(0, measured.Values.Map(static numbers => numbers.Count).IfNone(1))).Strict();
+        return measured.Ordered || indices.Count is 1 ? Tracked(indices)
+            : new Flex(track.Along, indices.Map(index => Tracked([index]))) { Gap = Gap.Row, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
+
+        View Tracked(Seq<int> held) {
+            Scale scale = measured.Scale;
+            AxisRange band = style.Band.IfNone(track.Band);
+            Seq<double> shares = measured.Values.Map(numbers => held.Choose(index => numbers.At(index)).Map<double>(number => (float)scale.Share(number))).IfNone([]).Strict();
+            Seq<View> ground = track is ValueTrack.Arc ? Behind + track.Between(0d, 1d, band).Map(static View (ring) => new Mark(ring) { Style = StyleRole.Track }).ToSeq()
+                : style.Band.Map(stated => Seq<View>(new Plotted(track.Plane, new Pinned(track.At(0d, stated.From), new Layers(Behind) { Style = StyleRole.Track }) {
+                    Span = track.Along.With(new Vector2(stated.Span), 1f),
+                }).Grown())).IfNone(Behind);
+            Seq<View> marks = Filled().ToSeq()
+                + measured.Marked.Map(mark => (View)new Mark(track.Across((float)mark.Share, band)) { Style = mark.Role })
+                + (track is ValueTrack.Arc ? shares.Map(static View (share) => new Mark(track.Across(share, AxisRange.Unit)) { Style = StyleRole.Needle }) : [])
+                + center.ToSeq();
+            Part.Drag<T> drag = measured.Drag(
+                number => track.At((float)scale.Share(number), track is ValueTrack.Arc ? 1f : (float)Fraction.Half),
+                (at, gear) => measured.At(track.Share(at), gear), held);
+            View drawn = (drag with {
+                Snaps = Snaps,
+                Face = (key, at) => drag.Face(key, at) with {
+                    BoxSizing = style.Thumb.IfNone(BoxSizing.Content),
+                    Style = new(StyleRole.Handle) { Rules = Primary.Map(index => key == Grips.Keyed(index) ? s_mark : s_soft).IfNone(StyleSheet.Empty) },
+                },
+            }).Drawn(track.Plane, ground + marks);
+            return track is ValueTrack.Line ? drawn.Grown() : drawn with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = track.Plane.Aspect } };
+
+            Option<View> Filled()
+                => shares switch {
+                    [] => measured.Range.Bind(mixed => Span(scale.Share(mixed.Low), scale.Share(mixed.High))).Map(static mixed => mixed.WithState(StyleState.Mixed)),
+                    [var only] => Span((float)scale.Share(measured.Neutral.IfNone(scale.Origin)), only),
+                    _ => Span(shares.Min(1d), shares.Max(0d)),
+                };
+
+            Option<View> Span(double from, double to)
+                => !scale.Endless || track is ValueTrack.Arc ? track.Between(from, to, band)
+                    .Map(View (span) => new Mark(span) { Style = new(StyleRole.Span) { Rules = Primary.IsSome ? s_span : StyleSheet.Empty } }) : None;
+        }
+    }
+
+    // --- [LABELS]
+
+    private View.Grid Scrubbed(Measurement<T> measured) {
+        Scale scale = measured.Scale;
+        ValueTrack track = ValueTrack.Bar;
+        int index = Primary.Filter(static held => held >= 0).Filter(held => measured.Values.ForAll(numbers => held < numbers.Count)).IfNone(0);
         Option<(Factor Pitch, Factor Spacing, Seq<Factor> Steps)> ladder = Ladder.Filter(static steps => !steps.Steps.IsEmpty);
         Option<Func<Vector2, Vector2>> travel =
             from steps in ladder
-            from start in field.Values.Bind(shown => shown.At(channel))
+            from start in measured.Values.Bind(numbers => numbers.At(index))
             select new Func<Vector2, Vector2>(delta => scale.Scrubbed(start, delta.X, -delta.Y, steps.Pitch, steps.Spacing, steps.Steps)
                 .Map(step => PhysicalAxis.Horizontal.With(Vector2.Zero, (float)scale.Share(step.Value.At) - (float)scale.Share(start))).IfFail(Vector2.Zero));
-        Part.Drag<T> drag = field.Drag([channel], static share => FieldGrips.OnTrack(PhysicalAxis.Horizontal, share),
-            (at, gear) => travel.IsSome && gear != Gear.Coarse ? scale.AtShare(at.X) : field.Ticks.Quantized(at.X, gear), Snaps);
+        Part.Drag<T> drag = measured.Drag(number => track.At((float)scale.Share(number), (float)Fraction.Half),
+            (at, gear) => travel.IsSome && gear != Gear.Coarse ? scale.AtShare(track.Share(at)) : measured.At(track.Share(at), gear), index);
         return FieldGrips.Scrubbed(
-            drag with {
-                Grips = drag.Grips with { Placed = Some<Func<T, Vector2, Option<Key>, KeyModifiers, Option<(T Value, Key Key)>>>((value, _, _, _) => Some((value, Grips.Keyed(channel)))) },
-                Travel = travel,
-            },
-            entry,
-            ladder.Map(steps => (View)new Flex(PhysicalAxis.Vertical,
-                steps.Steps.Rev().Map(step => (View)new Text(field.Format.Write(scale.Notation, (float)step)) {
+            drag with { Grips = drag.Grips.Grasped(), Snaps = Snaps, Travel = travel },
+            measured.Entry,
+            ladder.Map(View (steps) => new Flex(PhysicalAxis.Vertical,
+                steps.Steps.Rev().Map(View (step) => new Text(measured.Format.Write(scale.Notation, (float)step)) {
                     Role = TypeRole.Value,
                     BoxSizing = BoxSizing.Content with { Height = new Sizing.Fixed(new StyleLength((float)steps.Spacing)) },
                 })) { Style = StyleRole.Hud }),
             SharedColumns);
     }
 
-    private Layers Arrow(NumericField<T> field, NodaTime.Duration repeat, int sign)
-        => new() {
-            Key = new Key.Named(sign < 0 ? "Decrease" : "Increase").Under(Value.Key),
-            Style = new(StyleRole.Chevron) {
-                States = Value.Settable ? [] : [StyleState.Disabled],
-                Transform = Along == PhysicalAxis.Vertical && Kind != ControlKind.Stepper ? Some(SKMatrix.CreateRotation(-sign * float.Pi / 2f))
-                    : sign < 0 ? Some(SKMatrix.CreateScale(-1f, 1f)) : None,
-            },
-            Behavior = Behavior.None with {
-                Part = Value.Settable ? Some<Part>(new Part.Press(_ => Shifted(field, EditPhase.Commit, sign)) {
-                    Repeats = repeat,
-                    RepeatAction = Some<Func<SKRect, IO<Unit>>>(_ => Shifted(field, EditPhase.Step, sign)),
-                    Cancelled = Value.Edited(new Edit<T>(EditPhase.Cancel, static value => value)),
-                }) : None,
-            },
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.Button,
-                Label = Readout.Words.Write(field.Format.Culture, sign < 0 ? "Value.Decrease" : "Value.Increase", ("field", Value.Name)),
-            },
-        };
+    // --- [ARROWS]
 
-    private IO<Unit> Shifted(NumericField<T> field, EditPhase phase, int sign)
-        => Value.Edited(new Edit<T>(phase, current => {
-            Seq<double> shown = field.Numbers.Read(current).Strict();
-            (double low, double high) = field.Scale.Limits;
-            return (field.Numbers.Ordered, shown) switch {
-                (_, []) => current,
-                (true, [var first, _, ..]) => PastRange(first, shown.Last.IfNone(first)),
-                _ => field.Numbers.Written(current, shown.Map((held, index) => Primary.ForAll(channel => channel == index)
-                    ? field.Ticks.Stepped(held, sign, Gear.Normal)
-                    : held)),
+    private Flex Between(Measurement<T> measured, ValueTrack track, View middle, Context context) {
+        PhysicalAxis along = track.Along;
+        int rising = along == PhysicalAxis.Vertical || context.RightToLeft ? -1 : 1;
+        return new(along, Arrow(-rising), middle, Arrow(rising)) { Align = UnitPoint.Center, Gap = Gap.Row };
+
+        Layers Arrow(int sign)
+            => new() {
+                Key = new Key.Named(sign < 0 ? "Decrease" : "Increase").Under(Value.Key),
+                Style = new(StyleRole.Chevron) {
+                    States = Value.Settable ? [] : [StyleState.Disabled],
+                    Transform = along == PhysicalAxis.Vertical ? Some(SKMatrix.CreateRotation(-sign * float.Pi / 2f))
+                        : sign < 0 ? Some(SKMatrix.CreateScale(-1f, 1f)) : None,
+                },
+                Behavior = Behavior.None with {
+                    Part = Value.Settable ? Some<Part>(new Part.Press(_ => Stepped(EditPhase.Commit, sign)) {
+                        Repeats = context.Theme.Host.Repeat,
+                        RepeatAction = Some<Func<SKRect, IO<Unit>>>(_ => Stepped(EditPhase.Step, sign)),
+                        Cancelled = Value.Edited(new Edit<T>(EditPhase.Cancel, static value => value)),
+                    }) : None,
+                },
+                Spoken = Accessible.Derived with {
+                    Role = AccessRole.Button,
+                    Label = Readout.Words.Write(measured.Format.Culture, sign < 0 ? "Value.Decrease" : "Value.Increase", ("field", Value.Name)),
+                },
             };
 
-            Fin<T> PastRange(double first, double last) {
-                double from = double.Min(first, last);
-                double to = double.Max(first, last);
-                double delta = sign * Some(to - from).Filter(span => span > 0d && !field.Ticks.Discrete && (field.Scale.Endless || !field.Scale.HasStep))
-                    .IfNone(() => field.Ticks.Reach(first, Gear.Normal).IfNone(0d));
-                return low - from <= high - to
-                    ? field.Numbers.Written(current, shown.Map(held => held + double.Clamp(delta, low - from, high - to)))
-                    : Fault.Of(SkiaReason.Range, (from, to));
-            }
-        }));
-
-    private Option<View> Spanned(Scale scale, Seq<double> shown)
-        => Reach.Of([.. (shown.Count is 1 ? shown.Add(Neutral.IfNone(scale.Origin)) : shown).Map(held => (float)scale.Share(held))]).Range
-            .Map(span => (View)new Mark(Figure.Region.Across(Along, span, Band)) {
-                Style = new(StyleRole.Span) { Rules = Primary.IsSome ? s_span : StyleSheet.Empty },
-            });
+        IO<Unit> Stepped(EditPhase phase, int sign) => Value.Edited(new Edit<T>(phase, current => measured.Shifted(current, sign, Primary)));
+    }
 }

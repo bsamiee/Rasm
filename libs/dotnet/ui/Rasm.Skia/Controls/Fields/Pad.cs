@@ -28,7 +28,7 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
             Bound<UnitPoint> point => Draw(point, Grips.Point, [UnitPoint.Center.Vector]),
             Bound<UnitLine> line => Draw(line, Grips.Line, []),
             Bound<UnitRect> rect => Draw(rect, Grips.Rect(None), []),
-            _ => Numbers.Of<T>().Match(Some: Numeric, None: () => new Readout<T>(Value).Drawn(context)),
+            _ => Value.Measured(context.Format).Match(Some: held => Numeric(held with { Fine = Fine, Neutral = Neutral }), None: () => new Readout<T>(Value).Drawn(context)),
         };
         return (shown with {
             BoxSizing = shown.BoxSizing with { Width = Sizing.Fill },
@@ -43,63 +43,59 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit },
             };
 
-        View Numeric(Numbers<T> numbers) {
-            NumericField<T> field = new(numbers, Value, format, Fine, Neutral);
-            View entry = field.Entry;
-            View face = Kind == ControlKind.Sphere ? new Part.Drag<T>(Value, FieldGrips.Geared(Directed(numbers), new Vector2(24f, 10f))) {
+        View Numeric(Measurement<T> measured) {
+            Option<AccessValue> spoken = measured.Text.Map<AccessValue>(static text => new AccessValue.Text(text));
+            View face = Kind == ControlKind.Sphere ? new Part.Drag<T>(Value, FieldGrips.Geared(Directed(measured.Numbers), new Vector2(24f, 10f))) {
                 Fine = Fine,
                 Snaps = Snaps,
                 Detents = Vector2.Zero.Cons(Fraction.Partition(5).Init.Map(static turn => new Vector2(turn, 1f))),
-                Face = (_, _) => new Layers { Spoken = (Accessible.Derived with { Role = AccessRole.Handle, Value = field.Spoken }).Describing(Value) },
-            }.Drawn(PlotPlane.Polar.Unit, ground) : Planar(field, ground);
-            return new Flex(PhysicalAxis.Vertical, field.Values.ForAll(static rows => rows.Count >= 2)
-                ? Seq(face with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit } }, entry)
-                : Seq(entry)) { Gap = Gap.Row, Spoken = Accessible.Derived with { Value = field.Spoken } };
+                Face = (_, _) => new Layers { Spoken = (Accessible.Derived with { Role = AccessRole.Handle, Value = spoken }).Describing(Value) },
+            }.Drawn(PlotPlane.Polar.Unit, ground) : Planar(measured, ground);
+            return new Flex(PhysicalAxis.Vertical, measured.Values.ForAll(static numbers => numbers.Count >= 2)
+                ? Seq(face with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit } }, measured.Entry)
+                : Seq(measured.Entry)) { Gap = Gap.Row, Spoken = Accessible.Derived with { Value = spoken } };
         }
     }
 
-    private View Planar(NumericField<T> field, Seq<View> ground) {
-        Numbers<T> numbers = field.Numbers;
-        Scale scale = field.Scale;
-        Seq<(float Share, StyleRole Role)> marked = field.Ticks.Marked;
+    private View Planar(Measurement<T> measured, Seq<View> ground) {
+        Scale scale = measured.Scale;
+        Seq<(Fraction Share, StyleRole Role)> marked = measured.Marked;
         Seq<View> guides = from mark in marked
                            from along in toSeq(PhysicalAxis.Items)
-                           select (View)new Mark(new Figure.Path([along.With(Vector2.Zero, mark.Share), along.With(Vector2.One, mark.Share)])) { Style = new(mark.Role) };
+                           select (View)new Mark(new ValueTrack.Line(along).Across((float)mark.Share, AxisRange.Unit)) { Style = mark.Role };
         Grips<T> grips = FieldGrips.Fixed<T>(
             value => {
-                Seq<double> shown = numbers.Read(value).Strict();
-                return Grips.Numbered(toSeq(Range(0, shown.Count / 2)).Map(pair =>
-                    new Vector2((float)scale.Share(shown[2 * pair]), (float)scale.Share(shown[2 * pair + 1]))));
+                Seq<double> numbers = measured.Numbers.Read(value).Strict();
+                return Grips.Numbered(toSeq(Range(0, numbers.Count / 2)).Map(pair => new Vector2(scale.Share(numbers[2 * pair]), scale.Share(numbers[2 * pair + 1]))));
             }, Place);
         return new Part.Drag<T>(Value, grips) {
             Fine = Fine,
             Snaps = Snaps,
             Detents = (from x in marked from y in marked select new Vector2(x.Share, y.Share)).Distinct().Strict(),
             Face = (key, _) => new Layers {
-                Spoken = (from shown in field.Values
-                          from pair in Paired(key, shown)
+                Spoken = (from numbers in measured.Values
+                          from pair in Paired(key, numbers)
                           select (Accessible.Derived with {
                               Role = AccessRole.Handle,
-                              Label = Readout.Component(Value, field.Format, pair, shown.Count / 2),
-                              Value = new AccessValue.Text(field.Format.Write(scale.Notation, shown.Skip(2 * pair).Take(2))),
+                              Label = MeasurementViews.Numbered(Value, measured.Format.Culture, pair, numbers.Count / 2),
+                              Value = new AccessValue.Text(measured.Format.Write(scale.Notation, numbers.Skip(2 * pair).Take(2))),
                           }).Describing(Value)).IfNone(Accessible.Derived),
             },
         }.Drawn(PlotPlane.Cartesian.Unit, ground + guides);
 
-        static Option<int> Paired(Key key, Seq<double> shown) => FieldGrips.Channel(key).Filter(pair => pair < shown.Count / 2);
+        static Option<int> Paired(Key key, Seq<double> numbers) => FieldGrips.Channel(key).Filter(pair => pair < numbers.Count / 2);
 
         Option<T> Place(T value, Key key, Vector2 at, Gear gear)
-            => from shown in Some(numbers.Read(value).Strict())
-               from pair in Paired(key, shown)
-               from written in numbers.Written(value, shown.Map((held, index) => (index - 2 * pair) switch {
+            => from numbers in Some(measured.Numbers.Read(value).Strict())
+               from pair in Paired(key, numbers)
+               from written in measured.Numbers.Written(value, numbers.Map((held, index) => (index - 2 * pair) switch {
                    0 => At(held, at.X, gear),
                    1 => At(held, at.Y, gear),
                    _ => held,
                })).ToOption()
                select written;
 
-        double At(double current, float share, Gear gear)
-            => (float)scale.Share(current) == share ? current : field.Ticks.Quantized(share, gear);
+        double At(double current, float share, Gear gear) => (float)scale.Share(current) == share ? current : measured.At(share, gear);
     }
 
     private static Grips<T> Directed(Numbers<T> numbers)

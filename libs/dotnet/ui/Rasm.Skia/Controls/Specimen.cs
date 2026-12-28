@@ -121,8 +121,11 @@ public sealed record Specimen(
                 .. Editors(static held => held.Switch, static (bound, kind) => new Toggle(bound) { Kind = kind, Content = [Caption(Item.Of(kind).Name)] },
                     ControlKind.Check, ControlKind.Momentary, ControlKind.Button),
                 .. Editors(static held => held.Amount, static (bound, kind) =>
-                    kind == ControlKind.Dial ? new Dial<double>(bound) : new Slider<double>(bound) { Kind = kind },
-                    ControlKind.Dial, ControlKind.Scrub, ControlKind.Stepper, ControlKind.Meter),
+                    new Slider<double>(bound) { Kind = kind },
+                    ControlKind.Dial, ControlKind.Scrub, ControlKind.Stepper, ControlKind.Meter, ControlKind.Text),
+                .. toSeq(CaptionPlace.Items).Map(place => Show(new Slider<double>(Bind(static held => held.Amount)).Styled(new SliderStyle {
+                    Caption = place, MarksDefault = true, Band = AxisRange.Validated(0.25f, 0.75f).ToOption(),
+                }), Item.Of(place).Name)),
                 .. Editors(static held => held.Color, (bound, kind) => new ColorPicker(bound) { Kind = kind, Swatches = swatches }, ControlKind.Wheel, ControlKind.Swatches),
                 .. Editors(static held => held.Gear, static (bound, kind) => new ChoiceField<Gear>(new Chosen<Gear>.One(bound)) { Kind = kind },
                     ControlKind.Menu, ControlKind.Radio, ControlKind.Radial),
@@ -139,7 +142,7 @@ public sealed record Specimen(
                     .Map(static content => content.Drawn(Caption))) { Wraps = true }, title: nameof(Content<>)),
                 Show(new View.Flex(PhysicalAxis.Horizontal, Seq<Progress>(new Progress.Waiting(), new Progress.Running(None),
                     new Progress.Running(Some((Done: 1L, Total: 2L))), new Progress.Done(), new Progress.Failed(Fault.Of(SkiaReason.Refused, nameof(Specimen))))
-                    .Bind(static progress => Seq(ControlKind.Meter, ControlKind.Gauge).Map(kind => (View)new ProgressIndicator(progress) { Kind = kind }))) {
+                    .Bind(static progress => Seq(ValueTrack.Bar, ValueTrack.Ring).Map(track => (View)new ProgressIndicator(progress) { Track = track }))) {
                     Wraps = true,
                 }, title: nameof(ProgressIndicator)),
             ]),

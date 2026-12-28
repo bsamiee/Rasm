@@ -15,6 +15,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
@@ -215,24 +216,15 @@ internal static class ToneScope {
                 .Map(at => int.Clamp(int.CreateSaturating((at.X - stops.Low) * ScopeKind.BinsPerStop), 0, bins - 1))
                 .Map(bin => Readout(frame, new Vector2(centers.Low + (float)bin / ScopeKind.BinsPerStop, 0f), Reading(bin), horizontal: false))
                 .IfNone(static () => new View.Layers())),
-            Interaction = new Part.Drag<float>(exposure with { Domain = new Domain<float>.Measured(light) }, new Grips<float>(
-                _ => [new Grip(Slots.Handle, new Vector2(0f, heights.Mid))],
-                (value, moved, _) => (moved.Head.Map(grip => (float)light.Nearest(value + grip.At.X).At).IfNone(value), [])) {
-                Placed = Some<Func<float, Vector2, Option<Key>, KeyModifiers, Option<(float Value, Key Key)>>>(static (value, _, _, _) => Some((value, Slots.Handle))),
-                Incremented = Some<Func<float, Key, int, Gear, KeyModifiers, Option<float>>>((value, _, steps, gear, _) => Some((float)light.Nudged(value, steps, gear))),
-                Assigned = Some<Func<float, Key, double, Option<float>>>((_, _, value) => Some((float)light.Nearest(value).At)),
-            }) {
-                Activated = activated.Map<Func<SKRect, IO<Unit>>>(run => _ => run),
-                Ground = CursorShape.Resizing(PhysicalAxis.Horizontal),
-                Face = (_, _) => new View.Layers {
-                    Spoken = Accessible.Derived with {
-                        Role = AccessRole.Slider,
-                        Value = exposure.Value.Map<AccessValue>(value => new AccessValue.Ranged(value, light.Low.At, light.High.At) {
-                            Description = exposure.Format.Write(light.Notation, value),
-                        }),
-                    }
-                },
-            },
+            Interaction = (exposure with { Domain = new Domain<float>.Measured(light) }).Measured(exposure.Format).Map<Part>(held => {
+                double start = held.Values.Bind(static numbers => numbers.Head).IfNone(light.Origin);
+                Part.Drag<float> drag = held.Drag(stop => new Vector2((float)(stop - start), heights.Mid), (at, _) => start + at.X);
+                return drag with {
+                    Grips = drag.Grips.Grasped(),
+                    Activated = activated.Map<Func<SKRect, IO<Unit>>>(run => _ => run),
+                    Ground = CursorShape.Resizing(PhysicalAxis.Horizontal),
+                };
+            }),
         };
 
         View Reading(int bin) => new View.Flex(PhysicalAxis.Vertical, [

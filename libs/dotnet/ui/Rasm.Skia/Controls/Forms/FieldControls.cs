@@ -268,7 +268,6 @@ internal sealed record FieldControls {
             _ when numeric.IsSome => kind.IfNone(ControlKind.Bar).SwitchPartially(
                 bound,
                 @default: static (held, kind) => (View)new Slider<T>(held) { Kind = kind },
-                dial: static held => new Dial<T>(held),
                 pad: static held => new Pad<T>(held),
                 sphere: static held => new Pad<T>(held) { Kind = ControlKind.Sphere }),
             _ when bound.Domain is Domain<T>.File || typeof(T).IsAssignableTo(typeof(FileSystemInfo))

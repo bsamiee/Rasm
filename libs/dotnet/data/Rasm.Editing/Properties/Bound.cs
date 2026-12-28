@@ -167,10 +167,10 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
                 (_, value) => Domain<T>.Multiplied(value, 1d / times),
                 domain: Some(Domain.Rescaled(times)),
                 restored: Restored) with {
-                    CoordinateScale = scale,
-                    Presets = Presets.Choose(preset => Domain<T>.Multiplied(preset.Value, times).ToOption().Map(value => (preset.Name, value))),
-                    Actions = Actions,
-                }).IfNone(this)
+                CoordinateScale = scale,
+                Presets = Presets.Choose(preset => Domain<T>.Multiplied(preset.Value, times).ToOption().Map(value => (preset.Name, value))),
+                Actions = Actions,
+            }).IfNone(this)
             : this;
 
     public Bound<T> InBaseCoordinates() => CoordinateScale is 1d ? this : Rescaled(1d / CoordinateScale) with { CoordinateScale = 1d };
