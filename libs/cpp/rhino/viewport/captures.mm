@@ -380,27 +380,15 @@ public:
     auto read(rhino_view_layer layer, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
         const auto renderer = target_.renderer();
         const auto finished = [](values::Rhino_error refusal) static { return refusal == values::Rhino_error::declined ? values::Rhino_error::failed : refusal; };
-        const auto read_layer = [&](RhRdk::Realtime::DisplayMode& drawn, rhino_view_layer known) -> std::expected<void, values::Rhino_error> {
-            switch (known) {
-            case rhino_view_layer_picture:
-                return read_picture(receiver);
-            case rhino_view_layer_light:
-                return read_light(drawn, receiver);
-            case rhino_view_layer_mask:
-            case rhino_view_layer_lines:
-            case rhino_view_layer_depth:
-                return std::unexpected{values::Rhino_error::unsupported};
-            }
-            __builtin_verbose_trap("viewport", "layer outside rhino_view_layer");
-        };
-        return build_from(
-            [&](RhRdk::Realtime::DisplayMode& drawn, rhino_view_layer known) {
+        const bool pictured = layer == rhino_view_layer_picture;
+        return values::enumerator_of(layer)
+            .and_then([&](rhino_view_layer known) { return require(known == rhino_view_layer_light || (pictured && conduits_), values::Rhino_error::unsupported); })
+            .and_then([&] { return present(renderer.get(), values::Rhino_error::missing); })
+            .and_then([&](RhRdk::Realtime::DisplayMode& drawn) {
                 return require(drawn.IsRendererStarted(), values::Rhino_error::failed).and_then([&] { return require(drawn.IsCompleted(), values::Rhino_error::declined); }).and_then([&] {
-                    return read_layer(drawn, known).transform_error(finished);
+                    return (pictured ? read_picture(receiver) : read_light(drawn, receiver)).transform_error(finished);
                 });
-            },
-            present(renderer.get(), values::Rhino_error::missing),
-            values::enumerator_of(layer));
+            });
     }
 
 private:
@@ -410,19 +398,15 @@ private:
 
     auto read_picture(const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
         const auto whole = view_.m_vp.ScreenPortSize();
-        return require(conduits_, values::Rhino_error::unsupported)
-            .and_then([&] {
-                return with_viewport(document_, viewport_, [&](CRhinoDoc& document, const CRhinoViewport& source) {
-                    return require(target_.follows(source), values::Rhino_error::mismatched).and_then([&] {
-                        return target_.draw(document, source, {.camera = view_.m_vp, .attributes = style_, .focus = view_, .conduits = true});
-                    });
-                });
-            })
-            .and_then([&](const CRhinoDib& picture) {
-                return values::read_dib_pixels(picture, std::nullopt, [&](const rhino_pixels& pixels) {
-                    return require(pixels.region.width == whole.cx && pixels.region.height == whole.cy, values::Rhino_error::mismatched).transform([&] { deliver(receiver, pixels, true); });
-                });
+        return with_viewport(document_, viewport_, [&](CRhinoDoc& document, const CRhinoViewport& source) {
+            return require(target_.follows(source), values::Rhino_error::mismatched).and_then([&] {
+                return target_.draw(document, source, {.camera = view_.m_vp, .attributes = style_, .focus = view_, .conduits = true});
             });
+        }).and_then([&](const CRhinoDib& picture) {
+            return values::read_dib_pixels(picture, std::nullopt, [&](const rhino_pixels& pixels) {
+                return require(pixels.region.width == whole.cx && pixels.region.height == whole.cy, values::Rhino_error::mismatched).transform([&] { deliver(receiver, pixels, true); });
+            });
+        });
     }
 
     auto read_light(RhRdk::Realtime::DisplayMode& drawn, const rhino_rows& receiver) const -> std::expected<void, values::Rhino_error> {
