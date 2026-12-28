@@ -18,10 +18,6 @@ enum : uint32_t {
     shader_most_stroke_columns = 256U,
     shader_most_convolution_steps = 32U,
     shader_convolution_tile = 256U,
-    shader_most_glyph_bands = 255U,
-    shader_most_glyph_entries = 1U << 12U,
-    shader_glyph_entry_continued = 1U << 31U,
-    shader_most_atlas_curves = 1U << 10U,
     shader_most_extrusion_steps = 256U,
     shader_most_tube_breaks = 64U,
     shader_most_bevel_heights = 256U
@@ -170,47 +166,6 @@ typedef struct shader_line_convolution {
 } shader_line_convolution;
 
 // --- [GLYPHS]
-
-typedef struct shader_glyph_curve {
-    packed_float2 start;
-    packed_float2 control;
-    packed_float2 end;
-    packed_float2 following MEANING("Direction in which the next curve leaves the end of this one");
-    uint32_t channels MEANING("Bits of the distance channels this curve belongs to");
-} shader_glyph_curve;
-
-typedef struct shader_glyph_instance {
-    metal_packed_float4x4 transform MEANING("Space of the glyph to clip space");
-    simd_float4 color;
-    simd_float4 extent MEANING("Low corner and size of the quad in the space of the glyph");
-    simd_float4 picture MEANING("Low corner and size of its bitmap there");
-    simd_uint2 texels MEANING("Size of that bitmap, 0 for an outline");
-    uint32_t first_texel;
-    float phase PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the glyph has appeared");
-    float rise MEANING("Pixels still to travel");
-    float blur MEANING("Pixels its motion spreads it to each side");
-    float grain MEANING("Pixels of a grain of ink, 0 for an even fade");
-    uint32_t reserved;
-} shader_glyph_instance;
-
-typedef struct shader_glyph_drawing {
-    simd_float2 step MEANING("Step of a pixel in clip space along the motion of a reveal");
-    float embolden MEANING("Pixels an outline grows on every side");
-    float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the reveal over which a grain appears");
-    uint32_t bands PARAMETER(parameter_unit_one, 1U, shader_most_glyph_bands, "Horizontal bands each glyph is cut into");
-    uint32_t reserved;
-} shader_glyph_drawing;
-
-typedef struct shader_glyph_atlas {
-    simd_uint2 tile;
-    uint32_t columns;
-    float reach MEANING("Texels from an edge at which distance ends");
-} shader_glyph_atlas;
-
-typedef struct shader_glyph_placement {
-    packed_float2 origin;
-    float scale;
-} shader_glyph_placement;
 
 typedef struct shader_glyph_tile {
     packed_float4 crop MEANING("Low corner and size of the glyph in its atlas");
@@ -426,11 +381,6 @@ static_assert(sizeof(shader_treemap_style) == 32U && alignof(shader_treemap_styl
 static_assert(sizeof(shader_image_comparison) == 52U && alignof(shader_image_comparison) == 4U);
 static_assert(sizeof(shader_convolution_field) == 12U && alignof(shader_convolution_field) == 4U);
 static_assert(sizeof(shader_line_convolution) == 40U && alignof(shader_line_convolution) == 8U);
-static_assert(sizeof(shader_glyph_curve) == 36U && alignof(shader_glyph_curve) == 4U);
-static_assert(sizeof(shader_glyph_instance) == 144U && alignof(shader_glyph_instance) == 16U);
-static_assert(sizeof(shader_glyph_drawing) == 24U && alignof(shader_glyph_drawing) == 8U);
-static_assert(sizeof(shader_glyph_atlas) == 16U && alignof(shader_glyph_atlas) == 8U);
-static_assert(sizeof(shader_glyph_placement) == 12U && alignof(shader_glyph_placement) == 4U);
 static_assert(sizeof(shader_glyph_tile) == 20U && alignof(shader_glyph_tile) == 4U);
 static_assert(sizeof(shader_glyph_halo) == 12U && alignof(shader_glyph_halo) == 4U);
 static_assert(sizeof(shader_glyph_solid) == 256U && alignof(shader_glyph_solid) == 16U);

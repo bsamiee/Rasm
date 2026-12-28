@@ -6,6 +6,7 @@ add_library(
     ${PROJECT_NAME}
     STATIC
     contours.cpp
+    glyphs.cpp
     hatching.cpp
     nearest.cpp
     paths.cpp
