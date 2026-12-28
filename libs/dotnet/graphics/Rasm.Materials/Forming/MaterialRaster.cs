@@ -173,8 +173,11 @@ public sealed unsafe class MaterialRaster : IDisposable {
     public void Dispose() => _session.Dispose();
 
     private static Unit Abandoned(Atom<Option<Unfinished>> unfinished) {
-        Option<Unfinished> left = unfinished.Value;
-        ignore(unfinished.Swap(static _ => None));
+        Option<Unfinished> left = None;
+        ignore(unfinished.Swap(current => {
+            left = current;
+            return None;
+        }));
         return left.Iter(static held => held.Planes.Dispose());
     }
 
@@ -204,13 +207,11 @@ public sealed unsafe class MaterialRaster : IDisposable {
         => _session.InTurn(Edited(design, surroundings, instance));
 
     private IO<Unit> Edited(MaterialDesign design, Option<MaterialSurroundings> surroundings, Option<MaterialInstance> instance)
-        => from changed in _session.Edited(design, instance, (address, program, owner, error) => {
+        => _session.Edited(design, instance, (address, program, owner, error) => {
             using PinnedMemory pins = new();
             material_environment* around = (material_environment*)surroundings.Map(stated => (nint)pins.Of<material_environment>(new[] { stated.Parameters(Library, pins) })).IfNone(0);
             return Library.Table->bake_edit((material_bake*)address, program, owner, around, error);
-        }, surroundings)
-           from left in IO.lift(() => changed ? Abandoned(_unfinished) : unit)
-           select left;
+        }, surroundings).Map(changed => changed ? Abandoned(_unfinished) : unit);
 
     [Description("""
         Forms an edited design, all stored properties where none is named, or answers none where a newer edit was asked for while this one waited.
@@ -295,7 +296,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
                None: () => Begun(asked, reduction, Part(progress, 0d, MeasureShare))))
            from written in planes.Textures.IsEmpty ? unitIO : Written(new MaterialWindow {
                Planes = planes.Textures.Map(static row => new MaterialPlane(row.Texture, row.Property)).Strict(), Reduction = reduction,
-           }, Part(progress, MeasureShare, 1d - MeasureShare)).Catch(static error => !error.Is(Errors.Cancelled), error =>
+           }, Part(progress, MeasureShare, 1d - MeasureShare)) | @catch(static error => !error.IsCancellation, error =>
                IO.lift(() => Abandoned(_unfinished)).Bind(_ => IO.fail<Unit>(error)))
            from finished in IO.lift(() => _unfinished.Swap(static _ => None))
            select planes;
