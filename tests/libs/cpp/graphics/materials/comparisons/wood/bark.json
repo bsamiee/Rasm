@@ -8,18 +8,18 @@
                 "stage": "material_bark",
                 "base": "oak",
                 "variety": 0.339,
-                "girth": { "dilatation": 0.48, "laid": 0.000219 },
-                "furrows": { "spread": 0.49, "turn": 0.165, "bend": 0.53, "spacing": 0.055, "length": 0.292, "aperture": 0.00082, "walls": { "amplitude": 0.0072, "wavelength": 0.24, "hurst": 0.83 } },
+                "girth": { "dilatation": 0.35, "laid": 0.00017 },
+                "furrows": { "spread": 0.49, "turn": 0.113, "bend": 0.34, "spacing": 0.041, "length": 0.398, "aperture": 0.00061, "walls": { "amplitude": 0.0042, "wavelength": 0.24, "hurst": 0.83 } },
                 "reach": 0.015,
-                "faces": [{ "base": "grey" }, { "base": "oak", "skin": { "relief": 0.00057, "patch": 0.109, "mottle": 0.36, "body": { "color": [0.147, 0.093, 0.062] } } }],
-                "wounds": [{ "base": "eyes", "size": [0.041, 0.04], "spacing": 0.35, "share": 0.72, "years": 18 }]
+                "faces": [{ "base": "grey" }, { "base": "oak", "skin": { "relief": 0.00057, "patch": 0.109, "mottle": 0.36, "body": { "color": [0.147, 0.093, 0.062] } }, "scales": { "shedding": { "amplitude": 0.00124 } } }],
+                "wounds": [{ "base": "eyes", "size": [0.044, 0.043], "spacing": 0.35, "share": 0.94, "years": 18 }]
             },
             {
                 "stage": "material_growth",
                 "base": "moss",
-                "years": { "age": 11 },
+                "years": { "age": 8.46 },
                 "cover": {
-                    "fronts": { "sites": { "delay": 21, "speed": 0.0024, "sizes": { "least": 0.0008, "most": 0.085, "reach": 0.255, "exponent": 1.25, "contrast": 0.76, "bare": 0.48 } }, "seed": 58 },
+                    "fronts": { "sites": { "delay": 39, "speed": 0.0024, "sizes": { "least": 0.0008, "most": 0.085, "reach": 0.255, "exponent": 1.25, "contrast": 0.76, "bare": 0.48 } }, "seed": 58 },
                     "thickness": 0.00092,
                     "matter": { "fresh": { "color": [0.174, 0.163, 0.042] }, "aged": { "color": [0.074, 0.066, 0.025] } }
                 }
@@ -81,17 +81,17 @@
                 "stage": "material_bark",
                 "base": "pine",
                 "variety": 0.39,
-                "girth": { "dilatation": 0.62, "laid": 0.00031 },
-                "furrows": { "spread": 0.91, "turn": 0.22, "bend": 0.71, "spacing": 0.109, "length": 0.258, "aperture": 0.00062, "walls": { "amplitude": 0.015, "wavelength": 0.279, "hurst": 0.65 }, "share": 0.76 },
+                "girth": { "dilatation": 0.62, "laid": 0.000146 },
+                "furrows": { "spread": 0.91, "turn": 0.052, "bend": 0.71, "spacing": 0.054, "length": 0.48, "aperture": 0.00029, "walls": { "amplitude": 0.0048, "wavelength": 0.279, "hurst": 0.65 }, "share": 0.55 },
                 "reach": 0.014,
-                "faces": [{ "base": "pine_crown" }, { "base": "pine", "skin": { "relief": 0.00064, "mottle": 0.42, "patch": 0.044 }, "fresh": { "color": [0.23, 0.098, 0.048] }, "turned": { "color": [0.17, 0.082, 0.052] } }]
+                "faces": [{ "base": "pine_crown" }, { "base": "pine", "skin": { "relief": 0.00043, "mottle": 0.42, "patch": 0.044 }, "fresh": { "color": [0.23, 0.098, 0.048] }, "turned": { "color": [0.17, 0.082, 0.052] } }]
             },
             {
                 "stage": "material_growth",
                 "base": "lichen",
-                "years": { "age": 20 },
+                "years": { "age": 7.7 },
                 "cover": {
-                    "fronts": { "sites": { "delay": 174, "speed": 0.0017, "speed_spread": 1.2, "raggedness": 0.23, "sizes": { "least": 0.0006, "most": 0.068, "exponent": 0.93, "reach": 0.44, "contrast": 0.42, "bare": 0.47 } }, "seed": 32 },
+                    "fronts": { "sites": { "delay": 280, "speed": 0.0017, "speed_spread": 1.2, "raggedness": 0.23, "sizes": { "least": 0.0006, "most": 0.068, "exponent": 0.93, "reach": 0.44, "contrast": 0.42, "bare": 0.47 } }, "seed": 32 },
                     "matter": { "fresh": { "color": [0.319, 0.293, 0.261] }, "aged": { "color": [0.37, 0.34, 0.31] }, "dried": { "color": [0.3, 0.276, 0.24] } },
                     "thickness": 0.00052,
                     "crust": { "relief": 0.13, "crumble": 0.1 }
@@ -144,12 +144,13 @@
                 "stage": "material_bark",
                 "base": "tropical",
                 "variety": 0.28,
-                "girth": { "dilatation": 0.65, "laid": 0.00044 },
-                "furrows": { "spread": 0.91, "turn": 0.086, "bend": 0.34, "spacing": 0.024, "length": 0.255 },
-                "faces": [{ "base": "tropical", "skin": { "body": { "color": [0.047, 0.036, 0.022] }, "relief": 0.00044, "patch": 0.07, "mottle": 0.31 }, "fresh": { "color": [0.082, 0.032, 0.014] }, "turned": { "color": [0.058, 0.043, 0.026] }, "scales": { "shedding": { "amplitude": 0.0011, "wavelength": 0.05 } } }],
-                "cork": { "body": { "color": [0.064, 0.034, 0.019] } }
+                "girth": { "dilatation": 0.65, "laid": 0.00021 },
+                "furrows": { "spread": 0.91, "turn": 0.086, "bend": 0.34, "spacing": 0.024, "length": 0.255, "aperture": 0.00018, "share": 0.48 },
+                "faces": [{ "base": "tropical", "skin": { "body": { "color": [0.047, 0.036, 0.022] }, "relief": 0.00026, "patch": 0.032, "mottle": 0.28 }, "fresh": { "color": [0.082, 0.032, 0.014] }, "turned": { "color": [0.058, 0.043, 0.026] }, "scales": { "shedding": { "amplitude": 0.00064, "wavelength": 0.05 } } }],
+                "cork": { "body": { "color": [0.064, 0.034, 0.019] } },
+                "reach": 0.011
             },
-            { "stage": "material_growth", "base": "moss", "years": { "age": 18 }, "cover": { "thickness": 0.0033, "fronts": { "sites": { "delay": 8, "speed": 0.0022, "sizes": { "least": 0.00075, "most": 0.096, "exponent": 1.36, "reach": 0.288, "contrast": 0.72, "bare": 0.2 } } } } }
+            { "stage": "material_growth", "base": "moss", "years": { "age": 3.25 }, "cover": { "thickness": 0.00035, "fronts": { "sites": { "delay": 44, "speed": 0.0022, "sizes": { "least": 0.00075, "most": 0.096, "exponent": 1.36, "reach": 0.288, "contrast": 0.72, "bare": 0.2 } } } } }
         ]
     }
 ]
