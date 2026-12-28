@@ -363,7 +363,7 @@
                     { "name": "titanium_white", "pigment": "shading_pigment_titanium_white", "share": 0.012 }
                 ],
                 "chalking": 0.12,
-                "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 }
+                "weather": "chalking"
             },
             "strokes": "roller",
             "loss": { "fronts": { "preference": { "edge": 4.0, "seam": 3.0, "reach": 0.004 }, "sites": { "delay": 40.0, "speed": 0.004, "speed_spread": 1.5, "raggedness": 0.7, "sizes": { "least": 0.002344, "most": 0.3, "exponent": 1.705, "reach": 0.6, "contrast": 1, "bare": 0.2 } }, "seed": 103 }, "age": 2.0 },

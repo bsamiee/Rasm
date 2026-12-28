@@ -25,8 +25,6 @@ typedef struct SUBJECT(joints) material_sheet_contact {
     float drawing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of the edges it is drawn tight over and of the hollows it bridges, 0 for a sheet laid without a pull") USUAL(0.0F, 0.1F);
     material_marks grains MEANING("Dust and grit caught beneath it, a depth below 0 standing the sheet up in a tent around each");
 #ifdef __METAL_VERSION__
-    auto kind(const uint index, const uint seed) const -> material_patches;
-
     auto met(const Surface_state& held, const Surface_location& own, const uint seed, const Dual<2> tented = 0.0F, const bool stuck = true) const -> struct Sheet_rest;
 #endif
 } material_sheet_contact;
@@ -65,11 +63,6 @@ struct Sheet_rest {
 
 // --- [CONTACT]
 
-inline auto material_sheet_contact::kind(const uint index, const uint seed) const -> material_patches {
-    const material_patches stated = air.first[index];
-    return with<&material_patches::seed>(stated, branch(branch(seed, 2U), index) + stated.seed);
-}
-
 inline auto material_sheet_contact::met(const Surface_state& held, const Surface_location& own, const uint seed, const Dual<2> tented, const bool stuck) const -> Sheet_rest {
     constexpr float parting = 2.0e-5F;
     constexpr float surest = 4.0F;
@@ -79,8 +72,14 @@ inline auto material_sheet_contact::met(const Surface_state& held, const Surface
     const Dual<2> clear = bridge + tented;
     const float lifted = (positive_part(clear).value - positive_part(clear - parting).value) / parting;
     const auto open = [&](const uint index) {
-        const auto pockets = [&](const float loosened) { return kind(index, seed)(own, loosened - surest * tight - pressure); };
-        return lifted > 0.0F ? mix(pockets(0.0F), pockets(surest), lifted) : pockets(0.0F);
+        const material_patches stated = air.first[index];
+        const auto opened = [&] {
+            const auto patch = with<&material_patches::seed>(stated, branch(branch(seed, 2U), index) + stated.seed);
+            const Dual<2> level = patch.level(own) - (surest * tight + pressure);
+            const Dual<2> slack = patch.covered(level);
+            return lifted > 0.0F ? mix(slack, patch.covered(level + surest), lifted) : slack;
+        };
+        return stated.share * stated.size > 0.0F ? opened() : Dual<2>();
     };
     const Impression tents = grains.active() ? grains.landed(held.site) : Impression{};
     const Dual<2> pocket = air.count > 0U ? open(0U) : Dual<2>();
@@ -96,10 +95,7 @@ inline auto material_sheet_contact::met(const Surface_state& held, const Surface
     const float laid = thickness > 0.0F ? thickness : second.surface.thickness;
     const bool shaped = outline.field != 0U;
     const Dual<2> inside = shaped ? ragged_edge(held.site, raggedness, branch(seed, 1U)) - outline.edge(held.site) : Dual<2>(INFINITY);
-    const auto turned = [&]() __attribute__((always_inline)) {
-        const Dual<2> lip = saturate(inside / laid);
-        return laid * (sqrt(max(lip * (2.0F - lip), 0x1p-12F)) - smoothstep(roll, roll + 2.0F * laid, inside));
-    };
+    const auto turned = [&] { return laid * (sqrt(domed(inside / laid)) - smoothstep(roll, roll + 2.0F * laid, inside)); };
     const Dual<2> rim = shaped && roll * laid > 0.0F ? turned() : Dual<2>();
     const graphics::shading::Sheet behind = graphics::shading::sheet_light(held.surface);
     const float backing = held.surface.opacity;

@@ -133,6 +133,8 @@ typedef struct SUBJECT(pattern) material_loss_sizes {
         return most > 0.0F ? rough(at, scale * most, 1.0F - 0.5F * exponent, seed, scale * least) : Dual<2>();
     }
 
+    auto loading(const Surface_state& held, const uint seed) const -> float { return rate(held, seed).value * uneven(field(held.site, seed), contrast).value; }
+
     auto level(const Surface_state& held, const Surface_location& at, const uint seed, const float hurst) const -> Dual<2> {
         const Dual<2> outline = rough(at, most, hurst, branch(seed, 1U), least);
         return (field(at, seed) + outline) * M_SQRT1_2_F + log(max(rate(held, seed), FLT_EPSILON));
@@ -179,6 +181,8 @@ typedef struct SUBJECT(pattern) material_tears {
     auto level(const Surface_state& held, const Surface_location& at, const uint piece = 0U) const -> Dual<2> {
         return sizes.level(held, lay_axes(direction, stretch) * at, branch(seed, piece), hurst);
     }
+
+    auto outline(const Dual<2> level, const float scale = 1.0F) const -> Dual<2> { return (level + normal_quantile(metal::min(share, 1.0F - FLT_EPSILON))) * (-0.25F * scale * sizes.most); }
 
     auto covered(const Dual<2> level) const -> Dual<2> { return patches(level, share, change_across(border, sizes.most, hurst)); }
 #endif

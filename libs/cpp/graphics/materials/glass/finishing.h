@@ -203,10 +203,10 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         };
         const Surface_state laid = share <= 0.0F ? held : side > 0U ? held.replaced(matter(backing), area * share, material_glass_constituent_backing) : painted();
         const auto filmed = [&]() __attribute__((always_inline)) {
-            const Dual<2> grown = uneven(held.stock, film_reach, film_drift, seed) * film - worn * (1.0F / micrometer);
+            const Layer_section grown = Layer_section::remaining(uneven(held.stock, film_reach, film_drift, seed) * (film * micrometer) - worn);
             const auto colored = with<&shading_surface_properties::film_weight, &shading_surface_properties::film_thickness, &shading_surface_properties::film_ior>(
-                laid.surface, 1.0F, metal::max(grown.value, 0.0F), film_ior);
-            return laid.replaced(colored, open * (1.0F - lost.share) * shape_coverage(-grown), laid.constituent, laid.pores, laid.color_ior);
+                laid.surface, 1.0F, grown.thickness.value / micrometer, film_ior);
+            return laid.replaced(colored, open * (1.0F - lost.share) * grown.area, laid.constituent, laid.pores, laid.color_ior);
         };
         const Surface_state coated_face = film > 0.0F ? filmed() : laid;
         const auto pitted = [&]() __attribute__((always_inline)) {

@@ -146,7 +146,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
         };
         const auto molded = [&] {
             const float inward = 0.5F * metal::max(1.0F - walls.width, FLT_EPSILON);
-            const Dual<2> bowl = powr(1.0F - squared(1.0F - saturate(cell.face / inward)), easing) * (1.0F - spread * cell.draw.value);
+            const Dual<2> bowl = powr(domed(cell.face / inward), easing) * (1.0F - spread * cell.draw.value);
             const Dual<2> mean = (1.0F - cell.covered) * ((1.0F - 0.5F * spread) / (1.0F + easing));
             const float steep = (depth * depth / (inward * inward)) * (1.0F - spread + spread * spread / 3.0F) * (2.0F * easing / (2.0F * easing - 1.0F));
             const float square = (1.0F - cell.covered.value) * (1.0F - spread + spread * spread / 3.0F) / (1.0F + 2.0F * easing);

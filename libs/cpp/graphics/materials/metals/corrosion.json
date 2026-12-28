@@ -655,7 +655,7 @@
                         "loss": { "crazing": 0 }
                     }
                 },
-                "roll": { "sizes": { "least": 0.022, "most": 0.156, "exponent": 0.15, "reach": 0.26, "contrast": 1.08, "bare": 0.19 }, "spacing": 0.318, "radius": 18, "length": 910, "direction": 1.5708, "bias": 0.68, "relaxation": 1.6 },
+                "roll": { "sizes": { "least": 0.022, "most": 0.156, "exponent": 0.15, "reach": 0.26, "contrast": 1.08, "bare": 0.19 }, "spacing": 0.318, "radius": 18, "length": 70, "direction": 1.5708, "bias": 0.68, "relaxation": 1.6 },
                 "loss": { "fronts": { "sites": { "delay": 10, "speed": 0.02, "sizes": { "least": 0.003125, "most": 0.4, "exponent": 1.36, "reach": 1.2, "contrast": 0.72, "bare": 0.2 } } }, "crazing": 0 },
                 "undercoat": 1
             },
@@ -698,7 +698,7 @@
             "base": "weathered_steel",
             "source": "Cuts through a chalked enamel that rust from the day they were made. Their number and the creep beside them are estimates",
             "paint": {
-                "coats": { "color": { "film": { "roughness": 0.72 }, "pigments": { "chalking": 0.085, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } }, "cracks": { "curl": 0.3 }, "loss": { "crazing": 0.004 } } },
+                "coats": { "color": { "film": { "roughness": 0.72 }, "pigments": { "chalking": 0.085, "weather": "chalking" }, "cracks": { "curl": 0.3 }, "loss": { "crazing": 0.004 } } },
                 "loss": {
                     "fronts": {
                         "preference": { "edge": 0.0, "seam": 1.95, "pit": 1.5, "moisture": 1.4, "runoff": 1.7, "reach": 0.007 },
@@ -745,13 +745,7 @@
             "paint": {
                 "coats": [
                     { "name": "primer", "base": "red_oxide", "film": { "thickness": 4e-5 } },
-                    {
-                        "name": "color",
-                        "film": { "base": "oil", "thickness": 6e-5, "coats": 1, "roughness": 0.4, "haze": 0.0 },
-                        "pigments": { "base": "black", "chalking": 0.05, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
-                        "strokes": "spray",
-                        "seed": 72
-                    }
+                    { "name": "color", "film": { "base": "oil", "thickness": 6e-5, "coats": 1, "roughness": 0.4, "haze": 0.0 }, "pigments": { "base": "black", "chalking": 0.05, "weather": "chalking" }, "strokes": "spray", "seed": 72 }
                 ],
                 "loss": {
                     "fronts": { "preference": { "edge": 4.0, "seam": 3.0, "reach": 0.004 }, "sites": { "delay": 90.0, "speed": 0.0003, "speed_spread": 2.0, "raggedness": 0.6, "sizes": { "least": 0.0002344, "most": 0.03, "exponent": 1.705, "reach": 0.25, "contrast": 0.9, "bare": 0.2 } }, "grain": 0.01, "seed": 73 },
@@ -891,7 +885,7 @@
             "synonyms": ["rust pimples", "rust spots through white paint", "white door with rust spots", "pinpoint rusted steel"],
             "base": "weathered_steel",
             "paint": {
-                "coats": { "color": { "pigments": { "base": "cream", "colorants": { "ivory_black": { "share": 0.006 } }, "chalking": 0.04, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } }, "cracks": { "loss": 0.0 } } },
+                "coats": { "color": { "pigments": { "base": "cream", "colorants": { "ivory_black": { "share": 0.006 } }, "chalking": 0.04, "weather": "chalking" }, "cracks": { "loss": 0.0 } } },
                 "loss": {
                     "fronts": {
                         "preference": { "edge": 0.0, "seam": 0.8, "pit": 0.0, "moisture": 0.0, "runoff": 0.0 },
@@ -915,12 +909,12 @@
             "synonyms": ["paint rolling off zinc"],
             "paint": {
                 "coats": [
-                    { "name": "primer", "base": "red_oxide", "pigments": { "chalking": 0.5, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } } },
+                    { "name": "primer", "base": "red_oxide", "pigments": { "chalking": 0.5, "weather": "chalking" } },
                     {
                         "name": "color",
                         "base": "enamel",
                         "film": { "roughness": 0.5 },
-                        "pigments": { "base": "white", "colorants": { "ivory_black": { "share": 0.035 } }, "chalking": 0.12, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
+                        "pigments": { "base": "white", "colorants": { "ivory_black": { "share": 0.035 } }, "chalking": 0.12, "weather": "chalking" },
                         "cracks": { "spacing": 4.0, "loss": 0.017, "cycles": 0, "curl_spread": 1.2, "curl_patch": 0.03 },
                         "blisters": { "share": 0.0 },
                         "loss": { "age": 0.0 }
@@ -982,7 +976,7 @@
                         "name": "color",
                         "base": "enamel",
                         "film": { "thickness": 0.00025, "coats": 1, "roughness": 0.35 },
-                        "pigments": { "base": "white", "colorants": { "ivory_black": { "share": 0.019 } }, "chalking": 0.05, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
+                        "pigments": { "base": "white", "colorants": { "ivory_black": { "share": 0.019 } }, "chalking": 0.05, "weather": "chalking" },
                         "cracks": { "loss": 0.0 },
                         "blisters": { "share": 0.0 },
                         "loss": { "age": 0.0 }

@@ -209,7 +209,7 @@
                     {
                         "name": "ochre",
                         "base": "enamel",
-                        "pigments": { "colorants": [{ "name": "ochre", "pigment": { "color": [0.551, 0.426, 0.17], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
+                        "pigments": { "colorants": [{ "name": "ochre", "pigment": { "color": [0.551, 0.426, 0.17], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": "chalking" },
                         "film": { "thickness": 0.000036, "roughness": 0.79, "coats": 1 },
                         "blisters": { "share": 0 },
                         "loss": { "age": 0 }
@@ -217,7 +217,7 @@
                     {
                         "name": "blue",
                         "base": "enamel",
-                        "pigments": { "colorants": [{ "name": "blue", "pigment": { "color": [0.361, 0.484, 0.617], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
+                        "pigments": { "colorants": [{ "name": "blue", "pigment": { "color": [0.361, 0.484, 0.617], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": "chalking" },
                         "film": { "thickness": 0.000047, "roughness": 0.79, "coats": 1 },
                         "blisters": { "share": 0 },
                         "loss": { "age": 0 }
@@ -225,7 +225,7 @@
                     {
                         "name": "repaint",
                         "base": "enamel",
-                        "pigments": { "colorants": [{ "name": "repaint", "pigment": { "color": [0.591, 0.704, 0.733], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
+                        "pigments": { "colorants": [{ "name": "repaint", "pigment": { "color": [0.591, 0.704, 0.733], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": "chalking" },
                         "film": { "thickness": 0.000109, "roughness": 0.79, "coats": 1 },
                         "blisters": { "share": 0 },
                         "loss": { "age": 0 },
@@ -265,46 +265,28 @@
             { "stage": "material_metal_finish", "base": "roll_ground" },
             {
                 "stage": "material_protective_paint",
-                "base": "curled_enamel",
+                "base": "weathered_steel",
                 "paint": {
                     "coats": [
-                        {
-                            "base": "red_oxide",
-                            "name": "primer",
-                            "pigments": { "colorants": [{ "name": "zinc", "pigment": { "color": [0.249, 0.273, 0.284], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } }
-                        },
-                        {
-                            "base": "red_oxide",
-                            "name": "ground",
-                            "pigments": { "colorants": [{ "name": "ochre", "pigment": { "color": [0.318, 0.279, 0.239], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
-                            "film": { "thickness": 0.000067, "roughness": 0.74 },
-                            "loss": {
-                                "age": 10.7,
-                                "fronts": { "sites": { "delay": 10, "speed": 0.009, "speed_spread": 0.51, "raggedness": 0.32, "sizes": { "least": 0.009, "most": 0.17, "exponent": 0.56, "reach": 0.345, "contrast": 0.41, "bare": 0.15 } }, "wander": 0.002, "seed": 185 },
-                                "lift": 0.00052,
-                                "crazing": 0.005,
-                                "crumbling": 0.001,
-                                "seed": 207
-                            },
-                            "seed": 47
-                        }
+                        { "base": "red_oxide", "name": "primer", "pigments": { "colorants": [{ "name": "zinc", "pigment": { "color": [0.205, 0.226, 0.245], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": "chalking" } },
+                        { "base": "red_oxide", "name": "ground", "pigments": { "colorants": [{ "name": "ochre", "pigment": { "color": [0.256, 0.25, 0.228], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": "chalking" }, "film": { "thickness": 0.000067, "roughness": 0.74 }, "seed": 47 }
                     ],
                     "loss": {
-                        "age": 10.6,
-                        "holding": 0,
+                        "age": 9.5,
+                        "holding": 1.8,
                         "fronts": {
-                            "sites": { "delay": 10.9, "speed": 0.0098, "speed_spread": 0.27, "raggedness": 0.107, "sizes": { "least": 0.029, "most": 0.155, "exponent": 0.24, "reach": 0.193, "contrast": 0.11, "bare": 0.058 } },
+                            "sites": { "delay": 12, "speed": 0.0031, "speed_spread": 0.71, "raggedness": 0.68, "sizes": { "least": 0.004, "most": 0.14, "exponent": 1.29, "reach": 0.42, "contrast": 0.45, "bare": 0.24 } },
                             "preference": { "seam": 3, "reach": 0.009, "pit": 1.3, "runoff": 1.1 },
                             "scoring": 0.07,
-                            "drift": [0, 0.0008],
-                            "wander": 0.00072
+                            "drift": [0, 0.003],
+                            "wander": 0.004
                         },
-                        "crumbling": 0.00029,
+                        "crumbling": 0.0021,
                         "lift": 0,
-                        "crazing": 0.001
+                        "crazing": 0.005,
+                        "torn": { "share": 0.16, "hurst": 0.5, "border": 0.001, "stretch": 1.1, "sizes": { "least": 0.003, "most": 0.19, "exponent": 1.28, "reach": 0.47, "contrast": 0.51, "bare": 0.2 }, "seed": 31 }
                     },
-                    "undercoat": 0.956,
-                    "roll": { "radius": 0 }
+                    "undercoat": 0.8
                 },
                 "system": {
                     "bleed": 0.00018,
@@ -323,16 +305,16 @@
                     {
                         "base": "enamel",
                         "name": "color",
-                        "pigments": { "colorants": [{ "name": "chalk", "pigment": { "color": [0.517, 0.465, 0.403], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.112, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.68, "bare": 0.07 } },
+                        "pigments": { "colorants": [{ "name": "chalk", "pigment": { "color": [0.61, 0.565, 0.49], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.112, "weather": { "base": "chalking", "contrast": 0.68 } },
                         "cracks": { "spacing": 3.8, "loss": 0.009, "loosened": 5, "curl": 0.21 },
-                        "film": { "roughness": 0.76, "thickness": 0.000154, "coats": 1 },
+                        "film": { "roughness": 0.76, "thickness": 0.000216, "coats": 1 },
                         "loss": { "age": 0, "crazing": 0.002 },
                         "blisters": { "share": 0 },
                         "seed": 48
                     }
                 ],
-                "loss": { "age": 6.8, "torn": { "share": 0.66, "hurst": 0.89, "border": 0.0029, "direction": 0.27, "stretch": 1.34, "sizes": { "least": 0.034, "most": 0.217, "exponent": 0.59, "reach": 0.49, "contrast": 0.22, "bare": 0.052 }, "seed": 72 }, "lift": 0.00027, "crazing": 0.0035, "seed": 105 },
-                "roll": { "spacing": 0.158, "radius": 41, "length": 740, "bias": 0, "sizes": { "least": 0.06, "most": 0.161, "exponent": 0.23, "reach": 0.32, "contrast": 0.39, "bare": 0.14 } }
+                "loss": { "age": 6.8, "torn": { "share": 0.45, "hurst": 0.55, "border": 0.0011, "direction": 0.27, "stretch": 1.68, "sizes": { "least": 0.005, "most": 0.264, "exponent": 1.03, "reach": 0.55, "contrast": 0.39, "bare": 0.073 }, "seed": 72 }, "lift": 0.00027, "crazing": 0.0035, "seed": 105 },
+                "roll": { "spacing": 0.246, "radius": 29, "length": 144, "bias": 0.26, "sizes": { "least": 0.007, "most": 0.111, "exponent": 1.16, "reach": 0.32, "contrast": 0.57, "bare": 0.18 }, "direction": 1.57 }
             }
         ]
     },
@@ -349,11 +331,8 @@
                 "base": "weathered_steel",
                 "paint": {
                     "coats": {
-                        "color": {
-                            "pigments": { "colorants": [{ "name": "turquoise", "pigment": { "color": [0.047, 0.109, 0.085], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.033, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.185, "bare": 0.07 } },
-                            "film": { "roughness": 0.75 }
-                        },
-                        "primer": { "pigments": { "colorants": [{ "name": "oxide", "pigment": { "color": [0.073, 0.038, 0.022], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } } }
+                        "color": { "pigments": { "colorants": [{ "name": "turquoise", "pigment": { "color": [0.047, 0.109, 0.085], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.033, "weather": { "base": "chalking", "contrast": 0.185 } }, "film": { "roughness": 0.75 } },
+                        "primer": { "pigments": { "colorants": [{ "name": "oxide", "pigment": { "color": [0.073, 0.038, 0.022], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": "chalking" } }
                     },
                     "loss": {
                         "fronts": {
@@ -443,7 +422,7 @@
                 "paint": {
                     "coats": {
                         "color": {
-                            "pigments": { "colorants": [{ "name": "sand", "pigment": { "color": [0.447, 0.371, 0.291], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.047, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
+                            "pigments": { "colorants": [{ "name": "sand", "pigment": { "color": [0.447, 0.371, 0.291], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.047, "weather": "chalking" },
                             "film": { "roughness": 0.77, "thickness": 0.000108 },
                             "blisters": { "spacing": 0.163, "share": 0.42, "sizes": { "least": 0.006, "most": 0.06, "exponent": 0.72, "reach": 0.48, "contrast": 1.22, "bare": 0.37 }, "rise": 0.0084, "burst": 0.12, "mouth": 0.58 },
                             "seed": 93
@@ -642,7 +621,7 @@
                 "paint": {
                     "coats": {
                         "color": {
-                            "pigments": { "colorants": [{ "name": "green", "pigment": { "color": [0.031, 0.054, 0.024], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
+                            "pigments": { "colorants": [{ "name": "green", "pigment": { "color": [0.031, 0.054, 0.024], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": "chalking" },
                             "blisters": { "share": 0.002, "rise": 0.00045, "sizes": { "least": 0.00001172, "most": 0.0015, "exponent": 1.12, "reach": 0.0045, "contrast": 0.49, "bare": 0.08 } }
                         }
                     },

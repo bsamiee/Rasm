@@ -87,7 +87,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
             constexpr float green = 0.55F;
             const float sheltered = rubbed > 0.0F ? metal::clamp(-relief / rubbed, -1.0F, 1.0F) : 0.0F;
             const Dual<2> patched = spread * size > 0.0F ? rough(held.stock, patch_wavelength * size, brownian, seed) : Dual<2>();
-            const float cover = 1.0F / surface_tone(held, size, -sheltered, M_LN2_F * spread, patched.value);
+            const float cover = uneven(patched, M_LN2_F * spread).value / surface_tone(held, size, -sheltered, M_LN2_F * spread);
             const auto wiped = [&] {
                 const Surface_location along = lay_axes(direction, stretch) * held.stock;
                 return rough(along, size / patch_distance, hurst, branch(seed, 3U), streak / patch_distance);
@@ -95,7 +95,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
             const Dual<2> tracks = streaking > 0.0F && size > 0.0F ? wiped() : Dual<2>();
             const float grown = thickness * growth.grown() * cover * metal::exp2(sheltered) * uneven(tracks, streaking).value;
             const float mean = metal::clamp(grown - polish * (1.0F - sheltered), 0.0F, thickest);
-            const float film = micrometer * mean;
+            const Layer_section film = Layer_section::remaining(micrometer * mean - held.surroundings.worn);
             const bool parted = size > 0.0F && matter.separation > 0.0F;
             const auto strewn = [&](const uint lane) {
                 return parted ? rough(held.stock, patch_wavelength * size, brownian, branch(seed, lane)) : Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), 1.0F);
@@ -104,23 +104,24 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
             const Dual<2> second = strewn(2U);
             const float seen = metal::saturate(1.0F - first.variance);
             const float2 local = safe_div(float2(first.value, second.value), float2(metal::sqrt(seen)));
-            const Deposit layer{film, age, {0.0F, local.x, local.y}, metal::max(-relief, 0.0F)};
+            const Deposit layer{film.thickness, age, {0.0F, local.x, local.y}, metal::max(-relief, 0.0F)};
             const Band_spectrum reflected = matter.scattering > 0.0F ? held.metal_bands() : Band_spectrum(1.0F);
             const shading_surface_properties oxidized = shade_deposit(held.surface, matter.parted(seen), layer, reflected);
-            const float phase = 2.0F * math_tau * matter.ior * mean / green;
+            const float phase = 2.0F * math_tau * matter.ior * film.thickness.value / (green * micrometer);
             const float hidden = M_LN2_F * M_LN2_F * spread * spread * patched.variance + streaking * streaking * tracks.variance;
             const float alike = metal::exp(-0.5F * phase * phase * (grain * grain + hidden));
             const auto whole = with<&shading_surface_properties::roughness, &shading_surface_properties::film_weight>(
                 oxidized, metal::min(oxidized.roughness + dulling * metal::max(sheltered, 0.0F), 1.0F), oxidized.film_weight * (held.surface.film_weight > 0.0F ? 1.0F : alike));
-            const float gone = held.surroundings.bared(film);
-            const auto surface = gone > 0.0F ? phase_mixed(whole, held.surface, gone) : whole;
+            const auto surface = film.area.value < 1.0F ? phase_mixed(held.surface, whole, film.area.value) : whole;
             return held.with<&Surface_state::surface, &Surface_state::oxide>(surface, metal::max(held.oxide, 1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F)));
         };
         return thickness > 0.0F ? filmed() : held;
     });
 }
 
-[[gnu::always_inline]] inline auto material_tarnish::operator()(const Surface_state held) const -> Surface_state { return over(held, -held.recess.value); }
+[[gnu::always_inline]] inline auto material_tarnish::operator()(const Surface_state held) const -> Surface_state {
+    return over(held, -metal::max(held.recess.value, held.opened().value * held.pore_depth.value));
+}
 
 // --- [METAL]
 

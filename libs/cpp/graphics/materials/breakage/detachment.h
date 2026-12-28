@@ -31,10 +31,8 @@ typedef struct SUBJECT(relief) material_sheet_curl {
     float bias PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Preference for that direction, 0 for every edge alike and 1 for those facing the pull");
     float relaxation PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time after release to reach half the free length, 0 for the full length at once");
 #ifdef __METAL_VERSION__
-    auto active() const -> bool { return radius * length * sizes.most * spacing > 0.0F; }
-    auto following(const Surface_state& held, const Surface_location& at, const Dual<2> remaining, const float thickness, const float years, const float raggedness, const uint seed) const
+    auto turned(const Surface_state& held, const Surface_location& at, const float thickness, const float years, const float raggedness, const uint seed, const thread Dual<2>* border = nullptr) const
         -> struct Sheet_roll;
-    auto turned(const Surface_state& held, const Surface_location& at, const float thickness, const float years, const float raggedness, const uint seed) const -> struct Sheet_roll;
 #endif
 } material_sheet_curl;
 
@@ -42,63 +40,52 @@ typedef struct SUBJECT(relief) material_sheet_curl {
 
 struct Sheet_roll {
     Dual<2> lip MEANING("Height of the attached side of the bend above its bed");
-    Dual<2> share MEANING("Share of the remaining face hidden by the returning strip");
-    Dual<2> rise MEANING("Height of that strip above the unbent face");
+    float share MEANING("Share of the remaining face hidden by the returning strip");
+    float rise MEANING("Height of that strip above the unbent face");
 
     Dual<2> outside MEANING("Distance outside the patch the returning flap uncovered") = INFINITY;
 
-    auto joined(const Sheet_roll& other) const -> Sheet_roll {
-        return {max(lip, other.lip), max(share, other.share), other.share.value > share.value ? other.rise : rise, min(outside, other.outside)};
-    }
+    auto joined(const Sheet_roll& other) const -> Sheet_roll { return {max(lip, other.lip), metal::max(share, other.share), other.share > share ? other.rise : rise, min(outside, other.outside)}; }
 
     static auto arc(const Dual<2> inside, const Dual<2> radius, const Dual<2> free_length) -> Sheet_roll {
         const auto curved = [&]() -> Sheet_roll {
             const Dual<2> turn = min(free_length / radius, M_PI_F);
             const Dual<2> span = sin(min(turn, M_PI_2_F));
-            const Dual<2> across = saturate(span - max(inside, 0.0F) / radius);
-            const Dual<2> height = sqrt(max(1.0F - squared(across), 0.0F));
+            const Dual<2> height = sqrt(domed(1.0F - span + max(inside, 0.0F) / radius));
             const Dual<2> below = radius * (1.0F - height);
             const auto returned = [&]() -> Sheet_roll {
                 const Dual<2> reach = radius * (1.0F - sin(turn)) + max(free_length - M_PI_F * radius, 0.0F);
-                const Dual<2> kept = shape_coverage(-inside);
-                const Dual<2> covered = saturate(kept - shape_coverage(reach - inside));
-                return {below, covered, radius * (1.0F + height)};
+                const float covered = metal::saturate(shape_coverage(-inside).value - shape_coverage(reach - inside).value);
+                return {below, covered, radius.value * (1.0F + height.value)};
             };
             return turn.value > M_PI_2_F ? returned() : Sheet_roll{.lip = below};
         };
         return metal::min(radius.value, free_length.value) > 0.0F && metal::isfinite(inside.value) ? curved() : Sheet_roll{};
     }
 
-    auto over(const Surface_state& ground, const shading_surface_properties& reverse, const float thickness, const Dual<2> kept) const -> Surface_state {
+    [[gnu::always_inline]] auto over(const Surface_state& ground, const shading_surface_properties& reverse, const float thickness, const Dual<2> kept) const -> Surface_state {
         const Surface_state curved = ground.raised(lip * kept);
-        return share.value > 0.0F ? curved.supporting(reverse, ground.surface, ground.coat.value + rise.value, thickness, share.value * kept.value) : curved;
+        return share > 0.0F ? curved.supporting(reverse, ground.surface, ground.coat.value + rise, thickness, share * kept.value) : curved;
     }
 };
 
-[[gnu::noinline]] inline auto material_sheet_curl::following(
-    const Surface_state& held, const Surface_location& at, const Dual<2> remaining, const float thickness, const float years, const float raggedness, const uint seed) const -> Sheet_roll {
+[[gnu::noinline]] inline auto material_sheet_curl::turned(
+    const Surface_state& held, const Surface_location& at, const float thickness, const float years, const float raggedness, const uint seed, const thread Dual<2>* border) const -> Sheet_roll {
+    const float bend = metal::max(radius, 0.5F) * thickness;
     const float freed = length * thickness * (relaxation > 0.0F ? years / (years + relaxation) : 1.0F);
     const auto curled = [&]() __attribute__((always_inline)) {
-        const float2 toward = safe_normalize(slope_field(at, remaining).value());
+        const float2 toward = safe_normalize(slope_field(at, *border).value());
         const float facing = metal::mix(1.0F, metal::saturate(metal::dot(toward, bearing(direction))), bias);
         const float density = sizes.most / spacing;
         const float share = -expm1(-M_PI_F * density * density);
         const Dual<2> loosened = sizes.level(held, at, seed, 1.0F - metal::saturate(raggedness)) + normal_quantile(share);
         const Dual<2> tip = smoothstep(-1.0F, 1.0F, loosened) * (facing * metal::min(freed, sizes.most));
-        const float bend = metal::max(radius, 0.5F) * thickness;
         const Dual<2> returned = tip - bend * sin(min(tip / bend, M_PI_2_F));
-        const Dual<2> hinge = remaining - returned;
+        const Dual<2> hinge = *border - returned;
         const Sheet_roll strip = Sheet_roll::arc(hinge, bend, tip);
         return Sheet_roll{strip.lip * shape_coverage(-hinge), strip.share, strip.rise, returned.value > 0.0F ? hinge : Dual<2>(INFINITY)};
     };
-    return active() && freed > 0.0F && metal::isfinite(remaining.value) && remaining.value >= -at.footprint() ? curled() : Sheet_roll{};
-}
-
-inline auto material_sheet_curl::turned(const Surface_state& held, const Surface_location& at, const float thickness, const float years, const float raggedness, const uint seed) const -> Sheet_roll {
     const auto torn = [&]() __attribute__((always_inline)) {
-        const float relaxed = relaxation > 0.0F ? years / (years + relaxation) : 1.0F;
-        const float freed = length * thickness * relaxed;
-        const float bent = metal::max(radius, 0.5F) * thickness;
         const auto lifted = [&](const Sheet_roll before, const Boolean_element<2> place) __attribute__((always_inline)) {
             const float turn = direction + (1.0F - bias) * M_PI_F * (2.0F * place.draw.y - 1.0F);
             const auto local = metal::transpose(rotation(turn)) * place.local;
@@ -116,16 +103,18 @@ inline auto material_sheet_curl::turned(const Surface_state& held, const Surface
             const Dual<2> opened = sqrt(squared(fold_line + reach) + squared(side)) - missing;
             const Dual<2> torn_at = reach - sqrt(max(squared(missing) - squared(side), 0.0F));
             const Dual<2> outside = min(opened, max(max(fold_line, edge), -fold_line - tip));
-            const Sheet_roll strip = Sheet_roll::arc(fold_line, bent, min(tip, torn_at));
+            const Sheet_roll strip = Sheet_roll::arc(fold_line, bend, min(tip, torn_at));
             const Dual<2> inside = shape_coverage(edge);
-            return before.joined({strip.lip * inside * shape_coverage(-fold_line), strip.share * inside, strip.rise, outside});
+            return before.joined({strip.lip * inside * shape_coverage(-fold_line), strip.share * inside.value, strip.rise, outside});
         };
         const auto merged = [](const Sheet_roll before, const Sheet_roll found, const Boolean_level level) {
             return before.joined({found.lip * level.seen, found.share * level.seen, found.rise, found.outside});
         };
         return sizes.scattered<boolean_layer_visits>(held, at, spacing, 0.0F, seed, Sheet_roll{}, lifted, merged);
     };
-    return active() && thickness > 0.0F && (relaxation == 0.0F || years > 0.0F) ? torn() : Sheet_roll{};
+    const bool near = border == nullptr || (metal::isfinite(border->value) && border->value >= -at.footprint());
+    const auto released = [&] { return border == nullptr ? torn() : curled(); };
+    return near && freed > 0.0F && radius * sizes.most * spacing > 0.0F ? released() : Sheet_roll{};
 }
 
 struct Layer_hold {
@@ -207,7 +196,8 @@ typedef struct SUBJECT(age) material_detachment {
     float scatter PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance ahead of a front at which weak plates leave and strong ones stay behind it") USUAL(0.0F, 0.03F);
     float crazing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance around a bare place over which the layer came loose, so it cracks and stands off there, 0 for cracks all over")
         USUAL(0.0F, 0.3F);
-    float lift PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Height it stands off its ground at a broken edge, falling to 1/e over that distance") USUAL(0.0F, 0.03F);
+    float lift PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Height it stands off its ground at a broken edge, falling to 1/e over the crazed band or, for cracks all over, over its own height")
+        USUAL(0.0F, 0.03F);
     float edge PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Width over which its broken edge slopes or rolls back, over the thickness of the layer, 0 for a square break") USUAL(0.0F, 2.0F);
     float crumbling PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Size of the crumbs that edge breaks in, 0 for a clean one") USUAL(0.0F, 0.004F);
     float sheet PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Thickness of one sheet where the layer leaves sheet by sheet, 0 where it leaves whole") USUAL(0.0F, 0.002F);
@@ -231,33 +221,6 @@ typedef struct SUBJECT(age) material_detachment {
 } material_detachment;
 
 #ifdef __METAL_VERSION__
-
-struct Layer_section {
-    Dual<2> area MEANING("Share of a pixel the layer still covers");
-    Dual<2> thickness MEANING("Meters it stands there");
-
-    MEANING("What of a layer of that height a pixel shows, the relief it hides counted, below 0 where nothing is left") static auto remaining(const Dual<2> height) -> Layer_section {
-        const Dual<2> seen = height.without_unresolved_variance();
-        const Dual<2> width = length(length(gradient(seen)), Dual<2>(metal::sqrt(12.0F * height.variance)));
-        const auto partial = [&] {
-            const Dual<2> position = seen / width + 0.5F;
-            const float t = position.value;
-            const float inverse = 1.0F / (3.0F - 2.0F * t);
-            const float square = inverse * inverse;
-            const Dual<2> mean = width * position.mapped(t * (1.0F - 0.5F * t) * inverse, (3.0F - t * (3.0F - t)) * square, 3.0F * square * inverse);
-            return Layer_section{smoothstep(0.0F, 1.0F, position), with<&Dual<2>::variance, &Dual<2>::slope_covariance>(mean, height.variance * t, height.slope_covariance)};
-        };
-        return height.value <= -0.5F * width.value ? Layer_section{} : height.value >= 0.5F * width.value ? Layer_section{1.0F, height} : partial();
-    }
-
-    MEANING("The same with a share of it cut down to a floor") auto grooved(const Dual<2> gap, const Layer_section& floor) const -> Layer_section {
-        const Dual<2> lower = gap * floor.area;
-        const Dual<2> kept = (1.0F - gap) * area + lower;
-        return gap.value >= 1.0F                                  ? floor
-               : metal::min(area.value, floor.area.value) >= 1.0F ? Layer_section{1.0F, mix(thickness, floor.thickness, gap)}
-                                                                  : Layer_section{kept, lower.value > 0.0F ? mix(thickness, floor.thickness, lower / kept) : thickness};
-    }
-};
 
 struct Layer_remains {
     Layer_loss own MEANING("What the layer lost by itself");
@@ -294,7 +257,7 @@ typedef struct ROLE(wear, 0.5F) SUBJECT(age) material_rind {
             const Dual<2> away = length(place.local);
             const Dual<2> opening = opened * metal::mix(narrowest, 1.0F, place.draw.y);
             const Dual<2> edge = place.draw.z < burst && opening.value > 0.0F ? (away - opening) * place.radius : Dual<2>(INFINITY);
-            return held.joined({.share = shape_coverage(edge), .inside = edge, .lift = squared(max(1.0F - squared(away), 0.0F)) * (slope * place.radius)});
+            return held.joined({.share = shape_coverage(edge), .inside = edge, .lift = squared(domed(1.0F - away)) * (slope * place.radius)});
         };
         const auto merged = [&](const Layer_loss before, const Layer_loss found, const Boolean_level level) __attribute__((always_inline)) {
             const Dual<2> domes = level.share * level.radius * slope * (1.0F - level.seen) / 3.0F + at.unresolved_slopes(4.0F / 3.0F * level.share * slope * slope, level.seen);
@@ -334,7 +297,6 @@ inline auto material_detachment::sheets(const Layer_loss& gone) const -> Dual<2>
     return by_reference([&]() __attribute__((always_inline)) -> Layer_loss {
         enum Stream : uint { plates = 2U, crumbs = 3U };
 
-        constexpr float quarter_wave = 0.25F / patch_distance;
         constexpr float uniform = 12.0F;
         const bool failing = age > 0.0F && (fronts.active() || metal::min(fronts.sites.speed, border_delay) > 0.0F);
         const auto receded = [&]() __attribute__((always_inline)) {
@@ -365,26 +327,19 @@ inline auto material_detachment::sheets(const Layer_loss& gone) const -> Dual<2>
             .pace = pace.value
         };
         const auto parted = [&]() __attribute__((always_inline)) {
-            const Dual<2> level = torn.level(ground, ground.stock);
+            const Dual<2> level = torn.level(ground, ground.stock, ground.element);
             const Dual<2> share = torn.covered(level);
             return worn.joined(
-                {.share = share,
-                    .inside = (level + normal_quantile(torn.share)) * (-quarter_wave * torn.sizes.most),
-                    .since = share.value > 0.0F ? age : INFINITY,
-                    .loosened = share,
-                    .standing = share.value > 0.0F ? age : 0.0F});
+                {.share = share, .inside = torn.outline(level, 1.0F / patch_distance), .since = share.value > 0.0F ? age : INFINITY, .loosened = share, .standing = share.value > 0.0F ? age : 0.0F});
         };
         const Layer_loss gone = torn.share * torn.sizes.most > 0.0F ? parted() : worn;
-        return lift > 0.0F ? with<&Layer_loss::lift>(gone, gone.beside(crazing) * (1.0F - gone.share) * lift) : gone;
+        return lift > 0.0F ? with<&Layer_loss::lift>(gone, gone.beside(crazing > 0.0F ? crazing : lift) * (1.0F - gone.share) * lift) : gone;
     });
 }
 
 inline auto material_detachment::profile(const Layer_loss& gone, const Dual<2> thickness, const Dual<2> rim) const -> Dual<2> {
     const Dual<2> inside = sheeted() ? rim : min(rim, gone.inside);
-    const auto rolled = [&] {
-        const Dual<2> along = saturate(inside / (edge * thickness));
-        return thickness * sqrt(along.mapped(along.value * (2.0F - along.value), 2.0F * (1.0F - along.value), -2.0F));
-    };
+    const auto rolled = [&] { return thickness * sqrt(domed(inside / (edge * thickness))); };
     const Dual<2> standing = edge * thickness.value > 0.0F && metal::isfinite(inside.value) ? rolled() : thickness;
     return sheeted() ? standing - min(sheets(gone), thickness) : standing;
 }

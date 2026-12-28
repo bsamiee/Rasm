@@ -4,6 +4,7 @@
 #include "data/parameters/vectors.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 
@@ -153,7 +154,7 @@ inline auto material_slack::hung(const Surface_location& at, const float thickne
             const float missing = broken * draw.y;
             const Dual<2> run = (across - missing * float(draw.z > 0.5F)) / (1.0F - missing);
             const Dual<2> beyond = (phase - number - 0.5F - (0.5F - rise) * (2.0F * draw.x - 1.0F)) / rise;
-            const Dual<2> crest = squared(max(1.0F - squared(beyond), 0.0F));
+            const Dual<2> crest = squared(domed(1.0F - abs(beyond)));
             const Dual<2> ending = smoothstep(0.0F, 1.0F, max(run * (1.0F - run) * 4.0F, 0.0F));
             return crest * ending * spacing * (metal::sqrt(bump * excess * rise * (0.4F + 1.2F * draw.w)) * seen);
         };

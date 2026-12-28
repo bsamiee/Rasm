@@ -178,7 +178,7 @@
             "stages": [
                 { "stage": "material_paper", "base": "kraft", "seed": 8 },
                 { "stage": "material_corrugation", "base": "washboard_c", "liner": "single_face", "residue": 0.75 },
-                { "stage": "material_tearing", "base": "liner_torn_off", "share": 0.0, "outline": { "field": { "stage": "field_ramp", "start": [0.11, 0.15, 0.0], "end": [0.01937, 0.19226, 0.0] } }, "step": 0.00769, "stepping": 1.5708, "stray": 0.0012, "seed": 8 },
+                { "stage": "material_tearing", "base": "liner_torn_off", "tears": { "share": 0, "seed": 8 }, "outline": { "field": { "stage": "field_ramp", "start": [0.11, 0.15, 0], "end": [0.01937, 0.19226, 0] } }, "step": 0.00769, "stepping": 1.5708, "stray": 0.0012 },
                 {
                     "stage": "material_mounting",
                     "base": "loose",
@@ -199,7 +199,7 @@
                             "thickness": 5e-5,
                             "with": [{ "stage": "material_paper", "base": "kraft", "seed": 9 }]
                         },
-                        { "stage": "material_tearing", "base": "liner_torn_off", "share": 0.0, "outline": { "field": { "stage": "field_ramp", "start": [0.14, 0.15, 0.0], "end": [0.04937, 0.19226, 0.0] } }, "step": 0.00769, "stepping": 1.5708, "stray": 0.0012, "seed": 9 }
+                        { "stage": "material_tearing", "base": "liner_torn_off", "tears": { "share": 0, "seed": 9 }, "outline": { "field": { "stage": "field_ramp", "start": [0.14, 0.15, 0], "end": [0.04937, 0.19226, 0] } }, "step": 0.00769, "stepping": 1.5708, "stray": 0.0012 }
                     ]
                 },
                 {
@@ -209,8 +209,8 @@
                     "with": [
                         { "stage": "material_paper", "base": "kraft" },
                         { "stage": "material_corrugation", "base": "washboard_c" },
-                        { "stage": "material_tearing", "base": "liner_torn_off", "outline": { "field": { "stage": "field_ramp", "start": [0.19, 0.15, 0.0], "end": [0.09937, 0.19226, 0.0] } }, "depth": 0.5, "lift": 0.0, "seed": 5 },
-                        { "stage": "material_tearing", "base": "liner_torn_off", "share": 0.25, "outline": { "field": { "stage": "field_ramp", "start": [0.18, 0.15, 0.0], "end": [0.08937, 0.19226, 0.0] } }, "step": 0.00769, "stepping": 1.5708, "stray": 0.0012, "seed": 5 }
+                        { "stage": "material_tearing", "base": "liner_torn_off", "outline": { "field": { "stage": "field_ramp", "start": [0.19, 0.15, 0], "end": [0.09937, 0.19226, 0] } }, "depth": 0.5, "lift": 0, "tears": { "seed": 5 } },
+                        { "stage": "material_tearing", "base": "liner_torn_off", "tears": { "share": 0.25, "seed": 5 }, "outline": { "field": { "stage": "field_ramp", "start": [0.18, 0.15, 0], "end": [0.08937, 0.19226, 0] } }, "step": 0.00769, "stepping": 1.5708, "stray": 0.0012 }
                     ]
                 }
             ]
@@ -233,7 +233,7 @@
                     "base": "pasted",
                     "with": [
                         { "stage": "material_paper", "base": "papyrus_level" },
-                        { "stage": "material_tearing", "base": "torn_pith", "grain": 0.0, "seed": 6 }
+                        { "stage": "material_tearing", "base": "torn_pith", "tears": { "direction": 0, "seed": 6 } }
                     ]
                 }
             ]

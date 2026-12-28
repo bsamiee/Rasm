@@ -270,10 +270,11 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
             const auto [extent, inward] = material_crust::mound(pit, system.pitting.largest * (1.0F - (1.0F - vigor) * (1.0F - taken_up(climate.sulfur, system.pitting.sulfur))));
             const Dual<2> rim = saturate(1.0F - abs(inward - 0.5F * system.pitting.width) * (2.0F / system.pitting.width)) * pit.covered;
             const Dual<2> deep = extent * system.pitting.depth;
-            const Dual<2> loss = deep * domed(inward);
+            const Dual<2> crown = domed(inward);
+            const Dual<2> loss = deep * crown;
             const Dual<2> lined = saturating_growth(loss * system.inner.expansion(system.metal.density), max(system.inner.limit - under.inner.depth, 0.0F));
             const Dual<2> cleared = 1.0F - inward * system.pitting.cleared;
-            const Dual<2> blister = saturating_growth(deep * spent.expansion, extent * heaped) * domed(inward) * cleared;
+            const Dual<2> blister = saturating_growth(deep * spent.expansion, extent * heaped) * crown * cleared;
             const Dual<2> lip = deep * rim * rim * (3.0F - 2.0F * rim) * system.pitting.rim * spent.crusted;
             return {
                 under.loss + loss,

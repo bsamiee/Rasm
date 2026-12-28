@@ -143,8 +143,9 @@ struct Deposit {
     auto hiding(const material_deposit matter) const -> float { return -expm1(-depth.value * matter.scattering); }
 
     auto worn(const Dual<2> loss) const -> Deposit {
-        const Dual<2> left = max(depth - loss, 0.0F);
-        return {left, age, mottle, mound * safe_div(left.value, depth.value)};
+        const Layer_section kept = Layer_section::remaining(depth - loss);
+        const Dual<2> left = kept.area * kept.thickness;
+        return {left, age, mottle, mound * metal::saturate(safe_div(left.value, depth.value))};
     }
 
     MEANING("The layer over the area in view, raising the face by its mean extent over the texel") auto laid(
@@ -262,13 +263,13 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     const float3 above = metal::any(float3(up) != 0.0F) ? safe_normalize(float3(up)) : held.upright()[1];
     const float facing = metal::saturate(metal::dot(slope_normal(held.shape(preference.reach).slope), above));
     const float settled = metal::mix(1.0F, facing * around.visibility.value * held.local_visibility, settling);
-    const float kept = preference(held).value * sizes.rate(held, seed).value * uneven(sizes.field(held.site, seed), sizes.contrast).value;
+    const float kept = preference(held).value * sizes.loading(held, seed);
     const float elapsed = metal::min(years, held.age);
     const float spared = exprel(-(rains * (1.0F - metal::pow(1.0F - washed, rain_left(held))) + blown) * elapsed);
     const float load = fall * kilograms_a_year * elapsed * spared * settled * kept;
     const Deposit laid{safe_div(load, mineral * (1.0F - matter.porosity)), elapsed};
     const Deposit layer = laid.worn(around.worn);
-    const float left = 1.0F - around.bared(laid.depth.value);
+    const float left = metal::saturate(safe_div(layer.depth.value, laid.depth.value));
     const float shadow = layer.depth.value * matter.scattering;
     const float gathered = specks.size > 0.0F ? metal::saturate(specks.share) : 0.0F;
     const float fine = shadow * (1.0F - gathered);
@@ -352,9 +353,10 @@ inline auto material_wiping::swept(const Surface_state& held) const -> Dual<2> {
         0.0F,
         touched,
         [&](const float over, const float drawn, const Boolean_level sieve) { return metal::max(over, drawn * sieve.seen + 0.5F * (1.0F - unevenness) * sieve.covered().value); });
-    const float left = pressed * (1.0F - held.surroundings.bared(thickness));
+    const Deposit film = Deposit{thickness * pressed}.worn(held.surroundings.worn);
+    const float left = metal::saturate(safe_div(film.depth.value, thickness));
     const auto dulled = with<&shading_surface_properties::roughness>(held.surface, metal::max(matter.fresh.roughness, held.surface.roughness));
-    return Deposit{thickness * left}.laid(held.replaced(dulled, left, held.constituent, held.pores, held.color_ior), matter, 1.0F, held.constituent);
+    return film.laid(held.replaced(dulled, left, held.constituent, held.pores, held.color_ior), matter, 1.0F, held.constituent);
 }
 
 #endif

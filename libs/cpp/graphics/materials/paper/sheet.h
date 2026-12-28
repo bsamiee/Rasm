@@ -208,9 +208,10 @@ inline auto material_mold::rim(const Surface_location& at, const uint field) con
         const float share = 1.0F / (1.0F + metal::exp(metal::clamp(2.0F * leveling * standing.value / depth, -farthest, farthest)));
         const float taken = 4.0F * leveling * share * (1.0F - share);
         const float laid = 2.0F * depth * share;
-        const Dual<2> left = standing.mapped(laid, -taken, 2.0F * leveling * taken * (1.0F - 2.0F * share) / depth) * (1.0F - held.surroundings.bared(laid));
+        const Layer_section coat = Layer_section::remaining(standing.mapped(laid, -taken, 2.0F * leveling * taken * (1.0F - 2.0F * share) / depth) - held.surroundings.worn);
+        const Dual<2> left = coat.area * coat.thickness;
         const Dual<2> face = added(held.height, left, -1.0F);
-        const float covered = metal::saturate(2.0F * left.value / depth);
+        const float covered = coat.area.value * metal::saturate(2.0F * coat.thickness.value / depth);
         const auto lit = [&](const float thick) __attribute__((always_inline)) { return graphics::shading::layer_light(Pigment::from(float3(color), scattering) * (density * thick)); };
         const graphics::shading::Sheet layer = lit(left.value);
         const graphics::shading::Sheet front = laid_over(layer, graphics::shading::sheet_light(held.surface));

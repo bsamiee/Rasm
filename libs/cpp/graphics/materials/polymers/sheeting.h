@@ -199,7 +199,7 @@ static inline auto stacked_index(const float ior, const float sheets) -> float {
         const Folded_sheet creases = folding.laid(held.with<&Surface_state::surface, &Surface_state::height>(bare, stuck ? ironed : made));
         const Sheet_rest rest = contact.met(held, own, seed, pulled.rise + creases.tented(), stuck);
         const float between =
-            laps.width > 0.0F && contact.air.count > 0U ? with<&material_patches::share, &material_patches::seed>(contact.kind(0U, seed), 1.0F - laps.cling, branch(seed, 3U))(own).value : 0.0F;
+            laps.width > 0.0F && contact.air.count > 0U ? with<&material_patches::share, &material_patches::seed>(contact.air.first[0], 1.0F - laps.cling, branch(seed, 3U))(own).value : 0.0F;
         const float gaps = (layers.value - 1.0F) * between;
 
         // --- [BODY]
