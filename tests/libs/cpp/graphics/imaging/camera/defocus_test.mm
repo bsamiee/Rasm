@@ -162,7 +162,7 @@ TEST_CASE("A share of the blur holds it back where the light leaves, whether a n
         const field_node node{.type = field_kind_picture, .record = &picture};
         const field_control followed{.field = 1U, .lane = field_lane_x, .reach = field_reach_texel, .offset = offsetof(imaging_defocus, radius), .lanes = 1U, .scalar = parameter_scalar_float32};
         const field_graph graph{.fields = &node, .field_count = 1U, .controls = &followed, .control_count = 1U, .extent = {float{frame}, float{frame}}};
-        const auto chain = test::metal::lowered(graph, &defocus);
+        const auto chain = test::metal::lowered(graph, std::as_writable_bytes(std::span{&defocus, 1UZ}));
         const auto actual = stage.picture(imaging_defocus_plan,
             imaging_defocus_shot{.fields = follows ? chain.data() : nullptr, .defocus = defocus},
             imaging_defocus_role_picture,
