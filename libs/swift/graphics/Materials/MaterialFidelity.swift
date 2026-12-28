@@ -121,11 +121,8 @@ struct Interchange: Decodable {
     }
 
     let profiles: [String: [TextureProfile.Row]]?
-    let file_names: [String: TextureNames.Row]?
-    let packed_letters: [String: String]?
     let deliveries: [String: MaterialDelivery.Row]?
     let weights: [String: Weighed]?
-    let models: [String: [String: String]]?
 }
 
 extension MaterialDelivery {

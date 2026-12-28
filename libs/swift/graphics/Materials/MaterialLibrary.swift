@@ -94,11 +94,9 @@ public import ShadingLayout
     public let chains: OrderedDictionary<String, Chain>
     public let channels: OrderedDictionary<String, Channel>
     public let profiles: OrderedDictionary<String, TextureProfile>
-    public let textureNames: TextureNames
     public let deliveries: OrderedDictionary<String, MaterialDelivery>
     let properties: [material_property: Channel]
     let weights: [material_property: Weight]
-    let models: OrderedDictionary<String, [String: String]>
 
     public var device: any MTLDevice { queue.device }
 
@@ -164,11 +162,9 @@ public import ShadingLayout
         self.channels = channels
         properties = Dictionary(channels.values.map { channel in (channel.property, channel) }) { first, _ in first }
         deliveries = rows(\.deliveries).mapValues { row in MaterialDelivery(row, naming: channels) }
-        models = rows(\.models)
         do throws(RenderingError) {
             let stated = try rows(\.profiles).map { name, rows throws(RenderingError) in (name, TextureProfile(name, try rows.map { row throws(RenderingError) in try row.file(naming: channels) })) }
             profiles = OrderedDictionary(uniqueKeysWithValues: stated)
-            textureNames = try TextureNames(rows(\.file_names), letters: rows(\.packed_letters), naming: channels)
             weights = try Self.weights(in: rows(\.weights), naming: channels)
         } catch {
             unsafe runtime.library_destroy(handle)
