@@ -746,7 +746,7 @@ select = ["ALL"]
 # --- [PLUGINS]
 
 flake8-bandit             = { check-typed-exception = true }
-flake8-boolean-trap       = { extend-allowed-calls = ["expression.Ok", "expression.Some", "iter"] }
+flake8-boolean-trap       = { extend-allowed-calls = ["expression.Ok", "expression.Some", "iter", "rasm.nodes.expressions.values.Expr.of"] }
 flake8-import-conventions = { aliases = {}, banned-from = ["builtins"] }
 flake8-pytest-style       = { parametrize-names-type = "csv", raises-extend-require-match-for = ["AttributeError", "KeyError", "RuntimeError", "TypeError", "msgspec.ValidationError"] }
 flake8-self               = { extend-ignore-names = ["_PropertyDeferred"] }                                                                                                              # Blender's deferred property type

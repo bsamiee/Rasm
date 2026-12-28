@@ -5,17 +5,15 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import bpy
-import PyOpenColorIO
 import pytest
+from rasm.render_jobs.queues.inventory import RenderQueue
 
 from rasm.addons.addon import Addon
-from rasm.blender_host.compositing import EffectPlacement, EffectPreparation
+from rasm.blender_host.compositing import EffectPlacement
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import emission_plane
-from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.datablocks.operators import call_operator
 from rasm.render.queues.plans import RenderScope
-from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.workers.commands import HostCommands
 from rasm.render_jobs.workers.supervision import Run, RunSettings
 from rasm.render_jobs.workers.targets import JobFile
@@ -29,22 +27,20 @@ pytest_plugins = ("rasm.blender_host.addons", "rasm.blender_host.compositing")
 
 
 @pytest.fixture(scope="session")
-def offered(extension: Extension) -> EffectCommands:
-    """Returns the commands over the installed effect catalog."""
-    commands: EffectCommands = extension.module("catalog").effect_chain.commands
-    return commands
-
-
-@pytest.fixture(scope="session")
-def place_effect(extension: Extension, addon: Addon, offered: EffectCommands) -> EffectPlacement:
+def place_effect(extension: Extension, addon: Addon) -> EffectPlacement:
     """Places installed effects on the live scene supplied by the case."""
-    return EffectPlacement(extension, addon, offered)
+    return EffectPlacement(extension, addon, extension.module("catalog").effect_chain.commands)
 
 
 @pytest.fixture
-def prepare_effect(extension: Extension, addon: Addon, ocio_config: PyOpenColorIO.Config, camera_scene: bpy.types.Scene) -> EffectPreparation:
-    """Works installed effects out over planes of pixels."""
-    return EffectPreparation(extension, addon, camera_scene, ocio_config)
+def image_area(scene: bpy.types.Scene) -> tuple[bpy.types.Window, bpy.types.Area]:
+    """Turns the largest area of the window that shows the scene into an Image Editor."""
+    manager = bpy.context.window_manager
+    assert manager is not None
+    (window,) = (window for window in manager.windows if window.scene == scene)
+    area = max(window.screen.areas, key=lambda entry: entry.width * entry.height)
+    area.type = "IMAGE_EDITOR"
+    return window, area
 
 
 @pytest.fixture

@@ -4,15 +4,13 @@ from typing import Annotated, override
 
 import msgspec
 
-from rasm.materials.forming.fields import Courses, deviate, patches, profile, ruggedness
-from rasm.materials.forming.processes import Length, Offset, Place, Process, Share, Substance, SurfaceState
+from rasm.materials.forming.fields import Courses, Coverage, deviate, fading, Length, Offset, Place, profile, Relief, ruggedness, Share, Toning
+from rasm.materials.forming.processes import Process, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color
 from rasm.nodes.expressions.textures import WhiteNoise
-from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
+from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, math, mix, positive, vector_math
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-type Toning = Annotated[Input[float], msgspec.Meta(ge=-2.0, le=2.0)]
 
 
 class Lifts(Process, frozen=True, kw_only=True):
@@ -20,8 +18,7 @@ class Lifts(Process, frozen=True, kw_only=True):
 
     height: Annotated[Length, msgspec.Meta(description="Height of a lift", extra={"usual": (0.3, 2.0)})] = 0.8
     variation: Annotated[Share, msgspec.Meta(description="Difference in height between lifts")] = 0.3
-    slump: Annotated[Length, msgspec.Meta(description="Departure of the line from level", extra={"usual": (0.0, 0.2)})] = 0.05
-    reach: Annotated[Length, msgspec.Meta(description="Distance between its rises", extra={"usual": (0.2, 2.0)})] = 0.7
+    slump: Annotated[Relief, msgspec.Meta(description="Departure of the line between two lifts from level")] = Relief(height=0.05, wavelength=0.7, raggedness=0.5)
     tone: Annotated[Share, msgspec.Meta(description="Standard deviation of tone between batches", extra={"usual": (0.0, 0.15)})] = 0.025
     bleed: Annotated[Toning, msgspec.Meta(description="Change of tone at the top of a lift, darker below 0", extra={"usual": (-0.3, 0.2)})] = -0.06
     depth: Annotated[Length, msgspec.Meta(description="Distance below the top it reaches", extra={"usual": (0.02, 0.3)})] = 0.05
@@ -31,12 +28,12 @@ class Lifts(Process, frozen=True, kw_only=True):
     @override
     def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Finds the lift each place was poured in, and how far below its top."""
-        height = held.site["Y"] + ruggedness(combine_xyz(held.site["X"]), self.reach, 0.5, seed=seed) * self.slump
+        height = held.site["Y"] + self.slump.at(combine_xyz(held.site["X"]), seed)
         lifts = Courses(pitch=self.height, departure=self.height * self.variation * 0.45, seed=seed)
         lift = lifts.at(height)
         above, below = lifts.edge(lift + 1.0) - height, height - lifts.edge(lift)
         batch = deviate(WhiteNoise().node(combine_xyz(lift, seed, 3.0), socket="Value")) * self.tone
-        risen = math("EXPONENT", above / self.depth * -1.0) * self.bleed * (1.0 + ruggedness(held.site, 0.15, 0.6, seed=seed + 1.0) * 0.5)
+        risen = fading(above, self.depth) * self.bleed * (1.0 + ruggedness(held.site, 0.15, 0.6, seed=seed + 1.0) * 0.5)
         seam = positive(1.0 - math("MINIMUM", above, below) * 2.0 / self.width)
         broken = clamp(0.6 + ruggedness(held.site, 0.2, 0.6, seed=seed + 2.0) * 0.5)
         return held.toned(math("EXPONENT", batch + risen)).pressed(seam * seam * broken * self.line * -1.0, self.width)
@@ -91,27 +88,24 @@ class Formwork(Process, frozen=True, kw_only=True):
     """Strikes the form its panels made, laid by Units with no depth: fins where paste ran into the seams, dark leaks beside them, and oil."""
 
     fin: Annotated[Length, msgspec.Meta(description="Height of a fin", extra={"usual": (0.0, 0.004)})] = 0.0009
-    fin_share: Annotated[Share, msgspec.Meta(description="Share of a seam that kept its fin")] = 0.55
-    breaks: Annotated[Length, msgspec.Meta(description="Distance between places a fin broke off", extra={"usual": (0.02, 0.5)})] = 0.12
+    kept: Annotated[Coverage, msgspec.Meta(description="Parts of a seam that kept their fin")] = Coverage(share=0.55, size=0.12)
     batch: Annotated[Share, msgspec.Meta(description="Standard deviation of tone between panels", extra={"usual": (0.0, 0.15)})] = 0.04
     leak: Annotated[Toning, msgspec.Meta(description="Change of tone where water left through a seam", extra={"usual": (-0.5, 0.2)})] = -0.16
     leakage: Annotated[Length, msgspec.Meta(description="Distance from the seam it left", extra={"usual": (0.003, 0.05)})] = 0.012
-    release: Annotated[Share, msgspec.Meta(description="Share of the face where form oil gathered")] = 0.18
+    oil: Annotated[Coverage, msgspec.Meta(description="Places where form oil gathered")] = Coverage(share=0.18, size=0.1, raggedness=0.6, stretch=2.5, border=1.2)
     stain: Annotated[Toning, msgspec.Meta(description="Change of tone under that oil", extra={"usual": (-0.5, 0.3)})] = -0.1
-    spread: Annotated[Length, msgspec.Meta(description="Size of an oiled place", extra={"usual": (0.02, 0.4)})] = 0.1
 
     @override
     def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Tones each panel as one and each seam along its length, then raises what the seams let through."""
         soft = math("MAXIMUM", held.step, held.joint_width * 0.35)
         seam = profile(held.edge_distance, (soft * -0.5, soft * 0.5))
-        rough = ruggedness(held.site, self.breaks * 0.2, 0.6, seed=seed + 1.0)
-        whole = patches(ruggedness(held.site, self.breaks, 0.55, seed=seed), self.fin_share, 0.4)
-        leaked = math("EXPONENT", math("MINIMUM", held.edge_distance, 0.0) / self.leakage) * clamp(0.7 + ruggedness(held.site, 0.3, 0.5, seed=seed + 2.0) * 0.4)
-        oiled = patches(ruggedness(held.stock / combine_xyz(1.0, 2.5, 1.0), self.spread, 0.6, seed=seed + 3.0), self.release, 1.2)
+        rough = ruggedness(held.site, self.kept.size * 0.2, 0.6, seed=seed + 1.0)
+        leaked = held.arris(self.leakage) * clamp(0.7 + ruggedness(held.site, 0.3, 0.5, seed=seed + 2.0) * 0.4)
+        oiled = self.oil.over(held.stock, seed + 3.0)
         panel = deviate(held.draw(seed, 1.0)["Red"]) * self.batch
         struck = held.toned(math("EXPONENT", panel + leaked * self.leak + oiled * self.stain))
-        return struck.raised(seam * whole * positive(1.0 + rough * 0.35) * self.fin, 0.001, deviation=0.0001)
+        return struck.raised(seam * self.kept.over(held.site, seed) * positive(1.0 + rough * 0.35) * self.fin, 0.001, deviation=0.0001)
 
 
 class Ties(Process, frozen=True, kw_only=True):
@@ -144,7 +138,7 @@ class Ties(Process, frozen=True, kw_only=True):
         filled = WhiteNoise(noise_dimensions="4D").node(marks, 3.0) < self.plugged
         floor = mix(filled, self.depth, math("MAXIMUM", self.recess, 0.0002))
         sunk = clamp(inward / (wall * floor / self.depth + 0.0002)) * (inward > 0.0) * floor
-        stained = math("EXPONENT", positive(inward * -1.0) / self.halo * -1.0) * (1.0 - (inward > 0.0)) * self.tone
+        stained = fading(inward * -1.0, self.halo) * (1.0 - (inward > 0.0)) * self.tone
         cut = held.toned(math("EXPONENT", stained)).carved(sunk)
         mortar = Substance.of(self.plug, 0.9).toned(math("EXPONENT", ruggedness(held.stock, 0.004, 0.6, seed=seed + 4.0) * 0.06))
         return msgspec.structs.replace(cut, body=mortar.over(cut.body, filled * (inward > wall * 0.5)))

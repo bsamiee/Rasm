@@ -19,7 +19,6 @@ from rasm.addons.layout.items import Content, drawing
 from rasm.addons.operators.operator import Draw
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.ids.scopes import Scoped
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -137,16 +136,6 @@ class NativeOptions(TypedDict, total=False):
     toggle: int
 
 
-class PropertyOptions(NativeOptions, total=False):
-    """Options `properties` gives every row."""
-
-    icon: Icon
-    scope: Scoped
-    text: str
-    text_ctxt: str
-    translate: bool
-
-
 class Property:
     """Property drawn as Blender's control for its type, a search over other items, or the control `draw` places.
 
@@ -238,14 +227,6 @@ class Property:
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def properties(root: type[BpyStruct] | Attachment, /, *names: str, owner: OwnerLookup | None = None, **options: Unpack[PropertyOptions]) -> tuple[Property, ...]:
-    """Returns a property per name, every visible property the form declares while none is named."""
-    form = root.form if isinstance(root, Attachment) else root
-    declared = (name for name, definition in property_definitions(form).items() if "HIDDEN" not in definition.keywords.get("options", ()))
-    return tuple(Property(DataPath(root, name, owner=owner), **options) for name in names or declared)
-
 
 # --- [LABELS]
 
@@ -357,4 +338,4 @@ TEMPLATES: Final[Mapping[type[BpyStruct], Control]] = MappingProxyType({**CURVES
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DataPath", "Property", "icon_view", "id_preview", "properties", "value_cell"]
+__all__ = ["DataPath", "Property", "icon_view", "id_preview", "value_cell"]

@@ -24,7 +24,7 @@ from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.editing import new_group, new_node, set_group_tree, tree_of
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.links import links_of, new_link, socket_index
+from rasm.nodes.trees.links import links_of, new_link, socket_at, socket_index
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.transactions import commit, remove_on_exit, unwrap
@@ -135,12 +135,11 @@ def bake_maps(
         if (uv := mesh.uv_layers.find(uv_map)) < 0:
             return Error(Fault.of(Reason.ABSENT, mesh, member=uv_map))
         with ExitStack() as state:
-            unwrap(write(scene.render, {"engine": "CYCLES"}, scope=state))
-            unwrap(write(layer, {"material_override": None}, scope=state))
-            state.enter_context(context.temp_override(screen=None, active_object=receiver, object=receiver, selected_objects=[receiver, *donors]))
+            measured = item.kind == "EMIT" and not isinstance(item.source, str)
+            prepare_cycles(state, context, scene, layer, receiver, *donors, samples=item.samples if measured else None)
             received = _mount_materials(state, (receiver,), lambda tree: new_node(tree, bpy.types.ShaderNodeTexImage).map(lambda node: (tree, node)), uv)
             sampled = _mount_materials(state, donors, Ok) if sources and not isinstance(item.source, str) else received.map(lambda held: {material: tree for material, (tree, _) in held.items()})
-            routed = combined(received, sampled).bind(lambda held, trees: _routed(state, scene, receiver, item, name, trees, partial(_group_outputs, groups, namespace)).map(lambda _: held))
+            routed = combined(received, sampled).bind(lambda held, trees: _routed(state, receiver, item, name, trees, partial(_group_outputs, groups, namespace)).map(lambda _: held))
             return combined(_target_image(context, images, name, item, tiles), routed).bind(lambda image, held: _rendered({**projection, "uv_layer": uv_map}, item, tuple(held.values()), image))
 
     with ExitStack() as images:
@@ -153,6 +152,17 @@ def bake_maps(
                     return Error(faults)
             yield len(finished) / len(passes)
         return commit(Ok(finished), images)
+
+
+def prepare_cycles(
+    scope: ExitStack, context: bpy.types.Context, scene: bpy.types.Scene, layer: bpy.types.ViewLayer, receiver: bpy.types.Object, /, *selected: bpy.types.Object, samples: int | None = None
+) -> None:
+    """Hands an object to Cycles in what it wears until the scope closes, every value as its shader gives it off where a number of `samples` is stated."""
+    unwrap(write(scene.render, {"engine": "CYCLES"}, scope=scope))
+    unwrap(write(layer, {"material_override": None}, scope=scope))
+    for cycles in struct_at(scene, "cycles", bpy.types.PropertyGroup).to_list() if samples is not None else ():
+        unwrap(write(cycles, {"samples": samples, "use_adaptive_sampling": False, "film_exposure": 1.0, "sample_clamp_direct": 0.0, "sample_clamp_indirect": 0.0}, scope=scope))
+    scope.enter_context(context.temp_override(screen=None, view_layer=layer, active_object=receiver, object=receiver, selected_objects=[receiver, *selected]))
 
 
 def _mount_materials[T](
@@ -221,7 +231,6 @@ def _target_image(context: bpy.types.Context, scope: ExitStack, name: str, item:
 
 def _routed(
     scope: ExitStack,
-    scene: bpy.types.Scene,
     receiver: bpy.types.Object,
     item: Bake,
     name: str,
@@ -229,19 +238,20 @@ def _routed(
     ports: Callable[[bpy.types.Material | None], Mapping[str | int, bpy.types.NodeSocket]],
     /,
 ) -> Outcome[None]:
-    """Puts what a pass samples in place of every surface, unshaded and at its own sample count, until the scope closes."""
+    """Puts what a pass samples in place of every surface, unshaded, until the scope closes."""
     if (
         item.bake_type == "NORMAL"
         and item.normal_space == "TANGENT"
         and (multires := next((modifier for modifier in receiver.modifiers if isinstance(modifier, bpy.types.MultiresModifier)), None)) is not None
     ):
         scope.callback(setattr, multires, "uv_smooth", multires.uv_smooth)
-    if isinstance(item.source, str):
-        return Ok(None)
-    if item.kind == "EMIT":
-        for cycles in struct_at(scene, "cycles", bpy.types.PropertyGroup).to_list():
-            unwrap(write(cycles, {"samples": item.samples, "use_adaptive_sampling": False, "film_exposure": 1.0, "sample_clamp_direct": 0.0, "sample_clamp_indirect": 0.0}, scope=scope))
-    route = field_tree(scope, {RESULT: item.source}) if isinstance(item.source, Expr | float | int | tuple) else Ok(item.source)
+    match item.source:
+        case str():
+            return Ok(None)
+        case None | Mapping() as sockets:
+            route = Ok(sockets)
+        case field:
+            route = field_tree(scope, {RESULT: field})
     return route.bind(lambda held: completed(_route_signal(scope, tree, material, held, ports, name, kind=item.kind, displaced=item.displaced) for material, tree in trees.items())).map(lambda _: None)
 
 
@@ -345,7 +355,7 @@ def _route_signal(
         displacement: tuple[tuple[str, bpy.types.NodeSocket], ...] = ()
         if isinstance(prior, bpy.types.ShaderNodeOutputMaterial):
             scope.callback(setattr, prior, "is_active_output", prior.is_active_output)
-            moved = links_of(prior.inputs["Displacement"]) if displaced else ()
+            moved = links_of(inlet(prior, "Displacement")) if displaced else ()
             displacement = tuple(("Displacement", link.from_socket) for link in moved if not link.is_muted and link.is_valid and link.from_socket is not None)
 
         def output(added: bpy.types.ShaderNodeOutputMaterial, /) -> Outcome[None]:
@@ -366,8 +376,21 @@ def _route_signal(
             signal = node(bpy.types.ShaderNodeGroup).bind(lambda added: set_group_tree(added, route).map(lambda _: added.outputs[0]))
         case _:
             signal = option.of_optional(selected(route)).to_result_with(lambda: Fault.of(Reason.ABSENT, material or tree, member=name)).bind(emitted)
-    shader, inlet = (bpy.types.ShaderNodeBsdfDiffuse, "Normal") if kind == "NORMAL" else (bpy.types.ShaderNodeEmission, "Color")
-    return signal.bind(lambda socket: node(shader).bind(lambda added: wired(added, ((inlet, socket),)))).bind(lambda ready: connected(ready.outputs[0]))
+    shader, shown = (bpy.types.ShaderNodeBsdfDiffuse, "Normal") if kind == "NORMAL" else (bpy.types.ShaderNodeEmission, "Color")
+    return signal.bind(lambda socket: node(shader).bind(lambda added: wired(added, ((shown, socket),)))).bind(lambda ready: connected(ready.outputs[0]))
+
+
+# --- [SOCKETS]
+
+
+def inlet(node: bpy.types.Node, name: str | int, /) -> bpy.types.NodeSocket:
+    """Input of a node by name, or by its place among the enabled ones."""
+    return unwrap(socket_at(node.inputs, name))
+
+
+def outlet(node: bpy.types.Node, name: str | int = 0, /) -> bpy.types.NodeSocket:
+    """Output of a node by name, or by its place among the enabled ones."""
+    return unwrap(socket_at(node.outputs, name))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

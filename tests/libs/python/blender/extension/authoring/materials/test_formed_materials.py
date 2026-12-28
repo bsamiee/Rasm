@@ -17,12 +17,13 @@ from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Operator
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import read_exr
-from rasm.blender_host.scenes import use_cycles
+from rasm.blender_host.scenes import passthrough_sockets, use_cycles
 from rasm.datablocks.evaluation.geometry import evaluated_mesh, member_values
 from rasm.datablocks.rna.writes import write
+from rasm.materials.forming.fields import Length
 from rasm.materials.forming.menus import ProcessMenu
 from rasm.materials.forming.placement import control_socket, displace, place_processes, rain_on, SURFACE_CHAIN, update_processes, vary_by_object
-from rasm.materials.forming.processes import Layer, Length, Process, Stock, SurfaceState
+from rasm.materials.forming.processes import Layer, Process, Stock, SurfaceState
 from rasm.materials.forming.recipes import RECIPES
 from rasm.materials.forming.shading import surface_properties
 from rasm.materials.weathering.storms import storm
@@ -154,10 +155,7 @@ def test_a_chain_stays_whole_as_nodes_move_leave_and_come_in(lit_wall: bpy.types
 
     own = bpy.data.node_groups.new("Own", "ShaderNodeTree")
     assert isinstance(own, bpy.types.ShaderNodeTree)
-    interface = own.interface
-    assert interface is not None
-    interface.new_socket("Surface", in_out="INPUT", socket_type="NodeSocketBundle")
-    interface.new_socket("Surface", in_out="OUTPUT", socket_type="NodeSocketBundle")
+    passthrough_sockets(own, "Surface", bpy.types.NodeSocketBundle)
     own.links.new(own.nodes.new("NodeGroupInput").outputs[0], own.nodes.new("NodeGroupOutput").inputs[0])
     group = tree.nodes.new("ShaderNodeGroup")
     assert isinstance(group, bpy.types.ShaderNodeGroup)

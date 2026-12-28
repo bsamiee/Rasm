@@ -7,18 +7,22 @@ from types import GenericAlias, MappingProxyType
 from typing import ClassVar
 
 import bpy
-from expression import Ok, Option
+from expression import NOTHING, Ok, Option, Some
 import msgspec
+import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration
+from rasm.compositing.color.working_space import converted
 from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
 from rasm.compositing.effects.locks import ENTRY_LOCKS
 from rasm.compositing.panels.layer_stack import LayerStackEditor
 from rasm.compositing.stacks.layers import filled, LayerStack, NodeSource, structure, TITLE, values
 from rasm.compositing.stacks.store import copy_node, PlacedStack, SceneStacks
+from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.storage import RecordProperty
+from rasm.nodes.settings.contents import EditorSettings
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier, Name
 from rasm.records.transactions import commit
@@ -34,6 +38,7 @@ class EffectValues[R: CompositorRecord = CompositorRecord](msgspec.Struct, froze
     stack: LayerStack[R] | None = None
     enables: frozenset[Enabled] = frozenset(Enabled)
     look: tuple[str, int] | None = None
+    working_space: str = "lin_rec709_scene"
 
 
 class EffectCopy(msgspec.Struct, frozen=True, kw_only=True):
@@ -69,12 +74,24 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [READS]
 
+    def taken(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[Option[EffectValues]]:
+        """Reads the effects a scene last took, their colors in the working space the file has now, as those of the scene are."""
+
+        def current(held: EffectValues) -> Outcome[Option[EffectValues]]:
+            return converted(held, held.working_space, bpy.data.colorspace.working_space_interop_id, PyOpenColorIO.GetCurrentConfig()).map(Some)
+
+        return self.stored(addon).read(scene).bind(lambda found: found.map(current).default_value(Ok(NOTHING)))
+
     def read(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[EffectValues]:
         """Reads the effects, layer stack and look of a scene."""
         stack = self.editor.stacks(addon, scene).find().to_option().to_optional()
         return combined(
             self.editor.commands.on(addon, scene).read(), Ok(None) if stack is None else stack.read(), self.editor.looking.read(addon, scene).map(lambda pick: (pick.look, pick.strength))
-        ).map(lambda effects, layers, look: EffectValues(effects=effects, stack=layers, enables=frozenset(Enabled) if stack is None else Enabled.read(stack.owner), look=look))
+        ).map(
+            lambda effects, layers, look: EffectValues(
+                effects=effects, stack=layers, enables=frozenset(Enabled) if stack is None else Enabled.read(stack.owner), look=look, working_space=bpy.data.colorspace.working_space_interop_id
+            )
+        )
 
     def remembered(self, addon: Addon, source: bpy.types.Scene, target: bpy.types.Scene) -> Outcome[None]:
         """Counts what a scene holds as taken from `source`, for a copy of the whole scene, which brings its effects along."""
@@ -104,7 +121,7 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     lambda effects, stack: self._written(addon, (source, held), (target, current), taken, effects, stack)
                 )
 
-            return combined(self.read(addon, target), self.stored(addon).read(target)).bind(joined)
+            return combined(self.read(addon, target), self.taken(addon, target)).bind(joined)
 
         return tuple(self.read(addon, source).bind(partial(onto, target=target)) for target in targets if target != source)
 
@@ -174,7 +191,7 @@ def joined_stack(catalog: EffectCatalog, taken: LayerStack | None, source: Layer
         return Ok(source if taken is None else None)
     states = (own if taken is None else taken, source, own)
 
-    def joined(shapes: tuple[LayerStack, ...], held: tuple[Mapping[Identifier, object], ...]) -> Outcome[LayerStack]:
+    def joined(shapes: tuple[LayerStack, ...], held: tuple[Mapping[Identifier, Value | EditorSettings], ...]) -> Outcome[LayerStack]:
         before, theirs, ours = shapes
         return filled(theirs if ours == before else ours, followed(*held), catalog)
 
@@ -188,9 +205,9 @@ def copy_layers(source: SceneStacks, target: SceneStacks, stack: LayerStack, ena
         def noded(tree: bpy.types.NodeTree, prior: LayerStack, sources: bpy.types.NodeTree | None) -> Outcome[tuple[bool, ...]]:
             known = frozenset(layer.key for layer in prior.layers)
             fresh = tuple(layer.node for layer in stack.layers if isinstance(layer.source, NodeSource) and layer.key not in known)
-            return accumulated(copy_node(sources, tree, key, key, held.namespace, scope=rollback) for key in (() if sources is None else fresh))
+            return Ok(()) if sources is None else accumulated(copy_node(sources, tree, key, key, held.namespace, scope=rollback) for key in fresh)
 
-        nodes = combined(held.tree, held.structure(), Ok(None) if origin is None else origin.tree).bind(noded)
+        nodes = combined(held.group, held.structure(), Ok(None) if origin is None else origin.group).bind(noded)
         return nodes.bind(lambda _: held.write(stack, scope=rollback)).bind(lambda _: Enabled.write(held.owner, enables))
 
     with ExitStack() as rollback:

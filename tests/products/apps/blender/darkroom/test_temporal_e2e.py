@@ -13,13 +13,13 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 import pytest
+from rasm.render_jobs.queues.inventory import RenderQueue
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.pixels import assert_pixels_close, read_exr
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import add_file_output, use_cycles
 from rasm.render.queues.plans import RenderScope
-from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.queues.progress import Progress
 from rasm.render_jobs.workers.commands import HostCommands, RunCommand
 from rasm.render_jobs.workers.processes import terminate_child
@@ -47,7 +47,10 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     tmp_path: Path,
     prepare_queue: Callable[[Path, RenderScope, RunSettings], tuple[RenderQueue, Run, HostCommands]],
 ) -> None:
-    """Dispatches a sparse temporal queue, cancels after job 0, corrupts two raw receipts, resumes with auto-repair, and verifies witness pixels."""
+    """Every other frame is queued, stopped after the first job, two of its stored passes are damaged, and resuming renders those alone.
+
+    Each delivered frame takes a quarter of its difference to the frames beside it in its shot, less the larger that difference is.
+    """
     layer = bpy.context.view_layer
     assert layer is not None
     ending = extension.module(Progress.__module__).Ending
@@ -135,7 +138,14 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     temporal_path = Path(temporal.file)
     composite_dir = tmp_path / "composite"
     assert {path.name for path in composite_dir.iterdir() if path.is_dir()} == {temporal_path.stem}
-    expected_sets = ((composite_dir, 4, tuple(samples[frame][2] for frame in delivery)), (composite_dir / temporal_path.stem, 5, (0.261875, 0.491875, 0.422975, 0.2456, 0.631875)))
+    beside = {1: (2,), 3: (2, 4), 5: (4, 6), 7: (6,), 9: (10,)}
+
+    def blended(frame: int) -> float:
+        light = samples[frame][2]
+        steps = (samples[other][2] - light for other in beside[frame])
+        return light + sum(0.25 * (1.0 - abs(step)) * step for step in steps)
+
+    expected_sets = ((composite_dir, 4, tuple(samples[frame][2] for frame in delivery)), (composite_dir / temporal_path.stem, 5, tuple(map(blended, delivery))))
     for folder, version, values in expected_sets:
         outputs = sorted(folder.glob("*.exr"))
         assert len(outputs) == len(delivery), outputs

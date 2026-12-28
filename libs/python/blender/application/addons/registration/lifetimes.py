@@ -5,7 +5,7 @@ from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, field
 from functools import partial
 from inspect import getattr_static
-from typing import Protocol
+from typing import Final, Protocol
 
 import bpy
 from expression import Error, Ok
@@ -38,6 +38,8 @@ class _Named(Protocol):
 
 FILE_CHANGING: tuple[Handlers, ...] = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
 FILE_CHANGED: tuple[Handlers, ...] = (bpy.app.handlers.load_post, bpy.app.handlers.load_post_fail, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)
+RELEASED: Final[list[Callable[[], None]]] = []
+"""What modules of the package forget once the extension has unregistered, each adding its own as it loads."""
 
 
 @dataclass(slots=True)

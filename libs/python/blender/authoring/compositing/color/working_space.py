@@ -1,21 +1,27 @@
 """Colors that follow the working space of a file, and those whose numbers mean the same in any."""
 
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager, ExitStack, nullcontext
 from dataclasses import dataclass
 from functools import cache, partial
+from itertools import chain
 from typing import Annotated
 
 import bpy
+from bpy_extras import anim_utils
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Startup
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declarations
+from rasm.datablocks.animation.curves import animate, Animation, Keyframes, sample
 from rasm.datablocks.evaluation.updates import when_updated
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.interfaces.controls import Part, parts
 from rasm.nodes.interfaces.sockets import value_types
@@ -23,7 +29,7 @@ from rasm.nodes.settings.curves import ColorRamp
 from rasm.nodes.trees.keys import GroupUser, KeyedTree
 from rasm.nodes.trees.links import interface_sockets
 from rasm.rasters.color.processors import called, space_processor
-from rasm.records.faults import accumulated, completed, converted_value, Outcome
+from rasm.records.faults import accumulated, combined, completed, converted_value, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
 from rasm.render.compositor_effects import group_users
@@ -65,14 +71,20 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             target = bpy.data.colorspace.working_space
             processor = cache(partial(space_processor, PyOpenColorIO.GetCurrentConfig()))
 
-            def entered(scene: bpy.types.Scene, cpu: PyOpenColorIO.CPUProcessor, rollback: ExitStack, user: GroupUser, group: bpy.types.NodeTree) -> Outcome[bool]:
+            keyed: set[tuple[int, int, str]] = set()
+
+            def entered(
+                scene: bpy.types.Scene, cpu: PyOpenColorIO.CPUProcessor, rollback: ExitStack, user: GroupUser, group: bpy.types.NodeTree
+            ) -> Outcome[tuple[bool, tuple[tuple[BpyStruct, Animation], ...]]]:
                 keys = KeyedTree.of(group, addon.manifest.id)
                 shown = (socket for socket in interface_sockets(group) if isinstance(socket, bpy.types.NodeTreeInterfaceSocketColor) or keys.closures.get(socket.identifier) in ColorRamp.closures)
                 colors = tuple(socket.identifier for socket in shown if keys.bound(user, socket.identifier).is_ok())
 
-                def turned(kept: frozenset[str]) -> Outcome[bool]:
-                    found = accumulated(keys.value(user, name).bind(partial(recolor, cpu)).map(lambda value, name=name: (name, value)) for name in colors if name not in kept)
-                    return found.bind(lambda values: keys.write(user, dict(values), scope=rollback))
+                def turned(kept: frozenset[str]) -> Outcome[tuple[bool, tuple[tuple[BpyStruct, Animation], ...]]]:
+                    names = tuple(name for name in colors if name not in kept)
+                    found = accumulated(keys.value(user, name).bind(partial(recolor, cpu)).map(lambda value, name=name: (name, value)) for name in names)
+                    curves = accumulated(keys.bound(user, name).bind(partial(recolored_keyframes, scene, cpu, keyed)) for name in names)
+                    return combined(found, curves).bind(lambda values, rows: keys.write(user, dict(values), scope=rollback).map(lambda wrote: (wrote, tuple(chain.from_iterable(rows)))))
 
                 return self.stays(addon, scene, user).map(lambda names: frozenset(map(keys.native, names))).bind(turned)
 
@@ -81,7 +93,8 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     return Ok(False)
                 with ExitStack() as rollback:
                     writes = processor(source, target).bind(lambda cpu: completed(entered(scene, cpu, rollback, user, group) for user, group in group_users(scene)))
-                    return commit(writes.bind(lambda changed: stamp.write(scene, target).map(lambda _: any(changed))), rollback)
+                    changed = writes.bind(lambda rows: animate(chain.from_iterable(curves for _, curves in rows)).map(lambda moved: moved or any(wrote for wrote, _ in rows)))
+                    return commit(changed.bind(lambda any_changed: stamp.write(scene, target).map(lambda _: any_changed)), rollback)
 
             def remembered(wrote: tuple[bool, ...]) -> Option[str]:
                 self.previous[addon].name = target
@@ -106,7 +119,7 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 def converted[T](held: T, source: str, target: str, config: PyOpenColorIO.Config, /) -> Outcome[T]:
-    """Converts every color a record or a tuple of records holds between two working spaces, its color ramps included, except those marked `Unmanaged`.
+    """Converts every color a record, or a tuple or mapping of records, holds between two working spaces, its color ramps included, except those marked `Unmanaged`.
 
     Returns:
         The same record with its colors in the target and their opacity kept, or the fault of a space the configuration lacks.
@@ -120,6 +133,8 @@ def converted[T](held: T, source: str, target: str, config: PyOpenColorIO.Config
 
         rows = accumulated(map(member, parts(value, annotation))).map(dict[str, object])
         match value:
+            case Mapping() as held:
+                return accumulated(walked(cpu, inner).map(lambda turned, key=key: (key, turned)) for key, inner in held.items()).map(dict)
             case msgspec.Struct() as record:
                 return rows.map(lambda changes: msgspec.structs.replace(record, **changes))
             case tuple() as members:
@@ -143,6 +158,31 @@ def recolor(cpu: PyOpenColorIO.CPUProcessor, value: object, /) -> Outcome[ColorR
             )
         case _:
             return converted_value(tuple[float, ...], cpu, value).bind(turned)
+
+
+def recolored_keyframes(scene: bpy.types.Scene, cpu: PyOpenColorIO.CPUProcessor, done: set[tuple[int, int, str]], holder: BpyStruct, /) -> Outcome[tuple[tuple[BpyStruct, Animation], ...]]:
+    """Returns the keyframes of a color converted, on every channel wherever one has a key, as each channel then depends on all three.
+
+    Easing and handles stay with their keys. A driver computes its own numbers and stays. `done` holds what an action several scenes share had converted already.
+    """
+    data = scene.animation_data
+    bag = None if data is None else anim_utils.animdata_get_channelbag_for_assigned_slot(data)
+    if data is None or data.action is None or bag is None:
+        return Ok(())
+    path = holder.path_from_id("value")
+    curves = tuple(curve for curve in bag.fcurves if curve.data_path == path and curve.array_index < 3)
+    place = data.action.session_uid, data.action_slot_handle, path
+    if not curves or place in done:
+        return Ok(())
+    done.add(place)
+    frames = numpy.unique(numpy.concatenate(tuple(numpy.asarray([point.co[0] for point in curve.keyframe_points]) for curve in curves)))
+
+    def turned(rows: NDArray[numpy.float64]) -> tuple[tuple[BpyStruct, Animation], ...]:
+        colors = numpy.ascontiguousarray(rows[:, :3], dtype=numpy.float32)
+        cpu.applyRGB(colors)
+        return tuple((holder, Animation(path=f"value[{channel}]", source=Keyframes(frames=frames, values=colors[:, channel]))) for channel in range(3))
+
+    return sample(holder, "value", frames).map(turned)
 
 
 def unmanaged(held: object, /, *path: object, annotation: object = None) -> Iterator[Identifier]:

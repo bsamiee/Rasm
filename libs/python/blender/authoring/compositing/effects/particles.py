@@ -1,6 +1,5 @@
 """Rain, snow, sparks, dust and stars drifting between the lens and the scene."""
 
-from collections.abc import Callable
 from functools import partial
 from math import cos, exp2, floor, pi, sin, sqrt
 from typing import Annotated, Final, override
@@ -168,7 +167,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         rate: float,
         shutter: tuple[float, float],
         precision: Precision,
-        linear_rgb: PyOpenColorIO.Config | Callable[[Spectrum, NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]],
+        config: PyOpenColorIO.Config,
         working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR,
     ) -> Outcome[Estimate[OpenImageIO.ImageBuf]]:
         """Integrates particle supports along their shutter paths into the associated plane, nearer particles occluding farther ones.
@@ -181,8 +180,8 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             rate: Scene frames per second the clocks count in.
             shutter: Shutter opening and closing in frames from the held frame.
             precision: Sobol resolution and independent error replicates.
-            linear_rgb: OCIO config for native spectrum evaluation or a callable evaluating scene-linear RGB at particle tones.
-            working: Input RGB space for native spectral conversion.
+            config: Color configuration the particles are colored under.
+            working: Space of the plane's colors.
 
         Returns:
             Estimated plane with replicate error, or image, color, and node evaluation faults. The image aliases the unchanged input when the population cannot contribute.
@@ -201,7 +200,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
                 estimate = Estimate.of(numpy.add(observations, scatter, out=observations), precision)
                 return located(estimate.value.astype(numpy.float32), plane).map(lambda image: estimate.holding(value=image))
 
-            return self._scattered(namespace, bounds, (source.shape[0], source.shape[1]), timing, precision, linear_rgb, working).bind(rendered)
+            return self._scattered(namespace, bounds, (source.shape[0], source.shape[1]), timing, precision, config, working).bind(rendered)
 
         return pixels(plane).bind(composited)
 
@@ -212,37 +211,23 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         shape: tuple[int, int],
         timing: tuple[float, float, tuple[float, float], float],
         precision: Precision,
-        linear_rgb: PyOpenColorIO.Config | Callable[[Spectrum, NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]],
+        config: PyOpenColorIO.Config,
         working: WorkingSpace | str,
     ) -> Outcome[NDArray[numpy.float64]]:
-        config: PyOpenColorIO.Config | None
-        match linear_rgb:
-            case PyOpenColorIO.Config():
-                config, evaluate = linear_rgb, partial(spectrum, namespace, config=linear_rgb, working=working)
-            case _:
-                config, evaluate = None, linear_rgb
-        address = partial(content_hash, Particles, self, bounds, shape, timing, precision, providers=(numpy, scipy, PyOpenColorIO))
-
         def evaluated(reach: float) -> Outcome[NDArray[numpy.float64]]:
             held, rate, shutter, _ = timing
             keys, scales, centers, radii, gains, tones = self.layered(bounds, held, shutter, reach, rate)
             light = self.light
             paint = (self.coating, None if light is None else light[0], self.temperature if light is not None and self.incandescence else None)
             colors = accumulated(
-                evaluate(request, tones) if request is not None and len(tones) else Ok(numpy.full((len(tones), 3), default, dtype=numpy.float64)) for request, default in zip(paint, (0.0, 0.0, 1.0))
+                spectrum(namespace, request, tones, config=config, working=working) if request is not None and len(tones) else Ok(numpy.full((len(tones), 3), default, dtype=numpy.float64))
+                for request, default in zip(paint, (0.0, 0.0, 1.0))
             )
+            return colors.bind(lambda parts: self._integrated(namespace, bounds, shape, timing, precision, reach, keys, scales, centers, radii, gains, *parts))
 
-            def baked(parts: tuple[NDArray[numpy.float64], ...]) -> Outcome[NDArray[numpy.float64]]:
-                coating, light, thermal = parts
-                integrate = partial(self._integrated, namespace, bounds, shape, timing, precision, reach, keys, scales, centers, radii, gains, coating, light, thermal)
-                return sampled_plane(partial(address, arrays=parts), integrate) if config is None else integrate()
-
-            return colors.bind(baked)
-
-        def build() -> Outcome[NDArray[numpy.float64]]:
-            return self.reach.bind(evaluated)
-
-        return sampled_plane(lambda: address(config.getCacheID(), working), build) if config is not None else build()
+        return sampled_plane(
+            lambda: content_hash(Particles, self, bounds, shape, timing, precision, config.getCacheID(), working, providers=(numpy, scipy, PyOpenColorIO)), lambda: self.reach.bind(evaluated)
+        )
 
     def _integrated(
         self,
@@ -330,7 +315,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             rate=rate(scene),
             shutter=(shutter.opening * shutter.length, (shutter.opening + 1.0) * shutter.length),
             precision=stage.precision,
-            linear_rgb=stage.config,
+            config=stage.config,
             working=working_space(),
         ).map(Some)
 

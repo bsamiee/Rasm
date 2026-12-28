@@ -35,7 +35,7 @@ from rasm.compositing.panels.layer_commands import Edit, LayerCommands, selected
 from rasm.compositing.stacks import documents
 from rasm.compositing.stacks.layers import LayerStack, OWNERSHIP, StackLayer, StackPlace, TITLE, unkeyed
 from rasm.compositing.stacks.looks import Look
-from rasm.compositing.stacks.store import lead, PlacedStack, SceneStacks
+from rasm.compositing.stacks.store import PlacedStack, SceneStacks
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.enums import EnumItem, IconedItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id
@@ -86,8 +86,8 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def layers(self) -> LayerCommands:
         """Commands of the stacks, their effects those a final render runs as well."""
         catalog, closing = self.commands.catalog, self.commands.catalog.closing
-        fits = (effect for effect in catalog.effects if closing is None or catalog.rank(effect) < catalog.rank(closing))
-        return LayerCommands(commands=self.commands, accepted=tuple(effect for effect in fits if effect.enables == frozenset(Enabled)))
+        fits = (row for row in catalog.offers.values() if closing is None or catalog.rank(row.effect) < catalog.rank(closing))
+        return LayerCommands(commands=self.commands, accepted=tuple(row for row in fits if row.effect.enables == frozenset(Enabled)))
 
     def stacks(self, addon: Addon, scene: bpy.types.Scene, /) -> SceneStacks:
         """Returns the layer stacks of a scene."""
@@ -224,7 +224,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         adding = commands["add_effect_to_layer"]
         return (
             Menu(key="add_layer", description="Add layer to stack", items=tuple(Button(commands[name]) for name in SOURCES)),
-            self.commands.listed("layer_effect_add", adding.description, self.layers.accepted, lambda effect: OperatorCall(adding, {"kind": effect.kind}), title="Add Effect"),
+            self.commands.listed("layer_effect_add", adding.description, self.layers.accepted, lambda key: OperatorCall(adding, {"kind": key}), title="Add Effect"),
             Menu(key=f"{OWNERSHIP.key}_specials", description="Commands of the layer stacks", items=tuple(Button(commands[name]) for name in STACKS)),
         )
 
@@ -238,7 +238,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Layers from the top down, each the panel of the stack's group that holds its controls."""
 
         def tree(addon: Addon, context: bpy.types.Context) -> Option[bpy.types.NodeTree]:
-            return self.running(addon, context).bind(lambda stack: stack.tree).to_option()
+            return self.running(addon, context).bind(lambda stack: stack.group).to_option()
 
         def shown(_addon: Addon, _context: bpy.types.Context, _ui: bpy.types.UIList, items: "bpy.types.bpy_prop_collection[bpy.types.NodeTreeInterfaceItem]") -> Outcome[tuple[bool, ...]]:
             return Ok(tuple(isinstance(item, bpy.types.NodeTreeInterfacePanel) and item.parent is not None and item.parent.parent is None for item in items))
@@ -334,7 +334,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             for output in (output for output in source.outputs if output.enabled):
                 Button(OperatorCall(operators["select_output"], {"layer": layer.key, "output": output.name}), text=output.name, translate=False).draw(outputs, context, addon)
 
-        places = {lead(place): place for place in LayerStack((layer,)).places()}
+        places = {place.lead: place for place in LayerStack((layer,)).places()}
         blends = {item_key(key, Entry.blend): place for key, place in places.items() if place.mask is None}
 
         def header(title: bpy.types.UILayout, key: Identifier) -> None:
@@ -344,8 +344,14 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 place = blends[key]
                 Button(OperatorCall(operators["add_mask"], {"layer": place.layer, "effect": place.effect or ""}), text="", icon="MOD_MASK").draw(title, context, addon)
 
+        effects = {effect.key: effect for found in stack.entries().to_option().to_list() for effect in found}
+
+        def leading(body: bpy.types.UILayout, key: Identifier) -> None:
+            if key in effects:
+                self.commands.fields.draw(effects[key], body, context, addon)
+
         for panel in keys.item(layer.key, bpy.types.NodeTreeInterfacePanel).to_option().to_list():
-            draw_inputs(layout, context, keys, stack.owner, panel.interface_items, header=header)
+            draw_inputs(layout, context, keys, stack.owner, panel.interface_items, header=header, leading=leading)
 
     # --- [REGISTRATION]
 

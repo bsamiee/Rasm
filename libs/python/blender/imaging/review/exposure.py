@@ -1,6 +1,6 @@
 """Exposure metered from an effect's input or a live 3D viewport and written into that effect."""
 
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from functools import cached_property, partial
@@ -8,39 +8,38 @@ import math
 from typing import Annotated, ClassVar, Final, Protocol, Self
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
+import gpu
 import msgspec
 import numpy
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas, Widget
-from rasm.addons.drawing.offscreen import Offscreen, OFFSCREENS
+from rasm.addons.drawing.offscreen import Offscreen, OFFSCREENS, render_viewport
 from rasm.addons.drawing.overlays import Overlay, RedrawSignal
 from rasm.addons.keymaps import Chord, MouseButton
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.forms import Form
 from rasm.addons.layout.items import Label
-from rasm.addons.lifecycle.callbacks import Handler, Subscription
+from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.lifecycle.resources import Resource
-from rasm.addons.lifecycle.scheduler import Scheduler
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declaration, Declarations
-from rasm.addons.screens.areas import AreaQuery, AreaRef, EditorArea
+from rasm.addons.screens.areas import AreaQuery, EditorArea
 from rasm.addons.screens.quads import PickPoint, QuadEdit, QuadHandles, rectangle_picker
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.theme import display_color, Metrics, Spacing
+from rasm.addons.theme import display_color, Spacing
 from rasm.addons.tools import Tool, Toolbar
 from rasm.compositing.color.baking import ColorChain, ColorState, ColorSteps
 from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.declaration import CompositorEffect
 from rasm.compositing.effects.entries import placed_effects, PlacedEffect
 from rasm.compositing.panels.viewers import READ
-from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Equals, JobRunning
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -54,14 +53,12 @@ from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
-from rasm.render.capture.results import RENDERS
 from rasm.render.compositor_effects import Enabled
-from rasm.render.execution.render import private_scenes
 from rasm.render.previews.feeds import PictureFeed
 from rasm.render.previews.fingerprints import REVISIONS
-from rasm.review.luminance import LUMINANCE_REDUCERS, LuminanceHistogram, LuminanceReducer
+from rasm.review.luminance import LUMINANCE_REDUCERS, LuminanceHistogram
 from rasm.review.readings import RETICLE
-from rasm.review.viewport import CameraProjection, capture_projection, viewport_texture
+from rasm.review.viewport import CameraProjection
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -69,7 +66,6 @@ VIEWPORTS: Final = AreaQuery(
     space=bpy.types.SpaceView3D,
     shows=Equals(descriptor=Descriptor(root=bpy.types.SpaceView3D, owner="shading", prop=bpy.types.View3DShading.bl_rna.properties["type"]), accepted=("MATERIAL", "RENDERED")),
 )
-CHANGED: Final = Resource[RedrawSignal](made=lambda _addon: nullcontext(RedrawSignal()))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -124,10 +120,9 @@ class Gain(Protocol):
 
 
 class Viewport(msgspec.Struct, frozen=True, kw_only=True):
-    """Rendered 3D View region with the projection it shows. `target` tells each quadrant of a Quad View apart."""
+    """Rendered 3D View region with the projection it shows."""
 
     at: EditorArea
-    target: AreaRef
     space: bpy.types.SpaceView3D
     region: bpy.types.Region
     projection: bpy.types.RegionView3D
@@ -137,7 +132,7 @@ class Viewport(msgspec.Struct, frozen=True, kw_only=True):
         """Reads the region and projection of a live viewport."""
         match at.area.spaces.active, at.region:
             case bpy.types.SpaceView3D() as space, Some(bpy.types.Region(type="WINDOW", data=bpy.types.RegionView3D() as view) as region) if VIEWPORTS.matches(at.area):
-                return at.region_ref.map(lambda target: cls(at=at, target=target, space=space, region=region, projection=view))
+                return Some(cls(at=at, space=space, region=region, projection=view))
             case _:
                 return NOTHING
 
@@ -152,106 +147,54 @@ class Viewport(msgspec.Struct, frozen=True, kw_only=True):
         mode = self.space.shading.use_compositor
         return mode == "ALWAYS" or (mode == "CAMERA" and self.projection.view_perspective == "CAMERA")
 
-    @property
-    def surface(self) -> Offscreen:
-        """Offscreen target at the viewport's aspect within the reducer's sample size."""
+    def surface(self, side: int, /) -> Offscreen:
+        """Returns an offscreen target at the viewport's aspect with at most `side` pixels a side."""
         width, height = self.region.width, self.region.height
-        scale = min(1.0, LuminanceReducer.sampled_side / max(1, width, height))
+        scale = min(1.0, side / max(1, width, height))
         return Offscreen(width=max(1, round(width * scale)), height=max(1, round(height * scale)), format="RGBA16F")
 
-    def observed(self, addon: Addon, metering: Metering, inverse: Option[PyOpenColorIO.CPUProcessor]) -> "Observation":
-        """Returns the measurement that what the viewport shows now asks for, `inverse` undoing the compositor's color."""
-        shading, projection = self.space.shading, self.projection
-        digest = (
-            REVISIONS[addon].fingerprint(self.scene),
-            self.at.window.view_layer.as_pointer(),
-            shading.type,
-            shading.use_compositor,
-            projection.view_perspective,
-            projection.view_matrix.copy().freeze(),
-            projection.window_matrix.copy().freeze(),
-            self.region.width,
-            self.region.height,
-            metering.meter,
-            metering.bias,
-            inverse,
-        )
-        return Observation(IdReference.of(self.scene), self.target, digest)
 
+class Reading(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """Stops a viewport was metered at, `None` where it showed nothing to meter.
 
-class Observation(msgspec.Struct, frozen=True, eq=False):
-    """One viewport measurement and the state of the scene, view and meter it was asked for."""
+    `setup` is how it was metered, and readings of one setup can agree. `state` is what the viewport showed. A `settled` reading stands until that changes.
+    """
 
-    scene: IdReference[bpy.types.Scene]
-    target: AreaRef
-    digest: tuple[object, ...]
-    confirmation: bool = False
-
-    @property
-    def key(self) -> tuple[int, AreaRef]:
-        """Scene and viewport the measurement belongs to."""
-        return self.scene.uid, self.target
-
-
-class Reading(msgspec.Struct, frozen=True):
-    """Stops last measured, with a token while a later reading can still agree with them."""
-
-    stops: float
-    token: object | None
-    source: AreaRef | None = None
+    stops: float | None
+    setup: tuple[object, ...]
+    state: tuple[object, ...]
+    settled: bool = False
 
 
 @dataclass(slots=True, eq=False)
-class Measurements:
-    """Readings per scene, with the state each viewport was last measured in and the measurement it waits for."""
+class Readings:
+    """Last reading of each scene that follows a viewport."""
 
-    readings: dict[IdReference[bpy.types.Scene], Reading] = field(default_factory=dict)
-    measured: dict[tuple[int, AreaRef], tuple[object, ...]] = field(default_factory=dict)
-    pending: dict[tuple[int, AreaRef], Observation] = field(default_factory=dict)
-
-    def needs(self, wanted: Observation, /) -> bool:
-        """Whether no finished or waiting measurement covers the state."""
-        held = self.pending.get(wanted.key)
-        return wanted.digest != self.measured.get(wanted.key) and (held is None or held.digest != wanted.digest)
-
-    def waits(self, wanted: Observation, /) -> bool:
-        """Whether this exact measurement is still the one its viewport waits for."""
-        return self.pending.get(wanted.key) is wanted
-
-    def dropped(self, request: IdReference[bpy.types.Scene] | Observation, /) -> None:
-        """Ends a waiting measurement."""
-        if isinstance(request, Observation) and self.waits(request):
-            del self.pending[request.key]
-
-    def expired(self, scene: IdReference[bpy.types.Scene] | None = None, /) -> None:
-        """Asks for new measurements of one scene or all, keeping the readings on display."""
-        for held in (self.measured, self.pending):
-            seq.iter(held.__delitem__)(tuple(key for key in held if scene is None or key[0] == scene.uid))
-        self.readings.update((key, msgspec.structs.replace(reading, token=None)) for key, reading in self.readings.items() if scene is None or key == scene)
-
-    def retained(self, live: frozenset[tuple[int, AreaRef]], scenes: frozenset[IdReference[bpy.types.Scene]], /) -> None:
-        """Forgets viewports and scenes no longer followed."""
-        for held in (self.measured, self.pending):
-            seq.iter(held.__delitem__)(held.keys() - live)
-        seq.iter(self.readings.__delitem__)(self.readings.keys() - scenes)
+    held: dict[IdReference[bpy.types.Scene], Reading] = field(default_factory=dict)
+    changed: RedrawSignal = field(default_factory=RedrawSignal)
 
     def renewed(self) -> Self:
-        """Forgets everything when a file opens."""
-        self.retained(frozenset(), frozenset())
+        """Forgets the scenes of the file that was open."""
+        self.held.clear()
         return self
 
 
-MEASUREMENTS: Final = Resource[Measurements](made=lambda _addon: nullcontext(Measurements()), renewed=Measurements.renewed)
+READINGS: Final = Resource[Readings](made=lambda _addon: nullcontext(Readings()), renewed=Readings.renewed)
 
 
 class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
-    """Meters the input of the `exposure` effect into its `stops`, once by a command or for as long as a viewport shows it, over the whole frame or pixels picked in an Image Editor."""
+    """Meters the input of the `exposure` effect into its `stops`, once by a command or for as long as a viewport shows it, over the whole frame or pixels picked in an Image Editor.
+
+    A scene that follows takes the largest of its rendered viewports, looked at every `interval` seconds and drawn again at `side` pixels to count its light.
+    """
 
     catalog: EffectCatalog
     exposure: CompositorEffect
     stops: Identifier
     gain: Gain
     title: str = "Meter Exposure"
+    interval: float = 0.12
+    side: int = 256
     attachment: ClassVar[Attachment[Metering]] = Attachment(key="auto_exposure", form=Metering, owner=bpy.types.Scene)
 
     # --- [COMMANDS]
@@ -293,111 +236,119 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """The meter's settings, its readings, and what they are measured with."""
-        return self.attachment, MEASUREMENTS, CHANGED, RENDERS, OFFSCREENS, LUMINANCE_REDUCERS, self.chain.preview, self.inverses
+        return self.attachment, READINGS, REVISIONS, OFFSCREENS, LUMINANCE_REDUCERS, self.chain.preview, self.inverses, READ
 
     @contextmanager
-    def declarations(self, addon: Addon) -> Generator[Outcome[Declarations]]:
+    def declarations(self, addon: Addon) -> Generator[Declarations]:
         """Registers the commands, the tool that picks a region, viewport metering, the exposure readout, and region editing."""
 
-        def read_region(context: bpy.types.Context) -> Outcome[Option[QuadEdit]]:
-            def captured(scene: bpy.types.Scene, metering: Metering) -> Option[QuadEdit]:
-                def write(corners: tuple[tuple[float, float], ...]) -> Outcome[None]:
-                    return handle.resolve().bind(partial(self.attachment.read, addon)).bind(lambda live: live.framed(Rect.bounding(corners)))
+        def step() -> Outcome[float | None]:
+            following = addon.log.to_option(self.followed(addon)).default_value({})
+            seq.iter(lambda row: addon.log.faults(self.follow(addon, *row)))((view, metering) for metering, view in following.values() if view is not None)
+            return Ok(self.interval if following else None)
 
-                handle = IdReference.of(scene)
-                return metering.bounds.map(lambda box: QuadEdit(corners=box.corners, write=write))
-
-            return context_member(context, bpy.types.Scene).to_option().map(lambda scene: self.attachment.read(addon, scene).map(partial(captured, scene))).default_value(Ok(NOTHING))
-
-        def cleared() -> Outcome[None]:
-            MEASUREMENTS[addon].renewed()
-            return CHANGED[addon].fired()
-
-        def framed_pre(scene: bpy.types.Scene) -> Outcome[None]:
-            MEASUREMENTS[addon].expired(IdReference.of(scene))
+        def started() -> Outcome[None]:
+            addon.scheduler.repeat(step)
             return Ok(None)
 
-        def measure(request: IdReference[bpy.types.Scene] | Observation, /) -> Outcome[Option[str]]:
-            return self.evaluated(addon, step, schedule, request)
+        def region(context: bpy.types.Context) -> Outcome[Option[QuadEdit]]:
+            def edit(scene: bpy.types.Scene, metering: Metering) -> Option[QuadEdit]:
+                handle = IdReference.of(scene)
 
-        with (
-            addon.scheduler.deferred(partial(self.stepped, addon)) as step,
-            Scheduler(addon.log.record, min_interval=0.12) as meter_scheduler,
-            meter_scheduler.deferred(measure, abandon=MEASUREMENTS[addon].dropped) as schedule,
-        ):
+                def framed(corners: tuple[tuple[float, float], ...]) -> Outcome[None]:
+                    return handle.resolve().bind(partial(self.attachment.read, addon)).bind(lambda live: live.framed(Rect.bounding(corners)))
 
-            def on_scene(scene: bpy.types.Scene, *_ignored: object) -> Outcome[None]:
-                return Ok(None) if scene.session_uid in private_scenes() else self.attachment.read(addon, scene).map(lambda metering: schedule(IdReference.of(scene)) if metering.use_follow else None)
+                return metering.bounds.map(lambda box: QuadEdit(corners=box.corners, write=framed))
 
-            def on_settings_change() -> Outcome[None]:
-                MEASUREMENTS[addon].expired()
-                return self.followed(addon).map(lambda viewports: seq.iter(lambda scene: schedule(IdReference.of(scene)))(dict.fromkeys(view.scene for view in viewports)))
+            return combined(context_member(context, bpy.types.Scene), self.attachment.read(addon, context)).map(edit)
 
-            tool = Tool(key="meter", operator=self.picking, icon="ops.generic.select_box", bindings=((Chord(type=MouseButton.SELECT), self.picking),))
-            yield self.attachment.bound(addon).map(
-                lambda attached: (
-                    READ,
-                    self.metering,
-                    Toolbar(space="IMAGE_EDITOR", mode="VIEW", tools=(tool,), separator=True),
-                    Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.ID,), on_scene)),
-                    Handler(bpy.app.handlers.frame_change_pre, framed_pre),
-                    Handler(bpy.app.handlers.frame_change_post, on_scene),
-                    *(Handler(event, lambda _: cleared()) for event in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),
-                    Subscription(attached.form, None, on_settings_change),
-                    Subscription(
-                        bpy.types.ColorManagedViewSettings,
-                        ("view_transform", "look", "exposure", "gamma", "use_white_balance", "white_balance_temperature", "white_balance_tint", "use_curve_mapping"),
-                        on_settings_change,
-                    ),
-                    Subscription(bpy.types.ColorManagedDisplaySettings, ("display_device",), on_settings_change),
-                    Subscription(bpy.types.View3DShading, ("type", "use_compositor"), on_settings_change),
-                    Overlay(area=VIEWPORTS, read=partial(self.shown, addon, schedule), draw=draw_exposure, triggers=(CHANGED[addon], self.inverses.changed(addon))),
-                    QuadHandles(key="meter_region", read=read_region, bounds=Rect(0.0, 0.0, 1.0, 1.0)),
-                )
+        tool = Tool(key="meter", operator=self.picking, icon="ops.generic.select_box", bindings=((Chord(type=MouseButton.SELECT), self.picking),))
+        with REVISIONS[addon].changed.followed(started):
+            yield (
+                self.metering,
+                Toolbar(space="IMAGE_EDITOR", mode="VIEW", tools=(tool,), separator=True),
+                Subscription(self.attachment, ("use_follow",), started),
+                Overlay(area=VIEWPORTS, read=self.shown, draw=draw_exposure, triggers=(READINGS[addon].changed, (self.attachment, "use_follow"))),
+                QuadHandles(key="meter_region", read=region, bounds=Rect(0.0, 0.0, 1.0, 1.0)),
             )
 
     # --- [EXPOSURE]
 
     def consumed(self, addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[Option[str]]:
         """Writes the stops that bring the entry's input to middle gray, plus compensation, and names the undo step of a change."""
-        config = PyOpenColorIO.GetCurrentConfig()
 
-        def kept(metering: Metering) -> Outcome[Option[str]]:
-            return (
-                metering.meter
-                .stops(config, file.pixels, working=file.colorspace)
-                .bind(
-                    lambda measured: measured.map(
-                        lambda stops: PlacedEffect(effect=self.exposure, scene=scene, owner=entry, namespace=addon.manifest.id).enter({self.stops: stops + metering.bias})
-                    ).default_value(Ok(False))
-                )
-                .map(lambda changed: Some(self.title) if changed else NOTHING)
-            )
+        def entered(metering: Metering, measured: Option[float]) -> Outcome[bool]:
+            placed = PlacedEffect(effect=self.exposure, scene=scene, owner=entry, namespace=addon.manifest.id)
+            return measured.map(lambda stops: placed.enter({self.stops: stops + metering.bias})).default_value(Ok(False))
 
-        return self.attachment.read(addon, scene).bind(kept)
+        def metered(metering: Metering) -> Outcome[bool]:
+            return metering.meter.stops(PyOpenColorIO.GetCurrentConfig(), file.pixels, working=file.colorspace).bind(partial(entered, metering))
 
-    def stepped(self, addon: Addon, handle: IdReference[bpy.types.Scene], token: object) -> Outcome[Option[str]]:
-        """Moves the first shown entry toward the agreed reading while the scene still follows its viewport."""
+        return self.attachment.read(addon, scene).bind(metered).map(lambda changed: Some(self.title) if changed else NOTHING)
 
-        def nudge(held: PlacedEffect, offset: float, /) -> Outcome[Option[str]]:
-            stops = held.values().bind(lambda values: converted_value(float, self.stops, values.get(self.stops)))
-            return stops.bind(lambda now: held.enter({self.stops: now + offset})).map(lambda _: NOTHING)
+    def nudged(self, addon: Addon, scene: bpy.types.Scene, metering: Metering, target: float, /) -> Outcome[None]:
+        """Moves the first shown exposure effect a step toward the stops a viewport was metered at."""
+        placed = placed_effects(scene, self.exposure, addon.manifest.id)
+        entry = next((held for held in placed if Enabled.PREVIEW in (held.enabled().default_value(None) or ())), None)
 
-        def move(target: float, scene: bpy.types.Scene, metering: Metering) -> Outcome[Option[str]]:
-            placed = placed_effects(scene, self.exposure, addon.manifest.id)
-            entry = next((held for held in placed if Enabled.PREVIEW in (held.enabled().default_value(None) or ())), None)
-            if entry is None or not metering.use_follow:
-                return Ok(NOTHING)
-            follow = metering.follow
-            return self.gain(addon, scene, enabled=Enabled.PREVIEW).bind(lambda current: nudge(entry, follow.speed * (target - current)) if abs(target - current) > follow.band else Ok(NOTHING))
+        def moved(current: float) -> Outcome[None]:
+            if entry is None or abs(target - current) <= metering.follow.band:
+                return Ok(None)
+            stops = entry.values().bind(lambda values: converted_value(float, self.stops, values.get(self.stops)))
+            return stops.bind(lambda now: entry.enter({self.stops: now + metering.follow.speed * (target - current)})).map(lambda _: None)
 
-        match MEASUREMENTS[addon].readings.get(handle):
-            case Reading(stops=target, token=held) if held is token:
-                return handle.resolve().bind(lambda scene: self.attachment.read(addon, scene).bind(partial(move, target, scene)))
-            case _:
-                return Ok(NOTHING)
+        return self.gain(addon, scene, enabled=Enabled.PREVIEW).bind(moved)
 
-    # --- [FORMATION]
+    # --- [VIEWPORTS]
+
+    def followed(self, addon: Addon) -> Outcome[Mapping[bpy.types.Scene, tuple[Metering, Viewport | None]]]:
+        """Returns the settings of each scene in a window that follows its viewport, with the largest rendered one it has, and forgets the readings of the others."""
+        manager = bpy.context.window_manager
+        scenes = tuple(dict.fromkeys(window.scene for window in (() if manager is None else manager.windows)))
+        largest = {at.window.scene: at for at in reversed(VIEWPORTS.areas())}
+
+        def kept(settings: tuple[Metering, ...]) -> Mapping[bpy.types.Scene, tuple[Metering, Viewport | None]]:
+            views = {scene: at.within().to_option().bind(Viewport.of).to_optional() for scene, at in largest.items()}
+            held = {scene: (metering, views.get(scene)) for scene, metering in zip(scenes, settings, strict=True) if metering.use_follow}
+            readings = READINGS[addon].held
+            seq.iter(readings.__delitem__)(readings.keys() - set(map(IdReference.of, held)))
+            return held
+
+        return accumulated(self.attachment.read(addon, scene) for scene in scenes).map(kept)
+
+    def follow(self, addon: Addon, viewport: Viewport, metering: Metering, /) -> Outcome[None]:
+        """Meters a viewport that shows something new, and once more to confirm what it read."""
+        scene, shading, projection = viewport.scene, viewport.space.shading, viewport.projection
+        inverse = self.inverses.shown(addon, scene.session_uid).bind(lambda made: made.to_option()) if viewport.composited else NOTHING
+        setup = scene.frame_current_final, display_view(scene), working_space(), metering.meter, metering.bias, shading.type, shading.use_compositor
+        matrices = projection.view_matrix.copy().freeze(), projection.window_matrix.copy().freeze(), projection.view_perspective
+        state = *setup, REVISIONS[addon].fingerprint(scene), viewport.at.window.view_layer.as_pointer(), *matrices, viewport.region.width, viewport.region.height, inverse
+        readings, handle, reading = READINGS[addon].held, IdReference.of(scene), Reading(stops=None, setup=setup, state=state)
+        if (prior := readings.get(handle)) is not None and prior.settled and prior.state == state:
+            return Ok(None)
+        match self.measured(addon, viewport, metering.meter, inverse):
+            case Ok(Some(found)):
+                stops = found.map(lambda held: held + metering.bias).to_optional()
+                return self.recorded(addon, scene, metering, msgspec.structs.replace(reading, stops=stops))
+            case Ok(_):
+                if self.inverses.asked(addon, scene.session_uid).is_none():
+                    self.inverses.refresh(addon)
+                return Ok(None)
+            case Error(faults):
+                readings[handle] = msgspec.structs.replace(reading, settled=True)
+                return Error(faults)
+
+    def recorded(self, addon: Addon, scene: bpy.types.Scene, metering: Metering, reading: Reading, /) -> Outcome[None]:
+        """Keeps a reading, and steps the exposure toward it when it agrees with the one before. One that repeats a state settles it either way."""
+        readings, handle = READINGS[addon], IdReference.of(scene)
+        prior, stops = readings.held.get(handle), reading.stops
+        before = None if prior is None or prior.setup != reading.setup else prior.stops
+        agrees = stops is not None and before is not None and abs(stops - before) <= metering.follow.tolerance
+        readings.held[handle] = msgspec.structs.replace(reading, settled=agrees or (prior is not None and prior.state == reading.state))
+        stepped = self.nudged(addon, scene, metering, stops) if agrees and stops is not None else Ok(None)
+        return combined(readings.changed.fired(changed=prior is None or prior.stops != stops), stepped).map(lambda *_: None)
+
+    # --- [MEASUREMENT]
 
     @cached_property
     def chain(self) -> ColorChain:
@@ -406,214 +357,87 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
 
     @cached_property
     def inverses(self) -> PictureFeed[int, ColorState, PyOpenColorIO.CPUProcessor]:
-        """Ways back from the color the compositor gives each followed scene."""
-        return PictureFeed(wanted=self.composited, make=self.inverted)
+        """Ways back from the color the compositor gives each followed scene a viewport shows through it."""
 
-    def composited(self, addon: Addon, _context: bpy.types.Context) -> Outcome[Mapping[int, ColorState]]:
-        """Asks for the way back in each followed scene whose compositor a viewport shows, and forgets viewports nobody follows."""
+        def wanted(addon: Addon, _context: bpy.types.Context) -> Outcome[Mapping[int, ColorState]]:
+            def asked(steps: ColorSteps) -> Outcome[tuple[int, ColorState]]:
+                return steps.state().map(lambda state: (steps.scene.session_uid, state))
 
-        def asked(steps: ColorSteps) -> Outcome[tuple[int, ColorState]]:
-            return steps.state().map(lambda state: (steps.scene.session_uid, state))
+            chains = self.followed(addon).map(lambda held: tuple(self.chain.steps(addon, scene) for scene, (_, view) in held.items() if view is not None and view.composited))
+            return chains.bind(lambda held: accumulated(asked(steps) for steps in held if steps.entries)).map(dict[int, ColorState])
 
-        def wanted(viewports: tuple[Viewport, ...]) -> Outcome[Mapping[int, ColorState]]:
-            MEASUREMENTS[addon].retained(frozenset((view.scene.session_uid, view.target) for view in viewports), frozenset(IdReference.of(view.scene) for view in viewports))
-            chains = tuple(self.chain.steps(addon, scene) for scene in dict.fromkeys(view.scene for view in viewports if view.composited))
-            return accumulated(asked(steps) for steps in chains if steps.entries).map(dict[int, ColorState])
-
-        return self.followed(addon).bind(wanted)
-
-    def inverted(self, addon: Addon, _scene: int, state: ColorState) -> Outcome[PyOpenColorIO.CPUProcessor]:
-        """Samples what the compositor does to color and turns it around."""
-        return (
-            state.scene
-            .resolve()
-            .bind(lambda scene: self.chain.steps(addon, scene).transform(addon, Lattice(shaper=Logarithmic())))
-            .bind(lambda table: processor(PyOpenColorIO.GetCurrentConfig(), PyOpenColorIO.GroupTransform([table], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE)))
-            .map(PyOpenColorIO.Processor.getDefaultCPUProcessor)
-        )
-
-    def inverse(self, addon: Addon, viewport: Viewport) -> Option[PyOpenColorIO.CPUProcessor]:
-        """Returns the way back from the color a viewport shows, absent until it is ready and without a compositor."""
-        return self.inverses.shown(addon, viewport.scene.session_uid).bind(lambda made: made.to_option()) if viewport.composited else NOTHING
-
-    def followed(self, addon: Addon) -> Outcome[tuple[Viewport, ...]]:
-        """Returns the rendered viewports whose scenes follow them, reading each scene once."""
-        areas = VIEWPORTS.areas()
-        scenes = tuple(dict.fromkeys(at.window.scene for at in areas))
-        return accumulated(self.attachment.read(addon, scene).map(lambda settings: settings.use_follow) for scene in scenes).map(
-            lambda follows: tuple(
-                viewport
-                for following in (frozenset(scene for scene, on in zip(scenes, follows, strict=True) if on),)
-                for at in areas
-                if at.window.scene in following
-                for region in at.area.regions
-                if region.type == "WINDOW"
-                for viewport in Viewport.of(msgspec.structs.replace(at, region=Some(region))).to_list()
+        def inverted(addon: Addon, _scene: int, state: ColorState) -> Outcome[PyOpenColorIO.CPUProcessor]:
+            table = state.scene.resolve().bind(lambda scene: self.chain.steps(addon, scene).transform(addon, Lattice(shaper=Logarithmic())))
+            return table.bind(lambda held: processor(PyOpenColorIO.GetCurrentConfig(), PyOpenColorIO.GroupTransform([held], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE))).map(
+                PyOpenColorIO.Processor.getDefaultCPUProcessor
             )
-        )
 
-    # --- [MEASUREMENT]
+        return PictureFeed(wanted=wanted, make=inverted)
 
-    def measured(self, addon: Addon, viewport: Viewport, meter: Meter) -> Outcome[Option[Option[float]]]:
+    def measured(self, addon: Addon, viewport: Viewport, meter: Meter, inverse: Option[PyOpenColorIO.CPUProcessor], /) -> Outcome[Option[Option[float]]]:
         """Meters what a viewport shows before its exposure effect, absent while the compositor's color cannot be undone yet."""
-        at, scene, surface, view = viewport.at, viewport.scene, viewport.surface, display_view(viewport.scene)
-        config = PyOpenColorIO.GetCurrentConfig()
+        at, scene, surface, view = viewport.at, viewport.scene, viewport.surface(self.side), display_view(viewport.scene)
         managed = viewport.composited and bool(self.chain.steps(addon, scene).entries)
+        if managed and inverse.is_none():
+            return Ok(NOTHING)
         with at.override:
             graph = typed(bpy.types.Depsgraph, at.window.view_layer, at.window.view_layer.depsgraph)
 
-        def captured(depsgraph: bpy.types.Depsgraph, inverse: Option[PyOpenColorIO.CPUProcessor], compensation: float, weights: tuple[float, float, float]) -> Outcome[Option[Option[float]]]:
-            if managed and inverse.is_none():
-                return Ok(NOTHING)
-            reduce = partial(LUMINANCE_REDUCERS[addon].reduce, weights=weights, selection=meter.middle.window if meter.center_weight else None)
+        def counted(weights: tuple[float, float, float], projection: CameraProjection) -> Outcome[LuminanceHistogram]:
+            def drawn(target: gpu.types.GPUOffScreen, _data: gpu.types.Buffer | None) -> Outcome[LuminanceHistogram]:
+                rendered = projection.view.bind(lambda pose: render_viewport(target, at, view=pose, projection=projection.matrix, do_color_management=managed))
+                middle = meter.middle if meter.center_weight else None
+                return rendered.bind(lambda _: LUMINANCE_REDUCERS[addon].reduce(target.texture_color, weights=weights, selection=middle))
 
-            curve = view.curve_processor().map(lambda built: Some(built.getDefaultCPUProcessor())) if view.curve_lut is not None else Ok(NOTHING)
-            undoing = Ok(inverse) if inverse.is_some() else curve
+            return OFFSCREENS[addon].using(surface, drawn)
 
-            def reduced(projection: CameraProjection) -> Outcome[LuminanceHistogram]:
-                return viewport_texture(OFFSCREENS[addon], surface, at, projection, reduce, do_color_management=managed)
+        def scored(weights: tuple[float, float, float], gained: float, undone: Option[PyOpenColorIO.CPUProcessor], histogram: LuminanceHistogram) -> Option[Option[float]]:
+            (low, high), bins, compensation = histogram.log_range, histogram.counts.size, math.exp2(-gained)
+            shown = low + (numpy.arange(bins, dtype=numpy.float64) + 0.5) * (high - low) / bins
+            levels = undone.map(lambda cpu: neutral_levels(shown, cpu, numpy.array(weights), gain=compensation)).default_with(lambda: shown + math.log2(compensation))
+            return Some(meter.counted_stops(histogram.counts, levels, middle=histogram.selected))
 
-            def scored(histogram: LuminanceHistogram, undone: Option[PyOpenColorIO.CPUProcessor]) -> Option[Option[float]]:
-                (low, high), bins = histogram.log_range, histogram.counts.size
-                shown = low + (numpy.arange(bins, dtype=numpy.float64) + 0.5) * (high - low) / bins
-                levels = undone.map(lambda cpu: neutral_levels(shown, cpu, numpy.array(weights), gain=compensation)).default_with(lambda: shown + math.log2(compensation))
-                return Some(meter.counted_stops(histogram.counts, levels, middle=histogram.selected))
+        def metered(weights: tuple[float, float, float], gained: float, undone: Option[PyOpenColorIO.CPUProcessor], projection: CameraProjection) -> Outcome[Option[Option[float]]]:
+            return counted(weights, projection).map(partial(scored, weights, gained, undone))
 
-            return (
-                capture_projection(scene, viewport.space, viewport.projection, depsgraph, (surface.width, surface.height), region=meter.region)
-                .bind(reduced)
-                .bind(lambda histogram: undoing.map(partial(scored, histogram)))
-            )
-
-        compensation = self.gain(addon, scene, enabled=Enabled.PREVIEW).map(lambda stops: math.exp2(-stops)) if viewport.composited else Ok(1.0)
+        curve = Ok(NOTHING) if view.curve_lut is None else view.curve_processor().map(lambda built: Some(built.getDefaultCPUProcessor()))
         return combined(
-            graph,
-            Ok(self.inverse(addon, viewport) if managed else NOTHING),
-            compensation,
-            (luma if managed else view.luma)(config, working_space()).map(lambda row: (float(row[0]), float(row[1]), float(row[2]))),
-        ).bind(captured)
-
-    @staticmethod
-    def record_reading(
-        addon: Addon,
-        handle: IdReference[bpy.types.Scene],
-        metering: Metering,
-        measured: Option[float],
-        step: Callable[[object], None],
-        confirm: Callable[[], None] | None,
-        *,
-        source: AreaRef | None = None,
-    ) -> Outcome[None]:
-        """Shows a reading, then steps the exposure when it agrees with the one before it or asks once more when it does not."""
-        readings = MEASUREMENTS[addon].readings
-        previous = readings.get(handle)
-        match measured:
-            case Some(stops):
-                token = object()
-                readings[handle] = Reading(stops, token, source)
-                match previous:
-                    case Reading(stops=prior, token=held, source=region) if held is not None and region == source and abs(stops - prior) <= metering.follow.tolerance:
-                        step(token)
-                    case _ if confirm is not None:
-                        confirm()
-                    case _:
-                        pass
-                return CHANGED[addon].fired(changed=previous is None or abs(previous.stops - stops) > 1e-3)
-            case _ if previous is not None and previous.source == source:
-                readings.pop(handle, None)
-                return CHANGED[addon].fired()
-            case _:
-                return Ok(None)
-
-    def evaluated(
-        self, addon: Addon, step: Callable[[IdReference[bpy.types.Scene], object], None], schedule: Callable[[Observation], None], request: IdReference[bpy.types.Scene] | Observation
-    ) -> Outcome[Option[str]]:
-        """Measures a changed viewport, or repeats one measurement to confirm it."""
-        held = MEASUREMENTS[addon]
-        handle = request.scene if isinstance(request, Observation) else request
-        if isinstance(request, Observation) and not held.waits(request):
-            return Ok(NOTHING)
-
-        def target(scene: bpy.types.Scene) -> Option[Viewport]:
-            if isinstance(request, Observation):
-                return request.target.resolve().bind(Viewport.of).filter(lambda view: (view.target, view.scene) == (request.target, scene))
-            return VIEWPORTS.largest(where=lambda at: at.window.scene == scene).bind(EditorArea.within).to_option().bind(Viewport.of)
-
-        def sampled(metering: Metering, viewport: Viewport) -> Outcome[None]:
-            wanted = viewport.observed(addon, metering, self.inverse(addon, viewport))
-            if not (held.pending.get(wanted.key) is request if isinstance(request, Observation) else held.needs(wanted)):
-                return Ok(None)
-            held.pending[wanted.key] = wanted
-
-            def kept(found: Option[float]) -> Outcome[None]:
-                if not held.waits(wanted):
-                    return Ok(None)
-                held.measured[wanted.key] = wanted.digest
-                repeated = isinstance(request, Observation) and request.confirmation and request.digest == wanted.digest
-                again = None if repeated else partial(scheduled, addon, schedule, msgspec.structs.replace(wanted, confirmation=True))
-                return self.record_reading(addon, handle, metering, found.map(lambda stops: stops + metering.bias), partial(step, handle), again, source=wanted.target)
-
-            try:
-                return self.measured(addon, viewport, metering.meter).bind(lambda answer: answer.map(kept).default_value(Ok(None)))
-            finally:
-                held.dropped(wanted)
-
-        def evaluate(scene: bpy.types.Scene, metering: Metering) -> Outcome[None]:
-            return target(scene).map(partial(sampled, metering)).default_value(Ok(None)) if metering.use_follow and handle.uid not in private_scenes() else Ok(None)
-
-        try:
-            return handle.resolve().bind(lambda scene: self.attachment.read(addon, scene).bind(partial(evaluate, scene))).map(lambda _: NOTHING)
-        finally:
-            held.dropped(request)
+            (luma if managed else view.luma)(PyOpenColorIO.GetCurrentConfig(), working_space()).map(lambda row: (float(row[0]), float(row[1]), float(row[2]))),
+            self.gain(addon, scene, enabled=Enabled.PREVIEW) if viewport.composited else Ok(0.0),
+            Ok(inverse) if managed else curve,
+            graph.bind(lambda held: CameraProjection.for_viewport(viewport.space, viewport.projection, held, (surface.width, surface.height), region=meter.region)),
+        ).bind(metered)
 
     # --- [READOUT]
 
-    def shown(self, addon: Addon, schedule: Callable[[Observation], None], _metrics: Metrics) -> Outcome[Option[tuple[Option[float], Option[Rect]]]]:
-        """Asks for a measurement when the drawn viewport changed and returns the reading and region on display."""
+    def shown(self, addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[float | None, Option[Rect]]]]:
+        """Returns the last reading and the metered region while the scene follows its viewport."""
 
-        def read(viewport: Viewport, metering: Metering) -> Option[tuple[Option[float], Option[Rect]]]:
-            if not metering.use_follow:
-                return NOTHING
-            held, wanted = MEASUREMENTS[addon], viewport.observed(addon, metering, self.inverse(addon, viewport))
-            if held.needs(wanted):
-                scheduled(addon, schedule, wanted)
-            return Some((option.of_optional(held.readings.get(wanted.scene)).map(lambda reading: reading.stops), metering.bounds))
+        def read(scene: bpy.types.Scene, metering: Metering) -> Option[tuple[float | None, Option[Rect]]]:
+            reading = READINGS[addon].held.get(IdReference.of(scene))
+            return Some((None if reading is None else reading.stops, metering.bounds)) if metering.use_follow else NOTHING
 
-        found = EditorArea.current(bpy.context).to_option().bind(Viewport.of)
-        return found.map(lambda viewport: self.attachment.read(addon, viewport.scene).map(partial(read, viewport))).default_value(Ok(NOTHING))
+        return combined(context_member(context, bpy.types.Scene), self.attachment.read(addon, context)).map(read)
 
     def readout(self, addon: Addon, context: bpy.types.Context) -> tuple[str, ...]:
         """States the last viewport reading while the scene follows it."""
-        return tuple(
-            f"Viewport exposure {reading.stops:+.2f}"
-            for scene in context_member(context, bpy.types.Scene).to_option().to_list()
-            for settings in self.attachment.read(addon, scene).to_option().to_list()
-            if settings.use_follow
-            for reading in option.of_optional(MEASUREMENTS[addon].readings.get(IdReference.of(scene))).to_list()
-        )
+        found = self.shown(addon, context).to_option().bind(lambda held: held)
+        return tuple(f"Viewport exposure {stops:+.2f}" for stops, _ in found.to_list() if stops is not None)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def scheduled(addon: Addon, schedule: Callable[[Observation], None], wanted: Observation, /) -> None:
-    """Makes a measurement the one its viewport waits for."""
-    MEASUREMENTS[addon].pending[wanted.key] = wanted
-    schedule(wanted)
-
-
-# --- [DRAWING]
-
-
-def draw_exposure(state: tuple[Option[float], Option[Rect]], canvas: Canvas) -> None:
+def draw_exposure(state: tuple[float | None, Option[Rect]], canvas: Canvas) -> None:
     """Draws the center of the metered region and the last reading."""
     extent, metrics = canvas.extent, canvas.metrics
     ui = metrics.theme.user_interface
-    reading, region = state
+    stops, region = state
     x, y = region.map(lambda box: extent.at(*box.center)).default_value(extent.center)
     arm = float(metrics.scaled(10.0))
     canvas.draw(RETICLE, within=Rect(x, y, arm, arm), color=display_color(ui.gizmo_primary))
-    for text in reading.map(lambda stops: f"{stops:+.2f} stops").to_list():
+    if stops is not None:
+        text = f"{stops:+.2f} stops"
         width, height = canvas.text_size(text)
         inset, pad = metrics.margin, metrics.spaced(Spacing.BUTTON_X)
         pill = Rect(extent.x + inset, extent.y + inset, width + 2 * pad, max(metrics.unit, height + 2 * metrics.spaced(Spacing.BUTTON_Y)))
@@ -622,4 +446,4 @@ def draw_exposure(state: tuple[Option[float], Option[Rect]], canvas: Canvas) -> 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AutoExposure", "Follow", "Metering"]
+__all__ = ["AutoExposure", "Follow", "Metering", "Reading"]

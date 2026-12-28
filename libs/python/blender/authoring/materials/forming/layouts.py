@@ -7,11 +7,10 @@ from typing import Annotated, override
 
 import msgspec
 
-from rasm.materials.forming.fields import bodies, Body, Courses, deviate, patches, profile, ruggedness, strands
-from rasm.materials.forming.processes import Amount, Angle, Layer, Length, number, Offset, picked, Place, Process, Share, Substance, SurfaceState, Years
+from rasm.materials.forming.fields import Amount, Angle, Body, Courses, Coverage, deviate, Length, Offset, Place, Population, profile, Relief, ruggedness, Share, Strokes, Variation, Years
+from rasm.materials.forming.processes import Layer, number, picked, Process, Solid, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color
 from rasm.nodes.expressions.values import combine_xyz, Expr, math, mix, positive, vector_math, vector_rotate
-from rasm.nodes.interfaces.sockets import Fixed
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -51,9 +50,7 @@ class Tolerance(msgspec.Struct, frozen=True, kw_only=True):
     shift: Annotated[Length, msgspec.Meta(description="Departure of a bed or a head joint from its line", extra={"usual": (0.0, 0.003)})] = 0.0012
     tilt: Annotated[Angle, msgspec.Meta(description="Slope of a unit's face", extra={"usual": (0.0, 0.04)})] = 0.008
     thickness: Annotated[Length, msgspec.Meta(description="How far a unit stands proud", extra={"usual": (0.0, 0.005)})] = 0.0008
-    wander: Annotated[Length, msgspec.Meta(description="Departure of an outline from its straight line", extra={"usual": (0.0, 0.002)})] = 0.0009
-    reach: Annotated[Length, msgspec.Meta(description="Longest distance between departures of an outline", extra={"usual": (0.01, 0.1)})] = 0.06
-    raggedness: Annotated[Share, msgspec.Meta(description="Departure each halving of that distance keeps", extra={"usual": (0.3, 0.7)})] = 0.55
+    outline: Annotated[Relief, msgspec.Meta(description="Departure of an outline from its straight line")] = Relief(height=0.0009, wavelength=0.06)
 
 
 class EdgeSection(msgspec.Struct, frozen=True, kw_only=True):
@@ -103,7 +100,7 @@ class Units(Process, frozen=True, kw_only=True):
         stock = framed(block, combine_xyz(block["Y"], block["X"] * -1.0, block["Z"])) + (combine_xyz(cut["Red"], cut["Green"], cut["Blue"]) - 0.5) * self.cut
 
         tolerance, edge = self.tolerance, self.edge
-        stray = ruggedness(stock, tolerance.reach, tolerance.raggedness, seed=seed) * tolerance.wander
+        stray = tolerance.outline.at(stock, seed)
         inward = half - abs(within)
         corner = math("MINIMUM", edge.corner, math("MINIMUM", half["X"], half["Y"]) * 0.9)
         nook = combine_xyz(corner, corner) - inward
@@ -165,26 +162,25 @@ class Units(Process, frozen=True, kw_only=True):
 class Breaks(Process, frozen=True, kw_only=True):
     """Knocks chips off the edges of units, through whatever skin and coats they reach."""
 
-    share: Annotated[Share, msgspec.Meta(description="Share of an edge that broke away", extra={"usual": (0.0, 0.5)})] = 0.12
-    size: Annotated[Length, msgspec.Meta(description="Diameter of the largest break", extra={"usual": (0.004, 0.04)})] = 0.022
+    chips: Annotated[Population, msgspec.Meta(description="Breaks, whose share is that of the edge they took")] = Population(size=0.022, share=0.12, raggedness=0.35)
     slope: Annotated[Amount, msgspec.Meta(description="Depth of a break over its radius", extra={"usual": (0.2, 0.6)})] = 0.36
     jag: Annotated[Share, msgspec.Meta(description="Roughness of a broken face over the depth of its break", extra={"usual": (0.1, 0.4)})] = 0.2
     raggedness: Annotated[Share, msgspec.Meta(description="Height each halving keeps on a broken face", extra={"usual": (0.5, 0.6)})] = 0.55
-    halvings: Annotated[int, Fixed] = 2
 
     @override
     def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Strikes each size of chip in turn, each biting into what the last one left."""
-        torn = ruggedness(held.stock, self.size * 0.3, self.raggedness, seed=seed + 40.0)
+        torn = ruggedness(held.stock, self.chips.size * 0.3, self.raggedness, seed=seed + 40.0)
+        crowded = msgspec.structs.replace(self.chips, share=self.chips.share * 0.1 * (self.chips.halvings + 1))
 
         def struck(state: SurfaceState, chip: tuple[int, Body], /) -> SurfaceState:
             index, body = chip
-            size, margin = self.size * 0.5**index, held.half_extent - abs(held.within - body.offset)
+            size, margin = self.chips.size * 0.5**index, held.half_extent - abs(held.within - body.offset)
             near = math("MINIMUM", margin["X"], margin["Y"]) < body.radius * 0.6
-            bowl = math("DIVIDE", mix(near * (body.shade < self.share), body.radius * -1.0, body.inside), body.radius, clamp=True)
+            bowl = math("DIVIDE", mix(near, body.radius * -1.0, body.inside), body.radius, clamp=True)
             return state.carved(bowl * (2.0 - bowl) * body.radius * self.slope * (1.0 + torn * self.jag), size, deviation=size * 0.05)
 
-        return reduce(struck, enumerate(bodies(held.stock, self.size, 0.1 * (self.halvings + 1), raggedness=0.35, halvings=self.halvings, seed=seed)), held)
+        return reduce(struck, enumerate(crowded.strewn(held.stock, seed)), held)
 
 
 # --- [JOINTS]
@@ -204,15 +200,12 @@ class Mortar(msgspec.Struct, frozen=True, kw_only=True):
     """Lime or cement paste and the sand packed in it."""
 
     color: Color = (0.40, 0.355, 0.285, 1.0)
-    roughness: Share = 0.92
+    solid: Solid = Solid(roughness=0.92, hardness=0.25, pores=0.3)
     pale: Annotated[Color, msgspec.Meta(description="Color of the palest sand")] = (0.62, 0.55, 0.43, 1.0)
     dark: Annotated[Color, msgspec.Meta(description="Color of the darkest sand")] = (0.10, 0.085, 0.07, 1.0)
-    sand: Annotated[Length, msgspec.Meta(description="Breadth of the coarsest sand", extra={"usual": (0.0005, 0.004)})] = 0.0018
-    share: Annotated[Share, msgspec.Meta(description="Share of the face the sand takes")] = 0.24
-    relief: Annotated[Length, msgspec.Meta(description="Unevenness of the packed face", extra={"usual": (0.0, 0.002)})] = 0.0006
-    mottle: Annotated[Share, msgspec.Meta(description="Change of tone from batch to batch and place to place", extra={"usual": (0.02, 0.3)})] = 0.12
-    hardness: Annotated[Share, msgspec.Meta(description="Resistance to wear, Mohs over 10")] = 0.25
-    pores: Annotated[Share, msgspec.Meta(description="Open share, which water darkens")] = 0.3
+    sand: Population = Population(size=0.0018, share=0.24)
+    relief: Annotated[Relief, msgspec.Meta(description="Unevenness of the packed face")] = Relief(height=0.0006, wavelength=0.02, raggedness=0.6)
+    mottle: Annotated[Variation, msgspec.Meta(description="Tone from batch to batch and place to place")] = Variation(amount=0.12, wavelength=0.4)
 
 
 class Pointing(Process, frozen=True, kw_only=True):
@@ -220,9 +213,8 @@ class Pointing(Process, frozen=True, kw_only=True):
 
     mortar: Mortar = Mortar()
     joint: Joint = Joint()
-    missing: Annotated[Share, msgspec.Meta(description="Share of the joint its mortar fell out of", extra={"usual": (0.0, 0.1)})] = 0.02
+    missing: Annotated[Coverage, msgspec.Meta(description="Parts of the joint its mortar fell out of")] = Coverage(share=0.02, size=0.06, raggedness=0.6, border=0.2)
     cavity: Annotated[Length, msgspec.Meta(description="Depth left where it fell out", extra={"usual": (0.005, 0.03)})] = 0.012
-    crumble: Annotated[Length, msgspec.Meta(description="Distance between places it fell out", extra={"usual": (0.02, 0.1)})] = 0.06
     smear: Annotated[Share, msgspec.Meta(description="Share of the arris mortar was left on", extra={"usual": (0.0, 0.2)})] = 0.12
     reach: Annotated[Length, msgspec.Meta(description="Distance a smear spreads from the joint", extra={"usual": (0.004, 0.03)})] = 0.012
     tooling: Annotated[Share, msgspec.Meta(description="How firmly a jointer compacts the paste and drags its sand")] = 0.4
@@ -234,27 +226,26 @@ class Pointing(Process, frozen=True, kw_only=True):
         smeared = held.laid(self._smear(held, seed), self.reach * 0.5)
         mortar = self._packed(held, seed + 20.0)
         contact = mortar.coat_height - smeared.coat_height
-        width = math("MAXIMUM", held.step, self.mortar.sand * 0.4)
+        width = math("MAXIMUM", held.step, self.mortar.sand.size * 0.4)
         return smeared.joined(mortar, profile(contact, (width * -0.5, width * 0.5)))
 
     def _smear(self, held: SurfaceState, seed: Expr, /) -> Layer:
         """Thin residue, thickest at the arris, broken up by the drag of the trowel."""
         behind = positive(held.edge_distance * -1.0) / self.reach
         load = positive(ruggedness(held.site, self.reach * 2.0, 0.6, seed=seed + 11.0) + deviate(self.smear) - behind)
-        return Layer.of(self.mortar.color, self.mortar.roughness, load * 0.00012, 0.00009)
+        return Layer.of(self.mortar.color, self.mortar.solid.roughness, load * 0.00012, 0.00009)
 
     def _packed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Mortar at every place, as it lies in the joint and as it would feather over the faces beside it."""
-        joint, mortar = self.joint, self.mortar
+        joint, mortar, sand = self.joint, self.mortar, self.mortar.sand
         across = math("DIVIDE", held.edge_distance * 2.0, held.joint_width, clamp=True)
         bowed = 1.0 - math("POWER", 1.0 - across, joint.fullness)
         above = mix(held.inward["Y"] < held.inward["X"], 0.0, math("SIGN", held.within["Y"]))
         level = held.bed - joint.recess - bowed * joint.hollow - above * (1.0 - across) * (joint.splay * 0.5)
         feathered = positive(held.edge_distance * -1.0) * joint.feather
-        fallen = patches(ruggedness(held.site, self.crumble, 0.6, seed=seed), self.missing) * profile(held.edge_distance, (0.0, self.reach * 0.2))
-        batch = math("EXPONENT", ruggedness(held.site, 0.4, 0.6, seed=seed + 3.0) * mortar.mottle)
+        fallen = self.missing.over(held.site, seed) * profile(held.edge_distance, (0.0, self.reach * 0.2))
         flat = msgspec.structs.replace(
-            held.replaced(Substance.of(mortar.color, mortar.roughness).toned(batch), hardness=mortar.hardness, pores=mortar.pores),
+            held.made(mortar.color, mortar.solid).mottled(mortar.mottle, held.site, seed + 3.0),
             stock=held.site + combine_xyz(7.0, 3.0, 5.0),
             element=combine_xyz(0.0, 0.0, -1.0),
             part=number(0.0),
@@ -265,20 +256,17 @@ class Pointing(Process, frozen=True, kw_only=True):
             plane=level,
             age=number(self.age),
         )
-        rough = ruggedness(held.site, 0.02, 0.6, seed=seed + 5.0) * mortar.relief
-        dragged = reduce(lambda sum_, mark: sum_ + mark.pressure, strands(held.site, 0.03, mortar.sand, 0.3, stray=0.002, seed=seed + 7.0), number(0.0))
+        dragged = reduce(lambda sum_, mark: sum_ + mark.pressure, Strokes(share=0.3, length=0.03, width=sand.size).drawn(held.site, seed + 7.0), number(0.0))
         loosened = 1.0 - self.tooling * 0.7
-        packed = flat.raised(rough * loosened - fallen * self.cavity - dragged * self.tooling * (mortar.sand * 0.25), 0.01, deviation=mortar.relief)
+        struck = mortar.relief.at(held.site, seed + 5.0) * loosened - fallen * self.cavity - dragged * self.tooling * (sand.size * 0.25)
 
-        def bedded(state: SurfaceState, body: tuple[int, Expr, Expr, Expr], /) -> SurfaceState:
-            index, cover, dome, shade = body
-            breadth = mortar.sand * 0.5**index
-            grain = Substance.of(mix(shade, mortar.dark, mortar.pale), 0.6)
-            shown = msgspec.structs.replace(state, body=grain.over(state.body, cover))
-            return shown.raised(cover * dome * breadth * 0.35 * loosened, breadth, deviation=breadth * 0.08)
+        def bedded(state: SurfaceState, grain: tuple[int, Body], /) -> SurfaceState:
+            index, body = grain
+            breadth, cover = sand.size * 0.5**index, body.cover(sand.size * 0.15)
+            shown = msgspec.structs.replace(state, body=Substance.of(mix(body.shade, mortar.dark, mortar.pale), 0.6).over(state.body, cover))
+            return shown.raised(cover * body.dome * breadth * 0.35 * loosened, breadth, deviation=breadth * 0.08)
 
-        grains = tuple((index, body.cover(mortar.sand * 0.15), body.dome, body.shade) for index, body in enumerate(bodies(flat.stock, mortar.sand, mortar.share, halvings=2, seed=seed)))
-        return reduce(bedded, grains, packed)
+        return reduce(bedded, enumerate(sand.strewn(flat.stock, seed)), flat.raised(struck, 0.01, deviation=mortar.relief.height))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

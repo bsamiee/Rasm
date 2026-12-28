@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable, Iterator
 import copy
 from enum import auto, StrEnum
 import math
-from typing import Annotated, Final
+from typing import Final
 
 import msgspec
 
@@ -12,7 +12,6 @@ from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.views.lights import Light, Rig
 from rasm.mahak.views.shots import Conditions, CROP, Form, Scale, SPAN, STILL, taken_in, View
-from rasm.records.fields import Unit
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -22,14 +21,6 @@ class Side(StrEnum):
 
     CANDIDATE = auto()
     REFERENCE = auto()
-
-
-class Card(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
-    """A patch of known reflectance in a picture, by its left, top, width and height in pixels, in a `file` of its own where it was taken apart in the same light."""
-
-    bounds: tuple[int, int, Annotated[int, msgspec.Meta(ge=1)], Annotated[int, msgspec.Meta(ge=1)]]
-    reflectance: Unit = 0.18
-    file: str = ""
 
 
 HORIZON: Final = 4.0

@@ -15,7 +15,6 @@ from expression.collections import seq
 from expression.extra.result import catch
 
 from rasm.datablocks.rna.writes import write
-from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.files import remove_folder
 from rasm.render.capture.results import Queued, RENDERS
@@ -24,6 +23,7 @@ from rasm.render.capture.stored_passes import StoredPasses
 from rasm.render.execution.render import FrameFinished, RenderCall, rendered_scenes
 from rasm.render.execution.renderers import NATIVE_RENDERER, Renderer
 from rasm.render.execution.replay import PassSource
+from rasm.render.files.nodes import file_output_nodes
 from rasm.render.files.written import native_files, node_files, Written
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.plans import scene_of
@@ -72,9 +72,9 @@ def commanded(dispatcher: Dispatcher, arguments: RenderFrames, trailing: tuple[s
     """Renders the requested scene frames under an output root."""
 
     def placed(scene: bpy.types.Scene, root: Path) -> Outcome[tuple[Path, ...]]:
-        path = ScenePaths.path(dispatcher.addon, scene).bind(lambda held: dispatcher.routing.placed(scene, held.under(root)))
+        ready = ScenePaths.path(dispatcher.addon, scene).bind(lambda path: dispatcher.routing.set_up(scene, path.under(root)))
         call = RenderCall(frames=arguments.frames)
-        return path.bind(lambda _: deliver_frames(scene, call, "render", dispatcher.addon.manifest.id, partial(_dispatched, dispatcher), alone=len(arguments.frames) == 1))
+        return ready.bind(lambda _: deliver_frames(scene, call, "render", dispatcher.addon.manifest.id, partial(_dispatched, dispatcher), alone=len(arguments.frames) == 1))
 
     match trailing:
         case (output_root,):
@@ -198,10 +198,8 @@ def write_aside(scope: ExitStack, scene: bpy.types.Scene, folder: str, /) -> Out
     """
     path = scene.render.filepath
     head = path[: len(path) - len(os.path.split(path)[1])]
-    trees = nested(effect.node_group for effect in scene.compositor_effects if effect.node_group is not None)
-    nodes = (node for tree in trees if tree.is_editable for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile))
     own = write(scene.render, {"filepath": f"{head}{folder}/{path[len(head) :]}"}, scope=scope)
-    routed = accumulated(write(node, {"directory": f"{node.directory}{'' if node.directory.endswith(('/', os.sep)) else '/'}{folder}/"}, scope=scope) for node in nodes)
+    routed = accumulated(write(node, {"directory": f"{node.directory}{'' if node.directory.endswith(('/', os.sep)) else '/'}{folder}/"}, scope=scope) for node in file_output_nodes(scene))
     return combined(own, routed).map(lambda *_: None)
 
 

@@ -43,11 +43,11 @@ def stack_stages[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeGr
             node = nodes.get(entry.key)
             if not isinstance(entry.record, StagedEffect) or not isinstance(node, bpy.types.CompositorNodeGroup):
                 return Ok(())
-            return stack.effects.catalog.find(type(entry.record)).map(lambda effect: (((node,), effect, entry, {(): (layer.key, effects_key(layer), entry.key)}),))
+            return stack.catalog.find(type(entry.record)).map(lambda effect: (((node,), effect, entry, {(): (layer.key, effects_key(layer), entry.key)}),))
 
         return accumulated((*map(inside, nested), *map(own, layer.effects))).map(lambda found: tuple(itertools.chain.from_iterable(found)))
 
-    return combined(stack.tree, stack.nested(), stack.structure()).bind(
+    return combined(stack.group, stack.nested(), stack.structure()).bind(
         lambda tree, nested, held: accumulated(targets(tree, nested, layer) for layer in held.layers).map(lambda found: tuple(itertools.chain.from_iterable(found)))
     )
 

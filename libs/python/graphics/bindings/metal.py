@@ -193,7 +193,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             held.release()
         return held
 
-    def _made(self, shape: tuple[int, ...], scalar: "numpy.dtype[numpy.generic[object]]", pixels: "NDArray[numpy.generic] | None", /) -> Outcome[Texture]:
+    def _made(self, shape: tuple[int, ...], scalar: "numpy.dtype[numpy.generic]", pixels: "NDArray[numpy.generic] | None", /) -> Outcome[Texture]:
         *slices, rows, columns, lanes = shape
         depth, row = slices[0] if slices else 1, columns * lanes * scalar.itemsize
         found = next(((code, kind) for code, (kind, held) in self.formats.items() if held == lanes and numpy.dtype(kind) == scalar), None)

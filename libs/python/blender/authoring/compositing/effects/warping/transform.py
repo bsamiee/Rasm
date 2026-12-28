@@ -26,7 +26,7 @@ from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.frames import Homography, Quad
 from rasm.rasters.sampling.noise import Seed, stream
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier, NonNegative
 from rasm.render.cameras.views import camera_type
 from rasm.render.view_layers.passes import PassRequest
@@ -181,12 +181,12 @@ def stated_point(corner: object, /) -> TypeIs[tuple[float, float]]:
     return isinstance(corner, tuple)
 
 
-def pinned_rows(placed: PlacedEffect[Transform], /) -> Outcome[Mapping[Identifier, Value]]:
+def pinned_rows(placed: PlacedEffect, /) -> Outcome[Mapping[Identifier, Value]]:
     """Computes the matrix rows of the corner pin, which change nothing while the pin is off or its corners cross."""
-    return placed.read().bind(lambda held: held.record.corner_pin.quad.map(Homography.of).default_value(Ok(NOTHING))).map(pin_rows)
+    return placed.read().bind(lambda held: typed(Transform, placed, held.record)).bind(lambda held: held.corner_pin.quad.map(Homography.of).default_value(Ok(NOTHING))).map(pin_rows)
 
 
-def checked(placed: PlacedEffect[Transform], /) -> Outcome[None]:
+def checked(placed: PlacedEffect, /) -> Outcome[None]:
     """Refuses pinned corners that cross or fold, and a tilted view through a camera without perspective."""
 
     def convex(quad: Quad) -> Outcome[None]:
@@ -196,7 +196,7 @@ def checked(placed: PlacedEffect[Transform], /) -> Outcome[None]:
         tilted = Ok(None) if held.perspective == Perspective() else camera_type("PERSP").check(bpy.context, placed.scene)
         return accumulated((held.corner_pin.quad.map(convex).default_value(Ok(None)), tilted)).map(lambda _: None)
 
-    return placed.read().bind(lambda held: refused(held.record))
+    return placed.read().bind(lambda held: typed(Transform, placed, held.record)).bind(refused)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -217,4 +217,4 @@ transform: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Transform", "transform"]
+__all__ = ["CornerPin", "Perspective", "Transform", "transform"]

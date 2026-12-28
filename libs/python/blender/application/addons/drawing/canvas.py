@@ -16,7 +16,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.addons.drawing.framebuffer import Blend, blended, mapped, matrices, read_pixels
-from rasm.addons.drawing.shaders import box_program, floats, Geometry, geometry_program, on_gpu, PROGRAM_CACHES, releasing, shaded, Shader, uploads
+from rasm.addons.drawing.shaders import box_program, floats, Geometry, geometry_program, on_gpu, shaded, Shader
 from rasm.addons.drawing.text import line_heights, set_lines, Shadow, TextStyle, typeset, WIDGET_TEXT
 from rasm.addons.drawing.textures import image_texture, TexelEncoding
 from rasm.addons.rectangles import Rect
@@ -298,10 +298,6 @@ def _local_planes(view: bpy.types.RegionView3D, /) -> gpu.types.GPUUniformBuf:
     return gpu.types.GPUUniformBuf(floats(numpy.ascontiguousarray(numpy.asarray(view.clip_planes, dtype=numpy.float32) @ to_world)))
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-GPU_OBJECTS: Final = releasing(uploads.cache_clear, *PROGRAM_CACHES)
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["GPU_OBJECTS", "Canvas", "RoundedRect", "Widget"]
+__all__ = ["Canvas", "RoundedRect", "Widget"]

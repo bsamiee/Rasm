@@ -18,7 +18,6 @@ from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.registration.declarations import Registration
 from rasm.addons.screens.areas import AreaQuery
-from rasm.addons.theme import Metrics
 from rasm.blend_files.jobs import FileJob
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile, Extension
@@ -48,7 +47,7 @@ def _watching(extension: Extension, window: Window, /) -> Generator[tuple[Callab
         ticked.append(shown().frame_current)
         return Ok(0.0)
 
-    def read(_metrics: Metrics) -> Outcome[Option[int]]:
+    def read(_addon: Addon, _context: bpy.types.Context) -> Outcome[Option[int]]:
         return Ok(Some(shown().frame_current))
 
     def draw(frame: int, _canvas: Canvas) -> None:

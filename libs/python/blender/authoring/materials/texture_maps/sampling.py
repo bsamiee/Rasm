@@ -83,7 +83,7 @@ def exr_fields(file: Multilayer, bindings: Mapping[str, tuple[Layer, str]], /, *
         }
         return {key: fields[channel] for key, channel in keys.items()}
 
-    return file.display_planes(packs).map(sampled)
+    return file.planes(packs, window=file.display).map(sampled)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

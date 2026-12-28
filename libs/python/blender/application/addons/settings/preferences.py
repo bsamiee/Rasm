@@ -14,7 +14,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.drawing.overlays import RedrawSignal
 from rasm.addons.keymaps import Keymap
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.forms import fields
+from rasm.addons.layout.forms import properties
 from rasm.addons.layout.items import Content, drawing
 from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.operators.dialogs import Popup
@@ -128,7 +128,7 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
         kind = type(addon.package, (bpy.types.AddonPreferences,), {"bl_idname": addon.package, "__annotations__": pointers | flags, "draw": draw})
         panels = (
             *(
-                Panel(key=f"preferences_{row.key}", title=label(row.key), data=DataPath(kind, row.key), items=(*fields(form, row.key), *row.items), default_closed=row.default_closed)
+                Panel(key=f"preferences_{row.key}", title=label(row.key), data=DataPath(kind, row.key), items=(*properties(form), *row.items), default_closed=row.default_closed)
                 for row, _, form in forms
             ),
             *self.panels,

@@ -16,7 +16,7 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.items import Content
+from rasm.addons.layout.items import Content, Layout
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
 from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
@@ -24,18 +24,20 @@ from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.files import FileHandler, OpenFiles
 from rasm.addons.operators.operator import Call, Draw, Operator, OperatorType
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.addons.registration.declarations import Declarations, declared_by
-from rasm.addons.settings.definitions import PropertyCallbacks, with_callbacks
+from rasm.addons.registration.declarations import Declarations
+from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.blend_files.assets.libraries import asset_libraries
 from rasm.blend_files.assets.publishing import AssetMetadata, publish_assets
 from rasm.compositing.color.working_space import unmanaged, WorkingSpace
-from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
+from rasm.compositing.effects.catalog import EffectCatalog, Offer, SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, FromFile
 from rasm.compositing.effects.entries import is_staged, placed_effects, PlacedEffect, Toward
 from rasm.compositing.effects.graphs import FRAME_READS
 from rasm.compositing.operations.blending import Blend
+from rasm.compositing.panels.fields import FieldEditor
 from rasm.compositing.stacks.layers import OWNERSHIP
 from rasm.compositing.stacks.store import PlacedStack, SceneStacks
+from rasm.compositing.strips import StripEffects
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -47,6 +49,7 @@ from rasm.nodes.trees.traversal import dependent_trees
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import words
+from rasm.render.compositor_effects import group_users, strip_users
 from rasm.render.view_layers.passes import PassRequest
 
 if TYPE_CHECKING:
@@ -122,13 +125,23 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the effects of the scene a command runs in."""
         return context_member(call.context, bpy.types.Scene).map(partial(self.on, call.addon))
 
+    def sequences(self, addon: Addon, scene: bpy.types.Scene, edited: frozenset[int] | None = frozenset(), /) -> tuple[SceneEffects | StripEffects, ...]:
+        """Returns the effects of a scene, and those of each strip that is shown now or runs one of the `edited` groups, of every strip while `None`."""
+
+        def due(strip: bpy.types.Strip) -> bool:
+            groups = {user.node_group.session_uid for user in strip_users(strip) if user.node_group is not None}
+            return bool(groups) and (edited is None or strip.left_handle <= scene.frame_current < strip.right_handle or not groups.isdisjoint(edited))
+
+        strips = () if scene.sequence_editor is None else scene.sequence_editor.strips_all
+        return self.on(addon, scene), *(StripEffects(strip, self.catalog, addon.manifest.id) for strip in strips if due(strip))
+
     # --- [COMMANDS]
 
     @cached_property
     def adding(self) -> Operator[Choice]:
         """Command that adds the chosen effect."""
-        form = with_callbacks(Choice, kind=PropertyCallbacks(items=enum_items((effect.kind, effect.title, effect.description) for effect in self.catalog.effects)))
-        return Operator.of(form)(self.add_effect)
+        items = enum_items(row.item for row in self.catalog.offers.values())
+        return Operator.of(Choice, callbacks={"kind": PropertyCallbacks(items=items)})(self.add_effect)
 
     @cached_property
     def opening(self) -> tuple[tuple[CompositorEffect, FromFile, Operator], ...]:
@@ -160,6 +173,11 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return Operator.of(EffectForm, icon="LOOP_BACK")(self.reset_effect)
 
     @cached_property
+    def fields(self) -> FieldEditor:
+        """Buttons and commands for the fields of an effect that take no socket."""
+        return FieldEditor(catalog=self.catalog)
+
+    @cached_property
     def saving(self) -> Operator[Saving]:
         """Command that saves the group of the active effect as an asset."""
         return Operator.of(Saving, invoke=Popup[Saving].dialog(), options=frozenset())(save_effect)
@@ -167,13 +185,12 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def add_effect(self, call: Call[Choice]) -> Outcome[OperatorResult]:
         """Add the chosen effect at its place in the processing order, in place of the one that holds the same rank."""
 
-        def added(effects: SceneEffects, effect: CompositorEffect) -> Outcome[OperatorResult]:
-            held = next(iter(effects.entries(effect)), None) if self.catalog.exclusive(effect) else None
-            if held is not None:
-                return Ok(Cancelled(reason=f"The scene has {effect.title} already"))
-            return effect.seeded(effects.scene).bind(lambda record: effects.place(Entry(record))).map(lambda _: Finished())
+        def added(effects: SceneEffects, row: Offer) -> Outcome[OperatorResult]:
+            if row.start is None and self.catalog.exclusive(row.effect) and effects.entries(row.effect):
+                return Ok(Cancelled(reason=f"The scene has {row.title} already"))
+            return row.entry(effects.scene).bind(effects.place).map(lambda _: Finished())
 
-        return combined(self.called(call), self.catalog.find(call.properties.kind)).bind(added)
+        return combined(self.called(call), self.catalog.offer(call.properties.kind)).bind(added)
 
     def open_effect(self, of: Callable[[str], CompositorRecord], call: Call) -> Outcome[OperatorResult]:
         """Add an effect for each chosen file."""
@@ -210,13 +227,14 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         A search in it finds an effect by its synonyms as well, listed as "VHS ▸ Analog Damage".
         """
         openers = {effect.kind: operator for effect, _, operator in self.opening}
-        return self.listed(self.adding.key, self.adding.description, self.catalog.effects, lambda effect: openers.get(effect.kind, OperatorCall(self.adding, {"kind": effect.kind})))
+        return self.listed(self.adding.key, self.adding.description, self.catalog.offers.values(), lambda key: openers.get(key, OperatorCall(self.adding, {"kind": key})))
 
-    def listed(self, key: Identifier, description: str, effects: Iterable[CompositorEffect], target: Callable[[CompositorEffect], OperatorType | OperatorCall], /, *, title: str | None = None) -> Menu:
-        """Returns a menu of effects by category, or one flat list where one category holds all."""
+    def listed(self, key: Identifier, description: str, rows: Iterable[Offer], target: Callable[[Identifier], OperatorType | OperatorCall], /, *, title: str | None = None) -> Menu:
+        """Returns a menu of effects and the settings they can begin with by category, or one flat list where one category holds all."""
         groups: defaultdict[str, list[Content]] = defaultdict(list)
-        for effect in effects:
-            groups[bpy.path.display_name(self.catalog.phase(effect).key) if effect.category is None else effect.category].append(partial(searchable, effect, target(effect)))
+        for row in rows:
+            category = bpy.path.display_name(self.catalog.phase(row.effect).key) if row.effect.category is None else row.effect.category
+            groups[category].append(partial(searchable, row, target(row.key)))
         submenus = tuple(Menu(key=f"{key}_{'_'.join(map(str.lower, words(name)))}", title=name, description=f"{name}: {description}", items=tuple(items)) for name, items in groups.items())
         return Menu(key=key, title=title, description=description, items=submenus[0].items if len(submenus) == 1 else tuple(map(Button, submenus)), search=True)
 
@@ -259,7 +277,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def brought(scene: bpy.types.Scene, edited: frozenset[int] | None) -> Outcome[bool]:
             if is_staged(scene):
                 return Ok(False)
-            effects = self.on(addon, scene)
+            sequences, stacks = self.sequences(addon, scene, edited), SceneStacks(self.on(addon, scene))
 
             def stale(tree: bpy.types.NodeTree, requested: PassRequest | None = None) -> bool:
                 return edited is None or tree.session_uid in edited or (requested is not None and bool(requested.passes))
@@ -269,22 +287,23 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return rebuilt.bind(lambda changed: held.refresh().map(lambda wrote: changed or wrote))
 
             def stacked(held: PlacedStack) -> Outcome[bool]:
-                return held.tree.bind(lambda tree: held.rebuild() if stale(tree) else Ok(False)).bind(lambda changed: held.refresh().map(lambda wrote: changed or wrote))
+                return held.group.bind(lambda tree: held.rebuild() if stale(tree) else Ok(False)).bind(lambda changed: held.refresh().map(lambda wrote: changed or wrote))
 
-            return effects.repair().bind(
-                lambda repaired: accumulated((*map(placed, effects.entries()), *map(stacked, SceneStacks(effects).entries()))).bind(
-                    lambda found: effects.settle().map(lambda settled: repaired or settled or any(found))
-                )
-            )
+            def refreshed(repaired: tuple[bool, ...]) -> Outcome[bool]:
+                wrote = accumulated((*(placed(held) for effects in sequences for held in effects.entries()), *map(stacked, stacks.entries())))
+                return wrote.bind(lambda found: stacks.effects.settle().map(lambda settled: settled or any((*repaired, *found))))
+
+            return accumulated((*(effects.repair() for effects in sequences), stacks.repair())).bind(refreshed)
 
         def loaded() -> Outcome[None]:
             return accumulated(brought(scene, None) for scene in bpy.data.scenes if scene.is_editable).map(lambda _: None)
 
         def framed(scene: bpy.types.Scene, graph: bpy.types.Depsgraph) -> Outcome[None]:
-            effects, evaluated = self.on(addon, scene), graph.scene_eval
+            evaluated = graph.scene_eval
             if evaluated is None or is_staged(scene):
                 return Ok(None)
-            return combined(effects.refresh(evaluated), accumulated(stack.refresh(evaluated) for stack in SceneStacks(effects).entries())).map(lambda *_: None)
+            running = (*self.sequences(addon, scene), *SceneStacks(self.on(addon, scene)).entries())
+            return accumulated(held.refresh(evaluated) for held in running).map(lambda _: None)
 
         def resolve(handle: IdReference[bpy.types.Scene], edited: frozenset[int] | None) -> Outcome[Option[str]]:
             return handle.resolve().bind(lambda scene: brought(scene, edited)).map(lambda changed: Some("Refresh Effects") if changed else NOTHING)
@@ -301,18 +320,19 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             def updated(scene: bpy.types.Scene, updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
                 changed = tuple(original for update in updates if (source := update.id) is not None and isinstance(original := source.original, bpy.types.Image | bpy.types.CompositorNodeTree))
                 groups = groups_using(changed)
-                peers = (target for target in bpy.data.scenes if target != scene and any(entry.node_group and entry.node_group.session_uid in groups for entry in target.compositor_effects))
+                peers = (target for target in bpy.data.scenes if target != scene and any(tree.session_uid in groups for _, tree in group_users(target)))
                 return schedule((scene, *peers), groups)
 
             yield (
                 self.coloring,
                 *(effect.ownership for effect in self.catalog.effects),
                 OWNERSHIP,
-                *(held for effect in self.catalog.effects for held in (*effect.registers, *declared_by(effect.rows))),
+                *(held for effect in self.catalog.effects for held in (*effect.registers, Layout(*effect.rows))),
                 self.moving,
                 self.duplicating,
                 self.removing,
                 self.resetting,
+                self.fields,
                 self.saving,
                 self.adding,
                 self.menu,
@@ -365,12 +385,12 @@ def save_effect(call: Call[Saving]) -> Outcome[OperatorResult]:
     ).bind(stored)
 
 
-def searchable(effect: CompositorEffect, target: OperatorType | OperatorCall, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon, /) -> None:
-    """Draws the button that adds an effect, and one for each synonym while a person searches the menu."""
-    Button(target, text=effect.title).draw(layout, context, addon)
-    synonyms = effect.synonyms if getattr(context, "is_menu_search", False) else ()
+def searchable(row: Offer, target: OperatorType | OperatorCall, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon, /) -> None:
+    """Draws the button of a menu row, and one for each synonym while a person searches the menu."""
+    Button(target, text=row.title).draw(layout, context, addon)
+    synonyms = row.synonyms if getattr(context, "is_menu_search", False) else ()
     names = (name if any(map(str.isupper, name)) else bpy.path.display_name(name) for name in synonyms)
-    seq.iter(lambda name: Button(target, text=f"{name} \N{BLACK RIGHT-POINTING SMALL TRIANGLE} {effect.title}", translate=False).draw(layout, context, addon))(names)
+    seq.iter(lambda name: Button(target, text=f"{name} \N{BLACK RIGHT-POINTING SMALL TRIANGLE} {row.title}", translate=False).draw(layout, context, addon))(names)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

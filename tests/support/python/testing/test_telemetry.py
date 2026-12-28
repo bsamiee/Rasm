@@ -30,7 +30,7 @@ def test_telemetry_isolates_every_case_and_restores_the_session(pytester: pytest
             for _, install, provider in SIGNALS:
                 install(provider(shutdown_on_exit=False))
             os.environ["OTEL_TENANT"] = tenant
-            logging.getLogger().addHandler(logging.NullHandler(tenant))
+            logging.getLogger().addHandler(logging.NullHandler())
             logging.getLogger().setLevel(logging.CRITICAL)
             structlog.configure(processors=[])
             bind_contextvars(tenant=tenant)
@@ -40,7 +40,7 @@ def test_telemetry_isolates_every_case_and_restores_the_session(pytester: pytest
             variables = {name: value for name, value in os.environ.items() if name.startswith("OTEL_") or name == "TRACEPARENT"}
             root = logging.getLogger()
             held = structlog.get_config() if structlog.is_configured() else None
-            return [read() for read, _, _ in SIGNALS], variables, root.level, root.handlers.copy(), held, get_contextvars(), baggage.get_all()
+            return [read() for read, _, _ in SIGNALS], variables, root.level, frozenset(root.handlers), held, get_contextvars(), baggage.get_all()
 
         def pytest_sessionstart(session):
             start("session")

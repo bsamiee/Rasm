@@ -1,28 +1,21 @@
-"""Camera and 3D View projections that outlive the evaluated scene, and the pictures captured through them."""
+"""Cameras of a render and of a 3D View as projections that outlive the evaluated scene."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from functools import partial
 import math
-from typing import Literal, Self, TypedDict, Unpack
+from typing import Literal, Self
 
 import bpy
 from bpy_extras.view3d_utils import location_3d_to_region_2d
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
-import gpu
 from mathutils import Matrix, Vector
 import msgspec
-import numpy
-from numpy.typing import NDArray
 
-from rasm.addons.drawing.framebuffer import pixel_projection, read_pixels
-from rasm.addons.drawing.offscreen import Offscreen, OffscreenPool, render_viewport
 from rasm.addons.rectangles import Rect
-from rasm.addons.screens.areas import EditorArea
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.rasters.frames import Rectangle
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -41,23 +34,31 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def of(
-        cls, camera: bpy.types.Object, depsgraph: bpy.types.Depsgraph, /, *, size: tuple[int, int], pixel_aspect: tuple[float, float] = (1.0, 1.0), engine: bpy.types.RenderEngine | None = None
+        cls,
+        camera: bpy.types.Object,
+        depsgraph: bpy.types.Depsgraph,
+        /,
+        *,
+        size: tuple[int, int] | None = None,
+        pixel_aspect: tuple[float, float] | None = None,
+        engine: bpy.types.RenderEngine | None = None,
     ) -> Outcome[Self]:
-        """Resolves a linear camera for a raster, using the active eye when a render engine is supplied."""
-        width, height = size
-        scale_x, scale_y = pixel_aspect
-        original = camera.original
+        """Resolves a linear camera for a raster, the scene's own while its size and pixel aspect are left out, through the active eye when a render engine is given."""
+        scene = depsgraph.scene
+        if scene is None:
+            return Error(Fault.of(Reason.ABSENT, depsgraph, member="scene"))
+        render, original = scene.render, camera.original
+        width, height = size or (render.resolution_x, render.resolution_y)
+        scale_x, scale_y = pixel_aspect or (render.pixel_aspect_x, render.pixel_aspect_y)
         source = original if isinstance(original, bpy.types.Object) else camera
         evaluated = source.evaluated_get(depsgraph)
         match evaluated.data:
             case bpy.types.Camera() if engine is not None and engine.use_spherical_stereo(evaluated):
                 return Error(Fault.of(Reason.OUTSIDE, camera, member="linear render-view projection"))
-            case bpy.types.Camera(type=("PERSP" | "ORTHO") as kind) as lens if min(size) > 0 and all(math.isfinite(value) and value > 0.0 for value in pixel_aspect):
-                projected = catch(source.calc_matrix_camera, exception=RuntimeError)(depsgraph, x=width, y=height, scale_x=scale_x, scale_y=scale_y).map_error(
-                    partial(Fault.of, BlenderReason.REFUSED, camera, member="calc_matrix_camera")
-                )
+            case bpy.types.Camera(type=("PERSP" | "ORTHO") as kind) as lens if min(width, height) > 0 and all(math.isfinite(value) and value > 0.0 for value in (scale_x, scale_y)):
+                projected = catch(source.calc_matrix_camera, exception=RuntimeError)(depsgraph, x=width, y=height, scale_x=scale_x, scale_y=scale_y)
             case bpy.types.Camera(type="PERSP" | "ORTHO"):
-                return Error(Fault.of(Reason.OUTSIDE, camera, (size, pixel_aspect), member="positive raster size and pixel aspect"))
+                return Error(Fault.of(Reason.OUTSIDE, camera, (width, height, scale_x, scale_y), member="positive raster size and pixel aspect"))
             case _:
                 return Error(Fault.of(Reason.OUTSIDE, camera, member="perspective or orthographic camera"))
 
@@ -70,32 +71,30 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
             matrix[0] -= (2.0 * shift * view_factor) * matrix[3]
             return engine.camera_model_matrix(evaluated), matrix
 
-        return projected.bind(lambda matrix: catch(posed, exception=RuntimeError)(matrix).map_error(partial(Fault.of, BlenderReason.REFUSED, camera))).map(
-            lambda matrices: cls.from_matrices(*matrices, perspective=kind == "PERSP")
-        )
-
-    @classmethod
-    def for_scene(cls, camera: bpy.types.Object, scene: bpy.types.Scene, depsgraph: bpy.types.Depsgraph, /, *, engine: bpy.types.RenderEngine | None = None) -> Outcome[Self]:
-        """Resolves the camera projection at the full render aspect."""
-        render = scene.render
-        return cls.of(camera, depsgraph, size=(render.resolution_x, render.resolution_y), pixel_aspect=(render.pixel_aspect_x, render.pixel_aspect_y), engine=engine)
-
-    @classmethod
-    def for_render(cls, depsgraph: bpy.types.Depsgraph, engine: bpy.types.RenderEngine, /) -> Outcome[Self]:
-        """Resolves the full-frame projection of the render engine's active view."""
-        return combined(
-            option.of_optional(engine.camera_override).to_result_with(partial(Fault.of, Reason.ABSENT, engine, member="camera_override")),
-            option.of_optional(depsgraph.scene_eval).to_result_with(partial(Fault.of, Reason.ABSENT, depsgraph, member="scene_eval")),
-        ).bind(lambda camera, scene: cls.for_scene(camera, scene, depsgraph, engine=engine))
-
-    @classmethod
-    def for_view(cls, view: bpy.types.RegionView3D, /) -> Outcome[Self]:
-        """Copies the active projection of a Blender viewport region."""
         return (
-            catch(view.view_matrix.inverted, exception=ValueError)()
-            .map_error(partial(Fault.of, BlenderReason.REFUSED, view, member="view_matrix"))
-            .map(lambda pose: cls.from_matrices(pose, view.window_matrix, perspective=view.is_perspective))
+            projected
+            .bind(catch(posed, exception=RuntimeError))
+            .map_error(partial(Fault.of, BlenderReason.REFUSED, camera, member="calc_matrix_camera"))
+            .map(lambda matrices: cls.from_matrices(*matrices, perspective=kind == "PERSP"))
         )
+
+    @classmethod
+    def for_render(cls, engine: bpy.types.RenderEngine, depsgraph: bpy.types.Depsgraph, /) -> Outcome[Self]:
+        """Resolves the full frame of the view a render engine is rendering."""
+        camera = option.of_optional(engine.camera_override).to_result_with(partial(Fault.of, Reason.ABSENT, engine, member="camera_override"))
+        return camera.bind(lambda held: cls.of(held, depsgraph, engine=engine))
+
+    @classmethod
+    def for_viewport(cls, space: bpy.types.SpaceView3D, view: bpy.types.RegionView3D, depsgraph: bpy.types.Depsgraph, size: tuple[int, int], /, *, region: Rectangle | None = None) -> Outcome[Self]:
+        """Projects the camera's frame a 3D View looks through, or its own view, at a raster's size, with a part of that filling the raster when one is given."""
+
+        def live() -> Outcome[Self]:
+            pose = catch(view.view_matrix.inverted, exception=ValueError)().map_error(partial(Fault.of, BlenderReason.REFUSED, view, member="view_matrix"))
+            return pose.map(lambda held: cls.from_matrices(held, view.window_matrix, perspective=view.is_perspective))
+
+        camera = option.of_optional(depsgraph.scene).bind(lambda scene: viewport_camera(scene, space)) if view.view_perspective == "CAMERA" else NOTHING
+        shot = camera.map(lambda held: cls.of(held, depsgraph, size=size)).default_with(live)
+        return shot if region is None or region == Rectangle() else shot.map(lambda held: held.cropped(region))
 
     @property
     def pose(self) -> Matrix:
@@ -133,7 +132,9 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
 
         return self.view.bind(projected)
 
-    def _unprojected(self, samples: Iterable[tuple[float, float]], depth: float, /) -> Outcome[tuple[Vector, ...]]:
+    def unproject(self, samples: Iterable[tuple[float, float]], depth: float, /) -> Outcome[tuple[Vector, ...]]:
+        """Returns the world point at axial depth for each normalized raster sample, measured from the lower left."""
+
         def projected(inverse: Matrix, /) -> tuple[Vector, ...]:
             pose = self.pose
             plane = (inverse @ Vector((2.0 * x - 1.0, 2.0 * y - 1.0, -1.0, 1.0)) for x, y in samples)
@@ -146,23 +147,9 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
             .bind(lambda inverse: catch(projected, exception=ZeroDivisionError)(inverse).map_error(partial(Fault.of, Reason.OUTSIDE, self)))
         )
 
-    def unproject(self, sample: tuple[float, float], depth: float, /) -> Outcome[Vector]:
-        """Returns the world point at axial depth for a normalized raster sample measured from the lower left."""
-        return self._unprojected((sample,), depth).map(lambda points: points[0])
-
     def footprint(self, depth: float, /) -> Outcome[tuple[Vector, ...]]:
         """Returns the world-space raster rectangle at axial depth, counterclockwise from the lower-left corner."""
-        return self._unprojected(((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)), depth)
-
-
-class ViewportOptions(TypedDict, total=False):
-    """Scene and drawing choices of a viewport capture. Omitted choices use the window's scene and view layer, draw the background, and skip overlays and color management."""
-
-    scene: bpy.types.Scene | None
-    view_layer: bpy.types.ViewLayer | None
-    do_color_management: bool
-    draw_background: bool
-    draw_overlays: bool
+        return self.unproject(((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)), depth)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -172,105 +159,23 @@ def _rows(matrix: Matrix, /) -> tuple[tuple[float, ...], ...]:
     return tuple(row.to_tuple() for row in matrix[:])
 
 
-def camera_frame(
-    scene: bpy.types.Scene, region: bpy.types.Region, view: bpy.types.RegionView3D, bounds: Rect, /, *, space: bpy.types.SpaceView3D | None = None, depsgraph: bpy.types.Depsgraph | None = None
-) -> Option[Rect]:
-    """Returns the camera's frame clipped to the supplied region bounds."""
-    camera = viewport_camera(scene, space) if space is not None else option.of_optional(scene.camera)
-
-    def projected(item: bpy.types.Object) -> Option[Rect]:
-        evaluated = item.evaluated_get(depsgraph) if depsgraph is not None else item
-        match evaluated.data:
-            case bpy.types.Camera() as lens:
-                pose = evaluated.matrix_world.normalized()
-                frame = lens.view_frame(scene=scene)
-            case _:
-                return NOTHING
-        corners = tuple(point for corner in frame if isinstance(point := location_3d_to_region_2d(region, view, pose @ corner), Vector))
-        if len(corners) != len(frame):
-            return NOTHING
-        return Some(Rect.bounding((point.x, point.y) for point in corners).intersection(bounds)).filter(lambda shown: min(shown.width, shown.height) > 0.0)
-
-    return camera.bind(projected)
-
-
-def capture_projection(
-    scene: bpy.types.Scene, space: bpy.types.SpaceView3D, view: bpy.types.RegionView3D, depsgraph: bpy.types.Depsgraph, size: tuple[int, int], /, *, region: Rectangle | None = None
-) -> Outcome[CameraProjection]:
-    """Projects the viewport's camera frame or live view, optionally filling the output with a normalized subregion."""
-    camera = viewport_camera(scene, space) if view.view_perspective == "CAMERA" else NOTHING
-    render = scene.render
-    projection = camera.map(lambda held: CameraProjection.of(held, depsgraph, size=size, pixel_aspect=(render.pixel_aspect_x, render.pixel_aspect_y))).default_with(
-        lambda: CameraProjection.for_view(view)
-    )
-    if region is None or (region.left <= 0.0 and region.bottom <= 0.0 and region.right >= 1.0 and region.top >= 1.0):
-        return projection
-    return projection.map(lambda shot: shot.cropped(region))
-
-
-def viewport[T](
-    pool: OffscreenPool,
-    surface: Offscreen,
-    at: EditorArea,
-    projection: CameraProjection | bpy.types.Object,
-    consume: Callable[[gpu.types.GPUOffScreen, gpu.types.Buffer | None], Outcome[T]],
-    *,
-    readback: bool = False,
-    **options: Unpack[ViewportOptions],
-) -> Outcome[T]:
-    """Renders a projection or evaluated camera and lends the native target and optional readback buffer."""
-    window = at.window
-    layer = options.get("view_layer")
-    layer_scene = layer.id_data if layer is not None else None
-    scene = options.get("scene") or (layer_scene if isinstance(layer_scene, bpy.types.Scene) else window.scene)
-    layer = layer or (window.view_layer if window.scene == scene else scene.view_layers[0])
-    render = scene.render
-    shot = (
-        Ok(projection)
-        if isinstance(projection, CameraProjection)
-        else evaluated_depsgraph(layer).bind(lambda graph: CameraProjection.of(projection, graph, size=(surface.width, surface.height), pixel_aspect=(render.pixel_aspect_x, render.pixel_aspect_y)))
-    )
-
-    def drawn(camera: CameraProjection, target: gpu.types.GPUOffScreen, data: gpu.types.Buffer | None) -> Outcome[T]:
-        return camera.view.bind(
-            lambda view: render_viewport(
-                target,
-                at,
-                scene=scene,
-                view_layer=layer,
-                view=view,
-                projection=camera.matrix,
-                do_color_management=options.get("do_color_management", False),
-                draw_background=options.get("draw_background", True),
-                draw_overlays=options.get("draw_overlays", False),
-            )
-        ).bind(lambda _: consume(target, data))
-
-    return shot.bind(lambda camera: pool.using(surface, lambda target, data: drawn(camera, target, data), readback=readback))
-
-
-def viewport_texture[T](
-    pool: OffscreenPool, surface: Offscreen, at: EditorArea, projection: CameraProjection | bpy.types.Object, consume: Callable[[gpu.types.GPUTexture], Outcome[T]], **options: Unpack[ViewportOptions]
-) -> Outcome[T]:
-    """Lends the viewport's resident color texture through the consumer's GPU work."""
-    return viewport(pool, surface, at, projection, lambda target, _: consume(target.texture_color), **options)
-
-
-def read_view3d(pool: OffscreenPool, surface: Offscreen, at: EditorArea, camera: bpy.types.Object, **options: Unpack[ViewportOptions]) -> Outcome[NDArray[numpy.float32]]:
-    """Captures a camera view as owned, top-first RGBA."""
-
-    def read(target: gpu.types.GPUOffScreen, data: gpu.types.Buffer | None) -> Outcome[NDArray[numpy.float32]]:
-        with pixel_projection(target):
-            return read_pixels(surface.bounds, data=data)
-
-    return viewport(pool, surface, at, camera, read, readback=True, **options)
-
-
 def viewport_camera(scene: bpy.types.Scene, space: bpy.types.SpaceView3D, /) -> Option[bpy.types.Object]:
     """Returns the local camera or scene camera used by the 3D View."""
     return option.of_optional(space.camera if space.use_local_camera else scene.camera).filter(lambda item: isinstance(item.data, bpy.types.Camera))
 
 
+def camera_frame(scene: bpy.types.Scene, region: bpy.types.Region, view: bpy.types.RegionView3D, camera: bpy.types.Object, bounds: Rect, /) -> Option[Rect]:
+    """Returns where a 3D View region shows a camera's frame, cut to the bounds, in region pixels. An evaluated camera gives its place at this frame."""
+    match camera.data:
+        case bpy.types.Camera() as lens:
+            pose, frame = camera.matrix_world.normalized(), lens.view_frame(scene=scene)
+            corners = tuple(point for corner in frame if isinstance(point := location_3d_to_region_2d(region, view, pose @ corner), Vector))
+            shown = Some(corners).filter(lambda points: len(points) == len(frame)).map(lambda points: Rect.bounding((point.x, point.y) for point in points).intersection(bounds))
+            return shown.filter(lambda rect: min(rect.width, rect.height) > 0.0)
+        case _:
+            return NOTHING
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CameraProjection", "ViewportOptions", "camera_frame", "capture_projection", "read_view3d", "viewport", "viewport_camera", "viewport_texture"]
+__all__ = ["CameraProjection", "camera_frame", "viewport_camera"]

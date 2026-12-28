@@ -14,16 +14,16 @@ from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.files import OpenFiles
 from rasm.addons.operators.operator import Call, Operator, OperatorType
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.addons.settings.definitions import PropertyCallbacks, with_callbacks
-from rasm.compositing.effects.catalog import SceneEffects
-from rasm.compositing.effects.declaration import CompositorEffect, Entry
+from rasm.addons.settings.definitions import PropertyCallbacks
+from rasm.compositing.effects.catalog import Offer, SceneEffects
+from rasm.compositing.effects.declaration import Entry
 from rasm.compositing.effects.entries import Toward
 from rasm.compositing.operations.blending import Blend, BlendMask
 from rasm.compositing.operations.masks import TrackMatte
 from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.compositing.stacks.layers import Adjustment, IMAGE_OUTPUT, LayerStack, NodeSource, RenderPass, Source, StackLayer, StackPlace, structure
 from rasm.compositing.stacks.recombination import LightGroups, Lobes, Recombined
-from rasm.compositing.stacks.store import copy_node, PlacedStack, SceneStacks
+from rasm.compositing.stacks.store import PlacedStack, SceneStacks
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import bpy_type, BpyStruct
@@ -120,7 +120,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Commands of the layer stacks a scene has, on the stack that runs."""
 
     commands: EffectCommands
-    accepted: tuple[CompositorEffect, ...]
+    accepted: tuple[Offer, ...]
 
     # --- [SELECTION]
 
@@ -170,23 +170,23 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return (
             combined(self.stacks(call), self.running(call))
-            .bind(lambda stacks, held: combined(selected_layer(held), held.tree).bind(lambda layer, tree: shown(stacks, held, layer, tree)))
+            .bind(lambda stacks, held: combined(selected_layer(held), held.group).bind(lambda layer, tree: shown(stacks, held, layer, tree)))
             .map(lambda _: Finished())
         )
 
     # --- [SOURCES]
 
-    def _added[F: bpy.types.PropertyGroup](self, call: Call[F], layer: StackLayer, setup: Callable[[PlacedStack, StackLayer, ExitStack], Outcome[StackLayer]] = lambda _stack, made, _scope: Ok(made), /) -> Outcome[OperatorResult]:
+    def _added[F: bpy.types.PropertyGroup](
+        self, call: Call[F], layer: StackLayer, setup: Callable[[PlacedStack, StackLayer, ExitStack], Outcome[StackLayer]] = lambda _stack, made, _scope: Ok(made), /
+    ) -> Outcome[OperatorResult]:
         def added(stack: PlacedStack) -> Outcome[OperatorResult]:
-            def grown(held: LayerStack, after: str | None, rollback: ExitStack) -> Outcome[None]:
-                before = frozenset(found.key for found in held.layers)
-                wanted = held.inserted((layer,), after=after)
-                made = next(found for found in wanted.layers if found.key not in before)
+            def grown(held: LayerStack, wanted: LayerStack, rollback: ExitStack) -> Outcome[None]:
+                made = next(found for found in wanted.layers if found.key not in {layer.key for layer in held.layers})
                 return setup(stack, made, rollback).bind(lambda ready: stack.write(wanted.changed(made.key, lambda _: ready), scope=rollback)).bind(lambda _: select_layer(stack, made.key))
 
             with ExitStack() as rollback:
-                after = selected_layer(stack).map(lambda held: held.key).to_option().to_optional()
-                return commit(stack.read().bind(lambda held: grown(held, after, rollback)).map(lambda _: Finished()), rollback)
+                wrote = stack.read().bind(lambda held: held.added(selected_place(stack), layer).bind(lambda wanted: grown(held, wanted, rollback)))
+                return commit(wrote.map(lambda _: Finished()), rollback)
 
         return self.running(call).bind(added)
 
@@ -197,7 +197,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 found = option.of_optional(output).to_result_with(partial(Fault.of, Reason.ABSENT, kind, member="outputs"))
                 return found.map(lambda name: msgspec.structs.replace(layer, name=node.bl_label, source=NodeSource(node=node.bl_idname, output=name)))
 
-            return stack.tree.bind(lambda tree: remove_on_exit(scope, tree.nodes.remove, new_node(tree, kind))).bind(
+            return stack.group.bind(lambda tree: remove_on_exit(scope, tree.nodes.remove, new_node(tree, kind))).bind(
                 lambda node: OwnershipTag(key=layer.node).write(stack.namespace, node).bind(lambda _: fill(node)).bind(lambda _: ready(node))
             )
 
@@ -226,8 +226,12 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Add stack as source, with the values it has now."""
 
         def nested(stacks: SceneStacks, inner: PlacedStack, node: bpy.types.Node) -> Outcome[bool]:
-            held = combined(typed(bpy.types.CompositorNodeGroup, "nested stack", node), combined(inner.tree, inner.read()).outcome)
-            return held.bind(lambda group, found: set_group_tree(group, found[0]).bind(lambda _: PlacedStack(effects=stacks.effects, owner=group).write(found[1])))
+            held = combined(typed(bpy.types.CompositorNodeGroup, "nested stack", node), combined(inner.group, inner.read()).outcome)
+            return held.bind(
+                lambda group, found: set_group_tree(group, found[0]).bind(
+                    lambda _: PlacedStack(scene=stacks.effects.scene, owner=group, namespace=inner.namespace, catalog=inner.catalog).write(found[1])
+                )
+            )
 
         return combined(self.stacks(call), self.chosen(call)).bind(lambda stacks, inner: self._noded(call, bpy.types.CompositorNodeGroup, partial(nested, stacks, inner)))
 
@@ -243,19 +247,17 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.running(call).bind(lambda stack: stack.write(LayerStack())).map(lambda changed: Finished() if changed else Cancelled(reason="Stack holds no layers"))
 
     def copy_layer(self, call: Call[LayerChoice]) -> Outcome[OperatorResult]:
-        """Copy one layer of another stack."""
-        return self.chosen(call).bind(lambda origin: origin.read().bind(lambda held: held.layer(call.properties.layer)).bind(lambda layer: self._copied(call, origin, layer)))
+        """Copy one layer of another stack with its keyframes."""
+        return combined(self.running(call), self.chosen(call)).bind(lambda stack, origin: copy_layers(stack, origin, (call.properties.layer,))).map(lambda _: Finished())
 
     def copy_all_layers(self, call: Call[StackChoice]) -> Outcome[OperatorResult]:
-        """Copy the layers of another stack."""
-        copied = self.chosen(call).bind(lambda origin: origin.read().bind(lambda held: completed(self._copied(call, origin, layer) for layer in held.layers)))
-        return copied.map(lambda made: Finished() if made else Cancelled(reason=f"{call.properties.stack} holds no layers"))
+        """Copy the layers of another stack with their keyframes."""
 
-    def _copied[F: bpy.types.PropertyGroup](self, call: Call[F], origin: PlacedStack, layer: StackLayer, /) -> Outcome[OperatorResult]:
-        def noded(stack: PlacedStack, made: StackLayer, scope: ExitStack) -> Outcome[StackLayer]:
-            return combined(origin.tree, stack.tree).bind(lambda source, target: copy_node(source, target, layer.node, made.node, stack.namespace, scope=scope)).map(lambda _: made)
+        def copied(stack: PlacedStack, origin: PlacedStack) -> Outcome[OperatorResult]:
+            made = origin.structure().bind(lambda held: copy_layers(stack, origin, tuple(layer.key for layer in held.layers)))
+            return made.map(lambda keys: Finished() if keys else Cancelled(reason=f"{call.properties.stack} holds no layers"))
 
-        return self._added(call, layer, noded)
+        return combined(self.running(call), self.chosen(call)).bind(copied)
 
     def select_output(self, call: Call[LayerTarget]) -> Outcome[OperatorResult]:
         """Set layer source output."""
@@ -280,16 +282,16 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def add_effect_to_layer(self, call: Call[LayerEffectChoice]) -> Outcome[OperatorResult]:
         """Add chosen effect to selected layer, at its place in the processing order."""
 
-        def added(stack: PlacedStack, effect: CompositorEffect) -> Outcome[bool]:
+        def added(stack: PlacedStack, row: Offer) -> Outcome[bool]:
             catalog = self.commands.catalog
 
             def ranked(held: LayerStack, layer: StackLayer, entry: Entry) -> Outcome[LayerStack]:
                 order = accumulated(catalog.find(type(found.record)).map(lambda one: one.kind) for found in layer.effects)
-                return order.bind(lambda kinds: held.added(StackPlace(layer.key), entry, catalog.position(kinds, effect)))
+                return order.bind(lambda kinds: held.added(StackPlace(layer.key), entry, catalog.position(kinds, row.effect)))
 
-            return combined(selected_layer(stack), effect.seeded(stack.scene).map(Entry)).bind(lambda layer, entry: stack.change(lambda held: ranked(held, layer, entry)))
+            return combined(selected_layer(stack), row.entry(stack.scene)).bind(lambda layer, entry: stack.change(lambda held: ranked(held, layer, entry)))
 
-        return combined(self.running(call), self.commands.catalog.find(call.properties.kind)).bind(added).map(lambda _: Finished())
+        return combined(self.running(call), self.commands.catalog.offer(call.properties.kind)).bind(added).map(lambda _: Finished())
 
     def edit_layer(self, call: Call[LayerTarget]) -> Outcome[OperatorResult]:
         """Remove, duplicate, move or reset a layer, effect or mask, or show a layer alone or through the one beneath."""
@@ -337,7 +339,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def stacks(_owner: BpyStruct, _context: bpy.types.Context | None, namespace: str) -> tuple[EnumItem, ...]:
             return enum_items((name, name, "") for name in self._every(namespace))
 
-        def layers(owner: LayerChoice, _context: bpy.types.Context | None, namespace: str) -> tuple[EnumItem, ...]:
+        def layers(owner: StackChoice, _context: bpy.types.Context | None, namespace: str) -> tuple[EnumItem, ...]:
             held = option.of_optional(self._every(namespace).get(owner.stack)).to_list()
             return enum_items((layer.key, layer.name, "") for stack in held for found in stack.structure().to_option().to_list() for layer in found.layers)
 
@@ -352,7 +354,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 },
             )
 
-        effect = with_callbacks(LayerEffectChoice, kind=PropertyCallbacks(items=enum_items((held.kind, held.title, held.description) for held in self.accepted)))
+        effects = enum_items(row.item for row in self.accepted)
         suffixes = tuple(sorted({*bpy.path.__dict__["extensions_image"], *bpy.path.__dict__["extensions_movie"]}))
         made: tuple[OperatorType, ...] = (
             *(Operator(run=run) for run in (self.new_stack, self.duplicate_stack, self.remove_stack, self.edit_nested_stack, self.clear_layers, self.add_adjustment_layer)),
@@ -363,7 +365,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             Operator(form=NodeKind, run=self.add_node_layer, invoke=Popup.search()),
             Operator(run=self.add_media, invoke=OpenFiles(extensions=lambda _: suffixes)),
             *(Operator(form=LayerTarget, run=run) for run in (self.select_output, self.add_mask, self.edit_layer)),
-            Operator(form=effect, run=self.add_effect_to_layer),
+            Operator(form=LayerEffectChoice, run=self.add_effect_to_layer, callbacks={"kind": PropertyCallbacks(items=effects)}),
         )
         return {operator.key: operator for operator in made}
 
@@ -384,7 +386,17 @@ def selected_layer(stack: PlacedStack, /) -> Outcome[StackLayer]:
         layer = next((layer for layer in held.layers if panels.get(layer.key) in lineage), held.layers[-1] if held.layers else None)
         return option.of_optional(layer).to_result_with(partial(Fault.of, Reason.ABSENT, tree.name, member="layers"))
 
-    return combined(stack.tree, stack.structure(), stack.panels()).bind(found)
+    return combined(stack.group, stack.structure(), stack.panels()).bind(found)
+
+
+def selected_place(stack: PlacedStack, /) -> StackPlace | None:
+    """Returns the place of the selected layer, which a new one goes above."""
+    return selected_layer(stack).map(lambda layer: StackPlace(layer.key)).to_option().to_optional()
+
+
+def copy_layers(stack: PlacedStack, origin: PlacedStack, keys: tuple[str, ...], /) -> Outcome[tuple[None, ...]]:
+    """Copies layers of another stack above the selected one, each above the one before it."""
+    return completed(stack.duplicate(StackPlace(key), source=origin, onto=selected_place(stack)).bind(lambda made: select_layer(stack, made.layer)) for key in keys)
 
 
 def ancestry(item: bpy.types.NodeTreeInterfaceItem | None, /) -> tuple[bpy.types.NodeTreeInterfaceItem, ...]:
@@ -398,7 +410,7 @@ def select_layer(stack: PlacedStack, key: str, /) -> Outcome[None]:
     def selected(tree: bpy.types.NodeTree, panels: Mapping[str, bpy.types.NodeTreeInterfacePanel]) -> Outcome[None]:
         return Ok(None) if key not in panels else write(tree.interface, {"active": panels[key]}).map(lambda _: None)
 
-    return combined(stack.tree, stack.panels()).bind(selected)
+    return combined(stack.group, stack.panels()).bind(selected)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

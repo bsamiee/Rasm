@@ -18,8 +18,7 @@ from rasm.addons.layout.items import Content, drawing
 from rasm.addons.layout.properties import DataPath, owner_key, Place, ResolvedPath
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
-from rasm.addons.operators.gestures import Gesture, Travel
-from rasm.addons.operators.modal import Modal
+from rasm.addons.operators.modal import Gesture, Modal, Travel
 from rasm.addons.operators.operator import Call, Draw, Operator
 from rasm.addons.panels import StructReader
 from rasm.addons.registration.classes import Interface

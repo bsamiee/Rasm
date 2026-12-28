@@ -6,12 +6,12 @@ from typing import Annotated
 import bpy
 import msgspec
 
-from rasm.materials.forming.fields import profile
-from rasm.materials.forming.processes import Amount, Direction, Formed, Layer, Length, number, Place, Share, Substance, SurfaceState
+from rasm.materials.forming.fields import Amount, Direction, Length, Place, profile, Share, Signed
+from rasm.materials.forming.processes import Formed, Layer, number, Substance, SurfaceState
 from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.normals import Orientation
 from rasm.nodes.expressions.textures import AmbientOcclusion, Bevel, Raycast, WhiteNoise
-from rasm.nodes.expressions.values import clamp, combine_color, combine_xyz, Expr, Input, math, mix, positive, vector_math
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, positive, vector_math
 from rasm.nodes.groups.functions import node_group
 from rasm.nodes.interfaces.sockets import Fixed
 
@@ -172,7 +172,7 @@ def blend_surfaces(
     /,
     *,
     amount: Annotated[Share, msgspec.Meta(description="0 shows the first surface and 1 the second. Link a painted attribute here")] = 0.5,
-    hollows: Annotated[Input[float], msgspec.Meta(ge=-1.0, le=1.0, description="How much sooner the second arrives in hollows, or on crests below 0")] = 0.5,
+    hollows: Annotated[Signed, msgspec.Meta(description="How much sooner the second arrives in hollows, or on crests below 0")] = 0.5,
     depth: Annotated[Length, msgspec.Meta(description="Depth of a full hollow")] = 0.004,
     softness: Annotated[Share, msgspec.Meta(description="Width of the border between them")] = 0.15,
 ) -> dict[str, Input]:
@@ -182,7 +182,7 @@ def blend_surfaces(
         One surface, each place keeping the pieces, relief and layers of the state it shows.
     """
     first, other = SurfaceState.entered(surface), SurfaceState.entered(second)
-    leaning = clamp(first.hollow / depth, -1.0, 1.0) * hollows
+    leaning = first.sunk(depth) * hollows
     margin = math("MULTIPLY_ADD", softness, 0.5, 0.001)
     reach = math("ABSOLUTE", hollows) + margin + 1.0
     share = profile(leaning + mix(amount, reach * -1.0, reach), (margin * -1.0, margin))

@@ -5,9 +5,8 @@ from typing import Annotated, Final, override
 import bpy
 import msgspec
 
-from rasm.materials.forming.fields import profile, ruggedness
-from rasm.materials.forming.processes import Amount, Layer, Length, number, Process, Share, SurfaceState
-from rasm.materials.surfaces.inputs import Color
+from rasm.materials.forming.fields import Amount, Length, profile, ruggedness, Share
+from rasm.materials.forming.processes import Coating, number, Process, SurfaceState
 from rasm.materials.weathering.transport import Budget, Exposed, Flow, Pores, Seconds, Solute, transport, Wetting
 from rasm.nodes.expressions.conditions import compare, switch
 from rasm.nodes.expressions.matrices import combine_transform
@@ -25,16 +24,13 @@ _LEAKING: Final = "storm_source"
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Salt(msgspec.Struct, frozen=True, kw_only=True):
+class Salt(Coating, frozen=True, kw_only=True):
     """Crystals water leaves where it dries."""
 
     loading: Annotated[Amount, msgspec.Meta(description="Salt on every place, beside what a storm left", extra={"unit": "kg/m2", "usual": (0.0, 0.5)})] = 0.0
-    color: Color = (0.80, 0.78, 0.73, 1.0)
-    roughness: Share = 0.95
     density: Annotated[Input[float], msgspec.Meta(ge=1.0, description="Density of the crust with its air", extra={"unit": "kg/m3"})] = 900.0
     crystal: Annotated[Length, msgspec.Meta(description="Size of a crystal", extra={"usual": (0.0002, 0.003)})] = 0.0009
     gathering: Annotated[Share, msgspec.Meta(description="How far crystals stand apart instead of forming a film")] = 0.7
-    hiding: Annotated[Length, msgspec.Meta(description="Thickness that hides what lies beneath")] = 0.00004
 
 
 class Water(Process, frozen=True, kw_only=True):
@@ -47,7 +43,7 @@ class Water(Process, frozen=True, kw_only=True):
     moisture: Annotated[Share, msgspec.Meta(description="Share of the pores that hold water")] = 0.0
     pooling: Annotated[Share, msgspec.Meta(description="How far a film leaves crests for the hollows beside them")] = 0.6
     strength: Annotated[Amount, msgspec.Meta(description="Factor on what the storm left, 1 as it was simulated")] = 1.0
-    salt: Salt = Salt()
+    salt: Salt = Salt(color=(0.80, 0.78, 0.73, 1.0), roughness=0.95, hiding=0.00004)
     attribute: Annotated[str, Fixed] = ""
 
     @override
@@ -57,7 +53,7 @@ class Water(Process, frozen=True, kw_only=True):
         left = Exposed.shaded(self.attribute) if self.attribute else Exposed.read(lambda _, kind: combine_xyz() if kind is bpy.types.NodeSocketVector else number(0.0))
         film, loading = left.film * strength + self.film, (left.residue + left.pore_solute + left.dissolved) * strength + salt.loading
         grown = positive(ruggedness(held.site, salt.crystal, 0.5, seed=seed, octaves=2.0) + 0.4) * 1.45
-        crust = Layer.of(salt.color, salt.roughness, loading / salt.density * mix(salt.gathering, 1.0, grown), salt.hiding)
+        crust = salt.layer(loading / salt.density * mix(salt.gathering, 1.0, grown))
         salted = held.laid(crust, salt.crystal, deviation=salt.crystal * 0.02)
         lower = profile(held.hollow / math("MAXIMUM", film, 0.0002), (-1.0, 1.0)) * 2.0
         moisture = clamp(held.moisture + clamp(left.absorbed) * strength + self.moisture)

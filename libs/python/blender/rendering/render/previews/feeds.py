@@ -202,7 +202,11 @@ class PictureFeed[K: Hashable, R: Hashable, V](msgspec.Struct, frozen=True, kw_o
 
     def asked(self, addon: Addon, place: K, /) -> Option[R]:
         """Returns what a place asked for at the last read."""
-        return option.of_optional(self._results[addon].requests.get(place))
+        return option.of_optional(self.requests(addon).get(place))
+
+    def requests(self, addon: Addon, /) -> Mapping[K, R]:
+        """Returns what every place asked for at the last read."""
+        return self._results[addon].requests
 
     def result(self, addon: Addon, request: R, /) -> Option[Outcome[V]]:
         """Returns the result of a request, Nothing while it is being made or once it was dropped."""
@@ -212,8 +216,10 @@ class PictureFeed[K: Hashable, R: Hashable, V](msgspec.Struct, frozen=True, kw_o
         """Returns the signal that fires when a request changes or its result is ready."""
         return self._results[addon].changed
 
-    def refresh(self, addon: Addon, /) -> None:
-        """Reads `wanted` again soon, after a change that Blender's own events do not report."""
+    def refresh(self, addon: Addon, /, *, again: bool = False) -> None:
+        """Reads `wanted` again soon, after a change that Blender's own events do not report. `again` also drops every result, to make each anew."""
+        if again:
+            self._results[addon].finished.clear()
         self._feed.refresh(addon)
 
     # --- [WORK]

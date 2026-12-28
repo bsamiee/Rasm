@@ -19,8 +19,8 @@ import PyOpenColorIO
 from rasm.bindings.library import Progress
 from rasm.bindings.metal import Queue, Texture, Volume
 from rasm.mahak.filming.settings import Camera, filled, Footage, Ground, Reached, Setting, Take, Transfer
-from rasm.mahak.subjects.captures import Capture, Captures, Provenance, Route
-from rasm.mahak.subjects.catalog import MANIFEST
+from rasm.mahak.subjects.captures import Capture, Captures, MANIFEST
+from rasm.mahak.subjects.sources import Provenance, Route
 from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.rasters.files.buffers import applied, Coding, Depth, reduced, srgb_curve
 from rasm.rasters.files.clips import write_clips
@@ -90,7 +90,7 @@ def staged(stage: Stage, setting: Setting, take: Take, folder: Path, piece: int,
     lacking = next((path for name in files if not (path := folder / name).is_file()), None)
 
     def clip(layers: tuple[Layer, ...], stem: str, camera: Camera, ground: Ground, /) -> Outcome[tuple[Layer, ...]]:
-        own = {**supplies, "camera": camera.view(take.size), "ground": Ok({"supplied": msgspec.json.encode(ground).decode()})}
+        own = {**supplies, "camera": camera.view(take.size, take.pixel_shape), "ground": Ok({"supplied": msgspec.json.encode(ground).decode()})}
 
         def placed(index: int, layer: Layer, /) -> Outcome[Layer]:
             outputs = layer.outputs or (("picture",) if index == len(layers) - 1 else ())
@@ -160,7 +160,8 @@ def grounded(stage: Stage, take: Take, folder: Path, grounds: Mapping[str, Groun
 
     def covering(plane: Plane, /) -> Outcome[Plane]:
         height, width = plane.shape[:2]
-        across, down = (min(width / columns, height / rows) * side for side in take.size)
+        shown = columns * take.pixel_shape, rows
+        across, down = (min(width / shown[0], height / shown[1]) * side for side in shown)
         return reduced(plane, (0.5 * (width - across), 0.5 * (height - down), across, down), take.size)
 
     def uploaded(ground: float | str, /) -> Outcome[Texture]:
@@ -212,7 +213,8 @@ def recorded(stage: Stage, take: Take, source: Path, folder: Path, run: Run, /) 
         return grounds(index).bind(lambda supplied: playback.at(start + index * take.step, supplied=supplied, progress=stage.progress)).bind(partial(finished, index))
 
     def written(playback: Playback, grounds: Grounds, /) -> Outcome[tuple[Path, ...]]:
-        return began(playback, take, stage.progress).bind(lambda start: write_clips(paths, take.size, take.rate, map(partial(pictured, playback, grounds, start), range(take.count))))
+        started = began(playback, take, stage.progress).map(lambda start: map(partial(pictured, playback, grounds, start), range(take.count)))
+        return started.bind(lambda pictures: write_clips(paths, take.size, take.rate, pictures, pixel_shape=take.pixel_shape))
 
     prepared = combined(run.scene.play(stage.effects, run.solvers, light_of), grounded(stage, take, source, run.grounds))
     return prepared.bind(written).map(lambda _: tuple(capture for capture, _ in run.clips))

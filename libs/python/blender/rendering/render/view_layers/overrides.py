@@ -3,6 +3,7 @@
 from abc import abstractmethod
 from contextlib import ExitStack
 from enum import IntEnum
+from pathlib import Path
 from typing import ClassVar, Final, Literal, override, Self
 
 import bpy
@@ -13,12 +14,13 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.scopes import Scenes, scope_objects
 from rasm.datablocks.rna.writes import write
-from rasm.materials.surfaces.closures import bsdf
-from rasm.materials.surfaces.outputs import install_surface
-from rasm.materials.texture_maps.sampling import image_texture, ImageSource
+from rasm.image_data.generated import GeneratedImage
 from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.trees.editing import emptied
-from rasm.records.faults import accumulated, Outcome
+from rasm.nodes.groups.graphs import Graph, OUTPUTS
+from rasm.nodes.settings.images import FileImage, image_texture
+from rasm.nodes.trees.editing import emptied, tree_of
+from rasm.nodes.trees.reconciliation import reconcile_tree
+from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import NonNegative, Unit
 from rasm.records.iterables import reachable
 from rasm.records.names import label
@@ -86,14 +88,20 @@ class LayerMaterial(msgspec.Struct, frozen=True, kw_only=True):
             The material, its nodes as this record states them.
         """
         shader, aovs = self.nodes()
+        output = Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", shader),), members={"target": "ALL", "is_active_output": True}).keyed(OUTPUTS)
 
         def made() -> Outcome[bpy.types.Material]:
             name = label(self.ownership.key)
             return bpy_call(name, bpy.data.materials.new, name).bind(emptied)
 
         with ExitStack() as rollback:
+
+            def shaded(material: bpy.types.Material) -> Outcome[bpy.types.Material]:
+                desired = combined(Graph.of(bpy.types.ShaderNodeTree, output, *aovs), tree_of(material))
+                return desired.bind(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=rollback)).map(lambda _: material)
+
             held = self.ownership.acquire(namespace, made, scope=rollback) if into is None else Ok(into)
-            return commit(held.bind(lambda material: install_surface(material, {"surface": shader}, namespace, aovs=aovs, scope=rollback)), rollback, scope)
+            return commit(held.bind(shaded), rollback, scope)
 
 
 class Clay(LayerMaterial, frozen=True, kw_only=True):
@@ -105,7 +113,8 @@ class Clay(LayerMaterial, frozen=True, kw_only=True):
 
     @override
     def nodes(self) -> tuple[Expr, tuple[Expr, ...]]:
-        return bsdf({"base_color": (*self.color, 1.0), "specular_roughness": self.roughness}), ()
+        inputs = (("Base Color", (*self.color, 1.0)), ("Roughness", self.roughness))
+        return Expr(kind=bpy.types.ShaderNodeBsdfPrincipled, inputs=inputs, socket="BSDF", socket_type=bpy.types.NodeSocketShader), ()
 
 
 class Emissive(LayerMaterial, frozen=True, kw_only=True):
@@ -114,7 +123,7 @@ class Emissive(LayerMaterial, frozen=True, kw_only=True):
     ownership: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="emissive", persistence=Persistence.USED, single=False)
     color: tuple[float, float, float] = (1.0, 1.0, 1.0)
     strength: NonNegative = 1.0
-    image: ImageSource | None = None
+    image: bpy.types.Image | Path | FileImage | GeneratedImage | None = None
 
     @override
     def nodes(self) -> tuple[Expr, tuple[Expr, ...]]:

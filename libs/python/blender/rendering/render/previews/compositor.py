@@ -7,7 +7,7 @@ from itertools import chain
 from typing import Self
 
 import bpy
-from expression import NOTHING, Ok, Option, option, try_downcast
+from expression import Ok, option
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -25,7 +25,6 @@ from rasm.image_data.pixels import write_pixels
 from rasm.image_data.settings import ImageSettings
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.groups.definitions import NodeGroup
-from rasm.nodes.groups.graphs import Graph
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.settings.contents import EditorSettings
@@ -38,7 +37,7 @@ from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit
 from rasm.render.compositor_effects import add_effect, Enabled
 from rasm.render.execution.render import reads_render
-from rasm.render.previews.studio import CameraPose, PreviewMesh
+from rasm.render.previews.studio import CameraPose, PreviewLighting
 from rasm.render.resolution.overscan import state_rasters
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -63,26 +62,41 @@ class RoutedEntry(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 class Staging(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Preview scene state of one render."""
+    """What one preview shows, and the scene whose engine, frame and rate it is rendered with.
+
+    Attributes:
+        source: Scene the preview belongs to.
+        input: Picture the effects run over, or the width and height of a render of the lighting's surface or the viewpoint's object.
+        lighting: Surface and light of a render.
+        entries: Effects of the scene to run, in order.
+        place: Adds effects of its own after them, called with the scope of the preview, the add-on, `source` and the preview scene.
+        material: Material of the surface.
+        viewpoint: Fixed camera, a camera to look through, or an object to frame.
+        value: Whether the surface writes the shader AOV `PreviewScene.value` to read back.
+        rasters: Data and camera grids where the picture is a part of another frame.
+        time: Frame, the current one of `source` without it.
+    """
 
     source: bpy.types.Scene
     input: tuple[int, int] | NDArray[numpy.float32]
-    world: Graph | bpy.types.World
-    sun: Mapping[str, Value] | bpy.types.Light
+    lighting: PreviewLighting = PreviewLighting()
     entries: tuple[RoutedEntry, ...] = ()
     place: Callable[[ExitStack, Addon, bpy.types.Scene, bpy.types.Scene], Outcome[None]] | None = None
-    transparent: bool = True
-    surface: Option[PreviewMesh] = NOTHING
-    material: Option[bpy.types.Material] = NOTHING
+    material: bpy.types.Material | None = None
     viewpoint: CameraPose | bpy.types.Object = CameraPose.TOP
     value: bool = False
-    rasters: Option[tuple[Raster, Raster]] = NOTHING
+    rasters: tuple[Raster, Raster] | None = None
     time: SceneFrame | None = None
 
     @property
+    def pixels(self) -> NDArray[numpy.float32] | None:
+        """The picture, `None` for a render."""
+        return self.input if isinstance(self.input, numpy.ndarray) else None
+
+    @property
     def size(self) -> tuple[int, int]:
-        """Width and height of the actual input plane or rendered surface."""
-        return (source.shape[1], source.shape[0]) if isinstance(source := self.input, numpy.ndarray) else source
+        """Width and height."""
+        return (self.input.shape[1], self.input.shape[0]) if isinstance(self.input, numpy.ndarray) else self.input
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -90,9 +104,9 @@ class Staging(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 def compose_preview(addon: Addon, staging: Staging, scene: bpy.types.Scene, release: ExitStack, /, *, image_owner: Ownership[bpy.types.Image], input_key: Identifier) -> Outcome[None]:
     """Installs the input, routed entries and optional placement under the preview scene's lifetime."""
-    width, height = staging.size
+    (width, height), pixels = staging.size, staging.pixels
     greater = max(width, height)
-    rasters = staging.rasters.default_with(lambda: (raster := Raster(bounds=Rectangle(right=width / greater, top=height / greater), shape=(height, width)), raster))
+    raster = Raster(bounds=Rectangle(right=width / greater, top=height / greater), shape=(height, width))
 
     def copied(held: RoutedEntry, entry: bpy.types.SceneCompositorEffect) -> Outcome[None]:
         return (
@@ -123,15 +137,8 @@ def compose_preview(addon: Addon, staging: Staging, scene: bpy.types.Scene, rele
 
     with bpy.context.temp_override(scene=scene):
         return (
-            state_rasters(release, scene, addon.manifest.id, rasters)
-            .bind(
-                lambda _: (
-                    option
-                    .of_optional(try_downcast(numpy.ndarray, staging.input))
-                    .map(lambda pixels: build_preview_input(addon, pixels, image_owner, input_key).bind(lambda group: add_effect(scene, group, scope=release)).map(lambda _: None))
-                    .default_value(Ok(None))
-                )
-            )
+            state_rasters(release, scene, addon.manifest.id, staging.rasters or (raster, raster))
+            .bind(lambda _: Ok(None) if pixels is None else build_preview_input(addon, pixels, image_owner, input_key).bind(lambda group: add_effect(scene, group, scope=release)).map(lambda _: None))
             .bind(lambda _: accumulated(isolated(held.group).bind(lambda tree: add_effect(scene, tree, scope=release)).bind(lambda entry: copied(held, entry)) for held in staging.entries))
             .bind(lambda _: staging.place(release, addon, staging.source, scene) if staging.place is not None else Ok(None))
         )

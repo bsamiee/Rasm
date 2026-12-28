@@ -3,7 +3,7 @@
 from contextlib import closing
 import pathlib
 
-from expression import NOTHING, Option, Some
+from expression import NOTHING
 import numpy
 import OpenImageIO
 import PyOpenColorIO
@@ -21,8 +21,8 @@ from rasm.testing.outcomes import refused, settled
 # --- [FORMATS]
 
 
-@pytest.mark.parametrize("compression", [NOTHING, Some(Dwa(level=100)), Some(Dwa(level=450))], ids=("lossless", "dwa-100", "dwa-450"))
-def test_the_brightest_pixels_read_back_finite_from_half_floats(tmp_path: pathlib.Path, ocio_config: PyOpenColorIO.Config, compression: Option[Compression]) -> None:
+@pytest.mark.parametrize("compression", [None, Dwa(level=100), Dwa(level=450)], ids=("lossless", "dwa-100", "dwa-450"))
+def test_the_brightest_pixels_read_back_finite_from_half_floats(tmp_path: pathlib.Path, ocio_config: PyOpenColorIO.Config, compression: Compression | None) -> None:
     """Halves end at 65504, and quantized block transforms overshoot, so sparks turn infinite without room above them."""
     sparks = numpy.where(numpy.random.default_rng(0).random((64, 64, 3)) < 0.5, 1e6, 0.0).astype(numpy.float32)
     path = tmp_path / "sparks.exr"
@@ -107,8 +107,8 @@ def test_a_mip_level_of_a_texture_reads_its_channels_in_the_order_asked(tmp_path
         whole = native.read_image(0, 2, 0, 3, OpenImageIO.FLOAT)
         assert whole is not None, native.geterror()
 
-    level = settled(read_file(path, ocio_config, miplevel=2, channels=Some((2, 0, 2))))
+    level = settled(read_file(path, ocio_config, miplevel=2, channels=(2, 0, 2)))
     assert (level.header.width, level.header.height, level.header.channelnames) == (4, 2, ("B", "R", "B"))
     numpy.testing.assert_array_equal(level.pixels, whole[..., (2, 0, 2)])
-    refused(read_file(path, ocio_config, channels=Some((-1,))), Reason.OUTSIDE)
+    refused(read_file(path, ocio_config, channels=(-1,)), Reason.OUTSIDE)
     refused(read_file(path, ocio_config, miplevel=8), Reason.ABSENT)

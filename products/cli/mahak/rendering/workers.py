@@ -23,7 +23,7 @@ import msgspec
 import OpenImageIO
 
 from rasm.mahak.rendering.drawings import Drawing, Job, Report
-from rasm.mahak.subjects.captures import Evidence
+from rasm.mahak.subjects.sources import Evidence
 from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.windows import Window

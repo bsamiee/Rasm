@@ -26,7 +26,7 @@ from rasm.records.faults import accumulated, combined, completed, Fault, Outcome
 from rasm.records.files import atomic_write
 from rasm.records.hashes import content_hash, ContentHash, file_hash
 from rasm.textures.materials.library import MaterialLibrary
-from rasm.textures.materials.listing import Control, joined, Part, Plane, Role, SlotKind, Stage, Value
+from rasm.textures.materials.listing import Control, joined, Part, path_steps, Plane, Role, SlotKind, Stage, Value
 from rasm.textures.materials.programs import Program
 from rasm.textures.materials.texture_sets import color_config, read_plane
 
@@ -117,7 +117,7 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             match held:
                 case None:
                     return
-                case list() if any(isinstance(lane, Mapping) for lane in held):
+                case list() | tuple() if any(isinstance(lane, Mapping) for lane in held):
                     alone = msgspec.structs.replace(control, lanes=1)
                     yield from ((f"{path}[{index}]", (alone, lane)) for index, lane in enumerate(held))
                 case _:
@@ -142,7 +142,7 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                     return held
                 case [single] if control.lanes == 1:
                     return control.number(msgspec.convert(single, float))
-                case list():
+                case list() | tuple():
                     return tuple(map(control.number, msgspec.convert(held, tuple[float, ...])))
                 case _:
                     number = control.number(msgspec.convert(held, float))
@@ -158,10 +158,23 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return {path: msgspec.convert(held, Varying) for path, (_, held) in self._stated.items() if isinstance(held, Mapping) and "field" in held}
 
     @cached_property
-    def standard(self) -> Mapping[str, Value]:
-        """Every control as the presets give it, those the records inside the stage stand on included, by the paths of `values` and `varying`."""
+    def controls(self) -> Mapping[str, Control]:
+        """Every control the stage has by its path, those of the entries its document lists included."""
 
-        def given(held: tuple[Mapping[str, Value], Mapping[str, str]], row: tuple[str, tuple[Part, object]], /) -> tuple[Mapping[str, Value], Mapping[str, str]]:
+        def listed(part: Part, document: object, path: str, /) -> Iterator[tuple[str, Control]]:
+            yield from ((joined(path, control.path), control) for control in part.controls)
+            for slot in part.slots:
+                if slot.kind is SlotKind.ROWS and slot.record is not None and isinstance(rows := _descended(document, slot.path), list):
+                    for index, row in enumerate(rows):
+                        yield from listed(slot.record, row, joined(path, f"{slot.path}[{index}]"))
+
+        return dict(listed(self.stage, self.document, ""))
+
+    @cached_property
+    def standard(self) -> Mapping[str, Value]:
+        """Every control as the presets give it, those the records inside the stage stand on included, at 0 where none says anything and left out where one gives it a field. A lane that varies alone stands beside its whole."""
+
+        def given(held: tuple[Mapping[str, Value | None], Mapping[str, str]], row: tuple[str, tuple[Part, object]], /) -> tuple[Mapping[str, Value | None], Mapping[str, str]]:
             (values, bases), (path, (part, _)) = held, row
             base = self.entries[path].base or ""
             preset = part.bases.get(base)
@@ -170,20 +183,12 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             placed = {} if preset is None else {joined(path, place): name for place, name in preset.bases.items()}
             return {**values, **{joined(path, name): value for name, value in part.standard(preset).items()}}, {**bases, **placed}
 
-        start: tuple[Mapping[str, Value], Mapping[str, str]] = {}, {}
-        whole, _ = reduce(given, self._records.items(), start)
-
-        def lane(path: str, /) -> Iterator[tuple[str, Value]]:
-            control, _, index = path.removesuffix("]").rpartition("[")
-            match whole.get(path, whole.get(control)):
-                case tuple() as lanes if path not in whole:
-                    yield path, lanes[int(index)]
-                case None:
-                    return
-                case value:
-                    yield path, value
-
-        return dict(chain.from_iterable(map(lane, self._stated)))
+        start: tuple[Mapping[str, Value | None], Mapping[str, str]] = {}, {}
+        found, _ = reduce(given, self._records.items(), start)
+        usual = ((path, found.get(path, "" if control.named else control.stated((0,) * control.lanes))) for path, control in self.controls.items())
+        whole = {path: value for path, value in usual if value is not None}
+        lanes = ((path, whole.get(path.rpartition("[")[0]), path_steps(path)[-1]) for path in self._stated if path not in whole)
+        return {**whole, **{path: held[index] for path, held, index in lanes if isinstance(held, tuple) and isinstance(index, int)}}
 
     @cached_property
     def changed(self) -> frozenset[str]:
@@ -499,19 +504,18 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 def _descended(document: object, place: str, /) -> object:
     """Reads a place such as `formed[0].lots.red.share`, a name inside a list finding the entry that states it."""
 
-    def entered(held: object, step: str, /) -> object:
-        match held:
-            case Mapping():
+    def entered(held: object, step: str | int, /) -> object:
+        match held, step:
+            case Mapping(), str():
                 return held.get(step)
-            case list() if step.startswith("["):
-                index = int(step[1:-1])
-                return held[index] if index < len(held) else None
-            case list():
+            case list(), int():
+                return held[step] if step < len(held) else None
+            case list(), str():
                 return next((entry for entry in held if isinstance(entry, Mapping) and entry.get("name") == step), None)
             case _:
                 return None
 
-    return reduce(entered, re.findall(r"[^.\[\]]+|\[\d+\]", place), document)
+    return reduce(entered, path_steps(place), document)
 
 
 def _encoded(value: object, /) -> tuple[bytes, Mapping[str, Plane]]:

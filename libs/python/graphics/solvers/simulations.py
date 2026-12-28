@@ -1,7 +1,6 @@
 """Solvers that share one time, and whole frames of them that hold still while they are read."""
 
 from collections.abc import Mapping
-import ctypes
 
 from expression import Error, Ok
 import msgspec
@@ -113,14 +112,12 @@ class Simulation(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Returns:
             Frame, a fault for a time it can no longer reach, or for work that failed or was stopped.
         """
-        held = progress or Progress()
 
         def reached(_: None, /) -> Outcome[Frame]:
             frame = self.library.take("simulation_world_frame_read", self.native)
             return Error(Fault.of(Reason.ABSENT, "simulation", member="frame")) if frame is None else Ok(Frame(library=self.library, native=frame))
 
-        stated = {"time": time, "pace": pace or {}, "cancelled": ctypes.pointer(held.stopped), "share": ctypes.pointer(held.done)}
-        return self.library.call("simulation_world_advance", f"{time:g} s", self.native, **stated).bind(reached)
+        return self.library.call("simulation_world_advance", f"{time:g} s", self.native, time=time, pace=pace or {}, **(progress or Progress()).members).bind(reached)
 
     @property
     def earliest(self) -> float:

@@ -32,6 +32,9 @@ dependencies = [
     "typing-inspection",
 ]
 
+[project.optional-dependencies]
+drawn = ["rasm-bindings[metal]", "rasm-rasters[video]", "rasm-visual-effects"] # Effects the native library draws on a Mac, one of them along the motion of a clip
+
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
 [build-system]

@@ -43,6 +43,7 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
     - `positions`: Points in the chosen frame in meters, coverage in the fourth lane. It is below 0 where a texel past the border of a chart shows the surface go on
     - `charts`: Number of the chart each texel lies on or past the border of, as the mesh states it, 0 where nothing lies
     - `slots`: Material slot of each texel counted from 1, 0 where nothing lies
+    - `materials`: Material of each slot, those a modifier adds behind the object's own included
     - `mesh`: Principal curvatures in 1/m and scene openness where a reach was supplied
     - `attributes`: What is painted on the mesh by name, each plane formed when it is first asked for. Colors are in linear Rec.709 with their alpha, and it is 0 where nothing lies
     """
@@ -54,6 +55,7 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
     positions: Plane
     charts: NDArray[numpy.uint32]
     slots: NDArray[numpy.uint32]
+    materials: tuple[bpy.types.Material | None, ...]
     mesh: Plane | None = None
     attributes: Mapping[str, Plane] = MappingProxyType({})
 
@@ -324,6 +326,7 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     positions=positions,
                     charts=charts,
                     slots=slots,
+                    materials=self.materials,
                     mesh=mesh,
                     attributes=_Painted(self._paint.names, partial(self._painted, atlas)),
                 )
@@ -370,7 +373,9 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         numbers = numpy.unique(self._mesh.slots[there])[None] + numpy.uint32(1)
         lanes = _Painted(self._paint.names, lambda name: self._paint.corners(name, there))
         points = numpy.ones((*numbers.shape, 4), numpy.float32)
-        return SurfaceDomain(receiver=self.receiver, uv_map=self.uv_map, corner=_corner(tile), pitch=1.0, positions=points, charts=numpy.ones_like(numbers), slots=numbers, attributes=lanes)
+        return SurfaceDomain(
+            receiver=self.receiver, uv_map=self.uv_map, corner=_corner(tile), pitch=1.0, positions=points, charts=numpy.ones_like(numbers), slots=numbers, materials=self.materials, attributes=lanes
+        )
 
     def identity(self, tile: int, /) -> ContentHash:
         """Tells what a bake of one tile reads of the object from what it read before: the faces there with their place and slot, and what shelters them. What is painted counts through the design that follows it."""

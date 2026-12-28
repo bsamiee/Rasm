@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable
 from enum import Enum
 import functools
 from itertools import count
-from typing import Annotated, Final, Protocol, TYPE_CHECKING
+from typing import Annotated, Final, Protocol, Self, TYPE_CHECKING
 
 import bpy
 import msgspec
@@ -48,6 +48,9 @@ class Keyed(Protocol):
     @property
     def key(self) -> Identifier:
         """Name of the record among its neighbors."""
+
+    def __replace__(self, *, key: Identifier) -> Self:
+        """Returns the same record under another key."""
 
 
 class MaskOperation(Enum):
@@ -121,7 +124,7 @@ def keyed[T: Keyed](items: Iterable[T], stem: Callable[[T], Identifier], /, *, t
         used.add(key)
         return key
 
-    return tuple(item if item.key else msgspec.structs.replace(item, key=fresh(stem(item))) for item in held)
+    return tuple(item if item.key else item.__replace__(key=fresh(stem(item))) for item in held)
 
 
 def started(cover: Expr, operation: Input[MaskOperation], /) -> Expr:

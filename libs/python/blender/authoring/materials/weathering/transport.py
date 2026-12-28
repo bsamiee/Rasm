@@ -8,7 +8,7 @@ from typing import Annotated, Self, TYPE_CHECKING
 import bpy
 import msgspec.structs
 
-from rasm.materials.forming.processes import Amount, Length, Share
+from rasm.materials.forming.fields import Amount, Length, Share
 from rasm.nodes.expressions.conditions import compare, switch
 from rasm.nodes.expressions.matrices import combine_transform, invert_matrix, transform_direction
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, positive, vector_math

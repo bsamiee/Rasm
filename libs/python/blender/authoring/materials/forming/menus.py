@@ -17,7 +17,7 @@ from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
-from rasm.addons.registration.declarations import Declarations, declared_by
+from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
@@ -124,12 +124,12 @@ class ProcessMenu(msgspec.Struct, frozen=True, kw_only=True):
         processes = ((trade, Button(OperatorCall(place, {"process": f"{trade}_{name}"}), text=label(name))) for trade, group in self.processes.items() for name in group)
         mesh = (("mesh", Button(displace_formed_material)), ("mesh", Button(rain_on_object)))
         menu = Menu.grouped((*materials, *processes, *mesh), key=self.key, description="Form a material from the processes it went through", search=True)
-        return declared_by((
+        return (
             Append(target=NODE_MT_add, items=(Button(menu),), condition=_SHADER_EDITOR),
             Append(target=VIEW3D_MT_object_context_menu, items=(Button(menu),), condition=ACTIVE_OBJECT),
             Append(target=NODE_MT_context_menu, items=(Button(update),), condition=_SHADER_EDITOR),
             *_EDITS,
-        ))
+        )
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

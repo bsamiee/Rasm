@@ -158,4 +158,4 @@ difference: Final = CompositorEffect(Difference, category="Utilities", mix=Mix.R
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Difference", "ExposureContours", "MatteView", "difference", "exposure_contours", "matte_view"]
+__all__ = ["AutoGain", "Difference", "ExposureContours", "MatteView", "difference", "exposure_contours", "matte_view"]

@@ -29,7 +29,6 @@ from rasm.compositing.stacks.store import SceneStacks
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.color import display_view
-from rasm.nodes.groups.graphs import Graph
 from rasm.nodes.settings.contents import EditorSettings
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.frames import Rectangle
@@ -39,9 +38,7 @@ from rasm.records.hashes import ContentHash
 from rasm.render.compositor_effects import Enabled, move_effect
 from rasm.render.previews.compositor import RoutedEntry, Staging
 from rasm.render.previews.feeds import PreviewPriority
-from rasm.render.previews.readback import Readback
 from rasm.render.previews.scene import PreviewScene
-from rasm.render.previews.studio import PreviewLighting
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -198,33 +195,21 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
 
     def rendered(self, addon: Addon, record: Tiled, side: int, scene: bpy.types.Scene, *, scale: EffectScale = EffectScale.BROAD, crop: Option[Rectangle] = NOTHING) -> Outcome[NDArray[numpy.float32]]:
         """Renders a tiled record over the render proxy fitted (`BROAD`) or cropped 1:1 (`FINE`), or over the preview surface without a proxy."""
-        lighting = PreviewLighting()
-        config = PyOpenColorIO.GetCurrentConfig()
-        view = display_view(scene)
-        return combined(
-            self.planned_tile(addon, scene, record, self.routed(addon, scene)),
-            lighting.prepared(),
-            prepare_proxy(config, self.states[addon][IdReference.of(scene)].proxy, side, scale=scale, crop=crop),
-        ).bind(lambda plan, prepared, proxy: self.render_plan(addon, plan, side, scene, proxy, lighting, prepared[0]).bind(lambda read: self.displayed(config, view, read)))
+        proxy = prepare_proxy(PyOpenColorIO.GetCurrentConfig(), self.states[addon][IdReference.of(scene)].proxy, side, scale=scale, crop=crop)
+        return combined(self.planned_tile(addon, scene, record, self.routed(addon, scene)), proxy).bind(lambda plan, plane: self.render_plan(addon, plan, side, scene, plane, display_view(scene)))
 
-    def render_plan(self, addon: Addon, plan: TilePlan, side: int, scene: bpy.types.Scene, plane: Option[Proxy], lighting: PreviewLighting, world: Graph) -> Outcome[Readback]:
-        """Stages and renders a `TilePlan` through `self.preview`."""
+    def render_plan(self, addon: Addon, plan: TilePlan, side: int, scene: bpy.types.Scene, plane: Option[Proxy], view: DisplayView) -> Outcome[NDArray[numpy.float32]]:
+        """Renders a `TilePlan` through `self.preview`, formed by the view where no closing effect forms it."""
         staging = Staging(
             source=scene,
             input=plane.map(lambda held: held.file.pixels).default_value((side, side)),
-            world=world,
-            sun=lighting.sun,
             entries=plan.routed,
             place=partial(self.place_plan, plan, has_input=plane.is_some()),
-            surface=NOTHING if plane.is_some() else Some(lighting.surface),
-            rasters=plane.map(lambda held: (held.data, held.camera)),
+            rasters=plane.map(lambda held: (held.data, held.camera)).to_optional(),
             time=plane.map(lambda held: held.time).to_optional(),
         )
-        return self.preview.rendered(addon, staging)
-
-    def displayed(self, config: PyOpenColorIO.Config, view: DisplayView, read: Readback) -> Outcome[NDArray[numpy.float32]]:
-        """Forms readback into display space when no closing effect handles display formation."""
-        return Ok(read.plane) if self.catalog.closing is not None else read.formed(view, config).map(lambda shown: shown.plane)
+        read = self.preview.rendered(addon, staging)
+        return (read if self.catalog.closing is not None else read.bind(lambda held: held.formed(view, PyOpenColorIO.GetCurrentConfig()))).map(lambda held: held.plane)
 
     def place_plan(self, plan: TilePlan, scope: ExitStack, addon: Addon, _source: bpy.types.Scene, target: bpy.types.Scene, *, has_input: bool) -> Outcome[None]:
         """Places effects and the optional layer stack in the caller's preview lifetime."""

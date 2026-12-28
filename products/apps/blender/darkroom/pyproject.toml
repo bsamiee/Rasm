@@ -5,11 +5,11 @@ name    = "rasm-darkroom"
 version = "0.0.0"         # uv requires one and nothing reads it, `blender_manifest.toml` holds the version nx release writes
 
 dependencies = [
-    "expression",                     # Results, options, and collections of every stage and panel
-    "msgspec",                        # Records and tagged unions for stage settings, looks, and review results
-    "opencolorio",                    # Color processing, display transforms, and LUT baking
+    "expression",                      # Results, options, and collections of every stage and panel
+    "msgspec",                         # Records and tagged unions for stage settings, looks, and review results
+    "opencolorio",                     # Color processing, display transforms, and LUT baking
     "rasm-blender-addons[telemetry]",
-    "rasm-blender-compositing",
+    "rasm-blender-compositing[drawn]", # Film, video and print effects the native library draws
     "rasm-blender-datablocks",
     "rasm-blender-image-data[addon]",
     "rasm-blender-lights",
@@ -17,6 +17,6 @@ dependencies = [
     "rasm-blender-render",
     "rasm-blender-review",
     "rasm-rasters",
-    "rasm-records",                   # Fault model, field domains, and record files
+    "rasm-records",                    # Fault model, field domains, and record files
     "rasm-render-jobs",
 ]

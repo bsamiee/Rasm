@@ -14,9 +14,9 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.forms import Form
+from rasm.addons.layout.forms import Form, properties
 from rasm.addons.layout.items import Label, Layout
-from rasm.addons.layout.properties import DataPath, properties, Property
+from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator

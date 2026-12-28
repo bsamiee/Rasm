@@ -1,6 +1,7 @@
 """Pictures of a subject at any width, in any light and as a study views it, for whoever is making it."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
+import copy
 from functools import partial
 from itertools import batched, chain, product
 from pathlib import Path
@@ -9,19 +10,16 @@ from typing import Annotated, override
 
 from anyio import to_thread
 from cyclopts import Parameter
-from cyclopts.types import NonNegativeInt, PositiveFloat, PositiveInt
+from cyclopts.types import PositiveFloat
 from expression import Error, Ok
 import msgspec
 
 from rasm.cli.folders import Folders
 from rasm.mahak.rendering import workers
 from rasm.mahak.rendering.drawings import Drawing
-from rasm.mahak.rendering.settings import Machines, Sources
+from rasm.mahak.rendering.settings import formed, Machines, Selection, Sources
 from rasm.mahak.rendering.shaders import Shaders
-from rasm.mahak.rendering.surfaces import surfaced
-from rasm.mahak.subjects.captures import Evidence
-from rasm.mahak.subjects.catalog import Subject
-from rasm.mahak.subjects.surfaces import Design
+from rasm.mahak.subjects.sources import Evidence, Subject
 from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Frame, requested, Side
 from rasm.mahak.views.lights import Light
@@ -59,11 +57,15 @@ class Picture(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 
 
 class Sheet(msgspec.Struct, frozen=True, kw_only=True):
-    """A subject ready to draw, with the revision of the shader source that forms it, empty for maps."""
+    """A subject ready to draw, or one sheet of a print."""
 
     subject: str
-    revision: str
     drawing: Drawing
+
+    @property
+    def revision(self) -> str:
+        """The one of the shader source that forms it, empty for maps."""
+        return self.drawing.provenance.revision if self.drawing.files else ""
 
     def file(self, frame: Frame, seed: int, /) -> str:
         """Names a picture by its subject, view or width, light, place and revision, and by a few digits of all its pixels follow from, which tell apart two designs of one name."""
@@ -115,13 +117,9 @@ class Sheet(msgspec.Struct, frozen=True, kw_only=True):
 async def draw(
     *subjects: str,
     width: Annotated[tuple[PositiveFloat, ...], Parameter(consume_multiple=True)] = (),
-    view: Annotated[tuple[View, ...], Parameter(consume_multiple=True)] = (),
-    light: Annotated[tuple[Light, ...], Parameter(consume_multiple=True)] = (),
-    thickness: PositiveFloat | None = None,
     backdrop: PositiveFloat | None = None,
-    pixels: PositiveInt = STILL,
     output: Path = Path(),
-    seed: NonNegativeInt = 0,
+    selection: Selection | None = None,
     sources: Sources | None = None,
     machines: Machines | None = None,
     folders: Folders,
@@ -133,14 +131,10 @@ async def draw(
 
     Args:
         subjects: Presets, design JSON, rows of comparison lists, folders of maps or titles of the library.
-        width: Meters a picture spans.
-        view: Stills of a study, each at its own width, camera and lights. `sheet hand loupe microscope tilted` shows a print whole, at 10 cm, 1 cm and 1 mm, and leaning into the light.
-        light: Lights to draw in, overcast for a width and all of its own for a view when omitted.
-        thickness: Meters light from behind crosses in the substance. Without them the surface is a thin sheet.
+        width: Meters a picture taken straight above spans, in overcast light unless `--light` names others.
         backdrop: Meters from the surface to a ruled grid behind it, in light from behind.
-        pixels: Columns and rows of a drawn still.
         output: Folder the pictures go to.
-        seed: Seed of the place on the surface, which every light and revision shares.
+        selection: What is drawn.
         sources: Where a word is looked up.
         machines: What draws.
         folders: Folders drawn views are kept in.
@@ -148,7 +142,8 @@ async def draw(
     Yields:
         Every picture asked for as its subject is done, or the faults that left it undrawn.
     """
-    match subjects, (*width, *view):
+    chosen = selection or Selection()
+    match subjects, (*width, *chosen.view):
         case (), _:
             answered = await to_thread.run_sync(workers.draw, Path(), None if machines is None else machines.blender)
             for faults in (answered.error,) if isinstance(answered, Error) else ():
@@ -158,17 +153,19 @@ async def draw(
             yield Error(Fault.of(Reason.UNMET, "draw", member="--width or --view"))
             return
         case _:
-            stills = (frame for frame in requested(Side.CANDIDATE, dict.fromkeys(view), thickness=thickness) if frame.light in (light or Light) and not frame.moving)
+            lamps, taken = dict.fromkeys(chosen.light or (Light.OVERCAST,)), requested(Side.CANDIDATE, dict.fromkeys(chosen.view), thickness=chosen.thickness)
+            stills = (frame for frame in taken if frame.light in (chosen.light or Light) and not frame.moving)
             frames = (
-                *(framed(across, lamp, pixels=pixels, thickness=thickness, backdrop=backdrop) for across, lamp in product(dict.fromkeys(width), dict.fromkeys(light or (Light.OVERCAST,)))),
-                *(msgspec.structs.replace(frame, columns=pixels, rows=pixels) for frame in stills),
+                *(framed(across, lamp, pixels=chosen.pixels or STILL, thickness=chosen.thickness, backdrop=backdrop) for across, lamp in product(dict.fromkeys(width), lamps)),
+                *(copy.replace(frame, columns=chosen.pixels or frame.columns, rows=chosen.pixels or frame.rows) for frame in stills),
             )
     looked, drawing = sources or Sources(), machines or Machines()
     catalog = looked.catalog(folders.cache)
 
     def ready() -> tuple[Outcome[Sheet], ...]:
         with looked.snapshot() as library:
-            return tuple(named.bind(partial(prepared, library)) for named in chain.from_iterable(map(catalog.subjects, subjects)))
+            read = tuple(named.bind(partial(prepared, library)) for named in chain.from_iterable(map(catalog.subjects, subjects)))
+        return tuple(sheet for outcome in read for sheet in (tuple(map(Ok, outcome.ok)) if isinstance(outcome, Ok) else (outcome,)))
 
     match await drawing.opened(folders.cache):
         case Error(faults):
@@ -180,7 +177,7 @@ async def draw(
     async def pictured(sheet: Outcome[Sheet], /) -> tuple[Outcome[Picture], ...]:
         match sheet:
             case Ok(held):
-                return await held.drawn(renderer, frames, output, seed)
+                return await held.drawn(renderer, frames, output, chosen.seed)
             case Error() as refused:
                 return (refused,)
 
@@ -207,11 +204,14 @@ def framed(across: float, light: Light, /, *, pixels: int, thickness: float | No
     )
 
 
-def prepared(source: Outcome[Shaders | None], subject: Subject, /) -> Outcome[Sheet]:
-    """Forms a design from the shader source, or measures the maps of a set."""
+def prepared(library: Outcome[Shaders], subject: Subject, /) -> Outcome[tuple[Sheet, ...]]:
+    """Forms the surfaces of a subject, one for each sheet of a print, or refuses pictures, which need no drawing."""
 
-    def sheet(library: Shaders | None, /) -> Outcome[Sheet]:
-        revision = library.revision if library is not None and isinstance(subject.source, Design) else ""
-        return surfaced(subject, library).map(lambda drawing: Sheet(subject=subject.name, revision=revision, drawing=drawing))
+    def sheets(held: Evidence | Mapping[str, Drawing], /) -> Outcome[tuple[Sheet, ...]]:
+        match held:
+            case Evidence():
+                return Error(Fault.of(Reason.OUTSIDE, "draw", subject.word, member="a design or a map set"))
+            case pieces:
+                return Ok(tuple(Sheet(subject="-".join(filter(None, (subject.name, piece))), drawing=drawing) for piece, drawing in pieces.items()))
 
-    return (source if isinstance(subject.source, Design) else Ok(None)).bind(sheet)
+    return subject.source.shown(subject.name, library.map(lambda source: partial(formed, source))).bind(sheets)

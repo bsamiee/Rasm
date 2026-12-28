@@ -313,7 +313,7 @@ def picture_hash(file: Multilayer, layer: str | None = None, /) -> Outcome[Conte
             return Error(Fault.of(Reason.ABSENT, file.path, member=COMBINED))
         case found:
             views = sorted(found, key=lambda held: str(file.parts[held.part].get_string_attribute("view")))
-            return file.planes((held, combined_channels(held.channels)) for held in views).map(lambda planes: content_hash(CompletedRender, arrays=planes))
+            return file.planes(held.picked(combined_channels(held.channels)) for held in views).map(lambda planes: content_hash(CompletedRender, arrays=planes))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -9,11 +9,10 @@ from expression import Ok
 import msgspec
 
 from rasm.compositing.effects.color.exposure import LATER, later
-from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, DerivedInputs, EffectScale, Entry, ResultOverBase
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, DerivedInputs, EffectScale, LightTermEffect, ResultOverBase
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.scene_settings import Holds
-from rasm.compositing.operations.blending import Blend
-from rasm.compositing.operations.filters import denoised, filtered, ranked
+from rasm.compositing.operations.filters import blurred, denoised, gradient, ranked
 from rasm.compositing.operations.masks import LUMINANCE, luminance
 from rasm.compositing.stacks.recombination import LightGroups, Lobes, Recombined, TermFilter
 from rasm.datablocks.rna.enums import DescribedEnum
@@ -25,7 +24,7 @@ from rasm.nodes.groups.functions import node_group
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import NodeInput, PanelToggle
 from rasm.records.faults import Outcome
-from rasm.records.fields import Identifier
+from rasm.records.fields import Identifier, NonNegative, Unit
 from rasm.render.compositor_effects import COLOR_INPUT
 from rasm.render.view_layers.passes import denoising_guides, Family, PassRequest
 
@@ -87,7 +86,7 @@ class DenoisingTarget(DescribedEnum):
     LIGHT_GROUPS = auto(), "Each light group of a recombined layer"
 
 
-class Denoise(CompositorRecord, frozen=True, kw_only=True):
+class Denoise(LightTermEffect, frozen=True, kw_only=True):
     """Removes fireflies, then render noise, guided by the surfaces of the scene."""
 
     target: Input[DenoisingTarget] = DenoisingTarget.FRAME
@@ -107,6 +106,25 @@ class Denoise(CompositorRecord, frozen=True, kw_only=True):
 
         return luminance(inputs.config, inputs.color).map(targeted)
 
+    @override
+    def term_filter(self, source: Recombined, opacity: Input[Unit], luminance: NodeGroup, /) -> Outcome[TermFilter]:
+        """Filters the terms of a layer while light passes or light groups are the target."""
+        targets = menu_switch(self.target, dict.fromkeys(DenoisingTarget, 0.0))
+
+        def filtered(key: Identifier, term: Expr, family: Family | None, render: Expr, outputs: Mapping[str, str]) -> Expr:
+            """Filters one term by its own settings, or returns it as rendered while the effect targets something else."""
+            match source.recombination:
+                case Lobes():
+                    settings = getattr(self.light_passes, key)
+                    active = targets.at(MenuItem.of(DenoisingTarget.LIGHT_PASSES).name) * settings.use
+                case LightGroups():
+                    settings, active = self.light_groups, targets.at(MenuItem.of(DenoisingTarget.LIGHT_GROUPS).name)
+            level = luminance.node({COLOR_INPUT.key: term}, LUMINANCE.key)
+            clean = denoiser(term, level, *guide_passes(render, outputs, family), settings, self.fireflies)
+            return switch(active, term, mix(opacity, clean.at("noisy", bpy.types.NodeSocketColor), clean))
+
+        return Ok(filtered)
+
     @property
     @override
     def requested(self) -> PassRequest:
@@ -117,16 +135,18 @@ class Denoise(CompositorRecord, frozen=True, kw_only=True):
 class Sharpen(CompositorRecord, frozen=True, kw_only=True):
     """Raises fine contrast, easing off at hard edges so they gain no halo."""
 
-    sharpness: Annotated[Input[float], msgspec.Meta(ge=0.0, le=10.0, description="Gain of each pixel's difference from its eight neighbors", extra={"usual": (0.0, 1.5)})] = 0.3
+    sharpness: Annotated[Input[float], msgspec.Meta(ge=0.0, le=10.0, description="Gain of the detail finer than the radius", extra={"usual": (0.0, 1.5)})] = 0.3
+    radius: Annotated[Input[NonNegative], msgspec.Meta(description="Blur radius that tells detail from shape, over greater frame side", extra={"usual": (0.0005, 0.005)})] = 0.0014
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Adds the difference, held back by the step in luminance under the exposure still to come."""
-        source = inputs.color
+        """Adds the difference from a blur, held back by the step in luminance under the exposure still to come."""
+        source, frame = inputs.color, inputs.space
 
         def sharpened(level: Expr) -> Expr:
-            held = math("SUBTRACT", 1.0, inputs.input(LATER) * filtered(level, "Sobel")["Red"] * 0.25, clamp=True)
-            return vector_math("MULTIPLY_ADD", filtered(source, "Laplace"), held * self.sharpness, source)
+            step = vector_math("LENGTH", gradient(level, frame, self.radius)) * self.radius
+            held = math("SUBTRACT", 1.0, inputs.input(LATER) * step * 0.5, clamp=True)
+            return vector_math("MULTIPLY_ADD", source - blurred(source, frame.pixel_size(self.radius)), held * self.sharpness, source)
 
         return luminance(inputs.config, source).map(sharpened)
 
@@ -171,26 +191,6 @@ def guide_passes(render: Expr, outputs: Mapping[str, str], family: Family | None
     return (render.at(albedo, bpy.types.NodeSocketColor) if albedo is not None else NEUTRAL[0], render.at(normal, bpy.types.NodeSocketVector) if normal is not None else NEUTRAL[1])
 
 
-def term_filter(source: Recombined, entry: Entry[Denoise], luminance: NodeGroup, /) -> Outcome[TermFilter]:
-    """Filters the terms of a recombined layer while a Denoise effect on it targets light passes or light groups."""
-    held, opacity = entry.record, Blend().opacity if entry.blend is None else entry.blend.opacity
-    targets = menu_switch(held.target, dict.fromkeys(DenoisingTarget, 0.0))
-
-    def filtered(key: Identifier, term: Expr, family: Family | None, render: Expr, outputs: Mapping[str, str]) -> Expr:
-        """Filters one term by its own settings, or returns it as rendered while the effect targets something else."""
-        match source.recombination:
-            case Lobes():
-                settings = getattr(held.light_passes, key)
-                active = targets.at(MenuItem.of(DenoisingTarget.LIGHT_PASSES).name) * settings.use
-            case LightGroups():
-                settings, active = held.light_groups, targets.at(MenuItem.of(DenoisingTarget.LIGHT_GROUPS).name)
-        level = luminance.node({COLOR_INPUT.key: term}, LUMINANCE.key)
-        clean = denoiser(term, level, *guide_passes(render, outputs, family), settings, held.fireflies)
-        return switch(active, term, mix(opacity, clean.at("noisy", bpy.types.NodeSocketColor), clean))
-
-    return Ok(filtered)
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 denoise: Final = CompositorEffect(
@@ -200,7 +200,6 @@ denoise: Final = CompositorEffect(
     scale=EffectScale.FINE,
     synonyms=("noise reduction", "oidn", "fireflies", "grain removal", "clean", "spatial denoise"),
     holds=Holds(scene=Snapshot.of(bpy.types.Scene, {"cycles.use_denoising": False})),
-    terms=term_filter,
 )
 sharpen: Final = CompositorEffect(
     Sharpen, category="Filter", scale=EffectScale.FINE, synonyms=("sharpness", "unsharp mask", "crisp", "detail", "clarity", "laplace"), derives=(DerivedInputs(sockets=(LATER,)),), animates=later

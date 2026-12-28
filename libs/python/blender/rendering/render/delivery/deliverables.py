@@ -15,9 +15,9 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.forms import Form
+from rasm.addons.layout.forms import Form, properties
 from rasm.addons.layout.items import Content, Layout
-from rasm.addons.layout.properties import DataPath, properties
+from rasm.addons.layout.properties import DataPath
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lists import UIList
 from rasm.addons.operators.operator import Call, Operator

@@ -4,7 +4,7 @@ from contextlib import ExitStack
 from typing import Annotated, override
 
 import bpy
-from expression import Error, NOTHING, Ok, option
+from expression import Error, NOTHING, Ok
 
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator
@@ -14,11 +14,10 @@ from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT, Condition
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.materials.designs.controls import stated
-from rasm.materials.designs.definitions import Offered, offered_listing
-from rasm.materials.designs.materials import MaterialDesign, scene_unit
+from rasm.materials.designs.definitions import LIBRARY, Offered, offered_listing
+from rasm.materials.designs.materials import active_item, MaterialDesign, scene_unit
 from rasm.materials.designs.nodes import GroupNode, StageNode, TREE
 from rasm.materials.designs.trees import DesignTree
-from rasm.materials.designs.work import LIBRARY
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.names import label
 from rasm.records.transactions import commit
@@ -110,10 +109,6 @@ def _fields(context: bpy.types.Context, /) -> tuple[tuple[str, str], ...]:
 # --- [STEPS]
 
 
-def _receiver(call: Call, /) -> Outcome[bpy.types.Object]:
-    return option.of_optional(call.context.active_object).to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active object"))
-
-
 def _grown(call: Call, name: str, /) -> Outcome[DesignTree]:
     """Finds the design of the active material, or gives the active object a new material with an empty one."""
 
@@ -126,7 +121,7 @@ def _grown(call: Call, name: str, /) -> Outcome[DesignTree]:
         case Ok(DesignTree() as tree):
             return tree.editable
         case _:
-            return _receiver(call).bind(started)
+            return active_item(call.context).bind(started)
 
 
 @Operator.of(StageChoice, condition=ACTIVE_OBJECT & Offered(), invoke=Popup.dialog(), icon="ADD")
@@ -169,14 +164,14 @@ def lay_material_design(call: Call[DesignChoice]) -> Outcome[OperatorResult]:
 
         return _grown(call, shared.name).bind(follow)
 
-    found = Ok(held) if held is not None else LIBRARY[call.addon].library().bind(opened)
+    found = Ok(held) if held is not None else LIBRARY[call.addon]().bind(opened)
     return found.bind(laid).map(lambda _: Finished())
 
 
 @Operator.of(condition=ACTIVE_OBJECT & Offered(), icon="DUPLICATE")
 def vary_material_design(call: Call) -> Outcome[OperatorResult]:
     """Gives the active object a material of its own over the design it wears, to change on this object alone while the rest follows the design."""
-    return _receiver(call).bind(lambda receiver: MaterialDesign.active(call.context).bind(lambda design: design.vary(call.context, receiver))).map(lambda _: Finished())
+    return active_item(call.context).bind(lambda receiver: MaterialDesign.active(call.context).bind(lambda design: design.vary(call.context, receiver))).map(lambda _: Finished())
 
 
 @Operator.of(StageMove, icon="X")
@@ -256,7 +251,7 @@ def paint_design_picture(call: Call[FieldChoice]) -> Outcome[OperatorResult]:
             case _:
                 return Error(Fault.of(Reason.ABSENT, receiver, member="mesh to paint on"))
 
-    started = _staged(call.context, form.node).bind(lambda found: _receiver(call).bind(lambda receiver: painted(*found, receiver)))
+    started = _staged(call.context, form.node).bind(lambda found: active_item(call.context).bind(lambda receiver: painted(*found, receiver)))
     return started.bind(lambda mode: call_operator(bpy.ops.object.mode_set, {"mode": mode})).map(lambda _: Finished())
 
 

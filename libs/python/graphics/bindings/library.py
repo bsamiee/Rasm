@@ -43,6 +43,11 @@ class Progress(msgspec.Struct, frozen=True, eq=False):
         """Share of the work done, from 0 to 1."""
         return self.done.value
 
+    @property
+    def members(self) -> Mapping[str, object]:
+        """Where a library reads and writes both, by the names its calls give them."""
+        return {"cancelled": ctypes.pointer(self.stopped), "share": ctypes.pointer(self.done)}
+
     def cancel(self) -> None:
         """Leaves out the rest of the work. The call answers a `CANCELLED` fault once the GPU has let go."""
         self.stopped.value = 1
@@ -149,7 +154,7 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
         return nullcontext if self.queue is None else self.queue.pool
 
     def call(self, name: str, subject: object, /, *arguments: object, **given: object) -> Outcome[None]:
-        """Calls a function that answers with a status, whose last argument, the error, is added here.
+        """Calls a function that answers with a status, whose last argument is added here where it is an error.
 
         Args:
             name: Function by its name in the headers.
@@ -163,11 +168,11 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
         return self.records.arguments(name, given, first=len(arguments)).bind(lambda values: self._called(name, subject, *arguments, *values))
 
     def create(self, name: str, subject: object, /, *arguments: object, **given: object) -> Outcome[Handle]:
-        """Calls a function as `call` does that gives a new object before its error, released once nothing refers to the handle."""
-        kind = self.records.listing.interface.functions[name].parameters[-2].type
+        """Calls a function as `call` does that ends in a new object, before its error, released once nothing refers to the handle."""
+        *_, kind = (argument.type for argument in self.records.listing.interface.functions[name].parameters if argument.name != "error")
         handle: Handle = ctypes.POINTER(self.records.types.structure(kind))()
         values = self.records.arguments(name, given, first=len(arguments))
-        return values.bind(lambda values: self._called(name, subject, *arguments, *values, ctypes.byref(handle))).map(lambda _: self._owned(kind, handle))
+        return values.bind(lambda values: self._called(name, subject, *arguments, *values, ctypes.byref(handle))).map(lambda _: self.own(kind, handle))
 
     def take(self, name: str, /, *arguments: object) -> Handle | None:
         """Calls a function that returns an object the caller owns, released as those of `create`, or `None` where it has none to give."""
@@ -175,7 +180,7 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
         with self.pool():
             answer = self.functions[name](*arguments)
         handle = ctypes.POINTER(self.records.types.structure(kind)).from_buffer_copy(answer) if isinstance(answer, Buffer) else None
-        return self._owned(kind, handle) if handle else None
+        return self.own(kind, handle) if handle else None
 
     def read(self, name: str, /, *arguments: object) -> ctypes.Structure:
         """Calls a function that answers with a record, or with where one lies for as long as the object it belongs to lives."""
@@ -187,26 +192,28 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
             raise TypeError(name)
         return ctypes.POINTER(kind).from_buffer_copy(answer).contents if result.pointer else kind.from_buffer_copy(answer)
 
+    def own(self, kind: str, handle: Handle, /) -> Handle:
+        """Releases an object a function gave once nothing refers to its handle, as `create` and `take` do."""
+        finalize(handle, _released, self.pool, self._release(kind), ctypes.POINTER(self.records.types.structure(kind)).from_buffer_copy(handle))
+        return handle
+
     def _called(self, name: str, subject: object, /, *arguments: object) -> Outcome[None]:
         signature = self.records.listing.interface.functions[name]
-        *_, last = signature.parameters
-        error = self.records.types.native(NativeType(type=last.type, pointer=last.pointer - 1))()
+        last, described = signature.parameters[-1], self.functions.get(f"{signature.result.type}_describe")
+        error = self.records.types.native(NativeType(type=last.type, pointer=last.pointer - 1))() if last.name == "error" else None
         cases = self.records.listing.interface.cases[signature.result.type]
         with self.pool():
-            answer = self.functions[name](*arguments, ctypes.byref(error))
+            answer = self.functions[name](*arguments, *(() if error is None else (ctypes.byref(error),)))
             if answer == cases["done"]:
                 return Ok(None)
             status = next((case for case, code in cases.items() if code == answer), str(answer))
-            stated = {"function": name, "status": status, "message": f"It answered {status.replace('_', ' ')}", **(self.failure(error) if error else {})}
+            message = f"It answered {status.replace('_', ' ')}" if described is None else msgspec.convert(described(answer), bytes).decode()
+            stated = {"function": name, "status": status, "message": message, **(self.failure(error) if error else {})}
             failure = msgspec.convert(stated, NativeFailure, strict=False)
             if error and (release := self._release(last.type)) is not None:
                 release(error)
         reasons: Mapping[str, StrEnum] = {**Reason.__members__, **NativeReason.__members__}
         return Error(Fault.of(reasons.get(failure.status.upper(), Reason.FAILED), subject, failure, member=failure.control))
-
-    def _owned(self, kind: str, handle: Handle, /) -> Handle:
-        finalize(handle, _released, self.pool, self._release(kind), ctypes.POINTER(self.records.types.structure(kind)).from_buffer_copy(handle))
-        return handle
 
     def _release(self, kind: str, /) -> Callable[..., object] | None:
         """Finds the function that ends an object, as `simulation_fluid_destroy` a `simulation_fluid` and `graphics_session_close` a `graphics_session`."""

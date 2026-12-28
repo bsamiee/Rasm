@@ -3,28 +3,27 @@
 from collections.abc import Iterable, Iterator, Mapping
 import copy
 from functools import partial
-from itertools import chain, starmap
+from itertools import chain
 from pathlib import Path
 
-from expression import Error, Ok, Some
+from expression import Error, Ok
 import msgspec
 
 from rasm.mahak.comparisons.comparison import Comparison, named
 from rasm.mahak.comparisons.measurements import measured
-from rasm.mahak.comparisons.pictures import acquired
 from rasm.mahak.rendering.drawings import Drawing
+from rasm.mahak.rendering.settings import formed, Selection
 from rasm.mahak.rendering.shaders import Shaders
-from rasm.mahak.rendering.surfaces import surfaced
 from rasm.mahak.rendering.workers import drawing_code
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import Captures, Evidence
-from rasm.mahak.subjects.catalog import Catalog, owned, Subject
-from rasm.mahak.subjects.surfaces import Design, Maps
+from rasm.mahak.subjects.catalog import Catalog, owned
+from rasm.mahak.subjects.sources import Evidence, Subject
+from rasm.mahak.subjects.surfaces import Design
 from rasm.mahak.views.frames import Side
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import View
 from rasm.mahak.views.windows import planned, Window
-from rasm.records.faults import combined, completed, Fault, keyed, Outcome, Reason
+from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -51,9 +50,8 @@ class Prepared(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def lacking(self) -> tuple[str, ...]:
-        """What a complete grade will still need of both sides. A design states all of itself."""
-        sides = ((Side.CANDIDATE, self.candidate), (Side.REFERENCE, self.reference))
-        unsaid = ((side, item.source.provenance.lacking) for side, item in sides if item is not None and not isinstance(item.source, Design))
+        """What a complete grade will still need of both sides."""
+        unsaid = ((side, item.source.lacking) for side, item in ((Side.CANDIDATE, self.candidate), (Side.REFERENCE, self.reference)) if item is not None)
         return (*(f"{side} states no {', '.join(names)}" for side, names in unsaid if names), *self.comparison.lacking)
 
     @property
@@ -107,56 +105,28 @@ def opposed(catalog: Catalog, subject: Subject, word: str | None, /) -> Outcome[
     return found().bind(beside)
 
 
-def prepared(
-    candidate: Subject,
-    reference: Subject | None,
-    medium: Medium,
-    source: Outcome[Shaders | None],
-    /,
-    *,
-    study: str,
-    home: Path,
-    seed: int,
-    thickness: float | None,
-    views: frozenset[View],
-    lights: frozenset[Light],
-    pixels: int | None,
-) -> Outcome[Prepared]:
+def prepared(candidate: Subject, reference: Subject | None, medium: Medium, library: Outcome[Shaders], /, *, study: str, home: Path, selection: Selection) -> Outcome[Prepared]:
     """Reads what both sides hold and plans what is left to draw, without drawing it.
 
     Args:
         candidate: The thing under study.
         reference: What it stands beside.
         medium: What both are graded as.
-        source: The library that forms designs, or why there is none.
+        library: The library that forms designs, or why there is none.
         study: Name of the study.
         home: Folder of the study.
-        seed: Seed of every place shown.
-        thickness: Meters light from behind crosses in both, ahead of what either states.
-        views: Views to draw.
-        lights: Lights to draw.
-        pixels: Columns of a drawn still, in place of those of its view.
+        selection: What is drawn. Its thickness goes ahead of what either side states.
 
     Returns:
         Both sides, or the faults of a source that cannot be read or formed.
     """
     items = {side: item for side, item in ((Side.CANDIDATE, candidate), (Side.REFERENCE, reference)) if item is not None}
-    crossed = next((own for own in (thickness, *(item.thickness for item in items.values())) if own is not None), None)
+    crossed = next((own for own in (selection.thickness, *(item.thickness for item in items.values())) if own is not None), None)
 
-    def read(side: Side, item: Subject, /) -> Outcome[Evidence | Mapping[str, Drawing]]:
-        match item.source:
-            case Captures() as captures:
-                return acquired(side, captures)
-            case Design() as design:
-                return combined(design.pieces, source).bind(lambda pieces, library: keyed((name, surfaced(copy.replace(item, source=piece), library)) for name, piece in pieces.items()))
-            case Maps():
-                return surfaced(item, None).map(lambda drawing: {"": drawing})
-
-    def synonyms(library: Shaders | None, /) -> Iterator[str]:
+    def synonyms(source: Shaders, /) -> Iterator[str]:
         """Words people have for the finished materials either side is made of."""
         stages = chain.from_iterable(item.source.document.stages for item in items.values() if isinstance(item.source, Design))
-        names = frozenset(str(stage["chain"]) for stage in stages if "chain" in stage)
-        return (word for name in names if library is not None and name in library.finished for word in library.finished[name].synonyms)
+        return chain.from_iterable(source.finished[name].synonyms for name in frozenset(str(stage.get("chain")) for stage in stages) & source.finished.keys())
 
     def held(sources: tuple[Evidence | Mapping[str, Drawing], ...], /) -> Outcome[Prepared]:
         captured = {side: own for side, own in zip(items, sources, strict=True) if isinstance(own, Evidence)}
@@ -167,13 +137,13 @@ def prepared(
             spans = tuple(other.bounds for other in (drawing, *beside) if other.bounds is not None)
             shown = planned(
                 side,
-                tuple(view for view in medium.views if view in views),
-                seed,
-                lights=lights,
+                tuple(view for view in medium.views if view in (selection.view or View)),
+                selection.seed,
+                lights=frozenset(selection.light or Light),
                 bounds=(min(wide for wide, _ in spans), min(high for _, high in spans)) if spans else None,
                 texel=max(other.texel for other in (drawing, *beside)) if beside else 0.0,
                 thickness=crossed,
-                pixels=pixels,
+                pixels=selection.pixels,
                 opposite=tuple(frame for evidence in captured.values() for frame, _ in evidence.frames),
                 piece=(at, len(surfaces[side])),
             )
@@ -197,24 +167,15 @@ def prepared(
             medium=medium,
             study=study,
             home=str(home),
-            seed=seed,
-            families=frozenset[str]().union(*(item.families for item in items.values()), source.map(synonyms).default_value(())),
+            seed=selection.seed,
+            families=frozenset[str]().union(*(item.families for item in items.values()), library.map(synonyms).default_value(())),
             thickness=crossed,
             anchor=candidate.anchor,
             missing=candidate.missing,
         )
         return stated.assembled({side: captured[side] if side in captured else Evidence.joined(foreseen[side]) for side in items}).map(
-            lambda comparison: Prepared(candidate=candidate, reference=reference, comparison=comparison, captured=captured, drawings=drawings, kept=_kept(comparison, captured))
+            lambda comparison: Prepared(candidate=candidate, reference=reference, comparison=comparison, captured=captured, drawings=drawings)
         )
 
-    return completed(starmap(read, items.items())).bind(held)
-
-
-def _kept(comparison: Comparison, captured: Mapping[Side, Evidence], /) -> Comparison | None:
-    """The account a study holds of a comparison where that shows all that is planned, under the names and the files of today."""
-    match Comparison.account(comparison.folder).found():
-        case Ok(Some(kept)) if {frame.file for frame in comparison.frames if not frame.crop} <= kept.pictures.keys():
-            rasters = {**kept.rasters, **{source: file for evidence in captured.values() for source, file in evidence.rasters.items()}}
-            return copy.replace(kept, subject=comparison.subject, word=comparison.word, home=comparison.home, rasters=rasters)
-        case _:
-            return None
+    form = library.map(lambda source: partial(formed, source))
+    return completed(item.source.shown(item.name, form) for item in items.values()).bind(held)

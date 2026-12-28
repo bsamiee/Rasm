@@ -5,7 +5,7 @@ from typing import Final
 from rasm.compositing.effects.camera.flares import lens_flare, light_rays
 from rasm.compositing.effects.camera.glare import aperture_diffraction, bloom, ghosts, glare, streaks
 from rasm.compositing.effects.camera.glass import glass, raindrops
-from rasm.compositing.effects.camera.lens import chromatic_aberration, defocus, lens_distortion, vignette
+from rasm.compositing.effects.camera.lens import defocus, lens_distortion, vignette
 from rasm.compositing.effects.camera.sensor_noise import sensor_noise
 from rasm.compositing.effects.catalog import Phase
 from rasm.compositing.effects.color.cdl import cdl
@@ -71,7 +71,6 @@ effect_chain: Final = EffectChain(
                 polar_coordinates,
                 panorama,
                 lens_distortion,
-                chromatic_aberration,
                 sharpen,
                 bloom,
                 glare,

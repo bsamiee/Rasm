@@ -65,10 +65,9 @@ class Style(Enum):
     })
     PREVIOUS = MappingProxyType({})
 
-    @property
-    def settings(self) -> Mapping[str, Value]:
-        """RNA writes applied to one viewport's shading."""
-        return {f"shading.{member}": value for member, value in self.value.items()}
+    def __init__(self, shading: Mapping[str, Value]) -> None:
+        """Addresses each shading setting from the 3D View."""
+        self.settings = {f"shading.{member}": value for member, value in shading.items()}
 
 
 class Styled(bpy.types.PropertyGroup):

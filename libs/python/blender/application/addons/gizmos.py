@@ -20,7 +20,7 @@ from rasm.addons.keymaps import Location, nesting
 from rasm.addons.layout.properties import DataPath, Finder
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.calls import OperatorCall
-from rasm.addons.operators.gestures import Press, Travel
+from rasm.addons.operators.modal import Press, Travel
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by, Keyed
 from rasm.addons.theme import display_color, Metrics, Shade, Theme
@@ -211,7 +211,13 @@ class Gizmo[S](msgspec.Struct, frozen=True, kw_only=True):
 
     @staticmethod
     def point[T](
-        target: TargetHandler[T, tuple[float, ...]], /, *, size: float, origin: Callable[[T], tuple[float, float]] | None = None, style: Literal["RING_2D", "CROSS_2D"] = "RING_2D", snap: bool = False
+        target: TargetHandler[T, tuple[float, ...]],
+        /,
+        *,
+        size: float = 0.2,
+        origin: Callable[[T], tuple[float, float]] | None = None,
+        style: Literal["RING_2D", "CROSS_2D"] = "RING_2D",
+        snap: bool = False,
     ) -> "Gizmo[T]":
         """Returns a handle dragging a world point, or a pixel offset from the `origin` of a 2D editor."""
         world = origin is None

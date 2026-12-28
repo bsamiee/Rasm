@@ -76,7 +76,11 @@ class FilmGrain(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Multiplies light by a lognormal factor of mean 1, read from a tile of normal scores that moves with every new pattern."""
+        """Multiplies light by a lognormal factor of mean 1, read from a tile of normal scores that moves with every new pattern.
+
+        Returns:
+            The picture with its grain. A pixel wider than a grain averages several, so there the grain is weaker.
+        """
         phase = vector_math("FRACTION", self.pattern.offset(stream(FilmGrain)))
         own, shared = math("SQRT", self.color), math("SQRT", math("SUBTRACT", 1.0, self.color))
 
@@ -84,9 +88,11 @@ class FilmGrain(CompositorRecord, frozen=True, kw_only=True):
             plane, key, name, extent = field
             image = image_texture(GeneratedImage(ownership=TILES, content=key, name=name, pixels=lambda: Ok(Some(plane)), settings=ImageSettings(colorspace=space, alpha_mode="CHANNEL_PACKED")))
             place = vector_math("MULTIPLY_ADD", vector_math("SCALE", phase, extent), (1.0, 1.0, 0.0), inputs.space.point)
-            scores = tiled(image, place, math("DIVIDE", plane.shape[1], extent), correlated(plane))
+            density = math("DIVIDE", plane.shape[1], extent)
+            scores = tiled(image, place, density, correlated(plane))
             normal = vector_math("MULTIPLY_ADD", scores, own, scores["Alpha"] * shared)
-            return vector_math("POWER", (numpy.e,) * 3, vector_math("MULTIPLY_ADD", normal, self.strength, math("MULTIPLY", self.strength, self.strength) * -0.5))
+            strength = math("MULTIPLY", self.strength, math("MAXIMUM", density / inputs.space.greater, 1.0) ** -fading(plane))
+            return vector_math("POWER", (numpy.e,) * 3, vector_math("MULTIPLY_ADD", normal, strength, strength * strength * -0.5))
 
         return combined(luminance(inputs.config, inputs.color), combined(self.field(inputs), space_item(inputs.config, PyOpenColorIO.ROLE_DATA)).map(developed)).map(
             lambda level, factor: mix(self.tones.share(level), inputs.color, factor, blend="MULTIPLY")
@@ -104,7 +110,7 @@ class FilmGrain(CompositorRecord, frozen=True, kw_only=True):
                     TILES
                     .find(inputs.namespace, content=key)
                     .map(lambda image: read_image(image, inputs.config).map(lambda file: file.pixels))
-                    .default_with(lambda: read_file(Path(bpy.path.abspath(path)), inputs.config, colorspace=Some(PyOpenColorIO.ROLE_DATA)).map(lambda file: scanned_field(file.pixels)))
+                    .default_with(lambda: read_file(Path(bpy.path.abspath(path)), inputs.config, colorspace=PyOpenColorIO.ROLE_DATA).map(lambda file: scanned_field(file.pixels)))
                 )
                 return scores.map(lambda plane: (plane, key, f"Film Grain {Path(path).name}", self.scan_width))
 
@@ -116,6 +122,14 @@ def scanned_field(plane: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
     """Normal scores of a scan, its channels beside their mean."""
     color = plane[..., (0, 1, 2) if plane.shape[2] >= 3 else (0, 0, 0)]
     return normal_scores(numpy.dstack((color, color.mean(axis=2, dtype=numpy.float64))))
+
+
+def fading(plane: NDArray[numpy.float32], /) -> float:
+    """Power by which the deviation of a tile falls with the side of the squares it is averaged over, read from squares of 4 by 4."""
+    side = 4
+    height, width = (extent // side for extent in plane.shape[:2])
+    squares = plane[: height * side, : width * side].reshape(height, side, width, side, -1).mean(axis=(1, 3), dtype=numpy.float64)
+    return float(numpy.log(plane.std(dtype=numpy.float64) / squares.std()) / numpy.log(side))
 
 
 @cache

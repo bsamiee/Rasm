@@ -255,4 +255,4 @@ def qualifier_mask(measured: Annotated[Expr, bpy.types.NodeSocketVector], qualif
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Mask", "MaskOutline", "MaskSource", "MatteChannel", "TrackMatte", "centered_stroke", "edge", "grayscale", "luminance", "stroke_field"]
+__all__ = ["Mask", "MaskOutline", "MaskShape", "MaskSource", "MatteChannel", "TrackMatte", "centered_stroke", "edge", "grayscale", "luminance", "stroke_field"]

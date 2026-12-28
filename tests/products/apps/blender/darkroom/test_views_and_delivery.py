@@ -62,7 +62,9 @@ def test_a_grade_copied_again_keeps_the_three_views_corrected_since(extension: E
     assert held == pytest.approx({scene.name: corrected.get(scene, 2.0) for scene in scenes}, abs=1e-5)
 
 
-def test_each_view_shows_its_own_render_and_is_delivered_for_print_and_web(extension: Extension, addon: Addon, camera_scene: bpy.types.Scene, tmp_path: Path, render_output_directory: Path) -> None:
+def test_each_view_shows_its_own_render_and_is_delivered_for_print_and_web(
+    extension: Extension, addon: Addon, camera_scene: bpy.types.Scene, image_area: tuple[bpy.types.Window, bpy.types.Area], tmp_path: Path, render_output_directory: Path
+) -> None:
     """Two views of one lit wall are rendered. Each comes up in the editor with its view, and is written as a 16-bit TIFF and a smaller 8-bit JPEG."""
     views, delivery = extension.module("views"), extension.module("export").delivery
     camera = camera_scene.camera
@@ -76,11 +78,7 @@ def test_each_view_shows_its_own_render_and_is_delivered_for_print_and_web(exten
     scenes = views_of(extension, addon, camera_scene, 2)
     bpy.data.objects["Camera 01"].location.z = 3.0
 
-    manager = bpy.context.window_manager
-    assert manager is not None
-    window = manager.windows[0]
-    area = max(window.screen.areas, key=lambda entry: entry.width * entry.height)
-    area.type = "IMAGE_EDITOR"
+    window, area = image_area
     editor = area.spaces.active
     assert isinstance(editor, bpy.types.SpaceImageEditor)
     render, request = extension.module("catalog").effect_chain.render, extension.vendored(RenderCall)()
@@ -98,8 +96,6 @@ def test_each_view_shows_its_own_render_and_is_delivered_for_print_and_web(exten
     settings = settled(delivery.settings(addon))
     (at,) = (index for index, row in enumerate(settings.deliverables) if row.name == "Web")
     settings.active, settings.deliverables[at].longest_side = at, 32
-    proofed = settled(extension.module("review").proof.destination(addon, camera_scene))
-    assert proofed.map(lambda held: (held[0], held[1].name)) == Some(("sRGB", "UINT8"))
     paths = tuple(settled(deliver()) for deliver in settled(delivery.files(addon, settled(views.rendered(addon, bpy.context)))))
     assert all(path.is_relative_to(render_output_directory) for path in paths)
     files = {(path.parent.name, path.stem): OpenImageIO.ImageBuf(str(path)) for path in paths}

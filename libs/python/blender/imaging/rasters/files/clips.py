@@ -135,26 +135,28 @@ class Part(msgspec.Struct, frozen=True, kw_only=True):
 # --- [WRITING]
 
 
-def write_clips(paths: Sequence[pathlib.Path], size: tuple[int, int], rate: float, pictures: Iterable[Outcome[Sequence[NDArray[numpy.uint8]]]], /) -> Outcome[tuple[pathlib.Path, ...]]:
+def write_clips(
+    paths: Sequence[pathlib.Path], size: tuple[int, int], rate: float, pictures: Iterable[Outcome[Sequence[NDArray[numpy.uint8]]]], /, *, pixel_shape: float = 1.0
+) -> Outcome[tuple[pathlib.Path, ...]]:
     """Writes clips of one size and rate side by side, each picture at once, so nothing but the last is held.
 
     Pictures are eight-bit RGB codes for an sRGB display, upright rows of columns and channels, and come in the order
     of the paths. Every code is kept as it is, by FFV1 in a Matroska file tagged as sRGB, so `Clip.frames` gives back
     the same. `rate` is in pictures a second, kept as the nearest fraction over 1001 or less, as broadcast states
-    30000 / 1001.
+    30000 / 1001. A player widens or narrows pictures until their pixels stand `pixel_shape` wide over high, kept alike.
 
     Returns:
         The paths, the first fault among the pictures, `ABSENT` without a picture, or an `UNWRITABLE` fault. Clips begun before a fault stay cut short.
     """
     width, height = size
-    exact = Fraction(rate).limit_denominator(1001)
+    exact, shape = (Fraction(value).limit_denominator(1001) for value in (rate, pixel_shape))
     primaries, transfer, matrix = int(Colorspace.ITU709), 13, 0
 
     def opened(path: pathlib.Path, files: ExitStack, /) -> tuple[av.container.OutputContainer, av.VideoStream]:
         container = files.enter_context(av.open(path, "w", format="matroska"))
         stream = container.add_stream("ffv1", rate=exact, options={"level": "3", "coder": "range_tab", "context": "1", "slices": "24", "slicecrc": "1"})
         codec = stream.cctx
-        codec.width, codec.height, codec.pix_fmt, codec.gop_size, codec.thread_type = width, height, "bgr0", 1, "AUTO"
+        codec.width, codec.height, codec.pix_fmt, codec.gop_size, codec.thread_type, codec.sample_aspect_ratio = width, height, "bgr0", 1, "AUTO", shape
         codec.color_primaries, codec.color_trc, codec.colorspace, codec.color_range = primaries, transfer, matrix, int(ColorRange.JPEG)
         return container, stream
 

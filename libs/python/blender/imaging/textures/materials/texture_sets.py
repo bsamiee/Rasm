@@ -8,7 +8,7 @@ import re
 from types import MappingProxyType
 from typing import Final, Self
 
-from expression import Error, Ok, Some
+from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -379,7 +379,7 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             Properties at the density of the least detailed file, on the UV layer the set states or on none. An area of it repeats along no edge it was cut at.
         """
         span, part, heights = self.covered(area), self.window(area), self._heights
-        fields = dict(chain.from_iterable(texts.items() for texts in reversed(self.fields.values())))
+        fields = dict(chain.from_iterable(texts.items() for texts in reversed(tuple(self.fields.values()))))
 
         def raised(planes: Mapping[str, Plane], /) -> dict[str, Plane]:
             if "height" not in planes or (heights is not None and depth is None):
@@ -557,10 +557,8 @@ def read_plane(path: Path, /, *, color: bool) -> Outcome[Plane]:
     """Reads an image as a plane, converted to linear Rec.709 where it holds a color and as stored where it holds data."""
     config = color_config()
     if not color:
-        return read_file(path, config, colorspace=Some(PyOpenColorIO.ROLE_DATA)).map(lambda image: image.pixels)
-    options = OpenImageIO.ImageSpec()
-    options.attribute("oiio:UnassociatedAlpha", 1)
-    return read_file(path, config, options=Some(options)).bind(
+        return read_file(path, config, colorspace=PyOpenColorIO.ROLE_DATA).map(lambda image: image.pixels)
+    return read_file(path, config, straight=True).bind(
         lambda image: space_processor(config, image.colorspace, "lin_rec709").map(lambda cpu: image.transformed(cpu, "lin_rec709", straight=True).pixels)
     )
 

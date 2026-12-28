@@ -244,7 +244,7 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
 
         def filed(file: PictureFile) -> Outcome[Frame]:
-            pixels = combined(read_file(file.path, config, colorspace=Some(file.space)), captured_scene_source(config, file.space))
+            pixels = combined(read_file(file.path, config, colorspace=file.space), captured_scene_source(config, file.space))
             linear = pixels.bind(lambda held, encoding: converted_image(config, source.working, held, source=encoding))
             return linear.bind(lambda held: framed(held, None, None, file.path))
 

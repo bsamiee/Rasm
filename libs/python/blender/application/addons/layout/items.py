@@ -10,6 +10,7 @@ from expression import Error, Ok, Option, Some
 from expression.extra.result import catch
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.text import visual_order
 from rasm.addons.icons import Icon, icon_declarations, IconKeywords, LayoutIcon
 from rasm.addons.operators.operator import documented, Draw
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
@@ -149,7 +150,7 @@ class Layout:
 
 @dataclass(frozen=True, slots=True)
 class Label:
-    """Text wrapped to the region's width, or a text or lines read each redraw and drawn untranslated.
+    """Text wrapped to the region's width, or a text or lines read each redraw and drawn untranslated, in any script.
 
     A line can name a built-in icon of its own. `url` opens a web page from the text, and `markdown` draws headers, lists, emphasis, code and links.
     """
@@ -177,7 +178,8 @@ class Label:
         read = self.text if isinstance(self.text, str) else self.text(addon, context)
         translate = isinstance(self.text, str) if self.translate is None else self.translate
         for line in (read,) if isinstance(read, str) else read:
-            text, symbol = (line, icon.keywords(layout, context)) if isinstance(line, str) else (line[0], IconKeywords(icon=line[1]))
+            words, symbol = (line, icon.keywords(layout, context)) if isinstance(line, str) else (line[0], IconKeywords(icon=line[1]))
+            text = words if translate else visual_order(words)
             if self.url is not None:
                 layout.link(url=self.url if isinstance(self.url, str) else self.url(addon, context), text=text, text_ctxt=self.text_ctxt, translate=translate, **symbol)
             elif self.markdown:

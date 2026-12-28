@@ -1,4 +1,4 @@
-"""What a lens does to a picture: blur away from focus, distortion with ST map export, color fringes, and darkening toward the corners."""
+"""What a lens does to a picture: blur away from focus, distortion and color fringes with ST map export, and darkening toward the corners."""
 
 from enum import auto
 from functools import partial
@@ -17,14 +17,14 @@ from rasm.addons.operators.files import SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.compositing.color.working_space import SceneColor
-from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix, Start, stated
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.scene_settings import Holds
-from rasm.compositing.operations.coordinates import Border, extended, shorter
+from rasm.compositing.operations.coordinates import Border, shorter, WarpSampling
 from rasm.compositing.operations.filters import blurred, bokeh_blurred, iris_convolved
 from rasm.compositing.operations.masks import edge, MaskOutline
-from rasm.compositing.operations.optics import chief_ray, confusion, Iris, lens_mapped
+from rasm.compositing.operations.optics import chief_ray, confusion, dispersed, Iris, lens_mapped
 from rasm.compositing.operations.shapes import box, ellipse, turned
 from rasm.compositing.panels.effect_commands import EffectForm
 from rasm.datablocks.rna.enums import DescribedEnum
@@ -36,7 +36,6 @@ from rasm.nodes.expressions.textures import MapRange
 from rasm.nodes.expressions.values import combine_color, Component, Expr, Input, math, mix, set_alpha, vector_math
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.arithmetic import ARRAYS
 from rasm.rasters.camera.lenses import Radial
 from rasm.rasters.files.formats import Storage
@@ -144,77 +143,49 @@ class DistortionDirection(DescribedEnum):
 
 
 class LensDistortion(CompositorRecord, frozen=True, kw_only=True):
-    """Barrel or pincushion bending of straight lines, exact in both directions."""
+    """What a lens does to straight lines and to colors, exact in both directions."""
 
     distortion: Annotated[Input[Coefficient], msgspec.Meta(description="Barrel above zero, pincushion below", extra={"usual": (-0.15, 0.15)})] = 0.05
+    dispersion: Annotated[Input[NonNegative], msgspec.Meta(description="Lateral fringe, the spread in image height from red to blue", extra={"usual": (0.0, 0.15)})] = 0.0
+    axial: Annotated[Input[NonNegative], msgspec.Meta(description="Axial fringe, the blur radius of blue over greater frame side. Red blurs by half and green stays sharp")] = 0.0
     fit: Annotated[Input[bool], msgspec.Meta(description="Scale a barrel so the frame's corners stay filled")] = False
     direction: Input[DistortionDirection] = DistortionDirection.DISTORT
-    extension: Annotated[Input[Border], msgspec.Meta(description="What lies past the edges of the picture")] = Border.BLACK
+    sampling: WarpSampling = WarpSampling(extension_x=Border.BLACK, extension_y=Border.BLACK, interpolation="Bilinear")
+    iris: Annotated[Iris, msgspec.Meta(description="Iris whose outline the axial fringe takes")] = Iris()
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Samples the picture through the lens map or its inverse."""
+        """Samples the picture through the lens map or its inverse, once or for each color, then blurs red and blue through the iris."""
         frame = inputs.space
         distortion, fit = (inputs.input(item_key(field)) for field in (LensDistortion.distortion, LensDistortion.fit))
         lens = Radial.fitted(distortion, fit, shorter(frame.extent), array_api, aspect=1.0)
-        positions = menu_switch(self.direction, {DistortionDirection.DISTORT: lens_mapped(frame, lens.to_rectilinear), DistortionDirection.UNDISTORT: lens_mapped(frame, lens.to_lens)})
-        return Ok(extended(inputs.color, frame.covered(positions), self.extension, clipped=False))
 
-    def st_map(self, camera: Raster) -> Outcome[StMap]:
-        """Source position of every pixel of a camera frame, for a compositor that warps by ST map, refused while a control is an expression."""
-        match self:
-            case LensDistortion(distortion=int() | float() as distortion, fit=bool(fit), extension=Border(extension)):
-                pass
-            case _:
-                return Error(Fault.of(Reason.OUTSIDE, LensDistortion, self, member="stated values"))
-        bounds, size = camera.bounds, (camera.shape[1], camera.shape[0])
-        aspect = (bounds.right - bounds.left) / (bounds.top - bounds.bottom)
-        lens = Radial.fitted(numpy.asarray(distortion), float(fit), min(aspect, 1.0) / max(aspect, 1.0), ARRAYS, aspect=aspect)
-        forward = lens.to_rectilinear if self.direction is DistortionDirection.DISTORT else lens.to_lens
+        def seen(color: Input[float]) -> Expr:
+            bent = msgspec.structs.replace(lens, distortion=distortion - math("MULTIPLY", self.dispersion, color) * 0.25)
+            return menu_switch(self.direction, {DistortionDirection.DISTORT: lens_mapped(frame, bent.to_rectilinear), DistortionDirection.UNDISTORT: lens_mapped(frame, bent.to_lens)})
 
-        def mapping(points: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-            return numpy.stack(forward((points[..., 0], points[..., 1], points[..., 2]), ARRAYS), axis=-1)
-
-        return Ok(StMap.bake(*size, mapping, (extension.wrap, extension.wrap), source_size=size))
-
-
-# --- [ABERRATION]
-
-
-class ChromaticAberration(CompositorRecord, frozen=True, kw_only=True):
-    """Color fringes of a lens: colors landing at different heights in the frame, and focusing at different depths."""
-
-    dispersion: Annotated[Input[NonNegative], msgspec.Meta(description="Lateral fringe, the spread in image height from red to blue", extra={"usual": (0.0, 0.15)})] = 0.05
-    axial: Annotated[Input[NonNegative], msgspec.Meta(description="Axial fringe, the blur radius of blue over greater frame side. Red blurs by half and green stays sharp")] = 0.0
-    extension: Annotated[Input[Border], msgspec.Meta(description="What lies past the edges of the picture")] = Border.CLAMP
-    iris: Iris = Iris()
-    samples: Annotated[int, Fixed, msgspec.Meta(ge=2, description="Wavelengths summed from red to blue")] = 8
-
-    @property
-    def spectrum(self) -> tuple[tuple[float, tuple[float, ...]], ...]:
-        """Distortion per unit of dispersion at each sample, with its share of red, green and blue."""
-        across = 2.0 * (numpy.arange(self.samples, dtype=numpy.float64) + 0.5) / self.samples - 1.0
-        weights = numpy.stack((numpy.maximum(-across, 0.0), 1.0 - numpy.abs(across), numpy.maximum(across, 0.0)), axis=-1)
-        return tuple((float(coefficient), tuple(map(float, channels))) for coefficient, channels in zip(-0.25 * across, weights / weights.sum(axis=0), strict=True))
-
-    @override
-    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Sums the picture bent for each wavelength, then blurs red and blue through the iris."""
-        frame = inputs.space
-
-        def bent(factor: float) -> Expr:
-            lens = Radial(distortion=math("MULTIPLY", self.dispersion, factor), scale=1.0, aspect=1.0)
-            return extended(inputs.color, frame.covered(lens_mapped(frame, lens.to_rectilinear)), self.extension, clipped=False)
-
-        samples = tuple((bent(factor), weight) for factor, weight in self.spectrum)
-        (first, *colors), (alpha, *alphas) = (vector_math("MULTIPLY", sample, weight) for sample, weight in samples), (sample["Alpha"] / self.samples for sample, _ in samples)
-        lateral, bokeh = set_alpha(sum(colors, first), sum(alphas, alpha)), self.iris.image()
+        whole = self.sampling.read(inputs.color, frame.covered(seen(0.0)))
+        lateral = switch(math("GREATER_THAN", self.dispersion, 0.0), whole, dispersed(inputs.color, seen, frame, self.sampling))
+        bokeh = self.iris.image()
 
         def unfocused(channel: Component, share: float) -> Expr:
             return iris_convolved(lateral[channel], bokeh, frame.pixels(math("MULTIPLY", self.axial, share)))[channel]
 
         fringed = combine_color(unfocused("Red", 0.5), lateral["Green"], unfocused("Blue", 1.0), lateral["Alpha"])
         return Ok(switch(math("GREATER_THAN", self.axial, 0.0), lateral, fringed))
+
+    def st_map(self, camera: Raster) -> Outcome[StMap]:
+        """Source position of every pixel of a camera frame, for a compositor that warps by ST map. It holds the distortion alone, as each color would need a map of its own."""
+        distortion, borders = stated(self.distortion), (stated(self.sampling.extension_x).wrap, stated(self.sampling.extension_y).wrap)
+        bounds, size = camera.bounds, (camera.shape[1], camera.shape[0])
+        aspect = (bounds.right - bounds.left) / (bounds.top - bounds.bottom)
+        lens = Radial.fitted(numpy.asarray(distortion), float(stated(self.fit)), min(aspect, 1.0) / max(aspect, 1.0), ARRAYS, aspect=aspect)
+        forward = lens.to_rectilinear if self.direction is DistortionDirection.DISTORT else lens.to_lens
+
+        def mapping(points: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+            return numpy.stack(forward((points[..., 0], points[..., 1], points[..., 2]), ARRAYS), axis=-1)
+
+        return Ok(StMap.bake(*size, mapping, borders, source_size=size))
 
 
 # --- [VIGNETTE]
@@ -288,7 +259,7 @@ def match_camera_iris(call: Call[EffectForm]) -> Outcome[OperatorResult]:
 
 
 def export_st_map(call: Call[EffectForm]) -> Outcome[Finished]:
-    """Write the lens map as a float OpenEXR image for other compositors."""
+    """Write the distortion, without its color fringes, as a float OpenEXR image for other compositors."""
 
     def written(lens: LensDistortion, camera: Raster) -> Outcome[Finished]:
         def saved(found: StMap) -> Outcome[Finished]:
@@ -298,7 +269,7 @@ def export_st_map(call: Call[EffectForm]) -> Outcome[Finished]:
         return lens.st_map(camera).bind(saved)
 
     def exported(scene: bpy.types.Scene) -> Outcome[Finished]:
-        lens = EffectForm.placed(call, lens_distortion).bind(PlacedEffect.read).map(lambda held: held.record)
+        lens = EffectForm.placed(call, lens_distortion).bind(lambda placed: placed.read()).map(lambda held: held.record)
         whole = msgspec.structs.replace(Framing.of(scene.render), extent=Whole()).rendered()
         return combined(lens, whole.map(lambda framing: framing.rasters(framing)[1])).bind(written)
 
@@ -320,11 +291,17 @@ lens_distortion: Final = CompositorEffect(
     category="Camera & Lens",
     mix=Mix.RESULT,
     synonyms=("barrel", "pincushion", "undistort", "st map", "fisheye"),
+    starts=(
+        Start(
+            name="Chromatic Aberration",
+            record=LensDistortion(distortion=0.0, dispersion=0.05, sampling=WarpSampling(interpolation="Bilinear")),
+            synonyms=("color fringe", "purple fringe", "dispersion", "ca", "rgb split"),
+        ),
+    ),
     registers=(Operator(form=EffectForm, run=export_st_map, invoke=SaveFile[EffectForm](extensions=lambda _: (".exr",)), options=frozenset()),),
 )
-chromatic_aberration: Final = CompositorEffect(ChromaticAberration, category="Camera & Lens", mix=Mix.RESULT, synonyms=("color fringe", "purple fringe", "dispersion", "ca", "rgb split"))
 vignette: Final = CompositorEffect(Vignette, category="Camera & Lens", synonyms=("dark corners", "edge falloff", "vignetting", "light falloff"))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ChromaticAberration", "Defocus", "DistortionDirection", "FocusMode", "LensDistortion", "Vignette", "VignetteFalloff", "chromatic_aberration", "defocus", "lens_distortion", "vignette"]
+__all__ = ["Defocus", "DistortionDirection", "FocusMode", "LensDistortion", "Vignette", "VignetteFalloff", "defocus", "lens_distortion", "vignette"]

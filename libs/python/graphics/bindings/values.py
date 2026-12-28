@@ -4,6 +4,7 @@ from collections.abc import Buffer, Callable, Iterable, Mapping
 import ctypes
 from functools import cache, cached_property, partial, reduce
 from itertools import chain, groupby, starmap, takewhile
+import math
 from pathlib import Path
 import re
 from types import MappingProxyType
@@ -57,7 +58,7 @@ class _Types(msgspec.Struct, frozen=True, eq=False):
 
     structure: Callable[[str], type[ctypes.Structure]]
     native: Callable[[NativeType], "type[ctypes._CDataType]"]
-    function: Callable[[Signature], Callable[[object], Callable[..., object]]]
+    function: Callable[[Signature], "type[ctypes._CFunctionType]"]
 
 
 class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
@@ -92,7 +93,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             Arguments in the function's order, or a fault for each name it does not have, each it lacks and each value it does not take.
         """
         stated = self.listing.interface.functions[function].parameters
-        answers = sum(1 for _ in takewhile(lambda parameter: parameter.pointer > 1, reversed(stated)))
+        answers = sum(1 for _ in takewhile(lambda parameter: parameter.pointer > 1 and parameter.name not in given, reversed(stated)))
         parameters = {parameter.name: Field(name=parameter.name, type=parameter.type, pointer=parameter.pointer) for parameter in stated[first : len(stated) - answers]}
 
         def built(name: str, parameter: Field, /) -> Outcome[object]:
@@ -107,9 +108,9 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Builds a record from values by member, which keeps the records its pointers reach.
 
         A value is a number, a sequence of lanes, the name of a case, a mapping for a record or the name of
-        its preset, a sequence of those for a list, or a `Native`. A list sets the count its record holds
-        beside it. Text at `base` names the preset the rest starts from, the first of the record where none
-        is named, and `None` there starts from none.
+        its preset, a sequence of those for a list, an array for a pointer, whose memory the library reads or
+        fills, or a `Native`. A list sets the count its record holds beside it. Text at `base` names the preset
+        the rest starts from, the first of the record where none is named, and `None` there starts from none.
 
         In a scene that takes fields, `{"field": ..., "lane": "x", "knots": [[at, value], ...]}` stands for a number
         that follows one from place to place and in time, `value` what it is without. The field is a mapping with its
@@ -186,6 +187,12 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 return Ok(ctypes.pointer(copied) if member.pointer else copied)
             case Native(native=native):
                 return Ok((native,) if isinstance(native, int) and layout is not None and not member.pointer else native)
+            case numpy.ndarray() if member.pointer:
+                kind = interface.scalars.get(member.type, value.dtype)
+                if not value.flags.c_contiguous or value.dtype != kind:
+                    return Error(Fault.of(Reason.OUTSIDE, place, value.dtype, member=f"an array of {kind} without gaps"))
+                element = msgspec.structs.replace(member, pointer=member.pointer - 1)
+                return Ok(value.ctypes.data_as(ctypes.c_void_p if member.type == "void" else ctypes.POINTER(self.types.native(element))))
             case Callable() if isinstance(value, Buffer):
                 return Ok(ctypes.c_void_p.from_buffer_copy(value).value)
             case str() if member.type in self.resolved:
@@ -196,7 +203,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 return Ok(value.encode())
             case str() if layout is not None and member.count <= 1 and self._described(member.type).settings:
                 return self._stored(member, None, {"base": value}, place)
-            case float() if abs(value - round(value)) < 1e-6 and numpy.dtype(interface.scalars.get(member.type, "float32")).kind in "iu":
+            case float() if numpy.dtype(interface.scalars.get(member.type, "float32")).kind in "iu" and math.isfinite(value) and abs(value - round(value)) < 1e-6:
                 return Ok(round(value))
             case Mapping() if layout is not None and member.count <= 1:
                 stated = {str(name): held for name, held in value.items()}
@@ -213,6 +220,9 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 return self.record(member.type, {_lists(layout)[0]: value}, place)
             case list() | tuple() if member.pointer or (layout is not None and member.count > 1):
                 return self._rows(member, value, place)
+            case list() | tuple() if layout is not None and present is None:
+                lanes = dict(zip(layout.members, value, strict=False))
+                return self.record(member.type, lanes, place) if len(lanes) == len(value) else Error(Fault.of(Reason.OUTSIDE, place, value, member=member.type))
             case list() | tuple():
                 return Ok(_lanes(value))
             case _:
@@ -432,7 +442,7 @@ def _types(records: Mapping[str, Record], scalars: Mapping[str, str], /) -> _Typ
             kind = plain or (structure(name) if name in records else numpy.ctypeslib.as_ctypes_type(scalars[name]))
         return reduce(lambda element, _: ctypes.POINTER(element), range(depth), kind)
 
-    def function(signature: Signature, /) -> Callable[[object], Callable[..., object]]:
+    def function(signature: Signature, /) -> "type[ctypes._CFunctionType]":
         result = None if signature.result == NativeType(type="void", pointer=0) else native(signature.result)
         return ctypes.CFUNCTYPE(result, *map(native, signature.parameters))
 

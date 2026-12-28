@@ -34,7 +34,8 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.materials.surfaces.inputs import color_matrix
+from rasm.nodes.expressions.values import combine_xyz, Expr, vector_math
+from rasm.nodes.groups.functions import node_group
 from rasm.nodes.trees.chains import Chain
 from rasm.nodes.trees.editing import select_node
 from rasm.rasters.color.calibration import Calibration, Colors
@@ -285,6 +286,21 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def declarations(self, _addon: Addon) -> Declarations:
         """Returns the scene calibration, the matrix group, and the calibration commands."""
         return (self.calibrations, *color_matrix.group.imported_ownership(), *self.applying, self.inserting, self.exporting)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+@node_group(bpy.types.ShaderNodeTree, key="color_color_matrix", name="Color Matrix")
+def color_matrix(
+    color: Annotated[Expr, bpy.types.NodeSocketColor],
+    red: Annotated[Expr, bpy.types.NodeSocketVector],
+    green: Annotated[Expr, bpy.types.NodeSocketVector],
+    blue: Annotated[Expr, bpy.types.NodeSocketVector],
+    gain: Expr,
+) -> Annotated[Expr, bpy.types.NodeSocketColor]:
+    """Multiplies a color by the rows of a matrix, then by a gain."""
+    return vector_math("SCALE", combine_xyz(*(vector_math("DOT_PRODUCT", color, row) for row in (red, green, blue))), gain)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
