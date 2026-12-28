@@ -81,15 +81,15 @@ static inline auto on_side(const Surface_unit& unit, const uint sides) -> bool {
 inline auto material_clay_crack::opened(const Surface_state& held, const float cracked) const -> Dual<2> {
     const float4 draw = unit_draws(int2(as_type<int>(held.element), 0), seed);
     const float2 half_extent = float3(held.unit.half_extent).xy;
+    const Dual<2> radius = 0.5F * gape * (run > 0.0F ? 1.0F + min(held.edge, 0.0F) / run : Dual<2>(1.0F));
     const auto split = [&] {
         constexpr float farthest_turn = M_PI_4_F;
         constexpr float torn = 0.7F;
         const Dual<2> line = plane_axis(held.unit.within, bearing((2.0F * draw.y - 1.0F) * farthest_turn)) - (2.0F * draw.z - 1.0F) * half_extent.x;
         const Dual<2> path = wander > 0.0F ? line + rough(held.stock, 2.0F * half_extent.y, torn, branch(seed, held.element)) * wander : line;
-        const Dual<2> width = run > 0.0F ? max(gape * (1.0F + min(held.edge, 0.0F) * (1.0F / run)), FLT_MIN) : Dual<2>(gape);
-        return crowned(1.0F)(path * 2.0F / width) * (-0.5F * farthest_deviation * width);
+        return crowned(1.0F)(path / radius) * (-farthest_deviation * radius);
     };
-    return draw.x < share + cracked && gape > 0.0F && metal::all(metal::isfinite(half_extent)) ? split() : Dual<2>();
+    return draw.x < share + cracked && radius.value > 0.0F && metal::all(metal::isfinite(half_extent)) ? split() : Dual<2>();
 }
 
 [[gnu::always_inline]] inline auto material_forming::shaped(const Surface_state& held, const material_mix& clay, const float cracked) const -> Surface_state {
