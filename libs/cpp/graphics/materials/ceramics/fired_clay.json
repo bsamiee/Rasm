@@ -72,6 +72,7 @@
         "red": {
             "source": "studies/evidence/masonry/clay.md, firing_color, firing_pores and reduction_core: Guadix red at 800, 950 and 1100 °C, core of 84/3. Shrinkage follows from the pores with the solid volume kept. Hardness, glass, bow, cracks and all at 1200 °C are estimates",
             "name": "red",
+            "body": "clay_terracotta",
             "tint": [
                 [1073, [1.755, 1.787, 1.243]],
                 [1223, [1.924, 1.728, 1.166]],
@@ -120,6 +121,7 @@
             "base": "red",
             "source": "studies/evidence/masonry/clay.md, firing_color, firing_pores and reduction_core: Teruel red at 800, 950 and 1100 °C, core of 84/4. Shrinkage follows from the pores and agrees with its bulk density. The rest are estimates",
             "name": "iron_rich",
+            "body": "clay_red",
             "tint": [
                 [1073, [2.212, 1.58, 1.141]],
                 [1223, [2.506, 1.743, 1.141]],
@@ -164,6 +166,7 @@
             "base": "red",
             "source": "studies/evidence/masonry/clay.md, firing_color, firing_pores, reduction_core and shrinkage: Guadix and Víznar mix at 800, 950 and 1100 °C, core of 38/7. Hardness, glass and all at 1200 °C are estimates",
             "name": "limy",
+            "body": "clay_buff",
             "tint": [
                 [1073, [0.878, 0.634, 0.607]],
                 [1223, [0.916, 0.714, 0.725]],
@@ -190,6 +193,13 @@
                 [1373, 0.009],
                 [1473, 0.04]
             ]
+        },
+        "rubbing": {
+            "base": "red",
+            "source": "Washed sandy clay without stones, fired soft enough to cut and rub. Color and grain are estimates",
+            "name": "rubbing",
+            "color": [0.34, 0.108, 0.05],
+            "body": { "sand": { "size": 0.0004, "share": 0.12 }, "grit": { "share": 0.0 }, "skin": { "thickness": 0.0 }, "relief": 8e-5, "pitch": 0.002, "mottle": 0.03 }
         },
         "pipe": { "base": "limy", "source": "White clay with next to no iron. Estimates", "name": "pipe", "color": [0.72, 0.64, 0.5], "tint": [[1373, [1.0, 1.0, 1.0]]], "starved": [[1373, [0.9, 0.94, 1.0]]] }
     },
@@ -252,23 +262,26 @@
     "material_forming": {
         "extruded": {
             "source": "A stiff column pushed through a wet die and cut at its ends. Estimates",
+            "name": "extruded",
             "marks": ["die", { "base": "wire", "faces": 2 }],
             "pores": { "base": "fired_pores", "size": 0.0026, "share": 0.009, "relief": -0.45, "raggedness": 0.25 },
             "swell": { "amplitude": 0.0002, "wavelength": 0.09, "hurst": 1.0, "ductility": 1.0 },
             "lamination": 0.004,
             "seed": 2
         },
-        "dragged": { "base": "extruded", "source": "The same column scored by a blade across its face. Estimates", "marks": ["comb"], "pores": { "base": "fired_pores", "size": 0.002, "share": 0.01, "relief": -0.5, "raggedness": 0.25, "halvings": 1 } },
+        "dragged": { "base": "extruded", "source": "The same column scored by a blade across its face. Estimates", "name": "dragged", "marks": ["comb"], "pores": { "base": "fired_pores", "size": 0.002, "share": 0.01, "relief": -0.5, "raggedness": 0.25, "halvings": 1 } },
         "wirecut": {
             "base": "extruded",
             "source": "The same column cut by wires on every face shown. Estimates",
+            "name": "wirecut",
             "marks": ["wire"],
             "pores": { "base": "fired_pores", "size": 0.0045, "share": 0.035, "relief": -0.45, "raggedness": 0.25 },
             "swell": { "amplitude": 0.0003, "wavelength": 0.06, "hurst": 1.0, "ductility": 1.0 }
         },
-        "pressed": { "source": "Nearly dry clay stamped in a steel mold. Estimates", "marks": ["plate"], "pores": "fired_pores", "swell": { "amplitude": 0.00016, "wavelength": 0.055, "hurst": 1.0, "ductility": 1.0 }, "lamination": 0.0025, "seed": 2 },
+        "pressed": { "source": "Nearly dry clay stamped in a steel mold. Estimates", "name": "pressed", "marks": ["plate"], "pores": "fired_pores", "swell": { "amplitude": 0.00016, "wavelength": 0.055, "hurst": 1.0, "ductility": 1.0 }, "lamination": 0.0025, "seed": 2 },
         "handmade": {
             "source": "A clot thrown by hand into a sanded mold. Estimates",
+            "name": "handmade",
             "marks": ["scratch", "deep_fold"],
             "sand": { "color": [0.22500001, 0.11550001, 0.08100001], "dark": [0.075, 0.035, 0.024750002], "opacity": 0.35, "size": 0.0008, "share": 0.3, "relief": 0.3, "raggedness": 0.2, "roughness": 0.88, "halvings": 1, "seed": 6 },
             "bare": { "share": 0.345, "size": 0.05, "hurst": 1.0, "seed": 8 },
@@ -280,6 +293,7 @@
         "sandfaced": {
             "base": "handmade",
             "source": "Soft clay pressed by machine into sanded molds. Estimates",
+            "name": "sandfaced",
             "marks": ["grain", "fold"],
             "sand": { "color": [0.288, 0.12276, 0.07776], "dark": [0.072, 0.0279, 0.01782], "opacity": 0.55, "size": 0.0013, "share": 0.67, "relief": 0.48, "raggedness": 0.2, "roughness": 0.86, "halvings": 2, "seed": 6 },
             "pores": { "base": "fired_pores", "size": 0.0032, "share": 0.022, "relief": -0.34, "raggedness": 0.32 },
@@ -289,18 +303,19 @@
         "waterstruck": {
             "base": "handmade",
             "source": "Soft clay let out of a mold wetted in place of sanded. Estimates",
+            "name": "waterstruck",
             "marks": ["slip", "slight_fold"],
             "sand": { "share": 0.0 },
             "bare": { "share": 0.0 },
             "pores": { "base": "fired_pores", "share": 0.008, "relief": -0.4, "raggedness": 0.25 },
             "swell": { "amplitude": 0.0012, "wavelength": 0.07, "hurst": 1.0, "ductility": 1.0 },
             "crack": { "share": 0.02, "gape": 0.0006 }
-        }
+        },
+        "rubbed": { "source": "Cut to a template and rubbed on a stone. Estimates", "name": "rubbed", "pores": { "base": "fired_pores", "size": 0.0012, "share": 0.006 }, "swell": { "amplitude": 6e-5, "wavelength": 0.08, "hurst": 1.0, "ductility": 1.0 }, "seed": 2 }
     },
     "material_kiln": {
         "even": {
             "source": "studies/evidence/masonry/clay.md, firing_color: 950 to 1100 °C covers a red clay from bright to brown. A tunnel kiln holds its load within a few kelvin. Estimates",
-            "clays": ["red"],
             "lots": [{ "name": "run", "share": 1.0, "spread": 6.0, "stray": 0.03, "bow": 0.02 }],
             "temperature": 1323.0,
             "gradient": 8.0,
@@ -313,7 +328,6 @@
         },
         "clamp": {
             "source": "studies/evidence/masonry/clay.md, kiln_position and porosity_in_brick: the top of a setting burns harder than its foot, and heat inside one brick wanders by nearly as much as between bricks. Shares, kelvin and sizes are estimates",
-            "clays": ["red"],
             "lots": [
                 { "name": "red", "share": 0.68, "spread": 16.0, "stray": 0.05, "bow": 0.05 },
                 { "name": "salmon", "share": 0.2, "temperature": -75.0, "spread": 14.0, "stray": 0.05, "bow": 0.04 },
@@ -328,14 +342,14 @@
             "patch": 0.085,
             "arris": 15.0,
             "margin": 0.003,
-            "flame": { "share": 0.18, "licked": { "share": 0.4, "size": 0.085, "hurst": 0.56, "border": 0.035, "seed": 9 }, "heat": 55.0, "reduction": 0.25 },
+            "flames": [{ "name": "lick", "share": 0.18, "licked": { "share": 0.4, "size": 0.085, "hurst": 0.56, "border": 0.035, "seed": 9 }, "between": 0.4, "heat": 55.0, "reduction": 0.25 }],
             "kissed": { "share": 0.12, "band": 0.085, "pitch": 0.11, "heat": 35.0, "skew": 0.04 },
             "heart": 0.5,
             "rind": 0.018,
             "sintered": 0.5,
             "seed": 3
         },
-        "buff_clamp": { "base": "clamp", "clays": ["limy"], "temperature": 1353.0, "lots": { "burnt": { "temperature": 110.0 } } },
+        "hot_clamp": { "base": "clamp", "source": "The same clamp burned harder, as a lime clay needs to turn cream. Estimates", "temperature": 1353.0, "lots": { "burnt": { "temperature": 110.0 } } },
         "flashed": {
             "base": "clamp",
             "source": "Air shut off at the end of the firing, so flame blackens the faces it reaches. Estimates",
@@ -344,13 +358,12 @@
             "gradient": 25.0,
             "drift": 10.0,
             "margin": 0.01,
-            "flame": { "share": 0.7, "licked": { "share": 0.45, "size": 0.12, "border": 0.07 }, "heat": 45.0, "reduction": 0.8 },
+            "flames": { "lick": { "share": 0.7, "licked": { "share": 0.45, "size": 0.12, "border": 0.07 }, "between": 0.5, "heat": 45.0, "reduction": 0.8 } },
             "kissed": { "share": 0.4, "heat": 40.0 }
         },
         "vitrified": {
             "base": "clamp",
             "source": "studies/evidence/masonry/clay.md, firing_pores: an iron clay closes its pores between 950 and 1100 °C. Lots and flame are estimates",
-            "clays": ["iron_rich"],
             "lots": [
                 { "name": "dense", "share": 0.7, "spread": 14.0, "stray": 0.06, "reduction": 0.45, "bow": 0.1 },
                 { "name": "plum", "share": 0.2, "temperature": -55.0, "spread": 14.0, "stray": 0.06, "reduction": 0.2, "bow": 0.06 },
@@ -359,7 +372,7 @@
             "temperature": 1383.0,
             "arris": -15.0,
             "margin": 0.004,
-            "flame": { "share": 0.3, "reduction": 0.6 },
+            "flames": { "lick": { "share": 0.3, "reduction": 0.6 } },
             "heart": 0.8,
             "sintered": 0.32
         },
@@ -368,7 +381,7 @@
             "source": "Salt thrown in at the peak, whose soda melts the skin to a brown glass. Estimates",
             "lots": [{ "name": "run", "share": 1.0, "spread": 10.0, "stray": 0.05, "reduction": 0.25, "bow": 0.04 }],
             "temperature": 1423.0,
-            "flame": { "share": 1.0, "licked": { "share": 0.92, "size": 0.2 }, "heat": 10.0, "reduction": 0.1, "ash": 0.00012, "glass": [0.72, 0.5, 0.26] },
+            "flames": { "lick": { "share": 1.0, "licked": { "share": 0.92, "size": 0.2 }, "between": 0.2, "heat": 10.0, "reduction": 0.1, "ash": 0.00012, "glass": [0.72, 0.5, 0.26] } },
             "sintered": 0.12
         },
         "quick": { "base": "even", "source": "studies/evidence/masonry/clay.md, reduction_core: dark cores of an iron clay whose carbon had no time to burn out. Depth of the rim is an estimate", "heart": 0.95, "rind": 0.009 }
@@ -380,12 +393,28 @@
         "waal_brick": { "base": "brick", "source": "The Dutch waalformaat, 210 by 50 mm. Joints are an estimate", "size": [0.21, 0.05], "joint": [0.012, 0.012] }
     },
     "material_fired_clay": {
-        "handmade": { "units": { "base": "brick", "cell": "flemish" }, "clay": "clay_terracotta", "forming": "handmade", "kiln": "clamp" },
-        "molded": { "base": "handmade", "units": "brick", "forming": "sandfaced", "kiln": { "base": "even", "lots": { "run": { "spread": 14.0, "stray": 0.05 } }, "drift": 8.0 } },
-        "sandfaced": { "base": "molded", "units": { "cell": "flemish" }, "clay": "clay_buff", "forming": { "sand": { "color": [0.63, 0.46, 0.29], "dark": [0.25, 0.16, 0.08], "size": 0.0009 } }, "kiln": "buff_clamp" },
+        "handmade": { "units": { "base": "brick", "cell": "flemish" }, "clays": ["red"], "formings": ["handmade"], "kiln": "clamp" },
+        "glazed_headers": {
+            "base": "handmade",
+            "source": "Headers whose outer ends faced the fire hole, where wood ash glazed them black. Estimates",
+            "kiln": {
+                "flames": [{ "name": "lick" }, { "name": "firehole", "share": 1.0, "faces": 1, "licked": { "share": 0.75, "size": 0.06, "hurst": 0.5, "border": 0.006, "seed": 10 }, "between": 0.5, "heat": 150.0, "reduction": 0.95, "ash": 0.00015, "glass": [0.28, 0.32, 0.3] }],
+                "lots": [{ "name": "red" }, { "name": "salmon" }, { "name": "brown" }, { "name": "burnt" }, { "name": "header", "share": 0.0, "spread": 18.0, "stray": 0.05, "flame": "firehole", "bow": 0.05 }]
+            }
+        },
+        "rubbed_arch": {
+            "base": "handmade",
+            "source": "Arch bricks of a soft washed clay, cut and rubbed, in a wall of common brick. Estimates",
+            "units": { "cell": "running", "arch": "segmental" },
+            "clays": ["red", "rubbing"],
+            "formings": ["handmade", "rubbed"],
+            "kiln": { "lots": [{ "name": "red" }, { "name": "salmon" }, { "name": "brown" }, { "name": "burnt" }, { "name": "voussoir", "share": 0.0, "clay": "rubbing", "forming": "rubbed", "spread": 8.0, "stray": 0.03 }] }
+        },
+        "molded": { "base": "handmade", "units": "brick", "formings": ["sandfaced"], "kiln": { "base": "even", "lots": { "run": { "spread": 14.0, "stray": 0.05 } }, "drift": 8.0 } },
+        "sandfaced": { "base": "molded", "units": { "cell": "flemish" }, "clays": ["limy"], "formings": { "sandfaced": { "sand": { "color": [0.63, 0.46, 0.29], "dark": [0.25, 0.16, 0.08], "size": 0.0009 } } }, "kiln": "hot_clamp" },
         "sandfaced_arch": { "base": "sandfaced", "units": { "cell": "running", "arch": "segmental" } },
         "hazarbaf": { "base": "sandfaced", "source": "https://next.archnet.org/sites/3827", "units": { "cell": "hazarbaf_diamond", "size": [0.061, 0.046], "joint": [0.006, 0.006], "stagger": 0.0, "turns": 1 } },
-        "stock": { "base": "handmade", "source": "Lime and town ash worked into the clay, which burned inside the brick. Shares are estimates", "clay": { "base": "clay_buff", "grit": { "base": "slag", "share": 0.04 } }, "kiln": { "base": "buff_clamp", "heart": 0.9 } },
+        "stock": { "base": "handmade", "source": "Lime and town ash worked into the clay, which burned inside the brick. Shares are estimates", "clays": [{ "base": "limy", "body": { "grit": { "base": "slag", "share": 0.04 } } }], "kiln": { "base": "hot_clamp", "heart": 0.9 } },
         "soft_red": {
             "base": "handmade",
             "source": "Fine clay fired just short of hard, its edges rubbed round. Estimates",
@@ -399,13 +428,13 @@
             "kiln": { "pack": [0.0, 0.0], "coherence": 0.0, "lots": { "salmon": { "share": 0.35, "stray": 0.12 }, "red": { "stray": 0.15 }, "brown": { "share": 0.18 } } }
         },
         "tumbled": { "base": "molded", "source": "New bricks turned in a drum until their edges broke. Estimates", "units": { "tolerance": "salvaged", "edge": "worn" }, "kiln": "clamp" },
-        "waterstruck": { "base": "handmade", "units": "waal_brick", "forming": "waterstruck", "kiln": "flashed" },
-        "clinker": { "base": "waterstruck", "units": { "cell": "english" }, "clay": { "base": "clay_red", "skin": { "thickness": 0.0 }, "grit": "slag" }, "kiln": "vitrified" },
+        "waterstruck": { "base": "handmade", "units": "waal_brick", "formings": ["waterstruck"], "kiln": "flashed" },
+        "clinker": { "base": "waterstruck", "units": { "cell": "english" }, "clays": [{ "base": "iron_rich", "body": { "skin": { "thickness": 0.0 }, "grit": "slag" } }], "kiln": "vitrified" },
         "paving_hexagon": { "base": "clinker", "units": "hexagon_pavers" },
         "paving_fan": { "base": "clinker", "units": "fan_setts" },
-        "wirecut": { "units": "machined_brick", "clay": { "base": "clay_ironstone", "skin": "cut" }, "forming": "wirecut", "kiln": { "base": "even", "clays": ["limy"], "temperature": 1373.0 } },
-        "dragged": { "base": "wirecut", "clay": { "base": "clay_red", "skin": "die" }, "forming": "dragged", "kiln": { "clays": ["iron_rich"], "temperature": 1333.0 } },
-        "extruded": { "base": "wirecut", "units": { "base": "modular_brick", "cell": "third", "edge": "bevelled" }, "clay": { "base": "clay_buff", "skin": "die" }, "forming": "extruded" },
+        "wirecut": { "units": "machined_brick", "clays": [{ "base": "limy", "body": { "base": "clay_ironstone", "skin": "cut" } }], "formings": ["wirecut"], "kiln": { "base": "even", "temperature": 1373.0 } },
+        "dragged": { "base": "wirecut", "clays": [{ "base": "iron_rich", "body": { "skin": "die" } }], "formings": ["dragged"], "kiln": { "temperature": 1333.0 } },
+        "extruded": { "base": "wirecut", "units": { "base": "modular_brick", "cell": "third", "edge": "bevelled" }, "clays": [{ "base": "limy", "body": { "skin": "die" } }], "formings": ["extruded"] },
         "perforated": {
             "base": "extruded",
             "source": "Bricks laid on edge with their three cores in view. Cores are an estimate",
@@ -415,22 +444,22 @@
         "marbled": {
             "base": "wirecut",
             "source": "A red and a cream clay fed to one auger without mixing. Share and streaks are estimates",
-            "clay": { "base": "clay_shale", "skin": "cut" },
-            "kiln": { "clays": ["red", { "base": "limy", "color": [0.527, 0.341, 0.197] }], "temperature": 1333.0, "lots": { "run": { "second": "limy", "mixture": 0.35, "streak": 0.022 } } }
+            "clays": [{ "base": "red", "body": { "base": "clay_shale", "skin": "cut" } }, "limy"],
+            "kiln": { "temperature": 1333.0, "lots": { "run": { "second": "limy", "mixture": 0.35, "streak": 0.022 } } }
         },
         "split": { "base": "dragged", "source": "Bricks split by hammer, so the break shows the steps of the auger and a heart starved of air. Estimates", "units": { "edge": "split" }, "kiln": "quick" },
-        "pressed": { "units": { "base": "modular_brick", "tolerance": { "tilt": [0.005, 0.011], "thickness": 0.00065 }, "joint": [0.006, 0.006] }, "clay": { "base": "clay_shale", "skin": "pressed" }, "forming": "pressed", "kiln": { "base": "even", "temperature": 1343.0 } },
-        "salt_glazed": { "base": "pressed", "units": { "joint": [0.0095, 0.0095] }, "clay": { "base": "clay_red", "skin": "pressed" }, "kiln": "salted" },
+        "pressed": { "units": { "base": "modular_brick", "tolerance": { "tilt": [0.005, 0.011], "thickness": 0.00065 }, "joint": [0.006, 0.006] }, "clays": [{ "base": "red", "body": { "base": "clay_shale", "skin": "pressed" } }], "formings": ["pressed"], "kiln": { "base": "even", "temperature": 1343.0 } },
+        "salt_glazed": { "base": "pressed", "units": { "joint": [0.0095, 0.0095] }, "clays": [{ "base": "iron_rich", "body": { "skin": "pressed" } }], "kiln": "salted" },
         "encaustic": {
             "base": "pressed",
             "source": "White clay poured into a stamped red tile. Size and depth are estimates",
             "units": { "base": "machined_brick", "cell": "stack", "size": [0.14, 0.14], "joint": [0.003, 0.003], "depth": 0.004, "turns": 1, "stagger": 0.0 },
-            "kiln": { "clays": ["red", "pipe"] },
+            "clays": [{ "name": "red" }, "pipe"],
             "inlays": [{ "clay": "pipe", "motif": "marigold_petals", "depth": 0.003, "gape": 0.0002 }]
         },
         "barrel_tile": { "base": "handmade", "units": "barrel_tiles" },
         "plain_tile": { "base": "molded", "units": "plain_tiles", "kiln": "clamp" },
-        "pantile": { "base": "plain_tile", "units": "pantiles", "forming": "extruded", "clay": { "skin": "die" }, "kiln": "even" }
+        "pantile": { "base": "plain_tile", "units": "pantiles", "clays": { "red": { "body": { "skin": "die" } } }, "formings": ["extruded"], "kiln": "even" }
     },
     "chains": {
         "handmade_brick": {
@@ -438,6 +467,22 @@
             "synonyms": ["hand-thrown brick", "clamp-fired brick"],
             "stages": [
                 { "stage": "material_fired_clay", "base": "handmade" },
+                { "stage": "material_pointing", "base": "lime" }
+            ]
+        },
+        "glazed_header_brick": {
+            "width": 2.0,
+            "synonyms": ["blackened headers", "Flemish checker"],
+            "stages": [
+                { "stage": "material_fired_clay", "base": "glazed_headers" },
+                { "stage": "material_pointing", "base": "lime" }
+            ]
+        },
+        "rubbed_brick_arch": {
+            "width": 2.5,
+            "synonyms": ["gauged brickwork", "rubbed and gauged brick"],
+            "stages": [
+                { "stage": "material_fired_clay", "base": "rubbed_arch" },
                 { "stage": "material_pointing", "base": "lime" }
             ]
         },
