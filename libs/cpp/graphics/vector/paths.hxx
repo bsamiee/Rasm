@@ -79,14 +79,18 @@ MEANING("Conic drawn toward a control point, a parabola at a weight of 1") inlin
 class Rows_writer {
 public:
     Rows_writer(std::span<std::byte> room [[clang::lifetimebound]], std::size_t header, std::size_t alignment = 1U)
-        : room_{room}, used_{header}, alignment_{alignment} {}
+        : room_{room}, used_{(header + alignment - 1U) / alignment * alignment}, alignment_{alignment} {
+        std::ranges::fill(fits() ? room_.subspan(header, used_ - header) : std::span<std::byte>{}, std::byte{});
+    }
 
     template <std::ranges::contiguous_range Rows>
     MEANING("Puts rows after those before them, where there is room") auto store(const Rows& rows) -> void {
         const auto bytes = std::as_bytes(std::span{rows});
         const auto place = used_ + bytes.size() <= room_.size() ? room_.subspan(used_, bytes.size()) : std::span<std::byte>{};
         std::ranges::copy(bytes.first(place.size()), place.begin());
-        used_ += (bytes.size() + alignment_ - 1U) / alignment_ * alignment_;
+        const auto end = used_ + bytes.size();
+        used_ = (end + alignment_ - 1U) / alignment_ * alignment_;
+        std::ranges::fill(fits() ? room_.subspan(end, used_ - end) : std::span<std::byte>{}, std::byte{});
     }
 
     auto fits() const -> bool { return used_ <= room_.size(); }

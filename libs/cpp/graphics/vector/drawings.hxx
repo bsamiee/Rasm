@@ -154,6 +154,7 @@ struct vector_block {
     vector_rows measured MEANING("Items with a stroke whose dashes, tapers or stations are lengths in pixels");
     vector_rows uneven MEANING("Those of them their own transform stretches, whose lengths no single scale gives in any view");
     vector_rows looks MEANING("What each shape and copy shows, in painting order, for the drawing after this one to be compared with");
+    vector_rows branches MEANING("The input and output ranges of subtrees at their original positions");
     uint32_t mixed_stops;
     uint32_t mixed_points;
     shading_color_encoding encoding;
@@ -370,7 +371,7 @@ enum vector_result_constant : uint32_t { vector_result_constant_color, vector_re
 
 static_assert(sizeof(vector_span) == 20U && sizeof(vector_piece) == 20U && sizeof(vector_arc) == 28U && sizeof(vector_run) == 28U);
 static_assert(sizeof(vector_item) == 100U && alignof(vector_item) == 4U);
-static_assert(sizeof(vector_level) == 64U && sizeof(vector_batch) == 136U && sizeof(vector_block) == 176U);
+static_assert(sizeof(vector_level) == 64U && sizeof(vector_batch) == 136U && sizeof(vector_block) == 184U);
 static_assert(sizeof(vector_room) == 48U && sizeof(vector_totals) == 128U && sizeof(vector_window) == 188U && sizeof(vector_distance_part) == 20U);
 static_assert(sizeof(vector_tile_range) == 16U && alignof(vector_tile_range) == 8U);
 static_assert(sizeof(vector_placed) == 120U && alignof(vector_placed) == 8U && __builtin_offsetof(vector_placed, tiles) == 72U);
