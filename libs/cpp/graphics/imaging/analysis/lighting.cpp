@@ -526,7 +526,7 @@ auto planned(const imaging_lighting& lighting, const scheduling_request& request
     const auto height = pyramid_level_side(down, halvings);
     const bool kept = halvings == 0U && across == request.width && down == request.height;
     const auto share = [](auto pixels, std::uint32_t side) static { return static_cast<float>(pixels) / static_cast<float>(side); };
-    const packed_float4 part{share(region.left, request.width), share(region.top, request.height), share(across, request.width), share(down, request.height)};
+    const std::array part{share(region.left, request.width), share(region.top, request.height), share(across, request.width), share(down, request.height)};
     const Record record{lighting};
     const auto small = [&](imaging_light_role role, scheduling_format format) {
         const auto held = plan.supplied(role);
