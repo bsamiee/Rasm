@@ -210,6 +210,18 @@ public closed record ImageFilter {
         public float Area { get; init; } = 1f / 8f;
         public Option<ToneEqualization> Equalization { get; init; }
         public Option<HazeRemoval> Haze { get; init; }
+        [Description("The picture this one is a part of: its size and the first pixel of the part in it, with a copy of it at any size, which tells how its tiles are equalized and what light its air has")]
+        public Option<(PixelExtent Extent, Point Origin, Picture Overview, PixelExtent Size)> Whole { get; init; }
+
+        [Description("Reads all of the picture before it draws any of it")]
+        internal bool Surveys => Equalization.IsSome || Haze.Exists(static haze => haze.Air.IsNone);
+
+        [Description("The same tone where an effect draws a part of a picture")]
+        internal Fin<LocalTone> In(Picture input, EffectContext context)
+            => context.Window.Match(
+                Some: held => Surveys ? context.Entire(input).Map(whole => this with { Whole = Some((held.Extent, held.Origin, whole.Input, whole.Context.Extent)) })
+                    : this with { Whole = Some((held.Extent, held.Origin, input, context.Extent)) },
+                None: () => Fin.Succ(this));
     }
     public sealed record Extremum(double Radius, ExtremumShape Shape) : ImageFilter;
     [Description("Quiets grain of so many sizes, each twice as coarse as the one before. What stands out of the noise stays")]
@@ -336,6 +348,7 @@ public closed record ImageFilter {
         [Description("Light under the lines where no picture lies there")] public Vector4 Paper { get; init; }
         [Description("Picture under the lines")] public Option<Picture> Under { get; init; }
         [Description("Share of that picture that stays")][Range(0d, 1d)] public float Kept { get; init; } = 1f;
+        [Description("Size of the whole picture and the first pixel of this part in it. The lens is that of the whole")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
     }
     public sealed record Guided(Picture Guide, int Radius, float Tolerance, Gamut Working) : ImageFilter {
         [Description("Weight of a step in color beside a step in light, 0 for light alone")] public float Color { get; init; } = 1f;

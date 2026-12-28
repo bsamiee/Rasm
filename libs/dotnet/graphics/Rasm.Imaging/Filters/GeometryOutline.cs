@@ -61,11 +61,22 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
 
     private bool Shows(LineClass line) => Drawn(line).Stroke is var stroke && (float)stroke.Width.Value > 0f && stroke.World.ForAll(static across => across != UnitsNet.Length.Zero);
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+    public Option<EffectReach> Reach(EffectContext context)
+        => from reads in context.Reads
+           from placed in Masked.Match(Some: mask => mask.Place.Reach(context), None: static () => Some(new EffectReach(0)))
+           from strokes in Strokes.Traverse(stroke => stroke.Reach(context)).As()
+           from sheet in Lined(new Picture.Frame(), context).ToOption()
+           from drawn in sheet.Match(Some: filter => reads(filter).ToOption(), None: static () => Some(new EffectReach(0)))
+           select strokes.Fold(placed, static (held, stroke) => held | stroke) + drawn;
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => Lined(input, context).Map(sheet => sheet.Map(filter => (EffectResult)new EffectResult.Layer(context.Encoded(new Picture.Filtered(input, filter)))));
+
+    private Fin<Option<ImageFilter.Outlines>> Lined(Picture input, EffectContext context) {
         bool viewed = Surfaces.Exists(static row => row.Role == PlaneRole.Depth) || Strokes.Exists(static stroke => stroke.World.IsSome);
-        return Strokes.IsEmpty && Paper.IsNone ? Option<EffectResult>.None :
+        return Strokes.IsEmpty && Paper.IsNone ? Option<ImageFilter.Outlines>.None :
             from depth in Measured ? context.Required(PlaneRole.Depth).Map(Some) : Fin.Succ(context.Guide(PlaneRole.Depth))
-            from lens in viewed ? context.View.Map(static camera => Some(camera.Lens)) : Fin.Succ(Option<LensProjection>.None)
+            from lens in viewed ? context.WholeView.Map(static camera => Some(camera.Lens)) : Fin.Succ(Option<LensProjection>.None)
             from surfaces in Surfaces.Traverse(row => context.Required(row.Role).Map(guide => (row.Line, Source: (row.Marks, Guide: guide)))).As()
             from masked in Masked.Traverse(mask => mask.Place.Plane(input, context)
                 .Map(plane => plane.Map(covered => (mask.Line, Source: (Marks: (ContourMarks)new ContourMarks.Identity(), Guide: Halved(covered, context)))))).As()
@@ -77,9 +88,9 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
                     Alignment = new VaryingNumber(line.Style.Alignment),
                     Taper = Taper.Map(static held => held.Shares).IfNone([]),
                 })).As()
-            select lines.IsEmpty && Paper.IsNone ? None : Some<EffectResult>(new EffectResult.Layer(context.Encoded(new Picture.Filtered(input, new ImageFilter.Outlines(lines) {
-                Depth = depth, Lens = lens, Paper = Paper.Map(context.Working.Linear).IfNone(Vector4.Zero),
-            }))));
+            select lines.IsEmpty && Paper.IsNone ? None : Some(new ImageFilter.Outlines(lines) {
+                Depth = depth, Lens = lens, Paper = Paper.Map(context.Working.Linear).IfNone(Vector4.Zero), Window = context.Window,
+            });
     }
 
     [Description("One number inside a mask and another outside, parted where it covers half, so a soft edge takes one line")]
@@ -120,6 +131,10 @@ public sealed record ContourStroke {
     public static ContourStroke Default { get; } = new();
 
     internal EffectNeeds Needs => Width.Needs + Wobble.Needs + Breaks.Needs;
+
+    internal Option<EffectReach> Reach(EffectContext context)
+        => Seq(Width.Follows, Wobble.Follows, Breaks.Follows).Somes().Traverse(place => place.Reach(context)).As()
+            .Map(static places => places.Fold(new EffectReach(0), static (held, place) => held | place));
 
     internal Fin<ContourLine> Along(Seq<(ContourMarks Marks, Picture Guide)> sources, Picture input, EffectContext context)
         => from width in context.Varied(input, Width)

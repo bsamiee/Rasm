@@ -93,23 +93,33 @@ public closed record Dehaze : IEffect<Dehaze> {
 
     public EffectNeeds Needs => this is Depth { Density: not 0f } && Strength is not 0f ? new EffectNeeds { Guides = [PlaneRole.Depth] } : EffectNeeds.None;
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        return this switch { { Strength: 0f } or Depth { Density: 0f } => Option<EffectResult>.None,
-            Measured measured => Removed(new HazeRemoval(Strength) { Selectivity = measured.Selectivity, Spread = measured.Spread }),
-            Depth depth =>
-                from distances in context.Required(PlaneRole.Depth)
-                let veil = context.Field(new ProceduralField.DepthVeil(distances, depth.Density))
-                let radius = (int)double.Round(double.Min(int.Max(context.Extent.Width, context.Extent.Height), depth.RefinementRadius.Pixels(context.Canvas)), MidpointRounding.ToEven)
-                from removed in Removed(new HazeRemoval(Strength, Some(context.Working.Linear(depth.Air).AsVector3())) {
-                    Veil = Some(radius is 0 ? veil : new Picture.Filtered(veil, new ImageFilter.Guided(input, radius, depth.EdgeTolerance, context.Working) { Scalar = true })),
-                })
-                select removed,
-        };
+    public Option<EffectReach> Reach(EffectContext context)
+        => from reads in context.Reads
+           let frame = (Picture)new Picture.Frame()
+           from refined in Refining(frame, context).Match(Some: filter => reads(filter).ToOption(), None: static () => Some(new EffectReach(0)))
+           from cleared in reads(Clearing(this is Depth ? Some(frame) : None, context)).ToOption()
+           select refined + cleared;
 
-        Fin<Option<EffectResult>> Removed(HazeRemoval haze) => Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.LocalTone([], context.Working) {
-            Haze = haze with { MinimumTransmission = MinimumTransmission, AirTolerance = AirTolerance },
-        }));
-    }
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => this is { Strength: 0f } or Depth { Density: 0f } ? Option<EffectResult>.None
+            : from veil in this is Depth depth ? context.Required(PlaneRole.Depth).Map(distances => Some(context.Field(new ProceduralField.DepthVeil(distances, depth.Density)))) : Fin.Succ(Option<Picture>.None)
+              let refined = veil.Map(plane => Refining(input, context).Fold(plane, static (held, filter) => new Picture.Filtered(held, filter)))
+              from clearing in Clearing(refined, context).In(input, context)
+              select Some<EffectResult>(new Picture.Filtered(input, clearing));
+
+    [Description("The veil of a depth along the edges of the picture itself, in one channel")]
+    private Option<ImageFilter.Guided> Refining(Picture input, EffectContext context)
+        => this is Depth { EdgeTolerance: var tolerance, RefinementRadius: var width }
+            && (int)double.Round(double.Min(int.Max(context.Canvas.Width, context.Canvas.Height), width.Pixels(context.Canvas)), MidpointRounding.ToEven) is > 0 and var radius
+            ? Some(new ImageFilter.Guided(input, radius, tolerance, context.Working) { Scalar = true }) : None;
+
+    private ImageFilter.LocalTone Clearing(Option<Picture> veil, EffectContext context)
+        => new([], context.Working) {
+            Haze = (this switch {
+                Measured measured => new HazeRemoval(Strength) { Selectivity = measured.Selectivity, Spread = measured.Spread },
+                Depth depth => new HazeRemoval(Strength, Some(context.Working.Linear(depth.Air).AsVector3())) { Veil = veil },
+            }) with { MinimumTransmission = MinimumTransmission, AirTolerance = AirTolerance },
+        };
 }
 
 [Description("Takes out the noise of a camera, a film or a scan, as strong as it is measured in the picture. Detail that stands out of it stays")]

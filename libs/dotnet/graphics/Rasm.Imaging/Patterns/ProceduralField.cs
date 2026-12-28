@@ -27,6 +27,13 @@ public sealed record VaryingNumber(float Value, float Least = 0f, Option<Picture
 
     internal bool Whole => Value is 1f && !IsVarying;
 
+    [Description("The same number where the picture it varies with shows a part of a larger one, in which it is read")]
+    internal VaryingNumber Within(PixelExtent whole, Rectangle part) {
+        return this with { Area = new UnitRect(Shares(part.Location), Shares(part.Location + part.Size)) };
+
+        UnitPoint Shares(Point at) => UnitPoint.Clamped(new Vector2(at.X, at.Y) / whole.Point(Vector2.One));
+    }
+
     [Description("It at each place, between the share it keeps where the picture is 0 and the whole of it where the picture is 1. None where it is the same everywhere")]
     public Option<Field> Followed => Coverage.Filter(_ => IsVarying).Map(picture => Field.Of(Some(picture), area: Area).X.Through((0f, Value * Least), (1f, Value)));
 

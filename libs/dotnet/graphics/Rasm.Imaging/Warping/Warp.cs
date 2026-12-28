@@ -130,13 +130,11 @@ public sealed record Warp {
     // --- [CHAINS]
 
     internal Warp Shared(VaryingNumber share) {
-        VaryingNumber placed = share with { Area = Window.Map(static held => new UnitRect(Within(held.Extent, held.Part.Location), Within(held.Extent, held.Part.Location + held.Part.Size))) };
+        VaryingNumber placed = Window.Fold(share, static (held, window) => held.Within(window.Extent, window.Part));
         return share.Whole ? this
             : Softened.IsNone && Fringe.IsNone && Moments.ForAll(static maps => maps is [{ Share.Whole: true }])
                 ? new(this, Moments.Map(maps => maps.Map(map => map with { Share = placed })))
                 : this with { Share = placed };
-
-        static UnitPoint Within(PixelExtent whole, Point at) => UnitPoint.Clamped(new Vector2(at.X, at.Y) / whole.Point(Vector2.One));
     }
 
     internal Option<Warp> After(Warp earlier)

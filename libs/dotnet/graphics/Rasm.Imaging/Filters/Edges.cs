@@ -147,6 +147,24 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
     public EffectNeeds Needs
         => Lines.Bind(static lines => lines.Width).Filter(static width => (float)width.Value > 0f).Map(static width => width.Needs).IfNone(EffectNeeds.None);
 
+    public Option<EffectReach> Reach(EffectContext context) {
+        return from reads in context.Reads
+               from found in Finding(reads, Operator)
+               from steep in Operator == EdgeOperator.Canny && Lines.IsSome ? Finding(reads, EdgeOperator.Sobel) : new EffectReach(0)
+               from width in Lines.Bind(static lines => lines.Width).Bind(static width => width.Follows).Match(Some: place => place.Reach(context), None: static () => Some(new EffectReach(0)))
+               from tone in Lines.Bind(lines => lines.ToneSoftening || Softening).Match(Some: Softened, None: static () => Some(new EffectReach(0)))
+               let across = Lines.Bind(static lines => lines.Width).Map(width => (int)double.Ceiling(width.Value.Pixels(context.Canvas))).IfNone(0)
+               select (found | steep | width) + new EffectReach(across + 2) | tone;
+
+        Option<EffectReach> Softened(ShortSideLength sigma) => context.Reads.Bind(reads => reads(new ImageFilter.Gaussian(sigma.Pixels(context.Canvas), WrapMode.Mirror)).ToOption());
+
+        Option<EffectReach> Finding(Func<PictureStep, Fin<EffectReach>> reads, EdgeOperator edge)
+            => edge == EdgeOperator.Canny ? reads(Tracing(context)).ToOption()
+                : from soft in Softening.Match(Some: Softened, None: static () => Some(new EffectReach(0)))
+                  from answered in reads(new ImageFilter.EdgeResponse(edge)).ToOption()
+                  select soft + answered;
+    }
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Lines.Match<Fin<Option<EffectResult>>>(
             None: () => Some<EffectResult>(input.Recolored(Detected(input, context))),
@@ -160,11 +178,11 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
                 select Some<EffectResult>(new EffectResult.Layer(context.Encoded(new Picture.Filtered(input, new ImageFilter.Outlines(
                     new ContourLine(ink, width.IfNone(static () => new VaryingNumber(0f)), (new ContourMarks.Mask(lines.Threshold), edges)) {
                         Shares = lines.WidthByStrength > 0f ? [new VaryingNumber(1f, 1f - lines.WidthByStrength, Some<Picture>(strongest))] : [],
-                    }) { Paper = fill.IfNone(Vector4.Zero), Under = lines.Toned(input, context, fill, ink, Softening) })))));
+                    }) { Paper = fill.IfNone(Vector4.Zero), Under = lines.Toned(input, context, fill, ink, Softening), Window = context.Window })))));
 
-    private Picture Detected(Picture input, EffectContext context)
-        => Operator.Detected(input, Source, context.Working, Softening.Pixels(context.Canvas),
-            new ImageFilter.Canny(LowThreshold, HighThreshold, Softening.Map(size => (float)size.Pixels(context.Canvas)), HysteresisPasses, Perceptual));
+    private Picture Detected(Picture input, EffectContext context) => Operator.Detected(input, Source, context.Working, Softening.Pixels(context.Canvas), Tracing(context));
+
+    private ImageFilter.Canny Tracing(EffectContext context) => new(LowThreshold, HighThreshold, Softening.Map(size => (float)size.Pixels(context.Canvas)), HysteresisPasses, Perceptual);
 }
 
 public sealed record EdgeLines([property: Usual(0.02d, 0.5d)] float Threshold = 0.1f) {

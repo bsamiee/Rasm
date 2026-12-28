@@ -58,12 +58,14 @@ public sealed record LocalTone : IEffect<LocalTone>, IDomains<LocalTone> {
     [Description("Stops from middle gray to half of the change in shadows or highlights")]
     [Range(0.25f, 8f)] public float Reach { get; init; } = 2f;
 
+    Option<EffectReach> IEffect<LocalTone>.Reach(EffectContext context) => context.Reads.Bind(reads => reads(Toning(context)).ToOption());
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => this is { Shadows: 0f, Highlights: 0f, Sharpness: 0f, Texture: 0f, Clarity: 0f, Structure: 0f }
             ? Option<EffectResult>.None
-            : Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.LocalTone(Gains(), context.Working) {
-                Lift = new Vector2(Shadows, Highlights), Edge = Edge, Noise = Noise, Reach = Reach,
-            }));
+            : Toning(context).In(input, context).Map(toning => Some<EffectResult>(new Picture.Filtered(input, toning)));
+
+    private ImageFilter.LocalTone Toning(EffectContext context) => new(Gains(), context.Working) { Lift = new Vector2(Shadows, Highlights), Edge = Edge, Noise = Noise, Reach = Reach };
 
     private Seq<(float Width, float Gain)> Gains()
         => Seq<(double Octave, float Gain)>((0d, Sharpness), (1.5d, Texture), (4.5d, Clarity), (7.5d, Structure))
@@ -82,11 +84,15 @@ public sealed record Equalize(
     [Description("Moves areas and leaves their texture and noise as they are. Off, each pixel moves alone")]
     public bool KeepsDetail { get; init; } = true;
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+    public Option<EffectReach> Reach(EffectContext context) => context.Reads.Bind(reads => reads(Evening(context)).ToOption());
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => Amount is 0f ? Option<EffectResult>.None : Evening(context).In(input, context).Map(evening => Some<EffectResult>(new Picture.Filtered(input, evening)));
+
+    private ImageFilter.LocalTone Evening(EffectContext context) {
+        ImageFilter.LocalTone areas = new([], context.Working) { Equalization = new ToneEqualization(Tiles(context.Canvas.Width), Tiles(context.Canvas.Height), Stops, Limit, Amount) };
+        return KeepsDetail ? areas : areas with { Area = 0f };
+
         int Tiles(int length) => int.Clamp((int)double.Round(length / double.Max(1d, Tile.Pixels(context.Canvas)), MidpointRounding.ToEven), 1, 64);
-        ImageFilter.LocalTone areas = new([], context.Working) {
-            Equalization = new ToneEqualization(Tiles(context.Extent.Width), Tiles(context.Extent.Height), Stops, Limit, Amount),
-        };
-        return Amount is 0f ? Option<EffectResult>.None : Some<EffectResult>(new Picture.Filtered(input, KeepsDetail ? areas : areas with { Area = 0f }));
     }
 }

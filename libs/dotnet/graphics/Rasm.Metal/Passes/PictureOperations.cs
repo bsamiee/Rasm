@@ -36,6 +36,7 @@ internal static class PictureOperations {
                     .Bind(_ => PixelExtent.Validated(held.Region.Width, held.Region.Height))),
             ImageFilter.Worn worn => Films.Worn(pass.Input, worn),
             ImageFilter.Traced traced => WarpMaps.Traced(pass.Input, traced.Warp),
+            ImageFilter.LocalTone { Whole.IsSome: true, Surveys: true } tone => LocalContrast.Parted(pass.Input, tone),
             ImageFilter.ReliefMap { Measure.Halved: not 0 } relief => Reliefs.Leveled(pass.Input, relief),
             var filter => Work.Operation((Content: pass.Input.Content, Pass: pass), pass.Input, static (held, size, textures) => Stated(held.Pass.Filter, held.Pass.Input, size, textures),
                 stable: filter is not (ImageFilter.Hatched { Lead.Motion.IsSome: true } or ImageFilter.Stippled { Lead.Motion.IsSome: true } or ImageFilter.Painted { Lead.Motion.IsSome: true })),
@@ -50,6 +51,7 @@ internal static class PictureOperations {
     internal static Fin<EffectReach> Reach(PictureStep step, PixelExtent whole)
         => step switch {
             ImageFilter.Worn worn => Films.Reach(worn),
+            ImageFilter.Outlines outlines => Contours.Reach(outlines, whole),
             ImageFilter filter => Stated(filter, new Picture.Frame(), whole, Unread).Bind(operation => operation.Reach(whole, filter.GetType())),
             ProceduralField.STMap map => WarpMaps.Reach(map, whole),
             ProceduralField field => Stated(field, whole, Unread).Bind(operation => operation.Reach(whole, field.GetType())),
@@ -84,7 +86,7 @@ internal static class PictureOperations {
             ImageFilter.Glare glare => Lenses.Stated(glare, input),
             ImageFilter.Brushwork brushwork => WarpMaps.Brushed(brushwork, size),
             ImageFilter.Glazed glazed => Panes.Stated(glazed, input, size),
-            ImageFilter.LocalTone tone => LocalContrast.Stated(tone, input),
+            ImageFilter.LocalTone tone => LocalContrast.Stated(tone, input, [local_tone_role.picture]),
             ImageFilter.Extremum extremum => PlannedOperation.Of(nameof(Planners.imaging_extremum_plan), new imaging_extremum {
                 radius = (float)extremum.Radius,
                 shape = extremum.Shape.Map(row: imaging_extremum_shape.row, column: imaging_extremum_shape.column, square: imaging_extremum_shape.square, octagon: imaging_extremum_shape.octagon),
@@ -294,7 +296,16 @@ internal static class PictureOperations {
 }
 
 internal static class LocalContrast {
-    internal static unsafe PlannedOperation Stated(ImageFilter.LocalTone filter, Picture input) {
+    [Description("The tone of a part of a picture, by the curves of the tiles and the light of the air found once in a copy of the whole")]
+    internal static Fin<Work> Parted(Picture input, ImageFilter.LocalTone filter)
+        => filter.Whole.ToFin(Fault.Of(ImagingReason.Missing, nameof(filter.Whole))).Map(whole => {
+            Seq<local_tone_role> roles = [.. filter.Equalization.IsSome ? Seq(local_tone_role.curves) : [], .. filter.Haze.Exists(static haze => haze.Air.IsNone) ? Seq(local_tone_role.air) : []];
+            KernelRun run = Stated(filter with { Whole = None }, whole.Overview, roles).Run(whole.Size, None, roles.Map(static KernelOutput (_) => new KernelOutput.Picture()));
+            Seq<(local_tone_role Role, Picture Table)> tables = roles.Map((role, index) => (role, run.Values(index))).Strict();
+            return Work.Operation((Filter: filter, Input: input, Tables: tables), input, static (held, _, _) => Stated(held.Filter, held.Input, [local_tone_role.picture], held.Tables));
+        });
+
+    internal static unsafe PlannedOperation Stated(ImageFilter.LocalTone filter, Picture input, Seq<local_tone_role> written, Seq<(local_tone_role Role, Picture Table)> tables = default) {
         Option<Picture> given = filter.Haze.Bind(static removal => removal.Veil);
         return PlannedOperation.Of(nameof(Planners.imaging_local_tone_plan), pins => new Tone_by_area {
             tone = new Local_tone {
@@ -306,6 +317,8 @@ internal static class LocalContrast {
             gains = pins.Of<Detail_gain>(filter.Gains.Map(static band => new Detail_gain { width = band.Width, gain = band.Gain }).ToArray()), gain_count = (nuint)filter.Gains.Count,
             area = filter.Area, veil = filter.Haze.Bind(static removal => removal.VeilWidth).IfNone(given.IsSome ? 0f : 1f / 64f),
             measures_air = filter.Haze.Exists(static removal => removal.Air.IsNone).Flag,
-        }, local_tone_role.picture, [(local_tone_role.scene, input), (local_tone_role.veil, given)]);
+            origin = filter.Whole.Map(static whole => (whole.Extent, whole.Origin)).Corner, whole = filter.Whole.Map(static whole => (whole.Extent, whole.Origin)).Size,
+        }, written, [(local_tone_role.scene, input), (local_tone_role.veil, given), .. tables.Map(static row => (row.Role, new PlannedSource(row.Table)))])
+            .Asking(prepared: filter.Surveys ? Seq(local_tone_role.curves, local_tone_role.air) : []);
     }
 }
