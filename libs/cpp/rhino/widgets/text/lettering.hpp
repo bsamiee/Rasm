@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -120,7 +121,7 @@ struct Candidate_key {
     std::uint32_t primitive;
     std::uint32_t run;
 
-    auto operator==(const Candidate_key&) const -> bool = default;
+    auto operator<=>(const Candidate_key&) const -> std::strong_ordering = default;
 };
 
 struct Field {

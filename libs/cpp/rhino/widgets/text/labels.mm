@@ -682,7 +682,7 @@ auto refresh_candidates(const List& list, Evaluation& held, CRhinoDisplayPipelin
         append(handles_of(reader, view, frame.at));
         collect_covers(reader, view, pipeline, frame.at);
     });
-    std::ranges::stable_sort(held.candidates, {}, claim_of);
+    std::ranges::sort(held.candidates, {}, candidate_key_of);
     held.labeled = Label_key{.refreshes = held.refreshes, .model = model, .sections = sections | std::ranges::to<std::vector>()};
 }
 

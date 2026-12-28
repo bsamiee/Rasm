@@ -361,9 +361,9 @@ auto paint_parts(Scene& state,
 auto paint_departures(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selection& selection, const View& view, Clock::time_point at) -> std::expected<void, values::Rhino_error> {
     const Selection whole{.inputs = selection.inputs, .depth = selection.depth, .responsive = selection.responsive};
     const auto departing = [&](Departure& departure) {
-        const auto held = std::ranges::find_if(departure.evaluations,
-            [&](const Evaluation& evaluation) { return evaluation.published && evaluation.viewport == view.serial && evaluation.view.id == view.id && evaluation.view.document == view.document; });
-        return held == departure.evaluations.end() ? all<values::Rhino_error>() : paint_parts(state, *held->published, *held, view, at, pipeline, departure.parts, whole);
+        return departure.shown_in(view)
+            .transform([&](Evaluation& held) { return paint_parts(state, *held.published, held, view, at, pipeline, departure.parts, whole); })
+            .value_or(all<values::Rhino_error>());
     };
     return paint_all(list.departures, departing);
 }

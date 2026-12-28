@@ -673,6 +673,12 @@ auto define(List& list, Rows rows, Clock::time_point now) -> void {
 
 // --- [EVALUATION_CACHE]
 
+auto Departure::shown_in(const View& view) -> std::optional<Evaluation&> {
+    const auto found =
+        std::ranges::find_if(evaluations, [&view](const Evaluation& held) { return held.published && held.viewport == view.serial && held.view.id == view.id && held.view.document == view.document; });
+    return found == evaluations.end() ? std::nullopt : std::optional<Evaluation&>{*found};
+}
+
 auto List::evaluation(unsigned int serial, bool full) & [[clang::lifetimebound]] -> std::optional<Evaluation&> {
     const auto found = std::ranges::find_last_if(evaluations,
         [this, serial, full](const Evaluation& held) { return held.viewport == serial && held.complete == full && (serial == 0U || full || (held.published && held.published->defined == defined)); });
