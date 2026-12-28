@@ -547,11 +547,14 @@ def _faced(bands: Plane, maps: MaterialMaps, /) -> Plane:
 
 
 def _flash(maps: MaterialMaps, /) -> Plane:
-    """Color, share and facing of the light that fibers or layers inside the body send out through its face.
+    """States the light that fibers or layers inside the body send out through its face.
 
     The face turns back what meets it aslant, so a wide flash sends out less of itself than a narrow one. A rough face scatters
     a part of the rest, less of it under a coat of like index. Whatever stays leaves with the matte light. Fibers seem to lean by
     the index of the body as much as they do.
+
+    Returns:
+        Its color, its share of what the body returns and the way it faces.
     """
     body, haze, index, coated = maps["base_color"], maps["haze"], maps["specular_ior"], maps["coat_color"][..., 3:]
     width, moment = _HIGHLIGHTS["haze_resolved_"](maps)
