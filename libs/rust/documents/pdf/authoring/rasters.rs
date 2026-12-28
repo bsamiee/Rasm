@@ -19,7 +19,7 @@ use tiff::{ColorType, TiffError, TiffFormatError, TiffResult, TiffUnsupportedErr
 use uom::si::f64::Length;
 use uom::si::length::{centimeter, inch, point_computer};
 
-use crate::proofs::per_point;
+use crate::document::per_point;
 use crate::{PdfError, Refusal};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -75,9 +75,26 @@ pub(crate) fn raster(bytes: &Arc<[u8]>) -> Result<Raster, PdfError> {
     }
 }
 
-pub(crate) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<(Size, Raster), PdfError>>, PdfError> {
-    let decoded = |reader: &mut Decoder<Cursor<&[u8]>>| -> TiffResult<(Size, Raster)> {
-        let size @ (width, height) = reader.dimensions()?;
+pub(crate) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<(TiffResult<Size>, Raster), PdfError>>, PdfError> {
+    fn paper(reader: &mut Decoder<Cursor<&[u8]>>, size: (u32, u32)) -> TiffResult<Size> {
+        let unit = match reader.find_tag_unsigned(Tag::ResolutionUnit)?.map_or(Some(ResolutionUnit::Inch), ResolutionUnit::from_u16) {
+            Some(ResolutionUnit::Inch) => Ok(Length::new::<inch>(1.0)),
+            Some(ResolutionUnit::Centimeter) => Ok(Length::new::<centimeter>(1.0)),
+            _ => Err(TiffFormatError::InvalidTag),
+        }?;
+        let [across, down] = [(size.0, Tag::XResolution), (size.1, Tag::YResolution)].try_map(|(pixels, tag)| {
+            let density = match reader.get_tag(tag)? {
+                Value::Rational(numerator, denominator) => f64::from(numerator) / f64::from(denominator),
+                other => other.into_f64()?,
+            };
+            (density.is_normal() && density.is_sign_positive()).ok_or(TiffFormatError::InvalidTag)?;
+            Ok::<_, TiffError>((unit * (f64::from(pixels) / density)).get::<point_computer>())
+        })?;
+        Ok(Size::new(across, down))
+    }
+
+    let decoded = |reader: &mut Decoder<Cursor<&[u8]>>| -> TiffResult<(TiffResult<Size>, Raster)> {
+        let size @ (width, _) = reader.dimensions()?;
         let color = reader.colortype()?;
         let (color_space, components) = match color {
             ColorType::Gray(_) | ColorType::GrayA(_) | ColorType::Multiband { num_samples: 2, .. } => Ok((ImageColorspace::Luma, 1)),
@@ -87,20 +104,6 @@ pub(crate) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<
         }?;
         let layout = reader.image_buffer_layout()?;
         (layout.planes == 1).ok_or(TiffUnsupportedError::UnsupportedPlanarConfig(Some(PlanarConfiguration::Planar)))?;
-
-        let unit = match reader.find_tag_unsigned(Tag::ResolutionUnit)?.map_or(Some(ResolutionUnit::Inch), ResolutionUnit::from_u16) {
-            Some(ResolutionUnit::Inch) => Ok(Length::new::<inch>(1.0)),
-            Some(ResolutionUnit::Centimeter) => Ok(Length::new::<centimeter>(1.0)),
-            _ => Err(TiffFormatError::InvalidTag),
-        }?;
-        let [across, down] = [(width, Tag::XResolution), (height, Tag::YResolution)].try_map(|(pixels, tag)| {
-            let density = match reader.get_tag(tag)? {
-                Value::Rational(numerator, denominator) => f64::from(numerator) / f64::from(denominator),
-                other => other.into_f64()?,
-            };
-            (density.is_normal() && density.is_sign_positive()).ok_or(TiffFormatError::InvalidTag)?;
-            Ok::<_, TiffError>((unit * (f64::from(pixels) / density)).get::<point_computer>())
-        })?;
 
         let icc_profile = reader.find_tag(Tag::IccProfile)?.map(Value::into_u8_vec).transpose()?.map(Data::from);
         let buffer = reader.read_image()?;
@@ -131,7 +134,7 @@ pub(crate) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<
                 (halves.clone().flat_map(|(colors, _)| colors).copied().collect::<Vec<u8>>().into(), Some(halves.flat_map(|(_, alphas)| alphas).copied().collect::<Vec<u8>>().into()))
             }
         };
-        Ok((Size::new(across, down), Raster::Frame(Frame { color_channel, alpha_channel, bits_per_component, size, icc_profile, color_space })))
+        Ok((paper(reader, size), Raster::Frame(Frame { color_channel, alpha_channel, bits_per_component, size, icc_profile, color_space })))
     };
 
     let mut reader = Decoder::new(Cursor::new(tiff))?.with_limits(Limits::unlimited());

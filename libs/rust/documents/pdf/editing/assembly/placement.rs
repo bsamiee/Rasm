@@ -1,17 +1,18 @@
 use core::{array, iter};
+use core::ops::RangeInclusive;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use hayro_syntax::object::dict::keys::{
-    ACRO_FORM, ANNOTS, CROP_BOX, DESTS, ENCRYPT, MEDIA_BOX, NAMES, OCPROPERTIES, OUTLINES, PAGE_LABELS, PAGES, PARENT, PREV, RESOURCES, ROOT, ROTATE, STRUCT_PARENTS, STRUCT_TREE_ROOT, VERSION,
+    ACRO_FORM, AF, ANNOTS, CROP_BOX, DESTS, ENCRYPT, LANG, MEDIA_BOX, NAMES, OCPROPERTIES, OUTLINES, PAGE_LABELS, PAGES, PARENT, PREV, RESOURCES, ROOT, ROTATE, STRUCT_PARENTS, STRUCT_TREE_ROOT, VERSION,
     XREF_STM,
 };
 use itertools::Itertools as _;
-use lopdf::{Dictionary, Object, ObjectId, Stream};
+use lopdf::{Dictionary, Object, ObjectId};
 
 use super::Source;
 use crate::PdfError;
 use crate::layers::Group;
-use crate::objects::entry;
+use crate::objects::{shifted, version, walked};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,34 +21,12 @@ pub(super) struct Placement {
     pub(super) pages: Vec<ObjectId>,
     pub(super) originals: Vec<ObjectId>,
     pub(super) groups: Vec<(ObjectId, Group)>,
+    pub(super) objects: RangeInclusive<ObjectId>,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn append(source: &Source<'_>, merged: &mut lopdf::Document, chosen: &[(usize, ObjectId)]) -> Result<Placement, PdfError> {
-    #[stacksafe::stacksafe]
-    fn shifted(object: &Object, relocated: &impl Fn(&ObjectId) -> Object) -> Object {
-        let entries = |held: &Dictionary| held.iter().map(|(key, value)| (key.clone(), shifted(value, relocated))).collect::<Dictionary>();
-        match object {
-            Object::Reference(id) => relocated(id),
-            Object::Array(items) => Object::Array(items.iter().map(|item| shifted(item, relocated)).collect()),
-            Object::Dictionary(held) => Object::Dictionary(entries(held)),
-            Object::Stream(stream) => Object::Stream(Stream { dict: entries(&stream.dict), content: stream.content.clone(), ..*stream }),
-            Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) => object.clone(),
-        }
-    }
-
-    #[stacksafe::stacksafe]
-    fn walked<F>(structure: &lopdf::Document, object: &Object, admits: &F, found: &mut BTreeSet<ObjectId>)
-    where F: Fn(ObjectId, &Object) -> bool {
-        match object {
-            Object::Reference(id) => structure.objects.get(id).filter(|target| admits(*id, target) && found.insert(*id)).into_iter().for_each(|target| walked(structure, target, admits, found)),
-            Object::Array(items) => items.iter().for_each(|item| walked(structure, item, admits, found)),
-            Object::Dictionary(entries) | Object::Stream(Stream { dict: entries, .. }) => entries.iter().for_each(|(_, value)| walked(structure, value, admits, found)),
-            Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) => (),
-        }
-    }
-
     const INHERITED: [&[u8]; 4] = [RESOURCES, MEDIA_BOX, CROP_BOX, ROTATE];
 
     #[stacksafe::stacksafe]
@@ -83,12 +62,11 @@ pub(super) fn append(source: &Source<'_>, merged: &mut lopdf::Document, chosen: 
     let primary = merged.objects.is_empty();
     let root = structure.trailer.get(ROOT)?.as_reference()?;
     let catalog = structure.get_dictionary(root)?;
-    let version = entry(structure, catalog, VERSION)?.map(Object::as_name).transpose()?.map(str::from_utf8).transpose()?.unwrap_or(&structure.version);
-    let version = structure.version.as_str().max(version);
+    let version = version(structure)?;
     (merged.version.as_str() < version).then(|| version.clone_into(&mut merged.version));
     let catalog = catalog.iter().filter(|(key, _)| match key.as_slice() {
-        OUTLINES | PAGE_LABELS | OCPROPERTIES | PAGES | VERSION => false,
-        DESTS | NAMES | ACRO_FORM | STRUCT_TREE_ROOT => true,
+        PAGE_LABELS | OCPROPERTIES | PAGES | VERSION => false,
+        AF | DESTS | LANG | NAMES | OUTLINES | ACRO_FORM | STRUCT_TREE_ROOT => true,
         _ => primary,
     });
     let trailer = structure.trailer.iter().filter(|(key, _)| match key.as_slice() {
@@ -147,5 +125,6 @@ pub(super) fn append(source: &Source<'_>, merged: &mut lopdf::Document, chosen: 
         pages,
         originals,
         groups: source.groups.iter().filter_map(|(id, group)| moved.get(id).map(|&destination| (destination, group.clone()))).collect(),
+        objects: (offset + 1, 0)..=(merged.max_id, u16::MAX),
     })
 }

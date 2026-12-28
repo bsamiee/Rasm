@@ -1,9 +1,10 @@
 use core::iter;
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use fast_image_resize::Resizer;
+use fontdb::{Database, Family, Source};
 use krilla::Data;
 use krilla::color::separation::{self, SeparationColorant, SeparationSpace};
 use krilla::color::{self, cmyk, rgb};
@@ -16,6 +17,11 @@ use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph, Tag};
 use krilla_svg::{SurfaceExt as _, SvgSettings};
 use kurbo::{Affine, Cap, Join, PathEl, Rect, Shape as _, Size};
+use linebender_resource_handle::Blob;
+use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
+use parlance::GenericFamily;
+use rasm_drafting::DraftingError;
+use rasm_drafting::text::Typesetter;
 use rasm_drawing::regions::Region;
 use rasm_drawing::strokes::Pen;
 use rasm_drawing::text::GlyphRun;
@@ -27,9 +33,8 @@ use validated::Validated;
 
 use super::Options;
 use super::rasters::{self, Raster};
-use super::tagging::Leaves;
-use crate::proofs::per_point;
-use crate::{Document, PdfError, Refusal, Subject};
+use crate::document::per_point;
+use crate::{Document, PdfError, Subject};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -53,13 +58,23 @@ pub(super) struct Drawing<'options> {
     documents: Asset<(PdfDocument, usize)>,
     faces: HashMap<(u64, u32, SmallVec<[(Tag, u32); 4]>), Option<Font>>,
 
+    typesetter: Option<Typesetter>,
     positioned: Vec<KrillaGlyph>,
     resizer: Resizer,
 }
 
 impl<'options> Drawing<'options> {
     pub(super) fn new(options: &'options Options) -> Self {
-        Self { options, trees: Asset(HashMap::new()), rasters: Asset(HashMap::new()), documents: Asset(HashMap::new()), faces: HashMap::new(), positioned: Vec::new(), resizer: Resizer::new() }
+        Self {
+            options,
+            trees: Asset(HashMap::new()),
+            rasters: Asset(HashMap::new()),
+            documents: Asset(HashMap::new()),
+            faces: HashMap::new(),
+            typesetter: None,
+            positioned: Vec::new(),
+            resizer: Resizer::new(),
+        }
     }
 }
 
@@ -71,9 +86,8 @@ impl<'options> Drawing<'options> {
 pub(super) fn draw(
     surface: &mut Surface<'_>,
     elements: &[Element],
-    sheet: Rect,
+    (sheet, boundary): (Rect, Option<&Region>),
     drawing: &mut Drawing<'_>,
-    leaves: &mut Leaves<'_>,
     subjects: &dyn Fn(usize) -> Subject,
 ) -> Validated<(), (Subject, PdfError)> {
     fn path<I>(elements: I) -> Option<geom::Path>
@@ -118,14 +132,13 @@ pub(super) fn draw(
     let tolerance = drawing.options.tolerance;
     let outlined = |region: &Region| path(region.path_elements(tolerance.get()));
 
-    let drawn = elements
+    let mut paint = |surface: &mut Surface<'_>| elements
         .iter()
         .enumerate()
         .map(|(index, element)| {
             let located = |outcome: Result<(), PdfError>| Validated::from(outcome.map_err(|error| (subjects(index), error)));
             match element {
                 Element::Stroke { path: centerline, pen, linetype } => {
-                    leaves.graphic(surface);
                     match linetype {
                         None => stroked(surface, centerline.iter(), pen, None),
                         Some(dashed) => strokes::phases(centerline, dashed, tolerance).for_each(|(piece, offset, dashes)| {
@@ -137,7 +150,6 @@ pub(super) fn draw(
                     Validated::Good(())
                 }
                 Element::Fill { region, color, opacity } => outlined(region).map_or(Validated::Good(()), |outline| {
-                    leaves.graphic(surface);
                     surface.set_stroke(None);
                     surface.set_fill(Some(fill(color, *opacity, FillRule::EvenOdd)));
                     surface.draw_path(&outline);
@@ -145,7 +157,6 @@ pub(super) fn draw(
                 }),
                 Element::Hatch { region, pattern, placement, pen } => match hatches::expand(region, pattern, *placement, tolerance) {
                     Ok(lines) => outlined(region).map_or(Validated::Good(()), |outline| {
-                        leaves.graphic(surface);
                         surface.push_clip_path(&outline, &FillRule::EvenOdd);
                         stroked(surface, lines.iter(), pen, None);
                         surface.pop();
@@ -153,29 +164,71 @@ pub(super) fn draw(
                     }),
                     Err(errors) => Validated::Fail(subjects(index).located()(errors)),
                 },
-                Element::Text { text, .. } => located(Err(PdfError::Named { name: text.content.clone(), refusal: Refusal::Unshaped })),
-                Element::Glyphs { run, color, opacity } => located(glyphs(surface, run, color, *opacity, drawing, leaves)),
-                Element::Placed { content, placement, opacity } => located(placed(surface, content, *placement, *opacity, drawing, leaves)),
-                Element::Clip { region, keep, elements: grouped } => match keep {
+                Element::Text { text, .. } if text.content.is_empty() => Validated::Good(()),
+                Element::Text { text, color, opacity } => {
+                    let owner = match &mut drawing.typesetter {
+                        Some(owner) => Ok(owner),
+                        slot @ None => typesetter(drawing.options.fonts.as_deref()).map(|owner| slot.insert(owner)),
+                    };
+                    match owner.and_then(|owner| owner.typeset(text)) {
+                        Ok(block) => block.runs.iter().map(|run| located(glyphs(surface, run, color, *opacity, drawing))).collect(),
+                        Err(errors) => Validated::Fail(errors.into_nonempty_iter().map(|source| (subjects(index), PdfError::Typesetting { text: text.content.clone(), source })).collect()),
+                    }
+                }
+                Element::Glyphs { run, color, opacity } => located(glyphs(surface, run, color, *opacity, drawing)),
+                Element::Placed { content, placement, opacity } => located(placed(surface, content, *placement, *opacity, drawing)),
+                Element::Clip { region, keep, elements: grouped } => clipped(surface, match keep {
                     Side::Inside => outlined(region),
                     Side::Outside => path(iter::chain(sheet.path_elements(tolerance.get()), region.path_elements(tolerance.get()))),
-                }
-                .map_or(Validated::Good(()), |mask| {
-                    leaves.close(surface);
-                    surface.push_clip_path(&mask, &FillRule::EvenOdd);
-                    let nested = draw(surface, grouped, sheet, drawing, leaves, &|_| subjects(index));
-                    surface.pop();
-                    nested
-                }),
+                }, |surface| draw(surface, grouped, (sheet, None), drawing, &|_| subjects(index))),
             }
         })
         .collect();
-
-    leaves.close(surface);
-    drawn
+    match boundary {
+        None => paint(surface),
+        Some(boundary) => clipped(surface, outlined(boundary), paint),
+    }
 }
 
-fn glyphs(surface: &mut Surface<'_>, run: &GlyphRun, color: &Color, opacity: NormalizedF64, drawing: &mut Drawing<'_>, leaves: &mut Leaves<'_>) -> Result<(), PdfError> {
+fn clipped(surface: &mut Surface<'_>, mask: Option<geom::Path>, paint: impl FnOnce(&mut Surface<'_>) -> Validated<(), (Subject, PdfError)>) -> Validated<(), (Subject, PdfError)> {
+    mask.map_or(Validated::Good(()), |mask| {
+        surface.push_clip_path(&mask, &FillRule::EvenOdd);
+        let drawn = paint(surface);
+        surface.pop();
+        drawn
+    })
+}
+
+fn typesetter(database: Option<&Database>) -> Result<Typesetter, NEVec<DraftingError>> {
+    let empty = Database::new();
+    let database = database.unwrap_or(&empty);
+    let mut binary = HashSet::new();
+    let fonts = database
+        .faces()
+        .enumerate()
+        .filter_map(|(position, face)| match &face.source {
+            Source::Binary(bytes) => binary.insert(Arc::as_ptr(bytes).cast::<()>()).then(|| Ok(Blob::new(bytes.clone()))),
+            _ => Some(database.with_face_data(face.id, |bytes, _| Blob::from(bytes.to_vec())).ok_or(DraftingError::Font { position })),
+        })
+        .collect::<Validated<Vec<_>, _>>()
+        .ok()?;
+    let family_names = database.faces().flat_map(|face| face.families.iter().map(|(name, _)| name.as_str())).collect::<HashSet<_>>();
+    let generics = [
+        (Family::Serif, GenericFamily::Serif),
+        (Family::SansSerif, GenericFamily::SansSerif),
+        (Family::Cursive, GenericFamily::Cursive),
+        (Family::Fantasy, GenericFamily::Fantasy),
+        (Family::Monospace, GenericFamily::Monospace),
+    ]
+    .into_iter()
+    .filter_map(|(family, generic)| {
+        let name = database.family_name(&family);
+        family_names.contains(name).then(|| (generic, Arc::from(name)))
+    });
+    Typesetter::new(fonts, generics, [])
+}
+
+fn glyphs(surface: &mut Surface<'_>, run: &GlyphRun, color: &Color, opacity: NormalizedF64, drawing: &mut Drawing<'_>) -> Result<(), PdfError> {
     let index = run.font.index;
     let coordinates = run.variations.iter().map(|variation| (Tag::new(&variation.tag.to_bytes()), variation.value.to_bits())).collect();
     let font = drawing
@@ -197,18 +250,15 @@ fn glyphs(surface: &mut Surface<'_>, run: &GlyphRun, color: &Color, opacity: Nor
 
     surface.set_stroke(None);
     surface.set_fill(Some(fill(color, opacity, FillRule::NonZero)));
-    leaves.run(surface, |marked| {
-        marked.push_transform(&transform(*run.placement));
-        marked.draw_glyphs(geom::Point::from_xy(0.0, 0.0), &drawing.positioned, font, &run.text, size.cast::<f32>(), false);
-        marked.pop();
-    });
+    surface.push_transform(&transform(*run.placement));
+    surface.draw_glyphs(geom::Point::from_xy(0.0, 0.0), &drawing.positioned, font, &run.text, size.cast::<f32>(), false);
+    surface.pop();
     Ok(())
 }
 
-fn placed(surface: &mut Surface<'_>, content: &Content, placement: Placement, opacity: NormalizedF64, drawing: &mut Drawing<'_>, leaves: &mut Leaves<'_>) -> Result<(), PdfError> {
-    fn enclosed<F>(surface: &mut Surface<'_>, placement: Placement, opacity: NormalizedF64, leaves: &mut Leaves<'_>, draw: F)
+fn placed(surface: &mut Surface<'_>, content: &Content, placement: Placement, opacity: NormalizedF64, drawing: &mut Drawing<'_>) -> Result<(), PdfError> {
+    fn enclosed<F>(surface: &mut Surface<'_>, placement: Placement, opacity: NormalizedF64, draw: F)
     where F: FnOnce(&mut Surface<'_>) {
-        leaves.graphic(surface);
         surface.push_opacity(normalized(opacity));
         surface.push_transform(&transform(*placement));
         draw(surface);
@@ -219,10 +269,13 @@ fn placed(surface: &mut Surface<'_>, content: &Content, placement: Placement, op
     let unit = super::extent(Size::new(1.0, 1.0))?;
     match content {
         Content::Svg(bytes) => {
-            let fonts = &drawing.options.fonts;
-            let tree = drawing.trees.get(bytes, |bytes| Tree::from_data(bytes, &usvg::Options { fontdb: fonts.clone(), ..usvg::Options::default() }).map_err(PdfError::from))?;
+            let tree = drawing.trees.get(bytes, |bytes| {
+                let options = usvg::Options::default();
+                let fontdb = drawing.options.fonts.clone().unwrap_or(options.fontdb);
+                Tree::from_data(bytes, &usvg::Options { fontdb, ..options }).map_err(PdfError::from)
+            })?;
             let settings = drawing.options.resolution.map_or_else(SvgSettings::default, |density| SvgSettings { filter_scale: per_point(density).cast::<f32>(), ..SvgSettings::default() });
-            enclosed(surface, placement, opacity, leaves, |marked| {
+            enclosed(surface, placement, opacity, |marked| {
                 _ = marked.draw_svg(tree, unit, settings);
             });
         }
@@ -236,12 +289,12 @@ fn placed(surface: &mut Surface<'_>, content: &Content, placement: Placement, op
                 Entry::Vacant(vacant) => vacant.insert(rasters::image(raster, target, &mut drawing.resizer)?),
             }
             .clone();
-            enclosed(surface, placement, opacity, leaves, |marked| marked.draw_image(image, unit));
+            enclosed(surface, placement, opacity, |marked| marked.draw_image(image, unit));
         }
         Content::Pdf { bytes, page } => {
-            let (source, count) = drawing.documents.get(bytes, |bytes| Document::new(Arc::new(bytes.clone()), None)?.embedded())?;
+            let (source, count) = drawing.documents.get(bytes, |bytes| Document::from_data(Arc::new(bytes.clone()).into(), None)?.embedded())?;
             (*page < *count).ok_or(PdfError::Page { index: *page, count: *count })?;
-            enclosed(surface, placement, opacity, leaves, |marked| marked.draw_pdf_page(source, unit, *page));
+            enclosed(surface, placement, opacity, |marked| marked.draw_pdf_page(source, unit, *page));
         }
     }
     Ok(())

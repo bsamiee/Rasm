@@ -12,6 +12,7 @@ use lopdf::ObjectId;
 use moxcms::CmsError;
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use pdf_oxide::compliance::{PdfXLevel, XComplianceError};
+#[cfg(feature = "ocr")]
 use pdf_oxide::ocr::OcrError;
 use rasm_drawing::LineworkError;
 use rasn::error::{DecodeError, EncodeError};
@@ -62,10 +63,10 @@ impl Subject {
 pub enum Refusal {
     #[display("raster fails to decode")]
     Decode,
-    #[display("text reaches the writer unshaped")]
-    Unshaped,
     #[display("metadata holds no element")]
     Metadata,
+    #[display("invalid XMP property")]
+    MetadataProperty,
     #[display("label names two pages")]
     Label,
     #[display("outline entry names no page and no label")]
@@ -86,6 +87,14 @@ pub enum PdfError {
     Engine(#[from] pdf_oxide::Error),
     #[error(transparent)]
     Writer(#[from] KrillaError),
+    #[error(transparent)]
+    Tag(#[from] crate::authoring::TagError),
+    #[error("could not shape {text:?}")]
+    Typesetting {
+        text: Arc<str>,
+        #[source]
+        source: rasm_drafting::DraftingError,
+    },
     #[error("{}", fmt::from_fn(|formatter| {
         let standards = |validators: Validators| fmt::from_fn(move |list| {
             let archival = validators.archival().map_or("no archival standard", Archival::as_str);
@@ -103,6 +112,8 @@ pub enum PdfError {
     #[error(transparent)]
     Linework(#[from] LineworkError),
     #[error(transparent)]
+    Miter(#[from] rasm_drawing::strokes::MiterLimitError),
+    #[error(transparent)]
     Width(#[from] InvalidNumber),
     #[error(transparent)]
     Svg(#[from] usvg::Error),
@@ -117,7 +128,7 @@ pub enum PdfError {
     #[error(transparent)]
     Profile(#[from] CmsError),
     #[error(transparent)]
-    Compare(#[from] image_compare::CompareError),
+    Pixel(#[from] pixel_diff::PixelError),
     #[error(transparent)]
     Xml(#[from] xot::Error),
     #[error(transparent)]
@@ -128,6 +139,7 @@ pub enum PdfError {
     Text(#[from] Utf8Error),
     #[error(transparent)]
     Http(#[from] reqwest::Error),
+    #[cfg(feature = "ocr")]
     #[error(transparent)]
     Recognition(#[from] OcrError),
 
@@ -143,11 +155,23 @@ pub enum PdfError {
     Group(ObjectId),
     #[error("PDF metadata cannot represent year {0}")]
     Year(i16),
+    #[error("page fields require an application name and creation timestamp")]
+    PageFields,
     #[error("profile describes no CMYK output device")]
     Intent,
+    #[error("sheet {sheet} combines incompatible output intents")]
+    OutputIntentConflict { sheet: usize },
+    #[error("an overlay needs at least one page pair")]
+    NoPagePairs,
+    #[error("invalid document parts: {0}")]
+    Parts(&'static str),
+    #[error("invalid processing-step colorant name {0:?}")]
+    ProcessingColorant(Vec<u8>),
+    #[error("PDF viewports require PDF 1.6, while authoring selected {}", .0.as_str())]
+    ViewportVersion(krilla::configure::PdfVersion),
     #[error("{0} needs output the writer cannot produce")]
     Press(PdfXLevel),
-    #[error("document claims {family} conformance {claim}, which no validator checks")]
+    #[error("unsupported {family} identification {claim}")]
     Claim { family: Family, claim: Arc<str> },
     #[error("page label range at page {0} numbers from zero, where ISO 32000 starts at one")]
     Numbering(usize),
@@ -162,7 +186,9 @@ pub enum PdfError {
     Raster { width: u64, height: u64 },
     #[error("document is encrypted, and the signer appends its signature dictionary unencrypted")]
     Encrypted,
-    #[error("document holds {0} signatures, and filling rewrites the whole file, which invalidates them")]
+    #[error("changing encryption requires a full rewrite")]
+    IncrementalEncryption,
+    #[error("the requested form changes would invalidate {0} signatures")]
     Signed(NonZero<usize>),
     #[error("{level} validator refused the claim{}", fmt::from_fn(|formatter| errors.iter().try_for_each(|error| write!(formatter, "\n{error}"))))]
     Nonconforming { level: PdfXLevel, errors: Vec<XComplianceError> },

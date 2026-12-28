@@ -6,11 +6,9 @@ use std::sync::Arc;
 use hayro_syntax::{DecryptionError, LoadPdfError};
 use jiff::Timestamp;
 use kurbo::{Rect, Size};
-use lopdf::{LoadOptions, decode_text_string};
+use lopdf::{LoadOptions, decode_text_string, dictionary, text_string};
 use nonempty_collections::nev;
-use pdf_oxide::editor::{EncryptionAlgorithm, EncryptionConfig, Permissions, SaveOptions};
-use rand::SeedableRng as _;
-use rand::rngs::StdRng;
+use pdf_oxide::editor::{EncryptionAlgorithm, EncryptionConfig, SaveOptions};
 use rasm_drawing::Visibility;
 use rasm_pdf::authoring::author;
 use rasm_pdf::layers::{Group, groups, set};
@@ -20,7 +18,7 @@ use rstest::rstest;
 use secrecy::SecretString;
 
 use crate::errors::Failure;
-use crate::fixtures::{base_options, filled_layer, simple_page};
+use crate::fixtures::{base_options, filled_layer, raw_pdf, simple_page};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -30,9 +28,8 @@ fn sample_doc() -> Result<Document, Failure> {
 }
 
 fn encrypt_doc(document: &Document, algorithm: EncryptionAlgorithm) -> Result<Document, Failure> {
-    let mut rng = StdRng::seed_from_u64(42);
-    let config = EncryptionConfig { user_password: "user-pass".to_owned(), owner_password: "owner-pass".to_owned(), algorithm, permissions: Permissions::all() };
-    let bytes = document.save(SaveOptions { encryption: Some(config), ..SaveOptions::default() }, &mut rng)?;
+    let config = EncryptionConfig::new("user-pass", "owner-pass").with_algorithm(algorithm);
+    let bytes = document.save(SaveOptions { encryption: Some(config), ..SaveOptions::default() })?;
     Ok(Document::new(bytes, Some(&SecretString::from("user-pass")))?)
 }
 
@@ -66,8 +63,7 @@ fn save_encrypts_with_selected_algorithm_and_requires_password(#[case] algorithm
 #[case::incremental(true)]
 fn save_with_encryption_none_writes_ordinary_pdf(#[case] incremental: bool) -> Result<(), Failure> {
     let encrypted = encrypt_doc(&sample_doc()?, EncryptionAlgorithm::Aes256)?;
-    let mut rng = StdRng::seed_from_u64(7);
-    let plain_bytes = encrypted.save(SaveOptions { incremental, ..SaveOptions::default() }, &mut rng)?;
+    let plain_bytes = encrypted.save(SaveOptions { incremental, ..SaveOptions::default() })?;
     let plain = lopdf::Document::load_mem(&plain_bytes)?;
     assert!(!plain.trailer.has(b"Encrypt"));
     let reopened = Document::new(plain_bytes, None)?;
@@ -78,13 +74,90 @@ fn save_with_encryption_none_writes_ordinary_pdf(#[case] incremental: bool) -> R
 #[test]
 fn incremental_save_without_changes_keeps_unencrypted_document_bytes() -> Result<(), Failure> {
     let doc = sample_doc()?;
-    let mut rng = StdRng::seed_from_u64(7);
-    let bytes = doc.save(SaveOptions::incremental(), &mut rng)?;
+    let bytes = doc.save(SaveOptions::incremental())?;
     assert_eq!(bytes.as_slice(), doc.bytes());
     Ok(())
 }
 
 // --- [REVISIONS]
+
+#[rstest]
+#[case::classic(false, false)]
+#[case::stream(true, false)]
+#[case::encrypted(true, true)]
+fn revisions_link_exact_offsets_and_discard_uncommitted_changes(#[case] compressed: bool, #[case] encrypted: bool) -> Result<(), Failure> {
+    let original = raw_pdf([b"0 g 10 10 20 20 re f"])?;
+    let source = match compressed {
+        false => original,
+        true => {
+            let encryption = encrypted.then(|| EncryptionConfig::new("reader", "owner").with_algorithm(EncryptionAlgorithm::Aes256));
+            let bytes = original.save(SaveOptions { encryption, object_streams: true, ..SaveOptions::full_rewrite() })?;
+            Document::new(bytes, encrypted.then(|| SecretString::from("reader")).as_ref())?
+        }
+    };
+    let (first, info) = source.revise(|prior, delta| {
+        let id = delta.try_add_object(dictionary! { "Title" => text_string("first draft") })?;
+        assert!(id.0 > prior.max_id);
+        delta.trailer.set("Info", id);
+        Ok(id)
+    })?;
+    let (unchanged, ()) = first.revise(|prior, delta| Ok(delta.set_object(info, prior.get_object(info)?.clone())))?;
+    assert!(std::ptr::eq(unchanged.bytes(), first.bytes()));
+    let rejected = unchanged.revise(|_, delta| {
+        delta.set_object(info, text_string("rejected"));
+        Err::<(), _>(PdfError::Group(info))
+    });
+    assert_matches!(rejected, Err(PdfError::Group(id)) if id == info);
+    let (second, ()) = first.revise(|_, delta| Ok(delta.set_object(info, dictionary! { "Title" => text_string("final draft") })))?;
+    assert!(first.bytes().starts_with(source.bytes()));
+    assert!(second.bytes().starts_with(first.bytes()));
+    assert_eq!(second.structure()?.revision_count(), source.structure()?.revision_count() + 2);
+    assert_eq!(second.is_encrypted()?, encrypted);
+    assert_eq!(decode_text_string(first.structure()?.get_dictionary(info)?.get(b"Title")?)?, "first draft");
+    assert_eq!(decode_text_string(second.structure()?.get_dictionary(info)?.get(b"Title")?)?, "final draft");
+    assert_eq!(second.engine()?.page_count()?, 1);
+    Ok(())
+}
+
+#[test]
+fn readers_share_the_original_allocation_and_a_failed_edit_leaves_it_untouched() -> Result<(), Failure> {
+    let bytes = Arc::new(sample_doc()?.bytes().to_vec());
+    let source = Document::new(Arc::clone(&bytes), None)?;
+    let other = source.clone();
+    assert!(std::ptr::eq(source.bytes(), bytes.as_slice()));
+    assert!(Arc::ptr_eq(&other.engine()?.source_bytes()?, &bytes));
+    let failed = source.edit(|editor| {
+        editor.set_title("discard me");
+        Err::<(), _>(pdf_oxide::Error::InvalidOperation("cancelled".to_owned()))
+    });
+    assert_matches!(failed, Err(PdfError::Engine(pdf_oxide::Error::InvalidOperation(_))));
+    assert_eq!(other.bytes(), bytes.as_slice());
+    assert!(Arc::ptr_eq(&source.engine()?.source_bytes()?, &bytes));
+    Ok(())
+}
+
+#[test]
+fn changing_encryption_cannot_be_an_incremental_update() -> Result<(), Failure> {
+    let source = sample_doc()?;
+    let encryption = Some(EncryptionConfig::new("read", "write"));
+    assert_matches!(source.save(SaveOptions { encryption, ..SaveOptions::incremental() }), Err(PdfError::IncrementalEncryption));
+    Ok(())
+}
+
+#[test]
+fn compressed_object_streams_reopen_with_both_native_readers() -> Result<(), Failure> {
+    let source = sample_doc()?;
+    let encryption = Some(EncryptionConfig::new("read", "write").with_algorithm(EncryptionAlgorithm::Aes256));
+    let bytes = Arc::new(source.save(SaveOptions { encryption, object_streams: true, ..SaveOptions::full_rewrite() })?);
+    let packed = Document::new(Arc::clone(&bytes), Some(&SecretString::from("read")))?;
+    let reader = packed.engine()?;
+    assert!(reader.is_encrypted());
+    assert!(Arc::ptr_eq(&reader.source_bytes()?, &bytes));
+    assert_eq!(reader.page_count()?, source.page_count());
+    assert!(packed.structure()?.was_encrypted());
+    assert_eq!(groups(&packed)?.first().map(|(_, group)| &group.name), groups(&source)?.first().map(|(_, group)| &group.name));
+    Ok(())
+}
 
 #[test]
 fn incremental_revisions_on_encrypted_documents_preserve_password_and_editable_data() -> Result<(), Failure> {

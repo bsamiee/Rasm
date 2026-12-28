@@ -1,29 +1,30 @@
 use core::assert_matches;
 use core::panic::Location;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use approx::assert_abs_diff_eq;
 use hayro_syntax::object::dict::keys::{ACRO_FORM, ANNOTS, DEST, FIELDS, K, NUMS, PARENT_TREE, PARENT_TREE_NEXT_KEY, STRUCT_PARENTS, STRUCT_TREE_ROOT};
-use image_compare::Algorithm;
 use kurbo::{Rect, Size};
-use lopdf::Object;
+use lopdf::{Dictionary, Object, dictionary, text_string};
 use nonempty_collections::{NEVec, nev};
-use pdf_writer::types::{AnnotationType, StructRole};
+use pdf_writer::types::{AnnotationType, FieldType, Quadding, StructRole};
 use pdf_writer::writers::{Form, StructTreeRoot};
-use pdf_writer::{Finish as _, Name, Pdf, Ref};
+use pdf_writer::{Finish as _, Name, Pdf, Ref, Str, TextStr};
 use proptest::test_runner::TestCaseError;
-use proptest::{prop_assert, prop_assert_eq, property_test};
+use proptest::{prop_assert_eq, property_test};
 use rasm_drawing::Visibility;
 use rasm_drawing::pages::{Destination, Layer, Link, Page};
+use rasm_pdf::attachments::{self, Embedding};
 use rasm_pdf::authoring::author;
+use rasm_pdf::{conformance, metadata};
 use rasm_pdf::editing::assembly::{Part, assemble, split};
 use rasm_pdf::layers::groups;
-use rasm_pdf::proofs::compare;
+use rasm_pdf::proofs::Renderer;
 use rasm_pdf::{Document, PdfError, Subject};
+use xmp_writer::XmpWriter;
 
 use crate::errors::Failure;
-use crate::fixtures::{RAW_SIZE, base_options, filled_layer, optional_content, raster, raw_pages, simple_page, text_widget};
+use crate::fixtures::{RAW_SIZE, base_options, filled_layer, optional_content, raster, raw_pages, raw_pdf, simple_page, text_widget};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -102,9 +103,8 @@ fn assemble_duplicates_page_stripping_annots_and_struct_parents_and_merges_layer
     assert!(!structure.get_dictionary(sheets[1])?.has(ANNOTS), "duplicate page strips /Annots");
     assert!(!structure.get_dictionary(sheets[1])?.has(STRUCT_PARENTS), "duplicate page strips /StructParents");
 
-    let raster = raster(36.0)?;
-    let sim = compare([(&merged, 0), (&merged, 1)], &raster, &Algorithm::MSSIMSimple)?;
-    assert_abs_diff_eq!(sim.score, 1.0, epsilon = 1.0e-6);
+    let mut renderer = Renderer::new(&merged, &raster(36.0)?)?;
+    assert_eq!(renderer.render(0, None)?.image, renderer.render(1, None)?.image);
 
     let merged_groups = groups(&merged)?;
     let names = merged_groups.iter().map(|(_, group)| (group.name.as_ref(), group.view == Visibility::Visible, group.print == Visibility::Visible)).collect::<BTreeSet<_>>();
@@ -138,6 +138,295 @@ fn assemble_resolves_legacy_named_link_to_selected_page() -> Result<(), Failure>
 }
 
 #[test]
+fn split_remaps_additional_actions_on_the_catalog_and_each_page_copy() -> Result<(), Failure> {
+    let original = raw_pdf([b"", b""])?;
+    let mut structure = original.structure()?.clone();
+    let pages = structure.page_iter().collect::<Vec<_>>();
+    let &[excluded, kept] = pages.as_array::<2>().ok_or(Location::caller())?;
+    let local = |page| vec![Object::Reference(page), Object::from("Fit")];
+    let named = dictionary! { "S" => "GoTo", "D" => "Kept" };
+    let mut outside = dictionary! { "S" => "GoTo", "D" => local(excluded) };
+    let uri = dictionary! { "S" => "URI", "URI" => text_string("https://example.com/reference") };
+    structure.get_dictionary_mut(kept)?.set(b"AA", dictionary! { "O" => named.clone(), "C" => outside.clone() });
+    outside.set(b"Next", uri.clone());
+    let catalog = structure.catalog_mut()?;
+    catalog.set(b"Dests", dictionary! { "Kept" => local(kept) });
+    catalog.set(b"AA", dictionary! { "WC" => outside, "WS" => named });
+    let mut bytes = Vec::new();
+    structure.save_to(&mut bytes)?;
+    let original = Document::new(bytes, None)?;
+    let parts = split(&original, [nev![1, 1]], "rasm-test")?;
+    let [result] = parts.as_array::<1>().ok_or(Location::caller())?;
+    let structure = result.structure()?;
+    let pages = structure.page_iter().collect::<Vec<_>>();
+    let target = *pages.first().ok_or(Location::caller())?;
+    let catalog = structure.catalog()?.get_deref(b"AA", structure)?.as_dict()?;
+    assert_eq!(catalog.get_deref(b"WC", structure)?.as_dict()?, &uri);
+    assert_eq!(catalog.get_deref(b"WS", structure)?.as_dict()?.get(b"D")?.as_array()?, &local(target));
+    pages.into_iter().try_for_each(|page| {
+        let actions = structure.get_dictionary(page)?.get_deref(b"AA", structure)?.as_dict()?;
+        assert!(!actions.has(b"C"));
+        assert_eq!(actions.get_deref(b"O", structure)?.as_dict()?.get(b"D")?.as_array()?, &local(target));
+        Ok(())
+    })
+}
+
+#[test]
+fn assemble_refuses_a_name_tree_with_an_unpaired_key() -> Result<(), Failure> {
+    let original = raw_pdf([b""])?;
+    let mut structure = original.structure()?.clone();
+    let names = vec![text_string("Missing target")];
+    structure.catalog_mut()?.set(b"Names", dictionary! { "Dests" => dictionary! { "Names" => names } });
+    let mut bytes = Vec::new();
+    structure.save_to(&mut bytes)?;
+    let document = Document::new(bytes, None)?;
+    assert_matches!(
+        assemble(nev![Part { document, pages: None }], "rasm-test"),
+        Err(PdfError::Structure(lopdf::Error::Parse(lopdf::ParseError::EndOfInput)))
+    );
+    Ok(())
+}
+
+#[test]
+fn assemble_relocates_named_destinations_in_indirect_name_tree_arrays() -> Result<(), Failure> {
+    let original = raw_pdf([b"", b""])?;
+    let names = ["Detail", "資料"].map(text_string);
+    let (document, ()) = original.rewrite(|source| {
+        let pages = source.page_iter().collect::<Vec<_>>();
+        let entries = names.iter().zip(pages).map(|(name, page)| {
+            let key = source.try_add_object(name.clone())?;
+            let target = source.try_add_object(vec![Object::Reference(page), Object::from("Fit")])?;
+            Ok::<_, lopdf::Error>([Object::Reference(key), Object::Reference(target)])
+        }).collect::<Result<Vec<_>, _>>()?;
+        let values = source.try_add_object(entries.into_iter().flatten().collect::<Vec<_>>())?;
+        let leaf = source.try_add_object(dictionary! { "Names" => values, "Limits" => names.to_vec() })?;
+        let children = source.try_add_object(vec![Object::Reference(leaf)])?;
+        source.catalog_mut()?.set(b"Names", dictionary! { "Dests" => dictionary! { "Kids" => children } });
+        Ok(())
+    })?;
+    let merged = assemble(nev![Part { document, pages: Some(nev![1, 0]) }], "review")?;
+    let source = merged.structure()?;
+    let pages = source.page_iter().collect::<Vec<_>>();
+    let pairs = source.catalog()?.get_deref(b"Names", source)?.as_dict()?.get_deref(b"Dests", source)?.as_dict()?.get(b"Names")?.as_array()?;
+    assert_eq!(pairs.len(), 4);
+    pairs.as_chunks::<2>().0.iter().zip(names.iter().zip(pages.into_iter().rev())).try_for_each(|([name, target], (expected, page))| {
+        assert_eq!(name.as_str()?, expected.as_str()?);
+        assert_eq!(source.dereference(target)?.1.as_array()?[0].as_reference()?, page);
+        Ok(())
+    })
+}
+
+#[test]
+fn assemble_refuses_a_name_tree_that_reuses_a_leaf() -> Result<(), Failure> {
+    let original = raw_pdf([b""])?;
+    let (document, ()) = original.rewrite(|source| {
+        let leaf = source.try_add_object(dictionary! { "Names" => vec![text_string("item"), text_string("value")] })?;
+        source.catalog_mut()?.set(b"Names", dictionary! { "Auxiliary" => dictionary! { "Kids" => vec![Object::Reference(leaf); 2] } });
+        Ok(())
+    })?;
+    assert_matches!(assemble(nev![Part { document, pages: None }], "review"), Err(PdfError::Structure(lopdf::Error::ReferenceCycle(_))));
+    Ok(())
+}
+
+#[test]
+fn assemble_preserves_bookmark_view_style_closed_state_and_external_action() -> Result<(), Failure> {
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let [root, parent, child, destinations, link, tags, tag] = core::array::from_fn(|_| ids.bump());
+    let (tree, [excluded, kept]) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b"", b""], |index, page| {
+        (index == 1).then(|| { page.annotations([link]); });
+    })?;
+    let view = Name(b"Detail");
+    pdf.destinations(destinations).insert(view).page(kept).xyz(24.0, 42.0, Some(2.0));
+    pdf.outline(root).first(parent).last(parent).count(1);
+    let mut first = pdf.outline_item(parent);
+    first.title(TextStr("Detail")).parent(root).first(child).last(child).count(-1).color_rgb(0.25, 0.5, 1.0).dest_name(view);
+    first.finish();
+    let mut item = pdf.outline_item(child);
+    item.title(TextStr("Reference")).parent(parent).pair(Name(b"SE"), tag).insert(Name(b"A")).dict().pair(Name(b"S"), Name(b"URI")).pair(Name(b"URI"), Str(b"https://example.com/reference"));
+    item.finish();
+    pdf.struct_element(tag).kind(StructRole::P).parent(tags).page(excluded);
+    pdf.indirect(tags).start::<StructTreeRoot<'_>>().child(tag);
+    let mut annotation = pdf.annotation(link);
+    annotation.subtype(AnnotationType::Link).rect(pdf_writer::Rect::new(0.0, 0.0, 25.0, 25.0)).page(kept);
+    let mut action = annotation.insert(Name(b"A")).dict();
+    action.pair(Name(b"S"), Name(b"GoTo")).insert(Name(b"D")).array().item(excluded).item(Name(b"Fit"));
+    action.insert(Name(b"Next")).dict().pair(Name(b"S"), Name(b"URI")).pair(Name(b"URI"), Str(b"https://example.com/reference"));
+    action.finish();
+    annotation.finish();
+    let mut catalog = pdf.catalog(ids.bump());
+    catalog.pages(tree).outlines(root).destinations(destinations).pair(Name(STRUCT_TREE_ROOT), tags).insert(Name(b"OpenAction")).array().item(excluded).item(Name(b"Fit"));
+    catalog.finish();
+
+    let original = Document::new(pdf.finish(), None)?;
+    let selected = split(&original, [nev![1]], "rasm-test")?;
+    let [selected] = selected.as_array::<1>().ok_or(Location::caller())?;
+    let structure = selected.structure()?;
+    let catalog = structure.catalog()?;
+    let page = structure.page_iter().next().ok_or(Location::caller())?;
+    assert!(!catalog.has(b"OpenAction"));
+    let outline = catalog.get_deref(b"Outlines", structure)?.as_dict()?;
+    assert_eq!(outline.get(b"Count")?.as_i64()?, 1);
+    let item = outline.get_deref(b"First", structure)?.as_dict()?;
+    assert_eq!(item.get(b"Count")?.as_i64()?, -1);
+    assert_eq!(item.get(b"C")?.as_array()?.iter().map(Object::as_float).collect::<Result<Vec<_>, _>>()?, [0.25, 0.5, 1.0]);
+    let destination = item.get_deref(DEST, structure)?.as_array()?;
+    assert_eq!(destination[0].as_reference()?, page);
+    assert_eq!(destination[1].as_name()?, b"XYZ");
+    assert_eq!(destination[2..].iter().map(Object::as_float).collect::<Result<Vec<_>, _>>()?, [24.0, 42.0, 2.0]);
+    let child = item.get_deref(b"First", structure)?.as_dict()?;
+    assert!(!child.has(b"SE"));
+    assert!(!catalog.has(STRUCT_TREE_ROOT));
+    let action = child.get_deref(b"A", structure)?.as_dict()?;
+    assert_eq!(action.get(b"S")?.as_name()?, b"URI");
+    assert_eq!(action.get(b"URI")?.as_str()?, b"https://example.com/reference");
+    let annotations = structure.get_page_annotations(page)?;
+    let [link] = annotations.as_array::<1>().ok_or(Location::caller())?;
+    assert_eq!(link.get_deref(b"A", structure)?.as_dict()?, action);
+    Ok(())
+}
+
+#[test]
+fn assemble_keeps_duplicate_attachment_names_reachable_through_distinct_aliases() -> Result<(), Failure> {
+    let make = |payload: &[u8], names| {
+        let document = raw_pdf([b""])?;
+        Ok::<_, Failure>(attachments::add(&document, [Embedding {
+            filename: "資料.txt", bytes: payload.to_vec(), names, associated_with: &[rasm_pdf::Scope::Document], relationship: Some(b"Source"), ..
+        }])?)
+    };
+    let names: &[&str] = &["資料"];
+    let left = make(b"first", names)?;
+    let right = make(b"second", names)?;
+    let merged = assemble(nev![Part { document: left, pages: None }, Part { document: right, pages: None }], "rasm-test")?;
+    let files = attachments::read(&merged)?;
+    let root = merged.structure()?.trailer.get(b"Root")?.as_reference()?;
+    let aliases = files.iter().map(|file| {
+        assert_eq!(file.files.first().name.as_deref(), Some("資料.txt"));
+        assert!(file.locations.contains(&attachments::Location::Associated { object: root, path: Vec::new(), property: b"AF" }));
+        Ok::<_, Failure>((file.files.first().bytes()?.into_owned(), file.locations.iter().find_map(|entry| match entry {
+            attachments::Location::Name(name) => Some(name.as_str()),
+            _ => None,
+        }).ok_or(Location::caller())?))
+    }).collect::<Result<BTreeMap<_, _>, _>>()?;
+    assert_eq!(aliases, BTreeMap::from([(b"first".to_vec(), "資料"), (b"second".to_vec(), "資料 2")]));
+    Ok(())
+}
+
+#[test]
+fn assemble_keeps_embedded_links_attached_to_their_own_source_file() -> Result<(), Failure> {
+    let name = "Annex.pdf";
+    let source = |stream| {
+        let leaf = raw_pdf([stream])?;
+        let root = raw_pdf([b""])?;
+        let root = attachments::add(&root, [Embedding { filename: name, bytes: leaf.bytes().to_vec(), names: &[name], .. }])?;
+        let mut structure = root.structure()?.clone();
+        let page = structure.page_iter().next().ok_or(Location::caller())?;
+        let mut action = dictionary! { "S" => "GoToE", "D" => vec![Object::Integer(0), Object::from("Fit")], "T" => dictionary! { "R" => "C", "N" => text_string(name) } };
+        let link = |action| dictionary! {
+            "Type" => "Annot", "Subtype" => "Link", "P" => page,
+            "Rect" => vec![Object::Integer(0), Object::Integer(0), Object::Integer(20), Object::Integer(20)], "A" => action,
+        };
+        let local = structure.try_add_object(link(action.clone()))?;
+        action.set(b"F", text_string("External.pdf"));
+        let external = structure.try_add_object(link(action))?;
+        structure.get_dictionary_mut(page)?.set(ANNOTS, vec![Object::Reference(local), Object::Reference(external)]);
+        let mut bytes = Vec::new();
+        structure.save_to(&mut bytes)?;
+        Ok::<_, Failure>((Document::new(bytes, None)?, leaf))
+    };
+    let (first, first_file) = source(b"q Q".as_slice())?;
+    let (second, second_file) = source(b"0 g".as_slice())?;
+    let document = assemble(nev![Part { document: first, pages: None }, Part { document: second, pages: None }], "rasm-test")?;
+    let structure = document.structure()?;
+    let attachments = attachments::read(&document)?;
+    let alias = |link: &Dictionary| {
+        let action = link.get_deref(b"A", structure)?.as_dict()?;
+        let target = action.get_deref(b"T", structure)?.as_dict()?;
+        lopdf::decode_text_string(target.get_deref(b"N", structure)?)
+    };
+    structure.page_iter().zip([first_file, second_file]).try_for_each(|(page, leaf)| {
+        let links = structure.get_page_annotations(page)?;
+        let &[local, external] = links.as_array::<2>().ok_or(Location::caller())?;
+        assert_eq!(alias(external)?, name);
+        let alias = alias(local)?;
+        let file = attachments.iter().find(|file| file.locations.iter().any(|location| matches!(location, attachments::Location::Name(key) if key == &alias))).ok_or(Location::caller())?;
+        assert_eq!(file.files.first().bytes()?.as_ref(), leaf.bytes());
+        Ok(())
+    })
+}
+
+#[test]
+fn assemble_removes_conformance_identifications_and_keeps_other_metadata() -> Result<(), Failure> {
+    let original = raw_pdf([b""])?;
+    let archival = ("http://www.aiim.org/pdfa/ns/id/", "part");
+    let accessibility = ("http://www.aiim.org/pdfua/ns/id/", "part");
+    let unrelated = ("urn:example:documents", "Edition");
+    let original = metadata::edit(&original, |metadata| {
+        let mut xmp = metadata::Xmp::new(XmpWriter::new())?;
+        xmp.set_text(archival, "2")?;
+        xmp.set_text((archival.0, "conformance"), "B")?;
+        xmp.set_text(accessibility, "1")?;
+        xmp.set_text(unrelated, "Reference")?;
+        metadata.xmp = Some(xmp);
+        metadata.information = Some(dictionary! { b"GTS_PDFXVersion" => text_string("PDF/X-1a:2001"), b"Title" => text_string("Reference") });
+        Ok(())
+    })?.0;
+    assert_eq!(conformance::claims(&original)?.collect::<Result<Vec<_>, _>>()?.len(), 3);
+    let pieces = split(&original, [nev![0]], "rasm-test")?;
+    let [piece] = pieces.as_array::<1>().ok_or(Location::caller())?;
+    assert!(conformance::claims(piece)?.next().is_none());
+    let output = metadata::read(piece)?;
+    let packet = output.xmp.ok_or(Location::caller())?;
+    assert_eq!(packet.text(unrelated).next(), Some(Some("Reference")));
+    assert_eq!(output.information.as_ref().and_then(|info| info.get(b"Title").ok()), Some(&text_string("Reference")));
+    assert!(!output.information.as_ref().is_some_and(|info: &Dictionary| info.has(b"GTS_PDFXVersion")));
+    Ok(())
+}
+
+#[test]
+fn assemble_keeps_forms_independent_and_rebinds_default_font_resources() -> Result<(), Failure> {
+    let source = |font_name, quadding, value| {
+        let mut pdf = Pdf::new();
+        let mut ids = Ref::new(1);
+        let [widget, field, font, form] = core::array::from_fn(|_| ids.bump());
+        let (tree, [page]) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b""], |_, page| { page.annotations([widget]); })?;
+        pdf.type1_font(font).base_font(Name(font_name));
+        pdf.form_field(field).partial_name(TextStr("Customer")).children([widget]);
+        let mut terminal = pdf.form_field(widget);
+        terminal.field_type(FieldType::Text).parent(field).partial_name(TextStr("Name")).text_value(TextStr(value));
+        terminal.into_annotation().page(page).rect(pdf_writer::Rect::new(10.0, 10.0, 80.0, 30.0));
+        pdf.indirect(form).start::<Form<'_>>().fields([field]).calculation_order([widget]).default_appearance(Str(b"/F1 12 Tf 0 g"))
+            .quadding(quadding).default_resources().fonts().pair(Name(b"F1"), font);
+        pdf.catalog(ids.bump()).pages(tree).pair(Name(ACRO_FORM), form);
+        Ok::<_, Failure>(Document::new(pdf.finish(), None)?)
+    };
+    let first = source(b"Helvetica", Quadding::Left, "Ada")?;
+    let second = source(b"Courier", Quadding::Right, "Bela")?;
+    let merged = assemble(nev![Part { document: first, pages: None }, Part { document: second, pages: None }], "rasm-test")?;
+    let structure = merged.structure()?;
+    let form = structure.catalog()?.get_deref(ACRO_FORM, structure)?.as_dict()?;
+    let fonts = form.get_deref(b"DR", structure)?.as_dict()?.get_deref(b"Font", structure)?.as_dict()?;
+    let order = form.get_deref(b"CO", structure)?.as_array()?;
+    let fields = form.get_deref(FIELDS, structure)?.as_array()?;
+    let imported = fields.iter().map(|root| {
+        let root = structure.dereference(root)?.1.as_dict()?;
+        let [child] = root.get_deref(b"Kids", structure)?.as_array()?.as_array::<1>().ok_or(Location::caller())?;
+        let widget = structure.dereference(child)?.1.as_dict()?;
+        let da = root.get_deref(b"DA", structure)?.as_str()?;
+        let appearance = lopdf::content::Content::decode(da)?;
+        let font = appearance.operations.iter().find(|operation| operation.operator == "Tf").ok_or(Location::caller())?.operands[0].as_name()?;
+        let font = fonts.get_deref(font, structure)?.as_dict()?.get(b"BaseFont")?.as_name()?;
+        Ok::<_, Failure>((lopdf::decode_text_string(root.get(b"T")?)?, font, root.get(b"Q")?.as_i64()?, lopdf::decode_text_string(widget.get(b"V")?)?, child.clone()))
+    }).collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(imported.iter().map(|(name, font, quadding, value, _)| (name.as_str(), *font, *quadding, value.as_str())).collect::<Vec<_>>(), [
+        ("Customer", b"Helvetica".as_slice(), 0, "Ada"),
+        ("Customer+2", b"Courier".as_slice(), 2, "Bela"),
+    ]);
+    assert_eq!(imported.into_iter().map(|(_, _, _, _, child)| child).collect::<Vec<_>>(), *order);
+    Ok(())
+}
+
+#[test]
 fn assemble_shifts_struct_tree_parent_keys_and_merges_acroform_fields() -> Result<(), Failure> {
     let doc_a = tagged_document(RAW_SIZE, b"BT /F1 12 Tf 20 80 Td (alpha) Tj ET", None, "AlphaField", |root, child| {
         root.child(child);
@@ -164,7 +453,12 @@ fn assemble_shifts_struct_tree_parent_keys_and_merges_acroform_fields() -> Resul
 
     let (root, struct_root) = structure.dereference(catalog.get(STRUCT_TREE_ROOT)?)?;
     let struct_root = struct_root.as_dict()?;
-    let kids = struct_root.get(K)?.as_array()?;
+    let document = struct_root.get(K)?.as_reference()?;
+    let root = root.ok_or(Location::caller())?;
+    let logical_document = structure.get_dictionary(document)?;
+    assert_eq!(logical_document.get(b"S")?.as_name()?, b"Document");
+    assert_eq!(logical_document.get(b"P")?.as_reference()?, root);
+    let kids = logical_document.get(K)?.as_array()?;
     let children = kids.iter().map(Object::as_reference).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(children.len(), pages.len(), "both singleton and array children must survive assembly");
     let parent_tree = struct_root.get_deref(PARENT_TREE, &structure)?.as_dict()?;
@@ -179,8 +473,7 @@ fn assemble_shifts_struct_tree_parent_keys_and_merges_acroform_fields() -> Resul
             Ok::<_, lopdf::Error>((elem.get(b"P")?.as_reference()?, elem.get(b"Pg")?.as_reference()?, elem.get(K)?.as_array()?[0].as_i64()?))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let root = root.ok_or(Location::caller())?;
-    assert_eq!(parents, [(root, pages[0], 0), (root, pages[1], 0)]);
+    assert_eq!(parents, [(document, pages[0], 0), (document, pages[1], 0)]);
     assert_eq!(struct_root.get(PARENT_TREE_NEXT_KEY)?.as_i64()?, 2);
 
     let split_first = split(&merged, [nev![1]], "rasm-test")?;
@@ -190,6 +483,92 @@ fn assemble_shifts_struct_tree_parent_keys_and_merges_acroform_fields() -> Resul
     let first_fields = first_form.get(FIELDS)?.as_array()?;
     let [field] = first_fields.as_array::<1>().ok_or(Location::caller())?;
     assert_eq!(lopdf::decode_text_string(first_struct.dereference(field)?.1.as_dict()?.get(b"T")?)?, "BetaField");
+    Ok(())
+}
+
+#[test]
+fn assemble_preserves_tag_roles_classes_and_ids_when_source_names_collide() -> Result<(), Failure> {
+    let source = |role: &[u8], scope: &[u8], parent_key, language: &str| {
+        let initial = tagged_document(RAW_SIZE, b"", None, language, |root, child| { root.child(child); })?;
+        let mut structure = initial.structure()?.clone();
+        let root = structure.catalog()?.get(STRUCT_TREE_ROOT)?.as_reference()?;
+        let tag = structure.get_dictionary(root)?.get(K)?.as_reference()?;
+        let parent_tree = structure.get_dictionary(root)?.get(PARENT_TREE)?.as_reference()?;
+        let sheet = structure.page_iter().next().ok_or(Location::caller())?;
+        structure.catalog_mut()?.set(b"Lang", text_string(language));
+        structure.get_dictionary_mut(sheet)?.set(STRUCT_PARENTS, parent_key);
+        structure.get_dictionary_mut(parent_tree)?.set(NUMS, vec![Object::Integer(parent_key), Object::Array(vec![tag.into()])]);
+        let elem = structure.get_dictionary_mut(tag)?;
+        elem.set(b"S", "Cell");
+        elem.set(b"C", "Layout");
+        elem.set(b"ID", Object::string_literal("cell"));
+        let root = structure.get_dictionary_mut(root)?;
+        root.set(b"RoleMap", dictionary! { b"Cell" => Object::Name(role.to_vec()) });
+        root.set(b"ClassMap", dictionary! { b"Layout" => dictionary! { b"O" => "Table", b"Scope" => Object::Name(scope.to_vec()) } });
+        root.set(PARENT_TREE_NEXT_KEY, parent_key + 1);
+        let mut bytes = Vec::new();
+        structure.save_to(&mut bytes)?;
+        Ok::<_, Failure>(Document::new(bytes, None)?)
+    };
+    let left = source(b"TH", b"Row", i64::MAX - 1, "en")?;
+    let right = source(b"TD", b"Column", 0, "fr")?;
+    let merged = assemble(nev![Part { document: left, pages: None }, Part { document: right, pages: None }], "rasm-test")?;
+    let structure = merged.structure()?;
+    assert!(!structure.catalog()?.has(b"Lang"));
+    let root = structure.catalog()?.get_deref(STRUCT_TREE_ROOT, structure)?.as_dict()?;
+    let ids = root.get_deref(b"IDTree", structure)?.as_dict()?.get(b"Names")?.as_array()?;
+    let roles = root.get_deref(b"RoleMap", structure)?.as_dict()?;
+    let classes = root.get_deref(b"ClassMap", structure)?.as_dict()?;
+    let children = root.get_deref(K, structure)?.as_dict()?.get(K)?.as_array()?;
+    assert_eq!(ids.len(), 4);
+    assert_eq!(root.get(PARENT_TREE_NEXT_KEY)?.as_i64()?, 2);
+    let semantics = children.iter().map(|child| {
+        let tag = structure.dereference(child)?.1.as_dict()?;
+        let id = tag.get(b"ID")?.as_str()?;
+        assert!(ids.as_chunks::<2>().0.iter().any(|[name, target]| name.as_str().ok() == Some(id) && target == child));
+        let role = roles.get(tag.get(b"S")?.as_name()?)?.as_name()?;
+        let class = classes.get(tag.get(b"C")?.as_name()?)?.as_dict()?.get(b"Scope")?.as_name()?;
+        let language = tag.get(b"Lang").or_else(|_| structure.catalog()?.get(b"Lang")).and_then(lopdf::decode_text_string)?;
+        Ok::<_, lopdf::Error>((role, class, language))
+    }).collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(semantics.iter().map(|(role, class, language)| (*role, *class, language.as_str())).collect::<Vec<_>>(), [
+        (b"TH".as_slice(), b"Row".as_slice(), "en"),
+        (b"TD".as_slice(), b"Column".as_slice(), "fr"),
+    ]);
+    Ok(())
+}
+
+#[test]
+fn split_keeps_structural_parent_of_an_object_referenced_by_a_tag() -> Result<(), Failure> {
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let [art, tags, figure, parents] = core::array::from_fn(|_| ids.bump());
+    let asset = Name(b"Art");
+    let (tree, [page]) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b"/Art Do"], |_, page| {
+        page.resources().x_objects().pair(asset, art);
+    })?;
+    let key = 8;
+    pdf.form_xobject(art, b"0 0 20 20 re f").bbox(pdf_writer::Rect::new(0.0, 0.0, 20.0, 20.0)).struct_parent(key);
+    let mut tag = pdf.struct_element(figure);
+    tag.kind(StructRole::Figure).parent(tags).page(page).insert(Name(K)).dict().pair(Name(b"Type"), Name(b"OBJR")).pair(Name(b"Obj"), art);
+    tag.finish();
+    let mut root = pdf.indirect(tags).start::<StructTreeRoot<'_>>();
+    root.child(figure).parent_tree_next_key(key + 1).pair(Name(PARENT_TREE), parents);
+    root.finish();
+    pdf.indirect(parents).dict().insert(Name(NUMS)).array().item(key).item(figure);
+    pdf.catalog(ids.bump()).pages(tree).pair(Name(STRUCT_TREE_ROOT), tags);
+    let original = Document::new(pdf.finish(), None)?;
+    let selected = split(&original, [nev![0]], "rasm-test")?;
+    let [selected] = selected.as_array::<1>().ok_or(Location::caller())?;
+    let structure = selected.structure()?;
+    let tags = structure.catalog()?.get_deref(STRUCT_TREE_ROOT, structure)?.as_dict()?;
+    let document = tags.get_deref(K, structure)?.as_dict()?;
+    let [figure] = document.get(K)?.as_array()?.as_array::<1>().ok_or(Location::caller())?;
+    let tag = structure.dereference(figure)?.1.as_dict()?;
+    let [reference] = tag.get(K)?.as_array()?.as_array::<1>().ok_or(Location::caller())?;
+    let art = reference.as_dict()?.get_deref(b"Obj", structure)?.as_stream()?;
+    assert_eq!(art.dict.get(b"StructParent")?.as_i64()?, 0);
+    assert_eq!(tags.get_deref(PARENT_TREE, structure)?.as_dict()?.get(NUMS)?.as_array()?, &[Object::Integer(0), figure.clone()]);
     Ok(())
 }
 
@@ -246,13 +625,16 @@ fn split_of_assemble_round_trips_page_counts_and_renders_identically(
     prop_assert_eq!(pieces[1].page_count(), right_count);
 
     let raster = raster(36.0)?;
-    let scores = [(&left_doc, &pieces[0], left_pages), (&right_doc, &pieces[1], right_count)]
+    [(&left_doc, &pieces[0], left_pages), (&right_doc, &pieces[1], right_count)]
         .into_iter()
-        .flat_map(|(original, part, count)| (0..count).map(move |index| (original, part, index)))
-        .map(|(original, part, index)| compare([(original, index), (part, index)], &raster, &Algorithm::MSSIMSimple).map(|score| score.score))
-        .collect::<Result<Vec<_>, _>>()?;
-    prop_assert!(scores.iter().all(|&score| score > 0.999), "all corresponding page scores: {:?}", scores);
-    Ok(())
+        .try_for_each(|(original, part, count)| {
+            let mut original = Renderer::new(original, &raster)?;
+            let mut part = Renderer::new(part, &raster)?;
+            (0..count).try_for_each(|index| {
+                prop_assert_eq!(original.render(index, None)?.image, part.render(index, None)?.image);
+                Ok(())
+            })
+        })
 }
 
 #[test]

@@ -7,6 +7,7 @@ use kurbo::{Rect, Size};
 use linesweeper::FillRule;
 use lopdf::{Dictionary, Object};
 use moxcms::{ColorProfile, DataColorSpace, LutDataType, LutStore, LutType, LutWarehouse, Matrix3d, ProfileClass, ProfileText, RenderingIntent, Xyzd};
+use pdf_oxide::signatures::SigningCredentials;
 use pdf_writer::types::FieldType;
 use pdf_writer::{Name, Pdf, Ref, TextStr};
 use rasm_drawing::pages::{Layer, Page};
@@ -30,6 +31,12 @@ pub(crate) fn has_name(dictionary: &Dictionary, key: &[u8], expected: &[u8]) -> 
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+pub(crate) fn self_signed_credentials() -> Result<SigningCredentials, Failure> {
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_RSA_SHA256)?;
+    let cert = rcgen::CertificateParams::new(vec!["signer.test".to_owned()])?.self_signed(&key)?;
+    Ok(SigningCredentials::new(cert.der().to_vec(), key.serialize_der()))
+}
+
 // --- [DRAWINGS]
 
 pub(crate) const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 0.05);
@@ -52,12 +59,12 @@ pub(crate) fn rect_fill(rect: Rect, rgb: [f32; 3]) -> Result<Element, Failure> {
 
 pub(crate) fn base_options() -> Result<&'static Options, Failure> {
     static OPTIONS: LazyLock<Result<Options, jiff::Error>> = LazyLock::new(|| {
-        let created = "2026-06-15T12:00:00Z[UTC]".parse()?;
+        let created = "2026-06-15T12:00:00Z".parse()?;
         let mut database = Database::new();
         typst_kit::fonts::embedded().for_each(|(font, _)| {
             database.load_font_source(Source::Binary(Arc::new(font.data().clone())));
         });
-        Ok(Options { application: Arc::from("rasm-test"), metadata: Metadata::new().title("Test Document".to_owned()), created, fonts: Arc::new(database), tolerance: TOLERANCE, .. })
+        Ok(Options { application: Some(Arc::from("rasm-test")), metadata: Metadata::new().title("Test Document".to_owned()), created: Some(created), fonts: Some(Arc::new(database)), tolerance: TOLERANCE, .. })
     });
     OPTIONS.as_ref().map_err(|error| error.clone().into())
 }

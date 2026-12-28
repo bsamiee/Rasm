@@ -1,12 +1,7 @@
-use std::collections::HashSet;
 use std::io;
 
-use hayro_syntax::object::dict::keys::{ACRO_FORM, ANNOTS, F, FIELDS, FT, P, RECT, ROOT, SIG_FLAGS, SUBTYPE, T, TYPE, V};
-use itertools::Either;
-use lopdf::xref::XrefType;
-use lopdf::{IncrementalDocument, Object, ObjectId, decode_text_string, dictionary, text_string};
 use pdf_oxide::crypto::{self, HashAlgorithm};
-use pdf_oxide::signatures::{DigestAlgorithm, PadesLevel, RevocationMaterial, SignOptions, SignatureSubFilter, SigningCredentials, sign_pdf_bytes_pades};
+use pdf_oxide::signatures::{DigestAlgorithm, PadesLevel, RevocationMaterial, SignOptions, SignTarget, SigningCredentials, sign_pdf_bytes_pades, sign_pdf_bytes_targeted};
 use rasn::der;
 use rasn::types::Oid;
 use rasn_cms::tsp::{MessageImprint, PkiStatus, TST_INFO, TimeStampReq, TimeStampResp, TstInfo};
@@ -15,7 +10,6 @@ use reqwest::blocking::Client;
 use reqwest::header::CONTENT_TYPE;
 use url::Url;
 
-use crate::objects::{entry, resolved};
 use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -29,80 +23,15 @@ pub struct Authority {
 #[derive(Debug, Clone)]
 pub enum Level {
     Basic,
+    Target(SignTarget),
     Timestamp(Authority),
     LongTerm { authority: Authority, material: RevocationMaterial },
+    Archive { authority: Authority, material: RevocationMaterial },
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn sign(document: &Document, credentials: &SigningCredentials, options: SignOptions, level: &Level) -> Result<Document, PdfError> {
-    fn fielded(document: &Document) -> Result<Vec<u8>, PdfError> {
-        const SIGNATURES_EXIST_APPEND_ONLY: i64 = 3;
-        const PRINT_LOCKED: i64 = 132;
-
-        fn appended(update: &mut IncrementalDocument, holder: ObjectId, key: &[u8], widget: ObjectId) -> Result<(), lopdf::Error> {
-            let extend = |target: &mut Object| target.as_array_mut().map(|array| array.push(Object::Reference(widget)));
-            update.opt_clone_object_to_new_document(holder)?;
-            let listed = update.new_document.get_dictionary_mut(holder)?.as_hashmap_mut().entry(key.to_vec()).or_insert_with(|| Object::Array(Vec::new()));
-            match listed {
-                &mut Object::Reference(list) => {
-                    update.opt_clone_object_to_new_document(list)?;
-                    extend(update.new_document.get_object_mut(list)?)
-                }
-                held => extend(held),
-            }
-        }
-
-        (!document.is_encrypted()?).ok_or(PdfError::Encrypted)?;
-        let bytes = document.bytes().to_vec();
-        let mut prior = document.structure()?.clone();
-        prior.reference_table.cross_reference_type = XrefType::CrossReferenceTable;
-        let root = prior.trailer.get(ROOT)?.as_reference()?;
-        let page = prior.page_iter().next().ok_or(PdfError::Page { index: 0, count: 0 })?;
-        let catalog = prior.get_dictionary(root)?;
-        let form = catalog.as_hashmap().get(ACRO_FORM).cloned();
-        let roots = match form.as_ref().map(|form| resolved(&prior, form)).transpose()? {
-            Some(Object::Dictionary(held)) => entry(&prior, held, FIELDS)?.map(Object::as_array).transpose()?.cloned().unwrap_or_default(),
-            Some(_) | None => Vec::new(),
-        };
-        let taken = roots
-            .iter()
-            .map(|field| resolved(&prior, field).and_then(Object::as_dict).and_then(|field| entry(&prior, field, T)?.map(decode_text_string).transpose()))
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect::<HashSet<_>>();
-
-        let mut update = IncrementalDocument::create_from(bytes, prior);
-        let named = |ordinal: usize| format!("Signature{ordinal}");
-        let name = (1..=taken.len()).map(named).find(|name| !taken.contains(name)).unwrap_or_else(|| named(taken.len() + 1));
-        let widget = update
-            .new_document
-            .try_add_object(dictionary! { TYPE => "Annot", SUBTYPE => "Widget", FT => "Sig", T => text_string(&name), F => PRINT_LOCKED, RECT => vec![Object::from(0); 4], P => page })?;
-
-        let holder = match form {
-            Some(Object::Reference(held)) => Either::Left(held),
-            Some(Object::Dictionary(inline)) => Either::Right(inline),
-            Some(_) | None => Either::Right(dictionary! { FIELDS => Vec::<Object>::new() }),
-        }
-        .either(Ok, |created| -> Result<ObjectId, lopdf::Error> {
-            let holder = update.new_document.try_add_object(created)?;
-            update.opt_clone_object_to_new_document(root)?;
-            update.new_document.get_dictionary_mut(root)?.set(ACRO_FORM, holder);
-            Ok(holder)
-        })?;
-        appended(&mut update, holder, FIELDS, widget)?;
-        appended(&mut update, page, ANNOTS, widget)?;
-        update.opt_clone_object_to_new_document(holder)?;
-        update.new_document.get_dictionary_mut(holder)?.set(SIG_FLAGS, SIGNATURES_EXIST_APPEND_ONLY);
-        let size = update.new_document.max_id.checked_add(1).ok_or(lopdf::Error::ObjectIdOverflow)?;
-        update.new_document.get_dictionary_mut(widget)?.set(V, Object::Reference((size, 0)));
-
-        let mut fielded = Vec::new();
-        update.save_to(&mut fielded).map_err(lopdf::Error::from)?;
-        Ok(fielded)
-    }
-
     fn token(authority: &Authority, algorithm: DigestAlgorithm, message: &[u8]) -> Result<Vec<u8>, PdfError> {
         let (hash, oid) = match algorithm {
             DigestAlgorithm::Sha1 => (HashAlgorithm::Sha1, Oid::ISO_IDENTIFIED_ORGANISATION_OIW_SECSIG_ALGORITHM_SHA1),
@@ -141,18 +70,21 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
         Ok(der::encode(&stamp)?)
     }
 
+    (!document.is_encrypted()?).ok_or(PdfError::Encrypted)?;
     let unvalidated = RevocationMaterial::default();
     let (pades, authority, material) = match level {
         Level::Basic => (PadesLevel::BB, None, &unvalidated),
+        Level::Target(target) => return Document::new(sign_pdf_bytes_targeted(document.bytes(), credentials, options, target)?, None),
         Level::Timestamp(authority) => (PadesLevel::BT, Some(authority), &unvalidated),
         Level::LongTerm { authority, material } => (PadesLevel::BLt, Some(authority), material),
+        Level::Archive { authority, material } => (PadesLevel::BLta, Some(authority), material),
     };
     let algorithm = options.digest_algorithm;
     let timestamper = authority.map(|authority| move |message: &[u8]| token(authority, algorithm, message).map_err(|error| pdf_oxide::Error::from(io::Error::other(error))));
     let signed = sign_pdf_bytes_pades(
-        &fielded(document)?,
+        document.bytes(),
         credentials,
-        SignOptions { sub_filter: SignatureSubFilter::CadesDetached, ..options },
+        options,
         pades,
         timestamper.as_ref().map(|stamp| stamp as &dyn Fn(&[u8]) -> pdf_oxide::Result<Vec<u8>>),
         material,

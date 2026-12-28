@@ -27,10 +27,10 @@ use rasm_drawing::{Color, Element, Path, Placement, PositiveLength, Resolution, 
 use rasm_pdf::Document;
 use rasm_pdf::authoring::{Options, author};
 use rasm_pdf::editing::assembly::{Part, assemble};
-use rasm_pdf::editing::overlay::overlay;
 use rasm_pdf::extraction::{extract, paths};
 use rasm_pdf::metadata::{fields, set_fields};
-use rasm_pdf::proofs::{Raster, render};
+use rasm_pdf::proofs::overlay::{Overlay, Registration, overlay};
+use rasm_pdf::proofs::{Raster, Renderer};
 use skrifa::instance::LocationRef;
 use skrifa::{FontRef, MetadataProvider as _};
 use strum::{IntoStaticStr, VariantArray};
@@ -215,11 +215,11 @@ struct PageMetadata {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn probed(document: &Document, probes: &[Probe]) -> Result<u64, Refused> {
-    let raster = raster(PROBE_DPI);
+    let mut renderer = Renderer::new(document, &raster(PROBE_DPI)).or_refuse("probe renderer")?;
     [0, document.page_count() - 1]
         .into_iter()
-        .flat_map(|page| match render(document, page, &raster).or_refuse("probe render") {
-            Ok(image) => Either::Left(probes.iter().map(move |probe| probe.sampled(PROBE_DPI, &image))),
+        .flat_map(|page| match renderer.render(page, None).or_refuse("probe render") {
+            Ok(rendered) => Either::Left(probes.iter().map(move |probe| probe.sampled(PROBE_DPI, &rendered.image))),
             Err(error) => Either::Right(iter::once(Err(error))),
         })
         .process_results(|colors| digest(colors))
@@ -250,10 +250,10 @@ fn lines(spans: &[Vec<TextSpan>]) -> Result<u64, Refused> {
 
 fn options() -> Options {
     Options {
-        application: Arc::from(APPLICATION),
+        application: Some(Arc::from(APPLICATION)),
         metadata: Metadata::new().title("Facade survey".to_owned()),
-        created: must("2026-06-15T12:00:00Z[UTC]".parse()),
-        fonts: Arc::new(fontdb::Database::new()),
+        created: Some(must("2026-06-15T12:00:00Z".parse())),
+        fonts: Some(Arc::new(fontdb::Database::new())),
         tolerance: TOLERANCE,
         ..
     }
@@ -347,7 +347,10 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
         },
         |(&drawing, dpi)| Proofs { document: must(author(drawing.pages(PROOF_PAGES, 0), &options())), raster: raster(dpi), dpi, probes: drawing.probes() },
         |proofs| 0..proofs.document.page_count(),
-        |proofs, pages| pages.map(|page| render(&proofs.document, page, &proofs.raster)).collect::<Result<Vec<_>, _>>(),
+        |proofs, pages| {
+            let mut renderer = Renderer::new(&proofs.document, &proofs.raster)?;
+            pages.map(|page| renderer.render(page, None).map(|rendered| rendered.image)).collect::<Result<Vec<_>, _>>()
+        },
         |proofs, rendered| {
             let images = rendered.as_ref().or_refuse("pdf render")?;
             Refused::equal(images.len(), proofs.document.page_count(), "rendered page count")?;
@@ -361,13 +364,13 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
             [1_000_u32, 100_000],
             |count| Id::new("pdf-paths", "rectangles", Size::new(u64::from(count), "paths")),
             Plan::new,
-            |plan| paths(&plan.document, 0..plan.document.page_count(), None, TOLERANCE),
+            |plan| paths(&plan.document, 0..plan.document.page_count(), None, TOLERANCE).and_then(|pages| pages.iter().map(rasm_pdf::extraction::geometry::Paths::elements).collect::<Result<Vec<_>, _>>()),
             |plan, traced| {
                 let (count, area) = traced
                     .as_ref()
                     .or_refuse("pdf paths")?
                     .iter()
-                    .flat_map(|page| iter::chain(&page.elements, page.layers.iter().flat_map(|layer| &layer.elements)))
+                    .flatten()
                     .filter_map(|element| match element {
                         Element::Fill { region, .. } => region.as_rect(),
                         Element::Stroke { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
@@ -417,7 +420,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
             PAGES,
             |count| Id::new("pdf-edit", "overlay", Size::new(u64::from(count), "pages")),
             |count| [0, 1].map(|revision| must(author(Drawing::Linework.pages(count, revision), &options()))),
-            |[earlier, later]| overlay(earlier, later, (0..earlier.page_count()).map(|page| (page, page)), [OpaqueColor::new([1.0, 0.0, 0.0]), BLUE]),
+            |[earlier, later]| overlay([earlier, later], (0..earlier.page_count()).map(|page| Registration { pages: [page; 2], .. }), Overlay::Tinted([OpaqueColor::new([1.0, 0.0, 0.0]), BLUE])),
             |[earlier, _], overlaid| {
                 let document = overlaid.as_ref().or_refuse("pdf overlay")?;
                 Refused::equal(document.page_count(), earlier.page_count(), "overlay sheet count")?;

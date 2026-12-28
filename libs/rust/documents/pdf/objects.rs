@@ -1,8 +1,17 @@
+use core::iter;
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap};
 
-use hayro_syntax::object::dict::keys::{CONTENTS, D, FILTER, KIDS};
+use hayro_syntax::object::dict::keys::{CONTENTS, D, FILTER, VERSION};
+use hayro_syntax::page::Page;
+use itertools::Either;
 use lopdf::{Dictionary, Object, ObjectId, Stream};
+
+use crate::PdfError;
+
+// --- [MODULES] -------------------------------------------------------------------------
+
+pub(crate) mod trees;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -11,6 +20,17 @@ pub(crate) fn references(items: &[Object]) -> impl Iterator<Item = ObjectId> {
         Object::Reference(id) => Some(*id),
         _ => None,
     })
+}
+
+pub(crate) fn version(structure: &lopdf::Document) -> Result<&str, PdfError> {
+    let header = structure.version.as_str();
+    let catalog = entry(structure, structure.catalog()?, VERSION)?.map(Object::as_name).transpose()?.map(str::from_utf8).transpose()?;
+    Ok(catalog.map_or(header, |version| header.max(version)))
+}
+
+pub(crate) fn resources(structure: &lopdf::Document, page: ObjectId) -> Result<Option<&Dictionary>, lopdf::Error> {
+    let (own, inherited) = structure.get_page_resources(page)?;
+    own.map(Ok).or_else(|| inherited.first().map(|&id| structure.get_dictionary(id))).transpose()
 }
 
 pub(crate) fn resolved<'held>(structure: &'held lopdf::Document, object: &'held Object) -> Result<&'held Object, lopdf::Error> { structure.dereference(object).map(|(_, target)| target) }
@@ -34,22 +54,40 @@ pub(crate) fn present<const N: usize>(fields: [(&[u8], Option<Object>); N]) -> i
     fields.into_iter().filter_map(|(key, value)| value.map(|value| (key.to_vec(), value)))
 }
 
+pub(crate) fn page_streams(structure: &lopdf::Document, page: ObjectId) -> Result<impl Iterator<Item = Result<(Option<ObjectId>, &Stream), lopdf::Error>>, lopdf::Error> {
+    let contents = structure.get_dictionary(page)?.as_hashmap().get(CONTENTS).map(|value| structure.dereference(value)).transpose()?;
+    Ok(match contents {
+        None | Some((_, Object::Null)) => Either::Left(None.into_iter()),
+        Some((id, Object::Stream(stream))) => Either::Left(Some(Ok((id, stream))).into_iter()),
+        Some((_, array)) => Either::Right(array.as_array()?.iter().filter_map(move |item| match structure.dereference(item) {
+            Ok((_, Object::Null)) => None,
+            value => Some(value.and_then(|(id, object)| object.as_stream().map(|stream| (id, stream)))),
+        })),
+    })
+}
+
 pub(crate) fn page_content(structure: &lopdf::Document, page: ObjectId) -> Result<Option<Cow<'_, [u8]>>, lopdf::Error> {
-    entry(structure, structure.get_dictionary(page)?, CONTENTS)?
-        .map(|content| match content {
-            Object::Stream(stream) => stream_content(stream),
-            _ => {
-                let mut bytes = Vec::new();
-                content.as_array()?.iter().try_for_each(|value| {
-                    let decoded = stream_content(resolved(structure, value)?.as_stream()?)?;
-                    bytes.extend_from_slice(&decoded);
+    let mut streams = page_streams(structure, page)?;
+    streams.next().transpose()?.map(|(_, first)| {
+        let first = stream_content(first)?;
+        match streams.next() {
+            None => Ok(first),
+            Some(next) => {
+                let mut bytes = first.into_owned();
+                iter::once(next).chain(streams).try_for_each(|stream| {
                     bytes.push(b'\n');
+                    bytes.extend_from_slice(&stream_content(stream?.1)?);
                     Ok::<_, lopdf::Error>(())
                 })?;
                 Ok(Cow::Owned(bytes))
             }
-        })
-        .transpose()
+        }
+    }).transpose()
+}
+
+pub(crate) fn page_id(page: &Page<'_>) -> Result<ObjectId, lopdf::Error> {
+    let reference = page.raw().obj_id().ok_or(lopdf::Error::ObjectIdMismatch)?;
+    Ok((reference.obj_number, u16::try_from(reference.gen_number)?))
 }
 
 pub(crate) fn stream_content(stream: &Stream) -> Result<Cow<'_, [u8]>, lopdf::Error> {
@@ -68,26 +106,51 @@ pub(crate) fn explicit<'held>(structure: &'held lopdf::Document, value: &'held O
     }
 }
 
-pub(crate) fn leaves<'held, T, F>(structure: &'held lopdf::Document, root: &'held Dictionary, list: &[u8], pair: &F) -> Result<Vec<T>, lopdf::Error>
-where F: Fn(&'held Object, &'held Object) -> Result<T, lopdf::Error> {
-    #[stacksafe::stacksafe]
-    fn walked<'held, T, F>(structure: &'held lopdf::Document, node: &'held Dictionary, list: &[u8], pair: &F, path: &mut HashSet<ObjectId>, leaves: &mut Vec<T>) -> Result<(), lopdf::Error>
-    where F: Fn(&'held Object, &'held Object) -> Result<T, lopdf::Error> {
-        entry(structure, node, list)?
-            .map(Object::as_array)
-            .transpose()?
-            .into_iter()
-            .flat_map(|pairs| pairs.as_chunks::<2>().0)
-            .try_for_each(|[name, value]| pair(name, value).map(|leaf| leaves.push(leaf)))?;
-        entry(structure, node, KIDS)?.map(Object::as_array).transpose()?.into_iter().flatten().try_for_each(|child| {
-            let id = child.as_reference()?;
-            path.insert(id).ok_or(lopdf::Error::ReferenceCycle(id))?;
-            walked(structure, structure.get_dictionary(id)?, list, pair, path, leaves)?;
-            path.remove(&id);
-            Ok(())
-        })
-    }
+// --- [OBJECT GRAPHS] -------------------------------------------------------------------
 
-    let mut leaves = Vec::new();
-    walked(structure, root, list, pair, &mut HashSet::new(), &mut leaves).map(|()| leaves)
+#[stacksafe::stacksafe]
+pub(crate) fn shifted(object: &Object, relocated: &impl Fn(&ObjectId) -> Object) -> Object {
+    match object {
+        Object::Reference(id) => relocated(id),
+        Object::Array(items) => Object::Array(items.iter().map(|item| shifted(item, relocated)).collect()),
+        Object::Dictionary(held) => Object::Dictionary(shifted_entries(held, relocated)),
+        Object::Stream(stream) => Object::Stream(Stream { dict: shifted_entries(&stream.dict, relocated), content: stream.content.clone(), ..*stream }),
+        Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) => object.clone(),
+    }
+}
+
+fn shifted_entries(entries: &Dictionary, relocated: &impl Fn(&ObjectId) -> Object) -> Dictionary {
+    entries.iter().map(|(key, value)| (key.clone(), shifted(value, relocated))).collect()
+}
+
+#[stacksafe::stacksafe]
+pub(crate) fn walked<F>(structure: &lopdf::Document, object: &Object, admits: &F, found: &mut BTreeSet<ObjectId>)
+where F: Fn(ObjectId, &Object) -> bool {
+    match object {
+        Object::Reference(id) => structure.objects.get(id).filter(|target| admits(*id, target) && found.insert(*id)).into_iter().for_each(|target| walked(structure, target, admits, found)),
+        Object::Array(items) => items.iter().for_each(|item| walked(structure, item, admits, found)),
+        Object::Dictionary(entries) | Object::Stream(Stream { dict: entries, .. }) => entries.iter().for_each(|(_, value)| walked(structure, value, admits, found)),
+        Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) => (),
+    }
+}
+
+pub(crate) fn import(
+    target: &mut lopdf::Document,
+    source: &lopdf::Document,
+    roots: impl IntoIterator<Item = Object>,
+) -> Result<(Vec<Object>, HashMap<ObjectId, ObjectId>), lopdf::Error> {
+    let roots = roots.into_iter().collect::<Vec<_>>();
+    let mut found = BTreeSet::new();
+    roots.iter().for_each(|object| walked(source, object, &|_, _| true, &mut found));
+    let moved = found.into_iter().map(|id| target.try_new_object_id().map(|next| (id, next))).collect::<Result<HashMap<_, _>, _>>()?;
+    let relocated = |id: &ObjectId| moved.get(id).copied().map_or(Object::Null, Object::Reference);
+    target.objects.extend(moved.iter().map(|(id, &destination)| (destination, shifted(&source.objects[id], &relocated))));
+    let remapped = roots.into_iter().map(|root| match root {
+        Object::Stream(mut stream) => {
+            stream.dict = shifted_entries(&stream.dict, &relocated);
+            Object::Stream(stream)
+        }
+        root => shifted(&root, &relocated),
+    }).collect();
+    Ok((remapped, moved))
 }

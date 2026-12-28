@@ -1,10 +1,10 @@
 use core::borrow::Borrow;
-use core::cmp::Ordering;
 use core::{convert, iter};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use fontdb::Database;
-use jiff::ZonedDateTime;
+use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use krilla::SerializeSettings;
 use krilla::action::LinkAction;
@@ -17,20 +17,18 @@ use krilla::geom::{self, Transform};
 use krilla::metadata::{DateTime, Metadata};
 use krilla::outline::Outline;
 use krilla::page::PageSettings;
-use krilla::surface::Surface;
-use krilla::tagging::TagTree;
 use kurbo::{Point, Size};
 use nonempty_collections::{IntoNonEmptyIterator, NonEmptyIterator as _, nev};
 use pdf_oxide::compliance::validate_pdf_x;
 use rasm_drawing::pages::{self, Destination, Link, Page};
-use rasm_drawing::{Resolution, Visibility};
+use rasm_drawing::{Element, Resolution, Side, Visibility};
 use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::si::length::{Units, point_computer};
 use validated::Validated;
 
 use self::content::Drawing;
 use self::standards::Standards;
-use self::tagging::Leaves;
+use self::tagging::Marks;
 use crate::layers::{self, Group};
 use crate::navigation::{self, Navigation};
 use crate::{Document, PdfError, Refusal, Subject, measurement, metadata};
@@ -38,97 +36,126 @@ use crate::{Document, PdfError, Refusal, Subject, measurement, metadata};
 // --- [MODULES] -------------------------------------------------------------------------
 
 mod content;
+pub mod layout;
 mod rasters;
 pub mod standards;
 mod tagging;
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+pub use tagging::{Structure, TagError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub struct Options {
-    pub application: Arc<str>,
+    pub application: Option<Arc<str>> = None,
     pub metadata: Metadata,
-    pub created: ZonedDateTime,
+    pub created: Option<Timestamp> = None,
     pub standards: Standards = Standards { .. },
+    pub serializer: Option<SerializeSettings> = None,
 
-    pub navigation: Navigation = Navigation { .. },
-    pub measurement_unit: Units = Units::meter,
+    pub navigation: Navigation = Navigation { outline: Vec::new(), labels: Vec::new() },
+    pub page_settings: BTreeMap<usize, PageSettings> = BTreeMap::new(),
+    pub structure: Vec<Structure> = Vec::new(),
+    pub measurement_unit: Option<Units> = Some(Units::meter),
     pub attachments: Vec<EmbeddedFile> = Vec::new(),
 
-    pub fonts: Arc<Database>,
+    pub fonts: Option<Arc<Database>> = None,
     pub resolution: Option<Resolution> = None,
     pub tolerance: StrictlyPositiveFinite,
+}
+
+impl Options {
+    #[must_use]
+    pub fn new(tolerance: StrictlyPositiveFinite) -> Self { Self { metadata: Metadata::new(), tolerance, .. } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [PAGES]
 
+#[stacksafe::stacksafe]
 pub fn author<I>(pages: I, options: &Options) -> Result<Document, PdfError>
 where I: IntoNonEmptyIterator<Item: Borrow<Page>> {
     let held = pages.into_iter().collect::<Vec<_>>();
     let sheets = held.iter().map(Borrow::<Page>::borrow);
-    let settings = standards::settings(&options.standards)?;
-    let layering = settings.configuration.version().cmp(&PdfVersion::Pdf15);
-    let prepared = sheets
+    page_indices(options, held.len())?;
+    let measured = options.measurement_unit.is_some() && sheets.clone().any(|page| !page.viewports.is_empty());
+    let settings = standards::settings(options, measured)?;
+    let tagged = settings.enable_tagging;
+    let layered = settings.configuration.version() >= PdfVersion::Pdf15;
+    let mut marks = Marks::new(&options.structure)?;
+    let mut document = opened(settings, options)?;
+    let mut drawing = Drawing::new(options);
+    let groups = sheets
         .clone()
         .enumerate()
         .map(|(index, page)| {
             let located = |error: PdfError| (Subject::Page(index), error);
             let scale = page.unit.get::<point_computer>();
-            let sized = Validated::from(extent(page.size * scale).map(dimensioned).map_err(located));
+            let sized = Validated::from(extent(page.size * scale).map(|size| dimensioned(size, options, index)).map_err(located));
             let paper = page
                 .viewports
                 .iter()
                 .map(|viewport| pages::paper(viewport.clone()))
                 .collect::<Validated<Vec<_>, _>>()
                 .map_err(|errors| errors.into_nonempty_iter().flat_map(convert::identity).map(|error| located(error.into())).collect());
-            let linked = page.links.iter().map(|link| annotated(link, scale, &held, &options.navigation).map_err(located)).collect::<Validated<Vec<_>, _>>();
-            sized.map3(paper, linked, |layout, paper, links| (page, scale, layout, paper, links))
-        })
-        .collect::<Vec<_>>();
-
-    let mut document = opened(settings, options)?;
-    let mut drawing = Drawing::new(options);
-    let (groups, parts) = prepared
-        .into_iter()
-        .enumerate()
-        .map(|(index, prepared)| {
-            let (page, scale, layout, paper, links) = prepared.ok()?;
+            let linked = page.links.iter().enumerate().map(|(position, link)| {
+                let description = marks.link([index, position]).map(|(description, _)| description);
+                let annotation = (description.is_some() || !tagged)
+                    .ok_or_else(|| PdfError::from(TagError::LinkDescription { page: index, index: position }))
+                    .and_then(|()| annotated(link, scale, &held, &options.navigation, description));
+                annotation.map_err(located)
+            }).collect::<Validated<Vec<_>, _>>();
+            let (layout, paper, links) = sized.map3(paper, linked, |layout, paper, links| (layout, paper, links)).ok()?;
             let mut canvas = document.start_page_with(layout);
             let mut surface = canvas.surface();
             surface.push_transform(&Transform::from_scale(scale.cast::<f32>(), scale.cast::<f32>()));
-            let drawn = iter::chain(paper.iter().flatten(), &page.layers)
-                .map(|layer| {
-                    let mut leaves = Leaves::new(&layer.name);
-                    let subjects = Subject::element(index, &layer.name);
-                    let mut draw = |marked: &mut Surface<'_>| content::draw(marked, &layer.elements, page.size.to_rect(), &mut drawing, &mut leaves, &subjects);
-                    let (group, outcome) = match (layering, layer.view) {
-                        (Ordering::Less, Visibility::Visible) => (None, draw(&mut surface)),
-                        (Ordering::Less, Visibility::Hidden) => (None, Validated::Good(())),
-                        (Ordering::Equal | Ordering::Greater, view @ (Visibility::Visible | Visibility::Hidden)) => {
-                            surface.push_isolated();
-                            let outcome = draw(&mut surface);
-                            surface.pop();
-                            (Some(Group { name: layer.name.clone(), print: layer.print, view }), outcome)
-                        }
+            let mut groups = Vec::new();
+            let flattened = iter::zip(paper.iter(), &page.viewports).flat_map(|(layers, viewport)| layers.iter().map(|layer| (layer, viewport.boundary.is_some())));
+            let sheet_layers = page.layers.iter().map(|layer| (layer, false));
+            let drawn = iter::chain(flattened, sheet_layers)
+                .enumerate()
+                .filter(|(_, (layer, _))| layered || layer.view == Visibility::Visible)
+                .map(|(position, (layer, clipped))| {
+                    let (elements, boundary) = match (clipped, layer.elements.as_slice()) {
+                        (true, [Element::Clip { region, keep: Side::Inside, elements }]) => (elements.as_slice(), Some(region)),
+                        (_, elements) => (elements, None),
                     };
-                    outcome.map(|()| (group, leaves))
+                    let subjects = Subject::element(index, &layer.name);
+                    let mut forms = 0;
+                    let drawn = marks.ranges(index, position, elements.len()).map(|(range, slot)| tagging::marked(&mut surface, slot, tagged, |surface| {
+                        layered.then(|| surface.push_isolated());
+                        let start = range.start;
+                        let outcome = content::draw(surface, &elements[range], (page.size.to_rect(), boundary), &mut drawing, &|offset| subjects(start + offset));
+                        layered.then(|| {
+                            surface.pop();
+                            forms += 1;
+                        });
+                        outcome
+                    })).collect::<Validated<(), _>>();
+                    layered.then(|| groups.push((Group { name: layer.name.clone(), print: layer.print, view: layer.view }, forms)));
+                    drawn
                 })
-                .collect::<Validated<(Vec<_>, Vec<_>), _>>();
+                .collect::<Validated<(), _>>();
             surface.pop();
             surface.finish();
-            drawn.map(|(groups, layers)| (groups.into_iter().flatten().collect::<Vec<_>>(), tagging::part(layers, links.into_iter().map(|link| canvas.add_tagged_annotation(link))))).ok()
+            links.into_iter().enumerate().for_each(|(position, link)| match marks.link([index, position]) {
+                Some((_, id)) => *id = Some(canvas.add_tagged_annotation(link)),
+                None => canvas.add_annotation(link),
+            });
+            drawn.map(|()| groups).ok()
         })
-        .collect::<Validated<(Vec<_>, Vec<_>), _>>()
+        .collect::<Validated<Vec<_>, _>>()
         .ok()
         .map_err(|errors| PdfError::Refused(errors.into_nonempty_iter().flat_map(convert::identity).collect()))?;
 
-    document.set_tag_tree(TagTree::from(parts));
+    (!options.structure.is_empty()).then(|| marks.tree(&options.structure).map(|tree| document.set_tag_tree(tree))).transpose()?;
     closed(document, sheets, &groups, options)
 }
 
-fn annotated(link: &Link, scale: f64, held: &[impl Borrow<Page>], navigation: &Navigation) -> Result<Annotation, PdfError> {
+fn annotated(link: &Link, scale: f64, held: &[impl Borrow<Page>], navigation: &Navigation, description: Option<&str>) -> Result<Annotation, PdfError> {
     let area = link.area.abs().scale_from_origin(scale);
     let [left, top, right, bottom] = [area.x0, area.y0, area.x1, area.y1].map(f64::cast::<f32>);
     let quad = geom::Rect::from_ltrb(left, top, right, bottom).ok_or(PdfError::Area(link.area))?;
@@ -141,71 +168,98 @@ fn annotated(link: &Link, scale: f64, held: &[impl Borrow<Page>], navigation: &N
             (Target::Destination(XyzDestination::new(index, geom::Point::from_xy(x.cast::<f32>(), y.cast::<f32>())).into()), label)
         }
     };
-    Ok(Annotation::new_link(LinkAnnotation::new_with_quad_points(vec![quad.into()], target), Some(alt)))
+    Ok(Annotation::new_link(LinkAnnotation::new_with_quad_points(vec![quad.into()], target), Some(description.map_or(alt, str::to_owned))))
 }
 
 pub fn scan(tiff: &[u8], options: &Options) -> Result<Document, PdfError> {
-    let settings = standards::settings(&options.standards)?;
-    (!settings.enable_tagging).ok_or_else(|| KrillaError::Validation(vec![(ValidationError::MissingTagging, settings.configuration.validators())]))?;
+    let settings = standards::settings(options, false)?;
+    let tagged = settings.enable_tagging;
+    (!tagged || !options.structure.is_empty()).ok_or_else(|| KrillaError::Validation(vec![(ValidationError::MissingTagging, settings.configuration.validators())]))?;
+    let mut marks = Marks::new(&options.structure)?;
     let mut document = opened(settings, options)?;
     let mut resizer = fast_image_resize::Resizer::new();
-    rasters::frames(tiff)?.into_iter().enumerate().try_for_each(|(index, frame)| {
+    let count = rasters::frames(tiff)?.into_iter().enumerate().try_fold(0, |_, (index, frame)| {
         let (paper, raster) = frame?;
+        let paper = paper?;
         let size = extent(paper)?;
         let image = rasters::image(&raster, rasters::target(&raster, paper, options.resolution), &mut resizer).map_err(|error| PdfError::Refused(nev![(Subject::Page(index), error)]))?;
-        document.start_page_with(dimensioned(size)).surface().draw_image(image, size);
-        Ok::<_, PdfError>(())
+        let mut canvas = document.start_page_with(dimensioned(size, options, index));
+        tagging::marked(&mut canvas.surface(), marks.element([index, 0, 0]), tagged, |surface| surface.draw_image(image, size));
+        Ok::<_, PdfError>(index + 1)
     })?;
+    page_indices(options, count)?;
+    (!options.structure.is_empty()).then(|| marks.tree(&options.structure).map(|tree| document.set_tag_tree(tree))).transpose()?;
     closed(document, [], &[], options)
 }
 
 pub(crate) fn extent(size: Size) -> Result<geom::Size, PdfError> { geom::Size::from_wh(size.width.cast::<f32>(), size.height.cast::<f32>()).ok_or(PdfError::Area(size.to_rect())) }
 
-fn dimensioned(size: geom::Size) -> PageSettings { PageSettings::new(size).with_trim_box(geom::Rect::from_xywh(0.0, 0.0, size.width(), size.height())) }
+fn dimensioned(size: geom::Size, options: &Options, index: usize) -> PageSettings {
+    options.page_settings.get(&index).cloned().unwrap_or_else(|| PageSettings::new(size).with_trim_box(geom::Rect::from_xywh(0.0, 0.0, size.width(), size.height())))
+}
+
+fn page_indices(options: &Options, count: usize) -> Result<(), PdfError> {
+    options.page_settings.keys().next_back().copied().filter(|&index| index >= count).map_or(Ok(()), |index| Err(PdfError::Page { index, count }))
+}
 
 // --- [DOCUMENT]
 
 fn opened(settings: SerializeSettings, options: &Options) -> Result<krilla::Document, PdfError> {
-    let zoned = options.created.with_time_zone(TimeZone::UTC);
-    let created = DateTime::new(zoned.year().checked_cast::<u16>().ok_or_else(|| PdfError::Year(zoned.year()))?)
-        .month(zoned.month().cast_unsigned())
-        .day(zoned.day().cast_unsigned())
-        .hour(zoned.hour().cast_unsigned())
-        .minute(zoned.minute().cast_unsigned())
-        .second(zoned.second().cast_unsigned())
-        .utc_offset_hour(0);
+    let created = options.created.map(|stamp| {
+        let date = stamp.to_zoned_datetime(TimeZone::UTC);
+        Ok::<_, PdfError>(
+            DateTime::new(date.year().checked_cast::<u16>().ok_or_else(|| PdfError::Year(date.year()))?)
+                .month(date.month().cast_unsigned())
+                .day(date.day().cast_unsigned())
+                .hour(date.hour().cast_unsigned())
+                .minute(date.minute().cast_unsigned())
+                .second(date.second().cast_unsigned())
+                .utc_offset_hour(0),
+        )
+    }).transpose()?;
     let mut document = krilla::Document::new_with(settings);
-    document.set_metadata(options.metadata.clone().creation_date(created));
+    let metadata = options.metadata.clone();
+    document.set_metadata(match created {
+        None => metadata,
+        Some(date) => metadata.creation_date(date),
+    });
     document.set_outline(Outline::new());
     options.attachments.iter().try_for_each(|file| {
         document
-            .embed_file(EmbeddedFile { modification_date: file.modification_date.or(Some(created)), ..file.clone() })
+            .embed_file(EmbeddedFile { modification_date: file.modification_date.or(created), ..file.clone() })
             .ok_or_else(|| PdfError::Named { name: Arc::from(file.path.as_str()), refusal: Refusal::Attachment })
     })?;
     Ok(document)
 }
 
-fn closed<'page>(authored: krilla::Document, sheets: impl IntoIterator<Item = &'page Page> + Clone, groups: &[Vec<Group>], options: &Options) -> Result<Document, PdfError> {
-    let mut structure = lopdf::Document::load_mem(&authored.finish()?)?;
-    let identifiers = structure.page_iter().collect::<Vec<_>>();
-    standards::close(&mut structure, &options.standards)?;
-
-    groups.iter().any(|layers| !layers.is_empty()).then(|| layers::bind(&mut structure, &identifiers, groups, &options.application)).transpose()?;
-    measurement::write(&mut structure, &identifiers, sheets.clone(), options.measurement_unit)?;
-    navigation::write(&mut structure, &identifiers, &options.navigation)?;
-    iter::zip(identifiers, sheets).try_for_each(|(identifier, sheet)| {
-        metadata::edited_fields(&structure, structure.get_dictionary(identifier)?, &options.application, &sheet.fields, options.created.timestamp())?
-            .map(|edited| structure.get_dictionary_mut(identifier).map(|dictionary| *dictionary = edited))
-            .transpose()
-            .map(|_| ())
-    })?;
-
-    let document = Document::from_structure(structure)?;
-    match &options.standards.press {
-        None => Ok(document),
-        Some(press) => {
+fn closed<'page>(authored: krilla::Document, sheets: impl IntoIterator<Item = &'page Page> + Clone, groups: &[Vec<(Group, usize)>], options: &Options) -> Result<Document, PdfError> {
+    let application = options.application.as_deref().filter(|name| !name.trim().is_empty());
+    let layered = groups.iter().any(|layers| !layers.is_empty());
+    let navigated = !options.navigation.labels.is_empty() || !options.navigation.outline.is_empty();
+    let measured = options.measurement_unit.filter(|_| sheets.clone().into_iter().any(|page| !page.viewports.is_empty()));
+    let fields = sheets.clone().into_iter().any(|page| !page.fields.is_empty()).then(|| application.zip(options.created).ok_or(PdfError::PageFields)).transpose()?;
+    let press = options.standards.press.as_ref();
+    let bytes = authored.finish()?;
+    (layered || navigated || measured.is_some() || fields.is_some() || press.is_some()).then(|| {
+        let mut structure = lopdf::Document::load_mem(&bytes)?;
+        let identifiers = structure.page_iter().collect::<Vec<_>>();
+        press.map(|press| standards::close(&mut structure, press, standards::archival(options))).transpose()?;
+        layered.then(|| layers::bind(&mut structure, &identifiers, groups, application)).transpose()?;
+        measured.map(|unit| measurement::write(&mut structure, &identifiers, sheets.clone(), unit)).transpose()?;
+        navigated.then(|| navigation::write(&mut structure, &identifiers, &options.navigation)).transpose()?;
+        fields.map(|(application, created)| {
+            iter::zip(identifiers, sheets).filter(|(_, sheet)| !sheet.fields.is_empty()).try_for_each(|(identifier, sheet)| {
+                metadata::edited_fields(&structure, structure.get_dictionary(identifier)?, application, &sheet.fields, created)?
+                    .map(|edited| structure.get_dictionary_mut(identifier).map(|dictionary| *dictionary = edited))
+                    .transpose()
+                    .map(|_| ())
+            })
+        }).transpose()?;
+        let document = Document::from_structure(structure)?;
+        press.map(|press| {
             let verdict = validate_pdf_x(&mut document.engine()?, press.level)?;
-            verdict.is_compliant.then_some(document).ok_or(PdfError::Nonconforming { level: press.level, errors: verdict.errors })
-        }
-    }
+            verdict.errors.is_empty().ok_or(PdfError::Nonconforming { level: press.level, errors: verdict.errors })
+        }).transpose()?;
+        Ok(document)
+    }).map_or_else(|| Document::new(bytes, None), convert::identity)
 }

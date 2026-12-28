@@ -1,16 +1,17 @@
 use core::iter;
-use core::num::NonZero;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, LazyLock};
 
-use hayro_syntax::object::dict::keys::{COUNT, DEST, DESTS, FIRST, LAST, NAMES, NEXT, NUMS, OUTLINES, P, PAGE_LABELS, PARENT, PREV, S, ST, TITLE, TYPE};
+use hayro_syntax::object::dict::keys::{COUNT, DEST, DESTS, FIRST, LAST, NAMES, NEXT, OUTLINES, P, PAGE_LABELS, PARENT, PREV, S, ST};
 use itertools::Itertools as _;
-use lopdf::{Dictionary, Object, ObjectId, dictionary, text_string};
-use pdf_oxide::extractors::{PageLabelExtractor, PageLabelRange, PageLabelStyle};
-use pdf_oxide::{Destination, OutlineItem};
+use lopdf::{Dictionary, Object, ObjectId, decode_text_string, text_string};
+use pdf_oxide::extractors::{PageLabelRange, PageLabelStyle};
+use pdf_oxide::object::ObjectRef;
+use pdf_oxide::writer::{OutlineBuilder, OutlineDestination, OutlineItem};
 use validated::Validated;
 
-use crate::objects::{place, present};
+use crate::objects::trees::{self, Kind, Leaf, leaves};
+use crate::objects::{entry, nested, place, present, resolved};
 use crate::{Document, PdfError, Refusal, Subject};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -19,19 +20,43 @@ static UNCOVERED: LazyLock<PageLabelRange> = LazyLock::new(PageLabelRange::defau
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Default)]
-pub struct Navigation {
-    pub outline: Vec<OutlineItem> = Vec::new(),
-    pub labels: Vec<PageLabelRange> = Vec::new(),
+#[derive(Debug, Clone)]
+#[derive_where::derive_where(Default)]
+pub struct Navigation<Item = OutlineItem> {
+    pub outline: Vec<Item>,
+    pub labels: Vec<PageLabelRange>,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [READING]
 
-pub fn read(document: &Document) -> Result<Navigation, PdfError> {
-    let engine = document.engine()?;
-    engine.get_outline().and_then(|outline| PageLabelExtractor::extract(&engine).map(|labels| Navigation { outline: outline.unwrap_or_default(), labels })).map_err(PdfError::from)
+pub fn read(document: &Document) -> Result<Navigation<pdf_oxide::OutlineItem>, PdfError> {
+    let labels = read_labels(document.structure()?)?;
+    let outline = document.engine()?.get_outline()?.unwrap_or_default();
+    Ok(Navigation { outline, labels })
+}
+
+pub(crate) fn read_labels(structure: &lopdf::Document) -> Result<Vec<PageLabelRange>, lopdf::Error> {
+    leaves(structure, structure.catalog()?.as_hashmap().get(PAGE_LABELS), Kind::Numbers)
+        .map(|leaf| {
+            let Leaf { key, value, .. } = leaf?;
+            let page = usize::try_from(key.as_i64()?)?;
+            let settings = resolved(structure, value)?.as_dict()?;
+            let style = entry(structure, settings, S)?.map(|value| {
+                let name = value.as_name()?;
+                [PageLabelStyle::Decimal, PageLabelStyle::RomanUpper, PageLabelStyle::RomanLower, PageLabelStyle::AlphaUpper, PageLabelStyle::AlphaLower]
+                    .into_iter().find(|style| style.to_name().is_some_and(|style| style.as_bytes() == name))
+                    .ok_or_else(|| lopdf::Error::Syntax(format!("unknown page label style /{}", String::from_utf8_lossy(name))))
+            }).transpose()?.unwrap_or(PageLabelStyle::None);
+            Ok(PageLabelRange {
+                start_page: page,
+                style,
+                prefix: entry(structure, settings, P)?.map(decode_text_string).transpose()?,
+                start_value: entry(structure, settings, ST)?.map(|value| u64::try_from(value.as_i64()?).map_err(lopdf::Error::from)).transpose()?.unwrap_or_else(|| UNCOVERED.start_value),
+            })
+        })
+        .process_results(|ranges| ranges.sorted_by_key(|range| range.start_page).collect())
 }
 
 #[must_use]
@@ -40,219 +65,191 @@ pub fn label(labels: &[PageLabelRange], page: usize) -> Option<String> {
     formatted(range, page)
 }
 
-fn formatted(range: &PageLabelRange, page: usize) -> Option<String> {
-    const LETTERS: NonZero<u32> = NonZero::new(26).unwrap();
-    let number = numbered(range, page)?;
+fn formatted(range: &PageLabelRange, page: usize) -> Option<String> { (numbered(range, page)? > 0).then(|| range.format_label(page)) }
+
+fn numbered(range: &PageLabelRange, page: usize) -> Option<u64> {
     match range.style {
-        PageLabelStyle::AlphaUpper | PageLabelStyle::AlphaLower => {
-            let position = number.checked_sub(1)?;
-            let letter = PageLabelRange::new(page).with_style(range.style).with_start_value(position % LETTERS + 1).format_label(page);
-            let repeats = position / LETTERS;
-            Some(iter::chain(range.prefix.as_deref(), iter::repeat_n(letter.as_str(), usize::try_from(repeats + 1).ok()?)).collect())
-        }
-        PageLabelStyle::Decimal | PageLabelStyle::RomanUpper | PageLabelStyle::RomanLower | PageLabelStyle::None => Some(range.format_label(page)),
+        PageLabelStyle::None => Some(UNCOVERED.start_value),
+        _ => range.start_value.checked_add(u64::try_from(page.checked_sub(range.start_page)?).ok()?),
     }
 }
-
-fn numbered(range: &PageLabelRange, page: usize) -> Option<u32> { range.start_value.checked_add(u32::try_from(page.checked_sub(range.start_page)?).ok()?) }
 
 fn indexed_labels(labels: &[PageLabelRange]) -> BTreeMap<usize, &PageLabelRange> { iter::chain(labels.first().map(|_first| &*UNCOVERED), labels).map(|range| (range.start_page, range)).collect() }
 
 // --- [REMAPPING]
 
-#[must_use]
-pub(crate) fn assembled<'part, I, P>(parts: I) -> Navigation
+pub(crate) fn assembled_labels<'part, I, P>(parts: I) -> Vec<PageLabelRange>
 where
-    I: IntoIterator<Item = (&'part Navigation, P)>,
-    P: ExactSizeIterator<Item = usize> + Clone,
+    I: IntoIterator<Item = (&'part [PageLabelRange], P)>,
+    P: ExactSizeIterator<Item = usize>,
 {
-    let placed = parts
-        .into_iter()
-        .scan(0_usize, |offset, (navigation, pages)| {
+    parts.into_iter().scan(0_usize, |offset, (labels, pages)| {
             let start = *offset;
-            *offset = start + pages.len();
-            Some((navigation, iter::zip(pages, start..*offset)))
+            *offset += pages.len();
+            Some((indexed_labels(labels), iter::zip(pages, start..*offset)))
         })
-        .collect::<Vec<_>>();
-
-    let numbering = placed.iter().flat_map(|(navigation, pages)| {
-        let ranges = indexed_labels(&navigation.labels);
-        pages.clone().map(move |(source, target)| {
-            let (range, page) = ranges.range(..=source).next_back().map_or((&*UNCOVERED, target), |(_, &range)| (range, source));
-            numbered(range, page).map_or_else(
-                || PageLabelRange::new(target).with_style(PageLabelStyle::None),
-                |start_value| PageLabelRange { start_page: target, style: range.style, prefix: range.prefix.clone(), start_value },
-            )
-        })
-    });
-
-    Navigation {
-        outline: placed
-            .iter()
-            .flat_map(|(navigation, pages)| {
-                let sources = pages.clone().into_grouping_map().min();
-                map_outline(&navigation.outline, &mut |item, children| {
-                    let children = children.into_iter().flatten().collect::<Vec<_>>();
-                    let dest = match &item.dest {
-                        Some(Destination::PageIndex(source)) => sources.get(source).copied().map(Destination::PageIndex),
-                        Some(Destination::Named(_)) | None => None,
-                    };
-                    (dest.is_some() || !children.is_empty()).then(|| OutlineItem { title: item.title.clone(), dest, children })
-                })
-                .into_iter()
-                .flatten()
+        .flat_map(|(ranges, pages)| {
+            pages.map(move |(source, target)| {
+                let (range, page) = ranges.range(..=source).next_back().map_or((&*UNCOVERED, target), |(_, &range)| (range, source));
+                numbered(range, page).map_or_else(
+                    || PageLabelRange::new(target).with_style(PageLabelStyle::None),
+                    |start_value| PageLabelRange { start_page: target, style: range.style, prefix: range.prefix.clone(), start_value },
+                )
             })
-            .collect(),
-        labels: match placed.iter().find(|(navigation, _)| !navigation.labels.is_empty()) {
-            None => Vec::new(),
-            Some(_) => numbering
-                .map(|range| {
-                    let last = range.start_value;
-                    (range, last)
-                })
-                .coalesce(|(earlier, last), (later, end)| match earlier {
-                    earlier if earlier.style == later.style && earlier.prefix == later.prefix && (earlier.style == PageLabelStyle::None || last.checked_add(1) == Some(later.start_value)) =>
-                        Ok((earlier, end)),
-                    earlier => Err(((earlier, last), (later, end))),
-                })
-                .map(|(range, _)| range)
-                .collect(),
-        },
-    }
-}
-
-#[stacksafe::stacksafe]
-fn map_outline<T, F>(items: &[OutlineItem], map: &mut F) -> Vec<T>
-where F: FnMut(&OutlineItem, Vec<T>) -> T {
-    items
-        .iter()
-        .map(|item| {
-            let children = map_outline(&item.children, map);
-            map(item, children)
         })
+        .map(|range| {
+            let last = range.start_value;
+            (range, last)
+        })
+        .coalesce(|(earlier, last), (later, end)| match earlier {
+            earlier if earlier.style == later.style && earlier.prefix == later.prefix && (earlier.style == PageLabelStyle::None || last.checked_add(1) == Some(later.start_value)) => Ok((earlier, end)),
+            earlier => Err(((earlier, last), (later, end))),
+        })
+        .map(|(range, _)| range)
         .collect()
 }
 
 // --- [WRITING]
 
 pub(crate) fn write(structure: &mut lopdf::Document, pages: &[ObjectId], navigation: &Navigation) -> Result<(), PdfError> {
-    fn linked(structure: &mut lopdf::Document, siblings: &[(ObjectId, i64)], parent: ObjectId) -> Result<(i64, [(&'static [u8], Option<Object>); 3]), lopdf::Error> {
-        let count = siblings.iter().enumerate().try_fold(0_i64, |count, (index, &(id, descendants))| {
-            structure.get_dictionary_mut(id)?.as_hashmap_mut().extend(present([
-                (PARENT, Some(parent.into())),
-                (PREV, index.checked_sub(1).and_then(|before| siblings.get(before)).map(|&(previous_id, _)| previous_id.into())),
-                (NEXT, siblings.get(index + 1).map(|&(next_id, _)| next_id.into())),
-            ]));
-            Ok::<_, lopdf::Error>(count + descendants + 1)
-        })?;
-        let ends = siblings.first().zip(siblings.last());
-        Ok((count, [(FIRST, ends.map(|(&(first, _), _)| first.into())), (LAST, ends.map(|(_, &(last, _))| last.into())), (COUNT, ends.map(|_ends| count.into()))]))
-    }
-
-    navigation
-        .labels
-        .iter()
-        .map(|range| match (range.start_page, range.start_value) {
-            (index, _) if index >= pages.len() => Err((Subject::Page(index), PdfError::Page { index, count: pages.len() })),
-            (index, 0) => Err((Subject::Page(index), PdfError::Numbering(index))),
-            _ => Ok(()),
-        })
-        .collect::<Validated<(), _>>()
-        .ok()?;
+    (!navigation.labels.is_empty()).then(|| write_labels(structure, pages.len(), &navigation.labels)).transpose()?;
     let ranges = indexed_labels(&navigation.labels);
     let labeled = pages
         .iter()
         .enumerate()
-        .filter_map(|(page, &id)| ranges.range(..=page).next_back().and_then(|(_, range)| formatted(range, page)).filter(|name| !name.is_empty()).map(|name| (name.into_bytes(), Some(id))))
+        .filter_map(|(page, &id)| ranges.range(..=page).next_back().and_then(|(_, range)| formatted(range, page)).filter(|name| !name.is_empty()).map(|name| (name, Some(id))))
         .into_grouping_map()
         .reduce(|_, _, _| None);
 
     let destination = |page: ObjectId| Object::Array(vec![page.into(), "XYZ".into(), Object::Null, Object::Null, Object::Null]);
     let catalog = structure.catalog()?;
-    let prior = catalog.get(OUTLINES).and_then(Object::as_reference).ok();
-    let mut directory = crate::objects::nested(structure, catalog, &[NAMES])?.cloned().unwrap_or_default();
+    let mut directory = nested(structure, catalog, &[NAMES])?.cloned().unwrap_or_default();
     let held = pages.iter().copied().collect::<BTreeSet<_>>();
     let opened = |(name, value): (Vec<u8>, &Object)| {
         crate::objects::explicit(structure, value)
             .map(|target| matches!(target.and_then(|items| items.first()), Some(Object::Reference(page)) if held.contains(page)).then(|| (name, value.clone())))
-            .transpose()
     };
     let legacy =
-        crate::objects::nested(structure, catalog, &[DESTS])?.into_iter().flat_map(Dictionary::iter).filter_map(|(name, value)| opened((name.clone(), value))).collect::<Result<Dictionary, _>>()?;
-    let named = crate::objects::nested(structure, &directory, &[DESTS])?
-        .map(|tree| crate::objects::leaves(structure, tree, NAMES, &|name, value| name.as_str().map(|name| (name.to_vec(), value))))
-        .transpose()?;
-    let mut destinations = labeled.iter().filter_map(|(name, &page)| page.map(|page| (name.clone(), destination(page)))).collect::<BTreeMap<_, _>>();
-    named.into_iter().flatten().filter_map(opened).try_for_each(|entry| {
-        let (name, target) = entry?;
-        destinations.insert(name, target);
-        Ok::<_, lopdf::Error>(())
-    })?;
+        nested(structure, catalog, &[DESTS])?.into_iter().flat_map(Dictionary::iter).filter_map(|(name, value)| opened((name.clone(), value)).transpose()).collect::<Result<Dictionary, _>>()?;
+    let mut destinations = leaves(structure, directory.as_hashmap().get(DESTS), Kind::Names)
+        .filter_map(|leaf| leaf.and_then(|Leaf { key, value, .. }| opened((key.as_str()?.to_vec(), value))).transpose())
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
 
-    let target = |item: &OutlineItem, dest: &Destination| match dest {
-        Destination::PageIndex(index) => pages.get(*index).map(|&page| destination(page)).ok_or_else(|| PdfError::Named { name: Arc::from(item.title.as_str()), refusal: Refusal::Destination }),
-        Destination::Named(name) => match (destinations.contains_key(name.as_bytes()), legacy.has(name.as_bytes()), labeled.contains_key(name.as_bytes())) {
-            (true, ..) => Ok(Object::string_literal(name.as_str())),
-            (false, true, _) => Ok(Object::Name(name.as_bytes().to_vec())),
-            (false, false, true) => Err(PdfError::Named { name: Arc::from(name.as_str()), refusal: Refusal::Label }),
-            (false, false, false) => Err(PdfError::Named { name: Arc::from(item.title.as_str()), refusal: Refusal::Destination }),
-        },
+    let explicit = |name: &str| {
+        let encoded = text_string(name);
+        [encoded.as_str().ok(), Some(name.as_bytes())].into_iter().flatten()
+            .find_map(|key| destinations.get_key_value(key).map(|(key, _)| Object::string_literal(key.clone())))
+            .or_else(|| legacy.has(name.as_bytes()).then(|| Object::Name(name.as_bytes().to_vec())))
     };
-    let outline = map_outline(&navigation.outline, &mut |item, children| match Validated::from(item.dest.as_ref().map(|dest| target(item, dest)).transpose())
-        .map2(children.into_iter().collect::<Validated<Vec<_>, _>>(), |dest, children| (dest, children))
-    {
-        Validated::Good((dest, children)) => Validated::from(
-            structure
-                .try_new_object_id()
-                .and_then(|id| {
-                    let (count, [first, last, total]) = linked(structure, &children, id)?;
-                    structure.set_object(id, present([(TITLE, Some(text_string(&item.title))), first, last, total, (DEST, dest)]).collect::<Dictionary>());
-                    Ok((id, count))
-                })
-                .map_err(PdfError::from),
-        ),
-        Validated::Fail(errors) => Validated::Fail(errors),
-    })
-    .into_iter()
-    .collect::<Validated<Vec<_>, _>>()
-    .map_err(Subject::Outline.located())
-    .ok()?;
-
-    let nums = ranges
-        .into_iter()
-        .map(|(page, range)| {
-            let key = i64::try_from(page).map_err(lopdf::Error::from)?;
-            Ok::<_, lopdf::Error>([
-                Object::Integer(key),
-                Object::Dictionary(present([(S, range.style.to_name().map(Object::from)), (P, range.prefix.as_deref().map(text_string)), (ST, Some(range.start_value.into()))]).collect()),
-            ])
-        })
-        .process_results(|pairs| pairs.flatten().collect::<Vec<_>>())?;
-
-    place(
-        &mut directory,
-        DESTS,
-        (!destinations.is_empty()).then(|| dictionary! { NAMES => destinations.into_iter().flat_map(|(name, dest)| [Object::string_literal(name), dest]).collect::<Vec<_>>() }.into()),
-    );
-    let root = match (prior, outline.as_slice()) {
-        (Some(root), _) => Some(root),
-        (None, [_, ..]) => Some(structure.try_new_object_id()?),
-        (None, []) => None,
+    let named_target = |name: &str| explicit(name).map_or_else(|| match labeled.get(name) {
+        Some(Some(_)) => Ok(text_string(name)),
+        Some(None) => Err(Refusal::Label),
+        None => Err(Refusal::Destination),
+    }, Ok);
+    let inspect = |item: &OutlineItem| {
+        match &item.destination {
+            OutlineDestination::Page(index) | OutlineDestination::PageFit { page: index, .. } => pages.get(*index).map(|_| ()).ok_or(Refusal::Destination),
+            OutlineDestination::Named(name) => named_target(name).map(|_| ()),
+            OutlineDestination::Uri(_) => Ok(()),
+        }.map_err(|refusal| PdfError::Named { name: Arc::from(item.title.as_str()), refusal })?;
+        item.structure_element.map(|reference| structure.get_dictionary((reference.id, reference.r#gen))).transpose()?;
+        Ok(())
     };
-    root.map(|root| {
-        let (_, [first, last, total]) = linked(structure, &outline, root)?;
-        structure.set_object(root, present([(TYPE, Some(Object::Name(OUTLINES.to_vec()))), first, last, total]).collect::<Dictionary>());
-        Ok::<_, lopdf::Error>(())
-    })
-    .transpose()?;
+    let size = outline_size(&navigation.outline, &inspect).map_err(Subject::Outline.located()).ok()?;
+    let outline = navigation.outline.iter().cloned().fold(OutlineBuilder::new(), |mut builder, item| { builder.add_item(item); builder });
+    let imported = (size > 0).then(|| {
+        let start = structure.max_id.checked_add(1).ok_or(lopdf::Error::ObjectIdOverflow)?;
+        start.checked_add(u32::try_from(size).map_err(lopdf::Error::from)?.checked_add(1).ok_or(lopdf::Error::ObjectIdOverflow)?).ok_or(lopdf::Error::ObjectIdOverflow)?;
+        let references = pages.iter().map(|&(object, generation)| ObjectRef::new(object, generation)).collect::<Vec<_>>();
+        outline.build(&references, start).map(|built| {
+            let objects = built.objects.into_iter().map(|(id, object)| {
+                let mut node = native(object);
+                let item = node.as_dict_mut()?;
+                item.as_hashmap().get(DEST).filter(|destination| matches!(destination, Object::String(..))).map(decode_text_string).transpose()?.map(|name| {
+                    let target = named_target(&name).map_err(|refusal| PdfError::Named { name: Arc::from(name), refusal })?;
+                    item.set(DEST, target);
+                    Ok::<_, PdfError>(())
+                }).transpose()?;
+                Ok::<_, PdfError>(((id, 0), node))
+            }).collect::<Result<Vec<_>, _>>()?;
+            structure.max_id = built.next_obj_id - 1;
+            structure.objects.extend(objects);
+            Ok::<_, PdfError>((built.root_ref.id, built.root_ref.r#gen))
+        }).transpose()
+    }).transpose()?.flatten();
+
+    let generated = labeled.into_iter().filter_map(|(name, page)| page.filter(|_| explicit(&name).is_none()).map(|page| {
+        text_string(&name).as_str().map(|name| (name.to_vec(), destination(page)))
+    })).collect::<Result<Vec<_>, _>>()?;
+    destinations.extend(generated);
+    place(&mut directory, DESTS, trees::names(Dictionary::new(), destinations));
     let written = structure.catalog_mut()?;
+    imported.map(|root| written.set(OUTLINES, root));
     [
-        (OUTLINES, root.map(Object::Reference)),
-        (PAGE_LABELS, (!nums.is_empty()).then(|| dictionary! { NUMS => nums }.into())),
         (NAMES, Some(directory).filter(|names| !names.is_empty()).map(Object::from)),
         (DESTS, (!legacy.is_empty()).then(|| legacy.into())),
     ]
     .into_iter()
     .for_each(|(key, value)| place(written, key, value));
     Ok(())
+}
+
+pub(crate) fn linked(structure: &mut lopdf::Document, siblings: &[(ObjectId, i64)], parent: ObjectId) -> Result<(i64, [(&'static [u8], Option<Object>); 3]), lopdf::Error> {
+    let count = siblings.iter().enumerate().try_fold(0_i64, |count, (index, &(id, descendants))| {
+        let item = structure.get_dictionary_mut(id)?;
+        [
+            (PARENT, Some(parent.into())),
+            (PREV, index.checked_sub(1).and_then(|before| siblings.get(before)).map(|&(previous_id, _)| previous_id.into())),
+            (NEXT, siblings.get(index + 1).map(|&(next_id, _)| next_id.into())),
+        ].into_iter().for_each(|(key, value)| place(item, key, value));
+        Ok::<_, lopdf::Error>(count + descendants.max(0) + 1)
+    })?;
+    let ends = siblings.first().zip(siblings.last());
+    Ok((count, [(FIRST, ends.map(|(&(first, _), _)| first.into())), (LAST, ends.map(|(_, &(last, _))| last.into())), (COUNT, (count != 0).then(|| count.into()))]))
+}
+
+pub(crate) fn write_labels(structure: &mut lopdf::Document, page_count: usize, labels: &[PageLabelRange]) -> Result<(), PdfError> {
+    labels.iter().map(|range| match (range.start_page, range.start_value) {
+        (index, _) if index >= page_count => Err((Subject::Page(index), PdfError::Page { index, count: page_count })),
+        (index, 0) if range.style != PageLabelStyle::None => Err((Subject::Page(index), PdfError::Numbering(index))),
+        _ => Ok(()),
+    }).collect::<Validated<(), _>>().ok()?;
+    let entries = indexed_labels(labels).into_iter().map(|(page, range)| {
+        let key = i64::try_from(page)?;
+        let start = (range.style != PageLabelStyle::None && range.start_value != UNCOVERED.start_value).then(|| i64::try_from(range.start_value).map(Object::from)).transpose()?;
+        Ok::<_, lopdf::Error>((
+            key,
+            Object::Dictionary(present([(S, range.style.to_name().map(Object::from)), (P, range.prefix.as_deref().map(text_string)), (ST, start)]).collect()),
+        ))
+    }).collect::<Result<Vec<_>, _>>()?;
+    place(structure.catalog_mut()?, PAGE_LABELS, (!entries.is_empty()).then(|| trees::numbers(Dictionary::new(), entries).into()));
+    Ok(())
+}
+
+#[stacksafe::stacksafe]
+fn outline_size(items: &[OutlineItem], inspect: &impl Fn(&OutlineItem) -> Result<(), PdfError>) -> Validated<usize, PdfError> {
+    items.iter().fold(Validated::Good(0), |total, item| {
+        total.map2(Validated::from(inspect(item)).map2(outline_size(&item.children, inspect), |(), size| size + 1), usize::saturating_add)
+    })
+}
+
+#[stacksafe::stacksafe]
+fn native(object: pdf_oxide::object::Object) -> Object {
+    use pdf_oxide::object::Object::{Array, Boolean, Dictionary, Integer, Name, Null, Real, Reference, Stream, String};
+
+    let entries = |fields: std::collections::HashMap<std::string::String, pdf_oxide::object::Object>| {
+        fields.into_iter().sorted_unstable_by(|(left, _), (right, _)| left.cmp(right)).map(|(key, value)| (key.into_bytes(), native(value))).collect()
+    };
+    match object {
+        Null => Object::Null,
+        Boolean(value) => Object::Boolean(value),
+        Integer(value) => Object::Integer(value),
+        Real(value) => Object::Real(value),
+        String(value) => Object::string_literal(value),
+        Name(name) => Object::Name(name.into_bytes()),
+        Array(items) => Object::Array(items.into_iter().map(native).collect()),
+        Dictionary(fields) => Object::Dictionary(entries(fields)),
+        Stream { dict, data } => Object::Stream(lopdf::Stream::new(entries(dict), data.to_vec())),
+        Reference(reference) => Object::Reference((reference.id, reference.r#gen)),
+    }
 }

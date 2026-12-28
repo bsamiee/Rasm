@@ -1,91 +1,87 @@
-use core::borrow::Borrow;
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use hayro_syntax::object::dict::keys::{DISPLAY_DOC_TITLE, INFO, LANG, VIEWER_PREFERENCES};
+use lopdf::{Dictionary, Object, decode_text_string, text_string};
 
-use hayro_syntax::object::dict::keys::{LAST_MODIFIED, PIECE_INFO, PRIVATE};
-use jiff::Timestamp;
-use lopdf::{Dictionary, Object, ObjectId, decode_text_string, text_string};
-use validated::Validated;
+use crate::objects::{entry, nested, place};
+use crate::{Document, PdfError, Scope};
 
-use crate::objects::{nested, place, resolved};
-use crate::{Document, PdfError, Subject};
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod packets;
+mod pieces;
+mod value;
+mod xmp;
+
+// --- [TYPES] -----------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct Metadata {
+    pub information: Option<Dictionary>,
+    pub xmp: Option<Xmp>,
+    pub language: Option<String>,
+    pub display_title: Option<bool>,
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn fields(document: &Document, application: &str) -> Result<Vec<BTreeMap<Arc<str>, Arc<str>>>, PdfError> {
+pub fn read(document: &Document) -> Result<Metadata, PdfError> {
     let structure = document.structure()?;
-    let path = [PIECE_INFO, application.as_bytes(), PRIVATE];
-    let entry = |(key, value): (&Vec<u8>, &Object)| {
-        Validated::from(str::from_utf8(key).map(Arc::from).map_err(PdfError::from))
-            .map2(Validated::from(resolved(structure, value).and_then(decode_text_string).map(Arc::from).map_err(PdfError::from)), |key, value| (key, value))
-    };
-    structure
-        .page_iter()
-        .enumerate()
-        .map(|(index, page)| {
-            structure
-                .get_dictionary(page)
-                .and_then(|sheet| nested(structure, sheet, &path))
-                .map_or_else(|error| Validated::fail(PdfError::from(error)), |found| found.into_iter().flat_map(Dictionary::iter).map(entry).collect::<Validated<BTreeMap<_, _>, _>>())
-                .map_err(Subject::Page(index).located())
-        })
-        .collect::<Validated<Vec<_>, _>>()
-        .ok()
-        .map_err(PdfError::Refused)
+    let catalog = structure.catalog()?;
+    Ok(Metadata {
+        information: nested(structure, &structure.trailer, &[INFO])?.cloned(),
+        xmp: packet(structure)?,
+        language: entry(structure, catalog, LANG)?.map(decode_text_string).transpose()?,
+        display_title: nested(structure, catalog, &[VIEWER_PREFERENCES])?
+            .map(|preferences| entry(structure, preferences, DISPLAY_DOC_TITLE)?.map(Object::as_bool).transpose())
+            .transpose()?
+            .flatten(),
+    })
 }
 
-pub fn set_fields<I, F>(document: &Document, application: &str, pages: I, modified: Timestamp) -> Result<Document, PdfError>
-where
-    I: IntoIterator<Item = (usize, F)>,
-    F: Borrow<BTreeMap<Arc<str>, Arc<str>>>,
-{
-    let prior = document.structure()?;
-    let sheets = prior.page_iter().collect::<Vec<_>>();
-    let placed = pages
-        .into_iter()
-        .map(|(index, fields)| sheets.get(index).copied().map(|sheet| (sheet, fields)).ok_or((Subject::Page(index), PdfError::Page { index, count: sheets.len() })))
-        .collect::<Validated<Vec<_>, _>>()
-        .ok()?;
-
-    let mut changed = BTreeMap::<ObjectId, Dictionary>::new();
-    placed.into_iter().try_for_each(|(page, fields)| {
-        let reference = Object::Reference(page);
-        let (resolved, original) = prior.dereference(&reference)?;
-        let id = resolved.unwrap_or(page);
-        let sheet = changed.get(&id).map_or_else(|| original.as_dict(), Ok)?;
-        changed.extend(edited_fields(prior, sheet, application, fields.borrow(), modified)?.map(|sheet| (id, sheet)));
-        Ok::<_, lopdf::Error>(())
-    })?;
-    document.revised(prior, changed.into_iter().map(|(id, sheet)| (id, Object::Dictionary(sheet))))
+pub fn edit<T>(document: &Document, edit: impl FnOnce(&mut Metadata) -> Result<T, PdfError>) -> Result<(Document, T), PdfError> {
+    document.revise(|prior, updates| {
+        let mut metadata = read(document)?;
+        let information = metadata.information.clone();
+        let packet = metadata.xmp.as_ref().map(Xmp::serialize).transpose()?;
+        let (language, display_title) = (metadata.language.clone(), metadata.display_title);
+        let result = edit(&mut metadata)?;
+        (metadata.information != information)
+            .then(|| {
+                let information = metadata.information.map(|dictionary| updates.try_add_object(dictionary).map(Object::Reference)).transpose()?.unwrap_or(Object::Null);
+                updates.trailer.set(INFO, information);
+                Ok::<_, lopdf::Error>(())
+            })
+            .transpose()?;
+        let revised = metadata.xmp.map(|xmp| xmp.serialize()).transpose()?;
+        (revised != packet || metadata.language != language || metadata.display_title != display_title)
+            .then(|| {
+                let reference = Scope::Document.resolve(document)?;
+                let mut catalog = prior.catalog()?.clone();
+                let introduces_metadata = (revised.is_some() && revised != packet) || (metadata.language.is_some() && metadata.language != language)
+                    || (metadata.display_title.is_some() && metadata.display_title != display_title);
+                introduces_metadata.then(|| packets::promote(document, &mut catalog));
+                (revised != packet).then(|| packets::stage(prior, updates, &mut catalog, revised.as_deref().map(str::as_bytes))).transpose()?;
+                (metadata.language != language).then(|| place(&mut catalog, LANG, metadata.language.map(|text| text_string(&text))));
+                (metadata.display_title != display_title)
+                    .then(|| {
+                        let mut preferences = nested(prior, &catalog, &[VIEWER_PREFERENCES])?.cloned().unwrap_or_default();
+                        place(&mut preferences, DISPLAY_DOC_TITLE, metadata.display_title.map(Object::Boolean));
+                        place(&mut catalog, VIEWER_PREFERENCES, (!preferences.is_empty()).then_some(preferences.into()));
+                        Ok::<_, lopdf::Error>(())
+                    })
+                    .transpose()?;
+                updates.set_object(reference, catalog);
+                Ok::<_, PdfError>(())
+            })
+            .transpose()?;
+        Ok(result)
+    })
 }
 
-pub(crate) fn edited_fields(
-    structure: &lopdf::Document,
-    sheet: &Dictionary,
-    application: &str,
-    fields: &BTreeMap<Arc<str>, Arc<str>>,
-    modified: Timestamp,
-) -> Result<Option<Dictionary>, lopdf::Error> {
-    let application = application.as_bytes();
-    let pieces = nested(structure, sheet, &[PIECE_INFO])?;
-    let previous = pieces.filter(|_| !fields.is_empty()).map(|pieces| nested(structure, pieces, &[application])).transpose()?.flatten();
-    Ok((!fields.is_empty() || pieces.is_some_and(|pieces| pieces.has(application))).then(|| {
-        let mut pieces = pieces.cloned().unwrap_or_default();
-        let stamp = Object::string_literal(modified.strftime("D:%Y%m%d%H%M%SZ").to_string());
-        place(
-            &mut pieces,
-            application,
-            (!fields.is_empty()).then(|| {
-                let mut piece = previous.cloned().unwrap_or_default();
-                piece.set(LAST_MODIFIED, stamp.clone());
-                piece.set(PRIVATE, fields.iter().map(|(key, value)| (key.as_bytes(), text_string(value))).collect::<Dictionary>());
-                piece.into()
-            }),
-        );
+// --- [EXPORTS] -------------------------------------------------------------------------
 
-        let mut updated = sheet.clone();
-        place(&mut updated, PIECE_INFO, (!pieces.is_empty()).then(|| pieces.into()));
-        updated.set(LAST_MODIFIED, stamp);
-        updated
-    }))
-}
+pub use packets::{edit_packet, packet_bytes, replace_packets};
+pub use pieces::{fields, set_fields};
+pub use value::{Step, Value};
+pub use xmp::Xmp;
+pub(crate) use packets::{packet, replace_packet};
+pub(crate) use pieces::edited_fields;

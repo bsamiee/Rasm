@@ -5,18 +5,22 @@ use std::sync::Arc;
 
 use krilla::configure::Archival;
 use kurbo::{Rect, Shape as _, Size};
+use lopdf::{Dictionary, Object, dictionary, text_string};
 use nonempty_collections::nev;
+use pdf_oxide::compliance::PdfXLevel;
+use pdf_oxide::optional_content::OcOrderItem;
 use rasm_drawing::pages::Layer;
 use rasm_drawing::{Element, Visibility};
 use rasm_pdf::authoring::author;
-use rasm_pdf::authoring::standards::Standards;
+use rasm_pdf::authoring::standards::{Press, Standards};
 use rasm_pdf::extraction::paths;
-use rasm_pdf::layers::{Group, groups, set};
-use rasm_pdf::{PdfError, Refusal};
+use rasm_pdf::layers::{Event, Group, Session, groups, set};
+use rasm_pdf::proofs::Renderer;
+use rasm_pdf::{Document, PdfError, Refusal};
 use rstest::rstest;
 
 use crate::errors::Failure;
-use crate::fixtures::{TOLERANCE, base_options, filled_layer, simple_page};
+use crate::fixtures::{TOLERANCE, base_options, cmyk_intent, filled_layer, raster, simple_page};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -105,5 +109,118 @@ fn updating_one_layer_preserves_other_group_and_refuses_unknown_id() -> Result<(
     assert_eq!(groups(&changed)?, vec![(*walls_id, updated), (*guides_id, Group { name: Arc::from("Guides"), print: Visibility::Hidden, view: Visibility::Visible })]);
 
     assert_matches!(set(&doc, "rasm-test", [((9999, 0), Group { name: Arc::from("Ghost"), print: Visibility::Visible, view: Visibility::Visible })]), Err(PdfError::Group((9999, 0))));
+    Ok(())
+}
+
+#[test]
+fn distinct_equal_labels_follow_their_own_order_and_visibility() -> Result<(), Failure> {
+    let layers = [
+        filled_layer("Variant".into(), [(Rect::new(0., 0., 40., 40.), [1.0, 0.0, 0.0])])?,
+        filled_layer("Variant".into(), [(Rect::new(50., 0., 90., 40.), [0.0, 1.0, 0.0])])?,
+    ];
+    let page = || simple_page(Size::new(100.0, 100.0), layers.to_vec());
+    let document = author([page()?, page()?], base_options()?)?;
+    let mut session = Session::new(&document)?.ok_or(Location::caller())?;
+    let [left, right] = session.inventory.groups.as_array::<2>().ok_or(Location::caller())?.each_ref().map(|group| group.id);
+    assert_ne!(left, right);
+    session.show(right, Visibility::Hidden)?;
+    let projected = session.preview(Event::View)?;
+    let raster = raster(72.0)?;
+    let mut rendered = Renderer::new(&projected, &raster)?;
+    [0, 1].into_iter().try_for_each(|page| {
+        let image = rendered.render(page, None)?.image;
+        assert_eq!([20, 70].map(|x| image.get_pixel(x, 20).0), [[255, 0, 0, 255], [255, 255, 255, 255]]);
+        Ok(())
+    })
+}
+
+#[test]
+fn alternate_config_inherits_only_missing_lists_and_keeps_radio_and_locked_state() -> Result<(), Failure> {
+    let layers = [("First", 0.0), ("Second", 25.0), ("Fixed", 50.0), ("Other", 75.0)]
+        .into_iter()
+        .map(|(name, x)| filled_layer(name.into(), [(Rect::new(x, 0., x + 24., 40.), [0.1; 3])]))
+        .collect::<Result<_, _>>()?;
+    let target = author([simple_page(Size::new(100.0, 100.0), layers)?], base_options()?)?;
+    let (document, ()) = target.rewrite(|structure| {
+        let mut properties = structure.catalog()?.get_deref(b"OCProperties", structure)?.as_dict()?.clone();
+        let mut defaults = properties.get_deref(b"D", structure)?.as_dict()?.clone();
+        let [first, second, fixed, other] = properties.get_deref(b"OCGs", structure)?.as_array()?.as_array::<4>().ok_or(lopdf::Error::ObjectIdMismatch)?.clone();
+        defaults.set(b"Order", vec![Object::Array(vec![text_string("Variants"), first.clone(), second.clone()]), fixed.clone(), other.clone()]);
+        defaults.set(b"ON", vec![first.clone(), fixed.clone()]);
+        defaults.set(b"OFF", vec![second.clone(), other.clone()]);
+        defaults.set(b"RBGroups", vec![Object::Array(vec![first.clone(), second.clone()]), Object::Array(vec![fixed.clone(), other.clone()])]);
+        defaults.set(b"Locked", vec![fixed.clone()]);
+        let selected = dictionary! { "Name" => text_string("Keep current"), "BaseState" => Object::Name(b"Unchanged".to_vec()), "Locked" => vec![fixed] };
+        let empty = dictionary! {
+            "Name" => text_string("No layer controls"),
+            "BaseState" => Object::Name(b"Unchanged".to_vec()),
+            "Order" => Vec::<Object>::new(),
+            "RBGroups" => Vec::<Object>::new(),
+        };
+        properties.set(b"D", defaults);
+        properties.set(b"Configs", vec![Object::Dictionary(selected), Object::Dictionary(empty)]);
+        structure.catalog_mut()?.set(b"OCProperties", properties);
+        Ok(())
+    })?;
+
+    let mut session = Session::new(&document)?.ok_or(Location::caller())?;
+    let [first, second, fixed, other] = session.inventory.groups.as_array::<4>().ok_or(Location::caller())?.each_ref().map(|group| group.id);
+    assert!(matches!(session.inventory.configs[0].order.first(), Some(OcOrderItem::Labeled { label: Some(label), items }) if label == "Variants" && items.len() == 2));
+    assert_eq!(session.inventory.configs[0].rb_groups, session.inventory.default_config.rb_groups);
+    assert!(session.inventory.configs[1].order.is_empty() && session.inventory.configs[1].rb_groups.is_empty());
+    session.show(second, Visibility::Visible)?;
+    session.select(1)?;
+    assert_eq!([first, second].map(|group| session.visibility(group)), [Some(Visibility::Hidden), Some(Visibility::Visible)]);
+    assert!(session.show(other, Visibility::Visible).is_err());
+    assert_eq!([fixed, other].map(|group| session.visibility(group)), [Some(Visibility::Visible), Some(Visibility::Hidden)]);
+    assert!(session.select(100).is_err());
+    assert_eq!(session.selected, 1);
+    session.show(second, Visibility::Hidden)?;
+    assert_eq!(session.visibility(first), Some(Visibility::Hidden));
+    session.select(2)?;
+    session.show(other, Visibility::Visible)?;
+    assert_eq!(session.visibility(fixed), Some(Visibility::Visible));
+
+    let projected = session.preview(Event::View)?;
+    assert!(projected.bytes().starts_with(document.bytes()));
+    let configs = |document: &Document| {
+        let graph = document.structure()?;
+        graph.catalog()?.get_deref(b"OCProperties", graph)?.as_dict()?.get_deref(b"Configs", graph).cloned().map_err(PdfError::from)
+    };
+    assert_eq!(configs(&document)?, configs(&projected)?);
+    Ok(())
+}
+
+#[test]
+fn print_preview_applies_usage_without_changing_live_layer_choices() -> Result<(), Failure> {
+    let layer = Layer { print: Visibility::Hidden, ..filled_layer("Screen registration".into(), [(Rect::new(0., 0., 40., 40.), [1.0, 0.0, 0.0])])? };
+    let document = author([simple_page(Size::new(100.0, 100.0), vec![layer])?], base_options()?)?;
+    let session = Session::new(&document)?.ok_or(Location::caller())?;
+    let id = session.inventory.groups.first().ok_or(Location::caller())?.id;
+    let output = session.preview(Event::Print)?;
+    let image = Renderer::new(&output, &raster(72.0)?)?.render(0, None)?.image;
+    assert_eq!(image.get_pixel(20, 20).0, [255, 255, 255, 255]);
+    assert_eq!(session.visibility(id), Some(Visibility::Visible));
+    Ok(())
+}
+
+#[rstest]
+#[case::x4(PdfXLevel::X4)]
+#[case::x6(PdfXLevel::X6)]
+fn press_variants_have_named_configurations_without_automatic_usage(#[case] level: PdfXLevel) -> Result<(), Failure> {
+    let options = rasm_pdf::authoring::Options {
+        standards: Standards { press: Some(Press::new(level, cmyk_intent()?)?), .. },
+        ..base_options()?.clone()
+    };
+    let layer = filled_layer("Packaging".into(), [(Rect::new(5.0, 5.0, 20.0, 20.0), [0.0; 3])])?;
+    let page = || simple_page(Size::new(100.0, 100.0), vec![layer.clone()]);
+    let result = author([page()?], &options)?;
+    let graph = result.structure()?;
+    let configuration: &Dictionary = graph.catalog()?.get_deref(b"OCProperties", graph)?.as_dict()?.get_deref(b"D", graph)?.as_dict()?;
+    assert!(!configuration.has(b"AS"));
+    assert!(!configuration.get(b"Name")?.as_str()?.is_empty());
+    let source = groups(&result)?.into_iter().next().ok_or(Location::caller())?;
+    let split = (source.0, Group { print: Visibility::Hidden, ..source.1 });
+    assert_matches!(set(&result, "proof", [split]), Err(PdfError::Named { refusal: Refusal::Usage, .. }));
     Ok(())
 }

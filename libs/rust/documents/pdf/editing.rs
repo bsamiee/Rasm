@@ -1,37 +1,80 @@
-use std::collections::BTreeSet;
+use std::io::Cursor;
 
-use hayro_syntax::object::dict::keys::{FORM, RESOURCES, SUBTYPE, XOBJECT};
-use lopdf::{Dictionary, Object, ObjectId};
-use pdf_oxide::editor::DocumentEditor;
+use hayro_syntax::object::dict::keys::PREV;
+use lopdf::{IncrementalDocument, Object, ObjectId};
+use pdf_oxide::editor::{DocumentEditor, SaveOptions};
+use pdf_oxide::xref::{find_xref_offset, parse_xref};
 
-use crate::objects::{entry, nested};
+use crate::objects::version;
 use crate::{Document, PdfError};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
 pub mod annotations;
 pub mod assembly;
-pub mod overlay;
+pub mod content;
+pub mod forms;
+pub mod redaction;
 pub mod signing;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn edited<T>(document: &Document, edit: impl FnOnce(&mut DocumentEditor) -> pdf_oxide::Result<T>) -> Result<(Document, T), PdfError> {
-    let mut editor = document.editor()?;
-    let outcome = edit(&mut editor)?;
-    Ok((document.sealed(editor.save_to_bytes()?)?, outcome))
-}
-
-fn forms<'source>(structure: &lopdf::Document, roots: impl IntoIterator<Item = Result<&'source Dictionary, lopdf::Error>>) -> Result<BTreeSet<ObjectId>, lopdf::Error> {
-    #[stacksafe::stacksafe]
-    fn visit(structure: &lopdf::Document, resources: &Dictionary, found: &mut BTreeSet<ObjectId>) -> Result<(), lopdf::Error> {
-        nested(structure, resources, &[XOBJECT])?.into_iter().flat_map(Dictionary::iter).try_for_each(|(_, object)| match structure.dereference(object)? {
-            (Some(id), Object::Stream(form)) if matches!(entry(structure, &form.dict, SUBTYPE)?, Some(Object::Name(subtype)) if subtype == FORM) && found.insert(id) =>
-                nested(structure, &form.dict, &[RESOURCES])?.into_iter().try_for_each(|held| visit(structure, held, found)),
-            _ => Ok(()),
-        })
+impl Document {
+    pub fn save(&self, options: SaveOptions) -> Result<Vec<u8>, PdfError> {
+        match options {
+            SaveOptions { incremental: true, encryption: Some(_), .. } => Err(PdfError::IncrementalEncryption),
+            SaveOptions { incremental: true, compress: false, linearize: false, garbage_collect: false, object_streams: false, encryption: None } if !self.is_encrypted()? => Ok(self.bytes().to_vec()),
+            options => Ok(self.editor()?.save_to_bytes_with_options(options)?),
+        }
     }
-    let mut found = BTreeSet::new();
-    roots.into_iter().try_for_each(|root| visit(structure, root?, &mut found))?;
-    Ok(found)
+
+    pub fn edit<T>(&self, edit: impl FnOnce(&mut DocumentEditor) -> pdf_oxide::Result<T>) -> Result<(Self, T), PdfError> {
+        let mut editor = self.editor()?;
+        let result = edit(&mut editor)?;
+        let next = match editor.is_modified() {
+            true => self.sealed(editor.save_to_bytes()?)?,
+            false => self.clone(),
+        };
+        Ok((next, result))
+    }
+
+    pub fn rewrite<T>(&self, edit: impl FnOnce(&mut lopdf::Document) -> Result<T, PdfError>) -> Result<(Self, T), PdfError> {
+        let mut structure = self.structure()?.clone();
+        let result = edit(&mut structure)?;
+        Ok((self.rebuilt(structure)?, result))
+    }
+
+    pub fn revise<T>(&self, edit: impl FnOnce(&lopdf::Document, &mut lopdf::Document) -> Result<T, PdfError>) -> Result<(Self, T), PdfError> {
+        let prior = self.structure()?;
+        let mut delta = lopdf::Document::new_from_prev(prior);
+        let trailer = delta.trailer.clone();
+        version(prior)?.clone_into(&mut delta.version);
+        let result = edit(prior, &mut delta)?;
+        delta.objects.retain(|id, object| prior.objects.get(id) != Some(object));
+        match delta.objects.is_empty() && delta.trailer == trailer {
+            true => Ok((self.clone(), result)),
+            false => {
+                (prior.xref_start == 0).then(|| {
+                    let mut source = Cursor::new(self.bytes());
+                    let offset = find_xref_offset(&mut source)?;
+                    parse_xref(&mut source, offset)?;
+                    delta.trailer.set(PREV, i64::try_from(offset).map_err(lopdf::Error::from)?);
+                    Ok::<_, PdfError>(())
+                }).transpose()?;
+                let mut baseline = lopdf::Document::new();
+                baseline.reference_table.cross_reference_type = prior.reference_table.cross_reference_type;
+                baseline.encryption_state.clone_from(&prior.encryption_state);
+                delta.max_id = prior.max_id.max(delta.objects.last_key_value().map_or(0, |((id, _), _)| *id));
+                let mut update = IncrementalDocument::create_from(self.bytes().to_vec(), baseline);
+                update.new_document = delta;
+                let mut bytes = Vec::with_capacity(self.bytes().len());
+                update.save_to(&mut bytes).map_err(lopdf::Error::from)?;
+                Ok((self.reopen(bytes)?, result))
+            }
+        }
+    }
+
+    pub(crate) fn revised(&self, edits: impl IntoIterator<Item = (ObjectId, Object)>) -> Result<Self, PdfError> {
+        self.revise(|_, delta| Ok(delta.objects.extend(edits))).map(|(document, ())| document)
+    }
 }
