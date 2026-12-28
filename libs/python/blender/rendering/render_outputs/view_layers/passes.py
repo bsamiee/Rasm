@@ -24,9 +24,9 @@ from rasm.datablocks.rna.writes import written
 from rasm.nodes.interfaces.sockets import socket_at
 from rasm.nodes.trees.links import links_of
 from rasm.nodes.trees.traversal import nested
-from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
-from rasm.records.fields import label
-from rasm.records.trees import reached
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.names import label
+from rasm.records.traversal import reachable
 from rasm.render_outputs.view_layers.selection import layer_of, used
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -286,8 +286,8 @@ def synced(scene: bpy.types.Scene, *, layers: Iterable[bpy.types.ViewLayer] | No
 
             aov = option.of_optional(layer.aovs.get(name)).default_with(added)
             return (
-                paired(_changed(rollback, aov, ("name",), name), _changed(rollback, aov, ("type",), kind))
-                .filter_with(lambda _: aov.name == name and aov.is_valid, lambda _: Fault.of(HostReason.TAKEN, name, member=aov.name))
+                combined(_changed(rollback, aov, ("name",), name), _changed(rollback, aov, ("type",), kind))
+                .outcome.filter_with(lambda _: aov.name == name and aov.is_valid, lambda _: Fault.of(HostReason.TAKEN, name, member=aov.name))
                 .map(lambda _: None)
             )
 
@@ -311,7 +311,7 @@ def synced(scene: bpy.types.Scene, *, layers: Iterable[bpy.types.ViewLayer] | No
 
 def _shader_trees(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterable[bpy.types.ShaderNodeTree]:
     paint = layer.material_override
-    branches = reached((layer.layer_collection,), lambda branch: (child for child in branch.children if not child.exclude and not child.collection.hide_render))
+    branches = reachable((layer.layer_collection,), lambda branch: (child for child in branch.children if not child.exclude and not child.collection.hide_render))
 
     def children(block: bpy.types.Object | bpy.types.Collection) -> Iterable[bpy.types.Object | bpy.types.Collection]:
         match block:
@@ -328,7 +328,7 @@ def _shader_trees(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterabl
         if paint is not None
         else dict.fromkeys(
             slot.material
-            for block in reached(tuple(item for branch in branches for item in branch.collection.objects if not item.hide_render), children)
+            for block in reachable(tuple(item for branch in branches for item in branch.collection.objects if not item.hide_render), children)
             if isinstance(block, bpy.types.Object)
             for slot in block.material_slots
             if slot.material is not None

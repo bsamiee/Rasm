@@ -12,12 +12,13 @@ from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import OpenImageIO
+from rasm.mahak.grading import Kind
 
 from rasm.mahak.evidence import Anchor, Capture, Pictures, Provenance, Route
-from rasm.mahak.grading import Kind
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.fields import NonNegative, Positive, words
-from rasm.records.stores import RecordFile
+from rasm.records.fields import NonNegative, Positive
+from rasm.records.files import RecordFile
+from rasm.records.names import words
 from rasm.textures.materials.channels import map_kind, MapKind
 
 # --- [VALUES] ---------------------------------------------------------------------------

@@ -16,13 +16,13 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
+from rasm.compositing.color.origins import flow
 
 from rasm.addons.lifecycle.callbacks import SceneHandler
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.lifecycle.scheduler import Origin
 from rasm.addons.registration.declarations import Acquisitions, Declaration
 from rasm.addons.registration.resources import Resource
-from rasm.compositing.color.origins import flow
 from rasm.datablocks.evaluation.depsgraph import SceneSample
 from rasm.datablocks.ids.references import Handle
 from rasm.datablocks.rna.paths import root_in
@@ -30,7 +30,7 @@ from rasm.image_data.color.views import viewed
 from rasm.rasters.color.processors import color_space
 from rasm.rasters.color.viewing import captured_scene_source, DisplayView
 from rasm.rasters.files.buffers import Depth
-from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_jobs.outputs import Output
 from rasm.render_outputs.files.receipts import Written
 from rasm.render_outputs.formats.images import EXR, storage_depth
@@ -247,12 +247,12 @@ def _origins(identity: Identity) -> Generator[_Origins]:
         receipts = job.files.map(lambda provider: provider(scene)).default_value(Ok(())) if written else Ok(())
         finished = receipts.bind(lambda files: service.finished(scene, files, identity))
         review = reviewed(scene, job, receipts, finished) if job.review and service.consumers else Ok(None)
-        return paired(finished, review).map(lambda _: None)
+        return combined(finished, review).map(lambda *_: None)
 
     def posted(scene: bpy.types.Scene) -> Outcome[None]:
         match request(scene):
             case _Request(animation=True, files=files) as job:
-                return job.delivered(paired(routed(scene, job), completed(scene, job) if files.is_none() else Ok(None)).map(lambda _: None))
+                return job.delivered(combined(routed(scene, job), completed(scene, job) if files.is_none() else Ok(None)).map(lambda *_: None))
             case _Request() as job:
                 job.posted = True
             case None:
@@ -265,7 +265,7 @@ def _origins(identity: Identity) -> Generator[_Origins]:
                 return job.delivered(completed(scene, job, written=True))
             case _Request(animation=False, posted=True) as job:
                 job.posted = False
-                return job.delivered(paired(routed(scene, job), completed(scene, job, written=written)).map(lambda _: None))
+                return job.delivered(combined(routed(scene, job), completed(scene, job, written=written)).map(lambda *_: None))
             case _:
                 return Ok(None)
 

@@ -20,7 +20,7 @@ from rasm.rasters.files.cryptomatte import Matte
 from rasm.rasters.files.documents import Document, LayerGroup, PixelLayer
 from rasm.rasters.files.formats import Deflate, Storage
 from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_jobs.outputs import Output
 from rasm.render_outputs.files.receipts import Written
 from rasm.render_outputs.paths.templates import OutputPath, ScenePaths, today
@@ -65,11 +65,14 @@ def exported(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outco
     def matted(path: OutputPath, matte: Matte) -> Outcome[str]:
         return located_matte(scene, matte, file.layer).bind(lambda pair: painted(path, matte, *pair))
 
-    return joined(
-        lambda bound, mattes: accumulated(matted(bound, matte) for matte in mattes),
-        ScenePaths().bound(identity).bind(lambda pathed: pathed.path(scene, today())),
-        Multilayer.read(Path(file.path)).bind(lambda frame: Matte.found(frame, header=next(iter(frame.parts.values())))),
-    ).map(lambda _: None)
+    return (
+        combined(
+            ScenePaths().bound(identity).bind(lambda pathed: pathed.path(scene, today())),
+            Multilayer.read(Path(file.path)).bind(lambda frame: Matte.found(frame, header=next(iter(frame.parts.values())))),
+        )
+        .bind(lambda bound, mattes: accumulated(matted(bound, matte) for matte in mattes))
+        .map(lambda _: None)
+    )
 
 
 def document(_identity: Identity, scene: bpy.types.Scene, frame: Multilayer, depth: Depth) -> Outcome[Document]:
@@ -82,8 +85,8 @@ def document(_identity: Identity, scene: bpy.types.Scene, frame: Multilayer, dep
         part_size = (spec.height, spec.width)
 
         def layered(name: str, color: tuple[float, float, float], plane: NDArray[numpy.float32]) -> Outcome[PixelLayer]:
-            return combined(
-                lambda coded, alpha: PixelLayer(name=name, color=coded, alpha=alpha), depth.coded(numpy.broadcast_to(numpy.asarray(color, dtype=numpy.float32), (*part_size, 3))), depth.coded(plane)
+            return combined(depth.coded(numpy.broadcast_to(numpy.asarray(color, dtype=numpy.float32), (*part_size, 3))), depth.coded(plane)).map(
+                lambda coded, alpha: PixelLayer(name=name, color=coded, alpha=alpha)
             )
 
         def covered(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> Outcome[tuple[LayerGroup, Option[NDArray[numpy.float32]]]]:

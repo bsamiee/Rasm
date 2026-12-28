@@ -21,15 +21,15 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
+from rasm.mahak.patches import Frame, Job, Patch, Relief
+from rasm.mahak.tasks import gathered
 
 from rasm.mahak.evidence import digest, Provenance, Route
 from rasm.mahak.kits import CACHE, read, written
-from rasm.mahak.patches import Frame, Job, Patch, Relief
 from rasm.mahak.subjects import Design, Maps
-from rasm.mahak.tasks import gathered
 from rasm.rasters.analysis.texture import relief
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
-from rasm.records.stores import no_clobber_move
+from rasm.records.files import make_folder, move
 from rasm.textures.materials.channels import MapKind
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -327,15 +327,15 @@ async def sent(root: Path, jobs: tuple[tuple[Job, Mapping[str, Path], Path], ...
             archive.extractall(scratch, filter="data")
             folders = tuple((Path(scratch, str(at)), target) for at, (_, _, target) in enumerate(jobs))
 
-            def publish(item: tuple[Path, Path], /) -> None:
-                source, target = item
-                target.parent.mkdir(parents=True, exist_ok=True)
-                try:
-                    no_clobber_move(source, target)
-                except FileExistsError:
-                    return
+            def placed(source: Path, target: Path, /) -> Outcome[Path]:
+                match make_folder(target.parent).bind(lambda _: move(source, target)):
+                    case Error((Fault(cause=FileExistsError()),)):
+                        return Ok(target)
+                    case outcome:
+                        return outcome
 
-            return completed(read(file).bind(partial(written, file)) for source, _ in folders for file in source.glob("*.png")).map(lambda _: seq.iter(publish)(folders))
+            written_all = completed(read(file).bind(partial(written, file)) for source, _ in folders for file in source.glob("*.png"))
+            return written_all.bind(lambda _: completed(starmap(placed, folders))).map(lambda _: None)
 
     line = """set -e; job=$(mktemp -d); trap 'rm -rf "$job"' EXIT; tar -xz -C "$job"; flakenv exec -- bash "$job/draw.sh" "$job" 1>&2; tar -c -C "$job/out" ."""
     try:

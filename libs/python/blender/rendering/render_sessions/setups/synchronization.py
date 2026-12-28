@@ -10,7 +10,7 @@ from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.paths import rooted
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.restoration import BeforeAfter
-from rasm.records.faults import accumulated, joined, Outcome
+from rasm.records.faults import accumulated, combined, Outcome
 from rasm.render_sessions.setups.members import Category, Form, Members, MemberScope, Owner
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -42,7 +42,7 @@ def render_set_sync(category: Category, members: Members, call: Call[Empty]) -> 
             )
         )
 
-    return joined(wrote, members.captured(category, context), MemberScope(members=members, owner_type=category.root, unlocked=True).owners(context))
+    return combined(members.captured(category, context), MemberScope(members=members, owner_type=category.root, unlocked=True).owners(context)).bind(wrote)
 
 
 def render_set_unsync(members: Members, call: Call[Empty]) -> Outcome[Answer]:

@@ -15,8 +15,8 @@ from rasm.datablocks.rna.conditions import Setting
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import rooted
 from rasm.editors.elements.preferences import Preference
-from rasm.records.faults import Fault, joined, Outcome, Reason
-from rasm.records.stores import RecordFile
+from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.files import RecordFile
 from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.queues.notices import Listener, Notice, published
@@ -87,15 +87,15 @@ class Dispatcher(msgspec.Struct, frozen=True):
             return observed(target.files.progress(stem).path).map(lambda receipt: (receipt.filter(lambda pair: pair[0].queue == key), owned and target.files.active(stem)))
 
         def read(plan: str) -> Outcome[Observed]:
-            return joined(
+            return combined(
+                RecordFile(path=host.files.path(plan, RunFile.SENT), decoder=SENT_DECODER).found(), RecordFile(path=host.files.path(plan, RunFile.REFUSED), decoder=REFUSED_DECODER).found()
+            ).bind(
                 lambda sent, refused: (
                     sent
                     .map(progress)
                     .default_value(Ok((NOTHING, False)))
                     .map(lambda held: Observed(plan=plan, sent=sent, progress=held[0], active=held[1], refused=refused.map(lambda item: item.messages).default_value(())))
-                ),
-                RecordFile(path=host.files.path(plan, RunFile.SENT), decoder=SENT_DECODER).found(),
-                RecordFile(path=host.files.path(plan, RunFile.REFUSED), decoder=REFUSED_DECODER).found(),
+                )
             )
 
         return rooted(bpy.types.WindowManager, context).bind(lambda manager: self.queued.struct(manager).dispatched.map(lambda plan: read(plan).map(Some)).default_value(Ok(NOTHING)))
@@ -131,7 +131,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
                     now = datetime.datetime.now(datetime.UTC)
                     return Ok(fresh.map(lambda held: held.next(preferences.stale, now)).default_value(value=False))
 
-        return joined(refreshed, self.observation(bpy.context), self.preference.read(self.identity))
+        return combined(self.observation(bpy.context), self.preference.read(self.identity)).bind(refreshed)
 
     def tick(self) -> float | None:
         """Host timer body refreshing the observation each second, stopping once no dispatched run is pending."""

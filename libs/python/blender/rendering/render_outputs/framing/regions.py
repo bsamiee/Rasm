@@ -18,7 +18,8 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.resources.textures import ensure_gpu
 from rasm.rasters.geometry.frames import Raster, Region
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import Case, NonNegative
+from rasm.records.fields import NonNegative
+from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

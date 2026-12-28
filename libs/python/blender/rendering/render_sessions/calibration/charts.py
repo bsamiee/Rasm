@@ -12,6 +12,8 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
+from rasm.editors.layout.containers import grouped
+from rasm.materials.surfaces.color import color_matrix
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.file_browser import Save
@@ -28,19 +30,17 @@ from rasm.datablocks.rna.enums import choices, enum_choices
 from rasm.datablocks.rna.paths import rooted
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.containers import grouped
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout, RowContent
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
 from rasm.editors.screens.nodes import NodeEditing
-from rasm.materials.surfaces.color import color_matrix
 from rasm.rasters.color.calibration import Calibration, Colors
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.files.luts import LutOutput
-from rasm.records.faults import Fault, joined, Outcome
-from rasm.records.fields import label
+from rasm.records.faults import combined, Fault, Outcome
+from rasm.records.names import label
 from rasm.render_sessions.calibration.editing import ChartEditing
 from rasm.render_sessions.calibration.luts import Baking, extension, Writing
 from rasm.render_sessions.calibration.patches import Need, PlacedChart
@@ -167,7 +167,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             def fit(source: Colors, goal: Colors) -> Outcome[Calibrated]:
                 return Calibration.fit(tuple(zip(source, goal, strict=True))).bind(partial(selected, image, chart, source, goal))
 
-            return joined(fit, samples(image, record), aimed(chart))
+            return combined(samples(image, record), aimed(chart)).bind(fit)
 
         return held(chosen.source, "source").bind(fitted)
 

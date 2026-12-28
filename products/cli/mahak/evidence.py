@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Annotated
 
 import msgspec
-
 from rasm.mahak.grading import Channel, Form, Kind, Light, Value, View
+
 from rasm.records.fields import Finite, Name, NonNegative, Positive
 
 # --- [TYPES] ----------------------------------------------------------------------------

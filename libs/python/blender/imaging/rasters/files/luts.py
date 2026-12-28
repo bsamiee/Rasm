@@ -18,7 +18,7 @@ from rasm.rasters.color.lattices import Lattice
 from rasm.rasters.color.processors import called, processor
 from rasm.rasters.files.images import emitted, ImageFile, read_file, Subimage
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.stores import committed
+from rasm.records.files import atomic_write
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -159,7 +159,7 @@ class LutOutput(msgspec.Struct, frozen=True, kw_only=True):
                 .map(lambda text: (path, text))
             )
 
-        return accumulated(starmap(encoded, sources.items())).bind(lambda texts: accumulated(committed(path, text.encode()) for path, text in texts))
+        return accumulated(starmap(encoded, sources.items())).bind(lambda texts: accumulated(atomic_write(path, text.encode()) for path, text in texts))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

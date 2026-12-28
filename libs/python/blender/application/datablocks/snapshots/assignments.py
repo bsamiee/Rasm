@@ -19,7 +19,8 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import LEADING, sequenced
 from rasm.datablocks.snapshots.capture import MAX_DEPTH
 from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
-from rasm.records.trees import gathered, Owner, Tree
+from rasm.records.traversal import grouped
+from rasm.records.trees import Node, Tree
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -84,9 +85,9 @@ class Applied(msgspec.Struct, frozen=True, kw_only=True):
 def owned_tree[P: RnaPath, W](values: Mapping[P, W], /) -> Tree[W, RnaPath, RnaPath]:
     """Places each member value under the owner path its last identifier names, shallow owners first."""
     lasts = (max((index for index, step in enumerate(path) if isinstance(step, str)), default=0) for path in values)
-    rows = gathered((path[:last], (path[last:], value)) for (path, value), last in zip(values.items(), lasts, strict=True))
+    rows = grouped((path[:last], (path[last:], value)) for (path, value), last in zip(values.items(), lasts, strict=True))
     owners = tuple(sorted(rows, key=len))
-    return Tree(roots=owners, rows=tuple((owner, Owner[W, RnaPath, RnaPath](rows=rows[owner])) for owner in owners))
+    return Tree(roots=owners, rows=tuple((owner, Node[W, RnaPath, RnaPath](rows=rows[owner])) for owner in owners))
 
 
 def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: Callable[[W], Value | Struct | Tree[W, RnaPath, RnaPath]]) -> Applied:
@@ -95,7 +96,7 @@ def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: C
     def application(target_owner: Native, target_tree: Tree[W, RnaPath, RnaPath], depth: int) -> Applied:
         if depth >= MAX_DEPTH:
             return Applied()
-        owners = target_tree.owners
+        owners = target_tree.nodes
         completed: set[tuple[RnaPath, RnaPath]] = set()
 
         def current(struct: Native) -> Native:
@@ -182,7 +183,7 @@ def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: C
 
         def phases() -> Iterator[Applied]:
             leading = frozenset((prop.identifier,) for prop in LEADING)
-            rows = gathered((name, (key, value)) for key, held in owners.items() for name, value in held.rows if name in leading)
+            rows = grouped((name, (key, value)) for key, held in owners.items() for name, value in held.rows if name in leading)
             for prop in LEADING:
                 name: RnaPath = (prop.identifier,)
                 leads = tuple(

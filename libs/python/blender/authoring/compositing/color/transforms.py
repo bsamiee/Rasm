@@ -10,18 +10,18 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import numpy
 import PyOpenColorIO
-
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.values import Value
-from rasm.image_data.color.views import EmulationMode, view_members
 from rasm.nodes.expressions.choices import equal, where
 from rasm.nodes.expressions.placement import group_input, place_group
 from rasm.nodes.expressions.terms import Component, Expr, math, mixed, rgba, Scalar, Term, vector, xyz
 from rasm.nodes.geometry.matrices import composed, inverted, matrix, transform, transformed
+from rasm.nodes.interfaces.ports import Socket
+
+from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.rna.values import Value
+from rasm.image_data.color.views import EmulationMode, view_members
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import Members, NodeGroup
 from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
 from rasm.rasters.color.processors import GRAY, lin_to_log, luma, processor
 from rasm.rasters.color.viewing import DisplayView
@@ -67,7 +67,7 @@ def converted_color(key: Key, config: PyOpenColorIO.Config, source: str, target:
         members: Members = {member: value for side, (name, tag) in (("from", inbound), ("to", outbound)) for member, value in ((f"{side}_color_space", name), (f"{side}_interop_id", tag)) if value}
         return Expr(kind=bpy.types.CompositorNodeConvertColorSpace, inputs=(("Image", entering),), members=members, socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(key)
 
-    return combined(build, space_endpoint(config, source), space_endpoint(config, target))
+    return combined(space_endpoint(config, source), space_endpoint(config, target)).map(build)
 
 
 def convert_to_display(image: Term, view: DisplayView, /, *, invert: Term = False, emulation: EmulationMode = "AUTO", key: Option[Key] = NOTHING) -> Expr:

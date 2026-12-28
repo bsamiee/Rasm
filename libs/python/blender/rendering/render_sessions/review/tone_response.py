@@ -14,6 +14,10 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.editors.drawing.charts import Chart, GRID, Label, Layer, PresentedChart, ruled, TRACE
+from rasm.editors.drawing.fonts import Align, FontStyle
+from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.resources.theme import Metrics
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
@@ -24,23 +28,19 @@ from rasm.datablocks.ids.references import Handle
 from rasm.datablocks.rna.conditions import Setting
 from rasm.datablocks.rna.paths import root_in
 from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.charts import Chart, GRID, Label, Layer, PresentedChart, ruled, TRACE
-from rasm.editors.drawing.fonts import Align, FontStyle
 from rasm.editors.drawing.handlers import Signal
-from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.elements.menus import Append
 from rasm.editors.images.views import image_type, overlaid
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout
-from rasm.editors.resources.theme import Metrics
 from rasm.editors.screens.areas import AreaQuery
 from rasm.image_data.color.views import working_space
 from rasm.rasters.color.processors import GRAY, staged
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import applied
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.fields import label
+from rasm.records.names import label
 from rasm.render_sessions.previews.cache import PreviewCache
 from rasm.render_sessions.previews.pending import PreviewJob
 from rasm.render_sessions.previews.runtime import PreviewScene

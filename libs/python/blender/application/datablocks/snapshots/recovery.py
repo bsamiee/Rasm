@@ -18,8 +18,8 @@ from rasm.datablocks.snapshots.assignments import Applied
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.restoration import BeforeAfter, native, NativeTree, persisted, restore_values, StoredTree
 from rasm.datablocks.snapshots.storage import Host, Stored
-from rasm.records.faults import accumulated, joined, Outcome, paired
-from rasm.records.trees import merge, transfer, Tree
+from rasm.records.faults import accumulated, combined, Outcome
+from rasm.records.trees import Tree
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -58,7 +58,7 @@ class Recovery[T](msgspec.Struct, frozen=True, kw_only=True):
                     scope.callback(self._compensated, holder, prior, current, report)
                 outcomes = tuple(snapshot.apply(owner) for owner, snapshot in writes)
                 complete = captured().map(partial(extended, current, previous)).bind(persisted).bind(partial(receipt, before))
-                return paired(accumulated(outcome.outcome for outcome in outcomes), complete).map(lambda _: outcomes)
+                return combined(accumulated(outcome.outcome for outcome in outcomes), complete).map(lambda *_: outcomes)
 
             def written(previous: tuple[NativeTree, NativeTree] | None) -> Outcome[tuple[Applied, ...]]:
                 before, after = (current, None) if previous is None else (current.merged(previous[0]), previous[1])
@@ -66,7 +66,7 @@ class Recovery[T](msgspec.Struct, frozen=True, kw_only=True):
 
             return prior.map(lambda record: self.before_after_of(record).decoded(holder, self.stored.name)).default_value(Ok(None)).bind(written)
 
-        return joined(staged, captured(), self.stored.read(holder))
+        return combined(captured(), self.stored.read(holder)).bind(staged)
 
     def reverted(self, holder: Host, *, scope: ExitStack | None = None, report: Callable[[Outcome[None]], None] = restored) -> Outcome[bool]:
         """Restores matching values, with a scope to undo the restoration and receipt removal."""
@@ -82,7 +82,7 @@ class Recovery[T](msgspec.Struct, frozen=True, kw_only=True):
 
     def _compensated(self, holder: Host, prior: Option[T], values: NativeTree, report: Callable[[Outcome[None]], None], /) -> None:
         receipt = prior.map(partial(self.stored.write, holder)).default_with(lambda: self.stored.removed(holder).map(lambda _: None))
-        report(paired(receipt, restore_values(values)).map(lambda _: None))
+        report(combined(receipt, restore_values(values)).map(lambda *_: None))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -90,7 +90,7 @@ class Recovery[T](msgspec.Struct, frozen=True, kw_only=True):
 
 def extended(current: NativeTree, prior: NativeTree | None, latest: NativeTree, /) -> NativeTree:
     """Adds just this operation's edits to the values earlier writes left behind."""
-    return latest if prior is None else prior.merged(merge(current, chain(transfer(current, prior), transfer(current, latest))))
+    return latest if prior is None else prior.merged(current.patched(chain(current.updates_from(prior), current.updates_from(latest))))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

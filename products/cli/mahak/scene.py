@@ -15,21 +15,21 @@ from mathutils import Vector
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.mahak.grading import Channel, Form, Lamp, Light, View
+from rasm.mahak.patches import Facts, Frame, Job, Patch, Relief
+from rasm.nodes.expressions.terms import Expr, Term
 
 from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.paths import resolve_path
 from rasm.mahak.evidence import digest
-from rasm.mahak.grading import Channel, Form, Lamp, Light, View
-from rasm.mahak.patches import Facts, Frame, Job, Patch, Relief
 from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.materials.texture_maps.sets import DisplacementMap, Textured
 from rasm.nodes.expressions.lowering import lower_expressions
-from rasm.nodes.expressions.terms import Expr, Term
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf, srgb_oetf, xyz_to_oklab
-from rasm.records.faults import joined, Outcome
+from rasm.records.faults import combined, Outcome
 from rasm.textures.materials.channels import MapKind
 from rasm.textures.materials.listing import Listing, Plane
 from rasm.textures.materials.maps import MaterialMaps
@@ -256,7 +256,7 @@ def lit(scene: bpy.types.Scene, frame: Frame, light: Light, across: float, /) ->
     world = scene.world or bpy.data.worlds.new("sky")
     sky = Expr.of(bpy.types.ShaderNodeBackground, Expr.of(bpy.types.ShaderNodeBlackbody, rig.kelvin), rig.sky)
     graph = lower_expressions(bpy.types.ShaderNodeTree, Expr.of(bpy.types.ShaderNodeOutputWorld, sky))
-    required(joined(lambda nodes, tree: reconcile_tree(nodes, tree, __name__), graph, emptied(world).bind(tree_of)))
+    required(combined(graph, emptied(world).bind(tree_of)).bind(lambda nodes, tree: reconcile_tree(nodes, tree, __name__)))
     scene.world = world
     turn = shot.turn * (frame.time or 0.0) / (shot.seconds or 1.0)
 

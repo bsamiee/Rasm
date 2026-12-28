@@ -11,7 +11,8 @@ import zlib
 import bpy
 import numpy
 
-from rasm.records.fields import Case, label
+from rasm.records.names import label
+from rasm.records.structs import Case
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

@@ -12,6 +12,11 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.editors.drawing.charts import Layer
+from rasm.editors.drawing.state import mapped
+from rasm.editors.images.render_viewer import editor_image
+from rasm.editors.resources.theme import Metrics
+from rasm.render_sessions.previews.revisions import REVISIONS
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions, Declaration
@@ -23,20 +28,15 @@ from rasm.datablocks.rna.enums import enum_choices
 from rasm.datablocks.rna.paths import root_in
 from rasm.datablocks.snapshots.storage import Stored
 from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.charts import Layer
 from rasm.editors.drawing.handlers import HandlerRefresh
-from rasm.editors.drawing.state import mapped
-from rasm.editors.images.render_viewer import editor_image
 from rasm.editors.images.views import framed, image_type, overlaid, RESULT
-from rasm.editors.resources.theme import Metrics
 from rasm.image_data.pixels.conversion import editor_view
 from rasm.rasters.color.calibration import Colors, converted_colors
 from rasm.rasters.color.charts import ChartPlacement, PublishedChart
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.geometry.frames import Homography, Quad
 from rasm.rasters.geometry.panoramas import PanoramaView
-from rasm.records.faults import Fault, joined, Outcome
-from rasm.render_sessions.previews.revisions import REVISIONS
+from rasm.records.faults import combined, Fault, Outcome
 from rasm.render_sessions.previews.scheduling import PreviewQueue
 from rasm.render_sessions.review.history import RenderHistory
 
@@ -167,7 +167,7 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
 
             target = placement.chart.values(config).bind(lambda colors: view.form(config, numpy.asarray(colors, dtype=numpy.float32)))
             plate = RenderHistory.image(identity, shown, config).bind(lambda file: view.form(config, file.rgba(), file.colorspace))
-            return joined(sampled, target, plate)
+            return combined(target, plate).bind(sampled)
 
         def layered(charted: tuple[bpy.types.Image, PlacedChart, Attached[ChartImage], bpy.types.Image]) -> Outcome[Option[tuple[Layer, Layer]]]:
             image, record, chart, shown = charted

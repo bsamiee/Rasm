@@ -9,12 +9,12 @@ from typing import Final
 import bpy
 from expression import NOTHING, Option, option, Some
 import numpy
+from rasm.datablocks.rna.collections import collection_rows
 
 from rasm.datablocks.rna.availability import effective
-from rasm.datablocks.rna.collections import collection_rows
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import id_path, is_collection, Native, referenced, rna_definition, RnaPath, target_type
-from rasm.records.trees import Owner, Tree
+from rasm.records.trees import Node, Tree
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -117,7 +117,7 @@ class Capture[W]:
         if self.expanded != Some(descriptor) and self.valued(descriptor):
             key = self.keyed(struct, descriptor.owner)
             name: RnaPath = (descriptor.prop.identifier, *descriptor.coordinates)
-            held = self.owners.get(key, Owner[W, RnaPath, RnaPath]())
+            held = self.owners.get(key, Node[W, RnaPath, RnaPath]())
             match name:
                 case _ if self.native and any(self.beneath(key, (*at, *held_name)) for at, kept in self.owners.items() for held_name in kept.values):
                     return ()
@@ -130,7 +130,7 @@ class Capture[W]:
         nested = self._branched(struct, descriptor.owner, descriptor.prop, inside, depth, selected=True)
         if self.expanded != Some(descriptor) and not isinstance(descriptor.prop, bpy.types.CollectionProperty):
             return nested
-        parent = self.owners.setdefault(descriptor.owner, Owner())
+        parent = self.owners.setdefault(descriptor.owner, Node())
         self.owners[descriptor.owner] = copy.replace(parent, children=tuple(dict.fromkeys((*parent.children, *nested))))
         return (descriptor.owner,)
 
@@ -150,10 +150,10 @@ class Capture[W]:
                 for prop in option.of_optional(rna_definition(struct).name_property).filter(lambda prop: self.expanded.is_some() and not prop.is_readonly).to_list()
             ),
         )
-        held = self.owners.setdefault(key, Owner())
+        held = self.owners.setdefault(key, Node())
         rows = tuple(row for descriptor in members if self.valued(descriptor) for row in self._values(descriptor, struct, held.values, inside, depth))
         nested = tuple(child for descriptor in members if not (self.native and descriptor.compound) for child in self._branched(struct, path, descriptor.prop, inside, depth))
-        self.owners[key] = Owner(rows=(*held.rows, *rows), children=tuple(dict.fromkeys((*held.children, *nested))))
+        self.owners[key] = Node(rows=(*held.rows, *rows), children=tuple(dict.fromkeys((*held.children, *nested))))
         return (key,)
 
     def _branched(self, struct: Native, key: RnaPath, prop: bpy.types.Property, inside: frozenset[tuple[int, str]], depth: int, *, selected: bool = False) -> tuple[RnaPath, ...]:
@@ -177,7 +177,7 @@ class Capture[W]:
                     case () if not selected and getattr(struct, prop.identifier):
                         return ()
                     case _:
-                        self.owners[path] = Owner(children=children)
+                        self.owners[path] = Node(children=children)
                         return (path,)
             case bpy.types.PointerProperty(is_readonly=True):
                 kind = target_type(prop)

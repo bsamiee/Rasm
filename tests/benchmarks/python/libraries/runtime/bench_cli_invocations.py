@@ -13,13 +13,13 @@ import sys
 
 import msgspec
 import pytest
+from rasm.cli.settings import Settings
+from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced, waited
+from rasm.testing.telemetry import QUIET_OTEL_ENV
 
 from rasm.cli.invocations import Invocation, invoked
 from rasm.cli.results import reason_status
-from rasm.cli.settings import Settings
 from rasm.records.faults import Fault, Reason
-from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced, waited
-from rasm.testing.telemetry import QUIET_OTEL_ENV
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

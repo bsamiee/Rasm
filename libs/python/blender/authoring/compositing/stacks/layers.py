@@ -19,7 +19,8 @@ from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.ownership import Ownership, Saved
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.fields import amended, Case, focused, Lens
+from rasm.records.lenses import Lens
+from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -87,7 +88,7 @@ class StackTarget(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True)
     @property
     def blend(self) -> Lens:
         """Lens reaching the blend addressed by this layer and optional effect."""
-        return (LAYERS, self.layer, StackLayer.blend) if self.entry is None else (*effects_lens(self.layer), self.entry, Entry.blend)
+        return Lens((LAYERS, self.layer, StackLayer.blend) if self.entry is None else (*effects_lens(self.layer), self.entry, Entry.blend))
 
     def prefix(self, layer: Key, /) -> Key:
         """Input key prefix of the collection an edit reorders."""
@@ -182,13 +183,14 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         absent = partial(Fault.of, Reason.ABSENT, type(self), member=target)
         if (mask := target.mask) is not None:
             return (
-                focused(Blend, self, target.blend)
+                target.blend
+                .get(Blend, self)
                 .filter(lambda blend: 0 <= mask < blend.masks)
                 .to_result_with(absent)
                 .bind(lambda blend: self.masked(target, {Edit.REMOVE: -1, Edit.DUPLICATE: 1}.get(edit, 0)).map(lambda stack: (stack, target.layer, edit.reordered(mask, blend.masks))))
             )
         layer_edit = target.entry is None
-        lens: Lens = (LAYERS,) if layer_edit else effects_lens(target.layer)
+        lens = Lens((LAYERS,)) if layer_edit else effects_lens(target.layer)
         index = target.layer if target.entry is None else target.entry
 
         def fresh(item: object) -> Outcome[object]:
@@ -210,14 +212,14 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
             kept = accumulated(prior.map(lambda at: Ok(selected(position, at))).default_with(lambda: fresh(items[index])) for position, prior in enumerate(order))
             moved = max((position for position, prior in enumerate(order) if prior == Some(index)), default=index if edit is Edit.RESET else max(index - 1, 0))
             active = moved if layer_edit else target.layer
-            return kept.bind(lambda changed: amended(tuple, self, lens, lambda _: changed).to_result_with(absent).map(lambda stack: (stack, active, order)))
+            return kept.bind(lambda changed: lens.modify(tuple, self, lambda _: changed).to_result_with(absent).map(lambda stack: (stack, active, order)))
 
-        found = focused(tuple, self, lens).filter(lambda items: 0 <= index < len(items))
+        found = lens.get(tuple, self).filter(lambda items: 0 <= index < len(items))
         return found.to_result_with(absent).bind(applied_edit)
 
     def masked(self, target: StackTarget, change: int) -> Outcome[Self]:
         """Changes the mask count of the targeted blend by `change`, never below zero."""
-        changed = amended(Blend, self, target.blend, lambda blend: msgspec.structs.replace(blend, masks=max(blend.masks + change, 0)))
+        changed = target.blend.modify(Blend, self, lambda blend: msgspec.structs.replace(blend, masks=max(blend.masks + change, 0)))
         return changed.to_result_with(partial(Fault.of, Reason.ABSENT, type(self), member=target))
 
 
@@ -243,7 +245,7 @@ class StoredLayer[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen
 
 def effects_lens(layer: int, /) -> Lens:
     """Lens reaching a layer's effect entries."""
-    return (LAYERS, layer, StackLayer.__dict__["_effects"])
+    return Lens((LAYERS, layer, StackLayer.__dict__["_effects"]))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

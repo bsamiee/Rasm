@@ -18,8 +18,8 @@ from rasm.datablocks.rna.values import converted_value, Value
 from rasm.datablocks.rna.writes import sequenced
 from rasm.datablocks.snapshots.assignments import Applied, applied_tree, is_compound, updated_curve
 from rasm.datablocks.snapshots.capture import Capture
-from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
-from rasm.records.trees import Owner, revert, transfer, Tree
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.trees import Node, Tree
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -36,12 +36,12 @@ class BeforeAfter(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
 
     def decoded(self, owner: object, key: str) -> Outcome[tuple[NativeTree, NativeTree]]:
         """Decodes before and after trees, accumulating faults of both, absent fault before write finishes."""
-        return paired(decoded_tree(self.before), option.of_optional(self.after).to_result_with(lambda: Fault.of(Reason.ABSENT, owner, member=f"{key}.after")).bind(decoded_tree))
+        return combined(decoded_tree(self.before), option.of_optional(self.after).to_result_with(lambda: Fault.of(Reason.ABSENT, owner, member=f"{key}.after")).bind(decoded_tree)).outcome
 
     def restored(self, *, before_write: Callable[[NativeTree], None] | None = None) -> Outcome[None]:
         """Restores unmodified values or all before values when the operation never finished."""
         after = option.of_optional(self.after).map(decoded_tree).default_value(Ok(None))
-        return paired(decoded_tree(self.before), after).bind(lambda trees: restore_values(*trees, before_write=before_write))
+        return combined(decoded_tree(self.before), after).bind(partial(restore_values, before_write=before_write))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -90,11 +90,11 @@ def restore_values(before: NativeTree, after: NativeTree | None = None, /, *, be
     if after is None:
         return complete.map(joined).bind(reset)
     current = joined(tuple(value for capture in captures for value in capture.to_option().to_list()))
-    return paired(reset(current), complete).map(lambda _: None)
+    return combined(reset(current), complete).map(lambda *_: None)
 
 
 def _reverted(before: NativeTree, after: NativeTree, current: NativeTree, /) -> Outcome[None]:
-    kept = after.owners
+    kept = after.nodes
     missing = tuple(
         Error(Fault.of(Reason.ABSENT, struct, member=rna(name)))
         for key, held in before.rows
@@ -104,7 +104,7 @@ def _reverted(before: NativeTree, after: NativeTree, current: NativeTree, /) -> 
     )
     writes = sequenced(
         (edit.key, struct, descriptor, (name, value))
-        for edit in revert(current, transfer(before, after))
+        for edit in current.reversals(before.updates_from(after))
         for name, ((root, path), value) in edit.after.items()
         for struct, descriptor in Descriptor.located(root, (*path, *name)).to_option().to_list()
     )
@@ -147,7 +147,7 @@ def persisted(tree: NativeTree) -> Outcome[StoredTree]:
                 return Error(Fault.of(Reason.OUTSIDE, holder, type(holder).__name__, member=bpy.types.ID))
 
     return accumulated(
-        accumulated(member(value).map(lambda row: (name, row)) for name, value in held.rows).map(lambda rows: (key, Owner(rows=rows, children=held.children))) for key, held in tree.rows
+        accumulated(member(value).map(lambda row: (name, row)) for name, value in held.rows).map(lambda rows: (key, Node(rows=rows, children=held.children))) for key, held in tree.rows
     ).map(lambda rows: Tree(roots=tree.roots, rows=rows))
 
 
@@ -181,7 +181,7 @@ def decoded_tree(tree: StoredTree) -> Outcome[NativeTree]:
     def compound(source: StoredTree) -> Outcome[NativeTree]:
         return accumulated(
             accumulated(answer for name, row in held.rows for answer in member(lambda block, path, at: Descriptor.resolve(type(block), (*path, *at), bpy.types.Property).to_option(), name, row)).map(
-                lambda rows: (key, Owner[NativeValue, RnaPath, RnaPath](rows=rows, children=held.children))
+                lambda rows: (key, Node[NativeValue, RnaPath, RnaPath](rows=rows, children=held.children))
             )
             for key, held in source.rows
         ).map(lambda rows: Tree(roots=source.roots, rows=rows))
@@ -189,7 +189,7 @@ def decoded_tree(tree: StoredTree) -> Outcome[NativeTree]:
     def rekeyed(rows: tuple[tuple[RnaPath, tuple[tuple[bpy.types.ID, RnaPath], Value | Struct | NativeTree]], ...]) -> NativeTree:
         owners: defaultdict[RnaPath, dict[RnaPath, NativeValue]] = defaultdict(dict)
         seq.iter(lambda row: owners[row[0]].__setitem__(row[1], row[2]))(((block.session_uid, *path), name, value) for name, value in rows for block, path in (value[0],))
-        return Tree(roots=tuple(owners), rows=tuple((key, Owner[NativeValue, RnaPath, RnaPath](rows=tuple(values.items()))) for key, values in owners.items()))
+        return Tree(roots=tuple(owners), rows=tuple((key, Node[NativeValue, RnaPath, RnaPath](rows=tuple(values.items()))) for key, values in owners.items()))
 
     return accumulated(
         answer

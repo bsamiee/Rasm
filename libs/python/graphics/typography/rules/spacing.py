@@ -11,17 +11,17 @@ lazy from expression import Error, Ok
 lazy from fontTools.misc.roundTools import otRound
 lazy from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
 lazy import numpy
+lazy from rasm.typography.faces.glyphs import Glyph, Letter, Ligature, Mark, Side, Source
+lazy from rasm.typography.faces.layout import Adjustment, Chain, Lifts, Pairs
+lazy from rasm.typography.faces.names import Form
+lazy from rasm.typography.outlines import measure, paths
+lazy from rasm.typography.shaping.corpus import Corpus
 lazy from scipy.ndimage import maximum_filter1d
 
 from rasm.typography.faces.declaration import Band, Em, Ratio, Script
 from rasm.typography.rules import measures
 lazy from rasm.records.faults import Outcome
-lazy from rasm.typography.faces.glyphs import Glyph, Letter, Ligature, Mark, Side, Source
 lazy from rasm.typography.faces.joining import Joining
-lazy from rasm.typography.faces.layout import Adjustment, Chain, Lifts, Pairs
-lazy from rasm.typography.faces.names import Form
-lazy from rasm.typography.outlines import measure, paths
-lazy from rasm.typography.shaping.corpus import Corpus
 lazy from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------

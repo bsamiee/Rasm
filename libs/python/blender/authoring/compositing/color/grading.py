@@ -7,10 +7,10 @@ import bpy
 from expression import Some
 import msgspec
 import PyOpenColorIO
-
-from rasm.compositing.color.transforms import logarithmic
 from rasm.nodes.expressions.choices import switched, where
 from rasm.nodes.expressions.terms import Expr, math, rgba, vector
+
+from rasm.compositing.color.transforms import logarithmic
 from rasm.nodes.graphs.groups import grouped
 from rasm.records.faults import Outcome
 

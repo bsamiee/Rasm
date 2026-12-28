@@ -10,6 +10,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.rasters.geometry.units import Percent
 from scipy.cluster.vq import kmeans, vq
 from scipy.spatial.distance import cdist
 
@@ -18,9 +19,9 @@ from rasm.rasters.color.colorimetry import srgb_eotf, WhitePoint, xyz_to_oklab
 from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.files.buffers import fitted
 from rasm.rasters.geometry.frames import Region
-from rasm.rasters.geometry.units import Percent
 from rasm.records.faults import Outcome
-from rasm.records.fields import AtLeastOne, Count, Frozen, NonNegative, Positive, Unit
+from rasm.records.fields import AtLeastOne, Count, NonNegative, Positive, Unit
+from rasm.records.structs import ArrayRecord
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -33,7 +34,7 @@ class LightingMood(Enum):
     LOW_KEY = auto()
 
 
-class PaletteEntry(Frozen, frozen=True, kw_only=True, eq=False):
+class PaletteEntry(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Cluster mean color of shape `(3,)`, bottom-left position, and subject share."""
 
     color: NDArray[numpy.float64]
@@ -47,7 +48,7 @@ class PaletteEntry(Frozen, frozen=True, kw_only=True, eq=False):
         return (peak - float(self.color.min())) / peak if peak > 0.0 else 0.0
 
 
-class LightingReading(Frozen, frozen=True, kw_only=True, eq=False):
+class LightingReading(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Reference light colors of shape `(3,)`, contrast, spatial cues, and palette."""
 
     key: NDArray[numpy.float64]

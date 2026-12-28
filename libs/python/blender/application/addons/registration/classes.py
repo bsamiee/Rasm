@@ -10,15 +10,15 @@ from typing import TypeIs
 import bpy
 from expression import Error, Ok
 from expression.extra.result import catch
+from rasm.datablocks.rna.properties import annotated, group_target, subclass
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Acquisition, Classes, each
 from rasm.addons.registration.forms import hosted, scoped_group_name
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.operators import operator_type
-from rasm.datablocks.rna.properties import annotated, group_target, subclass
 from rasm.records.faults import Fault, Outcome
-from rasm.records.trees import reached
+from rasm.records.traversal import reachable
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -84,7 +84,7 @@ def entered(
             case manager:
                 return stack.enter_context(manager)
 
-    graph = graphlib.TopologicalSorter({cls: dependencies(cls) for cls in reached(classes, dependencies)})
+    graph = graphlib.TopologicalSorter({cls: dependencies(cls) for cls in reachable(classes, dependencies)})
     return (
         catch(tuple, exception=graphlib.CycleError)(graph.static_order())
         .map_error(lambda error: Fault.of(HostReason.UNREGISTERED, ", ".join(cls.__name__ for cls in classes), error))

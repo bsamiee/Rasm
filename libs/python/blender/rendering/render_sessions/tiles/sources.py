@@ -17,7 +17,7 @@ from rasm.rasters.color.viewing import converted_image
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.frames import Raster, Region
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.stores import content_hash, ContentHash
+from rasm.records.hashes import content_hash, ContentHash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

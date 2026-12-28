@@ -36,8 +36,9 @@ from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.sections import Section
-from rasm.records.faults import accumulated, completed, Fault, joined, Outcome, Reason
-from rasm.records.fields import label, Name
+from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
+from rasm.records.fields import Name
+from rasm.records.names import label
 from rasm.scene_editing.lights.emitters import emitting, objects_in
 from rasm.scene_editing.lights.lists import picked
 from rasm.scene_editing.objects.collections import relinked
@@ -197,13 +198,12 @@ def light_groups_assign(call: Call[Assignment]) -> Outcome[Answer]:
 
         return shared.bind(assign)
 
-    return joined(
-        applied,
+    return combined(
         converted_value(properties.lights, Grouping, "Light group assignment"),
         converted_value(properties.emissive, Grouping, "Light group assignment"),
         converted_value(properties.world, Grouping, "Light group assignment"),
         chosen(properties).bind(lambda scope: scope.owners(call.context)),
-    )
+    ).bind(applied)
 
 
 @Operator.of(Empty, condition=LightGroupEdits.cycles)
@@ -250,11 +250,8 @@ def light_split(call: Call[Split]) -> Outcome[Answer]:
 
         with ExitStack() as rollback:
             return retained(
-                joined(
-                    lambda home, links: accumulated(child(home, links, lobe) for lobe in chosen_lobes),
-                    option.of_optional(next(iter(holders), None)).to_result_with(lambda: Fault.of(Reason.ABSENT, master, member="users_collection")),
-                    Snapshot.capture(master.light_linking),
-                )
+                combined(option.of_optional(next(iter(holders), None)).to_result_with(lambda: Fault.of(Reason.ABSENT, master, member="users_collection")), Snapshot.capture(master.light_linking))
+                .bind(lambda home, links: accumulated(child(home, links, lobe) for lobe in chosen_lobes))
                 .bind(lambda _: visibility.recorded(master, ((master, hidden),), lambda ends: ends, scope=rollback, report=identity.telemetry.faulted))
                 .bind(lambda _: released(stale)),
                 rollback,

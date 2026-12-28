@@ -38,9 +38,9 @@ from rasm.datablocks.snapshots.assignments import Applied
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.layout.buttons import operator_button, OperatorButton
 from rasm.editors.layout.rows import ConditionalRow, Keywords, realized, RowDraw
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
-from rasm.records.stores import removed
-from rasm.records.trees import Owner
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.files import remove_file
+from rasm.records.trees import Node
 
 if TYPE_CHECKING:
     from bpy.stub_internal.rna_enums import IconItems, OperatorTypeFlagItems
@@ -199,7 +199,9 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
             return self.applied(call.context, stored[next(((index + step) % len(stored) for index, matched in enumerate(marks) if matched), 0 if step > 0 else -1)])
 
         return (
-            joined(stepped, accumulated(values), self.matches(call.context, tuple(held for value in values for held in value.to_option().to_list()))) if values else Ok(Unchanged(reason="No presets"))
+            combined(accumulated(values), self.matches(call.context, tuple(held for value in values for held in value.to_option().to_list()))).bind(stepped)
+            if values
+            else Ok(Unchanged(reason="No presets"))
         )
 
     def changed(self, identity: Identity, result: Outcome[Answer], /) -> Outcome[Answer]:
@@ -223,7 +225,7 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
 
     def delete_preset(self, call: Call[PresetChoice]) -> Outcome[Answer]:
         """Deletes the preset file and invalidates the cached catalog."""
-        return self.changed(call.identity, user_preset(self.preset, call.identity, call.properties.stem).bind(removed).map(lambda _: Done()))
+        return self.changed(call.identity, user_preset(self.preset, call.identity, call.properties.stem).bind(remove_file).map(lambda _: Done()))
 
     def import_presets(self, call: Call[Empty]) -> Outcome[Answer]:
         """Copies files into saved presets and invalidates the cached catalog."""
@@ -236,7 +238,7 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
 
     def replace_preset(self, call: Call[PresetChoice]) -> Outcome[Answer]:
         """Replaces the saved preset with the current values and invalidates the cached catalog."""
-        return self.changed(call.identity, joined(self.preset.written, user_preset(self.preset, call.identity, call.properties.stem), self.current(call.context)).map(lambda _: Done()))
+        return self.changed(call.identity, combined(user_preset(self.preset, call.identity, call.properties.stem), self.current(call.context)).bind(self.preset.written).map(lambda _: Done()))
 
     def rename_preset(self, call: Call[PresetRename]) -> Outcome[Answer]:
         """Renames the saved preset file and invalidates the cached catalog."""
@@ -245,7 +247,7 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
             lambda held: claimed(self.preset, identity, held).filter(lambda pair: pair[0] != stem).is_none(), partial(Fault.of, HostReason.TAKEN, name, member=self.preset.folder(identity))
         )
 
-        return self.changed(identity, joined(self.preset.renamed, user_preset(self.preset, identity, stem), free).map(lambda _: Done()))
+        return self.changed(identity, combined(user_preset(self.preset, identity, stem), free).bind(self.preset.renamed).map(lambda _: Done()))
 
     # --- [DRAWING]
 
@@ -345,7 +347,7 @@ def snapshot_matches(root: Native, snapshot: Snapshot, locked: frozenset[RnaPath
     def within(path: RnaPath) -> bool:
         return any(path[: len(prefix)] == prefix for prefix in locked)
 
-    def collection_matches(owner_path: RnaPath, held: Owner[Value, RnaPath, RnaPath]) -> bool:
+    def collection_matches(owner_path: RnaPath, held: Node[Value, RnaPath, RnaPath]) -> bool:
         match struct_at(root, owner_path):
             case Some(live) if is_collection(live):
                 return len(live) == len(held.children)
@@ -362,7 +364,7 @@ def snapshot_matches(root: Native, snapshot: Snapshot, locked: frozenset[RnaPath
         Ok(
             all(
                 collection_matches(owner_path, held) and all(row_matches(owner_path, member_path, value) for member_path, value in held.rows)
-                for owner_path, held in snapshot.tree.owners.items()
+                for owner_path, held in snapshot.tree.nodes.items()
                 if not within(owner_path)
             )
         )

@@ -13,15 +13,16 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
+from rasm.rasters.errors import RasterReason
 from scipy.ndimage import uniform_filter
 
 from rasm.rasters.analysis.metering import Reach
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, BT709_XYZ_TO_RGB
 from rasm.rasters.color.processors import color_space, GRAY, hdr, matrix, processor, WorkingSpace, xyz
-from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import applied, checked, pixels
 from rasm.records.faults import combined, Fault, Outcome, Reason
-from rasm.records.fields import Frozen, NonNegative
+from rasm.records.fields import NonNegative
+from rasm.records.structs import ArrayRecord
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -67,7 +68,7 @@ class Threshold(msgspec.Struct, frozen=True, kw_only=True):
                 return next((severity for severity, threshold in ((Severity.REFUSE, self.refuse), (Severity.ADVISORY, self.advisory)) if not self.metric.holds(value, threshold)), Severity.PASS)
 
 
-class DifferencePlate(Frozen, frozen=True, kw_only=True, eq=False):
+class DifferencePlate(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Signed difference plate centered at 0.5 gray with explicit or quantile auto-gain."""
 
     plane: NDArray[numpy.float32]
@@ -97,7 +98,7 @@ class DifferencePlate(Frozen, frozen=True, kw_only=True, eq=False):
         return cls(plane=numpy.ascontiguousarray(plate, dtype=numpy.float32), gain=gain, reach=reach)
 
 
-class Comparison(Frozen, frozen=True, kw_only=True, eq=False):
+class Comparison(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Metric measures, difference planes, and SSIM map."""
 
     structural_window: ClassVar[int] = 7
@@ -146,7 +147,6 @@ class Comparison(Frozen, frozen=True, kw_only=True, eq=False):
             )
 
         return combined(
-            measured,
             Ok(OpenImageIO.ImageBufAlgo.compare(first, second, math.inf, math.inf)).filter_with(
                 lambda result: not result.error, lambda _: Fault.of(Reason.FAILED, f"comparison of {reference.shape} planes", OpenImageIO.geterror())
             ),
@@ -155,7 +155,7 @@ class Comparison(Frozen, frozen=True, kw_only=True, eq=False):
             .map_error(lambda _: Fault.of(Reason.ABSENT, config.getName() or config, member=colorspace))
             .filter_with(lambda space: not space.isData(), lambda space: Fault.of(Reason.INVALID, space.getName(), member="RGB colorspace"))
             .bind(perceptual),
-        )
+        ).map(measured)
 
     def severity(self, bars: Iterable[Threshold]) -> Severity:
         """Returns worst grade across thresholds."""

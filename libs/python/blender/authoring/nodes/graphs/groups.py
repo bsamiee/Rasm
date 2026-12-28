@@ -13,23 +13,23 @@ from typing import get_type_hints, Protocol, TypeIs
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
+from rasm.nodes.expressions.choices import menu
+from rasm.nodes.expressions.placement import group_input, place_group
+from rasm.nodes.expressions.terms import Expr, Term, widest
+from rasm.nodes.interfaces.ports import Socket, value_types
 
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.expressions.choices import menu
 from rasm.nodes.expressions.lowering import lower_expressions
-from rasm.nodes.expressions.placement import group_input, place_group
-from rasm.nodes.expressions.terms import Expr, Term, widest
 from rasm.nodes.graphs.content import Content
 from rasm.nodes.graphs.topology import encode, End, Graph, GraphTree, INPUTS, Members, Node, NodeGroup, OUTPUTS, RESULT
 from rasm.nodes.interfaces.declarations import Interface, shown
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Socket, value_types
 from rasm.nodes.interfaces.records import item_key, Part, parts
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.records.faults import Outcome
-from rasm.records.stores import content_hash
+from rasm.records.hashes import content_hash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

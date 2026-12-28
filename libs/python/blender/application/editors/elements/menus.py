@@ -32,7 +32,7 @@ from rasm.editors.layout.rows import Layout, layout_method, native_row, realized
 from rasm.editors.layout.stores import Store
 from rasm.editors.resources.icons import Icon
 from rasm.records.faults import accumulated, combined, Outcome
-from rasm.records.fields import label
+from rasm.records.names import label
 
 if TYPE_CHECKING:
     import _bpy_types
@@ -204,7 +204,7 @@ class Header(msgspec.Struct, frozen=True, kw_only=True):
 
                 return (type(name, (bpy.types.Header,), {"bl_idname": name, "bl_space_type": self.space, "bl_region_type": self.region, "draw": layout_method(shown)}),)
 
-            return combined(classed, realized(self.rows, identity), menus)
+            return combined(realized(self.rows, identity), menus).map(classed)
 
         return (*acquired_rows((*self.menus.to_list(), *self.rows)), (Tier.INTERFACE, Classes(build=built)))
 
@@ -280,7 +280,7 @@ class Append(msgspec.Struct, frozen=True, kw_only=True):
 
                 stack.callback(hook_draw(kind, shown, prepend=self.prepend))
 
-            yield combined(installed, target(), realized(self.rows, identity), pointing())
+            yield combined(target(), realized(self.rows, identity), pointing()).map(installed)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

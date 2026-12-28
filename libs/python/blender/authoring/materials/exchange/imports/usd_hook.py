@@ -9,17 +9,17 @@ from typing import Final, override, Protocol
 import bpy
 from expression import Error, Ok, Option
 from expression.collections import seq
+from rasm.materials.exchange.bindings import ar, shade, usd
+from rasm.materials.exchange.imports.definitions import Definitions
+from rasm.textures.errors import MaterialXError
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.datablocks.errors import attempt
 from rasm.image_data.sources.tags import Tag
-from rasm.materials.exchange.bindings import ar, shade, usd
-from rasm.materials.exchange.imports.definitions import Definitions
 from rasm.materials.exchange.imports.materials import install_material, MaterialPlan
 from rasm.materials.exchange.imports.usd_graphs import material_plans
 from rasm.nodes.controls.images import Loaded
 from rasm.records.faults import Fault, Faults, Outcome, Reason
-from rasm.textures.errors import MaterialXError
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

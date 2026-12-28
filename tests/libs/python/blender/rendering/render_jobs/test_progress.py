@@ -9,7 +9,8 @@ from expression import NOTHING, Some
 import msgspec
 
 from rasm.records.faults import Reason
-from rasm.records.stores import content_hash, RecordFile
+from rasm.records.files import RecordFile
+from rasm.records.hashes import content_hash
 from rasm.render_jobs.queues.inventory import Frames, Job, RenderQueue
 from rasm.render_jobs.queues.progress import Ending, Forecast, FrameTime, Liveness, observed, Progress, PROGRESS_DECODER
 from rasm.testing.outcomes import refused, settled

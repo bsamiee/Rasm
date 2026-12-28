@@ -10,6 +10,7 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
+from rasm.render_sessions.thumbnails.settings import NODE_EDITOR, NODE_PREVIEWS, NodePreviews
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.file_browser import Save
@@ -41,9 +42,9 @@ from rasm.image_data.sources.tags import Tag
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.files.formats import Format, Storage
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
-from rasm.records.fields import Retention
-from rasm.records.stores import removed
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.files import remove_file
+from rasm.records.history import Retention
 from rasm.render_sessions.capture.results import INTERMEDIATES
 from rasm.render_sessions.previews.pending import PreviewJob
 from rasm.render_sessions.previews.runtime import PreviewScene
@@ -52,7 +53,6 @@ from rasm.render_sessions.thumbnails.cache import NODE_STATES, NODE_TEXTURES, th
 from rasm.render_sessions.thumbnails.jobs import schedule_thumbnails
 from rasm.render_sessions.thumbnails.nodes import CLAY, lighting_for, rendered, SWATCH
 from rasm.render_sessions.thumbnails.overlay import NodeThumbnails
-from rasm.render_sessions.thumbnails.settings import NODE_EDITOR, NODE_PREVIEWS, NodePreviews
 from rasm.render_sessions.thumbnails.targets import Editor, PreviewTarget, SETTING, targets
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -128,14 +128,12 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def export_node_preview(self, call: Call[ThumbnailExport]) -> Outcome[Answer]:
         """Write the active node thumbnail to an image file in the scene display space."""
-        shown = joined(
+        shown = combined(rooted(bpy.types.SpaceNodeEditor, call.context), rooted(bpy.types.Scene, call.context)).bind(
             lambda space_node_editor, scene: Editor.of(space_node_editor, scene).bind(
                 lambda editor: editor.bind(
                     lambda held: option.of_optional(space_node_editor.edit_tree).bind(lambda tree: option.of_optional(tree.nodes.active).map(lambda node: (held, tree, node)))
                 ).to_result_with(partial(Fault.of, Reason.ABSENT, "SpaceNodeEditor.edit_tree.nodes", member="active"))
-            ),
-            rooted(bpy.types.SpaceNodeEditor, call.context),
-            rooted(bpy.types.Scene, call.context),
+            )
         )
 
         def chosen(editor: Editor, tree: bpy.types.NodeTree, node: bpy.types.Node, settings: NodePreviews) -> Outcome[PreviewTarget]:
@@ -158,10 +156,11 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     .bind(lambda readback: ImageFile(pixels=readback.plane, colorspace=readback.colorspace).written(path, Storage(depth=depth.depths[-1]), {}, config))
                 )
 
-            return joined(lambda scene, prepared, depth: staged(scene, prepared[0], depth), target.editor.scene.resolve(), lighting.prepared(), Format.of(path))
+            return combined(target.editor.scene.resolve(), lighting.prepared(), Format.of(path)).bind(lambda scene, prepared, depth: staged(scene, prepared[0], depth))
 
         return (
-            joined(lambda shown_parts, node_previews: chosen(*shown_parts, node_previews).bind(lambda target: wrote(target, node_previews)), shown, NODE_PREVIEWS.read(call.identity))
+            combined(shown, NODE_PREVIEWS.read(call.identity))
+            .bind(lambda shown_parts, node_previews: chosen(*shown_parts, node_previews).bind(lambda target: wrote(target, node_previews)))
             .bind(lambda name: loaded(str(name), Tag()).map(lambda _: name) if call.properties.opened else Ok(name))
             .map(lambda name: Done.wrote((name,)))
         )
@@ -179,7 +178,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         PreviewQueue.forced(identity, dropped, feed=self.jobs)
         NODE_TEXTURES[identity].cleared()
         files = paths.default_with(lambda: tuple(thumbnail_file(identity, key) for key in dict.fromkeys(dropped.values()) if isinstance(key, bytes)))
-        return accumulated(removed(path) for path in files).bind(lambda _: self.signal.fired())
+        return accumulated(remove_file(path) for path in files).bind(lambda _: self.signal.fired())
 
     # --- [SECTIONS]
 

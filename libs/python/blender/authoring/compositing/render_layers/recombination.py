@@ -7,20 +7,21 @@ from typing import Final, Self
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
+from rasm.nodes.expressions.placement import group_input, place_group
+from rasm.nodes.expressions.terms import Expr, math, mixed, Term
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.render_layers.nodes import OutputPorts
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.nodes.expressions.placement import group_input, place_group
-from rasm.nodes.expressions.terms import Expr, math, mixed, Term
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.fields import Case, label
+from rasm.records.names import label
+from rasm.records.structs import Case
 from rasm.render_outputs.view_layers.passes import EMISSION, ENVIRONMENT, Family, LightSlot, OCCLUSION, PassFlags, PassRequest
 from rasm.scene_editing.lights.groups import LightGroupEdits
 
@@ -125,7 +126,7 @@ class Recombined(Case, frozen=True, kw_only=True):
             return Ok(sum(terms[1:], terms[0])) if terms else Error(Fault.of(Reason.ABSENT, tuple(offered), member=requested))
 
         def finished(color: Outcome[Expr]) -> Outcome[Expr]:
-            return combined(lambda alpha, rgb: with_alpha(rgb, alpha), socket("Alpha"), color)
+            return combined(socket("Alpha"), color).map(lambda alpha, rgb: with_alpha(rgb, alpha))
 
         match self.recombination:
             case Lobes():

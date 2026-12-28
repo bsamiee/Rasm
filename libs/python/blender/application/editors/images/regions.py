@@ -14,6 +14,10 @@ from mathutils import Matrix, Vector
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.editors.drawing.programs import programs
+from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.drawing.state import draw_batch
+from rasm.editors.resources.theme import display_color, Metrics
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Operator, Pick
@@ -27,16 +31,12 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import rna_definition, root_in, rooted
 from rasm.editors.drawing.canvas import Canvas
 from rasm.editors.drawing.handlers import Refresh
-from rasm.editors.drawing.programs import programs
-from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.drawing.state import draw_batch
 from rasm.editors.elements.gizmos.groups import Gizmo, GizmoGroup
 from rasm.editors.elements.gizmos.handles import point_handle
 from rasm.editors.elements.gizmos.targets import TargetHandler
 from rasm.editors.images.views import framed, HANDLE, overlaid, RESULT
-from rasm.editors.resources.theme import display_color, Metrics
 from rasm.rasters.geometry.frames import Quad, Region
-from rasm.records.faults import Fault, Outcome, paired, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -177,7 +177,7 @@ def picking[P: Picked](cursor: "rna_enums.WindowCursorItems", form: type[P], tak
         return (
             (shown.default_value(RESULT) & WINDOW)
             .check(call.context)
-            .bind(lambda _: paired(rooted(bpy.types.SpaceImageEditor, call.context), rooted(bpy.types.Region, call.context)))
+            .bind(lambda _: combined(rooted(bpy.types.SpaceImageEditor, call.context), rooted(bpy.types.Region, call.context)).outcome)
             .bind(partial(regioned, call.properties))
             .bind(lambda box: taken(call, box))
         )

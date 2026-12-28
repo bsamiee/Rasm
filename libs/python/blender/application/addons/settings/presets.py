@@ -11,17 +11,17 @@ import bpy
 from expression import NOTHING, Ok, Option, option
 from expression.extra.result import catch
 import msgspec
+from rasm.datablocks.rna.collections import collection_rows
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.collections import collection_rows
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import choices, EnumItem, IconedItem
 from rasm.datablocks.rna.paths import RnaPath, Struct
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import label
-from rasm.records.stores import no_clobber_move, RecordFile
+from rasm.records.files import move, RecordFile
+from rasm.records.names import label
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -108,19 +108,12 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
 
     def saved(self, identity: Identity, name: str, value: T) -> Outcome[Path]:
         """Creates user preset file under a valid preset name, refusing a name a user file holds."""
-        return named_stem(name).bind(lambda stem: RecordFile(path=self.folder(identity) / f"{stem}.json", decoder=self.decoder).written(value, place=no_clobber_move))
+        return named_stem(name).bind(lambda stem: RecordFile(path=self.folder(identity) / f"{stem}.json", decoder=self.decoder).written(value, overwrite=False))
 
     @staticmethod
     def renamed(source: Path, name: str) -> Outcome[Path]:
         """Moves user preset to a free, valid preset name, refusing a name a user file holds."""
-
-        @catch(exception=OSError)
-        def moved(stem: str) -> Path:
-            target = source.with_stem(stem)
-            no_clobber_move(source, target)
-            return target
-
-        return named_stem(name).bind(lambda stem: moved(stem).map_error(partial(Fault.of, Reason.UNWRITABLE, source)))
+        return named_stem(name).bind(lambda stem: move(source, source.with_stem(stem)))
 
     def imported(self, identity: Identity, source: Path) -> Outcome[Path]:
         """Copies validated file into user folder."""

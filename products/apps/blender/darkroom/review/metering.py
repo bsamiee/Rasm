@@ -17,6 +17,13 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.editors.drawing.controls import Control
+from rasm.editors.drawing.fonts import FontStyle
+from rasm.editors.drawing.programs import programs
+from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.drawing.state import draw_batch
+from rasm.editors.resources.theme import display_color, Metrics, Spacing
+from rasm.render_sessions.previews.revisions import PreviewState, REVISIONS
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
@@ -41,14 +48,9 @@ from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.paths import root_in, rooted
 from rasm.datablocks.rna.values import converted_value
 from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.controls import Control
-from rasm.editors.drawing.fonts import FontStyle
 from rasm.editors.drawing.handlers import Overlay, Signal
 from rasm.editors.drawing.luminance import DEFAULT_FALLBACK_SIDE, LUMINANCE_REDUCERS, LuminanceHistogram
 from rasm.editors.drawing.offscreen import Offscreen, OFFSCREENS
-from rasm.editors.drawing.programs import programs
-from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.drawing.state import draw_batch
 from rasm.editors.elements.panels import Child, Panel
 from rasm.editors.elements.tools import Tool, Tools
 from rasm.editors.images.regions import FrameRegion, Picked, picking, QuadEdit
@@ -57,7 +59,6 @@ from rasm.editors.layout.rows import Layout
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
 from rasm.editors.layout.text import Label
-from rasm.editors.resources.theme import display_color, Metrics, Spacing
 from rasm.editors.screens.areas import AreaQuery, AreaRef, Located
 from rasm.image_data.color.views import viewed, working_space
 from rasm.rasters.analysis.metering import Meter, Samples
@@ -68,12 +69,11 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.frames import Quad, Region
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason, typed
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.render_sessions.capture.results import INTERMEDIATES
 from rasm.render_sessions.editors.viewers import READ
 from rasm.render_sessions.previews.cache import PreviewCache
 from rasm.render_sessions.previews.pending import PreviewJob, PreviewPriority
-from rasm.render_sessions.previews.revisions import PreviewState, REVISIONS
 from rasm.render_sessions.previews.runtime import PreviewScene
 from rasm.render_sessions.previews.sampling import Sampling
 from rasm.render_sessions.previews.scheduling import PreviewFeed, PreviewQueue
@@ -487,7 +487,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
 
         inverse = Sampling.of(config, scene, entries, Some(view)).map(lambda request: INVERSES[identity].value(scene.session_uid, request)) if managed else Ok(NOTHING)
         compensation = gain(identity, scene, enabled=Enabled.PREVIEW).map(lambda stops: math.exp2(-stops)) if composited else Ok(1.0)
-        return joined(capture, graph, inverse, compensation, working_luma_weights(config, working_space(), view, apply_white_balance=not managed))
+        return combined(graph, inverse, compensation, working_luma_weights(config, working_space(), view, apply_white_balance=not managed)).bind(capture)
 
     @staticmethod
     def record_reading(

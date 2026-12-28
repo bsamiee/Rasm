@@ -16,7 +16,7 @@ from rasm.blend_files.libraries.loading import blocks_loaded, inventory, LoadOpt
 from rasm.blend_files.storage.sessions import Pending
 from rasm.datablocks.operators import called
 from rasm.datablocks.rna.paths import rooted
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -116,7 +116,7 @@ def bundled[T: bpy.types.ID](kind: type[T], name: str, /, *, root: Path | None =
         )
 
     found = catch(lambda: sorted(root.rglob("*.blend")), exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, root)).bind(first)
-    return joined(lambda path, method: asset_loaded(path, kind, name, loading(method, relative=True)), found, essential())
+    return combined(found, essential()).bind(lambda path, method: asset_loaded(path, kind, name, loading(method, relative=True)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

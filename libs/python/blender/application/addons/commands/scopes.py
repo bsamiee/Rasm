@@ -8,7 +8,7 @@ from rasm.datablocks.ids.scopes import Scope
 from rasm.datablocks.rna.enums import case_choices
 from rasm.datablocks.rna.values import converted_value
 from rasm.records.faults import Outcome
-from rasm.records.fields import Case
+from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

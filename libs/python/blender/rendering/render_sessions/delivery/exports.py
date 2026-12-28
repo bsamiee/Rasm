@@ -35,7 +35,7 @@ from rasm.rasters.files.formats import Compression, Format, Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.rasters.geometry.lenses import Optics
-from rasm.records.faults import Fault, joined, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.render_sessions.capture.frames import CompletedRender, RenderSource
 from rasm.render_sessions.capture.results import RENDER_ORIGINS
 
@@ -174,7 +174,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 program = source.source_encoding.filter_with(option.is_some, lambda _: Fault.of(HostReason.REQUIRED, "color encoding for Linear Raw DNG"))
                 pixels = source.source(view=call.properties.selected_view).bind(lambda file: program.bind(lambda encoding: converted_image(source.config, interchange, file, source=encoding)))
                 view = option.of_optional(raw.view).to_result_with(partial(Fault.of, Reason.ABSENT, source.file.path, member="captured source exposure"))
-                return joined(written, pixels, view, raw.optics, basis(source.config, interchange))
+                return combined(pixels, view, raw.optics, basis(source.config, interchange)).bind(written)
 
             return source.raw.to_result_with(partial(Fault.of, Reason.ABSENT, source.file.path, member="raw render source")).bind(formed)
 
@@ -224,12 +224,12 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 )
                 return formation.bind(lambda view: image(file, program, view))
 
-            return joined(selected, source.read(view=properties.selected_view), source.encoding)
+            return combined(source.read(view=properties.selected_view), source.encoding).bind(selected)
 
         def native(scene: bpy.types.Scene) -> Outcome[ImageFile]:
             def opened(viewer: bpy.types.Image) -> Outcome[ImageFile]:
                 space = config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR if viewer.use_view_as_render else PyOpenColorIO.ROLE_DATA).getName()
-                return joined(image, read(viewer, space), captured_scene_source(config, space), Ok(Some(viewed(scene)) if viewer.use_view_as_render else NOTHING))
+                return combined(read(viewer, space), captured_scene_source(config, space), Ok(Some(viewed(scene)) if viewer.use_view_as_render else NOTHING)).bind(image)
 
             return option.of_optional(scene.viewer_image).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="viewer_image")).bind(opened)
 

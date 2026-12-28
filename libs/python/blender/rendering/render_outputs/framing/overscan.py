@@ -32,7 +32,7 @@ from rasm.datablocks.snapshots.storage import Stored
 from rasm.editors.elements.menus import Append
 from rasm.editors.layout.text import Label
 from rasm.rasters.geometry.frames import Raster, Region
-from rasm.records.faults import accumulated, Fault, joined, Outcome, paired
+from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.render_outputs.framing.regions import Extents, Framing, RenderRegion, Whole
 from rasm.scene_editing.cameras.framing import widened
 from rasm.scene_editing.cameras.views import render_cameras
@@ -71,10 +71,10 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
 
     def written(self, scene: bpy.types.Scene, framing: Framing) -> Outcome[None]:
         """Writes native and attached framing, keeping density unit."""
-        return paired(
+        return combined(
             framing.snapshot(scene.render.ppm_base).apply(scene.render).outcome,
             assigned(self.attached.struct(scene), {("overscan",): framing.extent.overscan}) if isinstance(framing.extent, Whole) else Ok(None),
-        ).map(lambda _: None)
+        ).map(lambda *_: None)
 
     # --- [RENDERING]
 
@@ -206,7 +206,7 @@ def projected_region(scene: bpy.types.Scene, objects: Iterable[bpy.types.Object]
 @Operator.of(Empty, condition=Some(CAMERA_VIEW))
 def camera_border(call: Call[Empty]) -> Outcome[Answer]:
     """Set render region to camera frame."""
-    return joined(lambda scene, size: size.bordered(scene, Region()), rooted(bpy.types.Scene, call.context), FrameSize().bound(call.identity))
+    return combined(rooted(bpy.types.Scene, call.context), FrameSize().bound(call.identity)).bind(lambda scene, size: size.bordered(scene, Region()))
 
 
 @Operator.of(Empty, condition=Some(CAMERA_VIEW & Count(collection=Descriptor(root=bpy.types.ViewLayer, owner=("objects",), prop=bpy.types.LayerObjects.bl_rna.properties["selected"]))))

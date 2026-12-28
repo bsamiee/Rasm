@@ -16,7 +16,7 @@ import msgspec
 import portalocker
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.stores import RecordFile, removed
+from rasm.records.files import RecordFile, remove_file
 from rasm.render_jobs.queues.inventory import RENDER_QUEUE_DECODER, RenderQueue, saved_key
 from rasm.render_jobs.queues.leases import leased, locked
 from rasm.render_jobs.queues.progress import Ending, Progress, PROGRESS_DECODER
@@ -130,7 +130,7 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
                         .inventory(key)
                         .found()
                         .bind(lambda found: found.filter(lambda queue: queue.stem == key).map(self._retired).default_value(Ok(None)))
-                        .bind(lambda _: accumulated(map(removed, paths)).map(lambda _: None))
+                        .bind(lambda _: accumulated(map(remove_file, paths)).map(lambda _: None))
                     )
                 ),
                 busy=None,

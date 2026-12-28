@@ -12,6 +12,8 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
+from rasm.nodes.expressions.placement import group_input, place_group
+from rasm.nodes.expressions.terms import Expr
 
 from rasm.compositing.color.transforms import COLOR_RESULT
 from rasm.compositing.effects.inputs import captured, restored
@@ -26,8 +28,6 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.image_data.sources.files import acquired
 from rasm.image_data.sources.tags import Tag
-from rasm.nodes.expressions.placement import group_input, place_group
-from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.trees.editing import group_set
@@ -38,8 +38,8 @@ from rasm.rasters.files.images import emitted, Subimage
 from rasm.rasters.files.multilayer import Layer, Multilayer
 from rasm.rasters.geometry.frames import Raster, Region
 from rasm.rasters.sampling.integration import Estimate, Precision
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
-from rasm.records.stores import content_hash
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.hashes import content_hash
 from rasm.render_sessions.staging.graph import Authored, Owner, Preparation, StagedScene
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -115,7 +115,7 @@ class PreparedStages:
                     .to_result_with(partial(Fault.of, Reason.ABSENT, geometry.path, name, member="bounds"))
                     .bind(lambda metadata: geometry.plane(metadata, ("R", "G", "B", "A")))
                 )
-                return joined(prepared, checked(OpenImageIO.ImageBuf(str(path), layer.part, 0)), bounds)
+                return combined(checked(OpenImageIO.ImageBuf(str(path), layer.part, 0)), bounds).bind(prepared)
 
             return accumulated(map(view, file.layers)).bind(lambda found: self.published(prepared_path, target, owners[-1], found))
 
@@ -124,7 +124,7 @@ class PreparedStages:
             with bpy.context.temp_override(scene=self.staging.scene):
                 evaluated = self.staging.scene.evaluated_get(bpy.context.evaluated_depsgraph_get())
             return self.staging.values(owners, evaluated.compositor_effects[entry.name], tree).bind(
-                lambda values: joined(partial(views, evaluated, owners, values), Multilayer.read(path), Multilayer.read(path.with_stem(f"{path.stem}_geometry")))
+                lambda values: combined(Multilayer.read(path), Multilayer.read(path.with_stem(f"{path.stem}_geometry"))).bind(partial(views, evaluated, owners, values))
             )
 
         return self.staging.resolved(entry, nodes, scope=self.staging.scope if nodes else None).bind(ready)

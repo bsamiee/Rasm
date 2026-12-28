@@ -13,6 +13,8 @@ from bl_ui.space_view3d import VIEW3D_HT_header
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
+from rasm.editors.layout.containers import aligned
+from rasm.materials.registration import MaterialRegistration
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
@@ -34,7 +36,6 @@ from rasm.editors.elements.menus import Append
 from rasm.editors.elements.panels import Panel, PanelCopy, Sidebar
 from rasm.editors.images.views import RESULT
 from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.containers import aligned
 from rasm.editors.layout.controls import Collapsible, Property
 from rasm.editors.layout.members import bound, LocatedMembers, Member
 from rasm.editors.layout.rows import Keywords, Layout, native_row, realized, RowContent, RowDraw
@@ -44,7 +45,6 @@ from rasm.editors.resources.icons import Icon
 from rasm.editors.screens.areas import Located
 from rasm.editors.screens.arrangements import Arrangement, Editor, EditorState
 from rasm.materials.designs.documents import DesignRows
-from rasm.materials.registration import MaterialRegistration
 from rasm.materials.texture_maps.imports import import_texture_set
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_outputs.framing.overscan import camera_border, Framed, FrameSize, selection_border
@@ -184,7 +184,7 @@ def files_sentence(identity: Identity, context: bpy.types.Context) -> Iterable[s
 
 def arrange_editor(call: Call[Empty], *steps: Outcome[EditorState | Editor]) -> Outcome[Answer]:
     """Queues the live editor updates in order through one arrangement."""
-    return combined(lambda at, updates: Arrangement(at=at, steps=updates), Located.current(call.context), accumulated(steps)).bind(call.identity.scheduler.queued).map(lambda _: Done())
+    return combined(Located.current(call.context), accumulated(steps)).map(lambda at, updates: Arrangement(at=at, steps=updates)).bind(call.identity.scheduler.queued).map(lambda _: Done())
 
 
 @Operator.of(Empty, condition=Some(VIEW_SPACE | IMAGE_SPACE | COMPOSITOR_SPACE), icon=Some("IMAGE_DATA"), options=frozenset())

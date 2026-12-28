@@ -6,6 +6,9 @@ from typing import Annotated, Final, get_args
 
 import bpy
 import msgspec
+from rasm.nodes.expressions.choices import menus, switched
+from rasm.nodes.expressions.terms import Expr, math, Scalar, vector, xyz
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import chosen, path_key, Step
@@ -13,14 +16,12 @@ from rasm.compositing.operations.motion import origin
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions import textures
-from rasm.nodes.expressions.choices import menus, switched
-from rasm.nodes.expressions.terms import Expr, math, Scalar, vector, xyz
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import bound, controls, decoded, item_key
-from rasm.records.faults import joined, Outcome
-from rasm.records.fields import Case, Positive
+from rasm.records.faults import combined, Outcome
+from rasm.records.fields import Positive
+from rasm.records.structs import Case
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -108,10 +109,8 @@ def based(values: Mapping[Key, Value], current: Basis, /, *path: Step) -> Outcom
     def read(case: Basis) -> Outcome[Basis]:
         kind = type(case)
         case_key = item_key(prefix, kind)
-        return joined(
-            lambda texture, cut: decoded(msgspec.structs.replace(case, texture=texture, cut=cut), values, case_key),
-            decoded(case.texture, values, item_key(case_key, kind.texture)),
-            decoded(case.cut, values, item_key(case_key, kind.cut)),
+        return combined(decoded(case.texture, values, item_key(case_key, kind.texture)), decoded(case.cut, values, item_key(case_key, kind.cut))).bind(
+            lambda texture, cut: decoded(msgspec.structs.replace(case, texture=texture, cut=cut), values, case_key)
         )
 
     return chosen(values, BASIS_KINDS, *path, TEXTURE_SOCKET).map(lambda kind: current if isinstance(current, kind) else kind()).bind(read)

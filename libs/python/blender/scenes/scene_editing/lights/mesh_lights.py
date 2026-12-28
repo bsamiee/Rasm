@@ -11,6 +11,7 @@ from expression.extra.result import catch
 from mathutils import Color
 import msgspec
 import numpy
+from rasm.nodes.expressions.terms import Expr, mixed
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Operator
@@ -33,11 +34,10 @@ from rasm.editors.layout.members import Member
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
 from rasm.nodes.expressions.lowering import lower_expressions
-from rasm.nodes.expressions.terms import Expr, mixed
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.records.faults import Fault, joined, Outcome, paired, typed
-from rasm.records.fields import Retention
+from rasm.records.faults import combined, Fault, Outcome, typed
+from rasm.records.history import Retention
 from rasm.scene_editing.lights.photometry import TEMPERATURE
 from rasm.scene_editing.objects.creation import spawned
 from rasm.scene_editing.objects.geometry import shaped, VERTEX
@@ -116,11 +116,9 @@ def lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outcom
     return (
         typed(bpy.types.Mesh, f"{item!r}.data", item.data)
         .bind(
-            lambda mesh: joined(
-                lambda lowered_graph, verts: shaped(mesh, verts, (range(len(verts)),)).map(lambda _: lowered_graph),
-                lower_expressions(bpy.types.ShaderNodeTree, Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", surface),), members={"is_active_output": True})),
-                vertices,
-            )
+            lambda mesh: combined(
+                lower_expressions(bpy.types.ShaderNodeTree, Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", surface),), members={"is_active_output": True})), vertices
+            ).bind(lambda lowered_graph, verts: shaped(mesh, verts, (range(len(verts)),)).map(lambda _: lowered_graph))
         )
         .bind(
             lambda wanted: MeshLights.material.made(
@@ -128,11 +126,11 @@ def lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outcom
                 built,
                 of=Some(item),
                 filled=lambda material: (
-                    paired(
+                    combined(
                         tree_of(material).bind(lambda tree: reconcile_tree(wanted, tree, identity.manifest.id)),
                         written(material, ("cycles", "emission_sampling"), "FRONT" if record.single_sided else "AUTO"),
                     )
-                    .bind(lambda _: ObjectState(material_slots=Some((Snapshot.of(bpy.types.MaterialSlot, {("material",): IdName.of(material)}),)), values=Some(visibility)).apply(item))
+                    .bind(lambda *_: ObjectState(material_slots=Some((Snapshot.of(bpy.types.MaterialSlot, {("material",): IdName.of(material)}),)), values=Some(visibility)).apply(item))
                     .map(lambda _: material)
                 ),
             )
@@ -163,7 +161,7 @@ def mesh_light_add(call: Call[MeshLight]) -> Outcome[Done]:
             lambda mesh: MeshLights.light.made(identity.manifest.id, lambda: spawned(name, mesh, collection), filled=partial(configured, scene)),
         )
 
-    return joined(made, rooted(bpy.types.Scene, call.context), rooted(bpy.types.Collection, call.context)).map(lambda item: Done(notes=(("INFO", f"Added {item.name}"),)))
+    return combined(rooted(bpy.types.Scene, call.context), rooted(bpy.types.Collection, call.context)).bind(made).map(lambda item: Done(notes=(("INFO", f"Added {item.name}"),)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

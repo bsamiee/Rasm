@@ -13,6 +13,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Operator
@@ -39,11 +40,10 @@ from rasm.editors.layout.buttons import Opens, operator_button
 from rasm.editors.layout.rows import Layout
 from rasm.editors.screens.arrangements import EditorState
 from rasm.nodes.graphs.topology import NodeGroup
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.rasters.color.processors import called
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason, typed
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -150,11 +150,13 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def built(found: tuple[bpy.types.Scene, bpy.types.SequenceEditor, bpy.types.Strip], effect: CompositorEffect) -> Outcome[Answer]:
             scene, editor, strip = found
             placement: Outcome[bpy.types.Strip | EffectStripPlacement] = Ok(strip) if StripHolder[call.properties.placement] is StripHolder.MODIFIER else EffectStripPlacement.over(editor, strip)
-            return joined(partial(placed_effect, call.identity, scene, effect), effect.seeded(scene).map(Entry), placement).map(
-                lambda _: Done(notes=(("INFO", f"Added {effect.title} to {strip.name}"),))
+            return (
+                combined(effect.seeded(scene).map(Entry), placement)
+                .bind(partial(placed_effect, call.identity, scene, effect))
+                .map(lambda _: Done(notes=(("INFO", f"Added {effect.title} to {strip.name}"),)))
             )
 
-        return joined(built, target, offered)
+        return combined(target, offered).bind(built)
 
     def acquisitions(self, _identity: Identity) -> Acquisitions:
         """Returns strip group ownerships, placement command, its menu in the stock strip modifier add menu, and asset save command."""

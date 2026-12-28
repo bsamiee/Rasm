@@ -8,6 +8,7 @@ import bpy
 from expression import Error, NOTHING, Ok, option, Some
 from expression.extra.result import catch
 import msgspec
+from rasm.render_sessions.errors import SessionReason
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.dialogs import Popup
@@ -26,7 +27,7 @@ from rasm.datablocks.rna.paths import rna_definition, rooted
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.sections import Section
 from rasm.nodes.trees.traversal import nested
-from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_jobs.outputs import NumberKey, Output, TextKey
 from rasm.render_jobs.queues.inventory import Frames
 from rasm.render_jobs.workers.processes import reaped, spawned
@@ -34,7 +35,6 @@ from rasm.render_outputs.formats.video import validate_hdr_video
 from rasm.render_outputs.framing.regions import capacity, Framing, RenderRegion
 from rasm.render_outputs.paths.templates import OutputPath, Pathed
 from rasm.render_outputs.view_layers.selection import used
-from rasm.render_sessions.errors import SessionReason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -72,7 +72,7 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def audit_file(call: Call[Empty]) -> Outcome[Answer]:
         """Report missing assets, empty slots and render settings incompatible with the current host."""
         scene_check = option.of_optional(call.context.scene).map(preflight_scene).default_value(Ok(None))
-        return Ok(Done(skipped=paired(file_audit(), scene_check).swap().default_value(())))
+        return Ok(Done(skipped=combined(file_audit(), scene_check).outcome.swap().default_value(())))
 
     @staticmethod
     def list_users(call: Call[Empty]) -> Outcome[Answer]:

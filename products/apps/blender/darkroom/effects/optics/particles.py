@@ -13,6 +13,9 @@ import numpy
 from numpy.typing import ArrayLike, NDArray
 import OpenImageIO
 import PyOpenColorIO
+from rasm.compositing.operations.optics import IRIS
+from rasm.nodes.geometry.fields import POSITION, W
+from rasm.rasters.geometry.arithmetic import ARRAYS
 import scipy
 from scipy.sparse import csr_array
 from scipy.spatial import cKDTree
@@ -23,25 +26,22 @@ from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import EffectScale, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.operations.emission import colored, Emission, emission, Incandescence, spectra, SPECTRUM, Spectrum, spectrum, Tint
 from rasm.compositing.operations.motion import Clock, origin, rate, Shutter
-from rasm.compositing.operations.optics import IRIS
 from rasm.compositing.operations.procedural import based, bases, Basis, drawn, Perlin, Voronoi
 from rasm.image_data.color.views import working_space
 from rasm.nodes.expressions.textures import Noise
-from rasm.nodes.geometry.fields import POSITION, W
 from rasm.nodes.geometry.sampling import sampled
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel, record_interface
 from rasm.nodes.interfaces.records import decoded, item_key
 from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.files.buffers import located, pixels
 from rasm.rasters.geometry.apertures import Aperture
-from rasm.rasters.geometry.arithmetic import ARRAYS
 from rasm.rasters.geometry.frames import Region
 from rasm.rasters.geometry.lenses import fringed
 from rasm.rasters.sampling.integration import Estimate, Population, Precision
 from rasm.rasters.sampling.noise import Seed, stream, uniforms
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import AtLeastOne, Finite, NonNegative, Positive, Unit
-from rasm.records.stores import content_hash
+from rasm.records.hashes import content_hash
 
 from ..planes import PLANES, sampled_plane
 
@@ -137,7 +137,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             case 0.0, _:
                 return Ok(0.0)
             case _, Voronoi(cell_color=True) as wind:
-                return combined(lambda bounds, color_bounds: swing(numpy.multiply.outer(bounds, color_bounds, dtype=numpy.float32)), wind.cut.bounds(), wind.feature_cells.color_bounds())
+                return combined(wind.cut.bounds(), wind.feature_cells.color_bounds()).map(lambda bounds, color_bounds: swing(numpy.multiply.outer(bounds, color_bounds, dtype=numpy.float32)))
             case _, wind:
                 return wind.cut.bounds().map(swing)
 
@@ -369,7 +369,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
                 working=working_space(),
             )
 
-        return joined(rendered, decoded(self, stage.values), covered, lit, based(stage.values, self.wind, WIND)).map(Some)
+        return combined(decoded(self, stage.values), covered, lit, based(stage.values, self.wind, WIND)).bind(rendered).map(Some)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

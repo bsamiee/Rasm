@@ -3,14 +3,14 @@
 import bpy
 from expression import Some
 from expression.collections import seq
+from rasm.scene_editing.worlds.atmosphere import SKY_DEFAULT, SKY_FIELDS, SOLAR_ANGLES
+from rasm.scene_editing.worlds.backdrops import Backdrop, BackdropSource, RaySlot
 
 from rasm.datablocks.rna.paths import Struct
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.sections import Section
 from rasm.nodes.interfaces.records import item_key
-from rasm.records.fields import label
-from rasm.scene_editing.worlds.atmosphere import SKY_DEFAULT, SKY_FIELDS, SOLAR_ANGLES
-from rasm.scene_editing.worlds.backdrops import Backdrop, BackdropSource, RaySlot
+from rasm.records.names import label
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

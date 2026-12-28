@@ -96,7 +96,7 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             telemetry = Telemetry(package, directory, extension=held.id, version=held.version, events=events)
             return cls(package=package, manifest=held, folder=directory, telemetry=telemetry, scheduler=Scheduler(telemetry.logged, events=events), listeners=events)
 
-        return combined(built, manifest, folder)
+        return combined(manifest, folder).map(built)
 
     @property
     def installed(self) -> Path:

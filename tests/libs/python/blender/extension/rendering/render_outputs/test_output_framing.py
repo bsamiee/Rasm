@@ -12,10 +12,12 @@ import gpu
 import msgspec
 import PyOpenColorIO
 import pytest
-
-from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
 from rasm.blender_host.pixels import read_exr
+from rasm.render_outputs.errors import OutputReason
+from rasm.testing.arrays import uniform_rgba
+
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.plugin import BlendFile, Registered
 from rasm.datablocks.errors import HostReason
 from rasm.image_data.sources.proxies import LongestSide, proxied, restored, Scaled
@@ -25,13 +27,11 @@ from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.frames import Region
 from rasm.records.faults import Reason
 from rasm.render_jobs.outputs import Output
-from rasm.render_outputs.errors import OutputReason
 from rasm.render_outputs.formats.images import code_step, OutputFormat, rounds_straight
 from rasm.render_outputs.formats.video import validate_hdr_video, VideoFormat
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.render_outputs.framing.regions import capacity, Framing, RenderRegion, Whole
 from rasm.render_outputs.paths.templates import OutputPath, ScenePaths
-from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

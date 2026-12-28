@@ -7,12 +7,12 @@ lazy import math
 lazy import unicodedata
 
 import msgspec
+from rasm.typography.faces.coverage import Coverage
+from rasm.typography.faces.layout import Tag
 from ufoLib2.objects.info import WidthClass
 lazy from ufo2ft.fontInfoData import normalizeNameForPostscript, normalizeStringForPostscript
 
 from rasm.records.fields import Name
-from rasm.typography.faces.coverage import Coverage
-from rasm.typography.faces.layout import Tag
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

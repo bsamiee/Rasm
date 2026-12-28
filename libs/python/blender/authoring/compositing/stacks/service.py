@@ -42,7 +42,7 @@ from rasm.nodes.trees.ownership import owned
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color import processors
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
-from rasm.records.fields import amended, Lens
+from rasm.records.lenses import Lens
 from rasm.render_outputs.view_layers.passes import PassFlags, PassRequest, required
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -112,7 +112,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
     def selected(self, context: bpy.types.Context) -> Outcome[Selection]:
         """Returns head entry, owned stack, record, and screen selection."""
         held = rooted(bpy.types.Scene, context).bind(self.head).bind(lambda found: self.read(found[1]).map(lambda record: (*found, record)))
-        return combined(lambda held, active: Selection(entry=held[0], tree=held[1], record=held[2], active=active.active), held, rooted(bpy.types.Screen, context).map(self.view.struct))
+        return combined(held, rooted(bpy.types.Screen, context).map(self.view.struct)).map(lambda held, active: Selection(entry=held[0], tree=held[1], record=held[2], active=active.active))
 
     # --- [CONTENTS]
 
@@ -163,7 +163,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
 
     def rewritten[V](self, context: bpy.types.Context, held: Selection, kind: type[V], at: Lens, change: Callable[[V], object], active: int) -> Outcome[bool]:
         """Writes the stack with the `kind` value a lens reaches changed."""
-        return amended(kind, held.record, at, change).to_result_with(partial(Fault.of, Reason.ABSENT, TITLE, member=active)).bind(lambda record: self.replaced(context, held, record, active))
+        return at.modify(kind, held.record, change).to_result_with(partial(Fault.of, Reason.ABSENT, TITLE, member=active)).bind(lambda record: self.replaced(context, held, record, active))
 
     def appended(self, context: bpy.types.Context, held: Selection, entry: Entry) -> Outcome[bool]:
         """Appends an effect entry to the active layer."""
@@ -225,7 +225,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                     return self.replaced(context, held, stack, 0).bind(lambda changed: valued_restore("", changed=changed))
                 case StackLayer() as layer:
                     return held.layer.bind(
-                        lambda prior: self.rewritten(context, held, StackLayer, (LAYERS, held.active), lambda _: msgspec.structs.replace(layer, key=prior.key), held.active).bind(
+                        lambda prior: self.rewritten(context, held, StackLayer, Lens((LAYERS, held.active)), lambda _: msgspec.structs.replace(layer, key=prior.key), held.active).bind(
                             lambda changed: valued_restore(prior.key, changed=changed)
                         )
                     )

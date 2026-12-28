@@ -15,7 +15,7 @@ from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.references import collection_name
 from rasm.datablocks.rna.values import converted_value, custom_read
 from rasm.records.faults import Fault, Outcome
-from rasm.records.stores import ContentHash
+from rasm.records.hashes import ContentHash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

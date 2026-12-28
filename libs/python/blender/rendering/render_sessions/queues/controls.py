@@ -12,7 +12,7 @@ from rasm.addons.commands.results import Done
 from rasm.blend_files.storage.packing import Pack, packing
 from rasm.datablocks.operators import called
 from rasm.datablocks.rna.paths import rooted
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_jobs.queues.control import Request
 from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import RenderQueue
@@ -40,7 +40,7 @@ def resume(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
             else Error(Fault.of(Reason.OUTSIDE, run.progress(queue, host).path, phase.name, member=", ".join(value.name for value in resumable)))
         )
 
-    return joined(resent, dispatcher.local_run(call.context), dispatcher.preference.read(call.identity)).bind(lambda done: dispatcher.watched().map(lambda _: done))
+    return combined(dispatcher.local_run(call.context), dispatcher.preference.read(call.identity)).bind(resent).bind(lambda done: dispatcher.watched().map(lambda _: done))
 
 
 def stop(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:

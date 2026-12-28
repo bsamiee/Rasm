@@ -14,7 +14,8 @@ from scipy.ndimage import gaussian_filter, map_coordinates, sobel
 
 from rasm.rasters.files.buffers import checked, pixels
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import Count, Finite, Frozen
+from rasm.records.fields import Count, Finite
+from rasm.records.structs import ArrayRecord
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -130,7 +131,7 @@ class Quad(msgspec.Struct, frozen=True, kw_only=True):
         return bool((turns > 0.0).all() or (turns < 0.0).all())
 
 
-class Homography(Frozen, frozen=True, kw_only=True, eq=False):
+class Homography(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Projective map from the unit plane onto a strictly convex quad, homogeneous scale one at the plane origin."""
 
     quad: Quad
@@ -161,7 +162,7 @@ class Homography(Frozen, frozen=True, kw_only=True, eq=False):
         return _projected(numpy.asarray(numpy.linalg.inv(self.matrix), dtype=numpy.float64), samples)
 
 
-class StMap(Frozen, frozen=True, kw_only=True, eq=False):
+class StMap(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Source positions with coverage in blue and alpha, rows top first, sampled past each source edge by its OIIO wrap."""
 
     plane: NDArray[numpy.float32]

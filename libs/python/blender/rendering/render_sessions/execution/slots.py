@@ -46,9 +46,9 @@ from rasm.editors.layout.presets import Captured, menu_key
 from rasm.editors.layout.rows import Layout
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired
-from rasm.records.fields import Retention
-from rasm.records.stores import content_hash
+from rasm.records.faults import accumulated, combined, Fault, Outcome
+from rasm.records.hashes import content_hash
+from rasm.records.history import Retention
 from rasm.render_outputs.framing.overscan import Framed, FrameSize
 from rasm.render_outputs.paths.templates import OutputPath, today
 from rasm.render_outputs.view_layers.selection import layer_of
@@ -112,7 +112,7 @@ class RenderBinding(msgspec.Struct, frozen=True):
         def rerouted() -> Outcome[None]:
             return self.routing.reconciled(scene, bpy.context, self.routing.pathed.path(scene, day)).map(lambda _: None)
 
-        return paired(self.framed.recovery.reverted(scene), self.recovery.reverted(scene)).bind(lambda restored: rerouted() if any(restored) else Ok(None))
+        return combined(self.framed.recovery.reverted(scene), self.recovery.reverted(scene)).bind(lambda framed, set_up: rerouted() if framed or set_up else Ok(None))
 
 
 class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -146,11 +146,8 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def bound(self, identity: Identity) -> Outcome[RenderBinding]:
         """Binds override store, frame size, pass routing, and recovery."""
-        return combined(
-            lambda override, size, routing: RenderBinding(override, size, routing, Recovery.before_after(identity.manifest.id, "render_restore")),
-            self.override.bound(identity),
-            FrameSize().bound(identity),
-            RoutingRow.bound(identity),
+        return combined(self.override.bound(identity), FrameSize().bound(identity), RoutingRow.bound(identity)).map(
+            lambda override, size, routing: RenderBinding(override, size, routing, Recovery.before_after(identity.manifest.id, "render_restore"))
         )
 
     def render_slot(self, bound: RenderBinding, call: Call[Launch]) -> Outcome[Done]:
@@ -219,13 +216,13 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             with ExitStack() as rollback, ExitStack() as recovery:
                 recovery.callback(identity.telemetry.reported(bound.restored), day, scene)
-                outcome = joined(
-                    lambda captured, versioned: prepared(captured, versioned).bind(lambda _: selected_slot(rollback, call.context, scene, TargetSlot[record.slot], f"{member} v{versioned[0]}")),
-                    Snapshot.capture(scene, owned=identity.owns),
-                    bound.routing.pathed.path(scene, day).map(lambda path: (bound.routing.pathed.attached.struct(scene).version, path)),
-                ).bind(rendered_call)
+                outcome = (
+                    combined(Snapshot.capture(scene, owned=identity.owns), bound.routing.pathed.path(scene, day).map(lambda path: (bound.routing.pathed.attached.struct(scene).version, path)))
+                    .bind(lambda captured, versioned: prepared(captured, versioned).bind(lambda _: selected_slot(rollback, call.context, scene, TargetSlot[record.slot], f"{member} v{versioned[0]}")))
+                    .bind(rendered_call)
+                )
                 recovery.pop_all()
-                return retained(paired(outcome, bound.restored(day, scene)).map(lambda _: Done()), rollback)
+                return retained(combined(outcome, bound.restored(day, scene)).map(lambda *_: Done()), rollback)
 
         def checked(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[Done]:
             return bound.recovery.stored.read(scene).bind(lambda held: Error(Fault.of(HostReason.TAKEN, scene, member=bound.recovery.stored.name)) if held.is_some() else scene_render(scene, layer))

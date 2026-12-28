@@ -1,4 +1,4 @@
-"""Faults, their reasons, and result accumulation."""
+"""Faults, their reasons, and results read together."""
 
 __lazy_modules__ = ("expression",)
 
@@ -74,6 +74,20 @@ class Fault(msgspec.Struct, frozen=True, kw_only=True):
         return text if cause is None or _references(template, "cause") else f"{text}. {cause}"
 
 
+class _Combined[*Ts](msgspec.Struct, frozen=True):
+    """Values of independent results, or the faults of each that failed in argument order."""
+
+    outcome: Outcome[tuple[*Ts]]
+
+    def map[R](self, join: Callable[[*Ts], R], /) -> Outcome[R]:
+        """Returns what `join` builds from the values."""
+        return self.outcome.map(lambda values: join(*values))
+
+    def bind[R](self, step: Callable[[*Ts], Outcome[R]], /) -> Outcome[R]:
+        """Runs a step that can fail on the values."""
+        return self.outcome.bind(lambda values: step(*values))
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [TEXT]
@@ -103,7 +117,7 @@ def _references(template: str, name: str, /) -> bool:
 
 
 def completed[T](results: Iterable[Outcome[T]], /) -> Outcome[tuple[T, ...]]:
-    """Consumes ordered operations through the first fault, leaving later effects untouched."""
+    """Reads results up to the first fault, so a lazy source starts no later operation."""
 
     @effect.result[tuple[T, ...], Faults]()
     def collect() -> Generator[tuple[T, ...]]:
@@ -112,8 +126,8 @@ def completed[T](results: Iterable[Outcome[T]], /) -> Outcome[tuple[T, ...]]:
     return collect()
 
 
-def accumulated[T](results: Iterable[Outcome[T]]) -> Outcome[tuple[T, ...]]:
-    """Combines results, keeping every fault in input order."""
+def accumulated[T](results: Iterable[Outcome[T]], /) -> Outcome[tuple[T, ...]]:
+    """Reads every result, keeping every fault in input order."""
     held = tuple(results)
     faults = chain.from_iterable(result.error for result in held if isinstance(result, Error))
     match next(faults, None):
@@ -124,48 +138,18 @@ def accumulated[T](results: Iterable[Outcome[T]]) -> Outcome[tuple[T, ...]]:
 
 
 @overload
-def paired[A, B](a: Outcome[A], b: Outcome[B], /) -> Outcome[tuple[A, B]]: ...
+def combined[A, B](a: Outcome[A], b: Outcome[B], /) -> _Combined[A, B]: ...
 @overload
-def paired[A, B, C](a: Outcome[A], b: Outcome[B], c: Outcome[C], /) -> Outcome[tuple[A, B, C]]: ...
+def combined[A, B, C](a: Outcome[A], b: Outcome[B], c: Outcome[C], /) -> _Combined[A, B, C]: ...
 @overload
-def paired[A, B, C, D](a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], /) -> Outcome[tuple[A, B, C, D]]: ...
+def combined[A, B, C, D](a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], /) -> _Combined[A, B, C, D]: ...
 @overload
-def paired[A, B, C, D, E](a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], e: Outcome[E], /) -> Outcome[tuple[A, B, C, D, E]]: ...
+def combined[A, B, C, D, E](a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], e: Outcome[E], /) -> _Combined[A, B, C, D, E]: ...
 @overload
-def paired[A, B, C, D, E, G](a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], e: Outcome[E], g: Outcome[G], /) -> Outcome[tuple[A, B, C, D, E, G]]: ...
-def paired(*results: Outcome[object]) -> Outcome[tuple[object, ...]]:
-    """Combines two to six results into one tuple, keeping every fault in input order."""
-    return accumulated(results)
-
-
-@overload
-def combined[A, B, R](join: Callable[[A, B], R], a: Outcome[A], b: Outcome[B], /) -> Outcome[R]: ...
-@overload
-def combined[A, B, C, R](join: Callable[[A, B, C], R], a: Outcome[A], b: Outcome[B], c: Outcome[C], /) -> Outcome[R]: ...
-@overload
-def combined[A, B, C, D, R](join: Callable[[A, B, C, D], R], a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], /) -> Outcome[R]: ...
-@overload
-def combined[A, B, C, D, E, R](join: Callable[[A, B, C, D, E], R], a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], e: Outcome[E], /) -> Outcome[R]: ...
-@overload
-def combined[A, B, C, D, E, G, R](join: Callable[[A, B, C, D, E, G], R], a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], e: Outcome[E], g: Outcome[G], /) -> Outcome[R]: ...
-def combined[*Ts, R](join: Callable[[*Ts], R], /, *results: Outcome[object]) -> Outcome[R]:
-    """Applies `join` to the values of two to six results, keeping every fault in input order, so each part enters as a named parameter."""
-    return accumulated(results).map(lambda values: join(*values))
-
-
-@overload
-def joined[A, B, R](step: Callable[[A, B], Outcome[R]], a: Outcome[A], b: Outcome[B], /) -> Outcome[R]: ...
-@overload
-def joined[A, B, C, R](step: Callable[[A, B, C], Outcome[R]], a: Outcome[A], b: Outcome[B], c: Outcome[C], /) -> Outcome[R]: ...
-@overload
-def joined[A, B, C, D, R](step: Callable[[A, B, C, D], Outcome[R]], a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], /) -> Outcome[R]: ...
-@overload
-def joined[A, B, C, D, E, R](step: Callable[[A, B, C, D, E], Outcome[R]], a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], e: Outcome[E], /) -> Outcome[R]: ...
-@overload
-def joined[A, B, C, D, E, G, R](step: Callable[[A, B, C, D, E, G], Outcome[R]], a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], e: Outcome[E], g: Outcome[G], /) -> Outcome[R]: ...
-def joined[*Ts, R](step: Callable[[*Ts], Outcome[R]], /, *results: Outcome[object]) -> Outcome[R]:
-    """Runs a fallible `step` on the values of two to six results, keeping every fault of the results in input order, then the step's."""
-    return accumulated(results).bind(lambda values: step(*values))
+def combined[A, B, C, D, E, G](a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], e: Outcome[E], g: Outcome[G], /) -> _Combined[A, B, C, D, E, G]: ...
+def combined(*results: Outcome[object]) -> _Combined[*tuple[object, ...]]:
+    """Reads two to six independent results together, `map` and `bind` on the answer passing each value as its own argument."""
+    return _Combined(accumulated(results))
 
 
 def typed[T](kind: type[T], subject: object, value: object, /) -> Outcome[T]:
@@ -175,4 +159,4 @@ def typed[T](kind: type[T], subject: object, value: object, /) -> Outcome[T]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Fault", "Faults", "Outcome", "Reason", "accumulated", "combined", "completed", "joined", "paired", "shown", "typed"]
+__all__ = ["Fault", "Faults", "Outcome", "Reason", "accumulated", "combined", "completed", "shown", "typed"]

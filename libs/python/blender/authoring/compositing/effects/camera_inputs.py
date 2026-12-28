@@ -6,13 +6,13 @@ from typing import Final, Self
 import bpy
 import msgspec
 import OpenImageIO
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects.inputs import DerivedInputs, entry_values
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.geometry.frames import Region
 from rasm.records.faults import Outcome, typed
 from rasm.render_outputs.framing.overscan import FrameSize

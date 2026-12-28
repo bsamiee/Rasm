@@ -6,15 +6,15 @@ from functools import partial
 
 import bpy
 from expression import Error, Nothing, Ok, Option, option, Some, try_downcast
-
 from rasm.addons.input.gestures import Travel
+from rasm.editors.resources.theme import Metrics
+
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.rna.paths import Struct
 from rasm.editors.layout.lists.filtering import filter_flags, item_name, Predicate
 from rasm.editors.layout.lists.selection import Index, read_index, region_index, write_index
 from rasm.editors.layout.members import At, ResolvedMember
-from rasm.editors.resources.theme import Metrics
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -96,9 +96,9 @@ def drag_began[O: Struct](where: Option[Predicate[O]], name: str, collection: bp
                 )
             )
 
-        return joined(built, resolve_selection(ui), mask)
+        return combined(resolve_selection(ui), mask).bind(built)
 
-    return joined(state, option.of_optional(context.ui_list).to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member="ui_list")), pointer(name))
+    return combined(option.of_optional(context.ui_list).to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member="ui_list")), pointer(name)).bind(state)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

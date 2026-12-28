@@ -9,14 +9,14 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.nodes.expressions.terms import Expr, vector
 
 from rasm.compositing.color.luts import tabled
 from rasm.image_data.color.configuration import bundled_config
-from rasm.nodes.expressions.terms import Expr, vector
 from rasm.rasters.color.lattices import cube_split, Lattice, Logarithmic
 from rasm.rasters.color.processors import called, color_space, processor, staged
 from rasm.rasters.files.buffers import applied
-from rasm.records.faults import Fault, joined, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -38,7 +38,7 @@ def neutral_data(config: PyOpenColorIO.Config, view: PyOpenColorIO.ViewTransform
             .map(lambda table: (msgspec.structs.replace(table[0], shaper=shaper), table[1], sum(offset) - 2.0**low))
         )
 
-    return joined(split, required_stage(name, PyOpenColorIO.AllocationTransform, transform), required_stage(name, PyOpenColorIO.FileTransform, transform))
+    return combined(required_stage(name, PyOpenColorIO.AllocationTransform, transform), required_stage(name, PyOpenColorIO.FileTransform, transform)).bind(split)
 
 
 def neutral_table(key: str, color: Expr, config: PyOpenColorIO.Config) -> Outcome[Expr]:
@@ -80,7 +80,7 @@ def baked_tony(config: PyOpenColorIO.Config, space: PyOpenColorIO.ColorSpace, /)
         transform = PyOpenColorIO.GroupTransform([PyOpenColorIO.ColorSpaceTransform(src=linear, dst=name), PyOpenColorIO.GroupTransform([encoding], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE)])
         return processor(config, transform).bind(partial(sampled_tony, name, Logarithmic(low=low, span=high - low)))
 
-    return joined(baked, required_stage(name, PyOpenColorIO.AllocationTransform, authored), required_stage(name, PyOpenColorIO.ColorSpaceTransform, authored))
+    return combined(required_stage(name, PyOpenColorIO.AllocationTransform, authored), required_stage(name, PyOpenColorIO.ColorSpaceTransform, authored)).bind(baked)
 
 
 def sampled_tony(name: str, shaper: Logarithmic, built: PyOpenColorIO.Processor, /) -> Outcome[tuple[Lattice, NDArray[numpy.float32]]]:

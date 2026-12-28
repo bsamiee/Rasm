@@ -13,15 +13,15 @@ from expression import Error, Some
 import msgspec.structs
 import numpy
 from numpy.typing import NDArray
+from rasm.nodes.expressions.terms import broadcast_term, Expr, math, rgba, SCALAR_OPERANDS, Term, xyz
 
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.expressions.terms import broadcast_term, Expr, math, rgba, SCALAR_OPERANDS, Term, xyz
 from rasm.nodes.graphs.topology import encode, End, Graph, GraphTree, Link, Node, NodeGroup, ordered_members, ZonePair
 from rasm.nodes.trees.editing import native
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.stores import content_hash
-from rasm.records.trees import reached
+from rasm.records.hashes import content_hash
+from rasm.records.traversal import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -93,7 +93,7 @@ def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
         def sources(expr: Expr) -> tuple[Expr, ...]:
             return (*(term for _, term in inputs(expr.occurrence) if isinstance(term, Expr)), *expr.occurrence.paired.to_list())
 
-        views = tuple(reached(seeds, lambda expr: sources(expr) + expr.kept))
+        views = tuple(reachable(seeds, lambda expr: sources(expr) + expr.kept))
         return views, tuple(TopologicalSorter({expr.occurrence: tuple(source.occurrence for source in sources(expr)) for expr in views}).static_order())
 
     views, upstream_first = arranged(roots, stated)

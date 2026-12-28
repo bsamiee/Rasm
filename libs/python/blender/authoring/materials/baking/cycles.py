@@ -8,13 +8,13 @@ from typing import overload, TypeIs, Unpack
 
 import bpy
 from expression import Error, identity, Ok, Option, option, Some
+from rasm.materials.baking.passes import Bake, BakeOptions, Projection, ShaderField
 
 from rasm.datablocks.errors import attempt
 from rasm.datablocks.ids.blocks import copied_block, kept_block, retained
 from rasm.datablocks.operators import called, Setting
 from rasm.datablocks.rna.paths import struct_at
 from rasm.datablocks.snapshots.restoration import temporary
-from rasm.materials.baking.passes import Bake, BakeOptions, Projection, ShaderField
 from rasm.materials.baking.routing import field_tree, group_outputs, route_signal
 from rasm.nodes.trees.editing import created, tree_of
 from rasm.records.faults import completed, Fault, Outcome, Reason

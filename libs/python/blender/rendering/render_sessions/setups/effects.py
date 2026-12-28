@@ -22,9 +22,9 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.layout.galleries import PresetGallery
 from rasm.editors.layout.presets import Listing
 from rasm.editors.layout.rows import RowContent
-from rasm.records.faults import accumulated, combined, Outcome, paired
+from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Name
-from rasm.records.stores import content_hash
+from rasm.records.hashes import content_hash
 from rasm.render_outputs.view_layers.selection import layer_of
 from rasm.render_sessions.setups.locks import ENTRY_LOCKS, Locks, SETTING_LOCKS
 from rasm.render_sessions.setups.members import KEY, Members
@@ -86,11 +86,10 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Captures scene and view layer category settings and owned entries."""
         layers = members.selected(bpy.types.ViewLayer)
         return combined(
-            lambda capture, layer_captures, effects: EffectSetup(settings=CategorySettings(scene=capture, layers=dict(layer_captures)), effects=effects),
             Snapshot.capture(scene, Some(members.selected(bpy.types.Scene))),
             accumulated(Snapshot.capture(layer, Some(layers)).map(lambda snapshot: (layer.name, snapshot)) for layer in scene.view_layers) if layers else Ok(()),
             recorded(self.effects, members.identity, scene),
-        )
+        ).map(lambda capture, layer_captures, effects: EffectSetup(settings=CategorySettings(scene=capture, layers=dict(layer_captures)), effects=effects))
 
     @staticmethod
     def projected(members: Members, scene: bpy.types.Scene, recipe: EffectSetup, current: EffectSetup, /) -> Outcome[tuple[EffectSetup, EffectSetup]]:
@@ -99,31 +98,27 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def held(locks: Locks) -> Outcome[tuple[CategorySettings, CategorySettings]]:
             layers = tuple(layer for layer in members.unlocked(scene.view_layers) if layer.name in recipe.settings.layers and layer.name in current.settings.layers)
             return combined(
+                recipe.settings.scene.projected(scene, current.settings.scene, locks.of()),
+                accumulated(recipe.settings.layers[layer.name].projected(layer, current.settings.layers[layer.name], locks.of(layer.name)).map(lambda pair: (layer.name, pair)) for layer in layers),
+            ).map(
                 lambda scene_pair, layer_pairs: (
                     CategorySettings(scene=scene_pair[0], layers={name: pair[0] for name, pair in layer_pairs}),
                     CategorySettings(scene=scene_pair[1], layers={**current.settings.layers, **{name: pair[1] for name, pair in layer_pairs}}),
-                ),
-                recipe.settings.scene.projected(scene, current.settings.scene, locks.of()),
-                accumulated(recipe.settings.layers[layer.name].projected(layer, current.settings.layers[layer.name], locks.of(layer.name)).map(lambda pair: (layer.name, pair)) for layer in layers),
+                )
             )
 
-        return combined(
-            lambda settings, locks: (
-                EffectSetup(settings=settings[0], effects=recipe.effects),
-                EffectSetup(settings=settings[1], effects=projected(current.effects, recipe.effects, locks=locks.held)),
-            ),
-            SETTING_LOCKS.read(members.identity, scene).bind(held),
-            ENTRY_LOCKS.read(members.identity, scene),
+        return combined(SETTING_LOCKS.read(members.identity, scene).bind(held), ENTRY_LOCKS.read(members.identity, scene)).map(
+            lambda settings, locks: (EffectSetup(settings=settings[0], effects=recipe.effects), EffectSetup(settings=settings[1], effects=projected(current.effects, recipe.effects, locks=locks.held)))
         )
 
     def applied(self, members: Members, scene: bpy.types.Scene, sparse: EffectSetup, /) -> Outcome[None]:
         """Writes sparse scene and view layer settings, absent fault for a layer the scene no longer holds, and sparse entries, locked entries and fields kept."""
-        return paired(
+        return combined(
             sparse.settings.scene.apply(scene).outcome.bind(
                 lambda _: accumulated(layer_of(scene, name).bind(lambda layer: snapshot.apply(layer).outcome) for name, snapshot in sparse.settings.layers.items())
             ),
             ENTRY_LOCKS.read(members.identity, scene).bind(lambda locks: applied(self.effects, members.identity, scene, sparse.effects, locks=locks.held)),
-        ).map(lambda _: None)
+        ).map(lambda *_: None)
 
     def rows(self, _members: Members, scope: "SetupScope[EffectSetup]", /) -> tuple[RowContent, ...]:
         """Draws setup presets as tiles above the member lists while a tile source is given."""
@@ -140,7 +135,7 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             option
             .of_optional(context)
             .bind(lambda held: rooted(bpy.types.Scene, held).to_option())
-            .bind(lambda scene: paired(recorded(self.effects, identity, scene), ENTRY_LOCKS.read(identity, scene)).to_option().bind(lambda parts: shown_entries(scene, *parts)))
+            .bind(lambda scene: combined(recorded(self.effects, identity, scene), ENTRY_LOCKS.read(identity, scene)).outcome.to_option().bind(lambda parts: shown_entries(scene, *parts)))
         )
 
 

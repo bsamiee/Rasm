@@ -12,6 +12,7 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Block, seq
 import msgspec
 import PyOpenColorIO
+from rasm.editors.resources.theme import CLEAR
 
 from rasm.addons.commands.operators import Command
 from rasm.addons.commands.placements import Placement, PopupKind, PopupTarget
@@ -47,7 +48,6 @@ from rasm.editors.layout.presets import Listing
 from rasm.editors.layout.rows import Layout, realized, RowContent, RowDraw
 from rasm.editors.layout.sections import Section
 from rasm.editors.resources.icons import Icons
-from rasm.editors.resources.theme import CLEAR
 from rasm.image_data.color.views import viewed
 from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.records import item_key
@@ -57,7 +57,7 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.documents import Document
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_sessions.delivery.exports import Layering
 from rasm.render_sessions.editors.effects import node_editors
 
@@ -177,8 +177,10 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     scope.callback(self.picking_guard.reset, self.picking_guard.set(True))
                     return accumulated((written(pick, ("look",), key), written(pick, ("strength",), strength))).map(lambda fields: changed or any(field.is_some() for field in fields))
 
-            desired = Ok(False) if key == UNPICKED else joined(lambda stack, preset: stack.looked(scene, preset, strength, context), self.stacks.bound(identity), self.preset.loaded(identity, key))
-            return joined(lambda changed, pick: selected(pick, changed=changed), desired, self.looking.read(identity, scene))
+            desired = (
+                Ok(False) if key == UNPICKED else combined(self.stacks.bound(identity), self.preset.loaded(identity, key)).bind(lambda stack, preset: stack.looked(scene, preset, strength, context))
+            )
+            return combined(desired, self.looking.read(identity, scene)).bind(lambda changed, pick: selected(pick, changed=changed))
 
         return rooted(bpy.types.Scene, context).bind(applied)
 
@@ -197,7 +199,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
 
         def write(handle: Handle[bpy.types.Scene]) -> Outcome[Option[str]]:
-            return handle.resolve().bind(lambda scene: joined(partial(applied, scene), self.looking.read(identity, scene), self.stacks.bound(identity)))
+            return handle.resolve().bind(lambda scene: combined(self.looking.read(identity, scene), self.stacks.bound(identity)).bind(partial(applied, scene)))
 
         with identity.scheduler.deferred(write) as deferred:
             yield lambda owner, _context: None if self.picking_guard.get() else id_data(bpy.types.Scene, owner).map(lambda scene: deferred(Handle.of(scene))).to_optional()
@@ -211,11 +213,8 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def document(self, identity: Identity, scene: bpy.types.Scene, frame: Multilayer, depth: Depth) -> Outcome[Document]:
         """Layered document of the scene's head stack at a saved frame, formed through the stack view, else the scene's."""
-        return joined(
-            lambda stacking, view, config: documents.document(stacking, config, view.default_with(lambda: viewed(scene)), scene, frame, depth),
-            self.stacks.bound(identity),
-            self.view(identity, scene),
-            processors.called(PyOpenColorIO.GetCurrentConfig, frame.path),
+        return combined(self.stacks.bound(identity), self.view(identity, scene), processors.called(PyOpenColorIO.GetCurrentConfig, frame.path)).bind(
+            lambda stacking, view, config: documents.document(stacking, config, view.default_with(lambda: viewed(scene)), scene, frame, depth)
         )
 
     # --- [CONTROLS]
@@ -290,10 +289,8 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def drawn(self, identity: Identity) -> Outcome[RowDraw]:
         """Returns the draw of the layer list, then the selected layer's source, inputs, node editors, and effect panels."""
         return self.stacks.bound(identity).bind(
-            lambda stacking: combined(
-                partial(partial, self.editor_drawn, stacking),
-                self.layer_list(stacking).drawn(identity),
-                realized((Opens(target=PopupTarget(ADD_EFFECT_KEY, PopupKind.MENU), icon=Some("ADD")),), identity),
+            lambda stacking: combined(self.layer_list(stacking).drawn(identity), realized((Opens(target=PopupTarget(ADD_EFFECT_KEY, PopupKind.MENU), icon=Some("ADD")),), identity)).map(
+                partial(partial, self.editor_drawn, stacking)
             )
         )
 

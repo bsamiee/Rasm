@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING
 
 import bpy
 from expression import Error, Ok
-
 from rasm.datablocks.animation.actions import animation_data, slot_action
+
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.blocks import retained
 from rasm.records.faults import Fault, Outcome

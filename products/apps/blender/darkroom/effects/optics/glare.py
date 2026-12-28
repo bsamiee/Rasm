@@ -11,9 +11,15 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.addons.input.gestures import Travel
+from rasm.compositing.operations.coordinates import dimensions, shorter, uv_mapped
+from rasm.compositing.operations.filters import blurred, convolved, highlight, HIGHLIGHTS
+from rasm.editors.drawing.rectangles import Rect
+from rasm.nodes.expressions.choices import switched
+from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, vector, xyz
+from rasm.nodes.interfaces.ports import Socket
 import scipy
 
-from rasm.addons.input.gestures import Travel
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -21,31 +27,25 @@ from rasm.compositing.effects.inputs import entered, entry_value, path_key
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Prepared, Stage, StagedEffect
 from rasm.compositing.operations import filters
-from rasm.compositing.operations.coordinates import dimensions, shorter, uv_mapped
-from rasm.compositing.operations.filters import blurred, convolved, highlight, HIGHLIGHTS
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.ownership import Ownership, Saved
 from rasm.datablocks.ids.references import Handle
 from rasm.datablocks.rna.conditions import Setting
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import rna_definition, root_in
-from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.elements.gizmos.groups import Gizmo, GizmoGroup
 from rasm.editors.elements.gizmos.shapes import Drag, Shape
 from rasm.editors.images.views import framed
 from rasm.image_data.color.views import working_space
 from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Generated
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, vector, xyz
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.rasters.geometry.apertures import Pupil
 from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.noise import Specks
 from rasm.records.faults import Outcome, typed
-from rasm.records.stores import content_hash
+from rasm.records.hashes import content_hash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

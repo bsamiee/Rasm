@@ -6,9 +6,9 @@ lazy from itertools import product
 
 import msgspec
 lazy from expression.extra.result import catch
+lazy from rasm.typography.shaping.corpus import Corpus
 
 lazy from rasm.records.faults import Fault, Outcome, Reason
-lazy from rasm.typography.shaping.corpus import Corpus
 lazy from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------

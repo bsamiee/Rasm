@@ -12,9 +12,9 @@ from uuid import UUID, uuid4
 
 from expression.extra.result import catch
 import msgspec
+from rasm.render_jobs.errors import JobReason
 
 from rasm.records.faults import Fault, Outcome
-from rasm.render_jobs.errors import JobReason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

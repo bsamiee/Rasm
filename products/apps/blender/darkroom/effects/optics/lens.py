@@ -13,6 +13,15 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.compositing.operations.coordinates import Border, BORDERS, extended, shorter
+from rasm.compositing.operations.filters import convolve_psf
+from rasm.compositing.operations.optics import chief_ray, confusion, IRIS, iris, radial
+from rasm.compositing.operations.shapes import box, ellipse, turned
+from rasm.nodes.expressions.array_api import EXPRESSIONS
+from rasm.nodes.expressions.choices import switched, where
+from rasm.nodes.expressions.terms import Component, Expr, math, mixed, rgba, vector
+from rasm.nodes.interfaces.ports import Socket
+from rasm.rasters.geometry.arithmetic import ARRAYS
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.file_browser import Save
@@ -26,11 +35,7 @@ from rasm.compositing.effects.holds import Holds
 from rasm.compositing.effects.inputs import captured, chosen, entered, path_key, value, valued
 from rasm.compositing.effects.installation import CompositorEffect, depth_precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.compositing.operations.coordinates import Border, BORDERS, extended, shorter
-from rasm.compositing.operations.filters import convolve_psf
 from rasm.compositing.operations.masks import BOX_ITEM, edge, ELLIPSE_ITEM, SHAPE
-from rasm.compositing.operations.optics import chief_ray, confusion, IRIS, iris, radial
-from rasm.compositing.operations.shapes import box, ellipse, turned
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.ownership import Ownership, Saved
 from rasm.datablocks.rna.paths import rooted
@@ -38,22 +43,17 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Generated
-from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.terms import Component, Expr, math, mixed, rgba, vector
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.apertures import Aperture
-from rasm.rasters.geometry.arithmetic import ARRAYS
 from rasm.rasters.geometry.frames import Raster, StMap
 from rasm.rasters.geometry.lenses import Radial
-from rasm.records.faults import Fault, joined, Outcome, paired, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative
-from rasm.records.stores import content_hash
+from rasm.records.hashes import content_hash
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.render_outputs.framing.regions import Whole
 
@@ -276,7 +276,7 @@ def match_camera_iris(call: Call[Named]) -> Outcome[Answer]:
         camera = option.of_optional(scene.camera).bind(
             lambda held: option.of_optional(try_downcast(bpy.types.Camera, held.data)).bind(lambda data: option.of_optional(data.dof)).map(lambda dof: (held.name, dof))
         )
-        return joined(copied, camera.to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="camera")), defocus.named(call.identity, scene, call.properties.name))
+        return combined(camera.to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="camera")), defocus.named(call.identity, scene, call.properties.name)).bind(copied)
 
     return rooted(bpy.types.Scene, call.context).bind(matched)
 
@@ -300,12 +300,12 @@ def export_st_map(call: Call[Named]) -> Outcome[Done]:
         return ImageFile(pixels=plane, colorspace=PyOpenColorIO.ROLE_DATA).written(call.paths[0], Storage(), {}, PyOpenColorIO.GetCurrentConfig()).map(lambda path: Done.wrote((path,)))
 
     def read(values: Mapping[Key, Value]) -> Outcome[tuple[float, bool, Direction, Border]]:
-        return paired(value(values, Coefficient, DISTORTION), value(values, bool, FIT), chosen(values, Direction, DIRECTION), chosen(values, Border, EXTENSION))
+        return combined(value(values, Coefficient, DISTORTION), value(values, bool, FIT), chosen(values, Direction, DIRECTION), chosen(values, Border, EXTENSION)).outcome
 
     def ready(scene: bpy.types.Scene) -> Outcome[Done]:
         held = distortion.named(call.identity, scene, call.properties.name).bind(lambda entry: captured(call.identity, entry)).map(valued).bind(read)
         framing = FrameSize().bound(call.identity).map(lambda framed: framed.read(scene, Some(Whole()))).bind(lambda found: found.rendered()).map(lambda found: found[0].rasters(found[0])[1])
-        return joined(baked, held, framing)
+        return combined(held, framing).bind(baked)
 
     return rooted(bpy.types.Scene, call.context).bind(ready)
 

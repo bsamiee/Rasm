@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
+from rasm.editors.drawing.programs import PROGRAMS
+from rasm.editors.resources.theme import Metrics
 
 from rasm.addons.lifecycle.callbacks import DepsgraphHandler, Subscription, UnitHandler
 from rasm.addons.lifecycle.identity import Identity
@@ -19,8 +21,6 @@ from rasm.datablocks.rna.conditions import AllOf, Setting
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import root_in, Struct
 from rasm.editors.drawing.canvas import Canvas, DrawType
-from rasm.editors.drawing.programs import PROGRAMS
-from rasm.editors.resources.theme import Metrics
 from rasm.editors.screens.areas import AreaQuery, Located
 from rasm.editors.screens.regions import tag_regions
 from rasm.records.faults import accumulated, Outcome

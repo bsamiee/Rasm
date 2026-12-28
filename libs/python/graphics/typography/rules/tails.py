@@ -6,13 +6,13 @@ import msgspec
 lazy from expression import Ok
 lazy from fontTools.misc.bezierTools import segmentSegmentIntersections
 lazy from fontTools.misc.transform import Offset, Transform
+lazy from rasm.typography.faces.glyphs import Glyph, Letter, Source
+lazy from rasm.typography.outlines import paths
 
 from rasm.typography.faces.declaration import Code, Em, Ratio, Script
 from rasm.typography.rules import measures
 lazy from rasm.records.faults import Outcome
-lazy from rasm.typography.faces.glyphs import Glyph, Letter, Source
 lazy from rasm.typography.faces.joining import Joinings
-lazy from rasm.typography.outlines import paths
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

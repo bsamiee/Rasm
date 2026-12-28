@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import ClassVar, Literal, Self, TYPE_CHECKING
 
 import bpy
-from expression import Error, fst, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -24,8 +24,8 @@ from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.edits import assigned
 from rasm.rasters.files.buffers import rgba
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
-from rasm.records.fields import label
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.names import label
 from rasm.render_outputs.framing.regions import Framing, RenderRegion
 from rasm.render_sessions.capture.frames import COMBINED, combined_channels
 
@@ -293,7 +293,7 @@ def engined[T](sources: tuple[bpy.types.Scene, ...], engine: str, body: Callable
         answer = accumulated(assigned(render, {member: engine}) for render, _ in held).bind(lambda _: body())
     finally:
         restored = accumulated(assigned(render, {member: prior}) for render, prior in held)
-    return paired(answer, restored).map(fst)
+    return combined(answer, restored).map(lambda first, _: first)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

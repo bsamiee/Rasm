@@ -12,7 +12,7 @@ import msgspec
 
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.marks import identifier, Key
-from rasm.records.faults import Fault, joined, Outcome, Reason, typed
+from rasm.records.faults import combined, Fault, Outcome, Reason, typed
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -39,7 +39,7 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
         """Decodes the stored value, returning Nothing until a record is written."""
 
         def unpacked(held: IDPropertyGroup) -> Outcome[T]:
-            return joined(partial(self._decoded, host), typed(IDPropertyGroup, self.name, held.get(self.references_key)), typed(bytes, self.name, held.get(self.data_key)))
+            return combined(typed(IDPropertyGroup, self.name, held.get(self.references_key)), typed(bytes, self.name, held.get(self.data_key))).bind(partial(self._decoded, host))
 
         match self._on(host, lambda owner, name: owner.get(name)):
             case Ok(None):

@@ -16,14 +16,14 @@ from anyio import to_thread
 from expression import Error, Ok, Some
 from expression.extra.result import catch
 import msgspec
-
-from rasm.mahak.evidence import digest
 from rasm.mahak.grading import CROP, Kind, scaled, Seen, Size, tables, Value
-from rasm.mahak.kits import BLIND, Half, Kit, read, Role, written
 from rasm.mahak.patches import Frame, Side
 from rasm.mahak.tasks import gathered
+
+from rasm.mahak.evidence import digest
+from rasm.mahak.kits import BLIND, Half, Kit, read, Role, written
 from rasm.records.faults import completed, Fault, Outcome, Reason
-from rasm.records.stores import committed, RecordFile
+from rasm.records.files import atomic_write, RecordFile
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -284,7 +284,7 @@ async def asked[T: msgspec.Struct](judge: Judge, model: str, kit: Kit, packet: P
     refused = partial(Fault.of, Reason.INVALID, subject)
 
     def kept(value: T, /) -> Outcome[T]:
-        assignment = committed(stored.path.with_suffix(".task.json"), msgspec.json.encode({"model": model, **packet.assignment})) if packet.regions or packet.form is Diagnosis else Ok(stored.path)
+        assignment = atomic_write(stored.path.with_suffix(".task.json"), msgspec.json.encode({"model": model, **packet.assignment})) if packet.regions or packet.form is Diagnosis else Ok(stored.path)
         return assignment.bind(lambda _: stored.written(value)).map(lambda _: value)
 
     async def ran(room: Path, /) -> Outcome[T]:
@@ -513,7 +513,7 @@ async def consulted(kit: Kit, panel: Mapping[Judge, tuple[str, anyio.CapacityLim
     def exported() -> Outcome[Path]:
         tasks = tuple(packet for packet in (*recognize, compare, *packets) if packet.files)
         key = {task.name: task.assignment for task in tasks}
-        return committed(kit.folder / "assignments.json", msgspec.json.encode(key)).bind(
+        return atomic_write(kit.folder / "assignments.json", msgspec.json.encode(key)).bind(
             lambda path: completed(task.staged(kit, kit.folder / "blind" / task.name) for task in tasks if not panel).map(lambda _: path)
         )
 

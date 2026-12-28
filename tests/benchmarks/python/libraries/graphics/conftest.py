@@ -2,14 +2,14 @@
 
 import msgspec
 import pytest
-
-from rasm.records.stores import RecordFile
 from rasm.testing.fonts import probe_font
+from rasm.typography.shaping.corpus import Corpus
+
+from rasm.records.files import RecordFile
 from rasm.testing.outcomes import settled
 from rasm.typography.builds import constructed, Construction
 from rasm.typography.faces.declaration import Face, TextNaskh
 from rasm.typography.faces.joining import Joining, Joinings
-from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.runs import Binary, Shaped
 
 # --- [VALUES] ---------------------------------------------------------------------------

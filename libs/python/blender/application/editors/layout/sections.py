@@ -11,6 +11,7 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
+from rasm.datablocks.rna.properties import annotated
 import rna_prop_ui
 
 from rasm.addons.commands.placements import PopupKind, PopupTarget
@@ -20,7 +21,6 @@ from rasm.addons.settings.attachments import Attached
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.conditions import Condition, satisfied
 from rasm.datablocks.rna.paths import context_path, is_collection, rna_definition, root_in, Struct, struct_at
-from rasm.datablocks.rna.properties import annotated
 from rasm.datablocks.snapshots.storage import Host
 from rasm.editors.layout.buttons import Opens, OperatorButton
 from rasm.editors.layout.controls import draw_panel, Property
@@ -30,7 +30,7 @@ from rasm.editors.layout.presets import StoreCommand
 from rasm.editors.layout.rows import joined_draws, realized, Row, RowContent, RowDraw
 from rasm.editors.layout.stores import Replacement, Store
 from rasm.records.faults import combined, Outcome
-from rasm.records.fields import label
+from rasm.records.names import label
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -133,14 +133,8 @@ class Section(msgspec.Struct, frozen=True, kw_only=True):
         """Binds one set of header, body and holder callbacks for any panel placement."""
         enable = self.enable.map(lambda member: member.realized(identity, bpy.types.BoolProperty).map(Some)).default_value(Ok(NOTHING))
         store = self.store.map(lambda held: stored(held, identity).map(Some)).default_value(Ok(NOTHING))
-        return combined(
-            partial(self._arrange, identity.identifier(self.key)),
-            enable,
-            store,
-            realized(self.header, identity),
-            realized(self.rows, identity),
-            realized(self.absent, identity),
-            self._holding(identity),
+        return combined(enable, store, realized(self.header, identity), realized(self.rows, identity), realized(self.absent, identity), self._holding(identity)).map(
+            partial(self._arrange, identity.identifier(self.key))
         )
 
     def _holding(self, identity: Identity) -> Outcome[Holders]:
@@ -247,10 +241,8 @@ def stored(store: Store, identity: Identity) -> Outcome[StoreDraws]:
 
     def bound(found: Option[ResolvedMember]) -> Outcome[StoreDraws]:
         return store.attachment.bound(identity).bind(
-            lambda attached: combined(
-                lambda buttons, fields: (partial(placed, attached, found, buttons, None), lambda rows: partial(placed, attached, found, fields, rows)),
-                realized(buttons, identity),
-                realized(field_rows(attached.form, store.attachment.key, store.fields), identity),
+            lambda attached: combined(realized(buttons, identity), realized(field_rows(attached.form, store.attachment.key, store.fields), identity)).map(
+                lambda buttons, fields: (partial(placed, attached, found, buttons, None), lambda rows: partial(placed, attached, found, fields, rows))
             )
         )
 

@@ -12,7 +12,7 @@ from numpy.typing import NDArray
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.resources import Resource
 from rasm.records.faults import Outcome
-from rasm.records.stores import ContentHash
+from rasm.records.hashes import ContentHash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

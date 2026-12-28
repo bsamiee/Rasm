@@ -21,7 +21,7 @@ from rasm.nodes.trees.editing import created, group_set, native
 from rasm.nodes.trees.layout import LOCATION
 from rasm.nodes.trees.links import endpoints, links_of, preserve_links, reconcile_links, SocketAddress
 from rasm.nodes.trees.reconciliation import install_group, valued
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -67,7 +67,7 @@ def inserted(
                 preserve_links(tree, rollback)
                 return reconcile_links(tree, ((source, inlet, False), *consumers), current, lambda _: True, restore=True, handle_dynamic_sockets=True).map(lambda _: None)
 
-            return joined(rewire, socket(node.inputs, group_input, keys.inputs), socket(node.outputs, group_output, keys.outputs))
+            return combined(socket(node.inputs, group_input, keys.inputs), socket(node.outputs, group_output, keys.outputs)).bind(rewire)
 
         def output(lead: bpy.types.Node) -> Outcome[None]:
             if source_output is None:

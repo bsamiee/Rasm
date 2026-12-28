@@ -7,15 +7,15 @@ from types import ModuleType
 import bpy
 from expression import Ok, Option, Some
 import pytest
+from rasm.blender_host.events import UiPump
+from rasm.datablocks.rna.messages import publish_rna
+from rasm.editors.resources.theme import Metrics
 
 from rasm.addons.lifecycle.callbacks import Subscription, Timer
 from rasm.addons.registration.declarations import Registration
-from rasm.blender_host.events import UiPump
 from rasm.blender_host.plugin import BlendFile
-from rasm.datablocks.rna.messages import publish_rna
 from rasm.editors.drawing.canvas import Canvas
 from rasm.editors.drawing.handlers import Overlay, Signal
-from rasm.editors.resources.theme import Metrics
 from rasm.editors.screens.areas import AreaQuery
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled

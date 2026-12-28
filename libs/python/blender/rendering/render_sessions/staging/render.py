@@ -26,7 +26,7 @@ from rasm.compositing.stacks.staging import stack_stages
 from rasm.datablocks.evaluation.depsgraph import SceneSample
 from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.integration import Precision
-from rasm.records.faults import accumulated, Fault, joined, Outcome, paired, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.render_sessions.capture.passes import capture_passes
 from rasm.render_sessions.capture.results import RENDER_ORIGINS
@@ -97,7 +97,7 @@ class _StagedJob:
 
                 return engined(self.staging.sources, engine, lambda: each(staged_entry, targets)).map(lambda _: self.prepared.update({sample.frame: tuple(prepared.values())}))
 
-            return joined(prepare, CameraFrame.of(self.staging.identity, self.staging.scene), reference)
+            return combined(CameraFrame.of(self.staging.identity, self.staging.scene), reference).bind(prepare)
 
         return (
             self
@@ -133,10 +133,10 @@ class _StagedJob:
                         seq.iter(SceneSample(frames[0], subframe).apply)(self.staging.sources)
                         return native(self.staging.identity, scene, call)
 
-                    return paired(
+                    return combined(
                         rollback.enter_context(SceneHandler(handlers=bpy.app.handlers.frame_change_pre, body=self.selected).held(self.staging.identity)),
                         rollback.enter_context(SceneHandler(handlers=bpy.app.handlers.render_post, body=self.inputs.freed).held(self.staging.identity)),
-                    ).bind(framed)
+                    ).outcome.bind(framed)
 
                 def delivered(name: str) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
                     def stage(frame: int) -> Outcome[None]:
@@ -150,7 +150,7 @@ class _StagedJob:
 
                 return engine.bind(delivered)
 
-        return joined(prepared, call.frames(scene), accumulated(Authored.of(entry) for entry in dict.fromkeys(target[0] for target in staged)))
+        return combined(call.frames(scene), accumulated(Authored.of(entry) for entry in dict.fromkeys(target[0] for target in staged))).bind(prepared)
 
 
 class StagedRender(msgspec.Struct, frozen=True, kw_only=True):

@@ -13,7 +13,7 @@ from rasm.rasters.geometry.frames import Raster, Region
 from rasm.rasters.sampling import noise
 from rasm.rasters.sampling.integration import footprint, integrated, Population, Precision, transmitted
 from rasm.rasters.sampling.noise import blue_noise_tile, ranks, rng, SEED_BOUND, Specks, stream, uniforms
-from rasm.records.stores import content_hash
+from rasm.records.hashes import content_hash
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

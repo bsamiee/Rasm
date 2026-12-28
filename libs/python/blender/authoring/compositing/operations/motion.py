@@ -8,24 +8,24 @@ from typing import Annotated, Final, Self
 import bpy
 from expression import Ok
 import msgspec
+from rasm.compositing.operations.coordinates import dimensions
+from rasm.nodes.expressions.terms import Expr, math, Scalar, vector, xyz
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.inputs import CompositorOwner, DerivedInputs, entry_values
-from rasm.compositing.operations.coordinates import dimensions
 from rasm.datablocks.animation import curves
 from rasm.datablocks.animation.curves import Animation, Keys
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import id_path, RnaPath, Struct
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.expressions.terms import Expr, math, Scalar, vector, xyz
 from rasm.nodes.interfaces.declarations import InterfacePanel
 from rasm.nodes.interfaces.keys import InterfaceKeys
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.rasters.sampling.noise import SEED_BOUND
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Count, NonNegative
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -121,16 +121,14 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
                 )
 
             return accumulated(
-                joined(
-                    lambda source, path: sampled(source, path, side),
-                    sources[socket.key],
-                    keys.bound(entry, self.key(side, socket.key)).bind(lambda target: id_path(target).to_result_with(lambda: Fault.of(Reason.ABSENT, target, member="value"))),
-                )
+                combined(
+                    sources[socket.key], keys.bound(entry, self.key(side, socket.key)).bind(lambda target: id_path(target).to_result_with(lambda: Fault.of(Reason.ABSENT, target, member="value")))
+                ).bind(lambda source, path: sampled(source, path, side))
                 for socket in self.sockets
                 for side in range(2)
             ).map(lambda channels: tuple(channel for held in channels for channel in held))
 
-        return joined(baked, lengths, InterfaceKeys.of_owner(entry, identity.manifest.id)) if self.sockets else lengths.map(lambda _: ())
+        return combined(lengths, InterfaceKeys.of_owner(entry, identity.manifest.id)).bind(baked) if self.sockets else lengths.map(lambda _: ())
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

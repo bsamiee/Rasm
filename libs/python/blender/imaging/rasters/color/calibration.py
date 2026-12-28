@@ -11,13 +11,13 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.rasters.errors import RasterReason
 import scipy.linalg
 
 from rasm.rasters.color.colorimetry import Rgb, xyz_to_oklab
 from rasm.rasters.color.processors import basis, called, matrix, space_processor, Stops, WorkingSpace
-from rasm.rasters.errors import RasterReason
-from rasm.records.faults import Fault, Outcome, paired, Reason
-from rasm.records.fields import Frozen
+from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.structs import ArrayRecord
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ CEILING: Final = 1.0 / (3 * float(numpy.finfo(numpy.float64).eps))
 type Colors = tuple[Rgb, ...]
 
 
-class CalibrationReport(Frozen, frozen=True, kw_only=True, eq=False):
+class CalibrationReport(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Per-patch Oklab residuals and Euclidean ΔE statistics of a color calibration fit in explicit working space."""
 
     terms: int
@@ -59,7 +59,7 @@ class CalibrationReport(Frozen, frozen=True, kw_only=True, eq=False):
         return basis(config, working).map(measured)
 
 
-class PolynomialCalibration(Frozen, frozen=True, kw_only=True, eq=False):
+class PolynomialCalibration(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Least-squares fit of a Cheung polynomial to reference RGB values."""
 
     terms: int
@@ -160,7 +160,7 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
                 else NOTHING
             ).map(lambda exposure: msgspec.structs.replace(self, exposure=exposure))
 
-        return paired(basis(config, source_space), basis(config, target_space)).map(factored)
+        return combined(basis(config, source_space), basis(config, target_space)).outcome.map(factored)
 
     def evaluate(self, samples: tuple[tuple[Rgb, Rgb], ...], config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[CalibrationReport]:
         """Evaluates per-patch Oklab residuals of this 3x3 calibration against `(measured, reference)` pairs in `working`."""

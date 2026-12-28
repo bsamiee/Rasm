@@ -8,6 +8,9 @@ from pathlib import Path
 import bpy
 from expression import NOTHING, Option, option, Some
 import numpy
+from rasm.nodes.expressions.terms import Expr, mixed, Term
+from rasm.scene_editing.worlds.atmosphere import SKY, Sky, SKY_DEFAULT, SKY_FIELDS
+from rasm.scene_editing.worlds.backdrops import active_slots, Backdrop, BackdropSource, Environment, RaySlot
 
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.references import IdName
@@ -17,11 +20,8 @@ from rasm.datablocks.rna.values import Value
 from rasm.lighting.solar import SunPosition
 from rasm.nodes.controls.images import Loaded
 from rasm.nodes.expressions.lowering import lower_expressions
-from rasm.nodes.expressions.terms import Expr, mixed, Term
 from rasm.nodes.graphs.topology import Graph
 from rasm.records.faults import Outcome
-from rasm.scene_editing.worlds.atmosphere import SKY, Sky, SKY_DEFAULT, SKY_FIELDS
-from rasm.scene_editing.worlds.backdrops import active_slots, Backdrop, BackdropSource, Environment, RaySlot
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

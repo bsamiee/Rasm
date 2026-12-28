@@ -15,7 +15,7 @@ import OpenImageIO
 
 from rasm.rasters.files.buffers import Coded, Coding, Depth
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import Case
+from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

@@ -7,15 +7,15 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.editors.drawing.canvas import Canvas
 from rasm.editors.drawing.fonts import Align, FontStyle
 from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.resources.theme import display_color, Metrics, Spacing
+from rasm.render_sessions.thumbnails.settings import NODE_PREVIEWS, NodePreviews, Position
+
+from rasm.addons.lifecycle.identity import Identity
+from rasm.editors.drawing.canvas import Canvas
 from rasm.records.faults import Outcome
 from rasm.render_sessions.thumbnails.cache import Cell, NODE_STATES, NODE_TEXTURES
-from rasm.render_sessions.thumbnails.settings import NODE_PREVIEWS, NodePreviews, Position
 from rasm.render_sessions.thumbnails.targets import Editor
 
 # --- [TYPES] ----------------------------------------------------------------------------

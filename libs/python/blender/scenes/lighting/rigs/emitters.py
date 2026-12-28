@@ -6,10 +6,11 @@ import sys
 from typing import Annotated
 
 import msgspec
+from rasm.rasters.geometry.units import Bearing, Inclination
 
 from rasm.rasters.color.colorimetry import Rgb
-from rasm.rasters.geometry.units import Bearing, Inclination
-from rasm.records.fields import Case, Finite, Positive, Unit
+from rasm.records.fields import Finite, Positive, Unit
+from rasm.records.structs import Case
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

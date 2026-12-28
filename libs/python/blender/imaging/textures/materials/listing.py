@@ -18,7 +18,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.fields import Case
+from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

@@ -10,11 +10,14 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
-
-from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import emission_plane
 from rasm.blender_host.pixels import assert_pixels_close
+from rasm.editors.resources.theme import Metrics
+from rasm.rasters.errors import RasterReason
+from rasm.testing.arrays import uniform_rgba
+
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.plugin import CallOp, Installed
 from rasm.blender_host.sampling import EffectPlacement, PreviewSampler
 from rasm.compositing.effects.entries import Enabled
@@ -23,18 +26,15 @@ from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.blending import blended
 from rasm.datablocks.ids.references import Handle
 from rasm.editors.drawing.handlers import Signal
-from rasm.editors.resources.theme import Metrics
 from rasm.editors.screens.areas import AreaQuery
 from rasm.image_data.color.views import viewed
 from rasm.rasters.color.calibration import Calibration
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.color.colorimetry import Rgb
-from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Reason
 from rasm.render_sessions.calibration.luts import selected
 from rasm.render_sessions.execution.render import RenderCall
-from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import raised, refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

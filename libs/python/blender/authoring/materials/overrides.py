@@ -11,6 +11,8 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 import msgspec
+from rasm.materials.surfaces.closures import bsdf
+from rasm.nodes.expressions.terms import Expr, Term
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.datablocks.errors import HostReason
@@ -20,14 +22,14 @@ from rasm.datablocks.ids.scopes import Scenes
 from rasm.datablocks.snapshots.assignments import Applied
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import Stored
-from rasm.materials.surfaces.closures import bsdf
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.materials.texture_maps.sampling import image_texture
 from rasm.materials.texture_maps.sets import Textured
-from rasm.nodes.expressions.terms import Expr, Term
 from rasm.nodes.trees.editing import emptied, tree_of
-from rasm.records.faults import accumulated, Fault, joined, Outcome
-from rasm.records.fields import Case, label, NonNegative, Unit
+from rasm.records.faults import accumulated, combined, Fault, Outcome
+from rasm.records.fields import NonNegative, Unit
+from rasm.records.names import label
+from rasm.records.structs import Case
 from rasm.scene_editing.objects.selection import targets
 from rasm.scene_editing.objects.state import ObjectState
 
@@ -137,10 +139,8 @@ def stored(identity: Identity) -> Stored[ShadingSetup]:
 
 def referenced(scene: bpy.types.Scene, context: bpy.types.Context) -> Outcome[tuple[Applied, ...]]:
     """Enables rest position attribute on every scene object."""
-    return joined(
-        lambda reconcile, pairs: accumulated(starmap(reconcile, pairs)),
-        ObjectState(values=Some(Snapshot.of(bpy.types.Object, {("add_rest_position_attribute",): True}))).prepared(),
-        targets(Scenes(names=(scene.name,)), context),
+    return combined(ObjectState(values=Some(Snapshot.of(bpy.types.Object, {("add_rest_position_attribute",): True}))).prepared(), targets(Scenes(names=(scene.name,)), context)).bind(
+        lambda reconcile, pairs: accumulated(starmap(reconcile, pairs))
     )
 
 

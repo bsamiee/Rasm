@@ -37,7 +37,7 @@ def targets(scope: Scope, context: bpy.types.Context) -> Outcome[tuple[tuple[bpy
         case Scenes(names=names) | ViewLayers(scenes=names):
             return ViewLayers(scenes=names).owners(context).map(reaching)
         case Selection() | Objects():
-            return combined(lambda owners, view_layer: tuple((item, (view_layer,)) for item in owners), scope.owners(context), rooted(bpy.types.ViewLayer, context))
+            return combined(scope.owners(context), rooted(bpy.types.ViewLayer, context)).map(lambda owners, view_layer: tuple((item, (view_layer,)) for item in owners))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

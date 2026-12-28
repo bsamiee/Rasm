@@ -14,7 +14,7 @@ import msgspec
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.evaluation.transforms import matrix_rows
 from rasm.rasters.geometry.frames import Region
-from rasm.records.faults import Fault, joined, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -75,11 +75,10 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def for_render(cls, depsgraph: bpy.types.Depsgraph, engine: bpy.types.RenderEngine, /) -> Outcome[Self]:
         """Resolves the full-frame projection of the render engine's active view."""
-        return joined(
-            lambda camera, scene: cls.for_scene(camera, scene, depsgraph, engine=engine),
+        return combined(
             option.of_optional(engine.camera_override).to_result_with(partial(Fault.of, Reason.ABSENT, engine, member="camera_override")),
             option.of_optional(depsgraph.scene_eval).to_result_with(partial(Fault.of, Reason.ABSENT, depsgraph, member="scene_eval")),
-        )
+        ).bind(lambda camera, scene: cls.for_scene(camera, scene, depsgraph, engine=engine))
 
     @classmethod
     def for_view(cls, view: bpy.types.RegionView3D, /) -> Outcome[Self]:

@@ -42,7 +42,7 @@ from rasm.nodes.trees.links import endpoints, links_of
 from rasm.nodes.trees.reconciliation import install_group, reconcile_tree
 from rasm.rasters.color.processors import called
 from rasm.rasters.geometry.frames import Raster
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason, typed
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Name
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.render_outputs.view_layers.passes import PassRequest, required
@@ -304,7 +304,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 
             return enabled.default_value(Ok(NOTHING)).bind(evaluated)
 
-        return joined(build, self.checked(identity, source.default_value(scene), entry), layer)
+        return combined(self.checked(identity, source.default_value(scene), entry), layer).bind(build)
 
     def made(
         self,

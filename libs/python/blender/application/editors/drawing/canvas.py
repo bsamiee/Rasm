@@ -13,16 +13,16 @@ import gpu
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from uniseg.graphemecluster import grapheme_cluster_boundaries
-
 from rasm.editors.drawing.controls import Control, RoundedRect
 from rasm.editors.drawing.fonts import Align, FontStyle, typeset
-from rasm.editors.drawing.framebuffer import captured, captured_depth
 from rasm.editors.drawing.image_transfer import ColorTransfer, image_transfer
 from rasm.editors.drawing.programs import pattern, point_program, rounded_program, textured_quad
 from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.drawing.state import Blend, blended, draw_batch, limited_fill, matrices, Polyline, Program, UNCLIPPED
 from rasm.editors.resources.theme import Checker, Color, Metrics, overlaps, shaded_color, Theme, widget_colors
+from uniseg.graphemecluster import grapheme_cluster_boundaries
+
+from rasm.editors.drawing.framebuffer import captured, captured_depth
 from rasm.records.faults import Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------

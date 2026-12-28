@@ -10,6 +10,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
+from rasm.nodes.errors import NodeReason
 
 from rasm.datablocks.errors import attempt, HostReason
 from rasm.datablocks.ids.blocks import copied_block, released, retained, tracked
@@ -18,7 +19,6 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import id_data, RnaPath, Struct
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import sequenced, written
-from rasm.nodes.errors import NodeReason
 from rasm.nodes.graphs.topology import Graph, Link, NodeGroup, ZonePair
 from rasm.nodes.interfaces.collections import matched_items
 from rasm.nodes.interfaces.declarations import Interface
@@ -32,8 +32,8 @@ from rasm.nodes.trees.links import endpoints, preserve_links, reconcile_links, S
 from rasm.nodes.trees.ownership import owned, OwnedNodes
 from rasm.nodes.trees.traversal import predecessors
 from rasm.nodes.trees.writes import applied_changes, recalled, remembered, written_member
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
-from rasm.records.trees import reached
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.traversal import reachable
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -199,7 +199,7 @@ class _Reconciliation:
             return False
         incoming = predecessors(tree)
         frames = {parent for node in tree.nodes if node not in original and node not in selected and (parent := node.parent) is not None and parent in retiring}
-        preserved = frozenset(reached((retiring & artist) | frames, lambda node: tuple(source for source in (*incoming[node], node.parent) if source is not None and source in retiring)))
+        preserved = frozenset(reachable((retiring & artist) | frames, lambda node: tuple(source for source in (*incoming[node], node.parent) if source is not None and source in retiring)))
         gone = retiring - preserved
         self.detached.update(child for node in gone for child in group_tree(node).to_list())
         self.retired.extend(partial(node.__delitem__, self.namespace) for node in tree.nodes if node in preserved)
@@ -218,8 +218,8 @@ class _Reconciliation:
             return inventory[source], outlet.identifier, inventory[target], inlet.identifier
 
         def resolve(link: Link) -> Outcome[tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bool | None]]:
-            return combined(
-                lambda source, target: (source, target, link.muted), keyed.socket(link.source.node, link.source.socket, output=True), keyed.socket(link.target.node, link.target.socket, output=False)
+            return combined(keyed.socket(link.source.node, link.source.socket, output=True), keyed.socket(link.target.node, link.target.socket, output=False)).map(
+                lambda source, target: (source, target, link.muted)
             )
 
         def apply(rows: tuple[tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bool | None], ...]) -> Outcome[tuple[frozenset[bpy.types.Node], bool]]:
@@ -333,7 +333,7 @@ def _pair(pair: ZonePair, keyed: OwnedNodes, rollback: ExitStack, /) -> Outcome[
         refused = partial(Fault.of, HostReason.REFUSED, pair)
         return catch(source.pair_with_output, exception=RuntimeError)(target).map_error(refused).filter_with(bool, lambda _: Fault.of(Reason.INVALID, pair, member="paired output"))
 
-    return joined(connect, keyed.node(pair.input_key), keyed.node(pair.output_key))
+    return combined(keyed.node(pair.input_key), keyed.node(pair.output_key)).bind(connect)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

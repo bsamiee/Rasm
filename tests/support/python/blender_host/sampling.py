@@ -11,11 +11,11 @@ import bpy
 from expression import Some
 import numpy
 from numpy.typing import NDArray
+from rasm.blender_host.bench.scenes import passthrough_sockets
+from rasm.blender_host.telemetry import record_pre_teardown_peak
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Registration
-from rasm.blender_host.bench.scenes import passthrough_sockets
-from rasm.blender_host.telemetry import record_pre_teardown_peak
 from rasm.compositing.effects.entries import added_entry
 from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.installation import CompositorEffect

@@ -6,6 +6,9 @@ import bpy
 from expression import Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
+from rasm.nodes.expressions.choices import switched
+from rasm.nodes.expressions.terms import Expr, math, vector, xyz
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.color import grading, transforms
@@ -19,11 +22,8 @@ from rasm.compositing.operations.masks import luminance
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.paths import Struct
 from rasm.editors.layout.rows import RowDraw
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.terms import Expr, math, vector, xyz
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.records.faults import Outcome
 

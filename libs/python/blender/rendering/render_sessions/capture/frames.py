@@ -22,7 +22,7 @@ from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Layer, Multilayer
 from rasm.rasters.geometry.lenses import Optics
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.stores import ContentHash
+from rasm.records.hashes import ContentHash
 from rasm.render_outputs.files.receipts import Written
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -203,7 +203,7 @@ def combined_channels(available: tuple[str, ...]) -> tuple[str, ...]:
     return "R", "G", "B", *(channel for channel in available if channel == "A")
 
 
-def combined(path: str, config: PyOpenColorIO.Config, layer: Option[str] = NOTHING, *, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
+def combined_pass(path: str, config: PyOpenColorIO.Config, layer: Option[str] = NOTHING, *, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
     """Reads associated Combined RGBA and requires a view when the selected layer is multiview."""
     return Multilayer.read(Path(path)).bind(lambda file: combined_part(file, config, layer=layer, view=view))
 
@@ -232,4 +232,4 @@ def combined_part(file: Multilayer, config: PyOpenColorIO.Config, *, layer: Opti
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CanonicalCapture", "CompletedRender", "Consume", "FrameCapture", "RenderSource", "combined", "combined_part"]
+__all__ = ["CanonicalCapture", "CompletedRender", "Consume", "FrameCapture", "RenderSource", "combined_part", "combined_pass"]

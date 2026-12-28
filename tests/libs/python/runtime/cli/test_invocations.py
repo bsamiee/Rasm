@@ -14,12 +14,12 @@ from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.trace import StatusCode
 from platformdirs import PlatformDirs, PlatformDirsABC
 import pytest
+from rasm.cli.settings import Folder, Settings
+from rasm.telemetry.settings import LogSettings
 import sysexits
 
 from rasm.cli.invocations import invoked
-from rasm.cli.settings import Folder, Settings
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.telemetry.settings import LogSettings
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

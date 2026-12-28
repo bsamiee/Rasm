@@ -7,10 +7,10 @@ import sys
 import msgspec
 import numpy
 import pytest
+from rasm.testing.shaders import material_library
 
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
-from rasm.testing.shaders import material_library
 from rasm.textures.materials.library import MaterialFailure, MaterialLibrary
 from rasm.textures.materials.listing import Image, Listing, Varying
 

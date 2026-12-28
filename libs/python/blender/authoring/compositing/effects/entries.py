@@ -11,6 +11,8 @@ from expression import NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
+from rasm.nodes.expressions.placement import group_input
+from rasm.nodes.expressions.terms import Expr
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.resources import Resource
@@ -23,12 +25,10 @@ from rasm.datablocks.operators import called
 from rasm.datablocks.rna.conditions import Condition, Setting
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import written
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.trees.reconciliation import install_group
-from rasm.records.faults import accumulated, Fault, Outcome, paired
+from rasm.records.faults import accumulated, combined, Fault, Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -107,8 +107,8 @@ def added_entry(
     created = catch(scene.compositor_effects.new, exception=RuntimeError)(name.default_value(group.name)).map_error(partial(Fault.of, HostReason.REFUSED, scene.compositor_effects))
     return tracked(scope, scene.compositor_effects.remove, created).bind(
         lambda entry: (
-            paired(written(entry, ("node_group",), group), Enabled.applied(entry, enables))
-            .bind(lambda _: at.map(lambda index: relocated(scene, entry, index)).default_value(Ok(False)))
+            combined(written(entry, ("node_group",), group), Enabled.applied(entry, enables))
+            .bind(lambda *_: at.map(lambda index: relocated(scene, entry, index)).default_value(Ok(False)))
             .map(lambda _: entry)
         )
     )

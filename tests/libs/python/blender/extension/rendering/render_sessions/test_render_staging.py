@@ -10,13 +10,13 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import pytest
+from rasm.blender_host.bench.scenes import emission_plane
+from rasm.blender_host.pixels import assert_pixels_close, read_exr
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty
 from rasm.addons.commands.results import Done
 from rasm.addons.settings.attachments import Attachment
-from rasm.blender_host.bench.scenes import emission_plane
-from rasm.blender_host.pixels import assert_pixels_close, read_exr
 from rasm.blender_host.plugin import CallOp, Registered
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.order import Phase

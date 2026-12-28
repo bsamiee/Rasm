@@ -13,6 +13,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.render_sessions.execution.sample_counts import ENGINE_SAMPLES
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
@@ -30,11 +31,10 @@ from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color.processors import space_processor, WorkingSpace
 from rasm.rasters.files.buffers import applied
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_outputs.framing.regions import RESOLUTION
 from rasm.render_sessions.capture.results import intermediate, RENDER_ORIGINS
 from rasm.render_sessions.execution.render import native, Render, RenderCall
-from rasm.render_sessions.execution.sample_counts import ENGINE_SAMPLES
 from rasm.render_sessions.previews.capture import capture, Readback
 from rasm.render_sessions.previews.compositor import compose_preview, RoutedEntry, Staging
 from rasm.render_sessions.previews.lighting import PreviewLighting, White
@@ -87,7 +87,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 },
             )
 
-        return combined(effective, captured, previewed)
+        return combined(captured, previewed).map(effective)
 
     @contextmanager
     def staged(self, identity: Identity, staging: Staging) -> Generator[Outcome[bpy.types.Scene]]:
@@ -130,14 +130,14 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 case CameraPose() as pose:
                     lens, transform = CAMERAS.get((pose, staging.source.render.engine), CAMERAS[pose, None])
                     clips = {(name,): Descriptor.of(bpy.types.Camera, (name,), bpy.types.FloatProperty).prop.default for name in ("clip_start", "clip_end")}
-                    return paired(assigned(data, {**clips, **lens}), assigned(camera, transform)).map(lambda _: None)
+                    return combined(assigned(data, {**clips, **lens}), assigned(camera, transform)).map(lambda *_: None)
                 case bpy.types.Object(data=bpy.types.Camera()):
                     return Ok(None)
                 case bpy.types.Object() as subject:
                     rotation = Vector((-0.55, 0.8, -0.5)).to_track_quat("-Z", "Y").to_euler()
                     with bpy.context.temp_override(scene=scene):
-                        return paired(assigned(data, {("type",): "ORTHO"}), assigned(camera, {("rotation_euler",): (rotation.x, rotation.y, rotation.z)})).bind(
-                            lambda _: framed(camera, bound_corners((subject,), graph := bpy.context.evaluated_depsgraph_get()).astype(numpy.float32), graph)
+                        return combined(assigned(data, {("type",): "ORTHO"}), assigned(camera, {("rotation_euler",): (rotation.x, rotation.y, rotation.z)})).bind(
+                            lambda *_: framed(camera, bound_corners((subject,), graph := bpy.context.evaluated_depsgraph_get()).astype(numpy.float32), graph)
                         )
 
         def environment(scene: bpy.types.Scene) -> Outcome[None]:
@@ -164,9 +164,9 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             )
 
             return (
-                paired(linked, staging.surface.map(lambda shape: surfaced(scene, shape)).default_value(Ok(None)))
-                .bind(lambda _: written(scene, ("camera",), selected))
-                .bind(lambda _: paired(lit(*light), aimed(scene, camera, lens), environment(scene)))
+                combined(linked, staging.surface.map(lambda shape: surfaced(scene, shape)).default_value(Ok(None)))
+                .bind(lambda *_: written(scene, ("camera",), selected))
+                .bind(lambda _: combined(lit(*light), aimed(scene, camera, lens), environment(scene)).outcome)
                 .bind(lambda _: compose_preview(identity, staging, scene, release, image_owner=self.image, input_key=self.input_group.key))
                 .map(lambda _: scene)
             )
@@ -195,9 +195,9 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 ("render", "pixel_aspect_y"): max(1.0, 1.0 / aspect),
             }
             return (
-                paired(assigned(scene, settings), self.engine(source).bind(lambda snapshot: snapshot.apply(scene).outcome))
-                .map(lambda _: (staging.time or SceneSample.of(source)).apply(scene))
-                .bind(lambda _: joined(partial(arranged, scene), CAMERA_OBJECT.placed(identity, scene), SUN_OBJECT.placed(identity, scene)))
+                combined(assigned(scene, settings), self.engine(source).bind(lambda snapshot: snapshot.apply(scene).outcome))
+                .map(lambda *_: (staging.time or SceneSample.of(source)).apply(scene))
+                .bind(lambda _: combined(CAMERA_OBJECT.placed(identity, scene), SUN_OBJECT.placed(identity, scene)).bind(partial(arranged, scene)))
             )
 
         with release:
@@ -245,10 +245,8 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 return sampled(pixels)
             case _:
                 config, host = PyOpenColorIO.GetCurrentConfig(), bpy.data.colorspace.working_space
-                return joined(
-                    lambda forward, reverse: sampled(pixels if forward.isNoOp() else applied(forward, pixels)).map(lambda plane: plane if reverse.isNoOp() else applied(reverse, plane)),
-                    space_processor(config, working, host),
-                    space_processor(config, host, working),
+                return combined(space_processor(config, working, host), space_processor(config, host, working)).bind(
+                    lambda forward, reverse: sampled(pixels if forward.isNoOp() else applied(forward, pixels)).map(lambda plane: plane if reverse.isNoOp() else applied(reverse, plane))
                 )
 
     # --- [REGISTRATION]

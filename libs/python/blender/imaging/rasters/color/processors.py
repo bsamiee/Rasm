@@ -13,14 +13,14 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.rasters.color.identifiers import interop_space, named_space
+from rasm.rasters.errors import RasterReason
 from scipy.interpolate import make_interp_spline
 from scipy.linalg import block_diag
 
 from rasm.rasters.color.colorimetry import coordinates
-from rasm.rasters.color.identifiers import interop_space, named_space
-from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import applied
-from rasm.records.faults import Fault, Outcome, paired, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Name
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -104,8 +104,8 @@ def bracketed(
     config: PyOpenColorIO.Config, target: WorkingSpace | str, operation: PyOpenColorIO.Transform, *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR
 ) -> Outcome[PyOpenColorIO.GroupTransform]:
     """Returns `operation` run in `target` bracketed by conversions from and back to `working`."""
-    return paired(color_space(config, working).map(PyOpenColorIO.ColorSpace.getName), color_space(config, target).map(PyOpenColorIO.ColorSpace.getName)).map(
-        lambda names: PyOpenColorIO.GroupTransform([PyOpenColorIO.ColorSpaceTransform(src=names[0], dst=names[1]), operation, PyOpenColorIO.ColorSpaceTransform(src=names[1], dst=names[0])])
+    return combined(color_space(config, working).map(PyOpenColorIO.ColorSpace.getName), color_space(config, target).map(PyOpenColorIO.ColorSpace.getName)).map(
+        lambda outside, inside: PyOpenColorIO.GroupTransform([PyOpenColorIO.ColorSpaceTransform(src=outside, dst=inside), operation, PyOpenColorIO.ColorSpaceTransform(src=inside, dst=outside)])
     )
 
 
@@ -191,8 +191,8 @@ def space_processor(config: PyOpenColorIO.Config, source: WorkingSpace | str, ta
     """Compiles a conversion between colorspaces with the supplied context."""
     active = config.getCurrentContext() if context is None else context
     return (
-        paired(color_space(config, source, context=active), color_space(config, target, context=active))
-        .bind(lambda spaces: called(config.getProcessor, (source, target), active, *spaces))
+        combined(color_space(config, source, context=active), color_space(config, target, context=active))
+        .bind(partial(called, config.getProcessor, (source, target), active))
         .map(PyOpenColorIO.Processor.getDefaultCPUProcessor)
     )
 

@@ -5,9 +5,9 @@ from functools import partial
 from operator import eq
 
 import bpy
+from rasm.editors.drawing.charts import Chart
 
 from rasm.datablocks.rna.paths import root_in
-from rasm.editors.drawing.charts import Chart
 from rasm.editors.drawing.handlers import Signal
 from rasm.editors.screens.areas import AreaQuery, AreaRef, Located
 from rasm.records.faults import accumulated, Outcome

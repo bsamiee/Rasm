@@ -10,10 +10,10 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.editors.resources.theme import Checker, Metrics
 
 from rasm.addons.registration.resources import Resource
 from rasm.datablocks.errors import HostReason
-from rasm.editors.resources.theme import Checker, Metrics
 from rasm.editors.screens.regions import redrawn
 from rasm.records.faults import Fault, Outcome
 

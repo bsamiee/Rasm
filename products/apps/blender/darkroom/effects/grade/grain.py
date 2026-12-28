@@ -9,34 +9,34 @@ from expression import Ok, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.compositing.operations.coordinates import PixelGrid
+from rasm.compositing.operations.filters import tiled
+from rasm.nodes.expressions.array_api import EXPRESSIONS
+from rasm.nodes.expressions.choices import equal, where
+from rasm.nodes.expressions.terms import Expr, math, mixed, Term, vector, xyz
+from rasm.nodes.interfaces.ports import Socket
+from rasm.rasters.geometry.arithmetic import gaussian
+from rasm.render_sessions.editors.fields import FilePath
 
 from rasm.compositing.color.transforms import space_item
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import path_key
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
-from rasm.compositing.operations.coordinates import PixelGrid
-from rasm.compositing.operations.filters import tiled
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, origin, SEED
 from rasm.datablocks.ids.ownership import Ownership, Saved
 from rasm.image_data.pixels.conversion import normalized
 from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Generated
-from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.choices import equal, where
-from rasm.nodes.expressions.terms import Expr, math, mixed, Term, vector, xyz
 from rasm.nodes.expressions.textures import MapRange, WhiteNoise
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.color.processors import GRAY
 from rasm.rasters.files.images import read_file
-from rasm.rasters.geometry.arithmetic import gaussian
 from rasm.rasters.sampling.noise import blue_noise_tile, correlated, normal_scores, stream
 from rasm.records.faults import combined, Outcome
-from rasm.records.stores import content_hash, ContentHash
-from rasm.render_sessions.editors.fields import FilePath
+from rasm.records.hashes import content_hash, ContentHash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -143,7 +143,7 @@ class Grain(CompositorRecord, frozen=True, kw_only=True):
         def built(level: Expr, factor: Expr) -> Expr:
             return shell.menu(MEDIUM, cases={FILM.item: filmed(factor, level), SENSOR.item: sensored(level)})
 
-        return combined(built, luminance(shell.config, source), space_item(shell.config, PyOpenColorIO.ROLE_DATA).bind(fielded))
+        return combined(luminance(shell.config, source), space_item(shell.config, PyOpenColorIO.ROLE_DATA).bind(fielded)).map(built)
 
     requested = staticmethod(precise)
 

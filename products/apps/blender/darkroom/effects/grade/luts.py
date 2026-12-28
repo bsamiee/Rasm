@@ -12,6 +12,9 @@ from expression import NOTHING, Ok, Option, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.nodes.expressions.terms import Expr
+from rasm.nodes.interfaces.ports import Socket
+from rasm.render_sessions.editors.fields import FilePath
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.file_browser import Open, Save
@@ -31,17 +34,14 @@ from rasm.datablocks.rna.enums import choices, enum_choices, EnumItem
 from rasm.datablocks.rna.paths import rooted
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.color.views import ColorSpace
-from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.color.lattices import cube_split, Lattice, Rational
 from rasm.rasters.color.processors import bracketed, converted, processor
 from rasm.rasters.files.buffers import located, pixels
 from rasm.rasters.files.luts import corrections, LutFormat
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason, typed
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.render_sessions.calibration.lut_cache import reloaded
 from rasm.render_sessions.calibration.luts import extension, Writing
-from rasm.render_sessions.editors.fields import FilePath
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -160,13 +160,15 @@ def import_cdl(call: Call[Imported]) -> Outcome[Answer]:
         )
 
     entry = rooted(bpy.types.Scene, call.context).bind(lambda scene: cdl.named(call.identity, scene, properties.name))
-    return joined(
-        lambda correction, entry: entered(
-            call.identity, entry, {socket.key: rgb for socket, rgb in zip(SOP, batched(correction.getSOP(), 3, strict=True), strict=True)} | {SATURATION.key: correction.getSat()}
-        ),
-        _file_corrections(call.identity, path).bind(chosen),
-        entry,
-    ).map(lambda changed: Done() if changed else Unchanged(reason=f"{properties.name} holds the chosen correction"))
+    return (
+        combined(_file_corrections(call.identity, path).bind(chosen), entry)
+        .bind(
+            lambda correction, entry: entered(
+                call.identity, entry, {socket.key: rgb for socket, rgb in zip(SOP, batched(correction.getSOP(), 3, strict=True), strict=True)} | {SATURATION.key: correction.getSat()}
+            )
+        )
+        .map(lambda changed: Done() if changed else Unchanged(reason=f"{properties.name} holds the chosen correction"))
+    )
 
 
 def export_cdl(call: Call[Exported]) -> Outcome[Answer]:
@@ -201,7 +203,7 @@ def cdl_transform(values: Mapping[Key, Value]) -> Outcome[PyOpenColorIO.CDLTrans
         slope, offset, power = sop
         return PyOpenColorIO.CDLTransform(slope=slope, offset=offset, power=power, sat=saturation)
 
-    return combined(correction, accumulated(value(values, tuple[float, float, float], socket) for socket in SOP), value(values, float, SATURATION))
+    return combined(accumulated(value(values, tuple[float, float, float], socket) for socket in SOP), value(values, float, SATURATION)).map(correction)
 
 
 # --- [LOOKUPS]

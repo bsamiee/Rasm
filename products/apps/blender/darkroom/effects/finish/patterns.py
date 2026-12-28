@@ -11,28 +11,28 @@ from expression import Ok, Some
 import msgspec
 import numpy
 import PyOpenColorIO
+from rasm.compositing.operations.coordinates import dimensions, PixelGrid, shorter, uv_mapped
+from rasm.compositing.operations.filters import block_mean, blurred
+from rasm.nodes.expressions.choices import switched, where
+from rasm.nodes.expressions.terms import clamped, Expr, math, mixed, rgba, rotated, Scalar, vector, xyz
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.compositing.color.transforms import hsy, with_alpha
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import path_key
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
-from rasm.compositing.operations.coordinates import dimensions, PixelGrid, shorter, uv_mapped
-from rasm.compositing.operations.filters import block_mean, blurred
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, origin, SEED
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.controls.ramps import Ramp
-from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.terms import clamped, Expr, math, mixed, rgba, rotated, Scalar, vector, xyz
 from rasm.nodes.expressions.textures import MapRange, Noise, Voronoi, WhiteNoise
 from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.rasters.sampling.noise import stream
-from rasm.records.faults import joined, Outcome
+from rasm.records.faults import combined, Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -196,11 +196,11 @@ class Palette(CompositorRecord, frozen=True, kw_only=True):
             return switched(shell.input(GRADIENT), posterized, ramp)
 
         forward = PyOpenColorIO.TRANSFORM_DIR_FORWARD
-        return joined(
-            lambda source_hsy, rounded_hsy: hsy(shell.config, PyOpenColorIO.TRANSFORM_DIR_INVERSE, rgba(source_hsy["Red"], rounded_hsy["Green"], rounded_hsy["Blue"])),
-            hsy(shell.config, forward, source),
-            hsy(shell.config, forward, rounded),
-        ).map(finished)
+        return (
+            combined(hsy(shell.config, forward, source), hsy(shell.config, forward, rounded))
+            .bind(lambda source_hsy, rounded_hsy: hsy(shell.config, PyOpenColorIO.TRANSFORM_DIR_INVERSE, rgba(source_hsy["Red"], rounded_hsy["Green"], rounded_hsy["Blue"])))
+            .map(finished)
+        )
 
 
 class Pattern(CompositorRecord, frozen=True, kw_only=True):

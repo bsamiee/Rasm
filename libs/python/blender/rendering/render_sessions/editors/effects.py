@@ -12,6 +12,8 @@ from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import Block, seq
 import msgspec
 import msgspec.inspect
+from rasm.editors.layout.containers import even, gridded
+from rasm.render_sessions.editors.fields import declared_fields, field_choices, field_form, field_numeric, FieldInfo, FilePath
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.dialogs import Popup
@@ -33,7 +35,6 @@ from rasm.datablocks.rna.enums import choices, EnumItem
 from rasm.datablocks.rna.paths import rna_definition, rooted, Struct
 from rasm.editors.elements.panels import Beside, Panel
 from rasm.editors.layout.buttons import operator_button
-from rasm.editors.layout.containers import even, gridded
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.lists.items import ItemList
 from rasm.editors.layout.members import Member
@@ -46,8 +47,7 @@ from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.interfaces.sockets import interface_sockets
 from rasm.nodes.trees.ownership import owned
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.fields import amended
-from rasm.render_sessions.editors.fields import declared_fields, field_choices, field_form, field_numeric, FieldInfo, FilePath
+from rasm.records.lenses import Lens
 from rasm.render_sessions.editors.viewers import Viewers
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -175,7 +175,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     subject = ".".join((type(record).__name__, *field.names))
                     try:
                         decoded = msgspec.convert(val, field.annotation)
-                        updated = amended(object, record, field.lens, lambda _: decoded)
+                        updated = Lens(field.lens).modify(object, record, lambda _: decoded)
                     except (ValueError, TypeError) as error:
                         return Error(Fault.of(Reason.INVALID, subject, error))
                     return updated.to_result_with(partial(Fault.of, Reason.ABSENT, subject))

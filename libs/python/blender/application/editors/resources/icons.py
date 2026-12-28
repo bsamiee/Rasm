@@ -13,6 +13,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.editors.resources.theme import Color, display_color, Metrics, Theme
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Tier
@@ -21,7 +22,6 @@ from rasm.addons.registration.resources import Resource
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.rna.paths import rna_definition
 from rasm.editors.resources.previews import filled_u8
-from rasm.editors.resources.theme import Color, display_color, Metrics, Theme
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 if TYPE_CHECKING:

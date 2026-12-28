@@ -13,7 +13,7 @@ import msgspec
 
 from rasm.datablocks.ids.references import Handle
 from rasm.records.faults import Outcome
-from rasm.records.stores import files_copied
+from rasm.records.files import copy_files
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -114,7 +114,7 @@ def referenced(
     """Resolves a Blender export reference and copies its source when requested."""
     copies: set[tuple[str, str]] = set()
     path = path_reference(filepath, bpy.path.abspath("//"), str(destination), mode=mode, copy_subdir=copy_subdir, copy_set=copies, library=library)
-    return files_copied((Path(source), Path(target)) for source, target in copies).map(lambda _: path)
+    return copy_files((Path(source), Path(target)) for source, target in copies).map(lambda _: path)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

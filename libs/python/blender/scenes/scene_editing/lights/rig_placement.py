@@ -16,7 +16,7 @@ from rasm.datablocks.rna.enums import choices
 from rasm.datablocks.rna.paths import rooted
 from rasm.datablocks.rna.values import converted_value
 from rasm.editors.screens.areas import AreaQuery, Located
-from rasm.records.faults import Fault, joined, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Positive
 from rasm.scene_editing.objects.geometry import bound_corners
 
@@ -133,7 +133,7 @@ def rig_frame(
             radius = float(numpy.linalg.norm(numpy.abs(bounds - center[:]).max(axis=0)))
             return converted_value(radius, Positive, f"{target!r}.bound_box {bounds.tolist()}").map(lambda held: (Matrix.LocRotScale(center[:], orientation, None).freeze(), held))
 
-        return joined(placed, centered(bounds, evaluated, world), axes(world, depsgraph))
+        return combined(centered(bounds, evaluated, world), axes(world, depsgraph)).bind(placed)
 
     return evaluated_depsgraph(layer).bind(ready)
 

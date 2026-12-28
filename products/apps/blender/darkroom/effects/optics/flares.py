@@ -10,36 +10,36 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok, Option, Some
 import msgspec
+from rasm.compositing.operations.coordinates import dimensions
+from rasm.compositing.operations.filters import glare, highlight, HIGHLIGHTS
+from rasm.compositing.operations.optics import Sighted
+from rasm.compositing.operations.shapes import coverage
+from rasm.nodes.expressions.array_api import EXPRESSIONS
+from rasm.nodes.expressions.choices import switched
+from rasm.nodes.expressions.regions import repeat_zone
+from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, vector, xyz
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import captured, chosen, entry_input, path_key, valued
 from rasm.compositing.effects.installation import CompositorEffect, depth_precise
 from rasm.compositing.effects.records import CompositorRecord
-from rasm.compositing.operations.coordinates import dimensions
 from rasm.compositing.operations.emission import Emission, emission, emitted, emitter, Gradient, Tint
-from rasm.compositing.operations.filters import glare, highlight, HIGHLIGHTS
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, hashed, SEED
-from rasm.compositing.operations.optics import Sighted
 from rasm.compositing.operations.procedural import bases, Basis, Perlin, textured
-from rasm.compositing.operations.shapes import coverage
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.conditions import Present
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.controls.ramps import Ramp, Stop
-from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.regions import repeat_zone
-from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, vector, xyz
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.rasters.geometry.apertures import Aperture
 from rasm.rasters.geometry.lenses import fringed
 from rasm.rasters.sampling.noise import stream
-from rasm.records.faults import accumulated, combined, Outcome, paired
+from rasm.records.faults import accumulated, combined, Outcome
 from rasm.render_outputs.view_layers.passes import PassRequest
 from rasm.scene_editing.cameras.settings import camera_type
 
@@ -221,7 +221,7 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
             return mixed(1.0, shell.color, vector("SCALE", total, visible), blend="ADD")
 
         ghosts = emitter(shell, GHOSTS.panel(LIGHT), self.ghosts_emission).map(lambda evaluate: repeat_zone(self.count, xyz(), partial(reflected, evaluate), key=Some(GHOSTS.key)))
-        return combined(summed, accumulated(starmap(lit, sections)), ghosts)
+        return combined(accumulated(starmap(lit, sections)), ghosts).map(summed)
 
     requested = staticmethod(depth_precise)
 
@@ -245,15 +245,20 @@ def source_checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy
             case Kind.FRAME_POSITION:
                 return Ok(None)
             case Kind.OBJECT:
-                return paired(
+                return combined(
                     entry_input(identity, held, SOURCE, BOUND).bind(
                         lambda socket: Descriptor.resolve(socket, ("value",), bpy.types.PointerProperty).bind(lambda descriptor: Present(descriptor=descriptor).check(bpy.context, Some(socket)))
                     ),
                     camera_type(*(("PERSP",) if reading is Reading.DIRECTION else ("PERSP", "ORTHO"))).check(bpy.context, Some(scene)),
-                ).map(lambda _: None)
+                ).map(lambda *_: None)
 
     def read(held: bpy.types.SceneCompositorEffect) -> Outcome[None]:
-        return captured(identity, held).map(valued).bind(lambda values: paired(chosen(values, Kind, SOURCE, KIND), chosen(values, Reading, SOURCE, READING))).bind(lambda pair: bound(held, *pair))
+        return (
+            captured(identity, held)
+            .map(valued)
+            .bind(lambda values: combined(chosen(values, Kind, SOURCE, KIND), chosen(values, Reading, SOURCE, READING)).outcome)
+            .bind(lambda pair: bound(held, *pair))
+        )
 
     return entry.map(read).default_value(Ok(None))
 

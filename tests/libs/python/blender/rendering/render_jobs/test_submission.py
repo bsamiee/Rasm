@@ -15,9 +15,9 @@ from expression import Ok
 import msgspec
 from opentelemetry.sdk.trace import TracerProvider
 import pytest
+from rasm.render_jobs.errors import JobReason
 
 from rasm.records.faults import Reason
-from rasm.render_jobs.errors import JobReason
 from rasm.render_jobs.queues.control import ControlAddress
 from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import Frames, Job, RENDER_QUEUE_DECODER, RenderQueue

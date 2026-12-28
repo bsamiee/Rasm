@@ -8,13 +8,13 @@ from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 import msgspec.structs
 import PyOpenColorIO
+from rasm.rasters.color.identifiers import named_space
 
 from rasm.datablocks.errors import attempt
 from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing
-from rasm.rasters.color.identifiers import named_space
 from rasm.rasters.color.processors import called, color_space, WorkingSpace
 from rasm.records.faults import Fault, Outcome, Reason
 

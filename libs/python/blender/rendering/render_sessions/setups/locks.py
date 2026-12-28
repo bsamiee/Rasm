@@ -25,8 +25,8 @@ from rasm.datablocks.snapshots.storage import Stored
 from rasm.editors.layout.buttons import operator_button
 from rasm.editors.layout.rows import ConditionalRow, Layout, RowContent, RowDraw
 from rasm.nodes.interfaces.keys import InterfaceKeys
-from rasm.records.faults import Fault, joined, Outcome, Reason
-from rasm.records.fields import label
+from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.names import label
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -80,11 +80,11 @@ class Locking(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def lock_toggle(self, call: Call[LockRequest]) -> Outcome[Done]:
         """Toggles a key's lock on the holder its button drew, in the holder scene's lock store."""
         store, pointer = self.stored(call.identity), call.identity.identifier(self.owner)
-        return joined(
-            lambda owner, path: locked_store(store, owner[0]).bind(lambda locks: store.write(owner[0], locks.toggled(owner[1], path))),
-            held_owner(getattr(call.context, pointer, None)).to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member=pointer)),
-            parsed_path(call.properties.key),
-        ).map(lambda _: Done())
+        return (
+            combined(held_owner(getattr(call.context, pointer, None)).to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member=pointer)), parsed_path(call.properties.key))
+            .bind(lambda owner, path: locked_store(store, owner[0]).bind(lambda locks: store.write(owner[0], locks.toggled(owner[1], path))))
+            .map(lambda _: Done())
+        )
 
     def toggles(self, identity: Identity) -> Toggle:
         """Binds the lock store once into the draw of any key's locked or unlocked toggle on the drawn holder."""

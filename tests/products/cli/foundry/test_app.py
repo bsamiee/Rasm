@@ -6,10 +6,10 @@ from pathlib import Path
 import anyio
 from expression import Error
 import pytest
+from rasm.foundry.cli import app
 import sysexits
 
 from rasm.cli.results import exited
-from rasm.foundry.cli import app
 from rasm.records.faults import Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

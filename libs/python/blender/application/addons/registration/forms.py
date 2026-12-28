@@ -12,15 +12,15 @@ from uuid import NAMESPACE_URL, uuid5
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
+from rasm.datablocks.rna.properties import annotated, group_target, group_targets, replaced_keywords, subclass
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.references import Handle, holder
 from rasm.datablocks.rna.enums import EnumRow
 from rasm.datablocks.rna.paths import rna_definition, Struct
-from rasm.datablocks.rna.properties import annotated, group_target, group_targets, replaced_keywords, subclass
 from rasm.records.faults import Fault, Outcome
-from rasm.records.trees import reached
+from rasm.records.traversal import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -145,7 +145,7 @@ def declaring[G: bpy.types.PropertyGroup](
     identity: Identity, form: type[G], callbacks: Mapping[str, Callbacks[Never]], change: Option[Changed], /, *, scope: str = ""
 ) -> tuple[tuple[type[bpy.types.PropertyGroup], ...], type[G]]:
     """Create the form and nested property groups for one registration without mutating their source classes."""
-    dependencies = {group: tuple(group_targets(group)) for group in reached((form,), group_targets)}
+    dependencies = {group: tuple(group_targets(group)) for group in reachable((form,), group_targets)}
     groups: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = {}
 
     def rebuilt[P: bpy.types.PropertyGroup](group: type[P], bindings: Mapping[str, Callbacks[Never]], /) -> type[P]:

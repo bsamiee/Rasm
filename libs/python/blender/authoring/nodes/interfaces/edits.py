@@ -8,6 +8,7 @@ from types import MappingProxyType
 import bpy
 from expression import Error, Ok, Some
 import msgspec
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.blocks import retained, tracked
@@ -18,11 +19,10 @@ from rasm.datablocks.rna.writes import differing, written
 from rasm.nodes.graphs.content import Edited
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.keys import Address, InterfaceItem, InterfaceKeys
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.sockets import interface_of
 from rasm.nodes.trees.writes import applied_changes, remembered, writable_members
 from rasm.records.faults import accumulated, completed, Fault, Outcome, typed
-from rasm.records.trees import gathered
+from rasm.records.traversal import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -105,7 +105,7 @@ def edited_interface(keys: InterfaceKeys, desired: Interface, rollback: ExitStac
                 live, control = items[row.address], row.control
                 if control is not None and row.address in held and keys.drawn.get(live.identifier) != control.stamp:
                     yield control.drawn(live.type_recast(), rollback).map(lambda _: True)
-            for name, ours in gathered((row.parent, items[row.address]) for row in rows).items():
+            for name, ours in grouped((row.parent, items[row.address]) for row in rows).items():
                 order = sorted((*ours, *(item for item in panels[name].interface_items if item not in ours)), key=_rank)
                 yield from (Ok(_moved(interface, item, panels[name], position, rollback)) for position, item in enumerate(order) if item in ours)
             stored = tuple((row.address, items[row.address].identifier, None if row.control is None else row.control.stamp) for row in rows)

@@ -14,6 +14,13 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.datablocks.rna.properties import annotated
+from rasm.editors.drawing.fonts import Align
+from rasm.editors.drawing.image_transfer import ColorTransfer, image_transfer
+from rasm.editors.drawing.programs import programs
+from rasm.editors.images.render_viewer import render_viewer_image
+from rasm.editors.layout.containers import even
+from rasm.editors.resources.theme import Color, Metrics
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
@@ -30,31 +37,24 @@ from rasm.datablocks.ids.references import Handle
 from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.enums import enum_choices
 from rasm.datablocks.rna.paths import rooted
-from rasm.datablocks.rna.properties import annotated
-from rasm.editors.drawing.fonts import Align
 from rasm.editors.drawing.handlers import Overlay, Signal
-from rasm.editors.drawing.image_transfer import ColorTransfer, image_transfer
-from rasm.editors.drawing.programs import programs
 from rasm.editors.elements.menus import Append
 from rasm.editors.elements.panels import Beside, Panel
 from rasm.editors.images.compare import Mode
-from rasm.editors.images.render_viewer import render_viewer_image
 from rasm.editors.images.views import coverage, draw_masks, image_editor, overlaid, RenderView, RESULT
-from rasm.editors.layout.containers import even
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout, native_row
 from rasm.editors.layout.sections import Section
 from rasm.editors.resources.icons import Icon
 from rasm.editors.resources.textures import image_texture, Texture, uploaded
-from rasm.editors.resources.theme import Color, Metrics
 from rasm.image_data.color.views import working_space
 from rasm.rasters.analysis.metering import ClippedCounts, Samples
 from rasm.rasters.analysis.scopes import Clipping, StopHistogram
 from rasm.rasters.color.viewing import converted_image, DisplayView
 from rasm.rasters.files.buffers import rgba
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import accumulated, combined, joined, Outcome
+from rasm.records.faults import accumulated, combined, Outcome
 from rasm.render_sessions.capture.frames import CompletedRender, Consume
 from rasm.render_sessions.capture.results import active_render_slot, ResultRead
 from rasm.render_sessions.previews.scheduling import PreviewQueue
@@ -185,7 +185,7 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
                 frames = FRAMES[identity]
                 native = {(live.session_uid, slot.name) for item in bpy.data.scenes if (live := item.render_image) is not None for slot in live.render_slots}
                 seq.iter(frames.__delitem__)(frames.keys() - native)
-                raw = joined(decode, completed.source(), completed.source_encoding).to_option().map(lambda source: source.pixels) if completed.raw.is_some() else NOTHING
+                raw = combined(completed.source(), completed.source_encoding).bind(decode).to_option().map(lambda source: source.pixels) if completed.raw.is_some() else NOTHING
                 measured = Samples.of(config, linear.pixels, working=linear.colorspace)
                 frames[key] = CapturedFrame(
                     source=file,
@@ -201,9 +201,9 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
                 PreviewQueue.invalidate(identity, scene=scene)
                 return SIGNAL[identity].fired().map(lambda _: NOTHING)
 
-            return joined(lambda file, encoding: decode(file, encoding).bind(partial(store, file)), completed.read(), completed.encoding)
+            return combined(completed.read(), completed.encoding).bind(lambda file, encoding: decode(file, encoding).bind(partial(store, file)))
 
-        return combined(lambda view, working: partial(kept, view, working), scene_view(identity, scene, reader=effect_chain.stack_editor.view), working_space().space_name(config))
+        return combined(scene_view(identity, scene, reader=effect_chain.stack_editor.view), working_space().space_name(config)).map(lambda view, working: partial(kept, view, working))
 
     @staticmethod
     def read[S](identity: Identity, on: Callable[[Charted], bool], drawn: Callable[[Charted, CapturedFrame], Outcome[Option[S]]]) -> Outcome[Option[S]]:
@@ -358,7 +358,7 @@ def cycle_loupe(call: Call[Empty]) -> Outcome[Answer]:
 charts: Final = FrameCharts()
 scopes: Final = charts.section
 history: Final = HistoryBrowser(
-    icon="SPLIT_VERTICAL", view=lambda identity, scene: combined(DisplayView.exposed, scene_view(identity, scene, reader=effect_chain.stack_editor.view), gain(identity, scene))
+    icon="SPLIT_VERTICAL", view=lambda identity, scene: combined(scene_view(identity, scene, reader=effect_chain.stack_editor.view), gain(identity, scene)).map(DisplayView.exposed)
 )
 rows: Final = (
     charts,

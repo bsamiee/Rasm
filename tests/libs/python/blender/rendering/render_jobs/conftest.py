@@ -82,7 +82,7 @@ import sys
 
 import msgspec
 
-from rasm.records.stores import RecordFile
+from rasm.records.files import RecordFile
 from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.progress import FrameTime, PROGRESS_DECODER
 from rasm.render_jobs.workers.supervision import Run

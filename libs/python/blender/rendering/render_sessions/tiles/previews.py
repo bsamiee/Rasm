@@ -8,6 +8,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 import PyOpenColorIO
+from rasm.editors.resources.theme import Metrics
 
 from rasm.addons.lifecycle.callbacks import DepsgraphHandler, SceneHandler
 from rasm.addons.lifecycle.identity import Identity
@@ -19,12 +20,11 @@ from rasm.datablocks.ids.references import Handle
 from rasm.datablocks.rna.paths import Struct
 from rasm.editors.layout.rows import RowDraw
 from rasm.editors.resources.previews import PreviewKey, PREVIEWS
-from rasm.editors.resources.theme import Metrics
 from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.frames import Raster, Region
-from rasm.records.faults import Faults, joined, Outcome, Reason
-from rasm.records.stores import ContentHash
+from rasm.records.faults import combined, Faults, Outcome, Reason
+from rasm.records.hashes import ContentHash
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.render_sessions.capture.frames import CompletedRender, Consume
 from rasm.render_sessions.capture.results import INTERMEDIATES, ResultRead
@@ -149,7 +149,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
                     .default_value(Ok(None))
                 )
                 outcome = Ok(NOTHING) if all(fault.reason is Reason.ABSENT for fault in faults) else Error(faults)
-                return joined(lambda _cleared, answer: Ok(answer), cleared, outcome)
+                return combined(cleared, outcome).bind(lambda _cleared, answer: Ok(answer))
 
             def proxy(file: ImageFile) -> Outcome[Proxy]:
                 return captured_scene_source(config, file.colorspace).map(

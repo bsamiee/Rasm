@@ -10,10 +10,10 @@ import bpy
 from expression import Error, identity, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
-
-from rasm.addons.commands.operators import Body
 from rasm.addons.input.feedback import FEEDBACK, redraw_status
 from rasm.addons.input.gestures import active_items, Gesture, matches_event, precise, precision_keys, Press, pressed_keys, Travel
+
+from rasm.addons.commands.operators import Body
 from rasm.addons.registration.acquisitions import Tier
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.datablocks.errors import attempt

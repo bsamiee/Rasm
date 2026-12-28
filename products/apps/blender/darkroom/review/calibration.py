@@ -18,7 +18,7 @@ from rasm.datablocks.rna.paths import rooted
 from rasm.editors.elements.panels import Beside, Panel
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.resources.icons import Icons
-from rasm.records.faults import joined, Outcome
+from rasm.records.faults import combined, Outcome
 from rasm.render_sessions.calibration.charts import Calibrated, ChartCalibration
 from rasm.render_sessions.calibration.editing import ChartEditing
 
@@ -45,7 +45,7 @@ def apply_calibration(call: Call[Empty]) -> Outcome[Answer]:
         )
         return applied.map(lambda entry: Done(notes=(*calibration.conditioned(notes.fit), ("INFO", f"Calibrated {entry.name}"))))
 
-    return joined(calibrated, calibration.fitting(call), rooted(bpy.types.Scene, call.context))
+    return combined(calibration.fitting(call), rooted(bpy.types.Scene, call.context)).bind(calibrated)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

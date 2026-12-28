@@ -9,12 +9,12 @@ import bpy
 from expression import Ok
 from msgspec import Struct
 import PyOpenColorIO
+from rasm.materials.exchange.exports.meshes import BoundMeshes
 
 from rasm.image_data.sources.tags import ImageTag
-from rasm.materials.exchange.exports.meshes import BoundMeshes
 from rasm.materials.exchange.exports.networks import ShaderNetwork
 from rasm.nodes.trees.traversal import feeds, nested, SocketOccurrence, upstream
-from rasm.records.trees import reached
+from rasm.records.traversal import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ class SocketSources(Struct, frozen=True):
         def linked(held: SocketOccurrence, /) -> tuple[SocketOccurrence, ...]:
             return self.follow(held) or ()
 
-        return tuple(held for held in reached((state,), linked) if not linked(held))
+        return tuple(held for held in reachable((state,), linked) if not linked(held))
 
     def outputs(self, state: SocketOccurrence, /) -> tuple[SocketOccurrence, ...]:
         """Lists the node outputs a socket reads."""
@@ -97,7 +97,7 @@ def material_source(export_texture: Callable[[bpy.types.Image], str], material: 
         return state.inputs() if linked is None else linked
 
     active, common = (terminals(tree.get_output_node(target)) for target in (OUTPUT_TARGETS.get(engine, "ALL"), "ALL"))
-    nodes = tuple(dict.fromkeys(state.node for state in reached(active.values(), dependencies)))
+    nodes = tuple(dict.fromkeys(state.node for state in reachable(active.values(), dependencies)))
     rebuilt = any(isinstance(node, bpy.types.ShaderNodeBsdfOpenPBR) or (isinstance(node, bpy.types.ShaderNodeBsdfMetallic) and node.fresnel_type == "PHYSICAL_CONDUCTOR") for node in nodes)
     images = dict.fromkeys(node.image for node in nodes if isinstance(node, bpy.types.ShaderNodeTexImage) and node.image is not None)
     assets = {image: asset for image in images if (asset := export_texture(image))} if rebuilt or active.keys() & {"Displacement", "Thickness"} else {}

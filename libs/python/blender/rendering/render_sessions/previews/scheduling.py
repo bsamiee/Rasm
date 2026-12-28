@@ -11,6 +11,7 @@ import bpy
 from expression import Ok
 from expression.collections import seq
 import msgspec
+from rasm.render_sessions.previews.revisions import REVISIONS
 
 from rasm.addons.lifecycle.callbacks import DepsgraphHandler, SceneHandler, Subscription, UnitHandler
 from rasm.addons.lifecycle.identity import Identity
@@ -20,7 +21,6 @@ from rasm.editors.elements.preferences import Preference
 from rasm.records.faults import Outcome
 from rasm.render_sessions.capture.results import INTERMEDIATES
 from rasm.render_sessions.previews.pending import Feed, PENDING, PendingPreviews, PreviewJob
-from rasm.render_sessions.previews.revisions import REVISIONS
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

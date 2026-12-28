@@ -10,16 +10,16 @@ import bpy
 import expression
 from expression import NOTHING, Ok, Option, Some
 import msgspec
+from rasm.datablocks.rna.messages import subscribe_rna
+from rasm.datablocks.rna.properties import annotated, group_targets
 
 from rasm.addons.lifecycle.events import runtime
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Handlers, scoped, Tier, timed
 from rasm.datablocks.errors import attempt
-from rasm.datablocks.rna.messages import subscribe_rna
 from rasm.datablocks.rna.paths import Struct
-from rasm.datablocks.rna.properties import annotated, group_targets
 from rasm.records.faults import Outcome
-from rasm.records.trees import reached
+from rasm.records.traversal import reachable
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -139,7 +139,7 @@ class Subscription(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def group(cls, form: type[bpy.types.PropertyGroup], body: Callable[[], Outcome[None]], /, *, persistent: bool = False) -> tuple[Self, ...]:
         """Observes each declared setting of the registered form and its nested groups once."""
-        return tuple(subscription for group in reached((form,), group_targets) for subscription in cls.on(group, *annotated(group), body=body, persistent=persistent))
+        return tuple(subscription for group in reachable((form,), group_targets) for subscription in cls.on(group, *annotated(group), body=body, persistent=persistent))
 
     @contextmanager
     def held(self, identity: Identity, /) -> Generator[Outcome[None]]:

@@ -20,12 +20,12 @@ import msgspec
 from opentelemetry import trace
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.trace import Status, StatusCode
+from rasm.telemetry.entries import relayed
 
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import Case
+from rasm.records.structs import Case
 from rasm.render_jobs.queues.files import QueueFiles, RunFile
 from rasm.render_jobs.workers.processes import output_lines, reaped, spawned, terminate_child
-from rasm.telemetry.entries import relayed
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

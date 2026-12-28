@@ -27,8 +27,8 @@ from rasm.image_data.sources.generated import acquire_generated, generated_ident
 from rasm.image_data.sources.tags import image_tag, Tag
 from rasm.nodes.graphs.content import NodeSettings, stamped_mark
 from rasm.nodes.trees.writes import applied_changes, written_member
-from rasm.records.faults import Fault, joined, Outcome, paired
-from rasm.records.stores import ContentHash
+from rasm.records.faults import combined, Fault, Outcome
+from rasm.records.hashes import ContentHash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -61,7 +61,7 @@ class Loaded(NodeSettings, frozen=True, kw_only=True):
             return image.filter(lambda held: tag.matches(held, str(self.path)) and (not self.packed or held.packed_file is not None)).is_some()
 
         frames = self.frames.map(lambda want: framed_holder(live).map(lambda user: not differing(user, want.members))).default_value(Ok(True))
-        return paired(frames, image_tag(self.tag).map(shown)).map(all)
+        return combined(frames, image_tag(self.tag).map(shown)).map(lambda framed, tagged: framed and tagged)
 
     @override
     def apply(self, live: bpy.types.Node, namespace: str, scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
@@ -115,7 +115,7 @@ class Generated(NodeSettings, frozen=True, kw_only=True, eq=False):
             stamp = Some(resolved[1]) if image.is_none() else NOTHING
             return written_member(rollback, partial(Ok, live), ("image",), image.to_optional()).bind(lambda _: stamped_mark(namespace, live, stamp))
 
-        return joined(shown, self.identity, self.acquire(namespace, scope=scope))
+        return combined(self.identity, self.acquire(namespace, scope=scope)).bind(shown)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

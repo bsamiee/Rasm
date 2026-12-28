@@ -10,10 +10,10 @@ import gpu
 from mathutils import Matrix
 import numpy
 from numpy.typing import NDArray
-
-from rasm.datablocks.errors import attempt
 from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.drawing.state import balanced, matrices
+
+from rasm.datablocks.errors import attempt
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

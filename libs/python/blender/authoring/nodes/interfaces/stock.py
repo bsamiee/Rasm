@@ -19,7 +19,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.nodes.interfaces.sockets import DATA_TYPES, interface_sockets, socket_at
 from rasm.nodes.trees.editing import created, new_group
 from rasm.nodes.trees.writes import writable_members
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -89,7 +89,7 @@ def stock_spec(stock: StockInput, /) -> StockSpec:
         def read(tree: bpy.types.NodeTree, /) -> Outcome[StockSpec]:
             scratch.callback(bpy.data.node_groups.remove, tree, do_unlink=False)
             target = created(tree, stock.node).bind(lambda node: assigned(node, dict(stock.members)).bind(lambda _: socket_at(node.inputs, stock.input)))
-            return joined(partial(linked, tree), created(tree, bpy.types.NodeGroupInput), target).bind(described)
+            return combined(created(tree, bpy.types.NodeGroupInput), target).bind(partial(linked, tree)).bind(described)
 
         match new_group(kind, ".stock").bind(read):
             case Ok(spec):
