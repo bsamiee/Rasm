@@ -57,26 +57,26 @@ constexpr simulation_air air{.temperature = 293.0F, .density = 1.2F, .oxygen = 0
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 auto done(auto call) -> void {
-    const simulation_error* error = nullptr;
-    const auto status = call(&error);
-    const std::string message = simulation_error_message_read(error);
-    simulation_error_destroy(error);
-    INFO(message);
-    REQUIRE(status == simulation_status_done);
+    void* error = nullptr;
+    const scheduling_status status = call(&error);
+    NSError* const refusal = (__bridge_transfer NSError*)error;
+    INFO([NSString stringWithFormat:@"%@", refusal].UTF8String);
+    REQUIRE(status == scheduling_status_done);
 }
 
 template <typename Made, auto Destroy>
 auto made(auto create) -> std::unique_ptr<Made, std::constant_wrapper<Destroy>> {
     Made* value = nullptr;
-    done([&](const simulation_error** error) { return create(&value, error); });
+    done([&](void** error) { return create(&value, error); });
     return std::unique_ptr<Made, std::constant_wrapper<Destroy>>{value};
 }
 
 struct Library {
     test::metal::Compute_harness gpu = checked(test::metal::Compute_harness::open({}));
+    id<MTL4CommandQueue> queue = [gpu.device() newMTL4CommandQueue];
     std::unique_ptr<simulation_library, std::constant_wrapper<simulation_library_destroy>> held = made<simulation_library, simulation_library_destroy>([this](auto value, auto error) {
-        const simulation_shaders shaders{.path = LIBRARY_SHADERS, .bytes = nullptr, .size = 0U};
-        return simulation_library_open(simulation_library_interface_digest(), (__bridge void*)gpu.device(), &scheduling_pace_shared, &shaders, 1U, value, error);
+        const scheduling_shaders shaders{.path = SIMULATION_SHADERS, .bytes = nullptr, .size = 0U};
+        return simulation_library_open(queue, &shaders, 1U, nullptr, value, error);
     });
 
     auto texture(NSUInteger width, NSUInteger height, MTLPixelFormat format, std::span<const std::byte> texels = {}) const -> id<MTLTexture> {
@@ -121,7 +121,7 @@ struct Fluid {
           held{made<simulation_fluid, simulation_fluid_destroy>([&](auto value, auto error) { return simulation_fluid_create(owner.held.get(), &domain, &resolution, &scene, value, error); })} {}
 
     auto at(double time, simulation_field field) const -> std::vector<std::array<float, 4>> {
-        done([&](const simulation_error** error) { return simulation_fluid_advance(held.get(), time, error); });
+        done([&](void** error) { return simulation_fluid_advance(held.get(), time, scheduling_pace_shared, error); });
         return library.get().read((__bridge id<MTLTexture>)simulation_fluid_field_read(held.get(), field));
     }
 };
@@ -246,9 +246,8 @@ TEST_CASE_METHOD(Library, "ripples leave through open sides and stay between clo
     const auto push = checked(gpu.texture(MTLSizeMake(cells, cells, 1U), MTLPixelFormatR32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{drop}), {.volume = true}));
     const auto steepness_after = [&](std::size_t frames, bool pushed) {
         const wave_step step{.domain = pond, .speed = 1.0F, .damping = 0.0F, .shore = 0.1F, .interval = 1.0F / 60.0F};
-        std::ranges::for_each(std::views::indices(frames), [&](std::size_t) {
-            done([&](const simulation_error** error) { return simulation_waves_advance(waves.get(), &step, pushed ? (__bridge void*)push : nullptr, nullptr, nullptr, 0U, error); });
-        });
+        std::ranges::for_each(std::views::indices(frames),
+            [&](std::size_t) { done([&](void** error) { return simulation_waves_advance(waves.get(), &step, pushed ? push : nil, nil, nullptr, 0U, scheduling_pace_shared, error); }); });
         return std::ranges::fold_left(read((__bridge id<MTLTexture>)simulation_waves_surface_read(waves.get())), 0.0, [](double held, const auto& surface) static {
             return held + std::pow(static_cast<double>(surface[1]), 2.0) + std::pow(static_cast<double>(surface[2]), 2.0);
         });
@@ -287,7 +286,7 @@ TEST_CASE_METHOD(Library, "sand falls at the speed its drag balances", "[simulat
     std::ranges::for_each(std::views::indices(200U), [&](std::uint32_t at) {
         particle_step placed = step;
         placed.time = float(at) * step.interval;
-        done([&](const simulation_error** error) { return simulation_particles_advance(particles.get(), &placed, &hopper, at == 0U ? float{grains} : 0.0F, nullptr, error); });
+        done([&](void** error) { return simulation_particles_advance(particles.get(), &placed, &hopper, at == 0U ? float{grains} : 0.0F, nullptr, scheduling_pace_shared, error); });
     });
     REQUIRE(simulation_particles_count_read(particles.get()) == grains);
     const auto falling = test::metal::buffer_span<const particle>((__bridge id<MTLBuffer>)simulation_particles_buffer_read(particles.get()));
@@ -310,8 +309,8 @@ TEST_CASE_METHOD(Library, "a grain sends as much light through a pixel, a disc o
         spark.shape = ball({.x = 5.0F, .y = 5.0F, .z = 5.0F}, 0.01F);
         spark.velocity = {.x = speed, .y = 0.0F, .z = 0.0F};
         const auto grain = made<simulation_particles, simulation_particles_destroy>([&](auto value, auto error) { return simulation_particles_create(held.get(), 1U, value, error); });
-        std::ranges::for_each(
-            std::array{1.0F, 0.0F}, [&](float births) { done([&](const simulation_error** error) { return simulation_particles_advance(grain.get(), &step, &spark, births, nullptr, error); }); });
+        std::ranges::for_each(std::array{1.0F, 0.0F},
+            [&](float births) { done([&](void** error) { return simulation_particles_advance(grain.get(), &step, &spark, births, nullptr, scheduling_pace_shared, error); }); });
         REQUIRE(simulation_particles_count_read(grain.get()) == 1U);
         const auto target = texture(side, side, MTLPixelFormatRGBA32Float);
         simulation_drawing drawing{};
@@ -326,8 +325,8 @@ TEST_CASE_METHOD(Library, "a grain sends as much light through a pixel, a disc o
         drawing.grains.shutter = step.interval;
         drawing.light_cells = 1U;
         drawing.particles = grain.get();
-        drawing.target = (__bridge void*)target;
-        done([&](const simulation_error** error) { return simulation_draw(held.get(), &drawing, error); });
+        drawing.target = target;
+        done([&](void** error) { return simulation_draw(held.get(), &drawing, scheduling_pace_shared, error); });
         const auto pixels = checked(gpu.read_texture<std::array<float, 4>>(target));
         return std::ranges::fold_left(pixels, 0.0, [](double sum, const auto& pixel) static { return sum + static_cast<double>(pixel[0]); }) / std::pow(static_cast<double>(diameter), 2.0);
     };
@@ -358,8 +357,8 @@ struct Pictures : Library {
         potential.problem.pitch = 1.0F;
         potential.problem.channels = 1U;
         potential.cycles = 12U;
-        potential.result = (__bridge void*)result;
-        done([&](const simulation_error** error) { return simulation_potential_solve(held.get(), &potential, error); });
+        potential.result = result;
+        done([&](void** error) { return simulation_potential_solve(held.get(), &potential, scheduling_pace_shared, error); });
         return checked(gpu.read_texture<float>(result));
     }
 
@@ -372,7 +371,7 @@ TEST_CASE_METHOD(Pictures, "a dome over a disc is the paraboloid of its curvatur
     constexpr auto radius = 40.0F;
     const auto beyond = [](float x, float y) static { return std::hypot(x - 65.5F, y - 48.5F); };
     const auto mask = stored(drawn([&](float x, float y) { return std::clamp(0.5F + radius - beyond(x, y), 0.0F, 1.0F); }));
-    const auto dome = solved({.problem = {.load = {-4.0F / (radius * radius), 0.0F, 0.0F, 0.0F}}, .mask = (__bridge void*)mask});
+    const auto dome = solved({.problem = {.load = {-4.0F / (radius * radius), 0.0F, 0.0F, 0.0F}}, .mask = mask});
     CHECK(farthest(dome, drawn([&](float x, float y) { return std::max(1.0F - std::pow(beyond(x, y) / radius, 2.0F), 0.0F); })) < 0.03F);
 }
 
@@ -384,7 +383,7 @@ TEST_CASE_METHOD(Pictures, "a hole filled from another picture keeps its changes
     const auto inside = [](float x, float y) static { return std::abs(x - 70.0F) < 25.0F && std::abs(y - 50.0F) < 30.0F; };
     const auto rim = stored(drawn([&](float x, float y) { return inside(x, y) ? 0.0F : detail(x, y) + ramp(x, y); }));
     const auto mask = stored(drawn([&](float x, float y) { return inside(x, y) ? 1.0F : 0.0F; }));
-    const auto filled = solved({.guide = (__bridge void*)guide, .mask = (__bridge void*)mask, .held = (__bridge void*)rim});
+    const auto filled = solved({.guide = guide, .mask = mask, .held = rim});
     CHECK(farthest(filled, expected) < 0.01F);
 }
 
@@ -399,7 +398,7 @@ TEST_CASE_METHOD(Library, "every point stands once in the span of its own cell",
     const auto placed = checked(gpu.upload(points));
     const auto offsets = checked(gpu.buffer(simulation_neighbors_size_read(&grid)));
     const auto ordered = checked(gpu.buffer(count * sizeof(std::uint32_t)));
-    done([&](const simulation_error** error) { return simulation_neighbors_index(held.get(), (__bridge void*)placed, count, &grid, (__bridge void*)offsets, (__bridge void*)ordered, error); });
+    done([&](void** error) { return simulation_neighbors_index(held.get(), placed, count, &grid, offsets, ordered, scheduling_pace_shared, error); });
     const auto cell_of = [&](std::uint32_t point) {
         const auto axis = [&](std::uint32_t at) { return static_cast<std::uint32_t>(points[3U * point + at] / grid.reach); };
         return std::array{axis(0U), axis(1U), axis(2U)};

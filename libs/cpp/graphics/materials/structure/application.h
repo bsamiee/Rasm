@@ -113,7 +113,7 @@ static inline auto shape_stipple(const Dual<2> standard, const float peaking) ->
     return peaking == 0.0F ? standard : standard.mapped((level - 1.0F) / peaking, level, peaking * level);
 }
 
-inline auto material_application::marked(const Strand_guide along, const float leveling, const uint key) const -> Application_sample {
+[[gnu::always_inline]] inline auto material_application::marked(const Strand_guide along, const float leveling, const uint key) const -> Application_sample {
     const auto dabbed = [&] {
         const Surface_location run = along.location();
         const float scale = metal::max(safe_div(leveling, run.footprint()), 1.0F);
@@ -130,7 +130,7 @@ inline auto material_application::marked(const Strand_guide along, const float l
 
 // --- [PASSES]
 
-inline auto material_application::laid(const Surface_location at, const float leveling, const Dual<2> stray, const Pattern_period period) const -> Application_sample {
+[[gnu::always_inline]] inline auto material_application::laid(const Surface_location at, const float leveling, const Dual<2> stray, const Pattern_period period) const -> Application_sample {
     const auto worked = [&] {
         constexpr uint deepest = 12U;
         constexpr uint2 most(6U, 18U);
@@ -286,7 +286,7 @@ inline auto material_application::laid(const Surface_location at, const float le
     return with<&Application_sample::closed, &Application_sample::tone>(hand, saturate(hand.load * burnish) * hand.cover, 1.0F + darkening * heaviest);
 }
 
-inline auto material_application::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_application::operator()(const Surface_state held) const -> Surface_state {
     const Application_sample hand = laid(held.site, 0.0F, 0.0F, held.period);
     const auto worked = retoned(roughened(held.surface, hand.spread, held.site), hand.tone, hand.closed.value);
     return held.with<&Surface_state::surface, &Surface_state::pores>(worked, held.pores * (1.0F - hand.closed)).raised(hand.rise * hand.cover);

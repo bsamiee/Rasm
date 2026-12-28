@@ -1,8 +1,5 @@
 ---
 Name: SimulationLayout
-Tags:
-    - { Name: simulation_side, EnumKind: CFClosedEnum }
-    - { Name: simulation_shape_kind, EnumKind: CFClosedEnum }
 Enumerators:
     - { Name: ocean_radix, SwiftName: ocean_motion.radix }
     - { Name: ocean_longest_side, SwiftName: ocean_motion.longestSide }

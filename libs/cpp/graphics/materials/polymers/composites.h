@@ -70,7 +70,7 @@ typedef struct material_honeycomb {
 
 // --- [LAYUP]
 
-typedef enum material_reinforcement : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_reinforcement : uint32_t {
     material_reinforcement_cloth MEANING("Tows woven, or laid side by side under a few stitches"),
     material_reinforcement_chopped MEANING("Tow or strand chopped and pressed flat"),
     material_reinforcement_core MEANING("Honeycomb between the skins")

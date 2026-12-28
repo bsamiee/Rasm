@@ -182,7 +182,7 @@ let exported: [(target: Target, suite: Suite?)] = [
     (
         library(
             "Imaging", "libs/swift/graphics/Imaging",
-            ["Color", "Concurrency", "Containers", "Host", "ImagingLayout", "ReconstructionLayout", "Rendering", "ShadingLayout", "Algorithms", "AsyncAlgorithms", "MemberwiseInit", "OrderedCollections"],
+            ["Color", "Concurrency", "Containers", "Host", "ImagingLayout", "ReconstructionLayout", "Rendering", "ShadingLayout", "VectorLayout", "Algorithms", "AsyncAlgorithms", "MemberwiseInit", "OrderedCollections"],
             swift: resourceSwiftSettings), Suite(["Host", "Rendering", "PropertyBased"], metal: ["Host", "ImagingLayout", "Rendering", "ShadingLayout"])
     ),
     (

@@ -3,14 +3,18 @@
 #import <Metal/MTLTexture.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <cmath>
 #include <iterator>
 #include <ranges>
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
+#include "graphics/scheduling/plan.hpp"
 
 using graphics::scheduling::bytes;
+using graphics::scheduling::Digest;
 
 namespace graphics::materials {
 
@@ -38,6 +42,28 @@ auto varying_words(std::span<const material_varying> controls) -> std::size_t {
     return std::ranges::fold_left(controls, 0UZ, [](std::size_t held, const material_varying& control) static { return held + control.lanes; });
 }
 
+auto rounded(double value) -> double {
+    int octave{};
+    const auto share = std::frexp(value, &octave);
+    return std::ldexp(std::rint(share * 8.0), octave);
+}
+
+auto workload_of(const Library& library, const Node& node, float texel) -> std::uint64_t {
+    const auto add = [](Digest held, double value) static { return held.add(std::bit_cast<std::uint64_t>(value)); };
+    auto stated = library.listing(node.stage)->parameters | std::views::transform([&](const material_parameter& parameter) {
+        return std::views::indices(std::size_t{parameter.lanes}) | std::views::transform([&, parameter](std::size_t lane) {
+            const auto value = loaded(node.record, parameter, lane);
+            return parameter.scalar == material_scalar_float32 ? rounded(value) : value;
+        });
+    }) | std::views::join;
+    auto varied = node.varying | std::views::transform([](const material_varying& control) static {
+        return std::views::indices(std::size_t{control.lanes})
+               | std::views::transform([control](std::size_t lane) { return std::array{static_cast<double>(control.offset), rounded(control.least[lane]), rounded(control.most[lane])}; })
+               | std::views::join;
+    }) | std::views::join;
+    return std::ranges::fold_left(varied, std::ranges::fold_left(stated, add(Digest{}, std::ilogb(texel)), add), add).value();
+}
+
 }
 
 // --- [STORAGE]
@@ -47,6 +73,7 @@ auto Stages::open(std::shared_ptr<const Program> stated) -> void {
     const auto& nodes = program->surfaces.nodes;
     scratch_.clear();
     value_size_ = std::ranges::fold_left(nodes, 0UZ, [](std::size_t held, const Node& node) static { return std::max(held, varying_words(node.varying) * sizeof(std::uint32_t)); });
+    workloads.assign_range(nodes | std::views::transform([this](const Node& node) { return workload_of(*program->library, node, recorder.domain.texel()); }));
     buffers_.assign_range(nodes | std::views::transform([this](const Node& node) { return Stage_buffers{.record = recorder.storing.copy(node.record)}; }));
 }
 
@@ -152,7 +179,7 @@ auto Stages::encode(const Tile& tile, std::size_t index, id<MTLBuffer> before, i
     stage.fields = derived.data();
     auto operation = Recorder::pass(
         stage_kernel(node.stage, !controls.empty()), tile, {}, {{0U, stage.record}, {1U, stage.controls}, {3U, before}, {4U, after}, {5U, second}, {6U, shares}, {7U, values}}, settings);
-    operation.timing = program->timings[index];
+    operation.workload = workloads[index];
     recorder.enqueue(operation);
 }
 

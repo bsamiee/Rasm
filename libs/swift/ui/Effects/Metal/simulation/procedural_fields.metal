@@ -199,7 +199,7 @@ struct Alpha_outline {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE_NAMED_VIEW("starfield", Starfield);
-INSTANTIATE_NAMED_VIEW("density", Layer_view<density_layer<Table_texels>>);
+INSTANTIATE_NAMED_VIEW("imaging_density_step", Layer_view<density_layer<Table_texels>>);
 INSTANTIATE_NAMED_VIEW("flame", Layer_view<flame_from<Table_texels>>);
 INSTANTIATE_NAMED_VIEW("embers", Layer_view<embers_from<Table_texels>>);
 INSTANTIATE_NAMED_VIEW("lightning", Lightning);

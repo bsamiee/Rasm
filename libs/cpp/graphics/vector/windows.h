@@ -50,7 +50,7 @@ typedef struct vector_storage {
     uint32_t spans MEANING("Spans measured in this view for strokes whose lengths are pixels");
 } vector_storage;
 
-typedef enum vector_resolve_kind : uint32_t { vector_resolve_kind_plain, vector_resolve_kind_masked, vector_resolve_kind_nested } vector_resolve_kind;
+typedef enum __attribute__((enum_extensibility(closed))) vector_resolve_kind : uint32_t { vector_resolve_kind_plain, vector_resolve_kind_masked, vector_resolve_kind_nested } vector_resolve_kind;
 
 typedef struct vector_resolve_request {
     uint32_t first MEANING("Layers of each tile that earlier passes have drawn");
@@ -235,7 +235,7 @@ static inline vector_storage vector_arranged(const vector_view view,
         before.row_shapes + (shape.drawn != 0U ? shown.extent.y : 0U),
         before.mask_depth > mask_depth ? before.mask_depth : mask_depth,
         before.dash_count > stroke.dash_count ? before.dash_count : stroke.dash_count,
-        before.spans + (measured ? shape.curve_count : 0U)
+        vector_accumulated(before.spans, measured ? shape.curve_count : 0U)
     };
     placements[index] = placement;
     return after;

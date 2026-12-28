@@ -230,17 +230,8 @@ auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool
 
 namespace {
 
-auto stated_layout() -> std::string {
-    constexpr std::size_t digits = 16U;
-    unsigned long size = 0U;
-    const auto* const stated = getsectiondata(&_mh_execute_header, "__TEXT", "__layout", &size);
-    return std::views::counted(stated, static_cast<std::ptrdiff_t>(std::min<std::size_t>(size, digits)))
-           | std::views::transform([](std::uint8_t byte) static { return static_cast<char>(byte); })
-           | std::ranges::to<std::string>();
-}
-
 auto alike(id<MTLLibrary> _Nonnull library, const std::filesystem::path& path) -> std::expected<id<MTLLibrary>, Compute_error> {
-    const auto layout = stated_layout();
+    const auto layout = companion_layout();
     return require(!layout.empty() && [library.functionNames containsObject:ns_string(std::format("layout_{}", layout))],
         Compute_failure::library,
         std::format("{} was built from other sources than this program, which states layout '{}'", path.string(), layout))
@@ -270,6 +261,15 @@ auto answers(id<MTL4CommandQueue> _Nonnull queue, id<MTLSharedEvent> _Nonnull wr
 }
 
 auto companion_library() -> std::filesystem::path { return std::filesystem::path{NSBundle.mainBundle.executablePath.fileSystemRepresentation} += ".metallib"; }
+
+auto companion_layout() -> std::string {
+    constexpr std::size_t digits = 16U;
+    unsigned long size = 0U;
+    const auto* const stated = getsectiondata(&_mh_execute_header, "__TEXT", "__layout", &size);
+    return std::views::counted(stated, static_cast<std::ptrdiff_t>(std::min<std::size_t>(size, digits)))
+           | std::views::transform([](std::uint8_t byte) static { return static_cast<char>(byte); })
+           | std::ranges::to<std::string>();
+}
 
 auto Compute_harness::open(const std::filesystem::path& library_path, id<MTLDevice> _Nullable owner) -> std::expected<Compute_harness, Compute_error> {
     @autoreleasepool {

@@ -20,7 +20,7 @@ enum : uint32_t { viewport_most_marks = 64U, viewport_every_surface = 0xFFFFFFFF
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum viewport_paper : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) viewport_paper : uint32_t {
     viewport_paper_model MEANING("The three planes of the frame, each on the surfaces that face it"),
     viewport_paper_plane MEANING("The plane alone, seen straight on through every surface"),
     viewport_paper_screen MEANING("The picture, whose marks stay in place as the model turns")

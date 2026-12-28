@@ -12,7 +12,10 @@ enum { material_condensation_grades = 10 };
 constexpr constant float wind_waves = 1.0F;
 #endif
 
-typedef enum material_liquid_constituent : uint32_t { material_liquid_constituent_liquid = material_solid_constituent_count, material_liquid_constituent_foam } material_liquid_constituent;
+typedef enum __attribute__((enum_extensibility(closed))) material_liquid_constituent : uint32_t {
+    material_liquid_constituent_liquid = material_solid_constituent_count,
+    material_liquid_constituent_foam
+} material_liquid_constituent;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

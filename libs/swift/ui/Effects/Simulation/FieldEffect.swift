@@ -34,6 +34,7 @@ internal enum ProceduralFunction: String, EffectFunction {
 
 @MemberwiseInit(.public) public struct ReactionDiffusion: DrawnEffect {
     private static let label = "Effects.ReactionDiffusion"
+    private static let mostRounds = 63
 
     public var spots: Scatter = Scatter(spacing: 1.0 / 6, size: 0.03, density: 1, seed: 15)
     public var feedRate: Varying = 0.055
@@ -45,6 +46,7 @@ internal enum ProceduralFunction: String, EffectFunction {
     public var secondaryColor: Color? = nil
     public var cells: Int = 256
     public var rate: Double = 51
+    public var clock: SimulationClock = .init()
 
     public var drivers: EffectDriver { .clock }
     public var authoredColors: Set<Color> { Set([primaryColor, secondaryColor].compactMap(\.self)) }
@@ -56,14 +58,9 @@ internal enum ProceduralFunction: String, EffectFunction {
                 pipelines: [.compute("field_reaction_diffusion_seed"), .compute("field_reaction_diffusion"), .compute("field_reaction_diffusion_display")]
             ) { textures, frame, graph throws(RenderingError) in
                 let output = textures.destination
-                let scale = min(1, Double(max(1, cells)) / Double(min(output.width, output.height)))
-                let field = try encodeStep(
-                    session: textures.session, width: max(1, Int(Double(output.width) * scale)), height: max(1, Int(Double(output.height) * scale)), context: frame.context, budget: frame.budget,
-                    into: &graph)
-                let colors = [frame.context.resolveColor(primaryColor, fallback: \.accent), frame.context.resolveColor(secondaryColor, fallback: \.canvas)].map { color in
-                    EffectDraw.stored(color, in: frame.context, for: output.pixelFormat) * Float(opacity.unit)
-                }
-                try EffectLibrary.encode([EffectLibrary.pass("field_reaction_diffusion_display", textures: [output, field], buffers: colors.map { .value($0) })], into: &graph)
+                let field = try field(over: output, session: textures.session, in: frame, into: &graph)
+                let inks = inks(in: frame.context).map { ink in EffectDraw.stored(ink, in: frame.context, for: output.pixelFormat) * Float(opacity.unit) }
+                try EffectLibrary.encode([Self.display(field, in: inks, into: output)], into: &graph)
             }
         ]
     }
@@ -72,37 +69,61 @@ internal enum ProceduralFunction: String, EffectFunction {
 
     public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        try textures.destination.requireExtent(of: [source])
-        let pass = EffectLibrary.pass("field_reaction_diffusion", textures: [textures.destination, source], buffers: [.value(try uniforms(context: frame.context, budget: frame.budget))])
-        try EffectLibrary.encode([pass], into: &graph, label: Self.label)
+        let field = try field(over: source, session: textures.session, in: frame, into: &graph)
+        let space = frame.context.destination.stored(in: source.pixelFormat).linear
+        let inks = inks(in: frame.context).map { ink in
+            let light = EffectContext.convertLinearDisplayP3(ink, to: space)
+            return light * SIMD4(light.w, light.w, light.w, 1) * Float(opacity.unit)
+        }
+        try GeneratedLayer.encode(Self.self, over: source, into: textures.destination, context: frame.context, session: textures.session, graph: &graph) { layer throws(RenderingError) in
+            [Self.display(field, in: inks, into: layer)]
+        }
     }
 
-    public func encodeStep(
-        session: ComputeEffectSession, width: Int, height: Int, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph, pixelFormat: MTLPixelFormat = .rg32Float
+    public func field(
+        width: Int, height: Int, session: ComputeEffectSession, in frame: EffectFrame, into graph: inout PassGraph, pixelFormat: MTLPixelFormat = .rg32Float
     ) throws(RenderingError) -> any MTLTexture {
         try RenderingError.require([.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(pixelFormat), .pixelFormat(pixelFormat))
         try RenderingError.require(!spots.readsPicture && !spots.needsLight, .requiredInput)
-        let field = try session.resources(of: Self.self, for: (width, height, pixelFormat, spots), in: graph) { allocator throws(RenderingError) in
-            let first = try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: Self.label)
-            let second = try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: Self.label)
-            return (exchange: TextureExchange(first, second), seeds: try allocator.seedArguments(MTLSize(width: width, height: height, depth: 1), label: Self.label))
-        }
-        let settings = try uniforms(context: context, budget: budget)
-        let (current, next) = graph.exchange(field.exchange)
-        let initialize = EffectLibrary.seed("field_reaction_diffusion_seed", arguments: field.seeds, textures: [current], buffers: [.value(spots.record(at: context.time))])
-        let simulate = EffectLibrary.pass("field_reaction_diffusion", textures: [next, current], buffers: [.value(settings)])
-        try EffectLibrary.encode([initialize, simulate], into: &graph, label: Self.label, retiring: field.seeds)
-        return next
+        try RenderingError.require(feedRate.follows?.readsPicture != true && killRate.follows?.readsPicture != true, .requiredInput)
+        let (levels, last, _) = try session.evolve(
+            Self.self, for: (width, height, pixelFormat, spots), clock: clock, in: frame, into: &graph,
+            make: { allocator throws(RenderingError) in
+                try (0..<2).map { _ throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: Self.label) }
+            },
+            step: { levels, step, graph throws(RenderingError) in try EffectLibrary.encode(passes(of: step, between: levels), into: &graph, label: Self.label) })
+        return levels[last.index % levels.count]
     }
 
-    private func uniforms(context: EffectContext, budget: EffectBudget) throws(RenderingError) -> shader_reaction_diffusion_uniforms {
-        try RenderingError.require(feedRate.follows?.readsPicture != true && killRate.follows?.readsPicture != true, .requiredInput)
-        let feed = Varying(min(max(feedRate.value, 0), 1), follows: feedRate.follows, least: feedRate.least).record(at: context.time)
-        let kill = Varying(min(max(killRate.value, 0), 1), follows: killRate.follows, least: killRate.least).record(at: context.time)
-        let diffusion = SIMD2(Float(max(0, diffusionA)), Float(max(0, diffusionB)))
-        let stable = 1 / max(1, max(diffusion.x, diffusion.y) + feed.value + kill.value)
-        let elapsed = Float(max(0, rate) * (context.frameTiming?.elapsed ?? 1.0 / 60))
-        return shader_reaction_diffusion_uniforms(feed_rate: feed, kill_rate: kill, diffusion_a: diffusion.x, diffusion_b: diffusion.y, delta_time: budget.isPaused ? 0 : min(elapsed, stable))
+    private func field(over output: any MTLTexture, session: ComputeEffectSession, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+        let scale = min(1, Double(max(1, cells)) / Double(min(output.width, output.height)))
+        return try field(width: max(1, Int(Double(output.width) * scale)), height: max(1, Int(Double(output.height) * scale)), session: session, in: frame, into: &graph)
+    }
+
+    private func inks(in context: EffectContext) -> [SIMD4<Float>] { [context.resolveColor(primaryColor, fallback: \.accent), context.resolveColor(secondaryColor, fallback: \.canvas)] }
+
+    private static func display(_ field: any MTLTexture, in inks: [SIMD4<Float>], into output: any MTLTexture) -> Pass {
+        EffectLibrary.pass("field_reaction_diffusion_display", textures: [output, field], buffers: inks.map { .value($0) })
+    }
+
+    private func passes(of step: SimulationStep, between levels: [any MTLTexture]) throws(RenderingError) -> [Pass] {
+        switch step.index {
+        case 0: return [EffectLibrary.pass("field_reaction_diffusion_seed", textures: [levels[0]], buffers: [.value(spots.record(at: step.time))])]
+        default:
+            let feed = Varying(min(max(feedRate.value, 0), 1), follows: feedRate.follows, least: feedRate.least).record(at: step.time)
+            let kill = Varying(min(max(killRate.value, 0), 1), follows: killRate.follows, least: killRate.least).record(at: step.time)
+            let diffusion = SIMD2(Float(max(0, diffusionA)), Float(max(0, diffusionB)))
+            let growth = max(0, rate) * step.seconds
+            let needed = growth * Double(max(1, max(diffusion.x, diffusion.y) + feed.value + kill.value))
+            try RenderingError.require(needed.isFinite, .parameters)
+            try RenderingError.require(needed <= Double(Self.mostRounds), .capacity(Int(min(needed, 1e18)), limit: Self.mostRounds))
+            let rounds = max(1, Int(needed.rounded(.up))) | 1
+            let settings = shader_reaction_diffusion_uniforms(
+                feed_rate: feed, kill_rate: kill, diffusion_a: diffusion.x, diffusion_b: diffusion.y, delta_time: Float(growth / Double(rounds)))
+            return (0..<rounds).map { round in
+                EffectLibrary.pass("field_reaction_diffusion", textures: [levels[(step.index + round) % 2], levels[(step.index + round + 1) % 2]], buffers: [.value(settings)])
+            }
+        }
     }
 }
 

@@ -45,6 +45,7 @@ struct Stages {
     const Environment& environment;
     const Surveys& surveys;
     std::shared_ptr<const Program> program{};
+    std::vector<std::uint64_t> workloads{};
     std::optional<Placement_maps> placement{};
     std::uint32_t side{};
     bool keeping{};

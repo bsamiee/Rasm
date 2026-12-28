@@ -560,7 +560,7 @@ auto density_workload(const Compute_harness& harness, const benchmark::State& st
     const Extent extent = extent_of(state);
     return ramp_of(harness, 32U, 0U).and_then([&](id<MTLTexture> colors) {
         const auto layer = [&](std::uint32_t frame) {
-            return density_picture{
+            return imaging_density_picture{
                 .paint = {.colors = table_handle(colors), .extinction = {.x = 1.4F, .y = 1.4F, .z = 1.4F}, .absorbed = 1.0F},
                 .cover = {.coverage = {}, .value = 1.0F, .least = 1.0F},
                 .matter =

@@ -18,6 +18,7 @@
 #include "surfaces.hpp"
 
 extern "C" {
+#include "graphics/imaging/analysis/measurement.h"
 #include "graphics/imaging/analysis/scopes.h"
 #include "graphics/imaging/analysis/statistics.h"
 }
@@ -47,6 +48,38 @@ auto histogram(const test::metal::Compute_harness& harness, const benchmark::Sta
         harness.upload(std::views::single(parameters)),
         harness.buffer(counts_extent.pixels() * sizeof(std::array<std::uint32_t, 4>)),
         plane_of(harness, counts_extent, MTLPixelFormatRGBA32Float));
+}
+
+auto measured(const test::metal::Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, test::metal::Compute_error> {
+    constexpr Extent table{.width = measured_columns, .height = 1U};
+    const auto extent = extent_of(state);
+    const Imaging_measured parameters{
+        .quantity = measured_quantity_color,
+        .alpha = metal_pixel_alpha_premultiplied,
+        .light = {.rgb = rec709_luminance},
+        .region = {.left = 0, .top = 0, .right = static_cast<std::int32_t>(extent.width), .bottom = static_cast<std::int32_t>(extent.height)},
+        .center = {},
+        .coverage = 1U
+    };
+    const auto groups = MTLSizeMake(measured_tiles(extent.width), measured_tiles(extent.height), 1U);
+    return lift(
+        [&](id<MTLBuffer> settings, id<MTLBuffer> scratch, id<MTLTexture> output) {
+            return sampled_workload(harness, extent, output, {.alpha = metal_pixel_alpha_premultiplied}, [&](id<MTLTexture> source) {
+                return std::vector<test::metal::Step>{
+                    test::metal::Fill{.buffer = scratch},
+                    kernel({.entry = "imaging_measured",
+                               .buffers = {{.buffer = settings}, {.index = 2, .buffer = scratch}},
+                               .threadgroup = MTLSizeMake(measured_group_side, measured_group_side, 1U),
+                               .threadgroups = groups},
+                        table,
+                        output,
+                        {source})
+                };
+            });
+        },
+        harness.upload(std::views::single(parameters)),
+        harness.buffer(measured_scratch_bytes(extent.width, extent.height)),
+        plane_of(harness, table, MTLPixelFormatRGBA32Float));
 }
 
 auto texture_digest(const test::metal::Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, test::metal::Compute_error> {
@@ -91,6 +124,7 @@ auto register_analysis(const std::expected<std::shared_ptr<Bench_context>, std::
     static constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
     register_workload(context, "imaging/analysis/histogram/natural", std::bind_back(histogram, Content::natural));
     register_workload(context, "imaging/analysis/histogram/flat", std::bind_back(histogram, Content::flat));
+    register_workload(context, "imaging/analysis/measured", measured);
     register_workload(context, "imaging/analysis/texture_digest", texture_digest);
     register_workload(context, "imaging/analysis/palette_labels", palette_labels, Parameter{.name = "clusters", .values = cluster_counts});
     register_workload(context, "imaging/analysis/tile_tones/exact", std::bind_back(tile_tones, 0.0F, 1.0F));

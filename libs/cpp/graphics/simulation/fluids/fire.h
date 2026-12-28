@@ -15,7 +15,7 @@
 
 enum { fire_spectrum_temperatures = 512, fire_line_count = 4, fire_most_shadow_samples = 256, fire_most_block_samples = 32, fire_most_emitters = 8192, fire_most_light_block = 32 };
 
-typedef enum fire_row : uint32_t { fire_row_soot, fire_row_reaction, fire_row_blackbody, fire_rows } fire_row;
+typedef enum __attribute__((enum_extensibility(closed))) fire_row : uint32_t { fire_row_soot, fire_row_reaction, fire_row_blackbody, fire_rows } fire_row;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -88,7 +88,7 @@ struct Fire {
 
     auto across(const float3 point) const -> float3 { return (point - float3(layer.origin)) / size(); }
 
-    auto extinction() const -> float3 { return float3(layer.medium.tint) * layer.medium.extinction * metal::powr(550e-9F / shading::primary_wavelengths, float3(layer.medium.exponent)); }
+    auto extinction() const -> float3 { return float3(layer.medium.tint) * layer.medium.extinction * metal::powr(photopic_wavelength / rgb_wavelengths, float3(layer.medium.exponent)); }
 
     auto glow(const float temperature, const fire_row row) const -> float3 {
         const float place = metal::saturate(temperature / layer.medium.hottest) * float(fire_spectrum_temperatures - 1);

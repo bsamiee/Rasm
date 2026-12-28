@@ -389,28 +389,6 @@ typedef struct shader_radial_gauge {
 
 // --- [STROKES]
 
-typedef struct shader_dry_media {
-    simd_float4 color;
-    simd_float2 page_origin;
-    float grain_size;
-    float pressure_curve;
-    float tilt_response;
-    float opacity;
-    float coarse_grain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the fine grain over the coarse");
-    float softness;
-    float grain_ratio MEANING("Fine grains to a coarse one, away from whole numbers so they never line up");
-    float tooth_grain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Grain left where a page gives its own height");
-    uint32_t seed;
-    uint32_t reserved;
-} shader_dry_media;
-
-typedef struct shader_dry_substrate {
-    simd_float2 origin;
-    simd_float2 size;
-    float lowest;
-    float span;
-} shader_dry_substrate;
-
 typedef struct shader_stroke_vertex {
     simd_float2 at;
     float radius;
@@ -429,8 +407,7 @@ typedef struct shader_stroke_track {
     simd_float2 size;
     simd_uint2 vertices;
     simd_float2 arrow MEANING("Half the width and half the length of the arrow, 0 for none");
-    simd_float2 tilt;
-    shader_dry_media medium;
+    simd_float2 tilt MEANING("Lean of the pen on the page, 1 where it lies flat");
     float progress PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the length drawn");
     float spacing;
     float pulse_length MEANING("Pixels of a pulse, 0 for none");
@@ -438,7 +415,7 @@ typedef struct shader_stroke_track {
     float pulse_feather;
     float arrow_apex;
     float pressure_radius MEANING("Radius drawn at full pressure, 0 for even color");
-    uint32_t reserved;
+    uint32_t reserved[3];
 } shader_stroke_track;
 
 typedef struct shader_flow_emission {
@@ -508,11 +485,9 @@ static_assert(sizeof(shader_reveal_slot) == 12U && alignof(shader_reveal_slot) =
 static_assert(sizeof(shader_glyph_reveal) == 36U && alignof(shader_glyph_reveal) == 4U);
 static_assert(sizeof(shader_group_reveal) == 20U && alignof(shader_group_reveal) == 4U);
 static_assert(sizeof(shader_radial_gauge) == 72U && alignof(shader_radial_gauge) == 8U);
-static_assert(sizeof(shader_dry_media) == 64U && alignof(shader_dry_media) == 16U);
-static_assert(sizeof(shader_dry_substrate) == 24U && alignof(shader_dry_substrate) == 8U);
 static_assert(sizeof(shader_stroke_vertex) == 16U && alignof(shader_stroke_vertex) == 8U);
 static_assert(sizeof(shader_stroke_piece) == 8U && alignof(shader_stroke_piece) == 4U);
-static_assert(sizeof(shader_stroke_track) == 176U && alignof(shader_stroke_track) == 16U);
+static_assert(sizeof(shader_stroke_track) == 112U && alignof(shader_stroke_track) == 16U);
 static_assert(sizeof(shader_flow_emission) == 24U && alignof(shader_flow_emission) == 8U);
 static_assert(sizeof(shader_flow_particle) == 32U && alignof(shader_flow_particle) == 8U);
 static_assert(sizeof(shader_flow_step) == 8U && alignof(shader_flow_step) == 4U);

@@ -5,7 +5,6 @@
 constant int addend [[function_constant(0)]];
 constant int stride [[function_constant(3)]];
 constant bool shifts_enabled [[function_constant(4)]];
-constexpr constant uint group_capacity = 32U;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -18,23 +17,6 @@ constexpr constant uint group_capacity = 32U;
     const int step = is_function_constant_defined(stride) ? stride : 1;
     const int shift = shifts_enabled ? shifts[index] : 0;
     output[index] = addend + step * int(index) + shift;
-}
-
-[[kernel, max_total_threads_per_threadgroup(group_capacity)]] void group_permutation(const device int* source [[buffer(0)]],
-    device int4* output [[buffer(7)]],
-    threadgroup int* reversed [[threadgroup(0)]],
-    threadgroup int2* rotated [[threadgroup(3)]],
-    uint lane [[thread_index_in_threadgroup]],
-    uint lanes [[threads_per_threadgroup]],
-    uint index [[thread_position_in_grid]]) {
-    threadgroup int tagged[group_capacity];
-    const int value = source[index];
-    tagged[lane] = value ^ as_type<int>(index);
-    reversed[lane] = value;
-    rotated[lane] = int2(-value, int(index));
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const int2 next = rotated[(lane + 1U) % lanes];
-    output[index] = int4(reversed[lanes - 1U - lane], next, tagged[0]);
 }
 
 [[kernel]] void texture_probe(metal::texture2d<float, metal::access::read> source [[texture(1)]],

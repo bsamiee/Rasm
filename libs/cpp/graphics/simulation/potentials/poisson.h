@@ -8,7 +8,7 @@
 
 enum { pressure_bottom_cells = 1024, pressure_bottom_lanes = 512, pressure_most_sweeps = 64, pressure_longest_line = 1024, simulation_most_cycles = 32 };
 
-typedef enum pressure_constant : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) pressure_constant : uint32_t {
     pressure_constant_blank,
     pressure_constant_corrected,
     pressure_constant_axis,
@@ -17,7 +17,7 @@ typedef enum pressure_constant : uint32_t {
     pressure_constant_inverse
 } pressure_constant;
 
-typedef enum pressure_sum : uint32_t { pressure_sum_curved, pressure_sum_gained, pressure_sum_aligned, pressure_sums } pressure_sum;
+typedef enum __attribute__((enum_extensibility(closed))) pressure_sum : uint32_t { pressure_sum_curved, pressure_sum_gained, pressure_sum_aligned, pressure_sums } pressure_sum;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

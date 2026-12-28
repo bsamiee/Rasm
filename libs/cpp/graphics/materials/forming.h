@@ -16,10 +16,6 @@
 #include "stage.h"
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum { material_followed_limit = 64 };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_followed {
@@ -40,7 +36,15 @@ typedef struct material_following {
     material_followed_rows followed MEANING("One entry for each field, lane and reach the controls answer");
 } material_following;
 
-static_assert(sizeof(material_followed) == 16U && sizeof(material_following) == 32U);
+typedef struct material_held_surface {
+#ifdef __METAL_VERSION__
+    const device Surface_state* texels;
+#else
+    uint64_t texels MEANING("GPU address of one Surface_state for each texel of the tile, 0 where no field reads it");
+#endif
+} material_held_surface;
+
+static_assert(sizeof(material_followed) == 16U && sizeof(material_following) == 32U && sizeof(material_held_surface) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -71,7 +75,7 @@ struct Stage_controls {
     [[gnu::always_inline]] auto at(const uint moved, const float step) const -> Stage {
         Stage own = record;
         thread uchar* const bytes = reinterpret_cast<thread uchar*>(&own);
-        each(Steps<material_followed_limit>(following.controls.count), [&](const uint index) {
+        each(Steps<field_controls_limit>(following.controls.count), [&](const uint index) {
             const field_control control = following.controls.first[index];
             const uint entry = control.field - 1U;
             const Field_sample sample = following.followed.first[entry].samples[texel];
@@ -85,9 +89,10 @@ struct Stage_controls {
 
 struct Material_host {
     const thread Surface_state& held;
+    const device material_held_surface* surfaces;
     constant Material_region& region;
     Field_textures textures;
-    uint2 pixel;
+    Bake_pixel texel;
 
     auto extent() const -> float2 { return textures.extent(); }
 
@@ -108,11 +113,11 @@ struct Material_host {
         }
     }
 
-    auto surface() const -> Surface_state { return held; }
+    [[gnu::always_inline]] auto surface(const uint number) const -> Surface_state { return number != 0U ? surfaces[number - 1U].texels[texel.index] : held; }
 
     auto measured(const metal_table_texture map, const float4 absent) const -> Field_sample {
         const bool windowed = region.windowed != 0U;
-        const uint2 place = windowed ? pixel - uint2(region.first.x, region.first.y) + uint2(region.mapped.x, region.mapped.y) : pixel;
+        const uint2 place = windowed ? texel.pixel - uint2(region.first.x, region.first.y) + uint2(region.mapped.x, region.mapped.y) : texel.pixel;
         const auto found = [&]() -> Field_sample {
             const auto lanes = image_duals(map, windowed ? region.measured : region.domain, shading::sample_position(place));
             return {lanes[0], lanes[1], lanes[2], lanes[3]};
@@ -142,7 +147,7 @@ template <typename Stage, typename Form>
 [[gnu::always_inline]] static inline auto formed_following(const Stage_controls<Stage> controls, device Surface_state& after, const Form form) -> void {
     constexpr float least_share = 0x1p-10F;
     const uint moves = material_is_carried ? controls.following.followed.count : 0U;
-    const Carried_relief carried = fold(Steps<material_followed_limit + 1U>(moves + 1U), Carried_relief{}, [&](const uint round, const Carried_relief held) __attribute__((always_inline)) {
+    const Carried_relief carried = fold(Steps<field_controls_limit + 1U>(moves + 1U), Carried_relief{}, [&](const uint round, const Carried_relief held) __attribute__((always_inline)) {
         const uint entry = round - 1U;
         const Dual<2> level = round > 0U ? controls.level(entry) : Dual<2>();
         const float change = metal::sqrt(metal::length_squared(level.slope) + level.slope_variance());
@@ -196,12 +201,13 @@ template <typename... Type>
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
     device Field_sample* after [[buffer(4)]],
-    const device Texture_picture* pictures [[buffer(5)]]) {
+    const device Texture_picture* pictures [[buffer(5)]],
+    const device material_held_surface* surfaces [[buffer(6)]]) {
     const Bake_pixel texel{region};
     const Surface_state held = before[texel.index];
     const bool whole = reach == field_reach_piece && present(float3(held.unit.half_extent));
     const float2 extent = float2(region.extent.x, region.extent.y) * region.placement.texel;
-    const Material_host host{held, region, {pictures, extent}, texel.pixel};
+    const Material_host host{held, surfaces, region, {pictures, extent}, texel};
     const Field_site at(whole ? whole_piece(held) : held.site);
     fields_read(chain, Field_types<void, Type...>{}, at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
         const uint place = read.step().result;

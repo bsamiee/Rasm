@@ -11,7 +11,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum field_reach : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) field_reach : uint32_t {
     field_reach_texel,
     field_reach_piece MEANING("Once for a whole piece, at its middle and over its size"),
     field_reach_element MEANING("Once for each element of a scatter, at its place"),

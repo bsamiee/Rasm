@@ -78,9 +78,6 @@ struct Pass {
     std::variant<Axes, Collective> partition{Axes::xyz};
     std::optional<Counted_grid> counted{};
     std::uint64_t workload{};
-    std::shared_ptr<Timing> timing{};
-
-    auto timing_for(const Pipeline& pipeline) const -> std::shared_ptr<Timing> { return timing ? timing : pipeline.timing(workload); }
 };
 
 struct Access {

@@ -102,7 +102,7 @@ extension LayerLamp {
         let none = metal_filtered_texture(handle: 0)
         return metal_light(
             picture: none, profile: none, mask: none, shape: source.shape, focus: max(focus, 0), center: packed(source.center), angular_radius: source.radius, across: packed(source.across),
-            mask_distance: 0, up: packed(source.up), mask_reach: 0, radiance: packed(source.covered > 0 ? arriving / source.covered : .zero), reserved: 0)
+            mask_distance: 0, up: packed(source.up), mask_reach: 0, radiance: packed(source.covered > 0 ? arriving / source.covered : .zero), emitter: 0)
     }
 
     private func source(in size: CGSize, context: EffectContext) -> Source {

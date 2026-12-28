@@ -38,26 +38,6 @@ internal sealed record ClusterMoments(PixelExtent Extent, int Count)
     }
 }
 
-internal sealed record ReachHotspot(PixelExtent Extent, Rectangle Interior)
-    : GraphPass([new(Extent), new(Statistics.Texel), new(Statistics.Texel)], [new(Statistics.Bounds)]) {
-    internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
-        MPSGraphTensor crop = graph.Slice(graph.Slice(feeds[0], 1, Interior.Top, Interior.Height, name: null), 2, Interior.Left, Interior.Width, name: null);
-        MPSGraphTensor values = graph.Reshape(graph.DivisionNoNaN(graph.Channel(crop, 0), graph.Channel(crop, 3), name: null), [Interior.Width * Interior.Height], name: null);
-        MPSGraphTensor index = graph.Reshape(graph.ReductionArgMaximum(values, 0, name: null), [1], name: null);
-        MPSGraphTensor width = graph.Int(Interior.Width);
-        MPSGraphTensor column = graph.Modulo(index, width, name: null);
-        MPSGraphTensor row = (index - column) / width;
-        MPSGraphTensor totals = graph.Reshape(feeds[1], [4], name: null);
-        MPSGraphTensor count = graph.Slice(totals, 0, 3, 1, name: null);
-        MPSGraphTensor mean = graph.DivisionNoNaN(graph.Slice(totals, 0, 1, 1, name: null), count * graph.Scalar(3d), name: null);
-        MPSGraphTensor quantile = graph.Plane(feeds[2], 0, 1);
-        MPSGraphTensor place = graph.ConcatTensors([column, row], 0, name: null);
-        MPSGraphTensor center = graph.Cast(place, MPSDataType.Float32, name: null) + graph.Values([Interior.Left + 0.5f, Interior.Top + 0.5f], MPSDataType.Float32);
-        MPSGraphTensor unit = center / graph.Values<float>([Extent.Width, Extent.Height], MPSDataType.Float32);
-        return [graph.Reshape(graph.ConcatTensors([unit, graph.Pick(values, index), count, quantile, mean, graph.Constant(0d, [2], MPSDataType.Float32)], 0, name: null), Targets[0].Shape, name: null)];
-    }
-}
-
 internal sealed record FrameDifference(PixelExtent Extent)
     : GraphPass([new(Extent), new(Extent)], [new(PixelExtent.Validated(Extent.Width, Extent.Height + 1).ThrowIfFail())]) {
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {

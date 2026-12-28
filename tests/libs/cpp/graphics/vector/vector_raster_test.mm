@@ -485,6 +485,41 @@ TEST_CASE("A single curve that ends where it starts encloses its loop", "[gpu][v
     check_alpha(rendered(drawing), expected, 0.08);
 }
 
+TEST_CASE("A circle of four conics keeps its radius at a size four cubics miss by two pixels", "[gpu][vector]") {
+    constexpr float radius = 8'000;
+    const float turn = GENERATE(0.33F, 0.785F);
+    CAPTURE(turn);
+    const float weight = std::numbers::sqrt2_v<float> / 2;
+    const simd_float2 center = simd_float2{16, 16} - radius * simd_float2{std::cos(turn), std::sin(turn)};
+    const auto at = [=](float x, float y) -> packed_float2 { return center + radius * simd_float2{x, y}; };
+    const std::array verbs{vector_verb_move, vector_verb_conic, vector_verb_conic, vector_verb_conic, vector_verb_conic, vector_verb_close};
+    const std::array points{at(1, 0), at(1, 1), at(0, 1), at(-1, 1), at(-1, 0), at(-1, -1), at(0, -1), at(1, -1), at(1, 0)};
+    const std::array weights{weight, weight, weight, weight};
+    const vector_path path{.verb_count = verbs.size(), .sample_count = 0U, .seed = 0U, .revision = 0U};
+    const vector_paths paths{
+        .paths = &path,
+        .path_count = 1,
+        .verbs = verbs.data(),
+        .verb_count = verbs.size(),
+        .points = points.data(),
+        .point_count = points.size(),
+        .weights = weights.data(),
+        .weight_count = weights.size(),
+        .samples = nullptr,
+        .sample_count = 0U
+    };
+    std::array<vector_curve, 4> curves{};
+    std::array<vector_contour, 1> contours{};
+    const auto made = vector_paths_outline(paths, curves.data(), contours.data(), nullptr);
+    REQUIRE(made.curve_count == curves.size());
+    REQUIRE(made.contour_count == contours.size());
+    CHECK(contours.front().closed == 1U);
+    Drawing drawing{.viewport = {32, 32}, .background = {}};
+    drawing.draw(drawing.outline(curves), drawing.solid(1, 1, 1, 1));
+    const auto inside = [=](simd_double2 point) { return simd_distance(point, simd_double(center)) <= static_cast<double>(radius); };
+    check_alpha(rendered(drawing), supersampled(drawing.viewport, inside), sampled_tolerance);
+}
+
 TEST_CASE("Strokes drawn over themselves cover each point once, level runs included", "[gpu][vector]") {
     const std::array<simd_float2, 4> bend{{{2, 7.1F}, {11.4F, 8.47F}, {20, 8.47F}, {29, 12}}};
     const auto passes = GENERATE(1U, 2U, 3U);

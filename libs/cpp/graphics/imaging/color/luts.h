@@ -17,7 +17,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Lut_interpolation_code : uint32_t { lut_interpolation_code_trilinear, lut_interpolation_code_tetrahedral } Lut_interpolation_code;
+typedef enum __attribute__((enum_extensibility(closed))) Lut_interpolation_code : uint32_t { lut_interpolation_code_trilinear, lut_interpolation_code_tetrahedral } Lut_interpolation_code;
 
 typedef enum __attribute__((flag_enum)) Channel_curve_flags : uint32_t {
     channel_curve_flag_none = 0U,

@@ -19,7 +19,7 @@ enum { material_shape_scales = 4, material_shape_octaves = 2 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_role : uint32_t {
     material_role_part MEANING("Part of a stage, never run by itself"),
     material_role_substance MEANING("Forms what a surface is made of"),
     material_role_finish MEANING("Shapes, treats or coats a surface as its maker does"),

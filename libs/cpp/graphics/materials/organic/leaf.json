@@ -2,6 +2,7 @@
     "material_leaf_tissue": {
         "summer_green": { "chlorophyll": 0.00045, "carotenoid": 0.0001, "anthocyanin": 1e-5, "air": 0.48, "source": "Contents within the 0.8 to 107 ug/cm2 of chlorophyll and 0 to 25 ug/cm2 of carotenoids measured in the ANGERS leaves, Feret et al. 2017 (PROSPECT-D). Air from a leaf structure N of 1.5" },
         "evergreen": { "chlorophyll": 0.0007, "carotenoid": 0.00014, "anthocyanin": 1e-5, "air": 0.63, "source": "ANGERS ranges as summer_green, structure N of 2" },
+        "ivy_green": { "chlorophyll": 0.00095, "carotenoid": 0.000158, "anthocyanin": 8e-6, "air": 0.378, "source": "Fitted with the split between the halves of ivy to its measured spectra, contents within the ANGERS ranges" },
         "thin_green": { "chlorophyll": 0.00032, "carotenoid": 7.5e-5, "anthocyanin": 5e-6, "air": 0.42, "source": "ANGERS ranges as summer_green, structure N of 1.35" },
         "yellow": { "chlorophyll": 1.5e-5, "carotenoid": 7e-5, "air": 0.5, "source": "Chlorophyll gone and carotenoids kept in autumn maple and chestnut, Gitelson and Merzlyak 1994" },
         "gold": { "chlorophyll": 4e-6, "carotenoid": 0.00012, "air": 0.5, "source": "Carotenoids kept in senescing ginkgo, contents fitted within the ANGERS ranges" },
@@ -20,6 +21,7 @@
         "birch": { "foot": [0.125, 0.155], "direction": -1.5708, "length": 0.055, "width": 0.043, "widest": 0.26, "slimness": 1.1, "bow": 0.0015, "stalk": 0.02, "lobes": 1, "narrowing": 1.0, "tooth": 0.0024, "teeth": 4, "lesser": 0.5, "hook": 0.6 },
         "laurel": { "foot": [0.125, 0.18], "direction": -1.5708, "length": 0.1, "width": 0.036, "widest": 0.5, "slimness": 0.85, "bow": -0.002, "stalk": 0.01, "lobes": 1, "narrowing": 1.0, "teeth": 1 },
         "ivy": { "foot": [0.125, 0.155], "direction": -1.5708, "length": 0.055, "width": 0.042, "widest": 0.32, "slimness": 0.75, "stalk": 0.03, "lobes": 5, "spread": 0.85, "dwindling": 0.72, "webbing": 0.78, "narrowing": 1.0, "teeth": 1 },
+        "dumb_cane": { "foot": [0.125, 0.225], "direction": -1.5708, "length": 0.2, "width": 0.096, "widest": 0.45, "slimness": 0.72, "bow": 0.004, "stalk": 0.02, "lobes": 1, "narrowing": 1.0, "teeth": 1 },
         "ginkgo": { "foot": [0.125, 0.17], "direction": -1.5708, "length": 0.07, "width": 0.062, "widest": 0.84, "slimness": 1.05, "stalk": 0.05, "lobes": 2, "spread": 0.72, "dwindling": 1.0, "webbing": 0.55, "narrowing": 1.0, "tooth": 0.0006, "teeth": 1, "hook": 0.0 },
         "hosta": { "foot": [0.125, 0.225], "direction": -1.5708, "length": 0.2, "width": 0.13, "widest": 0.34, "slimness": 0.7, "bow": 0.004, "stalk": 0.02, "lobes": 1, "narrowing": 1.0, "teeth": 1 },
         "magnolia": { "foot": [0.125, 0.205], "direction": -1.5708, "length": 0.16, "width": 0.07, "widest": 0.52, "slimness": 0.75, "bow": 0.003, "stalk": 0.018, "lobes": 1, "narrowing": 1.0, "teeth": 1 },
@@ -33,6 +35,7 @@
         "birch": { "midrib": 0.0008, "spacing": 0.0066, "side": 0.00025, "angle": 0.78, "curl": 6.0, "alternation": 0.9, "rung": 0.0014, "cross": 8e-5, "mesh": 0.0007, "net": 3.5e-5, "meshes": 2, "ratio": 0.5, "disorder": 0.25, "seed": 13 },
         "laurel": { "midrib": 0.0014, "spacing": 0.0095, "side": 0.00028, "angle": 1.0, "curl": 34.0, "alternation": 0.6, "looping": 0.24, "rung": 0.004, "cross": 0.0001, "mesh": 0.0015, "net": 6e-5, "meshes": 2, "ratio": 0.45, "disorder": 0.45, "seed": 5 },
         "ivy": { "midrib": 0.0007, "spacing": 0.012, "side": 0.00028, "angle": 0.75, "curl": 20.0, "alternation": 0.4, "looping": 0.3, "rung": 0.0045, "cross": 0.00011, "mesh": 0.0014, "net": 5e-5, "meshes": 2, "ratio": 0.5, "disorder": 0.5, "seed": 17 },
+        "dumb_cane": { "midrib": 0.0045, "spacing": 0.0135, "side": 0.0006, "angle": 0.79, "curl": 9.0, "alternation": 0.6, "looping": 0.05, "rung": 0.006, "cross": 0.0001, "mesh": 0.0018, "net": 5e-5, "meshes": 1, "ratio": 0.5, "disorder": 0.3, "seed": 41 },
         "ginkgo": { "course": "forked", "midrib": 0.0003, "spacing": 0.0006, "side": 0.00016, "angle": 0.8, "rung": 0.01, "mesh": 0.01, "ratio": 0.5, "disorder": 0.8, "seed": 19 },
         "hosta": { "course": "parallel", "midrib": 0.0032, "spacing": 0.0085, "side": 0.0007, "angle": 0.8, "rung": 0.0035, "cross": 9e-5, "mesh": 0.0011, "net": 4e-5, "meshes": 1, "ratio": 0.5, "disorder": 0.2, "seed": 23 },
         "magnolia": { "midrib": 0.0018, "spacing": 0.0125, "side": 0.00055, "angle": 1.05, "curl": 16.0, "alternation": 0.8, "looping": 0.15, "rung": 0.0045, "cross": 0.00024, "mesh": 0.0021, "net": 0.00013, "meshes": 3, "ratio": 0.5, "disorder": 0.5, "seed": 29 },
@@ -59,13 +62,14 @@
                 { "name": "lower", "roughness": 0.62, "relief": 0.75, "covering": [0.62, 0.66, 0.52], "covered": 0.05, "upright": 1.0 }
             ],
             "living": "summer_green",
-            "pallid": "ivory",
+            "variegation": { "tissue": "ivory" },
             "turned": "yellow",
             "dead": "brown",
             "wood": "pale_wood",
             "mass": 0.075,
             "thickness": 0.0002,
             "palisade": 0.5875,
+            "spongy": 0.99,
             "ior": 1.45,
             "senescence": "along_veins",
             "source": "Castanea sativa: blade of 16 to 28 by 5 to 9 cm, side veins ending in teeth. Optics fitted to PROSPECT-D"
@@ -127,6 +131,7 @@
             "mass": 0.12,
             "thickness": 0.00034,
             "palisade": 0.68,
+            "spongy": 1.0,
             "source": "Laurus nobilis: blade of 6 to 12 by 2 to 4 cm, side veins that join in arches within the margin"
         },
         "ivy": {
@@ -135,11 +140,26 @@
             "veins": "ivy",
             "form": { "cup": 0.001, "ripple": 0.0006, "wavelength": 0.025, "quilting": 0.00015 },
             "faces": { "upper": { "roughness": 0.26, "relief": 0.12 } },
+            "living": "ivy_green",
             "mass": 0.095,
-            "thickness": 0.0003,
-            "variegation": 0.0065,
-            "flaming": 0.75,
-            "source": "Hedera helix with a pallid margin whose border follows the side veins"
+            "thickness": 0.00033,
+            "palisade": 0.95,
+            "spongy": 0.535,
+            "source": "Hedera helix. Thickness of an adult leaf from Metcalfe 2005. Optics fitted within 0.02 to its reflectance on both faces and its transmittance at 465, 550 and 610 to 670 nm, read from Fig. 2 of Stuckens et al. 2009, Remote Sensing of Environment 113:2560, less 0.04 for the skin"
+        },
+        "ivy_variegated": { "base": "ivy", "variegation": { "reach": 0.0065, "flaming": 0.75 }, "source": "Hedera helix with a pallid margin whose border follows the side veins" },
+        "dumb_cane": {
+            "base": "laurel",
+            "outline": "dumb_cane",
+            "veins": "dumb_cane",
+            "form": { "cup": 0.005, "ripple": 0.003, "wavelength": 0.08, "quilting": 0.0008 },
+            "faces": { "upper": { "roughness": 0.3, "relief": -0.1 }, "lower": { "roughness": 0.45, "relief": 0.5 } },
+            "living": "summer_green",
+            "mass": 0.06,
+            "thickness": 0.0004,
+            "palisade": 0.62,
+            "variegation": { "origin": "midrib", "reach": 0.034, "flaming": 0.35, "tongues": 0.55 },
+            "source": "Dieffenbachia seguine: blade of 20 to 50 by 12 to 24 cm, World Flora Online. 13 to 19 side veins on each side at 40 to 50 degrees, CATE Araceae. Pallid from the midrib out between the side veins, green at the margin"
         },
         "ginkgo": {
             "base": "chestnut",
@@ -152,6 +172,7 @@
             "mass": 0.07,
             "thickness": 0.00028,
             "palisade": 0.55,
+            "spongy": 0.78,
             "senescence": { "base": "patches", "fading": 0.96 },
             "source": "Ginkgo biloba: a fan of 5 to 8 cm split at the tip, veins that fork in two and never join"
         },

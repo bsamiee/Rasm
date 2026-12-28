@@ -41,16 +41,17 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] simulation_status simulation_waves_create(
-    simulation_library* library, const simulation_domain* domain, float cell, simulation_waves* _Nullable* _Nonnull waves, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] scheduling_status simulation_waves_create(
+    simulation_library* library, const simulation_domain* domain, float cell, simulation_waves* _Nullable* _Nonnull waves, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] simulation_status simulation_waves_advance(simulation_waves* waves,
+[[gnu::nothrow]] scheduling_status simulation_waves_advance(simulation_waves* waves,
     const wave_step* step,
-    void* _Nullable forcing,
-    void* _Nullable depth,
+    METAL_OBJECT(MTLTexture) _Nullable forcing,
+    METAL_OBJECT(MTLTexture) _Nullable depth,
     const fluid_obstacle* _Nullable obstacles,
     size_t obstacle_count,
-    const simulation_error* _Nullable* _Nullable error);
+    scheduling_pace pace,
+    void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Height and spatial gradient until the next advance, null before the first successful advance") void* _Nullable simulation_waves_surface_read(const simulation_waves* waves);
 

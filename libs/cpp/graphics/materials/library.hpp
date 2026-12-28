@@ -232,9 +232,6 @@ struct Program {
     std::shared_ptr<const Library> library;
     id _Nullable backing;
     Graph surfaces;
-    std::vector<std::shared_ptr<scheduling::Timing>> timings{
-        surfaces.nodes | std::views::transform([](const Node&) static { return std::make_shared<scheduling::Timing>(); }) | std::ranges::to<std::vector>()
-    };
     std::vector<id<MTLTexture>> images{surfaces.nodes | std::views::transform(&Node::varying) | std::views::join | std::views::transform([](const material_varying& control) static {
         return scheduling::filled(borrowed(control.field.image));
     }) | std::views::join | std::ranges::to<std::vector>()};

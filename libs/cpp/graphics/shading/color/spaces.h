@@ -20,7 +20,7 @@ constexpr constant metal::float3x3 display_p3_to_srgb(float3(1.22494018F, -0.042
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum metal_display_encoding : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) metal_display_encoding : uint32_t {
     metal_display_encoding_linear_srgb,
     metal_display_encoding_linear_display_p3,
     metal_display_encoding_display_p3,
@@ -28,7 +28,7 @@ typedef enum metal_display_encoding : uint32_t {
     metal_display_encoding_linear_bt2020
 } metal_display_encoding;
 
-typedef enum metal_pixel_alpha : uint32_t { metal_pixel_alpha_premultiplied, metal_pixel_alpha_straight, metal_pixel_alpha_opaque } metal_pixel_alpha;
+typedef enum __attribute__((enum_extensibility(closed))) metal_pixel_alpha : uint32_t { metal_pixel_alpha_premultiplied, metal_pixel_alpha_straight, metal_pixel_alpha_opaque } metal_pixel_alpha;
 
 typedef struct metal_pixel_encoding {
     metal_display_encoding encoding;

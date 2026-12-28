@@ -12,16 +12,14 @@ using graphics::scheduling::bytes;
 using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
+using graphics::scheduling::reported;
 using graphics::scheduling::Schedule;
 using graphics::scheduling::Shape;
-using graphics::scheduling::target_of;
 using graphics::scheduling::texture;
-using graphics::simulation::borrowed;
 using graphics::simulation::Combustion_spectrum;
 using graphics::simulation::count_of;
 using graphics::simulation::extent;
 using graphics::simulation::longest_of;
-using graphics::simulation::reported;
 using graphics::simulation::valid;
 using graphics::simulation::volume;
 using graphics::simulation::volumes;
@@ -73,7 +71,7 @@ auto render_combustion(Schedule& schedule, const simulation_fluid& fluid, const 
     });
 }
 
-auto render_particles_and_volume(const simulation_library& library, const simulation_drawing& drawing, const Render_textures& images) -> std::expected<void, Failure> {
+auto render_particles_and_volume(const simulation_library& library, const simulation_drawing& drawing, const Render_textures& images, scheduling_pace pace) -> std::expected<void, Failure> {
     const auto* const fluid = drawing.fluid;
     const auto* const particles = drawing.particles;
     const auto& lens = drawing.layer.view.camera.lens;
@@ -81,7 +79,7 @@ auto render_particles_and_volume(const simulation_library& library, const simula
     const auto grains = particles != nullptr && images.target != nil ? simulation_particles_count_read(particles) : 0U;
     const auto device = library.device();
     auto layer = drawing.layer;
-    std::ranges::for_each(target_of(fluid), [&](const simulation_fluid& held) { layer.domain = held.domain; });
+    std::ranges::for_each(data::outcomes::borrowed(fluid), [&](const simulation_fluid& held) { layer.domain = held.domain; });
     auto held = images;
     const auto scratch = [&](id<MTLTexture> _Nullable __strong& slot, bool wanted, MTLPixelFormat format) {
         return wanted && slot == nil ? texture(device, Shape{.format = format, .extent = picture}).transform([&](id<MTLTexture> made) { slot = made; }) : std::expected<void, Failure>{};
@@ -122,7 +120,7 @@ auto render_particles_and_volume(const simulation_library& library, const simula
         .and_then([&] { return scratch(held.deflection, fluid != nullptr && images.background != nil && layer.refractivity > 0.0F, MTLPixelFormatRG16Float); })
         .and_then([&] { return buffer(device, grains > 0U ? count_of(picture) * sizeof(simd_float4) : sizeof(simd_float4)); })
         .and_then([&](id<MTLBuffer> particle_accumulation) {
-            auto schedule = library.schedule();
+            auto schedule = library.schedule(pace);
             const auto finish = [&](id<MTLTexture> _Nullable spectrum_lut) {
                 return schedule.finish([&] {
                     return (fluid != nullptr ? render_combustion(schedule, *fluid, layer, drawing.light_cells, held, spectrum_lut) : std::expected<Volume_lighting, Failure>{Volume_lighting{}})
@@ -155,18 +153,18 @@ auto render_particles_and_volume(const simulation_library& library, const simula
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-auto simulation_draw(simulation_library* library, const simulation_drawing* drawing, const simulation_error** error) noexcept -> simulation_status {
-    return reported(target_of(error), [&] {
+auto simulation_draw(simulation_library* library, const simulation_drawing* drawing, scheduling_pace pace, void** error) noexcept -> scheduling_status {
+    return reported(error, [&] {
         const auto& layer = drawing->layer;
         const auto& lens = layer.view.camera.lens;
         const auto* const fluid = drawing->fluid;
         const Render_textures images{
-            .target = borrowed<>(drawing->target),
-            .background = borrowed<>(drawing->background),
-            .depth = borrowed<>(drawing->depth),
-            .radiance = borrowed<>(drawing->radiance),
-            .transmission = borrowed<>(drawing->transmission),
-            .deflection = borrowed<>(drawing->deflection)
+            .target = drawing->target,
+            .background = drawing->background,
+            .depth = drawing->depth,
+            .radiance = drawing->radiance,
+            .transmission = drawing->transmission,
+            .deflection = drawing->deflection
         };
         const auto fits = [&](id<MTLTexture> _Nullable held) { return held == nil || (held.width == lens.width && held.height == lens.height && held.textureType == MTLTextureType2D); };
         const bool lit = fluid == nullptr || longest_of(extent(fluid->quantity)) <= std::size_t{fire_most_light_block} * drawing->light_cells;
@@ -186,6 +184,6 @@ auto simulation_draw(simulation_library* library, const simulation_drawing* draw
                     .reason = std::format("a ray takes 1 to {} samples", +metal_march_most_samples)},
                 {.holds = layer.march.octaves <= metal_march_most_octaves, .reason = std::format("scattered light spreads over at most {} octaves", +metal_march_most_octaves)},
             })
-            .and_then([&] { return render_particles_and_volume(*library, *drawing, images); });
+            .and_then([&] { return render_particles_and_volume(*library, *drawing, images, pace); });
     });
 }

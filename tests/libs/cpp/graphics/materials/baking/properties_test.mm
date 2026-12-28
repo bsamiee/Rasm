@@ -161,10 +161,10 @@ auto specimens() {
                 0x1p-11F),
             observe(@{@"stage" : @"material_granules", @"base" : @"sports_floor", @"bed" : @"crushed"}, 0x1p-11F),
             observe(
-                @{@"stage" : @"material_pressed",
+                @{@"stage" : @"material_molded",
                     @"base" : @"epdm_granules",
                     @"granules" : @{@"bed" : @"crushed"},
-                    @"mold" : @{@"grain" : pressed}},
+                    @"grain" : pressed},
                 0x1p-11F),
             observe(@{@"stage" : @"material_acoustic_tile", @"base" : @"fissured", @"body" : body, @"pinholes" : pinholes}, 0x1p-12F, {0.15F, 0.15F}),
             observe(
@@ -818,13 +818,14 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
             const std::string_view support = name == "material_zoning" || name == "material_inclusions" || name == "material_clefts" ? "material_solid/agate"
                                              : joint                                                                                 ? "material_units/wall_tile"
                                              : name == "material_dressing"                                                           ? "material_concrete_form/steel"
+                                             : name == "material_tension"                                                            ? "material_sheeting/stretch_wrap"
                                              : name == "material_ground"                                                             ? "material_flow/folded_marble"
                                              : panel                                                                                 ? "material_sawing/panel_edge"
                                                                                                                                      : "";
-            const std::string_view finish = name == "material_sawing"                             ? "material_log/oak"
-                                            : name == "material_flow" || name == "material_slabs" ? "material_ground/carrara"
-                                            : mill                                                ? "material_metal/satin_copper"
-                                                                                                  : "";
+            const std::string_view finish = name == "material_sawing" || name == "material_register" ? "material_log/oak"
+                                            : name == "material_flow" || name == "material_slabs"    ? "material_ground/carrara"
+                                            : mill                                                   ? "material_metal/satin_copper"
+                                                                                                     : "";
             const auto under = support.empty() ? std::vector<Formed>{} : checked(bakery().chain(support));
             const auto over = finish.empty() ? std::vector<Formed>{} : checked(bakery().chain(finish));
             struct View {

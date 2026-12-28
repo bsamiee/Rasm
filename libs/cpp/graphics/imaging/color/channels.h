@@ -4,7 +4,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Channel_source_code : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Channel_source_code : uint32_t {
     channel_source_code_input_red,
     channel_source_code_input_green,
     channel_source_code_input_blue,

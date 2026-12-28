@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 #include <magic_enum/magic_enum.hpp>
@@ -227,7 +228,7 @@ TEST_CASE_METHOD(shading::Probes, "A program repeats a figure over a pattern and
         record(primitive(metal_distance_field_code_ellipse, {1, 1, 2, 0}, {}, {{{1, 0}, {0, 1}, {-middle[0], -middle[1]}}})),
         record(primitive(metal_distance_field_code_banded, {0.5F, 0, 0, 0}))
     };
-    const std::array program{metal_field_program_parameters{.count = records.size(), .depth = 1}};
+    const std::array program{metal_field_program_parameters{.count = static_cast<std::uint32_t>(records.size()), .depth = 1}};
     constexpr std::array<std::array<float, 2>, 4> points{{{2, 3}, {23, 33}, {-6.5F, 3}, {12, -5}}};
     constexpr std::array<std::array<float, 2>, 4> expected{{{0.75F, 0.5F}, {-0.25F, 0.5F}, {0.25F, 0.5F}, {0.75F, 0.5F}}};
     const auto actual = probe<std::array<float, 2>>("field_vm_probe", points.size(), records, program, points);
@@ -236,6 +237,20 @@ TEST_CASE_METHOD(shading::Probes, "A program repeats a figure over a pattern and
         CAPTURE(point);
         CHECK_THAT(got, Catch::Matchers::RangeEquals(wanted, test::Tolerance{1e-5}));
     });
+}
+
+TEST_CASE_METHOD(shading::Probes, "A figure smaller than a pixel lays down its own area of ink", "[gpu][shading][fields]") {
+    constexpr int side = 48;
+    constexpr float step = 0.0625F;
+    const auto points = std::views::indices(side * side)
+                        | std::views::transform([](int at) static { return std::array{(float(at % side) - 23.5F) * step, (float(at / side) - 23.5F) * step}; })
+                        | std::ranges::to<std::vector>();
+    const auto [size, round] = GENERATE(std::array{0.1F, 1.0F}, std::array{0.25F, 1.0F}, std::array{0.5F, 1.0F}, std::array{0.1F, 0.0F}, std::array{0.25F, 0.0F});
+    CAPTURE(size, round);
+    const auto covered = probe<float>("figure_probe", points.size(), std::array{std::array{size, round}}, points);
+    const double ink = std::ranges::fold_left(covered, 0.0, std::plus{}) * double{step} * double{step};
+    const double area = double{size} * double{size} * (round > 0.0F ? std::numbers::pi : 4.0);
+    CHECK_THAT(ink, Catch::Matchers::WithinRel(area, 0.05));
 }
 
 TEST_CASE_METHOD(shading::Probes, "Halftone screens distribute thresholds uniformly over their unit cells", "[gpu][shading][fields]") {

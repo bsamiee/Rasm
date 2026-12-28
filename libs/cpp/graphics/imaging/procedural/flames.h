@@ -15,7 +15,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Flame_limit : uint32_t { flame_limit_slices = 16U } Flame_limit;
+typedef enum __attribute__((enum_extensibility(closed))) Flame_limit : uint32_t { flame_limit_slices = 16U } Flame_limit;
 
 typedef struct Flame {
     metal_table_texture glow MEANING("Light of soot from the coolest to the hottest");

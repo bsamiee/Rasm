@@ -24,7 +24,9 @@ typedef enum field_member_kind : uint32_t {
     field_member_kind_picture MEANING("A field_picture_slot"),
     field_member_kind_rows MEANING("A list as ROWS declares it, copied beside the record"),
     field_member_kind_authored MEANING("A list the making of its type reads and no shader does, left out of the chain"),
-    field_member_kind_made MEANING("A list as ROWS declares it, which the making of its type fills from what the author wrote")
+    field_member_kind_made MEANING("A list as ROWS declares it, which the making of its type fills from what the author wrote"),
+    field_member_kind_basis MEANING("A field_basis, the frame its point is taken in"),
+    field_member_kind_surface MEANING("Number of the surface it reads, which the host resolves, 0 for the one that what follows it stands on")
 } field_member_kind;
 
 typedef struct field_member {

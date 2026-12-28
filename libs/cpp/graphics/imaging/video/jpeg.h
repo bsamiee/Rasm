@@ -26,7 +26,7 @@ typedef enum Jpeg_color_code : uint32_t {
 typedef struct Jpeg_parameters {
     int32_t quality PARAMETER(parameter_unit_one, 0, 100, "Quality on the scale of the Independent JPEG Group, 0 to take the steps below") USUAL(5, 95);
     Jpeg_color_code color MEANING("Planes from the lowest digit, then 1 for color differences, then halvings of their width and of their height");
-    uint8_t steps[jpeg_limit_steps] MEANING("Quantization steps a file names, 64 for luma row by row from the lowest frequencies and 64 for color");
+    uint8_t steps MEANING("Quantization steps a file names, 64 for luma row by row from the lowest frequencies and 64 for color")[jpeg_limit_steps];
 } Jpeg_parameters;
 
 static_assert(sizeof(Jpeg_parameters) == 136U && alignof(Jpeg_parameters) == 4U);

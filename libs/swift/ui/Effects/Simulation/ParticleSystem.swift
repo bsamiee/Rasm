@@ -35,6 +35,7 @@ internal import Synchronization
     public var attractor: Attractor? = nil
     public var flocking: Flocking? = nil
     public var shape: Shape = .disc
+    public var covers: Bool = false
     public var facesMotion: Bool = false
     public var colors: ColorMode = .single()
     public var capacity: Int? = nil
@@ -171,10 +172,10 @@ internal import Synchronization
         case paper(aspect: Float = 0.65)
         case pictures([CGImage], tinted: Bool = true)
 
-        fileprivate var fragment: (name: String, blend: PipelineBlendMode) {
+        fileprivate func look(covering covers: Bool) -> (fragment: String, blend: PipelineBlendMode) {
             switch self {
-            case .disc: ("particle_disc", .additive)
-            case .paper: ("particle_paper", .additive)
+            case .disc: ("particle_disc", covers ? .premultipliedAlpha : .additive)
+            case .paper: ("particle_paper", covers ? .premultipliedAlpha : .additive)
             case .pictures: ("particle_picture", .premultipliedAlpha)
             }
         }
@@ -376,10 +377,10 @@ extension ParticleSystem {
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         let isShown = animationWindows(in: EffectFrame(size: .zero, budget: budget)).map { windows in windows.contains { window in window.contains(context.time) } } ?? true
-        let look = shape.fragment
+        let look = shape.look(covering: covers)
         let steps = [constants] + (stages.isEmpty ? [] : [childConstants])
         let pipelines: [EffectLibrary.Pipeline] =
-            steps.map { .compute(Self.functions.step, constants: $0) } + [.render(vertex: Self.functions.vertex, fragment: look.name, blend: look.blend)]
+            steps.map { .compute(Self.functions.step, constants: $0) } + [.render(vertex: Self.functions.vertex, fragment: look.fragment, blend: look.blend)]
             + (flocks == nil ? [] : [.compute(Self.functions.points), .compute(Self.functions.neighbors)] + SpatialCellIndex.pipelines)
         return isShown
             ? [
@@ -452,11 +453,11 @@ extension ParticleSystem {
                     source, into: target, color: ImagePresentation.ColorMapping(from: metal_pixel_encoding(space: frame.context.destination), to: metal_pixel_encoding(space: frame.context.destination)))
         }
         let sprites = try sprites(in: frame.context, session: textures.session, into: graph)
-        let look = shape.fragment
+        let look = shape.look(covering: covers)
         let slices = UInt32(sprites?.arrayLength ?? 1)
         let paint = Pass.render(into: target, load: textures.source == nil ? .clear : .load, label: "Effects.Particles") {
             .draw(
-                .functions(vertex: Self.functions.vertex, fragment: look.name, library: .bundle(EffectLibrary.bundle), blendModes: [look.blend]),
+                .functions(vertex: Self.functions.vertex, fragment: look.fragment, library: .bundle(EffectLibrary.bundle), blendModes: [look.blend]),
                 .primitives(.triangleStrip, vertexCount: 4, instances: slots),
                 vertexBindings: Pass.bindings(buffers: [.buffer(particles), .array(looks.flights), .value(extent), .array(looks.stops), .array(looks.ramps), .value(slices)]),
                 fragmentBindings: sprites.map { sprites in Pass.bindings([sprites], buffers: [.value(isTinted ? UInt32(1) : 0)]) } ?? [:])
@@ -502,7 +503,7 @@ extension ParticleSystem {
             let flight = stated[index]
             return shader_particle_flight(
                 lifetime: SIMD2(flight.lifetime.lowerBound, flight.lifetime.upperBound), speed: SIMD2(flight.launchSpeed.lowerBound, flight.launchSpeed.upperBound),
-                radius: SIMD2(flight.radius.lowerBound, flight.radius.upperBound), gravity: SIMD2(flight.gravity.x, -flight.gravity.y), heading: Float(flight.launchAngle.radians),
+                radius: SIMD2(flight.radius.lowerBound, flight.radius.upperBound), gravity: flight.gravity, heading: Float(flight.launchAngle.radians),
                 spread: Float(flight.spread.radians), drag: flight.damping, growth: flight.growth, fade_start: min(max(flight.fadeStart, 0), 1), opacity: min(max(flight.opacity, 0), 1),
                 softness: min(max(flight.softness, 0), 1), stretch: max(flight.stretch, 0), tumble: flight.tumble, aspect: shape.aspect, first: UInt32(firsts[index]), slots: UInt32(groups[index]),
                 first_ramp: UInt32(starts[chosen[index]]), ramps: UInt32(palettes[chosen[index]].count), occasion: occasions[index], faces_motion: facesMotion ? 1 : 0)
@@ -605,19 +606,19 @@ extension CGRect {
 }
 
 extension SurfaceEffect where Self == ParticleSystem {
-    public static var ambient: Self { Self(emitter: .ellipse, emission: .flow(rate: 49.5), flight: .init(gravity: SIMD2(0, 0.006), damping: 0.3, opacity: 0.32), curl: .init(strength: 0.002)) }
+    public static var ambient: Self { Self(emitter: .ellipse, emission: .flow(rate: 49.5), flight: .init(gravity: SIMD2(0, -0.006), damping: 0.3, opacity: 0.32), curl: .init(strength: 0.002)) }
 
     public static var confetti: Self {
         Self(
             emitter: .ellipse, emission: .flow(rate: 256),
-            flight: .init(launchSpeed: 0.14...0.62, spread: .degrees(145), gravity: SIMD2(0, -0.14), damping: 1.4, radius: 0.0028...0.007, fadeStart: 0.64, softness: 0.25, tumble: 9),
-            curl: .init(strength: 0.018), shape: .paper())
+            flight: .init(launchSpeed: 0.14...0.62, spread: .degrees(145), gravity: SIMD2(0, 0.14), damping: 1.4, radius: 0.0028...0.007, fadeStart: 0.64, softness: 0.25, tumble: 9),
+            curl: .init(strength: 0.018), shape: .paper(), covers: true)
     }
 
     public static var fire: Self {
         Self(
             emitter: .ellipse, region: .hearth, emission: .flow(rate: 92),
-            flight: .init(lifetime: 0.5...1.4, launchSpeed: 0.08...0.35, spread: .degrees(60), gravity: SIMD2(0, 0.12), damping: 0.5, radius: 0.003...0.009, stretch: 0.003),
+            flight: .init(lifetime: 0.5...1.4, launchSpeed: 0.08...0.35, spread: .degrees(60), gravity: SIMD2(0, -0.12), damping: 0.5, radius: 0.003...0.009, stretch: 0.003),
             curl: .init(strength: 0.028), colors: .ember)
     }
 
@@ -630,11 +631,11 @@ extension SurfaceEffect where Self == ParticleSystem {
     public static var fireworks: Self {
         Self(
             emitter: .ellipse, region: .hearth, emission: .flow(rate: 2),
-            flight: .init(lifetime: 1...1, launchSpeed: 0.55...0.8, spread: .degrees(24), gravity: SIMD2(0, -0.18), radius: 0.0015...0.0025, stretch: 0.008),
+            flight: .init(lifetime: 1...1, launchSpeed: 0.55...0.8, spread: .degrees(24), gravity: SIMD2(0, 0.18), radius: 0.0015...0.0025, stretch: 0.008),
             stages: [
                 .init(
-                    occasion: .flight, count: 30, flight: .init(lifetime: 0.2...0.5, launchSpeed: 0...0.04, gravity: SIMD2(0, -0.12), damping: 4, radius: 0.0006...0.0012, growth: 0), colors: .ember),
-                .init(occasion: .death, count: 500, flight: .init(lifetime: 0.8...1.6, launchSpeed: 0.1...1.2, gravity: SIMD2(0, -0.12), damping: 4, radius: 0.001...0.0024, growth: 0, stretch: 0.02))
+                    occasion: .flight, count: 30, flight: .init(lifetime: 0.2...0.5, launchSpeed: 0...0.04, gravity: SIMD2(0, 0.12), damping: 4, radius: 0.0006...0.0012, growth: 0), colors: .ember),
+                .init(occasion: .death, count: 500, flight: .init(lifetime: 0.8...1.6, launchSpeed: 0.1...1.2, gravity: SIMD2(0, 0.12), damping: 4, radius: 0.001...0.0024, growth: 0, stretch: 0.02))
             ],
             colors: .rampRandom([
                 [Color(red: 1, green: 0.91, blue: 0.67), Color(red: 1, green: 0.43, blue: 0.12)], [Color(red: 0.8, green: 0.95, blue: 1), Color(red: 0.16, green: 0.45, blue: 1)],
@@ -643,7 +644,7 @@ extension SurfaceEffect where Self == ParticleSystem {
     }
 
     public static var magic: Self {
-        let flight = ParticleSystem.Flight(gravity: SIMD2(0, 0.024), damping: 0.6, radius: 0.0016...0.0048)
+        let flight = ParticleSystem.Flight(gravity: SIMD2(0, -0.024), damping: 0.6, radius: 0.0016...0.0048)
         return Self(emitter: .ring, emission: .flow(rate: 96), flight: flight, stages: [.init(count: 1, flight: flight)], curl: .init(strength: 0.030), attractor: .init(swirl: 0.9))
     }
 
@@ -651,26 +652,26 @@ extension SurfaceEffect where Self == ParticleSystem {
         Self(
             region: .sky, emission: .flow(rate: 57),
             flight: .init(
-                lifetime: 1.7...3.4, launchSpeed: 0.42...0.92, launchAngle: .degrees(82), spread: .degrees(12), gravity: SIMD2(-0.04, -0.08), damping: 0.05, radius: 0.0004...0.00145, opacity: 0.24,
+                lifetime: 1.7...3.4, launchSpeed: 0.42...0.92, launchAngle: .degrees(82), spread: .degrees(12), gravity: SIMD2(-0.04, 0.08), damping: 0.05, radius: 0.0004...0.00145, opacity: 0.24,
                 softness: 0.6, stretch: 0.026), curl: .init(strength: 0.026, scale: 0.22), colors: .water)
     }
 
     public static var smoke: Self {
         Self(
-            emitter: .ellipse, region: .hearth, emission: .flow(rate: 48), flight: .init(gravity: SIMD2(0.012, 0.048), damping: 0.9, radius: 0.003...0.018, growth: 2, opacity: 0.22, tumble: 0.6),
-            curl: .init(strength: 0.014, scale: 0.048))
+            emitter: .ellipse, region: .hearth, emission: .flow(rate: 48), flight: .init(gravity: SIMD2(0.012, -0.048), damping: 0.9, radius: 0.003...0.018, growth: 2, opacity: 0.22, tumble: 0.6),
+            curl: .init(strength: 0.014, scale: 0.048), covers: true)
     }
 
     public static var snow: Self {
         Self(
             region: .sky, emission: .flow(rate: 27),
             flight: .init(
-                lifetime: 5...11, launchSpeed: 0.07...0.22, launchAngle: .degrees(90), spread: .degrees(35), gravity: SIMD2(0.008, -0.12), damping: 0.8, radius: 0.00065...0.0052, opacity: 0.57,
-                tumble: 1.5), curl: .init(strength: 0.028, scale: 0.072), colors: .single(.white))
+                lifetime: 5...11, launchSpeed: 0.07...0.22, launchAngle: .degrees(90), spread: .degrees(35), gravity: SIMD2(0.008, 0.12), damping: 0.8, radius: 0.00065...0.0052, opacity: 0.57,
+                tumble: 1.5), curl: .init(strength: 0.028, scale: 0.072), covers: true, colors: .single(.white))
     }
 
     public static var spark: Self {
-        let flight = ParticleSystem.Flight(launchSpeed: 0.12...0.52, spread: .degrees(125), gravity: SIMD2(0, -0.24), damping: 1.1, radius: 0.0006...0.0036, stretch: 0.036)
+        let flight = ParticleSystem.Flight(launchSpeed: 0.12...0.52, spread: .degrees(125), gravity: SIMD2(0, 0.24), damping: 1.1, radius: 0.0006...0.0036, stretch: 0.036)
         return Self(
             emitter: .ellipse, region: CGRect(x: 0.47, y: 0.46, width: 0.06, height: 0.08), emission: .flow(rate: 68), flight: flight, stages: [.init(count: 1, flight: flight)], colors: .ember)
     }
@@ -681,7 +682,7 @@ extension SurfaceEffect where Self == ParticleSystem {
             stages: [
                 .init(
                     count: 10,
-                    flight: .init(lifetime: 0.2...0.5, launchSpeed: 0.08...0.25, spread: .degrees(100), gravity: SIMD2(0, -0.6), damping: 0.5, radius: 0.0006...0.0014, opacity: 0.35, stretch: 0.012))
+                    flight: .init(lifetime: 0.2...0.5, launchSpeed: 0.08...0.25, spread: .degrees(100), gravity: SIMD2(0, 0.6), damping: 0.5, radius: 0.0006...0.0014, opacity: 0.35, stretch: 0.012))
             ], colors: .water)
     }
 

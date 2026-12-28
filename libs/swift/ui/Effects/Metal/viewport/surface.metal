@@ -1,4 +1,5 @@
 #include "graphics/effects/viewport.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/lines.h"
 #include "graphics/shading/textures.h"
 #include "graphics/viewport/view.h"

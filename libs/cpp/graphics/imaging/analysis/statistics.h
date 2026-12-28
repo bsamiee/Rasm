@@ -2,6 +2,7 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "measurement.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -10,13 +11,6 @@ enum { chart_patch_taps = 64 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum Reduction : uint32_t { reduction_mean, reduction_minimum, reduction_maximum } Reduction;
-
-typedef struct Sample_region {
-    int32_t left;
-    int32_t top;
-    int32_t right;
-    int32_t bottom;
-} Sample_region;
 
 typedef struct Luminance_samples {
     packed_float3 weights;
@@ -86,7 +80,6 @@ typedef struct Chart_patches {
     packed_float2 sides;
 } Chart_patches;
 
-static_assert(sizeof(Sample_region) == 16U && alignof(Sample_region) == 4U);
 static_assert(sizeof(Luminance_samples) == 48U && alignof(Luminance_samples) == 4U);
 static_assert(sizeof(Color_samples) == 24U && alignof(Color_samples) == 4U);
 static_assert(sizeof(Chromatic_band) == 44U && alignof(Chromatic_band) == 4U);

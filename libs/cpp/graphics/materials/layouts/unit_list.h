@@ -29,15 +29,15 @@ typedef struct material_set_unit {
     uint32_t lot ENTRY("lots", "Lot it came from");
     uint32_t sawn MEANING("Bit of each side, from its first corner on, 1 where it was cut and 0 where it was molded");
     uint32_t region MEANING("Region it was found in, counted from 0");
-    int32_t address[3] MEANING("Place along its course, course from the bed datum up, and leaf into the wall");
+    int32_t address MEANING("Place along its course, course from the bed datum up, and leaf into the wall")[3];
     float projection PARAMETER(parameter_unit_meter, -0.5F, 0.5F, "Distance its face stands proud of the wall line");
 } material_set_unit;
 
 MATERIAL_ROWS(material_set_unit);
 
 typedef struct material_unit_choice {
-    int32_t address[3] MEANING("Place the unit lies in: along its course, course, and leaf into the wall");
-    int32_t drawn[3] MEANING("Place whose draw it takes, its own where the unit is kept and another where two change places");
+    int32_t address MEANING("Place the unit lies in: along its course, course, and leaf into the wall")[3];
+    int32_t drawn MEANING("Place whose draw it takes, its own where the unit is kept and another where two change places")[3];
     uint32_t object MEANING("Object that draw was made for");
     uint32_t lot ENTRY("lots", "Lot it takes, none where the draw decides");
 } material_unit_choice;
@@ -55,7 +55,7 @@ typedef enum material_landing : uint32_t {
     material_landing_wider MEANING("Whichever of the two leaves the wider cut at the ends")
 } material_landing;
 
-typedef struct Unit_window {
+typedef struct material_unit_window {
     packed_float3 low MEANING("Corner of the region in meters from the origin of the layout");
     packed_float2 cell MEANING("Sides of a square that is searched at once, no wider than the smallest unit");
     uint32_t across MEANING("Axis the squares run along, 0 to 2");
@@ -64,9 +64,9 @@ typedef struct Unit_window {
     uint32_t region;
     uint32_t object;
     material_unit_state state;
-} Unit_window;
+} material_unit_window;
 
-static_assert(sizeof(Unit_window) == 44U && alignof(Unit_window) == 4U);
+static_assert(sizeof(material_unit_window) == 44U && alignof(material_unit_window) == 4U);
 static_assert(sizeof(material_set_corner) == 12U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 32U);
 static_assert(sizeof(material_set_unit) == 72U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 56U);
 

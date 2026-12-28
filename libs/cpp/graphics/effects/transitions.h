@@ -8,8 +8,8 @@
 
 #include "coverage.h"
 #include "graphics/imaging/camera/aperture.h"
-#include "graphics/shading/color/spaces.h"
 #include "graphics/imaging/camera/motion_blur.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -32,7 +32,7 @@ struct Transition_location;
 
 // --- [FRAME]
 
-typedef enum shader_transition_limit : uint32_t {
+typedef enum __attribute__((enum_extensibility(open))) shader_transition_limit : uint32_t {
     shader_transition_limit_taps = 256U,
     shader_transition_limit_steps = 256U,
     shader_transition_limit_folds = 64U,
@@ -46,7 +46,7 @@ typedef enum shader_transition_limit : uint32_t {
 
 enum { shader_transition_lanes = 32U, shader_prism_samples = 4U };
 
-typedef enum shader_picture_fit : uint32_t { shader_picture_fit_stretched, shader_picture_fit_contained, shader_picture_fit_covering } shader_picture_fit;
+typedef enum __attribute__((enum_extensibility(closed))) shader_picture_fit : uint32_t { shader_picture_fit_stretched, shader_picture_fit_contained, shader_picture_fit_covering } shader_picture_fit;
 
 typedef struct shader_transition_frame {
     simd_float4 surround MEANING("Light beside a picture that does not fill the frame, linear and premultiplied");
@@ -152,7 +152,7 @@ static_assert(sizeof(shader_order_transition) == 512U && alignof(shader_order_tr
 
 // --- [MOTION]
 
-typedef enum shader_picture_edge : uint32_t { shader_picture_edge_mirrored, shader_picture_edge_open } shader_picture_edge;
+typedef enum __attribute__((enum_extensibility(closed))) shader_picture_edge : uint32_t { shader_picture_edge_mirrored, shader_picture_edge_open } shader_picture_edge;
 
 typedef struct shader_camera_transition {
     shader_transition_frame frame;

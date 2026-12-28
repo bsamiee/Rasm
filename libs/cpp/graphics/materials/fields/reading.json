@@ -1,0 +1,1 @@
+{ "material_reading": { "height": { "property": "height" }, "firing_heat": { "property": "heat" }, "moisture": { "property": "moisture" }, "pores": { "property": "pores" }, "hardness": { "property": "hardness" }, "age": { "property": "age" } } }

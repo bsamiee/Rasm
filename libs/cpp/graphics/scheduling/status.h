@@ -45,9 +45,9 @@ typedef struct scheduling_shaders {
 } scheduling_shaders;
 
 typedef struct scheduling_memory {
-    uint64_t (*_Nullable room)(void* _Nullable context, uint64_t bytes) MEANING(
+    uint64_t (*_Nullable room MEANING(
         "Asked before an allocation of bytes, from any thread. Frees what the caller keeps for reuse where that is needed, and answers how many bytes may be allocated now. Null for the working set "
-        "the device recommends, less what it has allocated");
+        "the device recommends, less what it has allocated"))(void* _Nullable context, uint64_t bytes);
     void* _Nullable context;
 } scheduling_memory;
 

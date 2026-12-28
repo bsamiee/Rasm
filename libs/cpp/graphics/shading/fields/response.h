@@ -20,7 +20,7 @@ typedef struct field_knot {
 
 ROWS(field_knot);
 
-typedef enum field_blend : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) field_blend : uint32_t {
     field_blend_smooth MEANING("Curve through the knots that never passes beyond two neighbors"),
     field_blend_linear,
     field_blend_step MEANING("Value of the last knot reached"),
@@ -28,7 +28,7 @@ typedef enum field_blend : uint32_t {
     field_blend_perceptual MEANING("Colors between two knots in even steps to the eye")
 } field_blend;
 
-typedef enum field_measure : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) field_measure : uint32_t {
     field_measure_value MEANING("A knot stands at a value of the field, in its unit"),
     field_measure_area MEANING("A knot stands at the share of the surface where the field lies below it"),
     field_measure_piece MEANING("A knot stands at the share of the pieces whose value lies below it")

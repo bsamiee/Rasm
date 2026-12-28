@@ -15,7 +15,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct density_transfer {
+typedef struct imaging_density_transfer {
     metal_table_texture colors MEANING("Color and opacity, straight, from the lowest tone to the highest");
     metal_table_texture glow MEANING("Light by opacity in place of the color, none to keep the color");
     packed_float3 extinction PARAMETER(parameter_unit_one, -1.0F, INFINITY, "Optical depth of full density in red, green and blue. Below 0 takes density as opacity") USUAL(0.5F, 8.0F);
@@ -31,9 +31,9 @@ typedef struct density_transfer {
     template <typename Table>
     auto operator()(const struct Density_tone tone, const Table ramp, const Table shine, const float covered = 1.0F) const -> struct Density_light;
 #endif
-} density_transfer;
+} imaging_density_transfer;
 
-typedef struct noise_density {
+typedef struct imaging_noise_density {
     metal_noise_source_parameters noise;
     metal_noise_source_parameters bend MEANING("Noise that moves the places the first is read at");
     metal_seed_parameters seed;
@@ -51,19 +51,20 @@ typedef struct noise_density {
     auto operator()(const float4 place, const float footprint = 0.0F) const -> struct Density_sample;
     auto shaded(const struct Density_sample here, const float3 toward) const -> float;
 #endif
-} noise_density;
+} imaging_noise_density;
 
-typedef struct density_picture {
-    density_transfer paint;
+typedef struct imaging_density_picture {
+    imaging_density_transfer paint;
     metal_varying_parameters cover MEANING("Share of the matter over the picture");
-    noise_density matter;
+    imaging_noise_density matter;
     metal_packed_float3x2 frame MEANING("Pixels to places of the matter, up along the second axis");
     metal_packed_float3x2 within MEANING("Places of the matter to shares of the picture");
-} density_picture;
+} imaging_density_picture;
 
-static_assert(sizeof(density_transfer) == 72U && alignof(density_transfer) == 8U && __builtin_offsetof(density_transfer, toward) == 32U);
-static_assert(sizeof(noise_density) == 316U && alignof(noise_density) == 4U && __builtin_offsetof(noise_density, envelope) == 292U);
-static_assert(sizeof(density_picture) == 456U && alignof(density_picture) == 8U && __builtin_offsetof(density_picture, matter) == 88U && __builtin_offsetof(density_picture, frame) == 404U);
+static_assert(sizeof(imaging_density_transfer) == 72U && alignof(imaging_density_transfer) == 8U && __builtin_offsetof(imaging_density_transfer, toward) == 32U);
+static_assert(sizeof(imaging_noise_density) == 316U && alignof(imaging_noise_density) == 4U && __builtin_offsetof(imaging_noise_density, envelope) == 292U);
+static_assert(sizeof(imaging_density_picture) == 456U && alignof(imaging_density_picture) == 8U && __builtin_offsetof(imaging_density_picture, matter) == 88U
+              && __builtin_offsetof(imaging_density_picture, frame) == 404U);
 
 #ifdef __METAL_VERSION__
 
@@ -110,7 +111,7 @@ struct Density_light {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Table>
-[[gnu::always_inline]] inline auto density_transfer::operator()(const Density_tone tone, const Table ramp, const Table shine, const float covered) const -> Density_light {
+[[gnu::always_inline]] inline auto imaging_density_transfer::operator()(const Density_tone tone, const Table ramp, const Table shine, const float covered) const -> Density_light {
     const float place = metal::mix(metal::mix(tone.density, 0.5F - 0.5F * metal::clamp(tone.shaded, -1.0F, 1.0F), lit), tone.height, risen);
     const float4 ink = ramp_sample(ramp, 0U, ramp.get_width(), 0.0F, place);
     const float held = covered * ink.a;
@@ -122,7 +123,7 @@ template <typename Table>
     return {held > 0.0F ? shone() : float3(0.0F), held, float3(extinction)};
 }
 
-[[gnu::always_inline]] inline auto noise_density::operator()(const float4 place, const float footprint) const -> Density_sample {
+[[gnu::always_inline]] inline auto imaging_noise_density::operator()(const float4 place, const float footprint) const -> Density_sample {
     const float height = bank > 0.0F ? metal::saturate(place.y / bank) : metal::saturate(0.5F + 0.5F * place.y * envelope.y);
     const float kept = bank > 0.0F ? 1.0F - metal::smoothstep(0.0F, bank, place.y) : 1.0F;
     const auto formed = [&]() __attribute__((always_inline)) {
@@ -160,13 +161,13 @@ template <typename Table>
     return kept > 0.0F ? formed() : Density_sample{0.0F, 0.0F, height, 0.0F, place, footprint};
 }
 
-[[gnu::always_inline]] inline auto noise_density::shaded(const Density_sample here, const float3 toward) const -> float {
+[[gnu::always_inline]] inline auto imaging_noise_density::shaded(const Density_sample here, const float3 toward) const -> float {
     const auto rise = [&] { return noise_sample(noise, here.place + float4(toward, 0.0F), branch(seeded(seed), 0U), here.footprint).value - here.level; };
     return here.kept > 0.0F && metal::any(toward != 0.0F) ? rise() : 0.0F;
 }
 
 template <typename Table>
-[[gnu::always_inline]] inline auto density_layer(const float4 color, const float2 pixel, const density_picture picture, const Table colors, const Table glow) -> float4 {
+[[gnu::always_inline]] inline auto density_layer(const float4 color, const float2 pixel, const imaging_density_picture picture, const Table colors, const Table glow) -> float4 {
     const metal::float3x2 frame = transform(picture.frame);
     const float2 local = frame * float3(pixel, 1.0F);
     const float covered = varied(picture.cover, transform(picture.within) * float3(local, 1.0F));
@@ -179,7 +180,7 @@ template <typename Table>
     return covered > 0.0F ? laid() : color;
 }
 
-[[gnu::always_inline]] inline auto density_applied(const float4 color, const float2 pixel, const density_picture picture) -> float4 {
+[[gnu::always_inline]] inline auto density_applied(const float4 color, const float2 pixel, const imaging_density_picture picture) -> float4 {
     return density_layer(color, pixel, picture, picture.paint.colors, picture.paint.glow);
 }
 #endif

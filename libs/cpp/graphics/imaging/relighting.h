@@ -51,7 +51,7 @@ static_assert(sizeof(Present_light) == 36U && alignof(Present_light) == 4U);
 
 #ifndef __METAL_VERSION__
 
-typedef enum relighting_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) relighting_role : uint32_t {
     relighting_role_scene MEANING("Linear light with coverage in alpha"),
     relighting_role_depth MEANING("Distance of each pixel, in the coding the record states"),
     relighting_role_normals MEANING("Unit vectors in the world. Left out, the slope of the depth gives them"),

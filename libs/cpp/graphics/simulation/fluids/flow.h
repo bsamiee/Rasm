@@ -108,7 +108,7 @@ typedef struct simulation_scene {
     const fluid_obstacle* _Nullable obstacles MEANING("What stands in the flow, with fields as in sources");
     size_t obstacle_count PARAMETER("1", 0, fluid_most_obstacles, "Obstacles given");
     const combustion_fuel* _Nullable fuel MEANING("What burns where the carried quantities hold fuel, null for a flow that only carries");
-    void* _Nullable force MEANING("Volume texture of force in N/m3 over the domain");
+    METAL_OBJECT(MTLTexture) _Nullable force MEANING("Volume texture of force in N/m3 over the domain");
 } simulation_scene;
 
 #pragma clang assume_nonnull end
@@ -153,18 +153,18 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] simulation_status simulation_fluid_create(simulation_library* library,
+[[gnu::nothrow]] scheduling_status simulation_fluid_create(simulation_library* library,
     const simulation_domain* domain,
     const simulation_resolution* resolution,
     const simulation_scene* scene,
     simulation_fluid* _Nullable* _Nonnull fluid,
-    const simulation_error* _Nullable* _Nullable error);
+    void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Holds from the time the fluid stands at. Earlier times keep the scenes they ran with") simulation_status
-    simulation_fluid_change(simulation_fluid* fluid, const simulation_scene* scene, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Holds from the time the fluid stands at. Earlier times keep the scenes they ran with") scheduling_status
+    simulation_fluid_edit(simulation_fluid* fluid, const simulation_scene* scene, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Reaches the frame nearest to a time, earlier or later") simulation_status
-    simulation_fluid_advance(simulation_fluid* fluid, double time, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Reaches the frame nearest to a time, earlier or later") scheduling_status
+    simulation_fluid_advance(simulation_fluid* fluid, double time, scheduling_pace pace, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] double simulation_fluid_time_read(const simulation_fluid* fluid);
 

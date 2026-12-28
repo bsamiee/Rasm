@@ -96,19 +96,26 @@ auto once(bool wanted, auto value) { return std::views::repeat(std::move(value),
 // --- [KINDS]
 
 constexpr std::array time_members{field_member{field_member_kind_field, __builtin_offsetof(field_time, clock), 0U}};
-constexpr std::array ramp_members{field_member{field_member_kind_field, __builtin_offsetof(field_ramp, clock), 0U}};
+constexpr std::array ramp_members{field_member{field_member_kind_field, __builtin_offsetof(field_ramp, clock), 0U}, field_member{field_member_kind_basis, __builtin_offsetof(field_ramp, basis), 0U}};
 constexpr std::array combination_members{
     field_member{field_member_kind_field, __builtin_offsetof(field_combination, first), 0U},
     field_member{field_member_kind_field, __builtin_offsetof(field_combination, second), 0U},
     field_member{field_member_kind_field, __builtin_offsetof(field_combination, mask), 0U}
 };
-constexpr std::array picture_members{field_member{field_member_kind_picture, __builtin_offsetof(field_picture, picture), 0U}};
-constexpr std::array volume_members{field_member{field_member_kind_picture, __builtin_offsetof(field_volume, volume), 0U}};
-constexpr std::array touches_members{
-    field_member{field_member_kind_field, __builtin_offsetof(field_touches, clock), 0U}, field_member{field_member_kind_rows, __builtin_offsetof(field_touches, touches), sizeof(field_touch)}
+constexpr std::array picture_members{
+    field_member{field_member_kind_picture, __builtin_offsetof(field_picture, picture), 0U}, field_member{field_member_kind_basis, __builtin_offsetof(field_picture, place.basis), 0U}
 };
-
-constexpr std::array shape_members{field_member{field_member_kind_rows, __builtin_offsetof(field_shape, figures), sizeof(field_figure)}};
+constexpr std::array volume_members{
+    field_member{field_member_kind_picture, __builtin_offsetof(field_volume, volume), 0U}, field_member{field_member_kind_basis, __builtin_offsetof(field_volume, place.basis), 0U}
+};
+constexpr std::array touches_members{
+    field_member{field_member_kind_field, __builtin_offsetof(field_touches, clock), 0U},
+    field_member{field_member_kind_rows, __builtin_offsetof(field_touches, touches), sizeof(field_touch)},
+    field_member{field_member_kind_basis, __builtin_offsetof(field_touches, basis), 0U}
+};
+constexpr std::array shape_members{
+    field_member{field_member_kind_rows, __builtin_offsetof(field_shape, figures), sizeof(field_figure)}, field_member{field_member_kind_basis, __builtin_offsetof(field_shape, place.basis), 0U}
+};
 constexpr std::array stroke_members{field_member{field_member_kind_made, __builtin_offsetof(field_stroke, waypoints), sizeof(field_waypoint)}};
 
 constexpr auto share_in = [](const field_repeat past, float share) static -> float {

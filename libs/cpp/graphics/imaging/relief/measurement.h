@@ -52,7 +52,7 @@ typedef struct Relief_measurement {
 
 // --- [REGIONS]
 
-typedef enum region_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) region_role : uint32_t {
     region_role_values MEANING("Picture the rule reads"),
     region_role_elements MEANING("Number of the element each texel lies in, which no region leaves"),
     region_role_labels MEANING("Link from each texel to its piece, which the last pass follows"),

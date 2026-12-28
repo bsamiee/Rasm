@@ -26,7 +26,7 @@ enum : uint32_t {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum vector_paint_kind : uint16_t {
+typedef enum __attribute__((enum_extensibility(closed))) vector_paint_kind : uint16_t {
     vector_paint_kind_solid,
     vector_paint_kind_linear,
     vector_paint_kind_radial,
@@ -35,7 +35,7 @@ typedef enum vector_paint_kind : uint16_t {
     vector_paint_kind_image
 } vector_paint_kind;
 
-typedef enum vector_interpolation : uint16_t { vector_interpolation_oklab, vector_interpolation_oklch, vector_interpolation_encoded } vector_interpolation;
+typedef enum __attribute__((enum_extensibility(closed))) vector_interpolation : uint16_t { vector_interpolation_oklab, vector_interpolation_oklch, vector_interpolation_encoded } vector_interpolation;
 
 typedef struct vector_paint {
     metal_table_texture image MEANING("Premultiplied colors in the encoding of the view");
