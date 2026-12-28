@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Numerics;
 using MetalFX;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filtering;

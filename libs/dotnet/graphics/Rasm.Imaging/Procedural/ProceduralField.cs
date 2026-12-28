@@ -4,6 +4,7 @@ using System.Text.Json;
 using MathNet.Numerics.Distributions;
 using MathNet.Numerics.Integration;
 using MathNet.Numerics.Random;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects.Atmosphere;
 using Rasm.Imaging.Filtering;
