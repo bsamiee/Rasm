@@ -623,7 +623,7 @@ internal sealed class VectorRows {
 
         vector_stop Stop((Fraction At, Unicolour Color) stop) => new() { position = stop.At, color = Straight(stop.Color) };
 
-        Seq<vector_stop> Beyond(Option<Unicolour> color, Fraction at) => color.Filter(_ => gradient.Wrap == WrapMode.Clamp).Map(held => Stop((at, held))).ToSeq();
+        Seq<vector_stop> Beyond(Option<Unicolour> color, Fraction at) => color.Filter(_ => gradient.Wrap is WrapMode.Clamp).Map(held => Stop((at, held))).ToSeq();
 
         vector_stop PlacedStop((Fraction At, Unicolour Color) stop, (Fraction At, Unicolour Color) next)
             => (from span in authored.Zip(authored.Tail).Find(pair => pair.First.At <= stop.At && stop.At < pair.Second.At)
