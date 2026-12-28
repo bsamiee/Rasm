@@ -222,3 +222,8 @@ def shown_frame(addon: Addon, context: bpy.types.Context, /) -> Option[Frame]:
 def shown_editors() -> tuple[tuple[bpy.types.Scene, bpy.types.SpaceImageEditor], ...]:
     """Returns every Image Editor and Render Viewer on screen with the scene of its window."""
     return tuple((at.window.scene, space) for at in IMAGE_AREA.areas() if isinstance(space := at.area.spaces.active, bpy.types.SpaceImageEditor))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Frame", "Frames", "shown_frame"]

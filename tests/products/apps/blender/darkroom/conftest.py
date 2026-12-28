@@ -112,7 +112,7 @@ def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterato
 @pytest.fixture
 def motion_scene(extension: Extension, addon: Addon, camera_scene: bpy.types.Scene) -> tuple[bpy.types.Object, Mapping[int, tuple[int, int, float]]]:
     """Animates an orthographic emission target with camera cuts and enables temporal delivery."""
-    settings = settled(extension.module("render.temporal").temporal_denoise.settings.read(addon, camera_scene))
+    settings = settled(extension.module("rasm.render.queues.temporal").temporal_denoise.settings.read(addon, camera_scene))
     settings.enabled, settings.value, settings.max_weight, settings.tolerance = (True, 1.0, 0.25, 0.125)
     samples = dict(enumerate(((30, 30, 0.25), (29, 31, 0.30), (32, 30, 0.50), (34, 34, 0.65), (31, 34, 0.35), (31, 31, 0.44), (34, 29, 0.20), (32, 32, 0.30), (30, 33, 0.60), (33, 32, 0.75)), start=1))
     camera = camera_scene.camera

@@ -1,6 +1,7 @@
-"""Scopes, clipping, exposure contours, pixel values and the loupe over the picture an Image Editor shows."""
+"""Readings over the picture an Image Editor shows: scopes, clipping, exposure contours, pixel values, and a loupe on the pixels under the cursor."""
 
 from collections.abc import Callable, Iterable
+from enum import IntEnum
 from functools import partial
 from typing import Annotated, Final
 
@@ -11,8 +12,9 @@ import gpu
 import msgspec
 
 from rasm.addons.addon import Addon
-from rasm.addons.drawing.canvas import Canvas, Widget
+from rasm.addons.drawing.canvas import Canvas, RoundedRect, Widget
 from rasm.addons.drawing.overlays import Overlay, RedrawTrigger
+from rasm.addons.drawing.shaders import Geometry
 from rasm.addons.drawing.textures import image_texture, TexelEncoding
 from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.layout.items import Layout
@@ -28,23 +30,64 @@ from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.image_editor import draw_masks, image_editors, image_shown, shown_image
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import property_definitions
-from rasm.addons.theme import Color, Metrics, Spacing
+from rasm.addons.theme import CLEAR, Color, display_color, Metrics, Spacing
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.render.previews.queue import PreviewQueue
+from rasm.review.frames import Frame, IMAGE_AREA, READ, shown_frame
 from rasm.review.scopes import ScopeKind, ScopeOverlay, ScopeSample
 
-from .frames import Frame, IMAGE_AREA, READ, shown_frame
-from .loupe import LoupeState, LoupeZoom
-
 # --- [VALUES] ---------------------------------------------------------------------------
+
+RETICLE: Final = Geometry.of("LINES", ((-1.0, 0.0), (-0.3, 0.0), (0.3, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, -0.3), (0.0, 0.3), (0.0, 1.0)), width=1.25)
 
 PICTURE: Final = image_shown("RENDER_RESULT", "IMAGE")
 KINDS: Final = (("histogram", ScopeKind.STOP_HISTOGRAM, 0.0), ("vectorscope", ScopeKind.VECTORSCOPE, 1.0), ("chromaticity", ScopeKind.CHROMATICITY, 0.5))
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class LoupeZoom(IntEnum):
+    """Screen pixels per image pixel."""
+
+    X1 = 1
+    X2 = 2
+    X4 = 4
+
+    @property
+    def caption(self) -> str:
+        """Magnification as a ratio."""
+        return f"{self.value}:1"
+
+
+class LoupeState(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """Full-resolution picture under the loupe with its magnification."""
+
+    texture: gpu.types.GPUTexture
+    encoding: TexelEncoding
+    zoom: LoupeZoom
+
+    def drawn(self, canvas: Canvas) -> None:
+        """Magnifies the image pixels under the cursor."""
+        side = min(canvas.metrics.unit * 8.0, 0.75 * min(canvas.extent.width, canvas.extent.height))
+        for x, y in canvas.pointer.filter(lambda point: side > 4.0 and canvas.extent.contains(*point)).to_list():
+            across, up = canvas.region.view2d.region_to_view(x, y)
+            if 0.0 <= across < 1.0 and 0.0 <= up < 1.0:
+                canvas.clipped(canvas.extent, partial(self.magnified, canvas, (x, y), (across, up), side))
+
+    def magnified(self, canvas: Canvas, at: tuple[float, float], shares: tuple[float, float], side: float, /) -> None:
+        """Draws the enlarged pixels around a share of the picture, a reticle on the one it falls in, and the magnification below."""
+        (x, y), (across, up), metrics = at, shares, canvas.metrics
+        frame, ink = Rect.centered(at, side, side), display_color(metrics.theme.user_interface.gizmo_primary)
+        width, height, arm = self.texture.width * self.zoom, self.texture.height * self.zoom, float(metrics.scaled(10.0))
+        self.texture.filter_mode(self.zoom < LoupeZoom.X1)
+        canvas.checkered(frame)
+        canvas.clipped(frame, partial(canvas.image, self.texture, Rect(x - across * width, y - up * height, width, height), encoding=self.encoding))
+        canvas.boxes(RoundedRect(rect=frame, fill=CLEAR, edge=ink, edge_width=1.5))
+        canvas.draw(RETICLE, within=Rect(x, y, arm, arm), color=ink)
+        canvas.text(self.zoom.caption, (x, frame.y - metrics.spaced(Spacing.BOX)), color=ink, anchor=(0.5, 1.0))
 
 
 class ScopeSettings(bpy.types.PropertyGroup):
@@ -231,3 +274,8 @@ def cycle_loupe(call: Call) -> Outcome[OperatorResult]:
         return write(held, {"loupe": bool(following), "loupe_zoom": zoom.name}).map(redrawn)
 
     return context_member(call.context, bpy.types.Screen).bind(lambda screen: SETTINGS.read(call.addon, screen).bind(partial(cycled, screen)))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["PICTURE", "LoupeZoom", "ScopeSettings", "Scopes", "cycle_loupe"]

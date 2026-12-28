@@ -22,6 +22,7 @@ from rasm.render.execution.preflight import Preflight
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.commands import QueueRun
 from rasm.render.queues.progress import QUEUES
+from rasm.render.queues.temporal import temporal_denoise
 from rasm.render.resolution.regions import Framing
 from rasm.render.sets.controls import RenderSet
 from rasm.render.sets.effects import EffectSetups
@@ -30,7 +31,6 @@ from rasm.render_jobs.queues.files import Watched
 from rasm.render_jobs.queues.progress import Ending, JobPhase
 
 from ..catalog import effect_chain
-from .temporal import temporal_denoise
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums

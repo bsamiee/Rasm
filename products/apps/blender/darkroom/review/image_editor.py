@@ -12,16 +12,14 @@ from rasm.addons.operators.calls import OperatorCall
 from rasm.compositing.color.displays import scene_view
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import combined, Outcome
-from rasm.review.comparison import ComparisonLayout
-from rasm.review.viewer import HistoryBrowser
+from rasm.review.comparison import ComparisonLayout, EffectComparison
+from rasm.review.frames import Frames
+from rasm.review.proof import SoftProof
+from rasm.review.readings import Scopes
+from rasm.review.viewer import HistoryBrowser, hold_original
 
 from ..catalog import effect_chain
 from ..effects.grade.exposure import gain
-from .comparison import EffectComparison
-from .frames import Frames
-from .proof import SoftProof
-from .scopes import Scopes
-from .viewer import hold_original
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

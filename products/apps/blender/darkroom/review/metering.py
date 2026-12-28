@@ -21,10 +21,10 @@ from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.structs import context_member
 from rasm.nodes.interfaces.controls import item_key
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.review.exposure import AutoExposure
 
 from ..catalog import effect_chain
 from ..effects.grade.exposure import Exposure, exposure, gain
-from .viewport_exposure import AutoExposure
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

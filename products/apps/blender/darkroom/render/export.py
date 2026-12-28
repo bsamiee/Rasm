@@ -41,10 +41,10 @@ from rasm.render.paths.templates import ScenePaths
 from rasm.render.resolution.controls import FrameSize
 from rasm.render.view_layers.controls import LayerControls
 from rasm.review.history import HISTORY
+from rasm.review.proof import destined
 
 from ..catalog import effect_chain
 from ..effects.finish.dither import diffuse
-from ..review.proof import destined
 from ..views import of_views, on_screen
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

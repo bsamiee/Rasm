@@ -4,7 +4,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 import copy
 from functools import cached_property, lru_cache, partial
 from itertools import chain, starmap
-from typing import Annotated
+from typing import Annotated, Final
 
 import bpy
 from expression import Error, Ok, option, snd
@@ -20,6 +20,7 @@ from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.trees.traversal import nested
+from rasm.rasters.analysis import temporal
 from rasm.rasters.analysis.temporal import TemporalFrame
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
@@ -97,6 +98,19 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
     def declarations(self, _addon: Addon) -> Declarations:
         """Acquires the scene settings."""
         return (self.settings,)
+
+
+DEFAULTS: Final = temporal.TemporalDenoise()
+
+
+class TemporalDenoise(FollowUpSettings):
+    """Blender controls for perceptual thresholds and motion agreement."""
+
+    hue: Annotated[float, bpy.props.FloatProperty(name="Hue Threshold", description="Hue distance zeroing neighbor weight", min=0.0, default=DEFAULTS.hue)]
+    saturation: Annotated[float, bpy.props.FloatProperty(name="Saturation Threshold", description="Chroma distance zeroing neighbor weight", min=0.0, default=DEFAULTS.saturation)]
+    value: Annotated[float, bpy.props.FloatProperty(name="Value Threshold", description="Value distance zeroing neighbor weight", min=0.0, default=DEFAULTS.value)]
+    max_weight: Annotated[float, bpy.props.FloatProperty(name="Max Weight", description="Largest share per neighbor frame", min=0.0, max=1 / 3, default=DEFAULTS.max_weight)]
+    tolerance: Annotated[float, bpy.props.FloatProperty(name="Motion Tolerance", description="Allowed reverse-motion error in pixels", min=0.0, default=DEFAULTS.tolerance)]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -207,6 +221,17 @@ def reconstructed(passes: PassSource, blend: Blend, /, *, scene: str, frames: Fr
     return read
 
 
+def denoised(settings: TemporalDenoise, center: temporal.TemporalFrame, previous: temporal.TemporalFrame | None, following: temporal.TemporalFrame | None) -> Outcome[NDArray[numpy.float32]]:
+    """Reconstructs the center frame with the selected scene settings."""
+    parameters = temporal.TemporalDenoise(**{field: getattr(settings, field) for field in temporal.TemporalDenoise.__struct_fields__})
+    return temporal.reconstruct(parameters, center, previous, following)
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+temporal_denoise: Final = FollowUp(key="temporal_denoise", form=TemporalDenoise, blended=denoised)
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FollowUp", "FollowUpSettings", "Temporal", "reconstructed"]
+__all__ = ["FollowUp", "FollowUpSettings", "Temporal", "reconstructed", "temporal_denoise"]

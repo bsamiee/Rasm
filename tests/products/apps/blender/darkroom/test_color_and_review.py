@@ -99,7 +99,7 @@ def test_film_stock_operator_and_exposure_proof_follow_the_active_effect(extensi
     entry = place_effect(camera_scene, exposure.exposure, values={"stops": 0.5})
     camera_scene.compositor_effects.active = entry
     stepped = settled(comparison.stepped(addon, camera_scene))
-    strip = settled(extension.module("review.comparison").STRIP.bound(addon)).struct(camera_scene)
+    strip = settled(extension.module("rasm.review.comparison").STRIP.bound(addon)).struct(camera_scene)
     low, high = stepped.domain
     assert stepped.candidates(strip.count, strip.spread)[strip.count // 2] == pytest.approx(0.5)
     spread = 2 * (high - low) / stepped.span(1.0)
@@ -278,7 +278,7 @@ def test_frames_follow_render_slots_and_history_view_includes_exposure(
     extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, render_output_directory: Path
 ) -> None:
     """Two native renders keep their own scope pixels and clipped shares of the written file in their slots."""
-    frames, scopes, history = extension.module("review.frames"), extension.module("review.scopes"), extension.module("review.image_editor").history
+    frames, scopes, history = extension.module("rasm.review.frames"), extension.module("rasm.review.readings"), extension.module("review.image_editor").history
     render = extension.module("catalog").effect_chain.render
     request = extension.vendored(RenderCall)()
     camera = camera_scene.camera
