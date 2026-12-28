@@ -7,7 +7,7 @@ from typing import Annotated, override
 import bpy
 import msgspec
 
-from rasm.materials.forming.fields import allotted, bodies, Body, Courses, deviate, patches, profile, ruggedness, tone
+from rasm.materials.forming.fields import allotted, bodies, Body, Courses, deviate, draws, patches, profile, ruggedness, tone
 from rasm.materials.forming.processes import Amount, Angle, Length, number, Offset, Process, Share, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.nodes.expressions.textures import Voronoi, WhiteNoise
@@ -101,7 +101,7 @@ class Banded(Process, frozen=True, kw_only=True):
         laid = Courses(pitch=number(beds.thickness), departure=math("MULTIPLY", math("MULTIPLY", beds.thickness, beds.variation), 0.48), seed=seed)
         bed = laid.at(depth)
         low, high = laid.edge(bed), laid.edge(bed + 1.0)
-        marks = WhiteNoise(noise_dimensions="4D").node(combine_xyz(bed, 3.0), seed, socket="Color", socket_type=bpy.types.NodeSocketColor)
+        marks = draws(combine_xyz(bed, 3.0), seed)
 
         slant = (marks["Blue"] * 2.0 - 1.0) * beds.slant
         inner = (depth - low) * math("COSINE", slant) + vector_math("DOT_PRODUCT", held.stock, self.attitude.trace) * math("SINE", slant)
@@ -216,7 +216,7 @@ class Vein(msgspec.Struct, frozen=True, kw_only=True):
         lines = Courses(pitch=number(self.spacing), departure=math("MULTIPLY", self.spacing, 0.42), seed=seed + 1.0)
         nearest = math("FLOOR", across / self.spacing + 0.5)
         gap = across - lines.edge(nearest)
-        marks = WhiteNoise(noise_dimensions="4D").node(combine_xyz(nearest, 7.0), seed, socket="Color", socket_type=bpy.types.NodeSocketColor)
+        marks = draws(combine_xyz(nearest, 7.0), seed)
         plane = combine_xyz(vector_math("DOT_PRODUCT", stock, trace), nearest * 3.7, stock["Z"])
         opened = patches(ruggedness(plane, self.length, 0.6, seed=seed + 2.0), self.share, 1.2)
         half = opened * mix(marks["Green"], 0.2, 1.0) * (1.0 + clamp(ruggedness(stock, math("MULTIPLY", self.width, 4.0), 0.6, seed=seed + 3.0), -1.0, 1.0) * 0.5) * self.width * 0.5
@@ -286,28 +286,6 @@ class Veined(Process, frozen=True, kw_only=True):
 # --- [CRYSTALS]
 
 
-class Crystals(Process, frozen=True, kw_only=True):
-    """Grows whatever body it is given into interlocking crystals, each in its own tone: marble sugar, or the spangle of dipped zinc."""
-
-    size: Annotated[Length, msgspec.Meta(description="Breadth of a crystal", extra={"usual": (0.0002, 0.03)})] = 0.0008
-    spread: Annotated[Share, msgspec.Meta(description="How far they are from an even row")] = 0.95
-    raggedness: Annotated[Share, msgspec.Meta(description="Departure of a border from a straight one, over the size", extra={"usual": (0.0, 0.5)})] = 0.12
-    shade: Annotated[Share, msgspec.Meta(description="Standard deviation of tone between them")] = 0.07
-    glint: Annotated[Share, msgspec.Meta(description="Change of roughness between them, which makes some of them flash")] = 0.15
-    border: Annotated[Share, msgspec.Meta(description="How far the border between two darkens", extra={"usual": (0.0, 0.6)})] = 0.12
-    step: Annotated[Length, msgspec.Meta(description="Standard deviation of height between them", extra={"usual": (0.0, 0.0002)})] = 0.000002
-
-    @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
-        """Finds the crystal each place lies in, and its distance from the next."""
-        marks, border = _grown(held.stock, self.size, self.spread, self.raggedness, held.object + self.seed)
-        kept = 1.0 - profile(held.footprint, (math("MULTIPLY", self.size, 0.5), math("MULTIPLY", self.size, 2.0)))
-        seam = (1.0 - profile(border, (0.0, 0.09))) * self.border * kept
-        toned = held.body.toned(math("EXPONENT", deviate(marks["Red"]) * self.shade * kept) * (1.0 - seam))
-        body = msgspec.structs.replace(toned, roughness=clamp(toned.roughness * tone(marks["Green"], math("MULTIPLY", self.glint, 2.0)), 0.01, 1.0))
-        return msgspec.structs.replace(held, body=body).raised(deviate(marks["Blue"]) * self.step, self.size, deviation=self.step)
-
-
 class Mineral(msgspec.Struct, frozen=True, kw_only=True):
     """One of the minerals a rock is grown from."""
 
@@ -319,53 +297,53 @@ class Mineral(msgspec.Struct, frozen=True, kw_only=True):
     scattering: Annotated[Share, msgspec.Meta(description="Share of light that scatters inside")] = 0.1
 
 
-class Granite(Process, frozen=True, kw_only=True):
-    """Cools a rock from melt into crystals of several minerals grown into each other."""
+class Crystals(Process, frozen=True, kw_only=True):
+    """Grows a body into interlocking crystals: the one it is given, as marble sugar or the spangle of dipped zinc, or the several minerals of a melt, as granite."""
 
-    size: Annotated[Length, msgspec.Meta(description="Breadth of a crystal", extra={"usual": (0.0005, 0.04)})] = 0.005
-    spread: Annotated[Share, msgspec.Meta(description="How far crystals are from an even row")] = 1.0
-    raggedness: Annotated[Share, msgspec.Meta(description="Departure of a border from a straight one, over the size", extra={"usual": (0.0, 0.6)})] = 0.3
+    size: Annotated[Length, msgspec.Meta(description="Breadth of a crystal", extra={"usual": (0.0002, 0.04)})] = 0.0008
+    spread: Annotated[Share, msgspec.Meta(description="How far they are from an even row")] = 0.95
+    raggedness: Annotated[Share, msgspec.Meta(description="Departure of a border from a straight one, over the size", extra={"usual": (0.0, 0.6)})] = 0.12
+    shade: Annotated[Share, msgspec.Meta(description="Standard deviation of tone between them")] = 0.07
+    glint: Annotated[Share, msgspec.Meta(description="Change of roughness between them, which makes some of them flash")] = 0.15
+    border: Annotated[Share, msgspec.Meta(description="How far the border between two darkens", extra={"usual": (0.0, 0.6)})] = 0.12
+    step: Annotated[Length, msgspec.Meta(description="Standard deviation of height between them", extra={"usual": (0.0, 0.0002)})] = 0.000002
+    figure: Annotated[Share, msgspec.Meta(description="Change of tone within a crystal")] = 0.0
+    minerals: tuple[Mineral, ...] = ()
     gathering: Annotated[Share, msgspec.Meta(description="How far crystals of one mineral come in groups")] = 0.35
     cluster: Annotated[Length, msgspec.Meta(description="Distance between those groups", extra={"usual": (0.005, 0.2)})] = 0.02
-    figure: Annotated[Share, msgspec.Meta(description="Change of tone within a crystal")] = 0.08
-    ior: Ior = 1.54
-    porosity: Annotated[Share, msgspec.Meta(description="Open share, which water darkens", extra={"usual": (0.0, 0.03)})] = 0.008
-    free_path: Annotated[Length, msgspec.Meta(description="Distance light travels inside a clear crystal", extra={"usual": (0.0001, 0.005)})] = 0.0008
-    minerals: tuple[Mineral, ...] = (
-        Mineral(weight=0.09, color=(0.014, 0.013, 0.013, 1.0), shade=0.3, roughness=0.2, hardness=0.28, scattering=0.0),
-        Mineral(weight=0.33, color=(0.55, 0.535, 0.54, 1.0), hardness=0.62),
-        Mineral(weight=0.23, color=(0.56, 0.49, 0.42, 1.0), hardness=0.6),
-        Mineral(weight=0.35, color=(0.24, 0.23, 0.225, 1.0), shade=0.22, roughness=0.06, hardness=0.7, scattering=0.3),
-    )
+    ior: Annotated[Ior, msgspec.Meta(description="Refractive index of the minerals")] = 1.54
+    porosity: Annotated[Share, msgspec.Meta(description="Open share between the minerals, which water darkens", extra={"usual": (0.0, 0.03)})] = 0.008
+    free_path: Annotated[Length, msgspec.Meta(description="Distance light travels inside a clear mineral", extra={"usual": (0.0001, 0.005)})] = 0.0008
 
     @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
-        """Gives each crystal a mineral, drawn toward those of the crystals around it."""
+        """Finds the crystal each place lies in and its distance from the next, and gives it a tone and, from a melt, a mineral."""
         seed = held.object + self.seed
-        marks, _ = _grown(held.stock, self.size, self.spread, self.raggedness, seed)
+        stray = combine_xyz(*(ruggedness(held.stock, self.size, 0.5, seed=seed + stream, octaves=2.0) for stream in (1.0, 2.0, 3.0))) * self.raggedness * 0.5
+        sample, cells = held.stock / self.size + stray + combine_xyz(seed * pi, seed), Voronoi(scale=1.0, randomness=self.spread)
+        border = msgspec.structs.replace(cells, feature="DISTANCE_TO_EDGE").node(sample, socket="Distance")
+        marks = cells.node(sample, socket="Color", socket_type=bpy.types.NodeSocketColor)
+
+        grown = self._melted(held, marks, seed) if self.minerals else held
+        kept = 1.0 - profile(held.footprint, (math("MULTIPLY", self.size, 0.5), math("MULTIPLY", self.size, 2.0)))
+        seam = (1.0 - profile(border, (0.0, 0.09))) * self.border * kept
+        inside = ruggedness(held.stock, math("MULTIPLY", self.size, 0.3), 0.6, seed=seed + 6.0) * self.figure
+        toned = grown.body.toned(math("EXPONENT", deviate(marks["Red"]) * self.shade * kept + inside) * (1.0 - seam))
+        body = msgspec.structs.replace(toned, roughness=clamp(toned.roughness * tone(marks["Green"], math("MULTIPLY", self.glint, 2.0)), 0.01, 1.0))
+        return msgspec.structs.replace(grown, body=body).raised(deviate(marks["Blue"]) * self.step, self.size, deviation=self.step)
+
+    def _melted(self, held: SurfaceState, marks: Expr, seed: Expr, /) -> SurfaceState:
+        """Gives each crystal a mineral, drawn toward those of the crystals around it."""
         place = ruggedness(held.stock, self.cluster, 0.5, seed=seed + 5.0, octaves=2.0)
         apart = math("SQRT", math("SUBTRACT", 1.0, math("POWER", self.gathering, 2.0)))
         rank = 1.0 / (1.0 + math("EXPONENT", (place * self.gathering + deviate(marks["Red"]) * apart) * -1.702))
         read = allotted(rank, (mineral.weight for mineral in self.minerals))
-        inside = ruggedness(held.stock, math("MULTIPLY", self.size, 0.3), 0.6, seed=seed + 6.0) * self.figure
-        shade = math("EXPONENT", deviate(marks["Green"]) * read(mineral.shade for mineral in self.minerals) + inside)
+        shade = math("EXPONENT", deviate(marks["Green"]) * read(mineral.shade for mineral in self.minerals))
         body = Substance.of(read(mineral.color for mineral in self.minerals), read(mineral.roughness for mineral in self.minerals), ior=self.ior).toned(shade)
         rock = held.replaced(body, hardness=read(mineral.hardness for mineral in self.minerals), pores=self.porosity)
         return msgspec.structs.replace(rock, scattering=read(mineral.scattering for mineral in self.minerals), free_path=combine_xyz(1.0, 0.9, 0.8) * self.free_path)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _grown(stock: Expr, size: Input[float], spread: Input[float], raggedness: Input[float], seed: Expr, /) -> tuple[Expr, Expr]:
-    """Draws of the crystal at a place, and the distance to its border over its size."""
-    stray = combine_xyz(*(ruggedness(stock, size, 0.5, seed=seed + stream, octaves=2.0) for stream in (1.0, 2.0, 3.0))) * raggedness * 0.5
-    sample = stock / size + stray + combine_xyz(seed * pi, seed)
-    cells = Voronoi(scale=1.0, randomness=spread)
-    border = msgspec.structs.replace(cells, feature="DISTANCE_TO_EDGE").node(sample, socket="Distance")
-    return cells.node(sample, socket="Color", socket_type=bpy.types.NodeSocketColor), border
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Banded", "Crystals", "Granite", "Shells", "Veined"]
+__all__ = ["Banded", "Crystals", "Shells", "Veined"]
