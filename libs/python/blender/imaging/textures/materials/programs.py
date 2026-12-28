@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 from rasm.records.faults import Outcome
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Channel, found, Listing, Plane, Stage
-from rasm.textures.materials.maps import COVERAGE, MaterialMaps, PITCH
+from rasm.textures.materials.maps import COVERAGE, MaterialMaps, Window
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -146,19 +146,19 @@ class RasterOptions(TypedDict, total=False):
 class Raster(msgspec.Struct, frozen=True, eq=False):
     """A surface over one domain, read whole or in windows.
 
-    `write` fills the planes of some properties over a window of left, top, width and height, each
+    `write` fills the planes of some properties over a window, each
     texel the mean of a square of `reduction` texels, and yields the share done between its steps.
     """
 
     listing: Listing
     shape: tuple[int, int]
     texel: float
-    write: Callable[[Mapping[str, Channel], tuple[int, int, int, int], int], Generator[float, None, Outcome[Iterator[tuple[str, Plane]]]]]
+    write: Callable[[Mapping[str, Channel], Window, int], Generator[float, None, Outcome[Iterator[tuple[str, Plane]]]]]
 
-    def reading(self, channels: Iterable[str] | None = None, /, *, window: tuple[int, int, int, int] | None = None, reduction: int = 1) -> Generator[float, None, Outcome[MaterialMaps]]:
+    def reading(self, channels: Iterable[str] | None = None, /, *, window: Window | None = None, reduction: int = 1) -> Generator[float, None, Outcome[MaterialMaps]]:
         """Reads properties by the names files use, by default all a texel stores, with the coverage beside them.
 
-        `window` takes left, top, width and height in texels of the domain. Closing the generator
+        `window` counts texels of the domain. Closing the generator
         before its end cancels the rest.
 
         Returns:
@@ -169,10 +169,10 @@ class Raster(msgspec.Struct, frozen=True, eq=False):
         """
         rows, columns = self.shape
         properties = {name: found(self.listing.channels, name, "listing") for name in (*(self.listing.stored if channels is None else channels), COVERAGE)}
-        planes = yield from self.write(properties, window if window is not None else (0, 0, columns, rows), reduction)
-        return planes.map(lambda held: MaterialMaps.of(self.listing, held, metadata={PITCH: str(self.texel * reduction)}))
+        planes = yield from self.write(properties, window or Window(0, 0, columns, rows), reduction)
+        return planes.map(lambda held: MaterialMaps.of(self.listing, held, pitch=self.texel * reduction))
 
-    def maps(self, channels: Iterable[str] | None = None, /, *, window: tuple[int, int, int, int] | None = None, reduction: int = 1) -> Outcome[MaterialMaps]:
+    def maps(self, channels: Iterable[str] | None = None, /, *, window: Window | None = None, reduction: int = 1) -> Outcome[MaterialMaps]:
         """Reads what `reading` reads without stopping between its steps."""
         steps = self.reading(channels, window=window, reduction=reduction)
         while True:
@@ -223,11 +223,10 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             "pace": options.get("pace", {}),
         })
 
-        def write(properties: Mapping[str, Channel], window: tuple[int, int, int, int], reduction: int, /) -> Generator[float, None, Outcome[Iterator[tuple[str, Plane]]]]:
-            left, top, width, height = window
-            outputs = {name: self.library.texture((height // reduction, width // reduction), "f", channel.lanes) for name, channel in properties.items()}
+        def write(properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Iterator[tuple[str, Plane]]]]:
+            outputs = {name: self.library.texture((window.height // reduction, window.width // reduction), "f", channel.lanes) for name, channel in properties.items()}
             planes = tuple({"texture": texture, "property": properties[name].property} for name, texture in outputs.items())
-            bake = self.library.record("material_bake", {**members, "planes": planes, "plane_count": len(planes), "first": {"x": left, "y": top}, "reduction": reduction})
+            bake = self.library.record("material_bake", {**members, "planes": planes, "plane_count": len(planes), "first": {"x": window.left, "y": window.top}, "reduction": reduction})
             baked = self.library.native.called("program_bake", self.substance.name, self.handle, ctypes.byref(bake))
             yield 1.0
             return baked.map(lambda _: ((name, outputs.pop(name).read()) for name in properties))
