@@ -1,19 +1,23 @@
 import { execFileSync, fork, spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { closeSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { on, once } from 'node:events';
+import { closeSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer, type Socket } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { convertProcessSignalToExitCode } from 'node:util';
-import { Array, Cause, Clock, DateTime, Deferred, Effect, Exit, Function, Match, Predicate, Record, Result, Schedule, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, ByteSize, Cause, Clock, DateTime, Deferred, Duration, Effect, Equal, Exit, Function, Layer, Match, Predicate, Record, Result, Schedule, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import type { ChildProcess } from 'effect/process';
 import { processStat } from '#/process-stat';
 import { Supervision } from '#/supervision';
+import { ProcessTable } from '#/table';
+import { ProcessTree } from '#/tree';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const DEAD = /^[XZx]/v;
 const EXIT = 'exit';
+const FILES = Supervision.files();
+const INTERVALS = 4;
 const ROW = /^\s*(?<pid>\d+)\s+(?<group>\d+)\s+(?<session>\S+)\s+(?<state>\S+)\s+(?<start>\S.*)$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,9 +29,10 @@ const Status = Schema.toEncoded(Schema.Struct({ ...Supervision.Exit.fields, memb
 
 const decodeJob = Schema.decodeEffect(Schema.fromJsonString(Supervision));
 const decodeMembers = Schema.decodeSync(Schema.fromJsonString(Members));
-const decodeRequest = Schema.decodeUnknownEffect(Schema.fromJsonString(Supervision.Request));
+const decodeRequest = Schema.decodeEffect(Schema.fromJsonString(Supervision.Request));
 const decodeRow = Schema.decodeUnknownSync(Schema.Struct({ ...Struct.Record(['pid', 'group'], Schema.FiniteFromString), ...Struct.Record(['state', 'session'], Schema.NonEmptyString), start: Schema.DateTimeUtcFromString }));
 const decodeStatus = Schema.decodeSync(Schema.fromJsonString(Status));
+const encodeIdle = Schema.encodeSync(Schema.fromJsonString(Supervision.Idle));
 const encode = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const diagnostic = Match.type<unknown>().pipe(
     Match.when(Schema.is(Schema.Struct({ syscall: Schema.optionalKey(Schema.String), code: Schema.String })), ({ syscall, code }) => (syscall === undefined ? code : `${syscall} ${code}`)),
@@ -41,25 +46,33 @@ const attempt = <A>(run: () => A, ...absent: readonly string[]) =>
         Result.getOrThrow,
     );
 const read = (file: string) => attempt(() => readFileSync(file, 'utf-8'), 'ENOENT', 'ESRCH');
-const publish = (file: string, record: object) => {
+const publish = (file: string, record: object, pending?: string) => {
     using staging = new DisposableStack();
-    const part = `${file}.${process.pid}`;
-    staging.defer(() => rmSync(part, { force: true }));
+    const part = pending ?? staging.adopt(`${file}.${process.pid}`, (path) => rmSync(path, { force: true }));
     const bytes = encode(record);
-    writeFileSync(part, bytes);
+    writeFileSync(part, bytes, { flag: pending === undefined ? 'wx' : 'r+' });
     renameSync(part, file);
     return bytes;
+};
+const owns = (folder: string, file = '.') => {
+    const held = attempt(() => lstatSync(file, { bigint: true }), 'ENOENT');
+    const target = attempt(() => lstatSync(folder, { bigint: true }), 'ENOENT');
+    return held !== undefined && target !== undefined && target.ino === held.ino && target.dev === held.dev;
 };
 
 // --- [PROCESS_GROUPS]
 
-const linux = (target?: number) => {
+const linux = function* (target?: number) {
     const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf-8');
-    const pids = target === undefined ? readdirSync('/proc').filter((name) => /^\d+$/v.test(name)) : [target];
-    return pids
-        .values()
-        .map((pid) => UndefinedOr.map(read(`/proc/${pid}/stat`), (stat) => Result.getOrThrow(processStat(stat, boot))))
-        .filter(Predicate.isNotUndefined);
+    const list = () => new Set(readdirSync('/proc').filter((name) => /^\d+$/v.test(name)));
+    const scan = (pids: ReadonlySet<string>) =>
+        pids
+            .values()
+            .map((pid) => UndefinedOr.map(read(`/proc/${pid}/stat`), (stat) => Result.getOrThrow(processStat(stat, boot))))
+            .filter(Predicate.isNotUndefined);
+    const initial = target === undefined ? list() : new Set([String(target)]);
+    yield* scan(initial);
+    yield* target === undefined ? scan(list().difference(initial)) : [];
 };
 const darwin = () =>
     execFileSync('/bin/ps', ['-A', '-o', 'pid=,pgid=,sess=,stat=,lstart='], { env: { LC_ALL: 'C', TZ: 'UTC' }, encoding: 'utf-8' })
@@ -72,23 +85,23 @@ const darwin = () =>
         });
 const processes = process.platform === 'linux' ? linux : darwin;
 const find = (pid: number) => processes(pid).find((row) => row.pid === pid);
-const send = (pid: number, signal: ChildProcess.Signal | 0) => attempt(() => process.kill(-pid, signal), 'ESRCH');
-const group = (pid: number, session?: string) =>
-    process.platform === 'linux' && send(pid, 0) === undefined
+const workers = (pid: number, session: string) =>
+    process.platform === 'linux' && attempt(() => process.kill(-pid, 0), 'ESRCH') === undefined
         ? []
         : processes()
-              .filter((row) => row.group === pid && (session === undefined || row.session === session) && !DEAD.test(row.state))
+              .filter((row) => row.pid !== pid && row.group === pid && row.session === session && !DEAD.test(row.state) && (process.platform === 'linux' || attempt(() => process.kill(row.pid, 0), 'ESRCH') === true))
               .map((row) => [row.pid, row.instance] as const)
               .toArray();
 
 // --- [LAUNCH]
 
-const launch = Effect.fnUntraced(function* ({ command, args, folder, cwd, extendEnv, env }: typeof Supervision.Request.cases.Start.Type) {
+const launch = Effect.fnUntraced(function* ({ command, args, destination, cwd, extendEnv, env }: typeof Supervision.Request.cases.Start.Type) {
     const directory = resolve(cwd ?? process.cwd());
-    const root = Predicate.isString(folder) ? resolve(realpathSync(directory), folder) : folder.reserved;
-    const pending = Predicate.isString(folder) ? resolve(root, 'receipt.part') : Supervision.reservation(root);
+    const root = Predicate.isString(destination) ? resolve(realpathSync(directory), destination) : destination.folder;
+    const pending = Predicate.isString(destination) ? undefined : Supervision.files(root).pending;
     mkdirSync(dirname(root), { recursive: true });
     mkdirSync(root);
+    process.chdir(root);
     const waiters = new Set<Socket>();
     const server = createServer((socket) => {
         waiters.add(socket);
@@ -96,59 +109,73 @@ const launch = Effect.fnUntraced(function* ({ command, args, folder, cwd, extend
             waiters.delete(socket);
         });
     });
-    const exited = yield* Deferred.make<number>();
+    const exited = yield* Deferred.make<typeof Supervision.Exit.Encoded>();
+    const clock = yield* Clock.Clock;
+    const claimed = Effect.suspend(() => (owns(root) && (pending === undefined || owns(pending, FILES.reserved)) ? Effect.void : Effect.fail(new Cause.UnknownError({ code: 'launch cancelled' }))));
+    const rollback = Effect.sync(() => {
+        const reservation = pending !== undefined && owns(pending, FILES.reserved) ? [pending] : [];
+        [...reservation, FILES.reserved, FILES.stdout, FILES.stderr, EXIT].forEach((file) => rmSync(file, { force: true }));
+        return owns(root) ? attempt(() => rmdirSync(root), 'ENOENT') : undefined;
+    });
     const worker = Effect.gen(function* () {
-        process.chdir(root);
-        const files = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
-        const open = (file: string, flag = 'wx') => files.adopt(openSync(file, flag), closeSync);
-        const receipt = open(pending, Predicate.isString(folder) ? 'wx' : 'r+');
+        yield* pending === undefined ? Effect.void : Effect.sync(() => linkSync(pending, FILES.reserved));
         yield* Effect.promise((signal) => once(server.listen(EXIT), 'listening', { signal }));
         const owner = yield* Effect.fromNullishOr(find(process.pid));
+        yield* claimed;
         const start = yield* Clock.currentTimeMillis;
         const pid = yield* Effect.callback<number, Cause.UnknownError>((resume) => {
-            const child = spawn(command, args, { cwd: directory, env: Record.filter({ ...(extendEnv && process.env), ...env }, Predicate.isString), detached: true, stdio: ['ignore', open('stdout'), open('stderr')] });
+            using files = new DisposableStack();
+            const open = (file: string) => files.adopt(openSync(file, 'wx'), closeSync);
+            const child = spawn(command, args, { cwd: directory, env: Record.filter({ ...(extendEnv && process.env), ...env }, Predicate.isString), stdio: ['ignore', open(FILES.stdout), open(FILES.stderr)] });
             child
                 .once('error', (error) => resume(Effect.fail(new Cause.UnknownError(error))))
                 .once('spawn', () => resume(Effect.orDie(Effect.fromNullishOr(child.pid))))
-                .once('exit', (code, signal) => {
-                    Deferred.doneUnsafe(exited, signal === null ? Effect.orDie(Effect.fromNullishOr(code)) : Effect.succeed(convertProcessSignalToExitCode(signal)));
+                .once('exit', (exitCode, signal) => {
+                    const end = clock.currentTimeMillisUnsafe();
+                    const result = signal === null ? Effect.orDie(Effect.fromNullishOr(exitCode)) : Effect.succeed(convertProcessSignalToExitCode(signal));
+                    Deferred.doneUnsafe(
+                        exited,
+                        Effect.map(result, (code) => ({ code, end })),
+                    );
                 });
         });
-        return yield* Effect.sync(() => {
+        return { pid, start, owner };
+    }).pipe(Effect.onError(() => rollback));
+    const status = yield* Effect.gen(function* () {
+        const { pid, start, owner } = yield* worker;
+        const reply = yield* Effect.suspend(() => {
             const leader = find(pid);
-            const session = leader?.session;
-            const reply = encode({ folder: root, pid, start, owner: Struct.pick(owner, Struct.keys(Supervision.fields.owner.fields)), ...(leader && Struct.pick(leader, ['instance', 'session'])) } satisfies typeof Supervision.Encoded);
-            writeFileSync(receipt, reply);
-            renameSync(pending, 'receipt');
-            return { pid, session, reply };
-        }).pipe(Effect.onError(() => Effect.sync(() => send(pid, 'SIGKILL'))));
-    }).pipe(
-        Effect.onError(() =>
-            Effect.sync(() => {
-                rmSync(pending, { force: true });
-                rmSync(root, { recursive: true, force: true });
-            }),
-        ),
-        Effect.scoped,
-    );
-    return yield* Effect.gen(function* () {
-        const { pid, session, reply } = yield* worker;
+            const record = { folder: root, pid, start, session: owner.session, owner: Struct.pick(owner, Struct.keys(Supervision.fields.owner.fields)), ...(leader?.group === owner.pid && { instance: leader.instance }) } satisfies typeof Supervision.Encoded;
+            return Effect.map(claimed, () => publish(FILES.receipt, record, pending));
+        }).pipe(
+            Effect.onError(() =>
+                Effect.ensuring(
+                    rollback,
+                    Effect.sync(() => process.kill(-process.pid, 'SIGKILL')),
+                ),
+            ),
+        );
         yield* Effect.ignoreCause(respond(reply));
-        const code = yield* Deferred.await(exited);
-        const end = yield* Clock.currentTimeMillis;
-        const members = UndefinedOr.map(session, (id) => Result.getOrUndefined(Result.try(() => group(pid, id))));
-        return publish('status', { code, end, members });
+        const outcome = yield* Deferred.await(exited);
+        const members = Result.getOrUndefined(Result.try(() => workers(owner.pid, owner.session)));
+        return { reply: publish('status', { ...outcome, members }), session: owner.session, members };
     }).pipe(
         Effect.onExit((exit) =>
             Effect.sync(() => {
                 server.close();
-                const reply = Exit.match(exit, { onFailure: () => '', onSuccess: Function.identity });
+                const reply = Exit.match(exit, { onFailure: () => '', onSuccess: Struct.get('reply') });
                 waiters.forEach((socket) => {
                     socket.end(reply);
                 });
             }),
         ),
     );
+    yield* status.members?.length === 0
+        ? Effect.void
+        : Effect.repeat(
+              Effect.sync(() => workers(process.pid, status.session)),
+              { until: Array.isReadonlyArrayEmpty, schedule: Schedule.spaced('1 second') },
+          );
 });
 
 // --- [REATTACHMENT]
@@ -166,68 +193,117 @@ const wait = Effect.fnUntraced(function* ({ owner }: Supervision) {
         ));
     const parent = record === '' ? find(owner.pid) : undefined;
     const result = UndefinedOr.map(record === '' ? read('status') : record, decodeStatus);
-    return result === undefined && parent !== undefined && !DEAD.test(parent.state) && same(parent, owner) && read('receipt') !== undefined ? yield* new Cause.UnknownError({ code: 'exit unavailable' }) : result;
+    return result === undefined && parent !== undefined && !DEAD.test(parent.state) && same(parent, owner) && read(FILES.receipt) !== undefined ? yield* new Cause.UnknownError({ code: 'exit unavailable' }) : result;
+});
+
+const idle = Effect.fnUntraced(function* ({ pid, instance }: Supervision, quiet: Duration.Duration) {
+    const { layer } = yield* Effect.promise(() => import('@effect/platform-node/NodeServices'));
+    const sample = Effect.gen(function* () {
+        const tree = yield* ProcessTree.read;
+        const selected = yield* Effect.fromOption(tree.subtree(pid, { instance }));
+        const [cpu, writes] = yield* Effect.all([selected.cpuTime(), selected.filesOpenForWrite()], { concurrency: 'unbounded' });
+        return { members: selected.processes, cpu, writes };
+    });
+    const [first] = yield* Stream.fromEffectSchedule(Effect.result(sample), Schedule.spaced(Duration.divideUnsafe(quiet, INTERVALS))).pipe(
+        Stream.sliding(INTERVALS + 1),
+        Stream.filter(([initial, ...rest]) => rest.length === INTERVALS && (Result.isFailure(initial) ? rest.every(Result.isFailure) : rest.every(Equal.equals(initial)))),
+        Stream.runHead,
+        Effect.flatMap(Effect.fromOption),
+        Effect.provide(Layer.provide(ProcessTable.layer, layer)),
+    );
+    return (
+        read('status') ??
+        (yield* Effect.fromResult(first).pipe(
+            Effect.mapBoth({
+                onFailure: (error) => new Cause.UnknownError({ code: `Cannot observe process ${pid}: ${error.message}` }),
+                onSuccess: ({ members, cpu, writes }) => {
+                    const write = writes.find(({ size }) => !ByteSize.isZero(size));
+                    return encodeIdle({ count: members.length, cpu, ...(write && { write }) });
+                },
+            }),
+        ))
+    );
 });
 
 const observe = Effect.fnUntraced(function* (job: Supervision) {
-    const { pid, session, instance } = job;
-    const recorded = read('status');
-    const members = group(pid, session);
+    const { pid, session, instance, owner } = job;
+    const members = workers(owner.pid, session);
+    const anchor = members.length === 0 ? undefined : find(owner.pid);
+    const active = anchor === undefined || same(anchor, owner) ? members : [];
     const previous = UndefinedOr.map(read('members'), decodeMembers) ?? [];
-    const snapshot = new Map(members);
-    const pending = recorded === undefined && snapshot.size > 0 && !snapshot.has(pid) && !previous.some(([id, birth]) => snapshot.get(id) === birth);
-    const completed = pending ? yield* wait(job) : UndefinedOr.map(recorded, decodeStatus);
-    const live = pending ? group(pid, session) : members;
-    const leader = live.find(([id]) => id === pid);
-    const known = new Map([...previous, ...(completed?.members ?? [])]);
-    const identified = leader === undefined ? live.length === 0 || live.some(([id, birth]) => known.get(id) === birth) : instance !== undefined || completed !== undefined;
+    const completed = UndefinedOr.map(read('status'), decodeStatus);
+    const known = new Map([...(completed?.members ?? []), ...previous]);
+    const identified = anchor !== undefined || active.length === 0 || active.some(([id, birth]) => known.get(id) === birth || (id === pid && birth === instance && completed === undefined));
     yield* identified ? Effect.void : new Cause.UnknownError({ code: 'unknown group' });
-    const active = leader !== undefined && (completed !== undefined || leader[1] !== instance) ? [] : live;
     yield* active.length > 0 && !unchanged(previous, active) ? Effect.sync(() => attempt(() => publish('members', active), 'ENOENT')) : Effect.void;
     return active;
 });
 
 const signalGroup = (job: Supervision, signal?: ChildProcess.Signal) =>
-    Effect.map(
-        observe(job),
-        (members) =>
-            members.length > 0 &&
-            (signal === undefined
+    Effect.map(observe(job), (members) => {
+        const targets =
+            signal === undefined
                 ? attempt(
                       () => {
-                          linkSync('receipt', 'stop');
-                          return send(job.pid, 'SIGTERM');
+                          linkSync(FILES.receipt, 'stop');
+                          return members;
                       },
                       'EEXIST',
                       'ENOENT',
                   )
-                : send(job.pid, signal)),
-    );
+                : members;
+        targets
+            ?.values()
+            .filter(([pid, instance]) => {
+                const row = find(pid);
+                return row?.group === job.owner.pid && row.session === job.session && row.instance === instance;
+            })
+            .forEach(([pid]) => {
+                attempt(() => process.kill(pid, signal ?? 'SIGTERM'), 'ESRCH');
+            });
+        return members;
+    });
 
-const release = Effect.fnUntraced(function* (job: Supervision, request: typeof Supervision.Request.cases.Stop.Type | typeof Supervision.Request.cases.Release.Type) {
-    const { folder } = job;
-    const drain = Effect.andThen(wait(job), Effect.repeat(observe(job), { until: Array.isReadonlyArrayEmpty, schedule: Schedule.spaced('50 millis') }));
-    yield* 'grace' in request ? Effect.andThen(signalGroup(job), Effect.timeoutOrElse(drain, { duration: request.grace, orElse: () => Effect.andThen(signalGroup(job, 'SIGKILL'), drain) })) : drain;
-    const remove = attempt(() => {
-        const held = lstatSync('.', { bigint: true });
-        const target = lstatSync(folder, { bigint: true });
-        renameSync('receipt', 'released');
-        return target.ino === held.ino && target.dev === held.dev;
-    }, 'ENOENT');
-    yield* remove === true ? Effect.sync(() => rmSync(folder, { recursive: true, force: true })) : Effect.void;
+const release = Effect.fnUntraced(function* (job: Supervision, grace?: Duration.Duration) {
+    const empty = { until: Array.isReadonlyArrayEmpty, schedule: Schedule.spaced('50 millis') };
+    const drain = Effect.andThen(wait(job), Effect.repeat(observe(job), empty));
+    yield* grace === undefined ? drain : Effect.andThen(signalGroup(job), Effect.timeoutOrElse(drain, { duration: grace, orElse: () => Effect.andThen(Effect.repeat(signalGroup(job, 'SIGKILL'), empty), wait(job)) }));
+    yield* owns(job.folder) ? Effect.sync(() => attempt(() => renameSync(FILES.receipt, 'released'), 'ENOENT')) : Effect.void;
+});
+
+const remove = Effect.fnUntraced(function* (folder: string, record: string) {
+    const removed =
+        owns(folder) &&
+        read('released') === record &&
+        attempt(() => {
+            readdirSync('.')
+                .filter((name) => name !== 'released')
+                .forEach((name) => rmSync(name, { recursive: true, force: true }));
+            unlinkSync('released');
+            return owns(folder);
+        }, 'ENOENT');
+    yield* removed === true ? Effect.sync(() => attempt(() => rmdirSync(folder), 'ENOENT')).pipe(Effect.onError(() => Effect.sync(() => writeFileSync('released', record, { flag: 'wx' })))) : Effect.void;
     return '';
 });
 
 const attach = Effect.fnUntraced(function* (request: Exclude<typeof Supervision.Request.Type, typeof Supervision.Request.cases.Start.Type>) {
-    const record = attempt(() => {
+    const stored = attempt(() => {
         process.chdir(request.process.folder);
-        return read('receipt');
+        const receipt = read(FILES.receipt);
+        return { receipt, record: receipt ?? (Supervision.Request.isAnyOf(['Stop', 'Release'])(request) ? read('released') : undefined) };
     }, 'ENOENT');
+    const record = stored?.record;
     const job = record === undefined ? undefined : yield* decodeJob(record);
-    return yield* job?.matches(request.process) === true
+    return yield* record !== undefined && job?.matches(request.process) === true && owns(job.folder)
         ? Match.value(request).pipe(
-              Match.tags({ Wait: () => Effect.map(wait(job), (result) => encode(result ?? null)), Signal: ({ signal }) => Effect.as(signalGroup(job, signal), '') }),
-              Match.orElse((action) => release(job, action)),
+              Match.tags({
+                  Wait: ({ quiet }) => {
+                      const exit = Effect.map(wait(job), (result) => encode(result ?? null));
+                      return quiet === undefined || job.instance === undefined ? exit : Effect.raceFirst(exit, idle(job, quiet));
+                  },
+                  Signal: ({ signal }) => Effect.as(signalGroup(job, signal), ''),
+              }),
+              Match.orElse((action) => Effect.andThen(stored?.receipt === undefined ? Effect.void : release(job, 'grace' in action ? action.grace : undefined), remove(job.folder, record))),
           )
         : Effect.succeed(Supervision.Request.guards.Wait(request) ? encode(null) : '');
 });
@@ -240,36 +316,38 @@ const respond = (reply: string | { code: string }) =>
               process.send?.(reply, (error: Error | null) => resume(error === null ? Effect.void : Effect.fail(new Cause.UnknownError(error))));
           })
         : Effect.void;
-const detach = (input: string) =>
-    Effect.callback<string, Cause.UnknownError>((resume) => {
-        const owner = fork(import.meta.filename, { detached: true, execArgv: [], stdio: 'ignore' });
-        const fail = (reason: unknown) => resume(Effect.fail(new Cause.UnknownError(reason)));
-        owner
-            .once('error', fail)
-            .once('disconnect', () => fail({ code: 'supervisor disconnected' }))
-            .once('message', (reply: unknown) => {
-                owner.unref();
-                owner.channel?.unref();
-                resume(Predicate.isString(reply) ? Effect.succeed(reply) : Effect.fail(new Cause.UnknownError(reply)));
-            });
-        owner.send(input);
-    });
+const exchange = Effect.fnUntraced(function* (input?: string) {
+    const owner = input === undefined ? undefined : fork(import.meta.filename, { detached: true, execArgv: [], stdio: 'ignore' });
+    const peer = owner ?? process;
+    const messages = peer.connected ? Stream.fromAsyncIterable<readonly unknown[], Cause.UnknownError>(on(peer, 'message', { close: ['disconnect'] }), (cause) => new Cause.UnknownError(cause)) : Stream.empty;
+    const dispatch =
+        input === undefined
+            ? Effect.void
+            : Effect.sync(() => {
+                  owner?.send(input);
+              });
+    const reply = yield* Effect.andThen(dispatch, Stream.runHead(messages)).pipe(
+        Effect.ensuring(
+            Effect.sync(() => {
+                owner?.unref();
+                owner?.channel?.unref();
+            }),
+        ),
+    );
+    const [message] = yield* Effect.fromOption(reply, () => new Cause.UnknownError({ code: 'supervisor disconnected' }));
+    return Predicate.isString(message) ? message : yield* new Cause.UnknownError(message);
+});
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const program = Effect.gen(function* () {
     const child = process.send !== undefined;
-    const input = yield* child
-        ? Effect.map(
-              Effect.promise((signal) => once(process, 'message', { signal })),
-              ([message]) => String(message),
-          )
-        : Effect.promise(() => text(process.stdin));
+    const input = yield* child ? exchange() : Effect.promise(() => text(process.stdin));
     const request = yield* decodeRequest(input);
     return yield* child
         ? Supervision.Request.matchOrElse(request, { Start: launch }, (job) => Effect.flatMap(attach(job), respond))
         : Effect.map(
-              Supervision.Request.matchOrElse(request, { Signal: attach, Wait: attach }, () => detach(input)),
+              Supervision.Request.matchOrElse(request, { Signal: attach, Wait: attach }, () => exchange(input)),
               (reply) => process.stdout.write(reply),
           );
 });

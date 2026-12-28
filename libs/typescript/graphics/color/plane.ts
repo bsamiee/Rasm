@@ -22,7 +22,7 @@ const REACH = Record.map(Color.gamuts, ({ space }) =>
     ),
 );
 
-const CANVASES = { srgb: Color.gamuts.sRGB.boundary, 'display-p3': Color.gamuts.P3.boundary };
+const CANVASES = { srgb: 'sRGB', 'display-p3': 'P3' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -48,7 +48,7 @@ class ColorPlane extends Schema.Class<ColorPlane, { readonly brand: unique symbo
     }
 
     colorAt({ x, y = 0 }: { readonly x: number; readonly y?: number | undefined }): Color {
-        return Color.of(spaces.OKLCH, mapToGamut(this.gamut)(this.#oklch()({ x: Color.clampUnit(x), y: Color.clampUnit(y) })));
+        return Color.of(spaces.OKLCH, mapToGamut[this.gamut](this.#oklch()({ x: Color.clampUnit(x), y: Color.clampUnit(y) })));
     }
 
     locate(color: Color): Point {
@@ -74,10 +74,12 @@ class ColorPlane extends Schema.Class<ColorPlane, { readonly brand: unique symbo
 
     toImageData({ width, height = 1, colorSpace = 'srgb' }: { readonly width: number; readonly height?: number | undefined; readonly colorSpace?: keyof typeof CANVASES | undefined }) {
         const canvas = CANVASES[colorSpace];
-        const oklch = canvas === Color.gamuts[this.gamut].boundary ? this.#oklch() : flow(this.#oklch(), mapToGamut(this.gamut));
+        const { space } = Color.gamuts[canvas].boundary;
+        const colorAt = flow(this.#oklch(), mapToGamut[this.gamut]);
+        const oklch = canvas === this.gamut ? colorAt : flow(colorAt, mapToGamut[canvas]);
         const data = Uint8ClampedArray.from(
             Array.makeBy(width * height, (pixel) => {
-                const [red = 0, green = 0, blue = 0] = gamutMapOKLCH(oklch({ x: zdiv(pixel % width, width - 1), y: 1 - zdiv(Math.floor(pixel / width), height - 1) }), canvas, canvas.space, [0, 0, 0], MapToL);
+                const [red = 0, green = 0, blue = 0] = convert(oklch({ x: zdiv(pixel % width, width - 1), y: 1 - zdiv(Math.floor(pixel / width), height - 1) }), OKLCH, space);
                 return [red * 255, green * 255, blue * 255, 255];
             }).flat(),
         );
@@ -118,12 +120,15 @@ class ColorPlane extends Schema.Class<ColorPlane, { readonly brand: unique symbo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const mapToGamut =
-    (gamut: typeof Color.Gamut.Type) =>
-    ([lightness, chroma, hue]: Oklch): Oklch => {
-        const [, most = 0] = gamutMapOKLCH([lightness, chroma, hue], Color.gamuts[gamut].boundary, OKLCH, [0, 0, 0], MapToL);
-        return [lightness, Number.min(chroma, most), hue];
+const mapToGamut = Record.map(Color.gamuts, ({ boundary, oklch }) => {
+    const linear = boundary.space.base ?? boundary.space;
+    return (coords: Oklch): Oklch => {
+        const [lightness, chroma, hue] = coords;
+        const maximum = lightness === 0 || lightness === 1 ? 0 : chroma;
+        const mapped = maximum === 0 || isRGBInGamut(convert(coords, OKLCH, linear)) ? maximum : Number.clamp(gamutMapOKLCH([lightness, oklch.oogChroma, hue], boundary, OKLCH, undefined, MapToL)[1] ?? 0, { minimum: 0, maximum });
+        return [lightness, mapped, hue];
     };
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

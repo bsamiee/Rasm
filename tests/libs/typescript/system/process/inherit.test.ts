@@ -1,6 +1,6 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it, vi } from '@effect/vitest';
-import { inheritProcess } from '@rasm/process/inheritance';
+import { inheritProcess } from '@rasm/process/inherit';
 import { Bytes, Context, Effect, Layer, References, Schema, Sink, Stdio, Stream, Tracer } from 'effect';
 import { HttpTraceContext } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
@@ -110,12 +110,24 @@ it.layer(Layer.provide(inheritProcess(), layer), { excludeTestServices: true })(
     // --- [DESCRIPTORS]
 
     suite.effect(
+        'ends inaccessible inputs and keeps the first stdin and final input descriptor writable',
+        Effect.fnUntraced(function* () {
+            const options = { additionalFds: { fd4: { type: 'input' } } } as const;
+            const sender = ChildProcess.make('/bin/sh', ['-c', 'cat <&4 && cat'], options);
+            const receiver = ChildProcess.make('/bin/sh', ['-c', 'cat <&3 && cat && cat <&4'], options);
+            const { stdin, getInputFd, stdout, exitCode } = yield* ChildProcess.pipeTo(sender, receiver, { to: 'fd3' });
+            const [printed, code] = yield* Effect.all([stdout.pipe(Stream.decodeText, Stream.mkString), exitCode, Stream.run(Stream.encodeText(Stream.succeed('first')), stdin), Stream.run(Stream.encodeText(Stream.succeed('last')), getInputFd(4))], { concurrency: 'unbounded' });
+            assert.deepStrictEqual([printed, code], ['firstlast', ChildProcessSpawner.ExitCode(0)]);
+        }, Effect.timeout('5 seconds')),
+    );
+
+    suite.effect(
         'keeps the sender’s input stream and the receiver’s output sink when a pipe uses both descriptors in reverse',
         Effect.fnUntraced(function* () {
             const stream = Stream.encodeText(Stream.succeed('message\n'));
             const sink = Sink.map(Sink.collect<Uint8Array>(), (chunks) => Bytes.concat([new TextEncoder().encode('reported '), ...chunks]));
             const sender = ChildProcess.make('/bin/sh', ['-c', 'read -r line <&3 && echo "sent $line" >&3'], { additionalFds: { fd3: { type: 'input', stream } } });
-            const receiver = ChildProcess.make('/bin/sh', ['-c', 'read -r line <&3 && echo "received $line" >&3'], { additionalFds: { fd3: { type: 'output', sink } } });
+            const receiver = ChildProcess.make('/bin/sh', ['-c', 'read -r line <&3 && echo "received $line" >&3'], { additionalFds: { fd03: { type: 'output', sink } } });
             const pipeline = ChildProcess.pipeTo(sender, receiver, { from: 'fd3', to: 'fd3' });
             assert.strictEqual(yield* readOutput(pipeline, 3), 'reported received sent message\n');
         }),

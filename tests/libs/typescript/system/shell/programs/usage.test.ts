@@ -8,6 +8,7 @@ import { processor } from 'sh-syntax/sync';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const digits = Object.assign(/\d+/gv, { lastIndex: 1 });
 const programs: readonly (typeof Usage.Encoded)[] = [
     {
         name: 'paint',
@@ -21,8 +22,9 @@ const programs: readonly (typeof Usage.Encoded)[] = [
             { name: 'preview', flags: '-g', operands: [{ roles: ['write'], count: 'rest' }] },
         ],
     },
-    { name: 'press', flags: '-o|--output=', values: { '-o': { roles: ['write'] } }, operands: [{ roles: ['read'] }] },
-    { name: 'press', flags: '--output' },
+    { name: 'press', flags: '-o|--output= -f|--file=', values: { '-o': { roles: ['write'] }, '-f': { roles: ['write'] } }, operands: [{ roles: ['read'] }] },
+    { name: 'press', flags: '-o -f|--file=', values: { '--file': { roles: ['read'] } } },
+    { name: 'stamp', flags: '-I= -n -x=...', values: { '-I': { roles: ['placeholder'] }, '-n': { roles: ['placeholder'], placeholders: digits }, '-x': { roles: ['command'], placeholders: /(?<literal>token)!|token/iv, isInputAppended: true, terminators: [';', '+'] } } },
     { name: 'publish', operands: [{ roles: ['read'] }, { roles: ['read'], count: 'before' }, { roles: ['write'], count: 'rest' }] },
     {
         name: 'guarded',
@@ -121,11 +123,13 @@ layer(bindingLayer)('arguments', (suite) => {
         { source: 'paint --global ink mix canvas', reads: ['/ink'], writes: ['/canvas'] },
         { source: 'paint mix --global ink canvas', reads: ['/ink'], writes: ['/canvas'] },
         { source: 'paint preview -g canvas', reads: [], writes: ['/canvas'] },
+        { source: 'paint preview --global ink canvas', reads: ['/ink'], writes: ['/canvas'] },
         { source: 'paint paper -a -- -b', reads: ['/paper', '/-b'], writes: [] },
         { source: 'paint paper mix', reads: ['/paper', '/mix'], writes: [] },
         { source: 'paint -- mix', reads: ['/mix'], writes: [] },
-        { source: 'press --output paper', reads: ['/paper'], writes: [] },
-        { source: 'press -o ink paper', reads: ['/paper'], writes: ['/ink'] },
+        { source: 'press -o paper', reads: ['/paper'], writes: [] },
+        { source: 'press --output ink paper', reads: ['/paper'], writes: ['/ink'] },
+        { source: 'press -f ink', reads: ['/ink'], writes: [] },
         { source: 'publish manifest source -- destination', reads: ['/manifest', '/source'], writes: ['/destination'] },
         { source: 'publish manifest -- destination', reads: ['/manifest'], writes: ['/destination'] },
         { source: 'publish manifest -- first second', reads: ['/manifest'], writes: ['/first', '/second'] },
@@ -137,6 +141,22 @@ layer(bindingLayer)('arguments', (suite) => {
         Effect.fnUntraced(function* ({ source, reads, writes }) {
             const call = yield* analyze(source);
             assert.deepStrictEqual({ reads: call.reads.map(String), writes: call.writes.map(String) }, { reads, writes });
+        }),
+    );
+
+    suite.effect(
+        'keeps placeholder flags and escaped literals across successive commands',
+        Effect.fnUntraced(function* () {
+            const call = yield* analyze(String.raw`stamp -I X -I token -I '!!' -n -x rec TOKEN x X 23 + -x rec token! x ０ \; -x rec 4token! token!!! XX`);
+            assert.deepStrictEqual(
+                call.arguments.commands.map((words) => words.map(({ field }) => field.toString())),
+                [
+                    ['rec', '<Input>', 'x', '<Input>', '<Input>'],
+                    ['rec', 'token', 'x', '０', '<Input>'],
+                    ['rec', '<Input>token', 'token<Input>', '<Input><Input>'],
+                ],
+            );
+            assert.strictEqual(digits.lastIndex, 1);
         }),
     );
 

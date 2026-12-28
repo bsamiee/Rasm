@@ -1,4 +1,4 @@
-import { extname, relative, resolve } from 'node:path';
+import { basename, extname, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { hashFile, hashObject } from '@nx/devkit/internal';
@@ -7,14 +7,16 @@ import { MetalCompiler } from '@rasm/compilation/metal/compiler';
 import { CMakeTree } from '@rasm/nx-cpp/cmake-tree';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
+import { ExecutorCommand } from '@rasm/nx/executor-command';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Effect, Option, Order, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cache, Effect, Option, Order, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Air } from '#/executors/analyze/air';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const HEADERS = new Set(['.h', '.hh', '.hpp', '.hxx', '.h++', '.hp', '.H', '.def', '.inc', '.inl', '.ipp', '.tpp']);
+const DRIVER = fileURLToPath(import.meta.resolve('@rasm/compilation/metal/compile'));
 const PREAMBLE = /^(?:In (?:file included|module '[^\n']+' imported) from [^\n]*|\d+ (?:error|warning)s? (?:and \d+ errors? )?generated\.)\n?/gmv;
 const LOCATED = /^[^\s:][^\n:]*(?=:\d+:\d+: )/gmv;
 const DIAGNOSTIC = /^(?=[^\n\r:\u{2028}\u{2029}]+:\d+:\d+: (?:fatal )?(?:error|warning): )/mv;
@@ -28,13 +30,12 @@ const Group = Schema.Struct({
     options: executor.withDefault(Schema.Array(Schema.NonEmptyString), [], 'Metal compiler options supplied by the owning target'),
 });
 const Findings = Schema.Array(Schema.Struct({ key: Schema.String, text: Schema.String, headroom: Schema.Finite }));
-const Commands = Schema.fromJsonString(Schema.Array(Schema.Struct(Struct.Record(['directory', 'file', 'output', 'command'], Schema.String))));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeFindings = Schema.encodeEffect(Schema.fromJsonString(Findings));
 const decodeFindings = Schema.decodeEffect(Schema.fromJsonString(Findings));
-const decodeCommands = Schema.decodeEffect(Commands);
+const decodeCommands = Schema.decodeEffect(Includes.Database);
 const readers = Schema.decodeUnknownOption(Schema.Struct({ groups: Schema.Array(Group), __overrides_unparsed__: Schema.Array(Schema.String) }));
 
 const diagnosed = (root: string, unit: string, ended: { readonly text: string; readonly failed: boolean }): typeof Findings.Type =>
@@ -119,30 +120,42 @@ const analyzeExecutor = executor.batch(
 
             // --- [SELECTION]
 
+            const parser = yield* Effect.cached(ExecutorCommand.parse);
             const packageOptions = Effect.fnUntraced(function* (name: string) {
                 const { stdout } = yield* runProcess(['pkg-config', '--cflags', name], { cwd: root });
-                const options = Includes.search(yield* Includes.parse(stdout)).map(({ option, path }) => `${option === '-I' ? '-isystem' : option}${path}`);
-                return [name, options] as const;
+                const flags = String.hasNonWhitespace(stdout) ? yield* Effect.fromOption((yield* parser)(stdout), NxError.undecodable(name)) : [];
+                return Includes.search(flags).map(({ option, path }) => `${option === '-I' ? '-isystem' : option}${path}`);
             });
-            const packages = new Map(yield* Effect.forEach(Array.dedupe(batch.flatMap(({ options }) => options.groups.flatMap(Struct.get('pkgConfig')))), packageOptions, each));
+            const packages = yield* Cache.make({ capacity: Infinity, lookup: packageOptions });
             const deployment = Array.fromNullishOr(process.env['MACOSX_DEPLOYMENT_TARGET']).map((version) => `-mmacosx-version-min=${version}`);
             const native = Effect.fnUntraced(function* ({ tree, preset, units }: NonNullable<(typeof batch)[number]['options']['cmake']>) {
                 const presets = yield* new CMakeTree({ workspaceRoot: root, tree }).presets;
                 const selected = new Set(units);
-                const { stdout } = yield* runProcess(['ninja', '-t', 'compdb', 'CUSTOM_COMMAND'], { cwd: presets.binaryDir(preset) });
-                const commands = (yield* decodeCommands(stdout)).flatMap(({ directory, file, output, command }) => {
-                    const unit = relative(root, resolve(directory, file));
-                    return extname(output) === '.air' && selected.has(unit) ? [{ unit, command }] : [];
+                const cwd = presets.binaryDir(preset);
+                const { stdout } = yield* runProcess(['ninja', '-t', 'compdb', 'CUSTOM_COMMAND'], { cwd });
+                const rows = (yield* decodeCommands(stdout)).flatMap((row) => {
+                    const directory = resolve(cwd, row.directory);
+                    const file = resolve(directory, row.file);
+                    const unit = relative(root, file);
+                    return row.output !== undefined && extname(row.output) === '.air' && selected.has(unit) ? [{ row, directory, file, unit, output: resolve(directory, row.output) }] : [];
                 });
-                return yield* Effect.forEach(commands, ({ unit, command }) =>
-                    Effect.map(Includes.parse(command), (args) => ({
-                        unit,
-                        words: Array.takeWhile(
-                            Array.dropWhile(args, (word) => word !== '--config'),
-                            (word) => word !== '&&',
-                        ),
-                    })),
-                );
+                const parse = rows.some(({ row }) => row.arguments === undefined && row.command !== undefined) ? yield* parser : undefined;
+                return rows.flatMap(({ row, directory, file, unit, output }) => {
+                    const matches = (path: string | undefined, expected: string) => path !== undefined && path !== '' && resolve(directory, path) === expected;
+                    const driver = ([program, script, toolchain, workspace, , source, target]: Array.NonEmptyReadonlyArray<string>) =>
+                        basename(program) === 'metal' || (basename(program) === 'node' && matches(script, DRIVER) && toolchain !== '--link' && matches(workspace, root) && matches(source, file) && matches(target, output));
+                    const command = row.arguments === undefined ? Option.flatMap(Option.fromUndefinedOr(row.command), (text) => parse?.(text, driver) ?? Option.none()) : Option.liftPredicate(row.arguments, driver);
+                    const direct = (flags: readonly string[]) => {
+                        const options = Includes.options(flags, (path) => resolve(directory, path));
+                        const valid = options.every(({ word, path }) => (word !== '-o' || matches(path, output)) && (word.startsWith('-') || extname(word) !== '.metal' || matches(word, file)));
+                        return valid ? options.flatMap(({ word, args }) => (word === '-o' || word === '-c' || matches(word, file) ? [] : args)) : [];
+                    };
+                    return Option.toArray(command).flatMap((args) => {
+                        const words = basename(args[0]) === 'metal' ? direct(args.slice(1)) : Array.dropWhile(args.slice(7), (word) => word === '-strip-debug' || word === '');
+                        const configured = words[0] === '--config' ? words[1] !== undefined && words[1] !== '' : /^--config=.+/v.test(words[0] ?? '');
+                        return configured ? [{ unit, words }] : [];
+                    });
+                });
             });
             const sources = yield* Effect.forEach(
                 batch,
@@ -150,11 +163,16 @@ const analyzeExecutor = executor.batch(
                     const commands = cmake === undefined ? [] : yield* native(cmake);
                     const compiled = new Set(commands.map(Struct.get('unit')));
                     const folder = UndefinedOr.map(textures, (path) => resolve(root, path));
-                    const fallback = groups.flatMap(({ units, includes, pkgConfig, options }) => {
-                        const words = ['--config', resolve(root, config), ...deployment, ...includes.map((at) => `-I${resolve(root, at)}`), ...pkgConfig.flatMap((name) => packages.get(name) ?? []), ...options];
-                        return units.filter((unit) => !compiled.has(unit)).map((unit) => ({ unit, words }));
-                    });
-                    return { id, paths: __unparsed__.map((path) => relative(root, resolve(root, path))), shaders: [...commands, ...fallback].map((shader) => ({ ...shader, instructions, textures: folder })) };
+                    const fallback = yield* Effect.forEach(
+                        groups,
+                        Effect.fnUntraced(function* ({ units, includes, pkgConfig, options }) {
+                            const remaining = units.filter((unit) => !compiled.has(unit));
+                            const flags = remaining.length === 0 ? [] : yield* Effect.forEach(pkgConfig, (name) => Cache.get(packages, name), each);
+                            const words = ['--config', resolve(root, config), ...deployment, ...includes.map((at) => `-I${resolve(root, at)}`), ...flags.flat(), ...options];
+                            return remaining.map((unit) => ({ unit, words }));
+                        }),
+                    );
+                    return { id, paths: __unparsed__.map((path) => relative(root, resolve(root, path))), shaders: [...commands, ...fallback.flat()].map((shader) => ({ ...shader, instructions, textures: folder })) };
                 }),
                 each,
             );

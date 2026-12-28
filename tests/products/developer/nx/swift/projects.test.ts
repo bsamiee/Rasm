@@ -8,8 +8,8 @@ import { NxRuntime } from '@rasm/nx/runtime';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { test } from '@rasm/testing-nx/xcode-workspace';
-import { Effect, Formatter, Record } from 'effect';
-import { describe, expect } from 'vitest';
+import { Effect, Formatter, Predicate, Record } from 'effect';
+import { describe, expect, vi } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -49,6 +49,16 @@ const it = test
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('projects from SwiftPM manifests', () => {
+    it('preserves pkg-config module names in the version and linker input commands', async ({ workspace, swiftpm }) => {
+        workspace.write(swiftpm({ 'Package.swift': 'let package = Package(name: "Bridge", targets: [.systemLibrary(name: "Vector", pkgConfig: "lib$vector")])\n', 'Sources/Vector/module.modulemap': 'module Vector [system] { header "vector.h" export * }\n', 'Sources/Vector/vector.h': 'int vector(void);\n' }));
+        workspace.commands({ 'pkg-config': String.raw`printf "%s\n" "$@"` }, { folder: 'node_modules/.bin' });
+        const { targets } = await NxRuntime(Effect.flatMap(SwiftPackage.open({ workspaceRoot: workspace.root, cacheRoot: '.cache', answers: (spec) => Plugin.answers(workspace.root, spec) }, ['Package.swift']), (reader) => reader.read('Package.swift')));
+        const commands = targets.flatMap(({ inputs }) => inputs.flatMap((input) => (Predicate.hasProperty(input, 'runtime') ? [input.runtime] : [])));
+        const result = await workspace.run('sh', ['-c', commands.join(' && ')]);
+
+        expect(result.lines).toStrictEqual(['--modversion', 'lib$vector', '--cflags', '--libs', 'lib$vector']);
+    });
+
     it('reads a package with a remote dependency and no resolved file without resolving or fetching it', ({ graph, fileWorkspace }) => {
         expect({ inferred: 'Remote' in graph.nodes, fetched: ['packages/remote/Package.resolved', '.cache/swiftpm/packages/remote/.build/checkouts'].filter((path) => existsSync(join(fileWorkspace.root, path))) }).toStrictEqual({ inferred: true, fetched: [] });
     });
@@ -156,7 +166,59 @@ describe('graphs over earlier graphs', () => {
         shim('upgraded');
         const upgraded = await workspace.graph(swiftPlugin);
 
-        expect({ dumps: [cold, warm, edited, dumps()], others: calls().filter((call) => call.startsWith('build ') || call.includes(' describe ')), projects: Record.keys(upgraded.nodes).toSorted() }).toStrictEqual({ dumps: [1, 1, 2, 3], others: [], projects: ['Lib', 'Renamed'] });
+        expect({ dumps: [cold, warm, edited, dumps()], others: calls().filter((call) => call.startsWith('build ') || call.includes(' describe ') || call.includes('--manifest-cache')), projects: Record.keys(upgraded.nodes).toSorted() }).toStrictEqual({ dumps: [1, 1, 2, 3], others: [], projects: ['Lib', 'Renamed'] });
+    });
+
+    it('follows the module declarations, directory entries and environment a manifest reads while reusing its answer on a source edit', async ({ workspace, swiftpm, swift: { calls } }) => {
+        vi.stubEnv('NATIVE_DEFINE', undefined);
+        workspace.write({
+            ...swiftpm({
+                'native/Package.swift': `import Foundation
+let root = URL(filePath: Context.packageDirectory).appending(path: "Modules")
+let files = try FileManager.default.subpathsOfDirectory(atPath: root.path(percentEncoded: false)).sorted()
+let suffix = "/module.modulemap"
+let targets = try files.filter { $0.hasSuffix(suffix) }.map { map in
+    let folder = String(map.dropLast(suffix.count))
+    let declaration = try String(contentsOf: root.appending(path: map), encoding: .utf8)
+    let name = String(declaration.split(separator: " ")[1])
+    let extras = files.filter { $0.hasPrefix(folder + "/") && $0.hasSuffix(".json") }
+    let settings = Context.environment["NATIVE_DEFINE"].map { [CSetting.define($0)] } ?? []
+    return Target.target(name: name, path: "Modules/" + folder, exclude: extras.map { String($0.dropFirst(folder.count + 1)) }, publicHeadersPath: ".", cSettings: settings + (extras.isEmpty ? [] : [.define("EXTENDED")]))
+}
+let package = Package(name: "Native", products: [.library(name: "Native", targets: targets.map(\\.name))], targets: targets)
+`,
+                'app/Package.swift': 'let package = Package(name: "App", dependencies: [.package(path: "../native")], targets: [.target(name: "App", dependencies: [.product(name: "Native", package: "native")])])\n',
+            }),
+            'app/Sources/App/App.swift': 'public let value = 1\n',
+            'native/Modules/core/module.modulemap': 'module Core {}\n',
+            'native/Modules/core/core.c': 'int value = 1;\n',
+        });
+        const graph = await workspace.graph(swiftPlugin);
+        const { commands } = await workspace.targetOptions(runExecutor.options, { graph, project: 'App', target: 'build' });
+        const modules = async (files: Record.ReadonlyRecord<string, string | null>) => {
+            const { dependencies } = await workspace.write(files).graph(swiftPlugin);
+            return targetsOf(dependencies['Native']);
+        };
+        const defines = async () => {
+            const { checks } = await workspace.targetOptions(runExecutor.options, { graph: await workspace.graph(swiftPlugin), project: 'Main', target: 'check--swift' });
+            return checks?.flat().filter((flag) => flag.startsWith('-D'));
+        };
+
+        expect(commands.flat()).toStrictEqual(expect.arrayContaining(['--enable-build-caching', '--manifest-cache', 'none', '--disable-build-manifest-caching']));
+        expect(targetsOf(graph.dependencies['Native'])).toStrictEqual(['Core']);
+        await expect(modules({ 'native/Modules/core/core.c': 'int value = 2;\n' })).resolves.toStrictEqual(['Core']);
+        await expect(modules({ 'native/Modules/core/module.modulemap': 'module Main {}\n' })).resolves.toStrictEqual(['Main']);
+
+        workspace.write({ 'native/Modules/core/extra.json': '{}\n' });
+
+        await expect(defines()).resolves.toStrictEqual(['-DEXTENDED']);
+        await expect(modules({ 'native/Modules/other/module.modulemap': 'module Other {}\n', 'native/Modules/other/other.c': 'int other = 1;\n' })).resolves.toStrictEqual(['Main', 'Other']);
+        await expect(modules({ 'native/Modules/other/module.modulemap': null })).resolves.toStrictEqual(['Main']);
+
+        vi.stubEnv('NATIVE_DEFINE', 'FAST');
+
+        await expect(defines()).resolves.toStrictEqual(['-DFAST', '-DEXTENDED']);
+        expect(calls().filter((call) => call.includes(' dump-package'))).toHaveLength(7);
     });
 
     it('drops the projects of a package whose manifest is deleted after a first graph', async ({ workspace, swiftpm }) => {

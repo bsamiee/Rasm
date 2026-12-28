@@ -39,8 +39,8 @@ const plugin = Plugin({
         const reader = yield* SwiftPackage.open(context, manifests);
         const packages = yield* Effect.forEach(reader.manifests, reader.read, { concurrency: 'unbounded' });
         const byRoot = new Map(
-            packages.map(({ file, folder, localDependencies, ...manifest }) => {
-                const targets = new Map(manifest.targets.map((target) => [target.name, { ...target, file, metal: posix.join(target.path, 'Metal') }] as const));
+            packages.map(({ folder, localDependencies, ...manifest }) => {
+                const targets = new Map(manifest.targets.map((target) => [target.name, { ...target, manifest: manifest.inputs, metal: posix.join(target.path, 'Metal') }] as const));
                 const targetsNamed = (names: readonly string[]) => names.flatMap((name) => Array.fromNullishOr(targets.get(name)));
                 const products = new Map(manifest.products.map((product) => [product.name, targetsNamed(product.targets)] as const));
                 return [resolve(workspaceRoot, folder), { targets, targetsNamed, products, locals: localDependencies }] as const;
@@ -78,7 +78,7 @@ const plugin = Plugin({
                     includes: searchFolders,
                     pkgConfig: Array.dedupe(reachable.flatMap(Struct.get('pkgConfig'))),
                     options: Array.dedupe(nativeTargets.flatMap(({ compilerFlags }) => compilerFlags.cxx.filter((flag) => flag.startsWith('-D')))),
-                    manifests: reachable.map(Struct.get('file')),
+                    manifests: Array.dedupe(reachable.flatMap(Struct.get('manifest'))),
                     headers: searchFolders.map((folder) => posix.join(escapeGlob(folder), '**', INPUTS)),
                 };
             });
@@ -118,10 +118,16 @@ const plugin = Plugin({
                                         { runtime: 'xcrun --sdk macosx --show-sdk-build-version && xcrun --sdk macosx metal --version | head -n 1' },
                                         ...MetalCompiler.environment.map((env) => ({ env })),
                                         ...Array.fromNullishOr(textures).map((source) => NxWorkspace.fileset(source, '*')),
-                                        ...members.flatMap(({ pkgConfig }) => pkgConfig.map((library) => ({ runtime: ['--modversion', '--cflags'].map((option) => ['pkg-config', option, library].map(quoteShellArg).join(' ')).join(' && ') }))),
+                                        ...Array.dedupe(members.flatMap(Struct.get('pkgConfig')))
+                                            .map(quoteShellArg)
+                                            .map((library) => ({ runtime: `pkg-config --modversion ${library} && pkg-config --cflags ${library}` })),
                                         ...sources.map((file) => NxWorkspace.fileset(file)),
                                         ...(cmake === undefined ? [] : [NxWorkspace.fileset(ownerRoot, '**/{CMakeLists.txt,*.cmake,CMake*Presets.json,vcpkg*.json}')]),
-                                        ...[...members.flatMap((group) => group.manifests.flatMap(SwiftPackage.manifestGlobs)), ...members.flatMap(Struct.get('headers')).filter(NxWorkspace.isWorkspacePath)].map((pattern) => posix.join('{workspaceRoot}', pattern)),
+                                        ...members.flatMap(Struct.get('manifests')),
+                                        ...members
+                                            .flatMap(Struct.get('headers'))
+                                            .filter(NxWorkspace.isWorkspacePath)
+                                            .map((pattern) => posix.join('{workspaceRoot}', pattern)),
                                     ],
                                     options: { config: configFile, ...(textures !== undefined && { textures }), groups: members.filter(({ units }) => units.length > 0).map(Struct.pick(['units', 'includes', 'pkgConfig', 'options'])), ...(cmake !== undefined && { cmake }) },
                                     metadata: { description: 'Runs Metal static analysis and checks LLVM AIR for recursion, instruction limits and oversized values passed to or returned from out-of-line calls' },
@@ -134,10 +140,10 @@ const plugin = Plugin({
             return {
                 projects,
                 warnings: [...reader.warnings, ...empty],
-                sources: [escapeGlob(configFile), ...manifests.flatMap(SwiftPackage.manifestGlobs)],
+                sources: [escapeGlob(configFile), ...reader.sources],
                 listings: [...options.manifests, ...options.checks, ...packages.flatMap(Struct.get('listings'))],
-                installed: reader.installed,
-                environment: [...Includes.environment, ...SwiftPackage.environment],
+                installed: [...reader.installed, ...targets.flatMap(Struct.get('installed'))],
+                environment: [...Includes.environment, ...reader.environment],
                 executables: reader.executables,
             };
         };

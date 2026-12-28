@@ -47,6 +47,22 @@ it('takes a label the model asked for answers only where it was offered', async 
     expect([await classify({ model: 'haiku' }), await classify({})]).toStrictEqual([{ value: { _id: 'Option', _tag: 'Some', value: 'warm' } }, { value: { _id: 'Option', _tag: 'None' } }]);
 });
 
+it('takes a numeric exit first, recognizes a qualified signal and reports an unknown one in full', async ($, on) => {
+    const signal = 'CUSTOM@vendor';
+    const exits = [
+        { code: 7, signal },
+        { code: null, signal: 'INT@vendor' },
+    ].values();
+    on('env.get', () => ({ value: undefined }));
+    on('process.open', () => ({ value: {} }));
+    on('process.end', () => ({ value: undefined }));
+    on('process.read', () => ({ value: { exit: exits.next().value ?? { code: null, signal } } }));
+    on('process.close', () => ({ value: undefined }));
+    const run = () => operate($, 'Processes.run', 'paint');
+
+    expect([await run(), await run(), await run()]).toMatchObject([{ failure: { _tag: 'Exited', code: 7 } }, { failure: { _tag: 'Signaled', signal: 'SIGINT' } }, { failure: { _tag: 'InvalidData', method: 'exitStatus', pathOrDescriptor: 'paint', description: `unsupported exit signal ${signal}` } }]);
+});
+
 // --- [SESSION] -------------------------------------------------------------------------
 
 it('tells which loops run, from the start of a turn to its end or to a cleared session', async ($, on) => {

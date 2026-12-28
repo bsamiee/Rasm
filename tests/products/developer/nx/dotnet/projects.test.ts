@@ -54,6 +54,16 @@ const FILES = {
 
 const it = test
     .extend('analyzed', { scope: 'file' }, async ({ fileWorkspace }) => ({ workspace: fileWorkspace, graph: await fileWorkspace.write(FILES).graph(plugin) }))
+    .extend('localPlugin', ({ workspace, onTestFinished }) => {
+        vi.resetModules();
+        vi.doMock(import('node:url'), async (actual) => {
+            const url = await actual();
+            return { ...url, fileURLToPath: (location: string | URL) => url.fileURLToPath(location).replace(/^.*[\/\\](?=dist[\/\\]MsbuildAnalyzer\.dll$)/v, `${join(workspace.root, 'analyzer')}${sep}`) };
+        });
+        onTestFinished(() => vi.doUnmock('node:url'));
+        vi.stubEnv('NX_CACHE_DIRECTORY', join(workspace.root, '.cache/nx'));
+        return import('@rasm/nx-dotnet').then(Struct.get('default'));
+    })
     .extend('batches', ({ workspace, scratch }) => {
         const folder = scratch('dotnet-batches-');
         const log = join(folder, 'analyzed.log');
@@ -262,44 +272,38 @@ describe('analyzer process', () => {
         await expect(workspace.write({ 'apps/App/App.csproj': projectFile() }).graph(plugin)).rejects.toSatisfy(matchError(/MsbuildAnalyzer\.dll: undecodable/v));
     });
 
-    it('builds the analyzer again where the folder holding it lost the program and kept other files', async ({ workspace, analyzer, report, onTestFinished }) => {
-        vi.resetModules();
-        vi.doMock(import('node:url'), async (actual) => {
-            const url = await actual();
-            return { ...url, fileURLToPath: (location: string | URL) => url.fileURLToPath(location).replace(/^.*[\/\\](?=dist[\/\\]MsbuildAnalyzer\.dll$)/v, `${join(workspace.root, 'analyzer')}${sep}`) };
-        });
-        onTestFinished(() => vi.doUnmock('node:url'));
-        vi.stubEnv('NX_CACHE_DIRECTORY', join(workspace.root, '.cache/nx'));
-        const { default: published } = await import('@rasm/nx-dotnet');
+    it.for([
+        { stdout: '', stderr: 'Could not load the SDK', diagnostic: /exited 1: Could not load the SDK$/v },
+        { stdout: 'error MSB1009: Project file does not exist.', stderr: 'objc: duplicate class', diagnostic: /exited 1: error MSB1009: Project file does not exist\.$/v },
+    ])('reports the analyzer publish failure with $stderr on stderr', async ({ stdout, stderr, diagnostic }, { workspace, analyzer, report, localPlugin }) => {
+        analyzer.command(`[ "$1" = publish ] || exit 0\nprintf '%s' '${stdout}'\nprintf '%s' '${stderr}' >&2\nexit 1`);
+
+        await expect(workspace.write(report({ 'analyzer/MsbuildAnalyzer.csproj': {} })).graph(localPlugin)).rejects.toSatisfy(matchError(diagnostic));
+    });
+
+    it('builds the analyzer again where the folder holding it lost the program and kept other files', async ({ workspace, analyzer, report, localPlugin }) => {
         analyzer.command(`case "$1" in
   publish) while [ "$1" != --output ]; do shift; done; mkdir -p "$2"; echo tool > "$2/MsbuildAnalyzer.dll"; echo other > "$2/MsbuildAnalyzer.deps.json" ;;
   *) IFS= read -r line < '${join(workspace.root, analyzer.report)}'; printf '%s\\n' "$line" ;;
 esac`);
         const programs = () => globSync('.cache/MsbuildAnalyzer/*/MsbuildAnalyzer.dll', { cwd: workspace.root });
         const files = { 'analyzer/MsbuildAnalyzer.csproj': {}, 'apps/App/App.csproj': {} };
-        await workspace.write(report(files)).graph(published);
+        await workspace.write(report(files)).graph(localPlugin);
         const before = programs();
         before.forEach((program) => {
             rmSync(join(workspace.root, program));
         });
 
-        const { nodes } = await workspace.write(report({ ...files, 'apps/Tool/Tool.csproj': {} })).graph(published);
+        const { nodes } = await workspace.write(report({ ...files, 'apps/Tool/Tool.csproj': {} })).graph(localPlugin);
 
         expect({ before: before.length, after: programs(), found: nodes['Tool']?.data.root }).toStrictEqual({ before: 1, after: before, found: 'apps/Tool' });
     });
 
-    it('refuses MSBuild projects where the package ships no analyzer, launching nothing', async ({ workspace, analyzer, report, onTestFinished }) => {
-        vi.resetModules();
-        vi.doMock(import('node:url'), async (actual) => {
-            const url = await actual();
-            return { ...url, fileURLToPath: (location: string | URL) => url.fileURLToPath(location).replace(/(?=[\/\\]dist[\/\\]MsbuildAnalyzer\.dll$)/v, `${sep}absent`) };
-        });
-        onTestFinished(() => vi.doUnmock('node:url'));
-        const { default: unpackaged } = await import('@rasm/nx-dotnet');
+    it('refuses MSBuild projects where the package ships no analyzer, launching nothing', async ({ workspace, analyzer, report, localPlugin }) => {
         const launches = join(analyzer.folder, 'launches.log');
         workspace.commands({ dotnet: `echo launched >> ${launches}` }, { folder: analyzer.folder, path: '' });
 
-        await expect(workspace.write({ 'Workspace.slnx': '<Solution />\n', ...report({ 'apps/App/App.csproj': {} }) }).graph(unpackaged)).rejects.toSatisfy(matchError(/MsbuildAnalyzer\.dll\)/v));
+        await expect(workspace.write({ 'Workspace.slnx': '<Solution />\n', ...report({ 'apps/App/App.csproj': {} }) }).graph(localPlugin)).rejects.toSatisfy(matchError(/MsbuildAnalyzer\.dll\)/v));
         expect(existsSync(launches)).toBe(false);
     });
 });

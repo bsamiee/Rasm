@@ -1,8 +1,9 @@
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
-import { assert, it } from '@effect/vitest';
+import { assert, it, vi } from '@effect/vitest';
+import { inheritProcess } from '@rasm/process/inherit';
 import { runProcess } from '@rasm/process/run';
-import { Bytes, Chunk, Deferred, Duration, Effect, ErrorReporter, Exit, Fiber, FileSystem, Function, MutableRef, Predicate, Record, Redacted, Ref, Schema, Sink, Stream, Struct, Tracer } from 'effect';
+import { Bytes, Chunk, Deferred, Duration, Effect, ErrorReporter, Exit, Fiber, FileSystem, Function, Latch, MutableRef, Predicate, Record, Redacted, Ref, Schema, Sink, Stream, Struct, Tracer } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import { Assert, TestClock } from 'effect/testing';
 
@@ -176,6 +177,22 @@ it.layer(layer, { excludeTestServices: true })('runProcess', (suite) => {
     );
 
     suite.effect(
+        'closes and drains a layer duplex descriptor alongside runner and stage inputs',
+        Effect.fnUntraced(function* () {
+            vi.stubEnv('PARENT', 'ambient');
+            const report = yield* Ref.make('');
+            const sink = Sink.mapEffect(Sink.map(Sink.collect<Uint8Array>(), Bytes.concat), (bytes) => Effect.as(Ref.set(report, new TextDecoder().decode(bytes)), bytes));
+            const inherited = inheritProcess({ cwd: '/', env: { PATH: process.env['PATH'] }, extendEnv: false, additionalFds: { fd3: { type: 'duplex', sink } } });
+            const direct = yield* runProcess(sh('cat <&3 && printf direct >&3 && printf done'), { timeout: '5 seconds' }).pipe(Effect.provide(inherited));
+            assert.deepStrictEqual([direct.stdout, yield* Ref.get(report)], ['done', 'direct']);
+            const input = (text: string) => ({ type: 'input', stream: Stream.encodeText(Stream.succeed(text)) }) as const;
+            const command = ChildProcess.make('/bin/sh', ['-c', 'cat <&3 && printf report >&3 && cat <&4 && cat <&5 && printf "done$PARENT"'], { additionalFds: { fd05: input('stage ') } });
+            const { stdout, cwd } = yield* runProcess(command, { additionalFds: { fd4: input('run '), fd5: input('overridden ') }, timeout: '5 seconds' }).pipe(Effect.provide(inherited));
+            assert.deepStrictEqual([stdout, cwd, yield* Ref.get(report)], ['run stage done', '/', 'report']);
+        }),
+    );
+
+    suite.effect(
         'applies defaults independently to each pipeline stage',
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
@@ -188,7 +205,7 @@ it.layer(layer, { excludeTestServices: true })('runProcess', (suite) => {
     );
 
     suite.effect(
-        'opens the descriptors named by an inner pipe and keeps the receiver’s stdin and report separate',
+        'routes an inner pipe over a numeric descriptor default and keeps the receiver’s stdin and report separate',
         Effect.fnUntraced(function* () {
             const source = ChildProcess.make('echo', ['upstream'], { stdin: 'ignore' });
             const relay = ChildProcess.make('/bin/sh', ['-c', 'read -r line && echo "relayed $line" >&5']);
@@ -196,7 +213,7 @@ it.layer(layer, { excludeTestServices: true })('runProcess', (suite) => {
             const sink = Sink.mapEffect(Sink.map(Sink.collect<Uint8Array>(), Bytes.concat), (bytes) => Effect.as(Ref.set(report, new TextDecoder().decode(bytes)), bytes));
             const receiver = ChildProcess.make('/bin/sh', ['-c', 'cat <&3 && cat >&4'], { additionalFds: { fd4: { type: 'output', sink } } });
             const pipeline = ChildProcess.pipeTo(source, ChildProcess.pipeTo(relay, receiver, { from: 'fd5', to: 'fd3' }));
-            const { stdout, stderr } = yield* runProcess(pipeline, { stdin: Stream.encodeText(Stream.make('independent\n')), timeout: '5 seconds' });
+            const { stdout, stderr } = yield* runProcess(pipeline, { stdin: Stream.encodeText(Stream.make('independent\n')), additionalFds: { fd05: 2 }, timeout: '5 seconds' });
             assert.deepStrictEqual({ stdout, stderr, report: yield* Ref.get(report) }, { stdout: 'relayed upstream\n', stderr: '', report: 'independent\n' });
         }),
     );
@@ -224,18 +241,18 @@ it.layer(layer, { excludeTestServices: true })('runProcess', (suite) => {
     );
 
     suite.effect(
-        'interrupts a pending spawn at its deadline and reports a start timeout',
+        'reports a start timeout when dispatch is acknowledged only during interruption',
         Effect.fnUntraced(
             function* () {
                 const started = yield* Deferred.make<void>();
-                const released = yield* Ref.make(false);
+                const dispatched = yield* Latch.make();
                 const silent = ChildProcessSpawner.make(() =>
                     Deferred.succeed(started, undefined).pipe(
                         Effect.andThen(Effect.never),
-                        Effect.onInterrupt(() => Ref.set(released, true)),
+                        Effect.onInterrupt(() => dispatched.open),
                     ),
                 );
-                const running = yield* runProcess(['tool'], { timeout: DEADLINE }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, silent), Effect.flip, Effect.forkChild);
+                const running = yield* runProcess(['tool'], { timeout: DEADLINE, isDispatched: () => dispatched.isOpen() }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, silent), Effect.flip, Effect.forkChild);
                 yield* Deferred.await(started);
                 const tick = Duration.millis(1);
                 yield* TestClock.adjust(Duration.subtract(DEADLINE, tick));
@@ -243,7 +260,7 @@ it.layer(layer, { excludeTestServices: true })('runProcess', (suite) => {
                 yield* TestClock.adjust(tick);
                 const error = yield* Fiber.join(running);
                 Assert.hasTag(error, 'ProcessError');
-                assert.deepStrictEqual({ reason: error.reason, released: yield* Ref.get(released) }, { reason: { _tag: 'StartTimedOut', after: DEADLINE }, released: true });
+                assert.deepStrictEqual({ reason: error.reason, dispatched: dispatched.isOpen() }, { reason: { _tag: 'StartTimedOut', after: DEADLINE }, dispatched: true });
             },
             Effect.provide(TestClock.layer()),
             Effect.timeout('5 seconds'),

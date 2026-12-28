@@ -246,7 +246,7 @@ const readWorkspace = (workspaceRoot: string, root: string) => {
     const lock = posix.join(root, LOCK);
     const folder = join(workspaceRoot, root);
     const uv = (...args: readonly string[]) => runProcess(['uv', '--color', 'never', 'workspace', ...args], { cwd: folder, env: { UV_PROJECT_ENVIRONMENT: posix.join(LOCK, 'environment') } });
-    const list = (...form: readonly string[]) => Effect.map(uv('list', '--project', '.', '--preview', ...form), ({ stdout }) => stdout.split(/\r?\n/v).filter(String.isNonEmpty));
+    const list = (...form: readonly string[]) => Effect.map(uv('list', '--project', '.', '--preview', ...form), ({ lines }) => lines.filter(String.isNonEmpty));
     return uv('metadata', '--project', '.', '--frozen', '--output-version', 'preview', '--quiet').pipe(
         Effect.flatMap(({ stdout }) => NxWorkspace.decode(Metadata, lock)(stdout)),
         Effect.tap(({ members }) =>

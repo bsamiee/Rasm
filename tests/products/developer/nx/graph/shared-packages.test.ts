@@ -4,9 +4,8 @@ import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { arch, platform } from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
-import { runProcess } from '@rasm/process/run';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Effect, Formatter, Record } from 'effect';
+import { Effect, Formatter, Record } from 'effect';
 import { expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -31,16 +30,9 @@ it.for<{ readonly state: string; readonly content: string; readonly siblingFiles
     Effect.gen(function* () {
         const shared = join(root, installed);
         workspace.write({ [installed]: content, ...Record.mapKeys(siblingFiles, (suffix) => `${installed}${suffix}`) });
-        const [file, args, { cwd, env }] = workspace.spawned('effect-tsgo', ['patch', '--typescript']);
         const observedSizes = new Set<number | undefined>();
-        const read = Effect.sync(() => observedSizes.add(statSync(shared, { throwIfNoEntry: false })?.size)).pipe(Effect.andThen(Effect.yieldNow), Effect.forever);
-        yield* Effect.raceFirst(
-            Effect.all(
-                Array.makeBy(4, () => runProcess([file, ...args], { cwd, env, extendEnv: false })),
-                { concurrency: 'unbounded' },
-            ),
-            read,
-        );
+        const read = Effect.forever(Effect.sync(() => observedSizes.add(statSync(shared, { throwIfNoEntry: false })?.size)));
+        yield* workspace.runEffect('effect-tsgo', ['patch', '--typescript']).pipe(Effect.replicateEffect(4, { concurrency: 'unbounded', discard: true }), Effect.raceFirst(read));
 
         expect({ observedSizes, patched: digest(shared), original: digest(`${shared}.original`), files: readdirSync(dirname(shared)) }).toStrictEqual({
             observedSizes: new Set([content.length, statSync(artifact).size]),
@@ -51,14 +43,12 @@ it.for<{ readonly state: string; readonly content: string; readonly siblingFiles
     }).pipe(Effect.provide(layer), Effect.runPromise),
 );
 
-it('runs the rules of a plugin the workspace installs, which the store holding Nx does not link to it', ({ workspace }) =>
-    Effect.gen(function* () {
-        const rule = 'module.exports = { default: { name: "named", implementation: () => ({ severity: "low", details: { type: "files-list", violations: [{ file: "package.json", message: "seen by the rule" }] } }) } };';
-        workspace
-            .write({ 'package.json': '{ "name": "repository", "private": true }', 'nx.json': '{ "analytics": false, "conformance": { "rules": [{ "rule": "./rule.js", "options": {} }] } }', 'rule.js': rule, 'schema.json': '{ "type": "object" }' })
-            .install(import.meta.resolve('nx/package.json'), import.meta.resolve('@nx/conformance/package.json'));
-        const [file, args, { cwd, env }] = workspace.spawned('nx', ['conformance:check']);
-        const { stdout, stderr } = yield* Effect.catchTag(runProcess([file, ...args], { cwd, env, extendEnv: false }), 'ProcessError', Effect.succeed);
+it('runs the rules of a plugin the workspace installs, which the store holding Nx does not link to it', async ({ workspace }) => {
+    const rule = 'module.exports = { default: { name: "named", implementation: () => ({ severity: "low", details: { type: "files-list", violations: [{ file: "package.json", message: "seen by the rule" }] } }) } };';
+    workspace
+        .write({ 'package.json': '{ "name": "repository", "private": true }', 'nx.json': '{ "analytics": false, "conformance": { "rules": [{ "rule": "./rule.js", "options": {} }] } }', 'rule.js': rule, 'schema.json': '{ "type": "object" }' })
+        .install(import.meta.resolve('nx/package.json'), import.meta.resolve('@nx/conformance/package.json'));
+    const { stdout, stderr } = await workspace.run('nx', ['conformance:check'], { accepts: (result) => result.hasExitCode(1) });
 
-        expect(`${stdout}${stderr}`).toContain('seen by the rule');
-    }).pipe(Effect.provide(layer), Effect.runPromise));
+    expect(`${stdout}${stderr}`).toContain('seen by the rule');
+});

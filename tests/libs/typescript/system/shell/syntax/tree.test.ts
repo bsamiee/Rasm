@@ -13,6 +13,15 @@ const index = (source: string) => Tree.index(source, processor(source, { variant
 describe('syntax tree', () => {
     // --- [WORDS]
 
+    it('shares immutable parameter reads across consumers of a command', () => {
+        const tree = index('rec "$ink" "$paper"');
+        const command = Array.getUnsafe(tree.nodes('CallExpr'), 0);
+        const names = tree.reads(command);
+        assert.strictEqual(Object.isFrozen(names), true);
+        assert.strictEqual(tree.reads(command), names);
+        assert.deepStrictEqual(names, ['ink', 'paper']);
+    });
+
     it.each([
         {
             source: 'color=é printf blue > sheet <<< input',

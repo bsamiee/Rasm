@@ -7,7 +7,7 @@ import { NxError } from '@rasm/nx/errors';
 import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Boolean, Cache, Config, Effect, FileSystem, Iterable, Option, Schema, Stream, Struct } from 'effect';
+import { Array, Boolean, Cache, Config, Effect, FileSystem, Iterable, Option, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { ChildProcess } from 'effect/process';
 import { sharedDataDirectory } from 'nx/src/utils/cache-directory';
@@ -21,12 +21,16 @@ const MAX_CPU_COUNT = 'NX_DOTNET_MAX_CPU_COUNT';
 const PACKAGED = fileURLToPath(import.meta.resolve('#/msbuild/dist/MsbuildAnalyzer.dll'));
 const PROJECT = format({ dir: dirname(dirname(PACKAGED)), name: parse(PACKAGED).name, ext: '.csproj' });
 const SDK_ROW = /^(?<version>\S+) \[(?<folder>.+)\]$/gmv;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 const Marker = Schema.fromJsonString(Schema.Struct({ key: Schema.String, root: Schema.String }));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeMarker = Schema.decodeUnknownOption(Marker);
 const encodeMarker = Schema.encodeEffect(Marker);
 const sdkVersions = Cache.make({ lookup: (cwd: string) => Effect.map(runProcess(['dotnet', '--version'], { cwd, env: ENVIRONMENT }), ({ stdout }) => stdout.trim()), capacity: Number.POSITIVE_INFINITY, requireServicesAt: 'lookup' }).pipe(Effect.runSync);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const settingsGlobs = (folder: string) => NxWorkspace.ancestorsOrSelf(folder).map((ancestor) => posix.join(escapeGlob(ancestor), '{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}'));
 
@@ -58,7 +62,9 @@ const locateEvaluator = Effect.fnUntraced(function* (workspaceRoot: string) {
         const publish = Effect.gen(function* () {
             const stage = yield* fs.makeTempDirectoryScoped({ directory: store });
             const output = join(stage, 'publish');
-            yield* runProcess([dotnet, 'publish', PROJECT, '--artifacts-path', join(stage, 'artifacts'), '--output', output, '-consoleLoggerParameters:ErrorsOnly;NoSummary', ...options], { cwd, env: ENVIRONMENT }).pipe(Effect.catchTag('ProcessError', (failed) => failed.withOutput({ stderr: failed.stdout })));
+            yield* runProcess([dotnet, 'publish', PROJECT, '--artifacts-path', join(stage, 'artifacts'), '--output', output, '-consoleLoggerParameters:ErrorsOnly;NoSummary', ...options], { cwd, env: ENVIRONMENT }).pipe(
+                Effect.catchTag('ProcessError', (failure) => (String.hasNonWhitespace(failure.stdout) ? failure.withOutput({ stderr: failure.stdout }) : failure)),
+            );
             yield* fs.remove(directory, { recursive: true, force: true });
             yield* fs.rename(output, directory);
         });

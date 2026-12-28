@@ -29,8 +29,7 @@ class ControlFlow extends Data.Class<{ readonly ends: HashMap.HashMap<End, Analy
     }
 
     static unknownStatus(context: AnalysisContext, scope = context.scope): ControlFlow {
-        const after = scope === context.scope ? context : context.with({ scope });
-        return ControlFlow.join([ControlFlow.succeed(after), ControlFlow.fail(after)]);
+        return new ControlFlow({ ends: HashMap.make(['zero', context.with({ scope: scope.withStatus(succeeded) })] as const, ['nonzero', context.with({ scope: scope.withStatus(Scope.failed) })] as const) });
     }
 
     static decide(truth: Option.Option<boolean>, context: AnalysisContext): ControlFlow {
@@ -44,8 +43,11 @@ class ControlFlow extends Data.Class<{ readonly ends: HashMap.HashMap<End, Analy
     // --- [OUTCOMES]
 
     static join(flows: Iterable<ControlFlow>): ControlFlow {
-        const entries = Iterable.flatMap(flows, (flow) => flow.ends);
-        return new ControlFlow({ ends: Iterable.reduce(entries, ControlFlow.none.ends, (ends, [end, context]) => HashMap.modifyAt(ends, end, (prior) => outcomes.combine(prior, Option.some(context)))) });
+        return Iterable.reduce(flows, ControlFlow.none, (left, right) => {
+            const first = HashMap.isEmpty(left.ends) ? right : left;
+            const combine = () => HashMap.reduce(right.ends, left.ends, (ends, context, end) => HashMap.modifyAt(ends, end, (prior) => outcomes.combine(prior, Option.some(context))));
+            return first === right || HashMap.isEmpty(right.ends) ? first : new ControlFlow({ ends: combine() });
+        });
     }
 
     reach(...ends: readonly End[]): Option.Option<AnalysisContext> {
@@ -67,13 +69,7 @@ class ControlFlow extends Data.Class<{ readonly ends: HashMap.HashMap<End, Analy
     }
 
     follow<E, R>(next: (context: AnalysisContext) => Effect.Effect<ControlFlow, E, R>, ...ends: readonly End[]): Effect.Effect<ControlFlow, E, R> {
-        return Option.match(this.reach(...ends), {
-            onNone: () => Effect.succeed(this),
-            onSome: (context) => {
-                const remaining = this.without(...ends);
-                return HashMap.isEmpty(remaining.ends) ? next(context) : Effect.map(next(context), (flow) => ControlFlow.join([remaining, flow]));
-            },
-        });
+        return Option.match(this.reach(...ends), { onNone: () => Effect.succeed(this), onSome: (context) => Effect.map(next(context), (flow) => ControlFlow.join([this.without(...ends), flow])) });
     }
 
     branch<E, R>(zero: (context: AnalysisContext) => Effect.Effect<ControlFlow, E, R>, nonzero: (context: AnalysisContext) => Effect.Effect<ControlFlow, E, R>): Effect.Effect<ControlFlow, E, R> {
