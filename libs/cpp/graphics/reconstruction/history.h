@@ -35,15 +35,15 @@ typedef enum history_role : uint32_t {
     history_role_light MEANING("Linear light of this frame, as noisy as it was drawn. A pixel that holds no number was not drawn"),
     history_role_reflected MEANING("Part of that light mirrored by the surface shown or a pane before it. It moves with its image, so it gathers apart from the rest"),
     history_role_depth MEANING("Depth of each pixel as its coding reads it, a depth buffer or a picture of meters"),
-    history_role_motion MEANING(
-        "Motion of the surface shown, in the form the record names where the caller supplies it. Found from depth and the two cameras otherwise, and a caller can take it alone, as a "
-        "scaler reads it"),
+    history_role_motion
+    MEANING("Motion of the surface shown, in the form the record names where the caller supplies it. Found from depth and the two cameras otherwise, and a caller can take it alone, as a "
+            "scaler reads it"),
     history_role_identifiers MEANING("Number of the object each pixel shows, counted from 0"),
     history_role_objects MEANING("Buffer of Object_motion, one row for each thing that moves, in the order of the numbers they cover"),
     history_role_changes MEANING("Share of its history each pixel gives up, 1 where a material was edited or a screen shows something new. Read where motion is found here"),
     history_role_normal MEANING("Unit normal in world space, none to tell surfaces apart by distance alone"),
-    history_role_diffuse_albedo MEANING(
-        "Share of light the surface scatters. It is divided out before light gathers and multiplied back at the end, so the grain of a material stays as sharp as it was drawn"),
+    history_role_diffuse_albedo
+    MEANING("Share of light the surface scatters. It is divided out before light gathers and multiplied back at the end, so the grain of a material stays as sharp as it was drawn"),
     history_role_specular_albedo MEANING("Share of light the surface mirrors straight on, used as the one before"),
     history_role_roughness MEANING("Roughness of what mirrors, none for a clear mirror"),
     history_role_reflections MEANING("Meters along the ray from the surface shown to the image mirrored there, below 0 where a pane before it mirrors something nearer"),
@@ -57,6 +57,14 @@ typedef enum history_role : uint32_t {
     history_role_antialiased_state,
     history_role_picture MEANING("The finished picture")
 } history_role;
+
+typedef enum __attribute__((enum_extensibility(closed))) refinement_role : uint32_t {
+    refinement_role_light MEANING("Linear light of this frame with every ray through the shifted middle of its pixel, as large as the picture or smaller. A pixel that holds no number was not drawn. "
+                                  "None to show the moving picture alone"),
+    refinement_role_moving MEANING("The same frame as a scaler or a filter cleaned it, of any size"),
+    refinement_role_gathered MEANING("Light of the frames at rest, with its coverage and samples"),
+    refinement_role_picture
+} refinement_role;
 
 typedef struct History_filter {
     metal_accumulation accumulation MEANING("Settings the history was gathered with. Its certainty tells noise from a difference in light");
@@ -72,8 +80,8 @@ typedef struct History_parameters {
 
 typedef struct Frame_history {
     metal_accumulation accumulation;
-    Frame_motion view MEANING(
-        "Cameras of this frame and the one before, and the coding of depth. Two equal cameras with no objects are a view at rest. A layer of reflections needs them beside a picture of motion");
+    Frame_motion view MEANING("Cameras of this frame and the one before, and the coding of depth. Two equal cameras with no objects are a view at rest. All 0 beside a picture of motion, which a "
+                              "layer of reflections then follows as its surface does");
     motion_field motion MEANING("How a supplied picture of motion is stored");
     float frames PARAMETER(parameter_unit_one, 1.0F, INFINITY, "Most frames a mean holds. Up to 64 it is kept in 16 bits, above that in 32") USUAL(16.0F, 64.0F);
     float settled PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Samples after which a pixel keeps its own light") USUAL(8.0F, 64.0F);
@@ -82,6 +90,15 @@ typedef struct Frame_history {
         parameter_unit_second, 0.0F, INFINITY, "Time in which the finished picture forgets half of what it showed, for a camera moved within its pixel each frame. 0 averages nothing")
         USUAL(0.0F, 0.2F);
 } Frame_history;
+
+typedef struct reconstruction_refinement {
+    packed_float2 jitter PARAMETER(parameter_unit_pixel, -INFINITY, INFINITY, "Pixels of the light the whole picture is moved right and down in this frame");
+    uint32_t frame MEANING("Frames gathered since the view, its light or its content last changed. 0 starts anew");
+    float samples PARAMETER(parameter_unit_one, 1.0F, 65535.0F, "Samples each pixel of the light holds");
+    float settled PARAMETER(
+        parameter_unit_one, 1.0F, 65535.0F, "Samples after which a pixel shows its own light alone. Its share grows evenly up to there, so no picture on the way has more grain than the last")
+        USUAL(64.0F, 1024.0F);
+} reconstruction_refinement;
 
 typedef struct Froxel_grid {
     shading_camera_pose camera;
@@ -101,6 +118,7 @@ static_assert(sizeof(History_filter) == 40U && alignof(History_filter) == 4U);
 static_assert(sizeof(History_parameters) == 80U && alignof(History_parameters) == 4U);
 static_assert(sizeof(Frame_history) == 380U && alignof(Frame_history) == 4U);
 static_assert(__builtin_offsetof(Frame_history, motion) == 332U && __builtin_offsetof(Frame_history, frames) == 364U);
+static_assert(sizeof(reconstruction_refinement) == 20U && alignof(reconstruction_refinement) == 4U);
 static_assert(sizeof(Froxel_grid) == 144U && alignof(Froxel_grid) == 4U);
 static_assert(sizeof(Froxel_history) == 320U && alignof(Froxel_history) == 4U);
 
@@ -133,6 +151,12 @@ PRESET Frame_history frame_history_still = {
 
 [[gnu::nothrow]] size_t reconstruction_history_plan(
     const Frame_history* _Nonnull history, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]]
+MEANING("Leads a moving view over to a finished picture. While nothing changes, each frame adds its own light at the size of the picture, which takes the place of the cleaned one without a jump and "
+        "ends at the true light") size_t
+reconstruction_refinement_plan(
+    const reconstruction_refinement* _Nonnull refinement, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

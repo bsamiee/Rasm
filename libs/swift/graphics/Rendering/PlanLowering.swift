@@ -218,12 +218,15 @@ extension TransientPool {
             zip(places, isEnding).forEach { place, isEnding in (isEnding ? place?.allocation : nil).map { giveBack($0) } }
             return clears + [pass]
         }
-        let supplied = zip(resources, places).filter { $0.0.source == .caller }.map { ($0.role, $1) }
-        let following = zip(zip(resources, places), isLent).filter { next, isLent in next.0.source == .next && !isLent }.map(\.0)
-        let copies = following.filter { next, _ in !supplied.contains { $0.0 == next.role } }.compactMap { next, place in
-            place.flatMap { source in plan.writing[next.role].flatMap { target in Pass.copy(from: source, to: target, bytes: next.content.bytes) } }
+        let settled = zip(resources, zip(places, isLent)).compactMap { resource, place -> (resource: PlanResource, place: Pass.Plan.Resource)? in
+            place.1 ? nil : place.0.map { held in (resource, held) }
         }
-        let made = (supplied + following.map { ($0.role, $1) }).compactMap { role, place in place.map { (role, $0) } }
+        let supplied = Set(resources.filter { resource in resource.source == .caller }.map(\.role))
+        let following = settled.filter { entry in entry.resource.source == .next }
+        let copies = following.compactMap { next, place -> Pass? in
+            supplied.contains(next.role) ? nil : plan.writing[next.role].flatMap { target in Pass.copy(from: place, to: target, bytes: next.content.bytes) }
+        }
+        let made = (settled.filter { entry in entry.resource.source == .caller } + following).map { resource, place -> (UInt32, Pass.Plan.Resource) in (resource.role, place) }
         return (preparing + passes.flatMap(\.self) + copies, Dictionary(made) { first, _ in first }, kept)
     }
 
@@ -256,14 +259,18 @@ extension TransientPool {
         case nil: throw .unmet(.requiredInput)
         case let making?:
             let read = unsafe statedResources(of: making.pointee).filter { $0.source == .caller && $0.role != resource.role }
-            let versions = read.map { plan.reading[$0.role]?.version }
-            let key = versions.contains(nil) ? nil : PreparedResources.Key(identity: resource.identity, versions: versions.compactMap(\.self))
-            switch key.flatMap({ changes.prepared[$0] ?? history.prepared[$0] }) {
+            let versions = read.compactMap { input -> UInt64? in plan.reading[input.role]?.version }
+            let key = versions.count == read.count ? PreparedResources.Key(identity: resource.identity, versions: versions) : nil
+            switch key.flatMap({ key in changes.prepared[key] ?? history.prepared[key] }) {
             case let held?: return (held, [])
             case nil:
-                let made = key == nil ? try lend(resource.content, .kept, storage: .private) : try resource.content.made(on: device)
+                let made =
+                    switch key {
+                    case nil: try lend(resource.content, .kept, storage: .private)
+                    case _?: try resource.content.made(on: device)
+                    }
                 let passes = try unsafe lower(making.pointee, of: plan, filling: [resource.role: made], following: [:], changing: &changes, history: history).passes
-                key.map { changes.prepared[$0] = made }
+                key.map { key in changes.prepared[key] = made }
                 return (made, passes)
             }
         }

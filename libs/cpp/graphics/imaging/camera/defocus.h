@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
@@ -30,6 +31,11 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_defocus_role : ui
     imaging_defocus_role_shapes
     MEANING("Shapes a point takes, by depth down the sheet and by place in the picture across it. The light of a shape adds up to the share the barrel lets through, and one "
             "alone is the spread of a convolution"),
+    imaging_defocus_role_front
+    MEANING("Light in front of the focus that spreads wider than a halved picture resolves, at that size. Made part by part and held over the whole picture, it leaves a window what is near to it"),
+    imaging_defocus_role_front_radius MEANING("Radius of that light in pixels, below 0, and in green the share of a texel it fills"),
+    imaging_defocus_role_back MEANING("The same light from behind the focus"),
+    imaging_defocus_role_back_radius MEANING("Its radius, above 0, and share"),
     imaging_defocus_role_followed MEANING("First picture the fields read. The others take the roles after it, by their number in the chain")
 } imaging_defocus_role;
 
@@ -61,6 +67,19 @@ typedef struct imaging_defocus_level {
     float level;
     float last;
     uint32_t layered MEANING("1 where the alpha of the scene is the share of a pixel it holds");
+    uint32_t standing MEANING("First level that stands whole beside a window, past the last where none does");
+    metal_grid_origin origin MEANING("First pixel of the window in the whole picture");
+    metal_grid_origin whole MEANING("Pixels of the whole picture");
+
+#ifdef __METAL_VERSION__
+    auto extent(const uint at) const -> float2 { return float2((uint2(whole.x, whole.y) + (1U << at) - 1U) >> at); }
+
+    auto first(const uint at) const -> float2 { return at < standing ? float2(uint2(origin.x, origin.y) >> at) : float2(0.0F); }
+
+    auto place(const uint2 position) const -> float2 { return (first(uint(level)) + shading::sample_position(position)) / extent(uint(level)); }
+
+    auto texel(const float2 uv, const uint at) const -> float2 { return uv * extent(at) - first(at); }
+#endif
 } imaging_defocus_level;
 
 typedef struct imaging_defocus_shapes {
@@ -72,7 +91,7 @@ typedef struct imaging_defocus_shapes {
 } imaging_defocus_shapes;
 
 static_assert(sizeof(imaging_defocus) == 300U && alignof(imaging_defocus) == 4U && __builtin_offsetof(imaging_defocus, zone) == 240U && __builtin_offsetof(imaging_defocus, radius) == 272U);
-static_assert(sizeof(imaging_defocus_level) == 36U && alignof(imaging_defocus_level) == 4U);
+static_assert(sizeof(imaging_defocus_level) == 56U && alignof(imaging_defocus_level) == 4U && __builtin_offsetof(imaging_defocus_level, origin) == 40U);
 static_assert(sizeof(imaging_defocus_shapes) == 32U && alignof(imaging_defocus_shapes) == 4U && __builtin_offsetof(imaging_defocus_shapes, columns) == 24U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -173,6 +192,9 @@ typedef struct imaging_defocus_shot {
         MEANING("Chain of the fields that its lens, zone, strength and radius follow at each pixel, as field_graph_lower writes it for the record below. Their points lie in pixels");
     imaging_defocus defocus;
     imaging_defocus_shapes shapes MEANING("What the sheet of shapes holds, read where that is wanted");
+    uint32_t halvings SUPPLIED("Times the whole picture was halved to the light that spreads far, 0 where a window gathers that light from around itself");
+    metal_grid_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it. The share of the blur and the pictures of the fields lie over the whole");
+    metal_grid_origin whole SUPPLIED("Pixels of the whole picture. 0 where the picture is all of it");
 } imaging_defocus_shot;
 
 [[gnu::nothrow]]

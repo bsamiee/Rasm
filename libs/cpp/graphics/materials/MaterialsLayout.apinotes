@@ -11,6 +11,7 @@ Tags:
     - { Name: material_scene, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
     - { Name: material_search, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
     - { Name: material_matches, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
+    - { Name: denoising_filter, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
     - { Name: material_answer_kind, EnumKind: CFClosedEnum }
     - { Name: material_property, EnumKind: CFClosedEnum }
     - { Name: material_status, EnumKind: CFClosedEnum }

@@ -1,7 +1,9 @@
 #include <malloc.h>
+#include <pthread.h>
 #include <unwind.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cerrno>
 #include <cstddef>
@@ -9,6 +11,7 @@
 #include <cstdlib>
 #include <optional>
 
+#include "counters.hpp"
 #include "heap.hpp"
 
 extern "C" {
@@ -19,6 +22,12 @@ auto system_valloc(std::size_t size) noexcept -> void* __asm__("__libc_valloc");
 auto system_pvalloc(std::size_t size) noexcept -> void* __asm__("__libc_pvalloc");
 auto system_realloc(void* block, std::size_t size) noexcept -> void* __asm__("__libc_realloc");
 auto system_free(void* block) noexcept -> void __asm__("__libc_free");
+auto system_mutex_lock(pthread_mutex_t* mutex) noexcept -> int;
+#ifdef __aarch64__
+__asm__(".symver system_mutex_lock, __pthread_mutex_lock@GLIBC_2.17");
+#else
+__asm__(".symver system_mutex_lock, __pthread_mutex_lock@GLIBC_2.2.5");
+#endif
 }
 
 namespace {
@@ -26,6 +35,7 @@ namespace {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Tracing {
+    static inline constinit std::atomic<std::uint64_t> contended{};
     [[gnu::tls_model("initial-exec")]] static inline constinit thread_local bool walking{};
 };
 
@@ -76,9 +86,14 @@ static auto allocated(void* const block [[clang::lifetimebound]], const void* ca
 
 auto bench::attach() noexcept -> void {}
 
+auto bench::events() noexcept -> Counters { return {.lock_contention = static_cast<double>(Tracing::contended.load(std::memory_order_relaxed))}; }
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 extern "C" {
+
+// --- [ALLOCATIONS]
+
 auto malloc(std::size_t size) noexcept -> void* { return allocated(system_malloc(size), __builtin_return_address(0)); }
 
 auto calloc(std::size_t count, std::size_t size) noexcept -> void* { return allocated(system_calloc(count, size), __builtin_return_address(0)); }
@@ -118,4 +133,12 @@ auto free(void* block) noexcept -> void {
 auto free_sized(void* block, std::size_t) noexcept -> void { free(block); }
 
 auto free_aligned_sized(void* block, std::size_t, std::size_t) noexcept -> void { free(block); }
+
+// --- [CONTENTION]
+
+auto pthread_mutex_lock(pthread_mutex_t* mutex) noexcept -> int {
+    const int tried = pthread_mutex_trylock(mutex);
+    Tracing::contended.fetch_add(tried == EBUSY ? 1U : 0U, std::memory_order_relaxed);
+    return tried == EBUSY ? system_mutex_lock(mutex) : tried;
+}
 }

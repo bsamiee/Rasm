@@ -402,7 +402,7 @@ auto Surveys::measure(imaging_relief asked, const Window& over, const Window& ne
     const simd_float2 joined{role == imaging_relief_role_sky ? 1.0F : 0.0F, asked.curvature.radius};
     std::ranges::for_each(filled(environment.supplies.empty() ? nil : map), [&](id<MTLTexture> relief) {
         recorder.enqueue(environment.supply({
-            .kernel = {.name = "material_joined"},
+            .kernel = {.name = "material_supplied"},
             .grid = grid,
             .origin = origin,
             .textures = {relief},

@@ -174,7 +174,7 @@ inline auto material_fallen_leaf::rested(const Heaped piece, const Dual<2> along
         .whole = whole,
         .drawn = float2(-piece.heading.y, piece.heading.x) * (lying.drawn * piece.size)
     };
-    return {section, form, flat_location(run, lying.across), fallen || lying.over};
+    return {section, form, Surface_location::of({{{run, lying.across, Dual<2>()}}}), fallen || lying.over};
 }
 
 inline auto material_fallen_leaf::section(const Heaped piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> Heaped_section {
@@ -209,7 +209,7 @@ inline auto material_debris::over(const Surface_state beneath, const Heaped own,
     const Dual<2> along = own.along(at);
     const Dual<2> across = own.across(at);
     const Heaped_section shape = piece.section(own, along, across);
-    const Surface_location figured = flat_location(along * (1.0F / grain), across, apart * own.drawn(4U).xyz);
+    const Surface_location figured = Surface_location::of({{{along * (1.0F / grain), across, Dual<2>()}}}).shifted(apart * own.drawn(4U).xyz);
     const float3 face = color.knots.count > 0U ? color(fallen.years(heap, own)).rgb : float3(matrix.body.solved().color);
     const float tone = lognormal(variety, normal_quantile(own.drawn(2U).y));
     const Surface_state bare = beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::wear>(figured, Dual<2>(), Dual<2>(), 0.0F);

@@ -117,11 +117,11 @@ MEANING("Nearest pattern that comes round on the sides of a tile, or on one of t
     Pattern_fit fit = open;
     fit.change = __FLT_MAX__;
     for (int32_t first = 0; first < 8 && repeats && width > 0.0F && height > 0.0F; first++) {
-        const Pattern_reach down = pattern_step(lines, 0.0F, height, 0.0F, height, false, (float)(first / 2 - 1), (float)(first % 2));
+        const Pattern_reach down = pattern_step(lines, 0.0F, height, 0.0F, height, false, STATIC_CAST(float, first / 2 - 1), STATIC_CAST(float, first % 2));
         for (int32_t second = 0; second < 10; second++) {
             const bool square = second > 7;
-            const float beside = square ? 0.0F : (float)(second / 2 - 1);
-            const Pattern_reach across = pattern_step(lines, width, 0.0F, square ? width * down.y : width, square ? -width * down.x : 0.0F, true, beside, (float)(second % 2));
+            const float beside = square ? 0.0F : STATIC_CAST(float, second / 2 - 1);
+            const Pattern_reach across = pattern_step(lines, width, 0.0F, square ? width * down.y : width, square ? -width * down.x : 0.0F, true, beside, STATIC_CAST(float, second % 2));
             fit = pattern_joined(fit, lines, across, down, pattern_side_flags_across | pattern_side_flags_down);
         }
     }
@@ -131,7 +131,7 @@ MEANING("Nearest pattern that comes round on the sides of a tile, or on one of t
         const float below = level ? 0.0F : height;
         const bool sought = repeats && right + below > 0.0F && fit.change > most;
         for (int32_t trial = 0; trial < 8 && sought; trial++) {
-            const Pattern_reach reach = pattern_step(lines, right, below, right, below, level, (float)(trial / 2 - 1), (float)(trial % 2));
+            const Pattern_reach reach = pattern_step(lines, right, below, right, below, level, STATIC_CAST(float, trial / 2 - 1), STATIC_CAST(float, trial % 2));
             const Pattern_reach turned = {0.0F, 0.0F, level ? -reach.y : reach.y, level ? reach.x : -reach.x};
             const Pattern_fit straight = pattern_joined(fit, lines, level ? reach : open.across, level ? open.down : reach, level ? pattern_side_flags_across : pattern_side_flags_down);
             fit = pattern_joined(straight, lines, level ? reach : turned, level ? turned : reach, level ? pattern_side_flags_across : pattern_side_flags_down);

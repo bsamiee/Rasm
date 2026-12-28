@@ -158,7 +158,8 @@ extension Imaging_scan {
 
 extension Imaging_page_photograph {
     public func plan(of page: any MTLTexture, planes: [Imaging_scan_role: any MTLTexture] = [:], into picture: any MTLTexture) -> Pass.Plan {
-        let photographed = Photographed_page(photograph: self, columns: UInt32(clamping: page.width), rows: UInt32(clamping: page.height))
+        var photographed = self
+        (photographed.columns, photographed.rows) = (UInt32(clamping: page.width), UInt32(clamping: page.height))
         let reading = planes.merging([.imaging_scan_role_reflectance: page]) { _, page in page }
         return Pass.Plan(imaging_page_photograph_plan, photographed, reading: reading.mapValues { .texture($0) }, writing: [.imaging_scan_role_picture: .texture(picture)], library: .imaging)
     }

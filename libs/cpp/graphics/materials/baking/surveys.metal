@@ -24,7 +24,7 @@ auto supplied_under(constant Material_supply* const rows, const Relief_domain do
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void material_joined(metal::texture2d<float, metal::access::read_write> map [[texture(0)]],
+[[kernel]] void material_supplied(metal::texture2d<float, metal::access::read_write> map [[texture(0)]],
     constant float2& measured [[buffer(0)]],
     constant Relief_domain& domain [[buffer(1)]],
     constant metal_grid_origin* raster [[buffer(2)]],

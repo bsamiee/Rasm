@@ -172,11 +172,15 @@ private func heard(_ url: URL) throws -> [Float] {
 
     // --- [CLIPS]
 
-    @Test func anEffectReadsTheExactFrameOfAClipAtEachTime() async throws {
+    @Test(
+        arguments: [
+            (.range(.zero..<(.seconds(0.5)), framesPerSecond: 24), (0...12).map { index in CMTime(value: index, timescale: 24) }),
+            (.frames(at: [.zero, .seconds(0.1), .seconds(0.15), .seconds(0.4)], until: .seconds(0.5)), [0, 100, 150, 400, 500].map { place in CMTime(value: place, timescale: 1_000) })
+        ] as [(ImageTimeline, [CMTime])]) func anEffectReadsTheExactFrameOfAClipAtEachTime(timeline: ImageTimeline, marks: [CMTime]) async throws
+    {
         let queue = try ImagingQueue(device: GPU.current.device)
         let folder = try TemporaryFolder.current.url
         let (first, second) = (folder.appending(path: "first.mov"), folder.appending(path: "second.mov"))
-        let timeline = ImageTimeline.range(.zero..<(.seconds(0.5)), framesPerSecond: 24)
         let levels = try (0..<timeline.count).map { index in try gray(Double(index + 1) / 16) }
         try await queue.export(to: first, as: ClipEncoding(codec: .proRes4444), over: timeline, width: width, height: height) { frame async throws(RenderingError) in
             try await frame.draw(levels[frame.index])
@@ -192,8 +196,9 @@ private func heard(_ url: URL) throws -> [Float] {
         try await queue.export(to: second, as: ClipEncoding(codec: .proRes4444), over: clip.timeline, width: width, height: height) { frame async throws(RenderingError) in
             try await session.draw(shown, into: frame)
         }
-        let read = try await Written(second).codes.map { codes in codes[width / 2, height / 2] }
-        expectNoDifference(read.count, timeline.count)
+        let written = try await Written(second)
+        expectNoDifference(written.times + [written.duration], marks)
+        let read = written.codes.map { codes in codes[width / 2, height / 2] }
         expectNoDifference(read, Set(read).sorted())
     }
 

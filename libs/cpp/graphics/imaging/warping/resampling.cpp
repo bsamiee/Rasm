@@ -269,9 +269,9 @@ auto seen_through(const Box& from, const Warp_lens& lens, const Frame& frame) ->
     const auto shown = [&](std::size_t index) {
         const auto share = simd_make_float2(static_cast<float>(index % sites), static_cast<float>(index / sites)) / static_cast<float>(sites - 1UZ);
         const auto pixel = (from.low + (from.high - from.low) * share) * size_of(lens.output) / frame.extent;
-        const auto ahead = shading_camera_direction(lens.output, {pixel.x, pixel.y});
+        const auto ahead = shading_camera_direction(lens.output, packed_float2{pixel.x, pixel.y});
         const auto taken = simd_act(turn, simd_make_float3(ahead.x, ahead.y, ahead.z));
-        const auto point = shading_camera_image_point(lens.input, {taken.x, taken.y, taken.z});
+        const auto point = shading_camera_image_point(lens.input, packed_float3{taken.x, taken.y, taken.z});
         return simd_make_float2(point.x, point.y) * frame.extent / size_of(lens.input);
     };
     const auto points = std::views::indices(sites * sites) | std::views::transform(shown) | std::ranges::to<std::vector>();

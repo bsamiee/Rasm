@@ -230,12 +230,14 @@ public:
         const auto matching = static_cast<std::uint16_t>(reads.reach.empty() ? 0U : 1U);
         std::ranges::for_each(reads.handles, [&](const Handle& handle) {
             std::ranges::transform(reads.records[handle.record].stages, std::back_inserter(arguments), [&](scheduling_stage stage) {
-                return scheduling_argument{.kind = scheduling_argument_kind_handle,
+                return scheduling_argument{
+                    .kind = scheduling_argument_kind_handle,
                     .slot = slots[handle.record],
                     .resource = std::to_underlying(handle.texture),
                     .stage = stage,
                     .reach = {matching, matching},
-                    .offset = handle.offset};
+                    .offset = handle.offset
+                };
             });
         });
         auto stated = pass;

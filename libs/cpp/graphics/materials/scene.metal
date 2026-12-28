@@ -178,6 +178,8 @@ struct Shown_surface {
     Shading_point at;
     Hit hit;
     float3 passed;
+
+    auto reflectance(const int part) const -> float3 { return hit.missed() ? float3(0.0F) : passed * at.texel.reflectances()[part]; }
 };
 
 struct Path_segment {
@@ -817,10 +819,9 @@ struct Scene {
             const uint piece = part.objects != nullptr ? part.objects[touched.primitive] : 0U;
             return touched.missed() ? uint4(0U) : uint4(viewport_identity_packed({named.object + piece, part.material, named.cut}), 0U, 0U);
         };
-        const auto reflectance = [&](const int part) { return float4(found ? shown.passed * at.texel.reflectances()[part] : float3(0.0F), 1.0F); };
         put(planes[guide_normals], [&] { return float4(at.texel.frame[2], 0.0F); });
-        put(planes[guide_diffuse], [&] { return reflectance(0); });
-        put(planes[guide_specular], [&] { return reflectance(1); });
+        put(planes[guide_diffuse], [&] { return float4(shown.reflectance(0), 1.0F); });
+        put(planes[guide_specular], [&] { return float4(shown.reflectance(1), 1.0F); });
         put(planes[guide_depths], [&] { return float4(found ? camera.depth.stored(now.depth) : camera.depth.empty); });
         put(planes[guide_motions], moved);
         put(planes[guide_roughness], [&] { return float4(metal::sqrt(metal::sqrt(at.texel.variance()))); });
@@ -1219,6 +1220,11 @@ template <bool Traces>
         steps.write(step, pixel);
         parts.write(seen ? hit.part : ~0U, pixel);
     };
+    const auto surfaced = [&] {
+        const Shown_surface seen = scene.shown(ray, hit, scene.seen(hit, ray.origin, ray.direction), key);
+        const float3 color = metal::min(seen.reflectance(0) + seen.reflectance(1), 1.0F);
+        Gathered_light{picture, reflected}.gather(view.frame, true, target, {color, seen.hit.missed() ? float3(0.0F) : seen.at.texel.frame[2]}, float(!seen.hit.missed()));
+    };
     const auto guided = [&] {
         const Shading_point front = scene.seen(hit, ray.origin, ray.direction);
         const Shown_surface mapped = scene.shown(ray, hit, front, key);
@@ -1231,7 +1237,7 @@ template <bool Traces>
         const bool opens = view.round == 0U;
         Gathered_light{picture, reflected}.gather(view.frame, opens, target, scene.lit(ray, at, hit.part, covered), covered * float(opens));
     };
-    !metal::is_null_texture(places) ? pointed() : metal::is_null_texture(picture) ? guided() : lit();
+    !metal::is_null_texture(places) ? pointed() : metal::is_null_texture(picture) ? guided() : view.surfaces != 0U ? surfaced() : lit();
 }
 
 INSTANTIATE("material_shaded", kernel, shaded, true);

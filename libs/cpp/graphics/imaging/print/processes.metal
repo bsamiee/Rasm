@@ -419,15 +419,7 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
     const float texel = process.texel_size;
     const float2 center(process.center);
     const float2 point = printed_place(places, position.xy, Sheet_window{center, float2(texture_extent(output)) * texel}.place(position.xy, texel));
-    const Paper_stock stock = process.stock;
-    const auto carried = [&] {
-        const auto height = [&](const float2 at) { return tooth.sample(smooth, Sheet_window{center, float2(texture_extent(tooth)) * texel}(at)).r; };
-        const float2 slope = 0.5F / texel * central_difference(height, point, texel);
-        const float finer = stock.tooth.height * metal::min(texel / float2(stock.tooth.size).y, 1.0F);
-        return Paper_relief{Dual<2>(height(point), slope, metal::float2x2(0.0F), finer * finer), Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), stock.tooth.height * stock.tooth.height)};
-    };
-    const bool measured = !metal::is_null_texture(tooth) && !stock.tooth.pictured();
-    const Paper_relief relief = measured ? carried() : tooth_of(stock, tooth, point, texel, process.paper);
+    const Paper_relief relief = sheet_tooth(process, tooth, point);
     const Dual<2> level = relief.seen * metal::rsqrt(metal::max(relief.whole.variance, FLT_MIN));
 
     const auto struck = [&](const uint index) {

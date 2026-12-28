@@ -40,8 +40,9 @@ struct CommandCosts: Sendable {
     }
 
     func count(of works: some Collection<Work>, within seconds: TimeInterval) -> Int {
-        let sums = works.lazy.map { work in work.amount > cost(of: work.kind).proven ? .infinity : expected(work) }.reductions { total, cost in total + cost }
-        return max(min(works.count, 1), sums.prefix { $0 <= seconds }.count)
+        let times = works.lazy.map { work -> TimeInterval in work.amount > cost(of: work.kind).proven ? .infinity : expected(work) }
+        let ends = times.reductions { (total: TimeInterval, time: TimeInterval) in total + time }
+        return max(min(works.count, 1), ends.prefix { end in end <= seconds }.count)
     }
 
     mutating func record(_ works: some Collection<Work>, in seconds: TimeInterval) {

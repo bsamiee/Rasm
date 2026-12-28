@@ -48,7 +48,7 @@ auto clustered(float size) -> metal_population_parameters {
     constexpr metal_distribution_parameters graded{.table = {}, .law = metal_distribution_code_power, .location = 0, .spread = 1.6F, .least = 1, .most = 6, .reserved = 0};
     return {
         .elements = places(0.3F, 0.025F, size, 1, 3, graded),
-        .clusters = places(1, 0.25F, 0.06F, 120, 1, {}),
+        .clusters = places(1, 0.25F, 0.06F, 60, 1, {}),
         .cluster = {.core = 0.2F, .falloff = 2, .flattening = 0.4F, .segregation = 0.2F, .knots = 0.3F, .knot_radius = 0.2F, .edge = 0.25F, .knot_count = 3}
     };
 }

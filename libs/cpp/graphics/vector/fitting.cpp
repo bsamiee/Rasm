@@ -6,7 +6,6 @@
 #include <expected>
 #include <functional>
 #include <iterator>
-#include <limits>
 #include <numbers>
 #include <numeric>
 #include <ranges>
@@ -55,11 +54,6 @@ struct Corner {
 struct Ends {
     simd_double2 leaving;
     simd_double2 arriving;
-};
-
-struct Placed {
-    std::size_t before;
-    double part;
 };
 
 template <std::size_t Unknowns, typename Value = double>
@@ -129,11 +123,9 @@ struct Moment {
 struct Seen_stroke {
     vector_hand hand;
     double length;
-    double lasting;
-    double usual;
-    double bends;
+    double slower;
     double across;
-    bool turns;
+    bool bends;
     bool straight;
 };
 
@@ -143,10 +135,15 @@ auto share_of(double part, double whole) -> double { return whole > 0 ? std::cla
 
 auto angle_between(simd_double2 one, simd_double2 other) -> double { return std::abs(std::atan2(one.x * other.y - one.y * other.x, simd_dot(one, other))); }
 
-auto placed_in(std::span<const double> rising, double value) -> Placed {
+auto place_in(std::span<const double> rising, double value) -> double {
     const auto after = std::clamp(std::ranges::upper_bound(rising, value) - rising.begin(), std::ptrdiff_t{1}, std::ssize(rising) - 1);
     const auto before = static_cast<std::size_t>(after - 1);
-    return {.before = before, .part = share_of(value - rising[before], rising[before + 1U] - rising[before])};
+    return static_cast<double>(before) + share_of(value - rising[before], rising[before + 1U] - rising[before]);
+}
+
+auto between(std::span<const double> values, double place) -> double {
+    const auto before = std::min(static_cast<std::size_t>(place), values.size() - 2U);
+    return std::lerp(values[before], values[before + 1U], place - static_cast<double>(before));
 }
 
 auto mean(std::span<const double> values) -> double { return values.empty() ? 0 : std::reduce(values.begin(), values.end()) / static_cast<double>(values.size()); }
@@ -154,8 +151,6 @@ auto mean(std::span<const double> values) -> double { return values.empty() ? 0 
 auto deviation(std::span<const double> values) -> double {
     return std::sqrt(mean(values | std::views::transform([middle = mean(values)](double value) { return (value - middle) * (value - middle); }) | std::ranges::to<std::vector>()));
 }
-
-auto between(std::span<const double> values, const Placed& at) -> double { return std::lerp(values[at.before], values[at.before + 1U], at.part); }
 
 auto steps_of(std::span<const simd_double2> places) -> std::vector<double> {
     return places | std::views::adjacent_transform<2>([](simd_double2 from, simd_double2 to) static { return simd_distance(from, to); }) | std::ranges::to<std::vector>();
@@ -427,58 +422,49 @@ struct Stretch {
         constexpr auto stated = 0.1;
         constexpr auto shortest = 1e-3;
         constexpr auto least_turn = 0.5;
-        constexpr auto least_speed = 1e-6;
         const auto count = curves.size() * steps;
         const auto lengths = std::views::indices(count)
-                             | std::views::transform([&](std::size_t step) { return curves[step / steps].length(share(step), share(step) + 1.0 / steps) * double{hand.unit}; })
+                             | std::views::transform([&](std::size_t step) { return curves[step / steps].length(part(step), part(step) + 1.0 / steps) * double{hand.unit}; })
                              | std::ranges::to<std::vector>();
         const auto whole = std::reduce(lengths.begin(), lengths.end());
         const auto turns = std::views::indices(count) | std::views::transform([&](std::size_t step) {
             const auto& curve = curves[step / steps];
-            const auto before = step % steps == 0U && step > 0U ? heading_of(curves[step / steps - 1U], 1) : heading_of(curve, share(step));
-            return std::max(angle_between(before, heading_of(curve, share(step) + 1.0 / steps)), whole > 0 ? least_turn * lengths[step] / whole : 0.0);
+            const auto before = step % steps == 0U && step > 0U ? heading_of(curves[step / steps - 1U], 1) : heading_of(curve, part(step));
+            return std::max(angle_between(before, heading_of(curve, part(step) + 1.0 / steps)), whole > 0 ? least_turn * lengths[step] / whole : 0.0);
         }) | std::ranges::to<std::vector>();
         const auto straight = double{hand.duration} * std::pow(std::max(whole, shortest) / stated, double{hand.lengthening});
-        const auto slowness = hand.bending > 0.0F ? slowness_of(lengths, turns) : std::vector<double>(count, 0.0);
         const auto times = std::views::zip_transform(
                                [&](double length, double slow) {
-                                   return std::hypot(straight * (whole > 0 ? length / whole : 1.0 / static_cast<double>(count)), length * slow / std::max(double{hand.bending}, least_speed));
+                                   return std::hypot(straight * (whole > 0 ? length / whole : 1.0 / static_cast<double>(count)), hand.bending > 0.0F ? length * slow / double{hand.bending} : 0.0);
                                },
                                lengths,
-                               slowness)
+                               slowness_of(lengths, turns))
                            | std::ranges::to<std::vector>();
         return {.curves = curves, .distances = totals(lengths), .times = totals(times)};
     }
 
     auto moments(const vector_hand& hand, double bow) const -> std::vector<Moment> {
-        constexpr auto longest = 0.01;
+        constexpr auto longest = 0.05;
         constexpr auto fifths = 5U;
-        const std::span pace{hand.pace};
-        const auto count = fifths * std::max(static_cast<std::size_t>(std::ceil(times.back() / (longest * fifths))), std::size_t{1});
-        const auto passed = totals(std::views::indices(count + 1U) | std::views::transform([&](std::size_t step) {
-            const auto fifth = std::min(step * fifths / count, std::size_t{fifths - 1U});
-            return std::lerp(double{pace[fifth]}, double{pace[fifth + 1U]}, static_cast<double>(step * fifths) / static_cast<double>(count) - static_cast<double>(fifth));
-        }) | std::views::adjacent_transform<2>([](double from, double to) static {
-            return std::midpoint(from, to);
-        }) | std::ranges::to<std::vector>());
+        const auto pace = std::span{hand.pace} | std::ranges::to<std::vector<double>>();
+        const auto count = fifths * std::max(static_cast<std::size_t>(std::ceil(times.back() / longest)), std::size_t{1});
+        const auto share = [count](std::size_t step) { return static_cast<double>(step) / static_cast<double>(count); };
+        const auto speeds = std::views::indices(count + 1U) | std::views::transform([&](std::size_t step) { return between(pace, fifths * share(step)); });
+        const auto passed = totals(speeds | std::views::adjacent_transform<2>([](double from, double to) static { return std::midpoint(from, to); }) | std::ranges::to<std::vector>());
         const auto chord = curves.back().at(1) - curves.front().at(0);
         const auto arch = distances.back() > 0 ? bow * simd_length(chord) * double{hand.unit} / distances.back() * simd_double2{-chord.y, chord.x} : simd_double2{0, 0};
         return std::views::indices(count + 1U) | std::views::transform([&](std::size_t step) {
-            const auto at = placed_in(times, times.back() * passed[step] / passed.back());
-            const auto distance = between(distances, at);
-            const auto along = share_of(distance, distances.back());
-            return Moment{
-                .time = times.back() * static_cast<double>(step) / static_cast<double>(count),
-                .distance = distance,
-                .place = curves[at.before / steps].at(share(at.before) + at.part / steps) + 4 * along * (1 - along) * arch
-            };
+            const auto at = place_in(times, times.back() * passed[step] / passed.back());
+            const auto curve = std::min(static_cast<std::size_t>(at / steps), curves.size() - 1U);
+            const auto along = share_of(between(distances, at), distances.back());
+            return Moment{.time = times.back() * share(step), .distance = between(distances, at), .place = curves[curve].at(at / steps - static_cast<double>(curve)) + 4 * along * (1 - along) * arch};
         }) | std::ranges::to<std::vector>();
     }
 
 private:
     static constexpr auto steps = 24U;
 
-    static auto share(std::size_t step) -> double { return static_cast<double>(step % steps) / steps; }
+    static auto part(std::size_t step) -> double { return static_cast<double>(step % steps) / steps; }
 };
 
 // --- [DRAWN_HANDS]
@@ -650,7 +636,7 @@ auto seen_in(std::span<const vector_pen_sample> samples, const vector_smoothing&
     const auto strays = std::views::zip_transform([height](double along, double away) { return away - height * along; }, arch, aside) | std::ranges::to<std::vector>();
     const auto speeds = std::views::indices(std::size(usual.pace)) | std::views::transform([&](std::size_t fifth) {
         const auto place = static_cast<double>(fifth) / static_cast<double>(std::size(usual.pace) - 1U);
-        const auto reached = [&](double share) { return between(contour.distances, placed_in(times, share * times.back())); };
+        const auto reached = [&](double share) { return between(contour.distances, place_in(times, share * times.back())); };
         return (reached(place + beside) - reached(place - beside)) / (std::min(place + beside, 1.0) - std::max(place - beside, 0.0));
     }) | std::ranges::to<std::vector>();
     const auto turned = [&](auto angle) {
@@ -675,19 +661,15 @@ auto seen_in(std::span<const vector_pen_sample> samples, const vector_smoothing&
     hand.roll = static_cast<float>(turned(&vector_pen_sample::roll));
     hand.twist = static_cast<float>(deviation(column(&vector_pen_sample::roll)));
 
-    auto bent = usual;
-    bent.duration = std::numeric_limits<float>::min();
-    bent.bending = 1;
     const bool cornered = stretches_of(cubics).size() > 1U;
     const bool runs_straight = simd_length(chord) >= straight * whole;
+    const auto course = runs_straight ? std::vector{line_through(std::array{start, start + chord}).curve} : cubics;
     return {
         .hand = hand,
         .length = meters * whole,
-        .lasting = times.back(),
-        .usual = Stretch::of(cubics, usual).times.back(),
-        .bends = Stretch::of(cubics, bent).times.back(),
+        .slower = times.back() / Stretch::of(course, usual).times.back(),
         .across = meters * mean(column([](const vector_pen_sample& sample) static { return sample.place.x; })),
-        .turns = !cornered && !runs_straight,
+        .bends = !cornered && !runs_straight,
         .straight = !cornered && runs_straight
     };
 }
@@ -731,16 +713,10 @@ auto measured(const vector_hand& usual, const vector_paths& strokes, const vecto
     hand.twist = static_cast<float>(std::hypot(double{hand.twist}, deviation(among(any, of(&vector_hand::roll)))));
 
     const auto [slower, longer] = corrected(among(&Seen_stroke::straight, [](const Seen_stroke& stroke) static { return std::log(stroke.length / stated); }),
-        among(&Seen_stroke::straight, [](const Seen_stroke& stroke) static { return std::log(stroke.lasting / stroke.usual); }));
+        among(&Seen_stroke::straight, [](const Seen_stroke& stroke) static { return std::log(stroke.slower); }));
     hand.duration = static_cast<float>(double{usual.duration} * std::exp(slower));
     hand.lengthening = static_cast<float>(std::clamp(double{usual.lengthening} + longer, 0.0, 1.0));
-    const auto slowed = [&](const Seen_stroke& stroke) {
-        const auto straight = double{hand.duration} * std::pow(stroke.length / stated, double{hand.lengthening});
-        return (stroke.lasting - straight) * (stroke.lasting + straight);
-    };
-    hand.bending = std::min(
-        usually([&](const Seen_stroke& stroke) { return stroke.turns && slowed(stroke) > 0; }, [&](const Seen_stroke& stroke) { return stroke.bends / std::sqrt(slowed(stroke)); }, usual.bending),
-        10.0F);
+    hand.bending = std::min(usually(&Seen_stroke::bends, [&](const Seen_stroke& stroke) { return double{usual.bending} / stroke.slower; }, usual.bending), 10.0F);
     const auto [turned, drifted] = corrected(among(any, [](const Seen_stroke& stroke) static { return stroke.across / stated; }),
         among(any, [&](const Seen_stroke& stroke) { return std::remainder(double{stroke.hand.azimuth} - double{usual.azimuth} - double{usual.azimuth_drift} * stroke.across, 2 * std::numbers::pi); }));
     hand.azimuth = static_cast<float>(std::remainder(double{usual.azimuth} + turned, 2 * std::numbers::pi));

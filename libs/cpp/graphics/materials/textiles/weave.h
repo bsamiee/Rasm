@@ -197,7 +197,6 @@ struct Loom_yarn {
     float diameter;
     float fineness;
     float start MEANING("Meters its copy on the home tile has run on");
-    float edge MEANING("Place counted from the outermost end of a selvage, below 0 inside the cloth");
     uint key;
 
     auto thickness() const -> float { return diameter * metal::sqrt(1.0F - yarns->compression); }
@@ -320,6 +319,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     const float inner_ends = metal::max(metal::round((selvage.width - 2.0F * rim.length) / pitch.x), 1.0F);
     const float every_end = 2.0F * rim.yarns + inner_ends;
     const float wide = 2.0F * rim.length + inner_ends * pitch.x;
+    const auto inward = [&](const float end) { return metal::min(end, every_end - 1.0F - end); };
     const auto drawing_at = [&](const float2 at, const float width) { return held.stock.shifted(float3(frame.laid * at - held.stock.point.xy, 0.0F)).widened(width / held.stock.footprint()); };
     const auto drawn_share = [&](const float2 at, const float width) {
         const Surface_location there = drawing_at(at, width);
@@ -353,17 +353,17 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         const int home = int(number - turns * lap.threads);
         const uint key = pcg(uint4(as_type<uint2>(side == 0U ? int2(home, 0) : int2(0, home)), seed, side)).x;
         const float fineness = yarns->count_spread > 0.0F ? lognormal(yarns->count_spread, normal_quantile(unit_draws(key, 0U, 7U).x)) : 1.0F;
-        const float outermost = metal::min(number, every_end - 1.0F - number);
-        const bool present = !edged || side == 1U || outermost >= 0.0F;
-        return {own, yarns, present ? yarns->yarn.diameter * metal::rsqrt(fineness) : 0.0F, fineness, -turns * lap.shift, edged && side == 0U && outermost < rim.yarns ? outermost : -1.0F, key};
+        const bool present = !edged || side == 1U || inward(number) >= 0.0F;
+        return {own, yarns, present ? yarns->yarn.diameter * metal::rsqrt(fineness) : 0.0F, fineness, -turns * lap.shift, key};
     };
 
     // --- [INTERLACING]
 
-    const auto lifted = [&](const float2 numbers, const float2 at, const float edge) {
-        const bool up = edge >= 0.0F && selvage.draft.squares.count > 0U     ? selvage.draft(float2(edge, numbers.y))
-                        : drawn && figure(drawing_at(at, 0.0F)).value < 0.0F ? pattern(numbers)
-                                                                             : ground(numbers);
+    const auto lifted = [&](const float2 numbers, const float2 at) {
+        const float outermost = inward(numbers.x);
+        const bool up = selvage.draft.squares.count > 0U && outermost >= 0.0F && outermost < rim.yarns ? selvage.draft(float2(outermost, numbers.y))
+                        : drawn && figure(drawing_at(at, 0.0F)).value < 0.0F                           ? pattern(numbers)
+                                                                                                       : ground(numbers);
         return up != back;
     };
     const auto kinds = [&](const auto step) {
@@ -453,7 +453,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         const uint raised_ends = fold(Steps<window * window>(), 0U, [&](const uint index, const uint bits) {
             const thread Loom_yarn& end = loom[0][index % window];
             const thread Loom_yarn& pick = loom[1][index / window];
-            return bits | (uint(lifted(float2(end.wound.number, pick.wound.number), float2(end.wound.center, pick.wound.center), end.edge)) << index);
+            return bits | (uint(lifted(float2(end.wound.number, pick.wound.number), float2(end.wound.center, pick.wound.center))) << index);
         });
         const auto stands = [&](const uint side, const uint yarn, const uint cross) {
             const uint place = side == 0U ? cross * window + yarn : yarn * window + cross;
@@ -550,7 +550,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
                     const float2 numbers = side == 0U ? float2(strand.wound.number, cell) : float2(cell, strand.wound.number);
                     const float along = loom[1U - side][span.first].wound.center + (cell - first) * pitch[1U - side];
                     const float2 at = side == 0U ? float2(strand.wound.center, along) : float2(along, strand.wound.center);
-                    return lifted(numbers, at, side == 0U ? strand.edge : -1.0F) == (side == 0U) ? 1.0F : -1.0F;
+                    return lifted(numbers, at) == (side == 0U) ? 1.0F : -1.0F;
                 };
                 return rise * strand.diameter * float_arch(first, span.share, crossing);
             };
@@ -685,11 +685,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const float2 first = metal::floor(start.value());
             const uint2 size = uint2(metal::ceil(end.value()) - first);
             const Dual<2> weight = 1.0F / (count[0] * count[1]);
-            const auto over = [&](const float2 cell) {
-                const float2 at = strayed + (cell + 0.5F - numbers.value()) * pitch;
-                const float outermost = metal::min(cell.x, every_end - 1.0F - cell.x);
-                return lifted(cell, at, edged && outermost < rim.yarns ? outermost : -1.0F) ? 1.0F : -1.0F;
-            };
+            const auto over = [&](const float2 cell) { return lifted(cell, strayed + (cell + 0.5F - numbers.value()) * pitch) ? 1.0F : -1.0F; };
             const auto crossing = [&](const uint index, const Weave_relief sum) -> Weave_relief {
                 const float2 cell = first + float2(index % size.x, index / size.x);
                 const auto low = Dual_vector<2, 2>::made([&](const int lane) { return max(start[lane], cell[lane]); });
@@ -753,7 +749,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
                     const Strand_sway variation = yarn.swayed(strand.key, distance.value, round_of(uint(side), strand));
                     const Dual<2> lengthwise = frequency_clamp(span[axis] / (yarn.drift * yarn.reach));
                     const Dual<2> girth = mix(1.0F, yarn.girth(variation, distance), lengthwise);
-                    const float longest = broadest_slub(yarn).y;
+                    const float longest = longest_slub(yarn);
                     const auto swollen = [&] { return yarn_slub(yarn, strand.key, distance, round_of(uint(side), strand)).swell * frequency_clamp(span[axis] / longest); };
                     const Dual<2> gauge = longest > 0.0F && span[axis].value < longest ? girth * (1.0F + swollen()) : girth;
                     const Dual<2> width_scale = (strand.diameter / means.diameter[side]) * gauge;

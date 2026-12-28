@@ -431,10 +431,10 @@ static inline auto yarn_slub(const material_yarn yarn, const uint key, const Dua
     });
 }
 
-static inline auto broadest_slub(const material_yarn yarn) -> float2 {
-    return fold(Steps<field_rows_limit>(yarn.slubs.count), float2(0.0F), [&](const uint row, const float2 held) {
+static inline auto longest_slub(const material_yarn yarn) -> float {
+    return fold(Steps<field_rows_limit>(yarn.slubs.count), 0.0F, [&](const uint row, const float held) {
         const material_slub slub = yarn.slubs.first[row];
-        return slub.frequency > 0.0F ? metal::max(held, float2(2.0F * slub.swell, slub.length)) : held;
+        return slub.frequency > 0.0F ? metal::max(held, slub.length) : held;
     });
 }
 

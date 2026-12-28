@@ -178,7 +178,8 @@ auto planned(const Frame_history& history, const scheduling_request& request) ->
             return plan.run({.function = "history_compose"}, output, {.resources = {cleared, multiplied.diffuse, multiplied.specular, images, mirroring}});
         };
         const auto mirrored = [&] {
-            const Drawn drawn{.light = reflected, .motion = still ? Moved{} : moved(mirror, {}, plan.scratch(between), Resource::none), .albedos = {.specular = albedos.specular}};
+            const bool seen = history.view.current.camera.lens.width != 0U;
+            const Drawn drawn{.light = reflected, .motion = !seen ? motion : still ? Moved{} : moved(mirror, {}, plan.scratch(between), Resource::none), .albedos = {.specular = albedos.specular}};
             return cleaned(drawn, {history_role_reflected_mean, history_role_reflected_state}, Resource::none, between);
         };
         const auto lit = cleaned({.light = light, .motion = motion, .albedos = divided, .reflected = reflected}, {history_role_mean, history_role_state}, surface.next, composes ? between : shown);
@@ -200,10 +201,30 @@ auto planned(const Frame_history& history, const scheduling_request& request) ->
     });
 }
 
+auto refined(const reconstruction_refinement& refinement, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return within_limits(refinement).transform([&] {
+        Plan plan{request, refinement_role_picture};
+        const auto drawn = any_size(plan.picture(scheduling_format_any));
+        const auto light = plan.supplied(refinement_role_light, drawn);
+        const auto moving = plan.required(refinement_role_moving, drawn);
+        const auto gathered = light != Resource::none ? plan.kept(refinement_role_gathered, as_role(refinement_role_gathered, plan.picture(scheduling_format_rgba32_uint))) : Kept{};
+        plan.update({.function = "reconstruction_refine", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
+            std::array{plan.result(refinement_role_picture, plan.picture(scheduling_format_any)), gathered.next},
+            {.resources = {moving, light, gathered.previous}, .records = {Record{refinement}}},
+            scheduling_access_written);
+        return plan;
+    });
+}
+
 }
 
 extern "C" auto reconstruction_history_plan(const Frame_history* history, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return planned(*history, *request); }, storage, size, refusal);
+}
+
+extern "C" auto reconstruction_refinement_plan(const reconstruction_refinement* refinement, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
+    -> std::size_t {
+    return scheduling::stated([&] { return refined(*refinement, *request); }, storage, size, refusal);
 }
 
 }

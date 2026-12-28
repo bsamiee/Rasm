@@ -502,7 +502,15 @@ auto Queue::begin(std::span<const Kernel> kernels) const -> void { state_->pipel
 auto Queue::built(const Kernel& kernel) const -> std::optional<Built> {
     auto exact = kernel;
     exact.omitted.reset();
-    return state_->pipelines->known(exact).transform([](const Pipeline& found) static { return Built{.took = found.built()}; });
+    return state_->pipelines->known(exact).transform([](const Pipeline& found) static {
+        const auto dispatched = found.dispatched();
+        return Built{
+            .took = found.built(),
+            .group_threads = dispatched.maxTotalThreadsPerThreadgroup,
+            .group_bytes = dispatched.staticThreadgroupMemoryLength,
+            .sample_bytes = found.raster().transform([](const Raster_state& drawn) static { return drawn.pipeline.imageblockSampleLength; }).value_or(0UZ)
+        };
+    });
 }
 
 auto Queue::prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) const -> std::expected<void, Failure> { return state_->pipelines->prepare(kernels, cancelled); }

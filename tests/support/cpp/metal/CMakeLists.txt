@@ -17,7 +17,9 @@ target_frameworks(rasm-test-metal-compute PUBLIC Foundation Metal NEEDED CoreGra
 
 add_library(rasm-bench-metal STATIC runner.mm)
 target_sources(rasm-bench-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES runner.hpp)
-target_link_libraries(rasm-bench-metal PUBLIC rasm-bench rasm-graphics rasm-test-metal-compute)
+target_link_libraries(rasm-bench-metal PUBLIC rasm-bench rasm-graphics rasm-test-metal-compute PRIVATE rasm-scheduling)
+target_frameworks(rasm-bench-metal PRIVATE CoreFoundation IOKit)
+target_compile_definitions(rasm-bench-metal PRIVATE "GRAPHICS_SHADERS=\"$<TARGET_FILE_DIR:rasm-graphics>/rasm-graphics.metallib\"")
 
 # --- [HARNESS]
 

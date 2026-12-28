@@ -5,6 +5,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/light/optics.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -1077,6 +1078,6 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     const float roughness = metal::mix(paints.roughness(paints.depth(film), held.roughness), water_roughness, shining);
     const Sheet_light light = lamp;
     const float alpha = metal::is_null_texture(picture) ? 1.0F : metal::saturate(picture.read(at).a);
-    write_bound(output, float4(light(color, slope, roughness) * alpha, alpha), at);
+    write_bound(output, float4(light(color, slope, float4(float3(dielectric_fresnel(1.0F, binder)), roughness)) * alpha, alpha), at);
     write_bound(surface, float4(height(at) / micrometers, slope, roughness), at);
 }
