@@ -1,15 +1,14 @@
 public import CoreGraphics
 internal import EffectsLayout
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SurfaceRegion: Equatable, Sendable {
-    public struct Arc: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Arc: Equatable, Sendable {
         public var middle: Angle
         public var width: Angle
-
-        public init(middle: Angle, width: Angle) { (self.middle, self.width) = (middle, width) }
     }
 
     public let frame: CGRect
