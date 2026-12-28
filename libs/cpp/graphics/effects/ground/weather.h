@@ -110,7 +110,7 @@ typedef struct effect_ground_weather_frame {
 static_assert(sizeof(effect_ground_soil) == 32U && alignof(effect_ground_soil) == 4U);
 static_assert(sizeof(effect_ground_snow) == 56U && alignof(effect_ground_snow) == 4U && __builtin_offsetof(effect_ground_snow, color) == 32U);
 static_assert(sizeof(effect_ground) == 92U && sizeof(effect_ground_light) == 36U && sizeof(effect_ground_spell) == 52U);
-static_assert(sizeof(effect_ground_weather_frame) == 720U && alignof(effect_ground_weather_frame) == 8U && __builtin_offsetof(effect_ground_weather_frame, ground) == 528U);
+static_assert(sizeof(effect_ground_weather_frame) == 712U && alignof(effect_ground_weather_frame) == 8U && __builtin_offsetof(effect_ground_weather_frame, ground) == 528U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

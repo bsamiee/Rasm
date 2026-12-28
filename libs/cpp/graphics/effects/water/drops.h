@@ -98,7 +98,7 @@ typedef struct effect_drops_frame {
 
 static_assert(sizeof(effect_drop) == 24U && alignof(effect_drop) == 4U && sizeof(effect_drops_stroke) == 28U && alignof(effect_drops_stroke) == 4U);
 static_assert(sizeof(effect_drops) == 64U && alignof(effect_drops) == 4U && __builtin_offsetof(effect_drops, retention) == 28U);
-static_assert(sizeof(effect_drops_frame) == 164U && alignof(effect_drops_frame) == 4U && __builtin_offsetof(effect_drops_frame, across) == 124U);
+static_assert(sizeof(effect_drops_frame) == 160U && alignof(effect_drops_frame) == 4U && __builtin_offsetof(effect_drops_frame, across) == 124U);
 
 #ifndef __METAL_VERSION__
 

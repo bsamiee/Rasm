@@ -127,7 +127,7 @@ typedef struct effect_precipitation_air {
 static_assert(sizeof(effect_precipitation_streak) == 24U && alignof(effect_precipitation_streak) == 4U);
 static_assert(sizeof(effect_precipitation) == 92U && alignof(effect_precipitation) == 4U && __builtin_offsetof(effect_precipitation, tint) == 52U);
 static_assert(sizeof(effect_precipitation_population) == 144U && alignof(effect_precipitation_population) == 4U && __builtin_offsetof(effect_precipitation_population, velocity) == 72U);
-static_assert(sizeof(effect_precipitation_frame) == 656U && alignof(effect_precipitation_frame) == 8U && __builtin_offsetof(effect_precipitation_frame, streak) == 544U);
+static_assert(sizeof(effect_precipitation_frame) == 648U && alignof(effect_precipitation_frame) == 8U && __builtin_offsetof(effect_precipitation_frame, streak) == 544U);
 static_assert(sizeof(effect_precipitation_air) == 220U && alignof(effect_precipitation_air) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
