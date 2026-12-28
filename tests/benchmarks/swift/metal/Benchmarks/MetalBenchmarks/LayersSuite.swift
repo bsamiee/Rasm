@@ -57,6 +57,7 @@ private let lights = [
             Claim("share of the picture's texture under the wash", output.kept(of: source), in: (kept - 0.02)...(kept + 0.02))
         ]
     }, EffectCase(IndirectLight(), ["variant": "glowingSources"], answer: changes(light: 1.001...3, detail: 0.9...1.6, touched: 0.1...1)),
+    EffectCase(IndirectLight.neonLight, ["variant": "neonLight"], answer: changes(light: 1.001...4, detail: 0.5...2, touched: 0.1...1, balance: nil)),
     EffectCase(IndirectLight.bouncedLight, ["variant": "bouncedLight"], answer: changes(light: 0.5...1.6, detail: 0.5...1.6, touched: 0.1...1))
 ]
 
