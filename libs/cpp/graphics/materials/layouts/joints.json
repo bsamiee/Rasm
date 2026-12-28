@@ -27,6 +27,7 @@
     },
     "material_joint_filler": { "flush": { "share": 1.0, "section": "flush" }, "concave": { "share": 1.0, "section": "concave" }, "raked": { "share": 1.0, "section": "raked" }, "beaded": { "share": 1.0, "section": "beaded" } },
     "material_pointing": {
+        "rubble_lime": {"base": "worn_lime", "source": "IS 1597 Part 1 (1992), rubble masonry. Estimates for weathered work with roughly one joint width of mortar lost and locally empty perpend joints.", "joint": {"recess": 0.02, "hollow": 0.003, "splay": 0}, "missing": 0.15, "cavity": 0.04, "crumble": 0.085, "parting": 0.002, "stray": 0.003, "smear": 0.04},
         "worn_lime": {"base": "by_hand", "source": "National Park Service, Preservation Brief 2, p. 6, https://www.nps.gov/orgs/1739/upload/preservation-brief-02-repointing.pdf#page=6. Lime inclusions, shell and mixed sand. Shares, exposure and wear are estimates.", "joint": {"recess": 0.006, "hollow": 0.0015, "splay": 0.001}, "missing": 0.065, "cavity": 0.016, "parting": 0.001, "smear": 0.22, "reach": 0.025},
         "cement": {
             "mortar": {
