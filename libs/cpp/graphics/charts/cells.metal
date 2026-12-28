@@ -84,9 +84,7 @@ static inline auto stretched(const metal::texture2d<float, metal::access::read> 
             const auto rise = [&](const float2 step) {
                 const float3 other = measured(located(step));
                 const float next = other.y > 0.0F ? other.x / other.y : value;
-                const float delta = shading_value_scale_coordinate(settings.scale, next) - shading_value_scale_coordinate(settings.scale, value);
-                const float period = settings.scale.period > 0.0F ? shading_value_scale_coordinate(settings.scale, settings.scale.period) : 0.0F;
-                return period > 0.0F ? delta - period * metal::round(delta / period) : delta;
+                return shading_value_scale_delta(settings.scale, value, next);
             };
             const float a = rise(float2(-1, -1)) - rise(float2(1, 1));
             const float b = rise(float2(1, -1)) - rise(float2(-1, 1));

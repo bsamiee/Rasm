@@ -44,10 +44,11 @@ struct Sample_sequence {
     auto operator()(const uint index, const uint dimension = 0U) const -> Sample_point {
         const uint4 fields = pcg(uint4(key, dimension, 0U, 1U));
         const uint4 seeds = pcg(fields);
-        const uint place = metal::reverse_bits(nested_scramble(metal::reverse_bits((pixel << depth) | index), fields.x));
-        const uint even = metal::insert_bits(place, nested_scramble(place >> depth, fields.y), depth, uint(sizeof(uint) * CHAR_BIT) - depth);
+        constexpr uint bits = uint(sizeof(uint) * CHAR_BIT);
+        const uint place = metal::reverse_bits(nested_scramble(metal::reverse_bits(depth < bits ? (pixel << depth) | index : index), fields.x));
+        const uint even = depth < bits ? metal::insert_bits(place, nested_scramble(place >> depth, fields.y), depth, bits - depth) : place;
         const uint2 filled = metal::reverse_bits(uint2(even, nested_scramble(order(place), fields.z)));
-        return {unit_draws(filled ^ time(frame << depth, seeds.xy))};
+        return {unit_draws(filled ^ time(depth < bits ? frame << depth : 0U, seeds.xy))};
     }
 
     auto triple(const uint index, const uint dimension = 0U) const -> float3 { return float3((*this)(index, 2U * dimension).square, (*this)(index, 2U * dimension + 1U).scalar()); }
@@ -86,6 +87,6 @@ static inline auto blue_noise(const shading_texture_table masks, const uint fram
 static inline auto bayer_threshold(const uint2 pixel, const uint doublings) -> float {
     const uint depth = metal::min(doublings, uint((FLT_MANT_DIG - 1) / 2));
     const uint order = metal::reverse_bits(morton_code(uint2(pixel.x ^ pixel.y, pixel.y)));
-    return metal::ldexp(float(metal::extract_bits(order, uint(sizeof(uint) * CHAR_BIT) - 2U * depth, 2U * depth)) + 0.5F, -2 * int(depth));
+    return depth > 0U ? metal::ldexp(float(order >> (uint(sizeof(uint) * CHAR_BIT) - 2U * depth)) + 0.5F, -2 * int(depth)) : 0.5F;
 }
 #endif

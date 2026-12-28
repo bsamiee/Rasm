@@ -1,7 +1,7 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
-#include "graphics/shading/primitives.h"
+#include "primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/control.h"
 #endif
@@ -86,11 +86,15 @@ static inline float shading_value_scale_at_coordinate(const shading_value_scale 
     return coordinate;
 }
 
+static inline float shading_value_scale_delta(const shading_value_scale scale, const float from, const float to) {
+    const float delta = shading_value_scale_coordinate(scale, to) - shading_value_scale_coordinate(scale, from);
+    const float turn = scale.period > 0.0F ? shading_value_scale_coordinate(scale, scale.period) : 0.0F;
+    return turn > 0.0F ? delta - turn * SCALAR(round)(delta / turn) : delta;
+}
+
 MEANING("Way between two values where the scale is straight, the short way round where they repeat") static inline float shading_value_scale_rise(
     const shading_value_scale scale, const float from, const float to) {
-    const float rise = SCALAR(fabs)(shading_value_scale_coordinate(scale, to) - shading_value_scale_coordinate(scale, from));
-    const float turn = scale.period > 0.0F ? shading_value_scale_coordinate(scale, scale.period) : 0.0F;
-    return turn > 0.0F ? SCALAR(fmin)(rise, SCALAR(fabs)(turn - rise)) : rise;
+    return SCALAR(fabs)(shading_value_scale_delta(scale, from, to));
 }
 
 static inline float shading_value_scale_fraction(const shading_value_scale scale, const float coordinate) {
@@ -110,8 +114,7 @@ MEANING("An even scale from one value to another") MEMBER(shading_value_scale, i
 MEANING("Share of a place where the scale is straight, with the middle value at 0.5") static inline float shading_value_scale_share_at(const shading_value_scale scale, const float coordinate) {
     const float middle = shading_value_scale_fraction(scale, shading_value_scale_coordinate(scale, scale.middle));
     const float place = shading_value_scale_fraction(scale, coordinate);
-    const float centered = place < middle ? 0.5F * place / middle : 1.0F - 0.5F * (1.0F - place) / (1.0F - middle);
-    return middle > 0.0F && middle < 1.0F ? centered : place;
+    return middle > 0.0F && middle < 1.0F ? (place < middle ? 0.5F * place / middle : 1.0F - 0.5F * (1.0F - place) / (1.0F - middle)) : place;
 }
 
 static inline float shading_value_scale_coordinate_at(const shading_value_scale scale, const float share) {
@@ -147,7 +150,7 @@ MEANING("Share on one scale of the value at a share of another, without passing 
 MEANING("The scale with its range cut into a number of equal bands") MEMBER(shading_value_scale, banded(self:into:)) static inline shading_value_scale shading_value_scale_banded(
     const shading_value_scale scale, const float bands) {
     const float span = shading_value_scale_coordinate(scale, scale.highest) - shading_value_scale_coordinate(scale, scale.lowest);
-    const shading_value_scale banded = {scale.lowest, scale.highest, scale.middle, scale.period, scale.strength, scale.lowest, SCALAR(fabs)(span) / bands, 1.0F, scale.transfer};
+    const shading_value_scale banded = {scale.lowest, scale.highest, scale.middle, scale.period, scale.strength, scale.lowest, bands > 0.0F ? SCALAR(fabs)(span) / bands : 0.0F, 1.0F, scale.transfer};
     return banded;
 }
 
@@ -172,8 +175,8 @@ static inline shading_value_band shading_value_scale_band(const shading_value_sc
     const shading_value_band held = shading_value_scale_band_at(scale, SCALAR(fmin)(SCALAR(fmax)(place, least), most));
     const float first = shading_value_scale_band_at(scale, start < end ? least : most).share;
     const float last = shading_value_scale_band_at(scale, start < end ? most : least).share;
-    const float repeats = shading_value_scale_coordinate(scale, scale.period) / scale.interval;
-    const float around = place - SCALAR(floor)(repeats + 0.5F) * SCALAR(floor)(place / SCALAR(floor)(repeats + 0.5F));
+    const float repeats = scale.period > 0.0F ? SCALAR(fmax)(SCALAR(floor)(shading_value_scale_coordinate(scale, scale.period) / scale.interval + 0.5F), 1.0F) : 1.0F;
+    const float around = place - repeats * SCALAR(floor)(place / repeats);
     const float wrapped = shading_value_scale_share_at(scale, origin + (around + 0.5F) * scale.interval);
     const float lower = first < 0.5F ? 0.5F * (held.share - first) / (0.5F - first) : held.share;
     const float upper = last > 0.5F ? 0.5F + 0.5F * (held.share - 0.5F) / (last - 0.5F) : held.share;
@@ -228,11 +231,12 @@ MEANING("Value of a tick by its number, counted from the first") MEMBER(shading_
 }
 
 MEANING("Round values that mark a scale, at most about as many as asked for") MEMBER(shading_value_scale, ticks(self:atMost:)) static inline shading_value_ticks shading_value_scale_ticks(
-    const shading_value_scale scale, const float most) {
+    const shading_value_scale scale, const float requested) {
+    const float most = SCALAR(fmax)(requested, 1.0F);
     const float low = SCALAR(fmin)(scale.lowest, scale.highest);
     const float high = SCALAR(fmax)(scale.lowest, scale.highest);
     const float even = (high - low) / most;
-    const float power = SCALAR(pow)(10.0F, SCALAR(floor)(SCALAR(log10)(even)));
+    const float power = even > 0.0F ? SCALAR(pow)(10.0F, SCALAR(floor)(SCALAR(log10)(even))) : 1.0F;
     const float ratio = even / power;
     const float round = power * (ratio > 5.001F ? 10.0F : ratio > 2.001F ? 5.0F : ratio > 1.001F ? 2.0F : 1.0F);
     const float alone = low > 0.0F || low < 0.0F ? low : 1.0F;
@@ -242,7 +246,7 @@ MEANING("Round values that mark a scale, at most about as many as asked for") ME
     const float divisions = 9.0F * decades <= most ? 9.0F : 3.0F * decades <= most ? 3.0F : 1.0F;
     const shading_value_ticks logarithmic = {0.0F, 0.0F, divisions > 1.0F ? 1.0F : SCALAR(ceil)(decades / most), divisions, side, shading_value_transfer_logarithmic};
     const float reach = SCALAR(log10)(1.0F + SCALAR(fmax)(SCALAR(fabs)(low), SCALAR(fabs)(high)) / scale.strength);
-    const shading_value_ticks symmetric = {0.0F, 0.0F, SCALAR(ceil)(2.0F * reach / most), 1.0F, scale.strength, shading_value_transfer_symmetric};
+    const shading_value_ticks symmetric = {0.0F, 0.0F, SCALAR(fmax)(SCALAR(ceil)(2.0F * reach / most), 1.0F), 1.0F, scale.strength, shading_value_transfer_symmetric};
     const bool wide = scale.transfer == shading_value_transfer_logarithmic && decades > 0.4F;
     const shading_value_ticks spacing = wide ? logarithmic : scale.transfer == shading_value_transfer_symmetric ? symmetric : straight;
     const float rounding = 0x1p-10F;
@@ -250,7 +254,7 @@ MEANING("Round values that mark a scale, at most about as many as asked for") ME
     const float end = shading_value_tick_number(spacing, high);
     const float first = SCALAR(ceil)(SCALAR(fmin)(start, end) - rounding);
     const float count = SCALAR(fmax)(SCALAR(floor)(SCALAR(fmax)(start, end) + rounding) - first + 1.0F, 0.0F);
-    const shading_value_ticks ticks = {first, count, spacing.step, spacing.divisions, spacing.unit, spacing.transfer};
+    const shading_value_ticks ticks = {first, requested > 0.0F ? count : 0.0F, spacing.step, spacing.divisions, spacing.unit, spacing.transfer};
     return ticks;
 }
 
@@ -274,10 +278,12 @@ struct Value_colors {
         const uint last = metal::subsat(count, 1U);
         const auto held = [&](const uint index) { return ranks.read(uint2(index, 0U)).r; };
         const uint above = partition_point(0U, count, [&](const uint index) { return held(index) <= value; });
-        const uint low = metal::min(metal::max(above, 1U) - 1U, metal::max(last, 1U) - 1U);
-        const float2 ends(held(low), held(low + 1U));
-        const float place = (float(low) + metal::saturate(safe_div(value - ends.x, ends.y - ends.x, float(value > ends.x)))) / float(last);
-        return last == 0U || above == 0U ? -1.0F : value > held(last) ? 2.0F : place;
+        const auto between = [&] {
+            const uint low = metal::min(above, last) - 1U;
+            const float2 ends(held(low), held(low + 1U));
+            return (float(low) + metal::saturate(safe_div(value - ends.x, ends.y - ends.x, float(value >= ends.y)))) / float(last);
+        };
+        return above == 0U ? -1.0F : value > held(last) ? 2.0F : last == 0U ? 0.5F : between();
     }
 
     auto averaged(const float2 range) const -> float4 {
@@ -314,7 +320,7 @@ struct Value_colors {
             const auto seam = [&] { return metal::mix(within(float2(start, base + turn)), within(float2(base, base + past)), past / width); };
             return past > 0.0F ? seam() : within(float2(start, start + width));
         };
-        return scale.period > 0.0F ? around() : within(share + 0.5F * float2(-reach, reach));
+        return scale.period > 0.0F && metal::abs(scale.highest - scale.lowest) > 0.0F ? around() : within(share + 0.5F * float2(-reach, reach));
     }
 
     auto at(const float value, const float change = 0.0F) const -> float4 {
@@ -322,7 +328,7 @@ struct Value_colors {
             const float2 ends(share(value - 0.5F * change), share(value + 0.5F * change));
             return over(0.5F * (ends.x + ends.y), metal::abs(ends.y - ends.x));
         };
-        const float turned = scale.period > 0.0F ? metal::abs(change / (scale.highest - scale.lowest)) : 0.0F;
+        const float turned = scale.period > 0.0F ? metal::abs(safe_div(change, scale.highest - scale.lowest)) : 0.0F;
         return change != 0.0F && scale.period <= 0.0F ? straight() : over(share(value), turned);
     }
 
