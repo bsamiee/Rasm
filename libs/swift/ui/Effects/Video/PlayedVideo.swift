@@ -18,10 +18,18 @@ internal import ShadingLayout
     public var tile: (any MTLTexture)? = nil
     public var wall: (any MTLTexture)? = nil
     public var clock: SimulationClock? = nil
+    public var changes: (@Sendable (inout PlayedVideo, Double) -> Void)? = nil
 
     public var drivers: EffectDriver { .clock }
 
-    public var withoutFlashes: Self { with { effect in effect.view = seen.steady } }
+    public var withoutFlashes: Self {
+        with { video in
+            video.changes = { [changes] video, time in
+                changes?(&video, time)
+                video.view = video.seen.steady
+            }
+        }
+    }
 
     private var seen: Display_view { view ?? imaging_display_view(display) }
 
@@ -31,24 +39,23 @@ internal import ShadingLayout
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try RenderingError.require(drives.count <= Self.driving.count, .capacity(drives.count, limit: Self.driving.count))
         let (light, encoding) = try textures.working(.linear, in: frame, into: &graph)
-        let (pictures, last, share) = try textures.session.evolve(
-            Self.self, for: light.pixelFormat, over: [light.width, light.height], clock: frames, to: frame.context.time, into: &graph,
-            make: { allocator throws(RenderingError) in try StreamedPictures(like: light, by: allocator) { step, pictures in plan(of: step, on: pictures, reading: light) } },
-            step: { pictures, step, graph throws(RenderingError) in _ = try graph.encode(plan(of: step, on: pictures, reading: light)) })
-        try textures.present(pictures.picture(at: last, share: share), as: encoding, in: frame, into: &graph)
+        let shown = try textures.streamed(Self.self, for: light.pixelFormat, like: light, by: frames, in: frame, into: &graph) { step, picture, stream throws(RenderingError) in
+            let time = step.time
+            return try with { [changes] video in changes?(&video, time) }.plan(of: light, at: time, step, into: picture, on: stream)
+        }
+        try textures.present(shown, as: encoding, in: frame, into: &graph)
     }
 
-    private func plan(of step: SimulationStep, on pictures: StreamedPictures, reading light: any MTLTexture) -> Pass.Plan {
+    private func plan(of light: any MTLTexture, at time: Double, _ step: SimulationStep, into picture: any MTLTexture, on stream: Pass.Plan.Stream) throws(RenderingError) -> Pass.Plan {
+        try RenderingError.require(drives.count <= Self.driving.count, .capacity(drives.count, limit: Self.driving.count))
         var played = imaging_video()
         (played.path, played.display) = (path, imaging_display_fitted(display, Float(light.width), Float(light.height)))
-        (played.view, played.seconds, played.interval, played.wear) = (seen, step.time, Float(step.seconds), yearsPerPicture)
-        let driven = Dictionary(uniqueKeysWithValues: zip(Self.driving, drives)).mapValues(Optional.some)
-        let given: [imaging_video_role: (any MTLTexture)?] = [path.standard.raster.lines > 0 ? .picture : .shown: light, .later: later, .tile: tile, .wall: wall]
+        (played.view, played.seconds, played.interval, played.wear) = (seen, time, Float(step.seconds), yearsPerPicture)
+        let own: [imaging_video_role: (any MTLTexture)?] = [path.standard.raster.lines > 0 ? .picture : .shown: light, .later: later, .tile: tile, .wall: wall]
+        let given = own.compactMapValues(\.self).merging(zip(Self.driving, drives)) { own, _ in own }
         return Pass.Plan(
-            imaging_video_plan, played, size: SIMD2(light.width, light.height),
-            reading: given.merging(driven) { own, _ in own }.mapValues { image in image.map { image in .texture(image) } },
-            writing: [.seen: .texture(step.states(in: pictures.shown).after)], stream: pictures.stream, step: step.index, library: .imaging)
+            imaging_video_plan, played, size: SIMD2(light.width, light.height), reading: given.mapValues { .texture($0) }, writing: [.seen: .texture(picture)], stream: stream, step: step.index,
+            library: .imaging)
     }
 }

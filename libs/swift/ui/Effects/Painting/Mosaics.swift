@@ -50,7 +50,7 @@ internal import Synchronization
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let placed = placed(in: EffectContext.convertLinearDisplayP3(frame.context.resolveRGBA(joints), to: frame.context.working(for: source)), over: frame)
+        let placed = placed(in: frame.context.straight(joints, in: frame.context.working(for: source)), over: frame)
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in [.plan(placed.plan(of: input, reading: laid, into: output))]
         }
@@ -139,7 +139,7 @@ internal import Synchronization
             case nil: throw .unmet(.requiredInput)
             }
         }
-        var placed = placed(in: colors.map { color in EffectContext.convertLinearDisplayP3(frame.context.resolveRGBA(color), to: working) }, setting: sheet, over: frame)
+        var placed = placed(in: colors.map { color in frame.context.straight(color, in: working) }, setting: sheet, over: frame)
         placed.luminance = .init(working.gamut.luminanceWeights)
         let page = placed
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
@@ -158,7 +158,7 @@ extension GlyphMosaic.Glyphs {
 }
 
 extension Color {
-    fileprivate init(light: packed_float3, opacity: Float) { self.init(.sRGBLinear, red: Double(light.x), green: Double(light.y), blue: Double(light.z), opacity: Double(opacity)) }
+    internal init(light: packed_float3, opacity: Float) { self.init(.sRGBLinear, red: Double(light.x), green: Double(light.y), blue: Double(light.z), opacity: Double(opacity)) }
 }
 
 extension EffectFrame {

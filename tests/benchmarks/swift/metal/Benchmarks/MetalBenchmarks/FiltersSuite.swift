@@ -78,7 +78,7 @@ private let edges = [
         EdgeAntialias(threshold: 0.05, searchLength: 24), ["protection": "texture"],
         reading: { surfaces throws(RenderingError) in try scalarR16Texture(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0) },
         answer: changes(detail: 0.4...1, touched: 0.05...1)),
-    EffectCase(Contours(sharpness: 2.5, threshold: 0.08, lineWidth: 1.8, ink: .black, paper: .white), answer: changes(light: 0.4...2.03, detail: 0.05...8, touched: 0.95...1, balance: nil))
+    EffectCase(Contours(width: 1.8, threshold: 0.08), answer: changes(light: 0.4...2.03, detail: 0.05...8, touched: 0.95...1, balance: nil))
 ]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

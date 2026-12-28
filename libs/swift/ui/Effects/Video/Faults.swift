@@ -1,4 +1,4 @@
-internal import Imaging
+public import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -16,7 +16,7 @@ internal import simd
     public var motion: (any MTLTexture)? = nil
 
     public static func == (left: Self, right: Self) -> Bool {
-        identical(left.damage, right.damage) && left.blocks == right.blocks && left.rate == right.rate && left.motion.map { ObjectIdentifier($0) } == right.motion.map { ObjectIdentifier($0) }
+        identical(left.damage, right.damage) && left.blocks == right.blocks && left.rate == right.rate && left.motion === right.motion
     }
 
     public var drivers: EffectDriver { rate > 0 ? blocks.drivers.union(.clock) : blocks.drivers }
@@ -41,17 +41,8 @@ internal import simd
     }
 }
 
-@MemberwiseInit(.public) public struct SavedPicture: ComputeEffect, Equatable {
-    public var saves: [imaging_jpeg_copy]
-
-    public init(quality: Double = 0.75, color: Jpeg_color_code = .yCbCr420, generations: Int = 1, codedSize: SIMD2<Int>? = nil) {
-        let percent = Int32((100 * (quality.isFinite ? min(max(quality, 0.01), 1) : 0.05)).rounded())
-        let size = SIMD2<UInt32>(clamping: codedSize ?? .zero)
-        let save = imaging_jpeg_copy(save: .init(coding: .init(quality: percent, color: color), left: 0, top: 0), width: size.x, height: size.y)
-        self.init(saves: Array(repeating: save, count: max(0, generations)))
-    }
-
-    public static func == (left: Self, right: Self) -> Bool { left.saves.count == right.saves.count && zip(left.saves, right.saves).allSatisfy(identical) }
+@MemberwiseInit(.public) public struct SavedPicture: ComputeEffect {
+    public var saves: [imaging_jpeg_copy] = [.init(quality: 75)]
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (picture, encoding) = try textures.working(.srgb, in: frame, into: &graph)

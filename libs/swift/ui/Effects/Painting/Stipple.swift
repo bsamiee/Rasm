@@ -1,64 +1,59 @@
 internal import Color
-internal import Imaging
-internal import ImagingLayout
+public import Imaging
+public import ImagingLayout
 internal import MemberwiseInit
-@unsafe @preconcurrency internal import Metal
+@unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Stipple: ComputeEffect, Equatable {
-    public var dots: Int
-    public var least: EffectLength = 0.5
-    public var greatest: EffectLength = 3
-    public var rounds: Int = 12
-    public var ink: Color = .black
-    public var paper: Color = .white
-    public var carrying: Float = 1
-    public var jitter: Float = 0.7
-    public var relaxation: Float = 0.85
-    public var power: Float = 1
-    public var faint: Float = 0.12
-    public var stretch: Float = 1
-    public var uniformity: EffectLength = 5
+@MemberwiseInit(.public) public struct Stipple: ComputeEffect {
+    public var drawing: imaging_stipple = .pen
+    public var least: EffectLength? = nil
+    public var greatest: EffectLength? = nil
+    public var uniformity: EffectLength? = nil
+    public var ink: Color? = nil
+    public var paper: Color? = nil
+    public var form: (any MTLTexture)? = nil
+    public var stamp: (any MTLTexture)? = nil
     public var clock: SimulationClock? = nil
-    public var seed: UInt32 = 0
+
+    private var colors: (ink: Color, paper: Color) {
+        (ink ?? Color(light: drawing.ink, opacity: drawing.inking), paper ?? Color(light: drawing.paper, opacity: drawing.covering))
+    }
 
     public var drivers: EffectDriver { clock == nil ? [] : .clock }
-    public var authoredColors: Set<Color> { [ink, paper] }
+    public var authoredColors: Set<Color> { [colors.ink, colors.paper] }
 
-    private func record(over source: any MTLTexture, in frame: EffectFrame) -> imaging_stipple {
-        let space = frame.context.destination.stored(in: source.pixelFormat).linear
-        let side = Double(min(frame.bounds.width, frame.bounds.height))
-        func light(_ color: Color) -> (color: SIMD3<Float>, opacity: Float) {
-            let light = EffectContext.convertLinearDisplayP3(frame.context.resolveRGBA(color), to: space)
-            return (SIMD3(light.x, light.y, light.z), light.w)
-        }
-        let (dot, ground) = (light(ink), light(paper))
-        func share(_ length: EffectLength) -> Float { Float(min(max(frame.points(length) / side, 0), 1)) }
-        return imaging_stipple(
-            ink: .init(dot.color), inking: dot.opacity, paper: .init(ground.color), covering: ground.opacity, luminance: .init(space.gamut.luminanceWeights), dots: UInt32(clamping: dots), rounds: UInt32(clamping: rounds), least_radius: share(least),
-            greatest_radius: share(greatest), carrying: carrying, jitter: jitter, relaxation: relaxation, power: power, faint: faint, stretch: stretch, uniformity: share(uniformity), seed: seed)
+    private func placed(over source: any MTLTexture, in frame: EffectFrame) -> imaging_stipple {
+        let space = frame.context.working(for: source)
+        let (ink, paper) = (frame.context.straight(colors.ink, in: space), frame.context.straight(colors.paper, in: space))
+        var placed = drawing
+        (placed.ink, placed.inking) = (.init(x: ink.x, y: ink.y, z: ink.z), ink.w)
+        (placed.paper, placed.covering) = (.init(x: paper.x, y: paper.y, z: paper.z), paper.w)
+        placed.luminance = .init(space.gamut.luminanceWeights)
+        (placed.least_radius, placed.greatest_radius) = (frame.share(of: least) ?? drawing.least_radius, frame.share(of: greatest) ?? drawing.greatest_radius)
+        placed.uniformity = frame.share(of: uniformity) ?? drawing.uniformity
+        return placed
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let record = record(over: try textures.content(), in: frame)
+        let placed = try placed(over: textures.content(), in: frame)
         let (light, encoding) = try textures.working(.linear, in: frame, into: &graph)
+        func plan(into target: any MTLTexture, on stream: Pass.Plan.Stream? = nil, step: Int? = nil) -> Pass.Plan {
+            placed.plan(of: light, along: form, stamp: stamp, into: target, on: stream, step: step)
+        }
+        let shown: any MTLTexture
         switch clock {
         case nil:
-            let shown = try graph.effectTexture(like: light, format: .rgba16Float, label: "Effects.Stippled")
-            try graph.encode(record.plan(of: light, into: shown))
-            try textures.present(shown, as: encoding, in: frame, into: &graph)
+            shown = try graph.effectTexture(like: light, format: .rgba16Float, label: "Effects.Stippled")
+            try graph.encode(plan(into: shown))
         case let clock?:
-            func plan(of step: SimulationStep, on pictures: StreamedPictures) -> Pass.Plan {
-                record.plan(of: light, into: step.states(in: pictures.shown).after, on: pictures.stream, step: step.index)
+            shown = try textures.streamed(Self.self, for: (light.pixelFormat, placed.dots, placed.jitter, placed.seed), like: light, by: clock, in: frame, into: &graph) { step, picture, stream in
+                plan(into: picture, on: stream, step: step.index)
             }
-            let (pictures, last, share) = try textures.session.evolve(
-                Self.self, for: (light.pixelFormat, dots, jitter, seed), over: [light.width, light.height], clock: clock, to: frame.context.time, into: &graph,
-                make: { allocator throws(RenderingError) in try StreamedPictures(like: light, by: allocator) { step, pictures in plan(of: step, on: pictures) } },
-                step: { pictures, step, graph throws(RenderingError) in _ = try graph.encode(plan(of: step, on: pictures)) })
-            try textures.present(pictures.picture(at: last, share: share), as: encoding, in: frame, into: &graph)
         }
+        try textures.present(shown, as: encoding, in: frame, into: &graph)
     }
 }
