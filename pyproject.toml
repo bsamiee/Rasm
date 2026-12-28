@@ -400,7 +400,10 @@ environments          = [
     "sys_platform == 'linux' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython'",
     "sys_platform == 'win32' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython'",
 ]
-override-dependencies = ["honeybee-openstudio; sys_platform != 'win32'"]                                                                     # `lbt-honeybee` requires it on every system, and its `openstudio` pin has no Windows wheel, which held Windows at old Ladybug Tools releases
+override-dependencies = [
+    "honeybee-openstudio; sys_platform != 'win32'",                                                                                          # `lbt-honeybee` requires it on every system, and its `openstudio` pin has no Windows wheel, which held Windows at old Ladybug Tools releases
+    "tenacity>=9.2",                                                                                                                         # `luigi`, which `queenbee-local` brings, asks for one below 9, and `rasm-records` names an argument of 9.2
+]
 prerelease            = "allow"
 required-environments = [
     "sys_platform == 'darwin' and platform_machine == 'arm64' and platform_python_implementation == 'CPython'",
