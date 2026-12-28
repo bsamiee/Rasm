@@ -63,7 +63,7 @@ function declared_constant(text, name, value) {
         }
     }
     if (text !~ /&/) {
-        sub(/constant_space /, "const ", text)
+        sub(/constant_space /, "constexpr ", text)
     }
     return text
 }
