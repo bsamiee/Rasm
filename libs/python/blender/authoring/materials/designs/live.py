@@ -3,24 +3,23 @@
 from collections.abc import Callable, Generator, Iterable
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
-import math
 import time
 from typing import Final
 
 import bpy
 from expression import Error, Ok
+from expression.collections import seq
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
 from rasm.addons.lifecycle.resources import Resource
-from rasm.addons.lifecycle.scheduler import CapturedContext
 from rasm.addons.operators.jobs import JOBS
 from rasm.addons.registration.declarations import Declarations
-from rasm.datablocks.rna.values import length_scale
 from rasm.materials.baking.objects import ObjectBake
 from rasm.materials.baking.surfaces import pack_session_images, ShownMaps
 from rasm.materials.designs.definitions import LIBRARY
 from rasm.materials.designs.materials import MaterialDesign
+from rasm.materials.designs.nodes import GroupNode
 from rasm.materials.designs.trees import design_trees, DesignTree
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.progress import run_steps
@@ -44,6 +43,7 @@ class LiveDesigns:
 
     addon: Addon
     message: str = ""
+    _window: int = 0
     _object: int = -1
     _edited: bool = False
     _changed: set[int] = field(default_factory=set)
@@ -53,28 +53,27 @@ class LiveDesigns:
     _deaf: bool = False
     _quiet: float = 0.0
     _bake: ObjectBake | None = None
-    _captured: CapturedContext | None = None
     _course: Generator[float] | None = None
     _written: dict[int, str] = field(default_factory=dict)
 
     # --- [LISTENING]
 
-    def notice(self, depsgraph: bpy.types.Depsgraph, /) -> Outcome[None]:
-        """Has objects formed where an edit reached a design of theirs, what it reads, or the paint or mesh of the active one."""
-        item, changed = bpy.context.active_object, {block: update.is_updated_geometry for update in depsgraph.updates if update.id is not None and (block := update.id.original) is not None}
-        if self._deaf:
+    def notice(self, depsgraph: bpy.types.Depsgraph, /, *, frame: bool = False) -> Outcome[None]:
+        """Has objects formed where an edit reached a design of theirs, what it reads, or the paint or mesh of the active one, a new `frame` moving that mesh without an edit."""
+        if self._deaf or depsgraph.mode == "RENDER":
             return Ok(None)
+        item, changed = bpy.context.active_object, {block: update.is_updated_geometry for update in depsgraph.updates if update.id is not None and (block := update.id.original) is not None}
         uid = 0 if item is None else item.session_uid
         opened, activated, self._object = self._object >= 0, uid != self._object, uid
-        designs = () if item is None else _live_designs(item)
-        reshaped = item is not None and any(changed.get(block, False) for block in (item, item.data) if block is not None)
-        edited = bool(designs) and (reshaped or any(not design.reads.isdisjoint(changed) for design in designs))
-        read = {row.item for tree in design_trees() for row in tree.reads}
+        moved = item is not None and any(changed.get(block, False) for block in (item, item.data) if block is not None)
+        read = {row.item for tree in design_trees() for row in tree.reads} if any(isinstance(block, bpy.types.Image | bpy.types.Object) for block in changed) else ()
         spread = {block.session_uid for block in changed if isinstance(block, DesignTree) or block in read}
-        self._bake = None if reshaped or activated else self._bake
+        designs = () if item is None else _live_designs(item)
+        edited = bool(designs) and ((moved and not frame) or any(not design.reads.isdisjoint(changed) for design in designs))
+        self._bake = None if moved or activated else self._bake
         if opened and (spread or edited or (activated and designs)):
             self._edited, self._changed = not activated and (edited or self._edited), self._changed | spread
-            self._ask(_WAIT if reshaped else 0.0)
+            self._ask(_WAIT if moved else 0.0)
         return Ok(None)
 
     def form(self, items: Iterable[bpy.types.Object], /) -> None:
@@ -83,13 +82,20 @@ class LiveDesigns:
         self._ask(0.0)
 
     def revert(self) -> Outcome[None]:
-        """Forms the designs an undo brought back, on an object somebody edited or baked before."""
+        """Forms the designs an undo brought back, on an object somebody edited or baked before and on every one whose images show a later state."""
+        layer = bpy.context.view_layer
+        for item in () if layer is None else layer.objects:
+            formed = next((design.formed for design in _designs(item) if design.in_place), "")
+            if formed and self._written.get(item.session_uid, formed) != formed:
+                self._written[item.session_uid] = ""
+                self._asked.add(item.session_uid)
         self._ask(_WAIT)
         return fit_designs()
 
     def _ask(self, quiet: float, /) -> None:
+        window = bpy.context.window
         self._heard, self._quiet = self._heard + 1, time.monotonic() + quiet
-        self._captured = self.addon.scheduler.captured() or self._captured
+        self._window = self._window if window is None else window.as_pointer()
         self.addon.scheduler.repeat(self.advance, persistent=False)
 
     @property
@@ -100,13 +106,15 @@ class LiveDesigns:
     # --- [FORMING]
 
     def advance(self) -> Outcome[float | None]:
-        """Takes one step, in the window the last edit was made in."""
-        override = None if self._captured is None else self._captured.override(editor=False)
-        if override is None:
+        """Takes one step, in the window the last edit was made in or, once that is closed, in the first one."""
+        manager = bpy.context.window_manager
+        windows = {} if manager is None else {window.as_pointer(): window for window in manager.windows}
+        window = windows.get(self._window) or next(iter(windows.values()), None)
+        if window is None:
             self.stop()
             return Ok(None)
         self._course = self._course or self._forming()
-        with override, self._unheard():
+        with bpy.context.temp_override(window=window), self._unheard():
             try:
                 return Ok(next(self._course))
             except StopIteration:
@@ -141,7 +149,8 @@ class LiveDesigns:
             while self._occupied() or time.monotonic() < self._quiet:
                 yield _WAIT
             self._met, item = self._heard, bpy.context.active_object
-            if item is not None and (self._edited or item.session_uid in self._asked or any(design.formed for design in _live_designs(item))):
+            designs = () if item is None else _live_designs(item)
+            if item is not None and designs and (self._edited or item.session_uid in self._asked or any(design.formed for design in designs)):
                 yield from self._formed(item, active=True)
             done = set() if item is None else {item.session_uid}
             while not self._noticed and (other := self._stale(done)) is not None:
@@ -163,7 +172,7 @@ class LiveDesigns:
         return next((item for item in (() if layer is None else layer.objects) if item.session_uid not in done and waits(item)), None)
 
     def _formed(self, item: bpy.types.Object, /, *, active: bool) -> Generator[float]:
-        """Shows the full bake where the object does not show it yet, on the active one and those asked for after a coarse bake. An object on several tiles stays coarse until somebody presses Bake.
+        """Shows the full bake where the object does not show it yet, on the active one and those asked for after a coarse bake. A bake that goes into files stays coarse until somebody presses Bake.
 
         Yields:
             Seconds to the next step.
@@ -185,11 +194,11 @@ class LiveDesigns:
                 rested = time.monotonic() + (4.0 * _WAIT if active else 0.0)
                 while shows != full and not self._noticed and time.monotonic() < rested:
                     yield _WAIT
-                if shows != full and not self._noticed and len(bake.tiles) == 1:
+                if shows != full and not self._noticed and not bake.filed:
                     yield from self._baking(bake, full, whole=False)
 
     def _baking(self, bake: ObjectBake, identity: str, /, *, whole: bool) -> Generator[float]:
-        """Bakes an object into images of this session, or into files beside the .blend file for several tiles, and shows it, `whole` even where another change waits.
+        """Bakes an object into images of this session, or into files beside the .blend file where they are many or large, and shows it, `whole` even where another change waits.
 
         The files have a name of their own, so the ones somebody baked by hand stay as they are.
 
@@ -201,9 +210,11 @@ class LiveDesigns:
             for share in steps:
                 if share >= 1.0:
                     break
+                yield 0.0
+                while self._occupied():
+                    yield _WAIT
                 if self._noticed and not whole:
                     return
-                yield 0.0
             shown: Outcome[ShownMaps] = run_steps(steps)
         match shown:
             case Ok(held):
@@ -222,16 +233,18 @@ class LiveDesigns:
                 design.formed, design.in_place = identity, in_place
 
     def shows(self, item: bpy.types.Object, /) -> str:
-        """The bake an object shows, blank where its materials differ or where an undo left a later one in the images they share."""
+        """The bake an object shows, blank where its materials differ or where an undo left a later one in the images they share. What nobody baked since the file was opened stands as it was saved."""
         held = {(design.formed, design.in_place) for design in _designs(item)}
         formed, in_place = next(iter(held), ("", False))
-        return formed if len(held) == 1 and (not in_place or self._written.get(item.session_uid) == formed) else ""
+        return formed if len(held) == 1 and (not in_place or self._written.get(item.session_uid, formed) == formed) else ""
 
     def _occupied(self) -> bool:
-        """Whether a job runs, the scene plays or the mesh is being edited, none of which leaves the object still."""
+        """Whether a job runs, the scene plays, somebody draws a stroke or the mesh is being edited. Reading an object evaluates it anew, and a brush holds what was evaluated before its stroke."""
         item, manager = bpy.context.active_object, bpy.context.window_manager
-        playing = manager is not None and any(window.screen.is_animation_playing for window in manager.windows)
-        return JOBS[self.addon].running is not None or playing or (item is not None and item.mode == "EDIT")
+        windows = () if manager is None else tuple(manager.windows)
+        drawing = any("stroke" in operator.properties.bl_rna.properties for window in windows for operator in window.modal_operators)
+        playing = any(window.screen.is_animation_playing for window in windows)
+        return JOBS[self.addon].running is not None or playing or drawing or (item is not None and item.mode == "EDIT" and isinstance(item.data, bpy.types.Mesh))
 
     # --- [LIFECYCLE]
 
@@ -240,18 +253,6 @@ class LiveDesigns:
         if self._course is not None:
             self._course.close()
         self._course, self._bake, self._met = None, None, self._heard
-
-    def store(self) -> Outcome[None]:
-        """Packs the images of this session before a save, so the file opens with what it shows now."""
-
-        def kept() -> None:
-            for material in bpy.data.materials:
-                for design in MaterialDesign.of(material).to_option().to_list():
-                    if design.in_place:
-                        design.in_place = False
-            self._written.clear()
-
-        return pack_session_images().map(lambda _: kept())
 
 
 @contextmanager
@@ -267,11 +268,18 @@ def _live(addon: Addon, /) -> Generator[LiveDesigns]:
 
 
 def live_updates(addon: Addon, /) -> Declarations:
-    """Listens for edits, undo, saves and new scene units while the extension is enabled."""
+    """Listens for edits, undo, saves, new names of fields, designs from other files and new scene units while the extension is enabled."""
     events = bpy.app.handlers
 
     def edited(_scene: bpy.types.Scene, depsgraph: bpy.types.Depsgraph, /) -> Outcome[None]:
         return LIVE[addon].notice(depsgraph)
+
+    def played(_scene: bpy.types.Scene, depsgraph: bpy.types.Depsgraph, /) -> Outcome[None]:
+        return LIVE[addon].notice(depsgraph, frame=True)
+
+    def imported(found: bpy.types.BlendImportContext, /) -> Outcome[None]:
+        brought = {item.id for item in found.import_items}
+        return _fitted(tuple(tree for tree in design_trees() if tree in brought))
 
     def heard(act: Callable[[LiveDesigns], Outcome[None]], /) -> Callable[[], Outcome[None]]:
         return lambda: act(LIVE[addon])
@@ -279,21 +287,20 @@ def live_updates(addon: Addon, /) -> Declarations:
     return (
         LIVE,
         Handler(events.depsgraph_update_post, edited),
+        Handler(events.frame_change_post, played),
         *(Handler(event, heard(lambda live: Ok(live.stop()))) for event in (events.undo_pre, events.redo_pre, events.load_pre)),
         *(Handler(event, heard(LiveDesigns.revert)) for event in (events.undo_post, events.redo_post)),
-        Handler(events.save_pre, heard(LiveDesigns.store)),
+        Handler(events.save_pre, pack_session_images),
         Handler(events.load_post, fit_designs),
+        Handler(events.blend_import_post, imported),
         Subscription(bpy.types.UnitSettings, ("scale_length", "system"), fit_designs),
+        Subscription(bpy.types.Node, ("label",), fit_designs),
     )
 
 
 def fit_designs() -> Outcome[None]:
-    """Holds the lengths of every design in the units of the scene, each as long as before."""
-    unit = length_scale(bpy.context.scene)
-    for tree in design_trees():
-        if tree.library is None and not math.isclose(tree.unit, unit, rel_tol=1e-6):
-            tree.rescale(unit)
-    return Ok(None)
+    """Brings every design to the units of the scene, each length as long as before, and every node that lays one to the names of its fields."""
+    return _fitted(design_trees())
 
 
 def wearers(context: bpy.types.Context, /) -> tuple[bpy.types.Object, ...]:
@@ -306,6 +313,14 @@ def copied_material(pair: tuple[bpy.types.Material, bpy.types.Material], /) -> s
     """Tells that other objects keep a material as it was."""
     prior, held = pair
     return f"{prior.name} is worn elsewhere too, so this object now has its own copy, {held.name}"
+
+
+def _fitted(trees: tuple[DesignTree, ...], /) -> Outcome[None]:
+    for tree in trees:
+        if tree.settle():
+            tree.update_tag()
+    seq.iter(GroupNode.arrange)(node for tree in trees if not tree.is_linked for node in tree.nodes if isinstance(node, GroupNode))
+    return Ok(None)
 
 
 def _designs(item: bpy.types.Object, /) -> tuple[MaterialDesign, ...]:

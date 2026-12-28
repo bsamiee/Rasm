@@ -4,7 +4,7 @@ from collections.abc import Iterator, Mapping
 import ctypes
 from enum import auto, StrEnum
 from functools import cached_property, partial, reduce
-from itertools import chain, starmap
+from itertools import chain, count, starmap, takewhile
 from os.path import relpath
 from pathlib import Path
 import re
@@ -18,6 +18,7 @@ import numpy
 import OpenImageIO
 
 from rasm.bindings.library import Handle
+from rasm.bindings.listing import Choice
 from rasm.bindings.metal import Texture
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
@@ -25,7 +26,7 @@ from rasm.records.faults import accumulated, combined, completed, Fault, Outcome
 from rasm.records.files import atomic_write
 from rasm.records.hashes import content_hash, ContentHash, file_hash
 from rasm.textures.materials.library import MaterialLibrary
-from rasm.textures.materials.listing import Control, joined, Part, path_steps, Plane, Role, Stage, stated, Value
+from rasm.textures.materials.listing import Control, joined, Part, path_steps, Plane, Role, Slot, Stage, stated, Value
 from rasm.textures.materials.programs import Program
 from rasm.textures.materials.texture_sets import color_config, read_plane
 
@@ -89,14 +90,21 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return dict(inside(self.stage, self.document, ""))
 
     @cached_property
+    def parts(self) -> Mapping[str, Part]:
+        """The stage at an empty path and every record inside it by its own, the entries its document lists included, each after the one it lies in."""
+        inside = ((joined(path, place), part) for path, (whole, _) in self._lists.items() for place, part in (("", whole), *((member.path, member.record) for member in whole.parts)))
+        return {path: part for path, part in inside if part is not None}
+
+    @cached_property
+    def slots(self) -> Mapping[str, Slot]:
+        """Everything the stage holds that is no number and no record, by its path, that of the entries its document lists included."""
+        return {joined(path, slot.path): slot for path, (part, _) in self._lists.items() for slot in part.slots}
+
+    @cached_property
     def _records(self) -> Mapping[str, tuple[Part, object]]:
-        """The stage and every record its document states inside it, each after the one it lies in."""
-        inside = (
-            (joined(path, place), part, stated(document, place))
-            for path, (whole, document) in self._lists.items()
-            for place, part in (("", whole), *((member.path, member.record) for member in whole.parts))
-        )
-        return {path: (part, held) for path, part, held in inside if part is not None and isinstance(held, Mapping)}
+        """Every record the document states something of, with what it states."""
+        held = ((path, part, stated(self.document, path)) for path, part in self.parts.items())
+        return {path: (part, document) for path, part, document in held if isinstance(document, Mapping)}
 
     @cached_property
     def entries(self) -> Mapping[str, Entry]:
@@ -157,8 +165,17 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     @cached_property
     def controls(self) -> Mapping[str, Control]:
-        """Every control the stage has by its path, those of the entries its document lists included."""
-        return {joined(path, control.path): control for path, (part, _) in self._lists.items() for control in part.controls}
+        """Every control the stage has by its path, those of the entries its document lists included. One that names an entry has those of its list as its choices, counted from 1."""
+
+        def chosen(path: str, control: Control, /) -> tuple[Choice, ...]:
+            steps = path.split(".")[:-1]
+            lists = (joined(".".join(steps[:held]), control.entries) for held in range(len(steps), -1, -1))
+            place = next((place for place in lists if place in self.slots or f"{place}[0]" in self.parts), "")
+            names = (self.entries.get(entry, Entry()).name or "" for entry in takewhile(self.parts.__contains__, (f"{place}[{index}]" for index in count())))
+            return Choice(name="", value=0, title="None"), *(Choice(name=name, value=number, title=name or str(number)) for number, name in enumerate(names, 1))
+
+        held = ((joined(path, control.path), control) for path, (part, _) in self._lists.items() for control in part.controls)
+        return {path: msgspec.structs.replace(control, cases=chosen(path, control)) if control.entries else control for path, control in held}
 
     @cached_property
     def standard(self) -> Mapping[str, Value]:
@@ -351,9 +368,8 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         if other is None:
             return tuple(dict.fromkeys(f"{step.place}.{path}" for step in (*self.fields.values(), *self.steps) for path in sorted(step.changed)))
         read = self.library.native.functions["material_design_changes_read"]
-        count = msgspec.convert(read(self.handle, other.handle, None, 0), int)
-        places = (ctypes.c_char_p * count)()
-        read(self.handle, other.handle, places, count)
+        places = (ctypes.c_char_p * msgspec.convert(read(self.handle, other.handle, None, 0), int))()
+        read(self.handle, other.handle, places, len(places))
         return tuple(place.decode() for place in places if place is not None)
 
     # --- [USES]

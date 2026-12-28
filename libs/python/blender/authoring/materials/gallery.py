@@ -41,6 +41,7 @@ from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
+from rasm.materials.baking.surfaces import pack_session_images
 from rasm.materials.designs.definitions import LIBRARY, Offered
 from rasm.materials.designs.live import LIVE
 from rasm.materials.designs.materials import active_item, MaterialDesign
@@ -331,7 +332,7 @@ def _displayed(plane: Plane, /) -> Plane:
 # --- [PLACING]
 
 
-def place_material(context: bpy.types.Context, item: bpy.types.Object, source: Design | bpy.types.Material, /, *, name: str | None = None) -> Outcome[bpy.types.Material]:
+def place_material(item: bpy.types.Object, source: Design | bpy.types.Material, /, *, name: str | None = None) -> Outcome[bpy.types.Material]:
     """Gives the active slot of an object a design as a new material, or a material there is.
 
     A design another object wears goes on in a material of its own over the same tree, so that each object is
@@ -342,9 +343,9 @@ def place_material(context: bpy.types.Context, item: bpy.types.Object, source: D
     """
     match source:
         case Design():
-            return MaterialDesign.place(context, item, source, name=name).map(lambda held: held.material)
+            return MaterialDesign.place(item, source, name=name).map(lambda held: held.material)
         case material if material != item.active_material and material.users > material.use_fake_user and (tree := _tree(material)).is_ok():
-            return tree.bind(lambda shared: MaterialDesign.place(context, item, shared, like=material)).map(lambda held: held.material)
+            return tree.bind(lambda shared: MaterialDesign.place(item, shared, like=material)).map(lambda held: held.material)
         case material:
             with ExitStack() as scope:
                 return commit(assign_material(scope, item, material).map(lambda _: material), scope)
@@ -401,9 +402,9 @@ def place_found_material(call: Call[PictureChoice]) -> Outcome[OperatorResult]:
     def given(match: Match, item: bpy.types.Object, /) -> Outcome[OperatorResult]:
         items = item, *(other for other in context.selected_objects if other != item and hasattr(other.data, "materials"))
         source = match.entry.load() if isinstance(match.entry, OwnMaterial) else match.design()
-        first = source.bind(lambda held: place_material(context, item, held, name=_title(match)))
+        first = source.bind(lambda held: place_material(item, held, name=_title(match)))
         LIVE[call.addon].form(items if first.bind(_tree).is_ok() else ())
-        return first.bind(lambda material: Finished.of((first, *(place_material(context, other, material) for other in items[1:]))))
+        return first.bind(lambda material: Finished.of((first, *(place_material(other, material) for other in items[1:]))))
 
     return _pressed(call).bind(lambda match: active_item(context).bind(partial(given, match)) if match.layer is None else laid(match, match.layer))
 
@@ -427,7 +428,7 @@ def _replaced(call: Call[KeptMaterial], /) -> Outcome[str]:
 def keep_active_material(call: Call[KeptMaterial]) -> Generator[float, None, Outcome[OperatorResult]]:
     """Keeps the active material in an asset library, for the next project and for whoever shares the library."""
     addon = call.addon
-    library, chosen = LIBRARY[addon]().to_option().to_optional(), LIVE[addon].store().bind(lambda _: _chosen(call))
+    library, chosen = LIBRARY[addon]().to_option().to_optional(), pack_session_images().bind(lambda _: _chosen(call))
     written = yield from continued(chosen, lambda held: keep_material(*held, namespace=addon.manifest.id, library=library))
     GALLERY[addon].forget()
     return written.map(lambda path: Finished.wrote((path,)))

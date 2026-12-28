@@ -111,7 +111,7 @@ def bake_materials(call: Call[BakeChoices]) -> Generator[float, None, Outcome[Op
     draft, active, stale = form.draft, form.use_active_slot or form.advance, form.use_wearers
 
     def advanced(design: MaterialDesign, /) -> Outcome[None]:
-        width = LIBRARY[call.addon]().bind(lambda library: design.repeating(library, unit)).map(lambda held: held.width / unit)
+        width = LIBRARY[call.addon]().bind(design.repeating).map(lambda held: held.width / unit)
         return width.map(lambda shift: setattr(design, "origin", (design.origin[0] + shift, *design.origin[1:])))
 
     def charts(item: bpy.types.Object, /) -> tuple[str | None, ...]:

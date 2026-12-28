@@ -38,8 +38,8 @@ from rasm.materials.designs.commands import (
 )
 from rasm.materials.designs.definitions import LIBRARY, Offered, shared_definitions
 from rasm.materials.designs.live import LIVE, live_updates
-from rasm.materials.designs.materials import is_shared, MaterialDesign
-from rasm.materials.designs.nodes import GroupNode, InputSocket, OutputNode, StageNode
+from rasm.materials.designs.materials import MaterialDesign
+from rasm.materials.designs.nodes import ControlSocket, GroupNode, InputSocket, OutputNode, StageNode
 from rasm.materials.designs.trees import design_trees, DesignTree
 from rasm.records.faults import Outcome
 from rasm.records.names import label
@@ -107,9 +107,9 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
             press(row, paint_design_picture, "Paint", node=node.name, control=path)
             return
         socket = next((held for held in node.inputs if held.identifier == path), None)
-        if socket is not None and (socket.is_linked or isinstance(node, StageNode)):
+        if socket is not None and (socket.is_linked or isinstance(socket, ControlSocket)):
             press(row, release_design_control, node=node.name, control=path)
-        elif isinstance(node, StageNode):
+        elif socket is None:
             press(row, show_design_control, node=node.name, control=path)
         press(row, follow_design_field, node=node.name, control=path)
 
@@ -156,10 +156,11 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
     if design is not None:
         layout.template_ID(design, "tree", text="Design")
     row = layout.row(align=True)
-    if tree is not None:
-        press(row, add_design_step, "Add Step")
+    press(row, add_design_step, "New Design" if tree is None else "Add Step")
+    if design is not None and tree is not None:
         press(row, edit_material_design, "Edit Nodes")
-        if tree.library is not None or tree.users > 1 or (design is not None and is_shared(design.material, context.active_object)):
+        worn, data = design.material, None if context.active_object is None else context.active_object.data
+        if tree.is_linked or tree.users > 1 or worn.users - worn.use_fake_user > 1 or (data is not None and data.users > 1):
             press(layout, vary_material_design, "Vary on This Object")
         shown(tree)
     if design is not None:

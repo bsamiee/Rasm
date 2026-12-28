@@ -10,7 +10,7 @@ from typing import Final
 from expression.extra.result import catch
 import msgspec
 
-from rasm.materials.designs.controls import list_lengths, outline, plain
+from rasm.materials.designs.controls import plain
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.iterables import grouped, reachable
 from rasm.records.names import words
@@ -216,7 +216,7 @@ class _Reader:
         """Reads a stage or a field with every field it follows and reads, and every surface it names."""
         step = Step(place=place, stage=self.listing.stages[str(row["stage"])], document=row)
         self.put(place, name, step, taken)
-        for path, slot in outline(step.stage, list_lengths(step.stage, row)).slots.items():
+        for path, slot in step.slots.items():
             held = stated(row, path)
             if slot.kind is SlotKind.FIELD and held:
                 taken[path] = self.field(held, f"{place}.{path}")
