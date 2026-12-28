@@ -108,14 +108,14 @@ extension Data {
         let held: shading_surface_tile? = unsafe count < size ? nil : withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_surface_tile.self) }
         return held.flatMap { held in
             let lane = Double(MemoryLayout<UInt32>.size) + Double(MemoryLayout<Float16>.size) * Double(held.columns) * Double(held.rows)
-            let isWhole = min(held.columns, held.rows, held.lanes) > 0 && held.lanes <= shading_surface_tile_lanes && min(held.extent.x, held.extent.y) > 0
+            let isWhole = Swift.min(held.columns, held.rows, held.lanes) > 0 && held.lanes <= shading_surface_tile_lanes && Swift.min(held.extent.x, held.extent.y) > 0
             return isWhole && Double(size) + Double(held.lanes) * lane == Double(count) ? held : nil
         }
     }
 
     fileprivate mutating func leave(_ member: Range<Int>) {
         let (size, stride) = (MemoryLayout<shading_surface_tile>.size, MemoryLayout<UInt32>.stride)
-        let unread = UInt32(MemoryLayout<shading_surface_properties>.place(of: \.reserved) / stride)
+        let unread = UInt32(shading_surface_tile_lanes)
         let numbers = Swift.stride(from: size, to: size + Int(grid?.lanes ?? 0) * stride, by: stride)
         unsafe withUnsafeMutableBytes { bytes in
             numbers.filter { place in unsafe member.contains(Int(bytes.loadUnaligned(fromByteOffset: place, as: UInt32.self)) * stride) }.forEach { place in

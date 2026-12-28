@@ -18,7 +18,7 @@ typedef struct shading_surface_tile {
     uint32_t rows MEANING("Cells from the top to the bottom");
     uint32_t lanes
         MEANING("Lanes that vary. Their numbers follow the record, 32 bits each: the place of a float in shading_surface_properties, then shading_surface_tile_slope for the rise to the right and one "
-                "more for the rise down. The cells follow them, row by row, a half for each lane");
+                "more for the rise down. A lane numbered shading_surface_tile_lanes leaves the given surface unchanged. The cells follow, row by row, a half for each lane");
     float steepest PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Greatest rise in the tile, by which a host knows how far a clear body bends the view before it draws");
 } shading_surface_tile;
 
@@ -50,9 +50,10 @@ MEANING("Surface at a place, every lane the tile leaves out as it was given") [[
     const uint4 corners = tile->lanes * (uint4(low.yy, high.yy) * grid.x + uint4(low.x, high.x, low.x, high.x));
     const float4 weights = float4(rest.x, share.x, rest.x, share.x) * float4(rest.yy, share.yy);
     each(Steps<shading_surface_tile_lanes>(tile->lanes), [&](const uint lane) {
+        const uint number = numbers[lane];
+        const uint target = metal::min(number, uint(shading_surface_tile_lanes) - 1U);
         const uint4 held = corners + lane;
-        const half4 samples(cells[held.x], cells[held.y], cells[held.z], cells[held.w]);
-        values[metal::min(numbers[lane], uint(shading_surface_tile_lanes) - 1U)] = metal::dot(weights, float4(samples));
+        values[target] = number == target ? metal::dot(weights, float4(cells[held.x], cells[held.y], cells[held.z], cells[held.w])) : values[target];
     });
     return made;
 }
