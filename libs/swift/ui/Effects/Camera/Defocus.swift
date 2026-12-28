@@ -52,7 +52,7 @@ internal import ShadingLayout
         let held = record.held
         let widest = Float(frame.bounds.height) * held.limit * imaging_defocus_spread(held.lens.pupil, held.channel_scale)
         let members = Varying(1, follows: amount.meters).members(at: \effect_defocus.depth, reach: .element)
-        let readsTextures = opening != nil || behind != nil || grain != nil || !imaging_lens_glass_clear(record.lens.glass)
+        let readsTextures = opening != nil || behind != nil || grain != nil || !imaging_lens_glass_bare(record.lens.glass)
         return EffectDraw(
             effect_defocus(defocus: record, depth: members.isEmpty ? -1 : 0), members: members, reach: .square(widest), spread: .zero, dithers: true, refusal: readsTextures ? .textureInputs : nil)
     }

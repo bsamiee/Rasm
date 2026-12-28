@@ -27,7 +27,7 @@ inline auto prepared_opening(scheduling::Plan& plan, const imaging_iris& iris, c
         return made.delivered(opening, downsampled(made, finest, content, content.levels));
     };
     return hung != scheduling::Resource::none ? drawn(plan, hung)
-           : imaging_lens_glass_clear(glass)  ? plan.supplied(opening, content)
+           : imaging_lens_glass_bare(glass)  ? plan.supplied(opening, content)
                                               : plan.prepared(opening, content, [&](scheduling::Plan& made) { return drawn(made, scheduling::Resource::none); });
 }
 

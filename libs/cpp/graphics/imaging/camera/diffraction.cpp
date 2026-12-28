@@ -208,7 +208,7 @@ auto planned(imaging_diffraction diffraction, const scheduling_request& request)
         .transform([&] {
             Plan plan{request, imaging_diffraction_role_picture};
             const auto picture = plan.supplied(imaging_diffraction_role_aperture, plane(scheduling_format_any, 0U, 0U));
-            const bool drawn = picture != Resource::none || plan.holds(imaging_diffraction_role_pupil) || plan.wants(imaging_diffraction_role_pupil) || !imaging_lens_glass_clear(beside);
+            const bool drawn = picture != Resource::none || plan.holds(imaging_diffraction_role_pupil) || plan.wants(imaging_diffraction_role_pupil) || !imaging_lens_glass_bare(beside);
             const auto sampling = sampled(diffraction, request);
             const auto pupil = drawn ? prepared_pupil(plan, diffraction, sampling, picture) : Resource::none;
             const auto waves = [&] {

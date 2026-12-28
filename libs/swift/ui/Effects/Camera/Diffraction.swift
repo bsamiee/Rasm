@@ -50,7 +50,7 @@ internal import ShadingLayout
         (view.taps, view.threshold) = (UInt32(min(Double(frame.reads(passes: Int(view.rays))), steps)), threshold)
         return EffectDraw(
             view, payload: RecordRows(star.rows(for: view, within: Float(reach), share: imaging_convolution.held(share, at: \.share))), reach: CGSize(width: across, height: reach), dithers: true,
-            refusal: imaging_lens_glass_clear(star.glass) ? nil : .textureInputs, refusals: stated.refusals + imaging_convolution.refusals(of: share, at: \.share))
+            refusal: imaging_lens_glass_bare(star.glass) ? nil : .textureInputs, refusals: stated.refusals + imaging_convolution.refusals(of: share, at: \.share))
     }
 
     // --- [TEXTURES]

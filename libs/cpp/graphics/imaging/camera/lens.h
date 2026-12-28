@@ -157,7 +157,7 @@ static inline float imaging_lens_exposed(const imaging_lens lens) {
     return received / imaging_white_exposure(lens.exposure.sensitivity);
 }
 
-static inline bool imaging_lens_glass_clear(const imaging_lens_glass glass) {
+static inline bool imaging_lens_glass_bare(const imaging_lens_glass glass) {
     return glass.ring_depth == 0.0F && glass.density == 0.0F && glass.closed == 0.0F && glass.dust == 0.0F && glass.vanes == 0U;
 }
 

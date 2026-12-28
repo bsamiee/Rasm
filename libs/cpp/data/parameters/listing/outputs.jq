@@ -63,7 +63,7 @@ def headers(first): . as $book | first, (.included[] | select(owned($book.own)) 
 
 def constants: . as $book | headers("#pragma once"),
     ([shipped(declared(.book; .record; .symbol) + {record, symbol, name, title, source})]
-        | (.[] | "PRESET \(.record) \(.symbol) LOOK(\(.name)) = \(.text);" as $constant | if .lists == [] then $constant else "#ifndef __METAL_VERSION__", .lists[], $constant, "#endif" end),
+        | (.[] | "PARAMETER_CONSTANT \(.record) \(.symbol) LOOK(\(.name)) = \(.text);" as $constant | if .lists == [] then $constant else "#ifndef __METAL_VERSION__", .lists[], $constant, "#endif" end),
           "#define \($book.own | map(relative) | join(" ") | gsub("\\W+"; "_") | ascii_upcase)_PRESETS(APPLY) \(map("\\\n    APPLY(\(.record), \(.name), \(.title | tojson), \(.source | if . == null then "nullptr" else tojson end), \(.symbol))") | join(" "))");
 
 # --- [LIMITS]

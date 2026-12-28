@@ -20,12 +20,7 @@
 #define EQUATABLE
 #define MEMBER(record, name)
 #define PROPERTY(record, name)
-#define PRESET(record, look) \
-    constant MEMBER(record, look) \
-    record record##_##look
-#define PRESETS(record, look) \
-    constant MEMBER(record, look) \
-    record record##_##look[]
+#define PARAMETER_CONSTANT constant
 #define PARAMETER_HALF half
 #else
 #define DESCRIBED(meaning, ...) [[clang::annotate(meaning, __VA_ARGS__)]]
@@ -34,11 +29,12 @@
 #define PROPERTY(record, name) __attribute__((swift_name("getter:" #record "." #name "(self:)")))
 #define REFERENCE __attribute__((swift_attr("import_reference"), swift_attr("retain:immortal"), swift_attr("release:immortal"), swift_attr("unsafe")))
 #define SENDABLE __attribute__((swift_attr("@Sendable")))
-#define PRESET(record, look) static const MEMBER(record, look) record record##_##look
-#define PRESETS(record, look) static const MEMBER(record, look) record record##_##look[]
+#define PARAMETER_CONSTANT static const
 #define PARAMETER_HALF _Float16
 #endif
 
+#define PRESET(record, look) PARAMETER_CONSTANT MEMBER(record, look) record record##_##look
+#define PRESETS(record, look) PRESET(record, look)[]
 #define ANNOTATED(name, ...) DESCRIBED("", name, __VA_ARGS__)
 #define PARAMETER(unit, least, most, meaning) DESCRIBED(meaning, "parameter", unit, least, most, meaning)
 #define USUAL(least, most) ANNOTATED("usual", least, most)
