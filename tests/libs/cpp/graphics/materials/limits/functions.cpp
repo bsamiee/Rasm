@@ -37,7 +37,7 @@ auto mixed(const Surface& first, const Surface& second, const float share) -> Su
     return __builtin_bit_cast(Surface, phase_mixed(__builtin_bit_cast(metal_surface_properties, first), __builtin_bit_cast(metal_surface_properties, second), share));
 }
 
-auto pressed(const Marks& marks, const std::array<float, 2> at, const float texel) -> float {
+auto pressed(const Marks& marks, const std::array<float, 2> at, const float texel, const float tile) -> Pressed {
     const material_marks struck{
         .clustering = {.reach = float3(2.5F, 2.5F, 0.0F), .contrast = marks.contrast},
         .share = marks.share,
@@ -48,10 +48,17 @@ auto pressed(const Marks& marks, const std::array<float, 2> at, const float texe
         .easing = marks.easing,
         .stretch = marks.stretch,
         .turn = 0.5F,
+        .evenness = marks.evenness,
         .halvings = marks.halvings,
         .seed = 7U
     };
-    return -struck.landed(Surface_location{float3(at[0], at[1], 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F)}).rise.value;
+    const Dual<2> rise =
+        struck
+            .landed(Surface_location{
+                float3(at[0], at[1], 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F), metal::float3x3(0.0F), metal::float2x3(float3(tile, 0.0F, 0.0F), float3(0.0F, tile, 0.0F))
+            })
+            .rise;
+    return {.depth = -rise.value, .steepness = (metal::length_squared(rise.slope) + rise.slope_variance()) / (texel * texel)};
 }
 
 auto stony(const float cut, const std::array<float, 2> at, const float texel) -> float {

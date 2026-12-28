@@ -49,6 +49,12 @@ struct Marks {
     float stretch;
     float contrast;
     std::uint32_t halvings;
+    float evenness;
+};
+
+struct Pressed {
+    float depth;
+    float steepness;
 };
 
 struct Crease {
@@ -77,7 +83,7 @@ auto octave_limit() -> std::uint32_t;
 
 auto mixed(const Surface& first, const Surface& second, float share) -> Surface;
 
-auto pressed(const Marks& marks, std::array<float, 2> at, float texel) -> float;
+auto pressed(const Marks& marks, std::array<float, 2> at, float texel, float tile = 0.0F) -> Pressed;
 
 auto stony(float cut, std::array<float, 2> at, float texel) -> float;
 

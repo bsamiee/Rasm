@@ -47,6 +47,18 @@ auto surface(const std::uint32_t seed) -> functions::Surface {
     return held;
 }
 
+auto struck(const functions::Marks& marks, const float texel) -> functions::Pressed {
+    constexpr std::size_t side = 192;
+    constexpr float width = 96.0F;
+    const auto at = [](const std::size_t place) { return (static_cast<float>(place) + 0.5F) * (width / static_cast<float>(side)); };
+    const auto taken = std::views::indices(side * side) | std::views::transform([&](const std::size_t index) { return functions::pressed(marks, {at(index % side), at(index / side)}, texel); });
+    const auto sum = std::ranges::fold_left(taken, functions::Pressed{}, [](const functions::Pressed& held, const functions::Pressed& next) static {
+        return functions::Pressed{held.depth + next.depth, held.steepness + next.steepness};
+    });
+    constexpr auto count = static_cast<float>(side * side);
+    return {.depth = sum.depth / count, .steepness = sum.steepness / count};
+}
+
 auto farthest(const functions::Surface& left, const functions::Surface& right) -> float {
     return std::ranges::max(std::views::zip_transform(
         [](const float one, const float other) { return std::isfinite(one) && std::isfinite(other) ? std::abs(one - other) / std::max(1.0F, std::abs(other)) : infinity; }, left.lanes, right.lanes));
@@ -144,21 +156,38 @@ TEST_CASE("lays brushed across each other keep their places wherever one is worn
 }
 
 TEST_CASE("marks press the same mean depth into a face whatever share of one a texel spans", "[limits]") {
-    constexpr std::size_t side = 192;
-    constexpr float width = 96.0F;
     const auto [name, marks] = GENERATE(table<std::string_view, functions::Marks>(
-        {{"sparse", {.share = 0.2F, .easing = 1.0F, .stretch = 0.0F, .contrast = 0.0F, .halvings = 0U}},
-            {"crowded", {.share = 4.0F, .easing = 0.6F, .stretch = 0.0F, .contrast = 0.0F, .halvings = 2U}},
-            {"crowded and clustered", {.share = 4.0F, .easing = 1.0F, .stretch = 1.0F, .contrast = 2.5F, .halvings = 0U}}}));
-    const auto mean = [&](const float texel) {
-        const auto at = [](const std::size_t place) { return (static_cast<float>(place) + 0.5F) * (width / static_cast<float>(side)); };
-        const auto depths = std::views::indices(side * side) | std::views::transform([&](const std::size_t index) { return functions::pressed(marks, {at(index % side), at(index / side)}, texel); });
-        return std::ranges::fold_left(depths, 0.0F, std::plus{}) / static_cast<float>(side * side);
-    };
-    const float fine = mean(0.05F);
-    const auto texel = GENERATE(0.3F, 0.7F, 1.5F, 48.0F);
-    CAPTURE(name, texel, fine);
-    CHECK(std::abs(mean(texel) / fine - 1.0F) < 0.12F);
+        {{"sparse", {.share = 0.2F, .easing = 1.0F, .stretch = 0.0F, .contrast = 0.0F, .halvings = 0U, .evenness = 0.0F}},
+            {"crowded", {.share = 4.0F, .easing = 0.6F, .stretch = 0.0F, .contrast = 0.0F, .halvings = 2U, .evenness = 0.0F}},
+            {"crowded and clustered", {.share = 4.0F, .easing = 1.0F, .stretch = 1.0F, .contrast = 2.5F, .halvings = 0U, .evenness = 0.0F}},
+            {"blow beside blow", {.share = 4.0F, .easing = 1.0F, .stretch = 0.0F, .contrast = 0.0F, .halvings = 0U, .evenness = 0.05F}}}));
+    const float fine = struck(marks, 0.05F).depth;
+    std::ranges::for_each(std::array{0.3F, 0.7F, 1.5F, 48.0F}, [&](const float texel) {
+        CAPTURE(name, texel, fine);
+        CHECK(std::abs(struck(marks, texel).depth / fine - 1.0F) < 0.12F);
+    });
+}
+
+TEST_CASE("a hammered face spreads its shine as wide from across the street as in the hand", "[limits]") {
+    const auto evenness = GENERATE(0.0F, 0.05F);
+    const functions::Marks marks{.share = 4.0F, .easing = 1.0F, .stretch = 0.0F, .contrast = 0.0F, .halvings = 0U, .evenness = evenness};
+    const float near = struck(marks, 0.05F).steepness;
+    const float far = struck(marks, 48.0F).steepness;
+    CAPTURE(evenness, near, far);
+    CHECK(std::abs(far / near - 1.0F) < 0.3F);
+}
+
+TEST_CASE("marks come round with their tile, however many of them it holds", "[limits]") {
+    const auto evenness = GENERATE(0.0F, 0.05F, 1.0F);
+    const auto tile = GENERATE(1.7F, 5.3F, 40.0F);
+    const functions::Marks marks{.share = 2.0F, .easing = 1.0F, .stretch = 0.5F, .contrast = 0.0F, .halvings = 2U, .evenness = evenness};
+    const auto farthest_step = std::ranges::max(std::views::indices(64UZ) | std::views::transform([&](const std::size_t index) {
+        const float along = (static_cast<float>(index) + 0.5F) * tile / 64.0F;
+        const auto pressed = [&](const float across, const float down) { return functions::pressed(marks, {across, down}, 0.05F, tile).depth; };
+        return std::max(std::abs(pressed(0.0F, along) - pressed(tile, along)), std::abs(pressed(along, 0.0F) - pressed(along, tile)));
+    }));
+    CAPTURE(evenness, tile);
+    CHECK(farthest_step < 1e-3F);
 }
 
 TEST_CASE("a tilted texel keeps facing out of its plane and stands on both of its edges, whichever hand their frame is", "[limits]") {
