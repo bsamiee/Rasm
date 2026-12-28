@@ -6,6 +6,7 @@
 #include <concepts>
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "graphics/materials/interface.h"
 #include "graphics/materials/interface_digest.h"
@@ -47,6 +48,11 @@ inline auto library() -> const material_library& {
     [[clang::no_destroy]] static const auto opened = made_by<material_library, material_library_destroy>(
         [](material_library** made, const material_error** error) static { return material_library_open(materials_interface_digest, nullptr, nullptr, 0U, nullptr, made, error); });
     return *opened;
+}
+
+inline auto design_of(std::string_view text) {
+    return made_by<material_design, material_design_destroy>(
+        [&](material_design** made, const material_error** error) { return material_design_read(&library(), text.data(), text.size(), made, error); });
 }
 
 }

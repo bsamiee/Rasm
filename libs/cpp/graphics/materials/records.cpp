@@ -903,7 +903,8 @@ struct Record_decoder {
             const auto* const name = preset ? preset->get_if<std::string>() : nullptr;
             const auto found = name != nullptr && !decoder.listed ? preset_record(decoder.catalog, definition, *name) : std::nullopt;
             const auto lay = [&] {
-                auto kept = std::exchange(held.name, {});
+                const bool titled = std::ranges::any_of(definition.parameters, is_title);
+                auto kept = titled && held.name.empty() ? *name : std::exchange(held.name, {});
                 held = *found;
                 held.name = std::move(kept);
                 std::ranges::for_each(borrowed(standing != nullptr && standing->base == held.base ? standing : nullptr), [&](const Record& usual) { state_changes(held, usual); });
@@ -984,6 +985,7 @@ struct Writer {
     std::string_view stage;
     bool limited{true};
     Record_bytes made{};
+    std::vector<const Control*> unlisted{};
 
     auto listed(std::span<const std::byte> bytes, const Address& at) -> std::size_t {
         const void* const first = made.lists.emplace_back(bytes | std::ranges::to<std::vector>()).data();
@@ -1033,10 +1035,13 @@ struct Writer {
         };
         const auto named = [&] -> std::expected<void, Refusal> {
             const auto entry = [&] -> std::expected<std::uint32_t, Refusal> {
-                const auto names = entry_names(parameter, scope).value_or(std::vector<std::string>{});
+                const auto around = entry_names(parameter, scope);
+                const auto names = around.value_or(std::vector<std::string>{});
                 const auto found = std::ranges::find(names, held.name);
-                return found != names.end() ? std::expected<std::uint32_t, Refusal>{static_cast<std::uint32_t>(found - names.begin() + 1)}
-                                            : refused(material_refusal_unknown, place, std::format("is {}, no entry of {}. {}", quoted(held.name), parameter.part, offered(held.name, names)));
+                unlisted.insert(unlisted.end(), around ? 0U : 1U, &held);
+                return !around              ? std::expected<std::uint32_t, Refusal>{0U}
+                       : found != names.end() ? std::expected<std::uint32_t, Refusal>{static_cast<std::uint32_t>(found - names.begin() + 1)}
+                                              : refused(material_refusal_unknown, place, std::format("is {}, no entry of {}. {}", quoted(held.name), parameter.part, offered(held.name, names)));
             };
             const auto number = [&] {
                 return parameter.kind == material_parameter_kind_surface ? numbering.get().surface(held.name, place)
@@ -1111,7 +1116,8 @@ struct Writer {
             const auto spot = joined(place, parameter.name);
             const Address own{.list = at.list, .offset = at.offset + parameter.offset};
             const auto controls = [&](const std::vector<Control>& stated) {
-                const auto titled = is_title(parameter) && !held.name.empty() ? std::vector{Control{.name = held.name}} : stated;
+                const std::array title{Control{.name = held.name}};
+                const auto titled = is_title(parameter) && !held.name.empty() ? std::span<const Control>{title} : std::span<const Control>{stated};
                 return each(std::views::enumerate(titled), [&](const auto& item) -> std::expected<void, Refusal> {
                     const auto& [entry, one] = item;
                     const auto number = static_cast<std::size_t>(entry);
@@ -1202,7 +1208,8 @@ auto look_json(const Catalog& catalog, const Definition& definition, const glz::
         return each_lane.or_else([&] { return stated("values", at).transform(number); })
             .or_else([&] { return stated("follows", at).transform(driven); })
             .or_else([&] { return stated("responses", at); })
-            .or_else([&] { return stated("pictures", at); });
+            .or_else([&] { return stated("pictures", at); })
+            .or_else([&] { return stated("names", at); });
     };
     const auto one = [&](const material_parameter& parameter, const Definition* _Nullable part, const std::string& at) {
         const auto inner = [&] -> std::optional<glz::generic> {
@@ -1523,10 +1530,10 @@ auto Importer::step(const material_node& node, const std::string& place) const -
     const auto definition = catalog.get().record(node.stage);
     const auto entries = borrowed(node.entries, node.entry_count);
     const auto text = [](const char* _Nullable held) static { return std::string{held != nullptr ? held : ""}; };
+    const auto entry_at = [&](const std::string& path) { return borrowed(std::ranges::find_if(entries, [&](const material_entry& held) { return path == held.place; }), entries.end()); };
     const auto tree = [&](this const auto& self, const Definition& of, std::span<const std::byte> bytes, const std::string& path) -> std::expected<Record, Refusal> {
-        const auto entry = std::ranges::find_if(entries, [&](const material_entry& held) { return path == held.place; });
         Record made{.definition = &of};
-        std::ranges::for_each(borrowed(entry != entries.end() ? &*entry : nullptr), [&](const material_entry& held) {
+        std::ranges::for_each(entry_at(path), [&](const material_entry& held) {
             made.name = text(held.name);
             made.base = text(held.base);
             made.source = text(held.source);
@@ -1551,7 +1558,10 @@ auto Importer::step(const material_node& node, const std::string& place) const -
                             with_scalar(parameter.scalar, [&]<typename Number> { return static_cast<double>(got<Number>(own.subspan((std::size_t{index} * parameter.lanes + lane) * word))); });
                     });
                     const auto number = static_cast<std::uint32_t>(one.lanes[0]);
-                    one.name = parameter.kind == material_parameter_kind_surface && number > 0U && surface ? surface(number) : std::string{};
+                    const auto listed = [&] { return entry_at(is_list(parameter) ? indexed(at, index) : at).transform([&](const material_entry& held) { return text(held.name); }); };
+                    one.name = parameter.kind == material_parameter_kind_surface && number > 0U && surface ? surface(number)
+                               : parameter.kind == material_parameter_kind_entry && number == 0U            ? listed().value_or(std::string{})
+                                                                                                            : std::string{};
                     one.lanes[0] = one.name.empty() ? one.lanes[0] : 0.0;
                     return one;
                 }) | std::ranges::to<std::vector>());
@@ -1687,7 +1697,7 @@ auto node_of(const Catalog& catalog, const Record& record, const std::string& pl
     const auto written = [&](const Record& held, bool limited) {
         Writer writer{.numbering = numbering, .stage = held.definition->name, .limited = limited};
         writer.made.record.resize(held.definition->size);
-        return writer.record(held, place, {}, {}, nullptr).transform([&] { return std::move(writer.made); });
+        return writer.record(held, place, {}, {}, nullptr).transform([&] { return std::move(writer); });
     };
     auto entries = records_in(record) | std::views::filter([](const auto& held) static {
         const Record& own = held.record;
@@ -1696,15 +1706,25 @@ auto node_of(const Catalog& catalog, const Record& record, const std::string& pl
         const Record& own = held.record;
         return Entry{.place = held.seat.place, .name = own.name, .base = own.base, .source = own.source};
     }) | std::ranges::to<std::vector>();
-    return written(record, true).and_then([&](Record_bytes made) {
+    return written(record, true).and_then([&](Writer laid) {
         const auto usual = standard_of(catalog, record, nullptr);
+        const auto apart = [&](const Placed_value<const Record>& own) {
+            const auto* const controls = std::get_if<std::vector<Control>>(&own.value.get().held);
+            return std::views::indices(controls != nullptr ? controls->size() : 0UZ)
+                   | std::views::filter([&, controls](std::size_t index) { return std::ranges::contains(laid.unlisted, &(*controls)[index]); })
+                   | std::views::transform([&, controls](std::size_t index) {
+                         return Entry{.place = is_list(own.parameter) ? indexed(own.seat.place, index) : own.seat.place, .name = (*controls)[index].name};
+                     })
+                   | std::ranges::to<std::vector>();
+        };
+        entries.append_range((laid.unlisted.empty() ? std::vector<Placed_value<const Record>>{} : values_in(record)) | std::views::transform(apart) | std::views::join);
         auto standard =
-            usual ? written(*usual, false).transform([](Record_bytes held) static { return std::optional{std::move(held)}; }) : std::expected<std::optional<Record_bytes>, Refusal>{std::nullopt};
+            usual ? written(*usual, false).transform([](Writer held) static { return std::optional{std::move(held.made)}; }) : std::expected<std::optional<Record_bytes>, Refusal>{std::nullopt};
         return std::move(standard).transform([&](std::optional<Record_bytes> held) {
             return Node{
                 .stage = record.definition->name,
                 .place = place,
-                .made = std::move(made),
+                .made = std::move(laid.made),
                 .standard = std::move(held),
                 .entries = std::move(entries),
                 .stated = stated_in(record),

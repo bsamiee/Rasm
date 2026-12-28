@@ -28,6 +28,7 @@ namespace {
 
 using material::Answer;
 using material::answered;
+using material::design_of;
 using material::finished;
 using material::library;
 using material::made_by;
@@ -186,8 +187,7 @@ auto looks(const material_stage& stage) -> std::vector<Subject> {
 }
 
 auto laid_in(const material_stage& stage, const material_chain& chain) -> std::optional<Subject> {
-    auto design = made_by<material_design, material_design_destroy>(
-        [&](material_design** made, const material_error** error) { return material_design_read(&library(), chain.text, std::string_view{chain.text}.size(), made, error); });
+    auto design = design_of(chain.text);
     const auto& graph = *material_design_graph_read(design.get());
     const auto nodes = span_of(graph.nodes, graph.count);
     const auto node = std::ranges::find(nodes, std::string_view{stage.name}, [](const material_node& held) static { return std::string_view{held.stage}; });

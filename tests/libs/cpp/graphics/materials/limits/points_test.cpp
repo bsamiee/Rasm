@@ -18,15 +18,14 @@
 
 namespace {
 
+using material::design_of;
 using material::finished;
-using material::library;
 using material::made_by;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto program_of(std::string_view text) -> std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>> {
-    const auto design = made_by<material_design, material_design_destroy>(
-        [&](material_design** made, const material_error** error) { return material_design_read(&library(), text.data(), text.size(), made, error); });
+    const auto design = design_of(text);
     return made_by<material_program, material_program_destroy>(
         [&](material_program** made, const material_error** error) { return material_design_compile(design.get(), nullptr, 0U, nullptr, made, error); });
 }
