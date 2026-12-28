@@ -13,7 +13,6 @@
 
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/structure_tensor.h"
-#include "graphics/session/session.h"
 #include "metal/operation.hpp"
 
 namespace graphics::imaging {
@@ -25,7 +24,6 @@ using test::metal::Operation_stage;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr std::uint32_t side = 96U;
-constexpr auto middle = side / 2.0F - 0.5F;
 constexpr auto rate = 0.25F;
 
 constexpr Stripes four_pixels_apart{

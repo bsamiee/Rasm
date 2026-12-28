@@ -11,7 +11,6 @@
 #include <ranges>
 #include <vector>
 
-#include "graphics/session/session.h"
 #include "metal/image.hpp"
 #include "metal/operation.hpp"
 #include "testing/tolerance.hpp"

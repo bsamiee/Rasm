@@ -4,6 +4,8 @@
 #include <array>
 #include <cstdint>
 
+#include "metal/operation.hpp"
+
 extern "C" {
 #include "graphics/imaging/analysis/lighting.h"
 #include "graphics/imaging/analysis/measurement.h"
