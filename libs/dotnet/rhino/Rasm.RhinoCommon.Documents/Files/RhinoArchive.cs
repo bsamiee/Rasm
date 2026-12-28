@@ -25,11 +25,11 @@ public sealed class RhinoArchive : IEquatable<RhinoArchive> {
         => Try.lift(() => JsonSerializer.Deserialize(json, HostArchives.Default.HostArchive)).Run()
             .MapFail(static error => Fault.Of(RhinoReason.Unreadable, typeof(RhinoArchive), inner: error))
             .Bind(static archive => Conversions.Required(archive, subject: typeof(RhinoArchive)))
-            .Bind(static held => Admitted(held.Version, held.OpenNurbs, held.Data));
+            .Bind(static held => Admitted(held.Version, unchecked((uint)held.OpenNurbs), held.Data));
 
     public static Fin<RhinoArchive> FromObject(CommonObject value, Option<SerializationOptions> options = default) => Serialized(value, options).Bind(FromJson);
 
-    public string ToJson() => JsonSerializer.Serialize(new HostArchive(Version, OpenNurbs, _data), HostArchives.Default.HostArchive);
+    public string ToJson() => JsonSerializer.Serialize(new HostArchive(Version, unchecked((int)OpenNurbs), _data), HostArchives.Default.HostArchive);
 
     public Fin<T> ToObject<T>() where T : CommonObject
         => Try.lift(() => CommonObject.FromBase64String(Version, unchecked((int)OpenNurbs), Convert.ToBase64String(_data))).Run()
