@@ -45,6 +45,7 @@ public struct ModelImport: Sendable {
         case gltf
         case glb
         case obj
+        case ply
         case stl
     }
 
@@ -73,6 +74,7 @@ public struct ModelImport: Sendable {
             case .usd, .usda, .usdc, .usdz: try await file.usd()
             case .gltf, .glb: try await file.gltf()
             case .obj: try await file.obj()
+            case .ply: try await file.ply()
             case .stl: try await file.stl()
             case nil:
                 throw .refused(
