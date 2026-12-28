@@ -51,6 +51,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_vacancy : uint
 
 typedef struct SUBJECT(pattern) material_lot {
     uint32_t name WORD("Name a kiln, a dye or a quarry finds the lot by");
+    uint32_t kind WORD("Name of the kind of unit it serves, as header, and every kind no row of its list names where none is stated");
     float share SHARE("Units that come from it");
     float gathered PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far it follows the packs, 0 where it was blended into every pack alike and 1 where it was sold pack by pack");
 } material_lot;
