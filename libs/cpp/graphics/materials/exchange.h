@@ -176,6 +176,49 @@ material_exchanged(const material_texel texel) {
     return held;
 }
 
+MEANING("Surface as a set of pictures holds it that has none for some of its layers. Its color, its one highlight and its slope take in the light of the taken surface, which leaves out each layer "
+        "with a picture of its own. The coat's highlight and slope count by its share of what the surface reflects head on. Joined takes the haze into that highlight too") static inline material_texel
+material_layers_taken(const material_texel texel, const metal_surface_properties taken, const bool joined) {
+    material_texel alone = texel;
+    alone.surface = taken;
+    const material_exchange seen = material_exchanged(alone);
+    const packed_float3 faced = {
+        seen.reflectance.x + (seen.metal.x - seen.reflectance.x) * seen.metalness,
+        seen.reflectance.y + (seen.metal.y - seen.reflectance.y) * seen.metalness,
+        seen.reflectance.z + (seen.metal.z - seen.reflectance.z) * seen.metalness,
+    };
+    const float over = taken.coat.w * surface_index_reflect(taken.coat_ior);
+    const float under = __builtin_fmaxf(faced.x, __builtin_fmaxf(faced.y, faced.z));
+    const float share = over > 0.0F ? over / (over + under) : 0.0F;
+    const material_highlight core = material_exchange_stated(taken.roughness, taken.anisotropy);
+    const material_highlight wide = material_exchange_highlight(taken);
+    const material_highlight outer = material_exchange_stated(taken.coat_roughness, taken.coat_anisotropy);
+    const material_highlight one = material_highlight_joined(joined ? wide : core, outer, share);
+
+    const simd_float4 body = {seen.body.x, seen.body.y, seen.body.z, 1.0F};
+    const simd_float4 metal = {seen.metal.x, seen.metal.y, seen.metal.z, seen.metalness};
+    const simd_float2 moment = {one.moment.x, one.moment.y};
+    const simd_float4 haze = {taken.haze.x, taken.haze.y, taken.haze.z, joined ? 0.0F : taken.haze.w};
+    const packed_float2 slope = {texel.slope.x + (texel.coat_slope.x - texel.slope.x) * share, texel.slope.y + (texel.coat_slope.y - texel.slope.y) * share};
+    const packed_float2 covariance = {
+        texel.slope_covariance.x + (texel.coat_slope_covariance.x - texel.slope_covariance.x) * share,
+        texel.slope_covariance.y + (texel.coat_slope_covariance.y - texel.slope_covariance.y) * share,
+    };
+
+    material_texel held = texel;
+    held.surface.base = body;
+    held.surface.conductor = metal;
+    held.surface.conductor_weight = 1.0F;
+    held.surface.roughness = one.roughness;
+    held.surface.anisotropy = moment;
+    held.surface.haze = haze;
+    held.surface.haze_within = 0.0F;
+    held.slope = slope;
+    held.slope_variance = texel.slope_variance + (texel.coat_slope_variance - texel.slope_variance) * share;
+    held.slope_covariance = covariance;
+    return held;
+}
+
 MEANING("Surface in the terms of OpenPBR, which knows no relief a texel hides, no coat that pools, no light scattered more than once and no flash inside a body. Split keeps metal and body apart for "
         "a texel that holds both, and otherwise one color stands for the two. The haze on the face stays a highlight of its own") static inline material_texel
 material_open_pbr(const material_texel texel, const bool split) {

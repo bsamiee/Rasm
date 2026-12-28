@@ -43,7 +43,8 @@ internal sealed record SurfacePicture(string Suffix, Seq<MaterialProperty> Sourc
     internal static Seq<MaterialProperty> Coated { get; } = [MaterialProperty.Coat, MaterialProperty.CoatIor, MaterialProperty.CoatDarkening];
     internal static Seq<MaterialProperty> Substrate { get; } = [
         MaterialProperty.Base, MaterialProperty.Conductor, MaterialProperty.ConductorWeight, MaterialProperty.Subsurface, MaterialProperty.SubsurfaceScatterAnisotropy,
-        MaterialProperty.GeometryThinWalled, MaterialProperty.Transmission, MaterialProperty.TransmissionDepth, MaterialProperty.Haze, MaterialProperty.HazeWithin, .. Coated,
+        MaterialProperty.GeometryThinWalled, MaterialProperty.Transmission, MaterialProperty.TransmissionDepth, MaterialProperty.Scattering,
+        MaterialProperty.TransmissionScatterAnisotropy, MaterialProperty.Thickness, MaterialProperty.Haze, MaterialProperty.HazeWithin, .. Coated,
     ];
     internal static Seq<MaterialProperty> Highlight { get; } = [
         MaterialProperty.SpecularRoughness, MaterialProperty.SlopeVariance, MaterialProperty.Anisotropy, MaterialProperty.SlopeCovariance, MaterialProperty.Haze,

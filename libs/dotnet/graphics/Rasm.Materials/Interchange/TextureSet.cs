@@ -8,11 +8,9 @@ using System.Text.Json;
 using Rasm.Imaging;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using Rasm.Materials.Maps;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
-using static Rasm.Imaging.Shading.ShadingTypes;
 using static Rasm.Materials.MaterialTypes;
 
 namespace Rasm.Materials.Interchange;
@@ -128,6 +126,7 @@ public sealed record TextureSet([property: Description("Whose way of packing it 
 
     private static readonly FrozenSet<MaterialProperty> s_seen = FrozenSet.ToFrozenSet([
         .. SurfacePicture.Substrate, .. SurfacePicture.Highlight, MaterialProperty.Specular, MaterialProperty.SpecularIor, MaterialProperty.Slope, MaterialProperty.CoatSlope,
+        MaterialProperty.CoatAnisotropy, MaterialProperty.CoatSlopeCovariance,
     ]);
 
     public TextureSet() : this(Separate.Profile, Separate.Textures) { }
@@ -200,7 +199,8 @@ public sealed record TextureSet([property: Description("Whose way of packing it 
     private bool Sinks(MaterialProperty weight)
         => weight is MaterialProperty.Coat or MaterialProperty.Subsurface or MaterialProperty.Transmission && Has(MaterialProperty.Color) && !States(weight, 0) && !States(weight, 3);
 
-    private static bool Sees(TextureLane lane) => lane.Property.Sources.Exists(static source => source is MaterialProperty.Base or MaterialProperty.SpecularRoughness or MaterialProperty.Slope);
+    private static bool Sees(TextureLane lane) => lane.Property.Sources.Exists(static source => source is MaterialProperty.Base or MaterialProperty.Conductor or MaterialProperty.SpecularRoughness
+        or MaterialProperty.Anisotropy or MaterialProperty.Slope or MaterialProperty.SlopeVariance or MaterialProperty.SlopeCovariance);
 
     [Description("A property another one takes in, as one color stands for body and metal, or one highlight for the haze too")]
     internal bool Shares(MaterialProperty property) => property.Owner is MaterialProperty.Haze ? !States(property, 0)
@@ -268,10 +268,20 @@ public sealed record TextureSet([property: Description("Whose way of packing it 
         Seq<MaterialProperty> Sources(TextureLane lane)
             => lane.Property.Sources + (raised && lane.Property is MaterialProperty.Height ? Seq(MaterialProperty.CoatHeight) : []) + (takes && Sees(lane) ? toSeq(s_seen) : []);
 
-        LevelRange Reached(TextureLane lane) {
-            LaneRange range = maps.Bounded(raised && lane.Property is MaterialProperty.Height ? MaterialProperty.CoatHeight : lane.Property);
-            return float.IsNaN(range.Least[lane.Index]) ? new LevelRange(0f, 0f) : new LevelRange(range.Least[lane.Index], range.Most[lane.Index]);
-        }
+        Seq<MaterialProperty> Reaching(MaterialProperty property) => property switch {
+            MaterialProperty.Height when raised => [MaterialProperty.CoatHeight],
+            MaterialProperty.Slope when takes => [property, MaterialProperty.CoatSlope],
+            MaterialProperty.SlopeVariance when takes => [property, MaterialProperty.CoatSlopeVariance],
+            MaterialProperty.SlopeCovariance when takes => [property, MaterialProperty.CoatSlopeCovariance],
+            _ => [property],
+        };
+
+        LevelRange Reached(TextureLane lane)
+            => Reaching(lane.Property).Map(maps.Bounded).Filter(range => !float.IsNaN(range.Least[lane.Index]))
+                .Fold(Option<LevelRange>.None, (held, range) => Some(new LevelRange(
+                    float.Min(range.Least[lane.Index], held.Match(Some: static reached => reached.Low, None: static () => float.PositiveInfinity)),
+                    float.Max(range.Most[lane.Index], held.Match(Some: static reached => reached.High, None: static () => float.NegativeInfinity)))))
+                .IfNone(new LevelRange(0f, 0f));
 
         material_texel Folded(material_texel texel) {
             Vector4 emission = texel.surface.emission.AsVector4();
@@ -279,30 +289,8 @@ public sealed record TextureSet([property: Description("Whose way of packing it 
                 height = raised ? texel.coat_height : texel.height,
                 surface = texel.surface with { emission = white.Map(level => MaterialX.Dimmed(emission, level)).IfNone(emission).AsVector128() },
             };
-            return takes ? Taken(apart.Fold(lit, static (held, weight) => held.With(weight, material_texel.Unformed.Values(weight)))) : lit;
+            return takes ? material_layers_taken(lit, apart.Fold(lit, static (held, weight) => held.With(weight, material_texel.Unformed.Values(weight))).surface, Joins) : lit;
         }
-    }
-
-    [Description("The coat's highlight and slope count by its share of what the surface reflects head on")]
-    private material_texel Taken(material_texel texel) {
-        metal_surface_properties own = texel.surface;
-        material_exchange seen = material_exchanged(texel);
-        float over = own.coat[3] * surface_index_reflect(own.coat_ior);
-        float share = over > 0f ? over / (over + SurfaceModel.Largest(Vector3.Lerp(seen.reflectance, seen.metal, seen.metalness))) : 0f;
-        material_highlight one = material_highlight_joined(Joins ? own.Highlight : own.Core, own.Coat, share);
-        return texel with {
-            surface = own with {
-                @base = new Vector4(seen.body, 1f).AsVector128(),
-                conductor = new Vector4(seen.metal, seen.metalness).AsVector128(),
-                conductor_weight = 1f,
-                roughness = one.roughness,
-                anisotropy = Vector64.Create(one.moment.X, one.moment.Y),
-                haze = Joins ? material_texel.Unformed.surface.haze : own.haze,
-                haze_within = 0f,
-            },
-            slope = Vector2.Lerp(texel.slope, texel.coat_slope, share),
-            slope_variance = float.Lerp(texel.slope_variance, texel.coat_slope_variance, share),
-        };
     }
 
     // --- [READING]

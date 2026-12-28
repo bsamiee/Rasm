@@ -1,6 +1,7 @@
 public import MaterialsLayout
 public import OrderedCollections
 internal import Rendering
+internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,13 +22,7 @@ public struct TextureProfile: Equatable, Sendable {
             }
         }
 
-        func value(in texel: material_texel) -> Float {
-            switch property {
-            case .geometry_normal: SIMD3(material_slope_normal(texel.slope))[index]
-            case .geometry_coat_normal: SIMD3(material_slope_normal(texel.coat_slope))[index]
-            default: texel.float(at: Int(stored.rawValue) + index)
-            }
-        }
+        var address: Int { Int(property.rawValue) + index }
     }
 
     public struct File: Equatable, Sendable {
@@ -47,7 +42,15 @@ public struct TextureProfile: Equatable, Sendable {
 
         var packing: [Lane] { lanes + (lanes.count == 2 ? [lanes[1]] : []) }
 
-        func lanes(of texel: material_texel) -> SIMD4<Float> { packing.enumerated().reduce(into: .zero) { held, lane in held[lane.offset] = lane.element.value(in: texel) } }
+        var reading: @Sendable (material_texel) -> SIMD4<Float> {
+            let parts = Array(OrderedDictionary(grouping: packing.enumerated()) { row in row.element.property })
+            return { texel in
+                parts.reduce(into: SIMD4<Float>.zero) { held, part in
+                    let seen = texel.values(of: part.key)
+                    part.value.forEach { place, lane in held[place] = seen[lane.index] }
+                }
+            }
+        }
 
         func stored(as name: String, in ranges: [ClosedRange<Float>], stating text: [(String, String)] = []) -> PictureFile {
             let file = PictureFile(name: name, lanes: packing.count, isDeep: depth == .sixteen, isColor: isColor, text: OrderedDictionary(text) { first, _ in first })
@@ -67,7 +70,55 @@ public struct TextureProfile: Equatable, Sendable {
 
     public var properties: OrderedSet<material_property> { OrderedSet(files.flatMap { file in file.lanes.map(\.property) }) }
 
-    func holds(_ property: material_property, lane: Int) -> Bool { files.contains { file in file.lanes.contains { held in held.property == property && held.index == lane } } }
+    func holds(_ property: material_property, lane: Int) -> Bool { files.contains { file in file.lanes.contains { held in held.address == Int(property.rawValue) + lane } } }
+}
+
+// --- [TAKING_IN] -----------------------------------------------------------------------
+
+extension TextureProfile {
+    struct Surface: Sendable {
+        let sunk: Set<material_property>
+        let white: Float?
+        private let isRaised: Bool
+        private let isJoined: Bool
+        private let taken: SIMD3<Float>
+
+        init(_ profile: TextureProfile, of found: MaterialFindings) {
+            let layers: [material_property] = [.coat, .subsurface, .transmission]
+            let isBare = { (layer: material_property) in !profile.holds(layer, lane: 0) && !profile.holds(layer, lane: 3) }
+            let bare: [material_property] = profile.properties.contains(.color) ? layers.filter(isBare) : []
+            sunk = bare.contains { layer in found.range(layer, lane: 3).upperBound > 0 } ? Set(bare) : []
+            white = profile.holds(.emission, lane: 0) && !profile.holds(.emission, lane: 3) ? found.range(.emission, lane: 3).upperBound : nil
+            isRaised = profile.holds(.height, lane: 0) && !profile.holds(.coat_height, lane: 0)
+            isJoined = profile.properties.contains(.joined_roughness) || profile.properties.contains(.joined_direction)
+            taken = SIMD3(bare.contains(.coat) ? 1 : 0, bare.contains(.subsurface) ? 1 : 0, bare.contains(.transmission) ? 1 : 0)
+        }
+
+        func sources(of property: material_property) -> [material_property] {
+            switch property {
+            case .height where isRaised: [.coat_height]
+            case .slope where !sunk.isEmpty: [.slope, .coat_slope]
+            case .slope_variance where !sunk.isEmpty: [.slope_variance, .coat_slope_variance]
+            case .slope_covariance where !sunk.isEmpty: [.slope_covariance, .coat_slope_covariance]
+            default: [property]
+            }
+        }
+
+        func isStated(_ property: material_property, in library: MaterialLibrary) -> Bool {
+            let owner = library.weights[property]?.lane.property ?? property
+            return !sunk.contains(owner) && !(isJoined && owner == .haze)
+        }
+
+        func lowered(_ texel: material_texel) -> material_texel {
+            var held = texel
+            let light: Float = white.map { white in white > 0 ? texel.surface.emission.w / white : 0 } ?? 1
+            held.height = isRaised ? texel.coat_height : texel.height
+            held.surface.emission *= SIMD4(light, light, light, 1)
+            var layers = held.surface
+            (layers.coat.w, layers.subsurface.w, layers.transmission.w) = (layers.coat.w * taken.x, layers.subsurface.w * taken.y, layers.transmission.w * taken.z)
+            return sunk.isEmpty ? held : material_layers_taken(held, layers, isJoined)
+        }
+    }
 }
 
 // --- [LISTING] -------------------------------------------------------------------------

@@ -127,7 +127,7 @@ struct MeasuredPicture: Sendable {
 // --- [READING] -------------------------------------------------------------------------
 
 extension MaterialBake {
-    private static let read: UInt64 = {
+    static let read: UInt64 = {
         let surface = MemoryLayout<metal_surface_properties>.size / MemoryLayout<SIMD4<Float>>.size
         let beside: [material_property] = [.height, .coat_height, .visibility, .slope_covariance, .coverage]
         let rows = Array(0..<surface) + beside.map { property in Int(property.rawValue) / SIMD4<Float>.scalarCount }
@@ -154,11 +154,11 @@ extension MaterialBake {
     }
 
     func write<Surface: Sendable>(
-        _ files: [(file: PictureFile, read: @Sendable (Surface) -> SIMD4<Float>)], to folder: URL, within measure: material_measure, progress: (@Sendable (Double) async -> Void)?,
-        _ lower: @escaping @Sendable (material_texel) -> Surface
+        _ files: [(file: PictureFile, read: @Sendable (Surface) -> SIMD4<Float>)], to folder: URL, within measure: material_measure, of rows: UInt64 = MaterialBake.read,
+        progress: (@Sendable (Double) async -> Void)?, _ lower: @escaping @Sendable (material_texel) -> Surface
     ) async throws(RenderingError) {
         let writers = try files.map { file, _ throws(RenderingError) in try file.opened(in: folder, over: domain) }
-        try await texels(within: measure, progress: progress) { texels in
+        try await texels(within: measure, of: rows, isWhole: !files.isEmpty, progress: progress) { texels in
             let surfaces = texels.map { texel in lower(texel.texel) }
             return files.map { file, read in file.samples(surfaces.count) { texel in read(surfaces[texel]) } }
         } take: { parts async throws(RenderingError) in
@@ -167,10 +167,12 @@ extension MaterialBake {
     }
 
     func texels<Part: Sendable>(
-        within measure: material_measure, progress: (@Sendable (Double) async -> Void)? = nil, _ read: @escaping @Sendable ([(texel: material_texel, isCovered: Bool)]) -> Part,
+        within measure: material_measure, of wanted: UInt64 = MaterialBake.read, isWhole: Bool = false, progress: (@Sendable (Double) async -> Void)? = nil,
+        _ read: @escaping @Sendable ([(texel: material_texel, isCovered: Bool)]) -> Part,
         take: ([Part]) async throws(RenderingError) -> Void
     ) async throws(RenderingError) {
-        let (uniform, mask, isLaid) = (measure.least, measure.varying & Self.read, domain.positions != nil)
+        let varying = measure.varying & wanted
+        let (uniform, mask, isLaid) = (measure.least, isWhole ? max(varying, 1) : varying, domain.positions != nil)
         let rows = (0..<UInt64.bitWidth).filter { row in mask >> UInt64(row) & 1 == 1 }
         let (width, step) = (domain.width, max(1, (1 << 16) / domain.width))
         try await take(rows.isEmpty ? [read([(uniform, true)])] : [])

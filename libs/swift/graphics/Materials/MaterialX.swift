@@ -267,7 +267,7 @@ extension MaterialBake {
         let isSplit = found.meets(.mixed, .conductor) || found.range(.conductor, lane: 3).upperBound > 0 && isHazy
         let lower: @Sendable (material_texel) -> material_texel = { texel in material_open_pbr(texel, isSplit) }
         let files = library.openPbr.files.filter { file in found.reaches(file.lanes[0].stored) }
-        let reads = files.map { file -> @Sendable (material_texel) -> SIMD4<Float> in { texel in file.lanes(of: texel) } }
+        let reads = files.map { file in file.reading }
         let bounds = try await bounds(of: reads, within: found.measure, lower)
         let maps = zip(files, bounds).map { file, bounds in
             let peak = file.lanes.indices.prefix(3).map { lane in bounds.most[lane] }.max() ?? 0
