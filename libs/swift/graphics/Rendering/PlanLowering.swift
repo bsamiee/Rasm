@@ -92,27 +92,7 @@ private struct PlanTouches {
     }
 }
 
-extension [PlanTouches] {
-    fileprivate var groups: [Range<Int>] {
-        indices.reduce(into: []) { groups, index in
-            switch groups.last {
-            case let group? where self[index].joins(self[group]): groups[groups.endIndex - 1] = group.lowerBound..<(index + 1)
-            default: groups.append(index..<(index + 1))
-            }
-        }
-    }
-
-    fileprivate func uses(in groups: [Range<Int>]) -> [Int: PlanUse] {
-        let touched = groups.enumerated().flatMap { number, steps in steps.flatMap { step in self[step].all.map { touch in (group: number, step: step, touch: touch) } } }
-        return Dictionary(grouping: touched) { entry in Int(entry.touch.number) - 1 }.mapValues { entries in
-            PlanUse(
-                groups: entries[0].group...entries[entries.count - 1].group, usage: entries.reduce(into: []) { usage, entry in usage.formUnion(entry.touch.usage) },
-                isWritten: entries.contains { !$0.touch.access.writes.isEmpty }, needsContent: entries.contains { $0.step == entries[0].step && !$0.touch.access.reads.isEmpty })
-        }
-    }
-}
-
-// --- [ASKING] --------------------------------------------------------------------------
+// --- [ASKING]
 
 @safe struct PlanStorage: ~Copyable {
     private let bytes: UnsafeMutableRawBufferPointer
@@ -139,6 +119,28 @@ extension [PlanTouches] {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension [PlanTouches] {
+    fileprivate var groups: [Range<Int>] {
+        indices.reduce(into: []) { groups, index in
+            switch groups.last {
+            case let group? where self[index].joins(self[group]): groups[groups.endIndex - 1] = group.lowerBound..<(index + 1)
+            default: groups.append(index..<(index + 1))
+            }
+        }
+    }
+
+    fileprivate func uses(in groups: [Range<Int>]) -> [Int: PlanUse] {
+        let touched = groups.enumerated().flatMap { number, steps in steps.flatMap { step in self[step].all.map { touch in (group: number, step: step, touch: touch) } } }
+        return Dictionary(grouping: touched) { entry in Int(entry.touch.number) - 1 }.mapValues { entries in
+            PlanUse(
+                groups: entries[0].group...entries[entries.count - 1].group, usage: entries.reduce(into: []) { usage, entry in usage.formUnion(entry.touch.usage) },
+                isWritten: entries.contains { !$0.touch.access.writes.isEmpty }, needsContent: entries.contains { $0.step == entries[0].step && !$0.touch.access.reads.isEmpty })
+        }
+    }
+}
+
 extension RenderingError {
     package init(_ refusal: scheduling_refusal) {
         let (limits, value, row) = unsafe (refusal.least...refusal.most, refusal.value, refusal.row)
@@ -150,7 +152,7 @@ extension RenderingError {
     }
 }
 
-// --- [LOWERING] ------------------------------------------------------------------------
+// --- [LOWERING]
 
 extension PassGraph {
     @discardableResult public mutating func encode(_ plan: Pass.Plan) throws(RenderingError) -> Pass.Plan.Results {
@@ -377,7 +379,7 @@ extension TransientPool {
     }
 }
 
-// --- [DECODING] ------------------------------------------------------------------------
+// --- [DECODING]
 
 @unsafe private func listed<Item>(_ first: UnsafePointer<Item>?, _ count: Int) -> [Item] { unsafe Array(UnsafeBufferPointer(start: first, count: first == nil ? 0 : count)) }
 

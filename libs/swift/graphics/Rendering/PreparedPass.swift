@@ -180,15 +180,6 @@ struct PreparedPass: Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-private func library(_ source: Pass.Library?, holding function: String, _ load: (Pass.Library?) throws(RenderingError) -> PipelineLibrary) throws(RenderingError) -> PipelineLibrary {
-    let stated = try load(source)
-    return stated.holds(function) ? stated : try load(.rendering)
-}
-
-// --- [COMPUTE]
-
 extension ComputeCommand {
     fileprivate static func dispatch(
         _ pipeline: any MTLComputePipelineState, arguments: [Pass.Binding: Pass.Argument], grid stated: Pass.Grid?, device: any MTLDevice, allowsSpare: Bool
@@ -211,6 +202,45 @@ extension ComputeCommand {
         return .dispatch(pipeline, bound, grid: grid, group: try grid.threadsPerThreadgroup(of: pipeline), indirect: indirect)
     }
 }
+
+extension RenderCommand {
+    fileprivate init(_ command: Pass.RenderCommand, attachments: RenderAttachments, device: any MTLDevice, load: (Pass.Library?) throws(RenderingError) -> PipelineLibrary) throws(RenderingError) {
+        try attachments.validate(command.state)
+        let pipeline: any MTLRenderPipelineState =
+            switch command.shader {
+            case .request(let request, let source): try library(source, holding: request.functions[0], load).prepared(request.drawing(into: attachments))
+            case .compiled(let pipeline): pipeline
+            }
+        try RenderingError.require(pipeline.device === device && command.state.depthStencil.map { $0.device === device } ?? true, .sameDevice)
+        let (groups, fetched): ((mesh: MTLSize, object: MTLSize), [PassResourceUsage]) =
+            switch command.invocation {
+            case .draw(let draw): ((.one, .one), try draw.usages())
+            case .tile: ((.one, .one), [])
+            case .mesh(let grid, let mesh, let object): try grid.launch(on: pipeline, mesh: mesh, object: object)
+            }
+        let reflected = try command.invocation.stages.map { stage throws(RenderingError) in (stage: stage, bindings: try pipeline.reflection.bindings { stage.bindings(in: $0) }) }
+        try command.sharedArguments.validate(in: reflected.flatMap(\.bindings), allowsSpare: command.allowsSpareArguments)
+        let arguments = try reflected.map { stage, bindings throws(RenderingError) in
+            let bound = try ReflectedArguments(
+                bindings, arguments: command.stageArguments[stage] ?? [:], stages: stage.stages.hazards, device: device, shared: command.sharedArguments, allowsSpare: command.allowsSpareArguments)
+            return (stage: stage, bindings: bound)
+        }
+        let bound = arguments.flatMap(\.bindings.usages)
+        try PassResourceUsage.validateTextureBindings(bound)
+        try RenderingError.require(!StorageIdentity.overlaps(attachments.usages.flatMap(\.storageRegions), bound.flatMap(\.storageRegions)), .disjointStorage)
+        self.init(pipeline: pipeline, state: command.state, invocation: command.invocation, groups: groups, arguments: arguments, usages: fetched + bound)
+        try objectMemory.fit(in: device)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+private func library(_ source: Pass.Library?, holding function: String, _ load: (Pass.Library?) throws(RenderingError) -> PipelineLibrary) throws(RenderingError) -> PipelineLibrary {
+    let stated = try load(source)
+    return stated.holds(function) ? stated : try load(.rendering)
+}
+
+// --- [COMPUTE]
 
 extension ReflectedArguments {
     fileprivate var outputGrid: Pass.Grid? {
@@ -281,36 +311,6 @@ extension Pass.Grid {
 }
 
 // --- [RENDER]
-
-extension RenderCommand {
-    fileprivate init(_ command: Pass.RenderCommand, attachments: RenderAttachments, device: any MTLDevice, load: (Pass.Library?) throws(RenderingError) -> PipelineLibrary) throws(RenderingError) {
-        try attachments.validate(command.state)
-        let pipeline: any MTLRenderPipelineState =
-            switch command.shader {
-            case .request(let request, let source): try library(source, holding: request.functions[0], load).prepared(request.drawing(into: attachments))
-            case .compiled(let pipeline): pipeline
-            }
-        try RenderingError.require(pipeline.device === device && command.state.depthStencil.map { $0.device === device } ?? true, .sameDevice)
-        let (groups, fetched): ((mesh: MTLSize, object: MTLSize), [PassResourceUsage]) =
-            switch command.invocation {
-            case .draw(let draw): ((.one, .one), try draw.usages())
-            case .tile: ((.one, .one), [])
-            case .mesh(let grid, let mesh, let object): try grid.launch(on: pipeline, mesh: mesh, object: object)
-            }
-        let reflected = try command.invocation.stages.map { stage throws(RenderingError) in (stage: stage, bindings: try pipeline.reflection.bindings { stage.bindings(in: $0) }) }
-        try command.sharedArguments.validate(in: reflected.flatMap(\.bindings), allowsSpare: command.allowsSpareArguments)
-        let arguments = try reflected.map { stage, bindings throws(RenderingError) in
-            let bound = try ReflectedArguments(
-                bindings, arguments: command.stageArguments[stage] ?? [:], stages: stage.stages.hazards, device: device, shared: command.sharedArguments, allowsSpare: command.allowsSpareArguments)
-            return (stage: stage, bindings: bound)
-        }
-        let bound = arguments.flatMap(\.bindings.usages)
-        try PassResourceUsage.validateTextureBindings(bound)
-        try RenderingError.require(!StorageIdentity.overlaps(attachments.usages.flatMap(\.storageRegions), bound.flatMap(\.storageRegions)), .disjointStorage)
-        self.init(pipeline: pipeline, state: command.state, invocation: command.invocation, groups: groups, arguments: arguments, usages: fetched + bound)
-        try objectMemory.fit(in: device)
-    }
-}
 
 extension RenderRequest {
     fileprivate func drawing(into target: RenderAttachments) -> Self {
