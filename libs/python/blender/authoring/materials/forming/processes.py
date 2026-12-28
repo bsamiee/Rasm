@@ -299,9 +299,11 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
         """Moves the body and what lies on it by random relief."""
         return self.raised(relief.at(place, seed, octaves=octaves), relief.wavelength, deviation=relief.height)
 
-    def mottled(self, variation: Variation, place: Expr, seed: Input[float], /) -> Self:
-        """The same surface with its tone changing from place to place, through every layer."""
-        return self.toned(variation.at(place, seed))
+    def surface_tone(self, variation: Variation, place: Expr, seed: Input[float], relief: Expr, /) -> Self:
+        """Exposed grains pale and recesses retain color. Mixing varies independently at one eighth strength."""
+        rim = self.arris(variation.wavelength) * math("SIGN", self.edge_distance * -1.0)
+        form = relief + rim - self.pores * self.moisture
+        return self.toned(variation.amount * math("TANH", form + math("DIVIDE", variation.at(place, seed), variation.amount) * 0.125))
 
     def coated(self, layer: Layer, /) -> Self:
         """Adds a film or skin that keeps the relief beneath it, the deepest of three earlier layers joining the body."""

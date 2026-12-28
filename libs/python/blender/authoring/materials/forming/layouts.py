@@ -247,7 +247,7 @@ class Pointing(Process, frozen=True, kw_only=True):
         feathered = positive(held.edge_distance * -1.0) * joint.feather
         fallen = self.missing.over(held.site, seed) * profile(held.edge_distance, (0.0, self.reach * 0.2))
         flat = msgspec.structs.replace(
-            held.made(mortar.color, mortar.solid).mottled(mortar.mottle, held.site, seed + 3.0),
+            held.made(mortar.color, mortar.solid),
             stock=held.site + combine_xyz(7.0, 3.0, 5.0),
             element=combine_xyz(0.0, 0.0, -1.0),
             part=number(0.0),
@@ -263,7 +263,8 @@ class Pointing(Process, frozen=True, kw_only=True):
         struck = mortar.relief.at(held.site, seed + 5.0) * loosened - fallen * self.cavity - dragged * self.tooling * (sand.size * 0.25)
         cover, rise, shade = sand.cover(flat.stock, seed, sand.size * 0.15)
         bedded = msgspec.structs.replace(flat, body=Substance.of(mix(shade, mortar.dark, mortar.pale), 0.6).over(flat.body, cover))
-        return bedded.raised(struck, 0.01, deviation=mortar.relief.height).raised(rise * loosened, sand.size, deviation=sand.size * 0.08)
+        toned = bedded.surface_tone(mortar.mottle, held.site, seed + 3.0, math("DIVIDE", struck, mortar.relief.height))
+        return toned.raised(struck, mortar.relief.wavelength, deviation=mortar.relief.height).raised(rise * loosened, sand.size, deviation=sand.size * 0.08)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

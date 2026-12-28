@@ -57,10 +57,10 @@ typedef struct SUBJECT(relief) material_skin {
 typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_matrix {
     material_constituent body MEANING("Fines and binder once set and dry. Where none is stated there is no matrix and the surface beneath stays");
     material_skin skin MEANING("What the making of its face left over it, which wear opens from the crests down");
-    float mottle PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of tone between places") USUAL(0.0F, 0.3F);
-    float patch PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between those places, 0 for one tone") USUAL(0.01F, 1.5F);
-    float mottle_hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Hurst exponent of that tone, 1 for soft clouds and 0.2 for a ragged marbling") USUAL(0.2F, 1.0F);
-    float speckle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of tone between grains") USUAL(0.0F, 0.25F) COLOR_SPREAD;
+    float mottle PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Maximum natural log contrast of exposed and recessed material") USUAL(0.0F, 0.3F);
+    float patch PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Scale of independent mixing variation, 0 leaves tone to the relief") USUAL(0.01F, 1.5F);
+    float mottle_hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Hurst exponent of the independent variation in mixing") USUAL(0.2F, 1.0F);
+    float speckle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Natural log contrast of raised and sunken grains") USUAL(0.0F, 0.25F) COLOR_SPREAD;
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance between the coarsest grains, clods or rises of a broken face, 0 for a smooth one") USUAL(0.0002F, 0.03F);
     float relief PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of height over them where nothing smoothed it") USUAL(0.0F, 0.005F);
     float hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Hurst exponent of that height down to 0.1 mm, where the roughness takes over, 1 for smooth swells and 0.5 for a crumbled break")
@@ -92,20 +92,20 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
 [[gnu::always_inline]] inline auto material_matrix::formed(const Surface_state& held, const Matrix_face& face) const -> Particle_bed {
     return by_reference([&]() __attribute__((always_inline)) -> Particle_bed {
         constexpr float steadiness = 3.0F;
-        constexpr uint speckles = 4U;
         const Surface_location at = held.stock;
         const auto set = [&]() __attribute__((always_inline)) -> Particle_bed {
             const bool closed = skin.thickness > 0.0F;
             const Dual<2> depth = face.lost + max(held.surroundings.worn, 0.0F) + held.unit.break_depth.field();
-            const Relief_bands<> bands = pitch > 0.0F && (closed || relief > 0.0F) ? self_affine(at, float3(pitch), hurst, branch(seed, 1U), finest_relief, face.diameter) : Relief_bands<>{};
+            const Relief_bands<> bands = pitch > 0.0F && (closed || relief > 0.0F || speckle > 0.0F) ? self_affine(at, float3(pitch), hurst, branch(seed, 1U), finest_relief, face.diameter) : Relief_bands<>{};
             const Dual<2> margin = closed ? (2.0F * (face.pressed - depth / skin.thickness) - 1.0F) * steadiness - bands.height : Dual<2>();
             const Dual<2> covered = closed ? positive_share(margin, 1.0F) : Dual<2>();
 
-            const auto speckled = [&] { return uneven(rough<speckles>(at, float3(pitch), hurst, branch(seed, 6U)), speckle * face.openness.value).value; };
-            const float place_tone = mottle * patch > 0.0F ? uneven(rough(at, float3(patch), mottle_hurst, branch(seed, 2U)), mottle).value : 1.0F;
+            const float variation = mottle * patch > 0.0F ? rough(at, float3(patch), mottle_hurst, branch(seed, 2U)).value : 0.0F;
+            const float level = relief > 0.0F ? bands.height.value * face.standing.value * (1.0F - covered.value * skin.leveling) : 0.0F;
+            const float tone = surface_tone(held, pitch, level - face.bubbles.value, mottle, variation);
             const auto even = body.surface();
-            const float3 host = tinted(even.base.rgb, float3(place_tone));
-            const float3 bare = speckle * pitch > 0.0F ? tinted(host, float3(speckled())) : host;
+            const float3 host = tinted(even.base.rgb, float3(tone));
+            const float3 bare = speckle * pitch > 0.0F ? tinted(host, float3(metal::exp(speckle * face.openness.value * bands.height.value))) : host;
             const bool turned = covered.value > 0.0F && metal::any(float3(skin.tint) > 0.0F);
             const float3 shown = turned ? metal::mix(bare, tinted(bare, metal::max(float3(skin.tint), FLT_MIN)), covered.value) : bare;
             const auto dry = with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(

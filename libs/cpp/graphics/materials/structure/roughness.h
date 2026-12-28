@@ -119,7 +119,7 @@ static inline auto surface_tone(const Surface_state& held, const float reach, co
         const float exposed = metal::max(held.wear, metal::max(held.unit.broken.value, rim * float(edge >= 0.0F)));
         const float retained = metal::max(held.opened().value * metal::saturate(held.pore_depth.value / radius), 1.0F - around.visibility.value * held.local_visibility);
         const float form = relief + (around.narrowest > 0.0F ? bend() : 0.0F) + exposed - retained - float(edge < 0.0F) * rim;
-        return metal::exp(contrast * metal::tanh(form + 0.125F * variation));
+        return metal::exp(contrast * metal::precise::tanh(form + 0.125F * variation));
     };
     return contrast > 0.0F ? toned() : 1.0F;
 }

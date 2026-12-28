@@ -33,7 +33,9 @@ class Matrix(Process, frozen=True, kw_only=True):
     def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Replaces the substance and keeps the place, the pieces and the relief."""
         body = held.made(mix(self.clouds.over(held.stock, seed + 3.0), self.color, self.cloud_color), self.solid)
-        return body.mottled(self.mottle, held.stock, seed + 1.0).roughened(self.relief, held.stock, seed + 2.0)
+        rise = self.relief.at(held.stock, seed + 2.0)
+        toned = body.surface_tone(self.mottle, held.stock, seed + 1.0, math("DIVIDE", rise, self.relief.height))
+        return toned.raised(rise, self.relief.wavelength, deviation=self.relief.height)
 
 
 class Spots(Process, frozen=True, kw_only=True):
@@ -90,7 +92,7 @@ class Aggregate(Process, frozen=True, kw_only=True):
 
         paste = held.carved(depth)
         socket = paste.raised(dome * (self.size * -0.25), self.size)
-        rock = paste.raised(dome * wash, self.size, deviation=self.recess * 0.2).made(mix(shade, self.dark, self.pale), self.solid).mottled(self.figure, section, seed + 5.0)
+        rock = paste.raised(dome * wash, self.size, deviation=self.recess * 0.2).made(mix(shade, self.dark, self.pale), self.solid).surface_tone(self.figure, section, seed + 5.0, dome)
         return paste.joined(socket, bared * fallen).joined(msgspec.structs.replace(rock, plane=held.plane - self.cut), bared * (1.0 - fallen))
 
 

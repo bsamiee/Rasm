@@ -126,7 +126,7 @@ Roughness that includes hidden relief ([resolved roughness](../../libs/cpp/graph
 |  [05]   | Identical chips, holes and dots | One size and shape per cell      | Power-law sizes, facets, clusters, rare extremes, overlaps       |
 |  [06]   | Independent maps                | Separate noise per channel       | One event in every channel: rust is lower, rougher and darker    |
 |  [07]   | Visible tiling                  | One frequency and a fixed period | Metric domain, or stochastic tiling that keeps the histogram     |
-|  [08]   | Straight, computer-drawn edges  | Analytic outline alone           | Tolerance per unit, wander, arris wear, crumbling at the grain   |
+|  [08]   | Straight, computer-drawn edges  | Analytic outline alone           | End rise and lippage in meters, one bow, arris wear and chips   |
 |  [09]   | Soft, melted detail             | Blurred masks and low octaves    | Crisp veins and arrises, softened by the pixel's footprint alone |
 |  [10]   | Embossed or exaggerated look    | Height and contrast guessed      | Relief in meters, tone within the spread of measured samples     |
 
@@ -139,6 +139,10 @@ Roughness that includes hidden relief ([resolved roughness](../../libs/cpp/graph
 - Define presets beside their record in JSON. Use `base` for inherited values and reference measured constants unchanged
 - Name a material for its substance and a preset for its variety, such as Calacatta or Nero Marquina for `marble`
 - Keep defaults where a caller constructs the record, never inside the evaluation
+
+Each course departs from its own line across the bed joint. [Unit tolerances](../../libs/cpp/graphics/materials/layouts/units.h) set maximum center-to-end rise and lippage in meters. The available joint limits both. Bow peaks at midspan. A deliberate lap remains an angle.
+
+[Surface tone](../../libs/cpp/graphics/materials/structure/roughness.h) takes a radius in meters and signed relief in standard deviations. Curvature, open pores, wear and distance to the edge change the log albedo within ±contrast. Independent mixing contributes at one eighth strength. Supply the current grain height even before a survey has measured curvature.
 
 ## [08]-[ORNAMENT]
 
