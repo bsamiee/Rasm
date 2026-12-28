@@ -134,10 +134,10 @@ extension LayerBody {
         let shared = surface?.lighting == nil ? context.lighting : nil
         let lit = (surface?.lighting ?? shared ?? LayerLighting()).records(in: frame, from: shared == nil ? .zero : frame.bounds.origin)
         let edge = outline.edge(in: frame)
-        let (body, tile) = unsafe drawn.body(around: edge, covering: outline.liesOverPart ? edge.widest(in: frame) : frame, in: frame, lit: lit.light)
+        let body = unsafe drawn.body(around: edge, covering: outline.liesOverPart ? edge.widest(in: frame) : frame, in: frame, lit: lit.light)
         let rows = LayerRows(edge: edge, styled: styles.lowered(in: context), lamps: lit.lamps, front: drawn.front.ribs.corners, back: drawn.back.ribs.corners, rim: drawn.profile.drawn)
         let stored = rows.styled.colors.map { color in SIMD4<Float16>(EffectDraw.stored(color, in: context, for: format)) }
-        return unsafe (rows.held.layer(body.held, tile: tile, colors: stored, by: arena), rows.styled.colors, body.refusals + rows.refusals)
+        return unsafe (rows.held.layer(body.held, tile: drawn.material.cells, colors: stored, by: arena), rows.styled.colors, body.refusals + rows.refusals)
     }
 }
 

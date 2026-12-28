@@ -46,6 +46,7 @@
 #define WORD(meaning) DESCRIBED(meaning, "word", meaning)
 #define COUNTS(list) ANNOTATED("counts", list)
 #define RECORD(type) ANNOTATED("record", #type)
+#define STATED_BY(record, member) ANNOTATED("stated_by", #record, #member)
 #define SUPPLIED(meaning) DESCRIBED(meaning, "supplied", meaning)
 #define SLOT(kind) ANNOTATED("slot", #kind)
 #define UCUM(code) ANNOTATED("ucum", code)

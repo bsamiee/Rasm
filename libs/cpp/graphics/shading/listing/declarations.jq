@@ -79,7 +79,9 @@ def scalars($records; $enumerations): ($enumerations.parameter_scalar.cases | ma
         + ($records | with_entries(select(.key | test("^(packed|simd)_")) | .value.fields[0].type as $lane
         | select($types[$lane // ""] != null and all(.value.fields[]; .type == $lane and .pointer == 0 and .count == null)) | .value |= ($types[$lane] + {lanes: (.fields | length)})));
 
-def declarations($included; $files; $homes): enumerations as $enumerations | records as $records | {
+def declarations($included; $files; $homes): records as $records
+    | def stated: (.stated_by as [$record, $member] | first($records[$record // ""].fields[]? | select(.name == $member).notes) // {}) + .;
+    (enumerations | map_values(.cases[].notes |= stated)) as $enumerations | {
     included: ($included | paths), files: ($files | paths), homes: ($homes | paths | map(capture("^(?<path>.*?):(?<line>\\d+):.*\\} ?(?<type>\\w+)") | {key: .type, value: {path, line: (.line | tonumber)}}) | from_entries),
     $records, $enumerations, kinds: kinds($enumerations), scalars: scalars($records; $enumerations), constants: constants, functions: functions, operations: [declared("FunctionDecl")[].name]
 };

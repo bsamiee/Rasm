@@ -69,13 +69,12 @@ extension LayerSurface {
             backing: LayerBacking(thickness: 0), content: content, lighting: .falling(.one, from: .distant(toward: SIMD3(0, 0, 1), radius: .degrees(1))))
     }
 
-    @unsafe internal func body(around edge: LayerEdge, covering own: EffectFrame, in frame: EffectFrame, lit light: effect_layer_light) -> (record: effect_layer_body, tile: Data) {
-        let (backing, frosted) = backing.record(under: material.surface.ior, in: own)
-        let worn = material.drawn(in: frame.context, frosted: frosted)
-        let record = unsafe effect_layer_body(
-            material: worn.surface, backing: backing, light: light, outline: profile.record(of: edge, in: frame, sized: own), front: front.record(in: own), back: back.record(in: own),
-            glints: material.glints, content: content, regions: 0, styles: 0, lines: 0, lean: tilt.slope(in: frame), tile: 0, rise: worn.steepest)
-        return unsafe (record, worn.tile)
+    @unsafe internal func body(around edge: LayerEdge, covering own: EffectFrame, in frame: EffectFrame, lit light: effect_layer_light) -> effect_layer_body {
+        let paint = material.color?.sRGB(in: frame.context) ?? .zero
+        return unsafe effect_layer_body(
+            material: material.surface, backing: backing.record(in: own), light: light, outline: profile.record(of: edge, in: frame, sized: own), front: front.record(in: own),
+            back: back.record(in: own), paint: packed_float3(x: paint.x, y: paint.y, z: paint.z), painted: paint.w * material.colorShare, glints: material.glints, content: content, regions: 0,
+            styles: 0, lines: 0, lean: tilt.slope(in: frame), tile: 0)
     }
 }
 
@@ -117,12 +116,9 @@ extension LayerPosition {
 }
 
 extension LayerBacking {
-    fileprivate func record(under index: Float, in frame: EffectFrame) -> (backing: effect_layer_backing, roughness: Float) {
-        let (thick, away, bend) = (frame.points(thickness), frame.points(distance), max(index, 1))
-        let frosted = effect_layer_roughness(Float(max(frame.points(frost), 0)), Float(hypot(thick / Double(bend) + away, away)), bend, 1)
-        let record = effect_layer_backing(
-            thickness: Float(thick), distance: Float(away), roughness: max(frosted, roughness), saturation: saturation, brightness: brightness, opacity: opacity, legibility: legibility,
-            contrast: contrast.ends)
-        return (record, frosted)
+    fileprivate func record(in frame: EffectFrame) -> effect_layer_backing {
+        effect_layer_backing(
+            thickness: Float(frame.points(thickness)), distance: Float(frame.points(distance)), frost: Float(frame.points(frost)), roughness: roughness, saturation: saturation,
+            brightness: brightness, opacity: opacity, legibility: legibility, contrast: contrast.ends)
     }
 }

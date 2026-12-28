@@ -46,6 +46,7 @@ typedef struct SUBJECT(light) effect_layer_light {
 typedef struct SUBJECT(light) effect_layer_backing {
     float thickness PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points between the back and the face, before its rim, dome and figures") USUAL(0.0F, 64.0F);
     float distance PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points of air from the back to what lies behind") USUAL(0.0F, 64.0F);
+    float frost PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points around its place from which a frosted body gathers what passes, whatever smoother face it states") USUAL(0.0F, 32.0F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the back, beside the one the material states for the front") USUAL(0.0F, 0.6F);
     float saturation PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the color of what passes") USUAL(0.0F, 2.0F);
     float brightness PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the light of what passes") USUAL(0.5F, 1.5F);
@@ -61,6 +62,8 @@ typedef struct SUBJECT(light) effect_layer_body {
     effect_layer_outline outline;
     effect_layer_face front;
     effect_layer_face back MEANING("Figures of the back, raised away from the viewer");
+    packed_float3 paint MEANING("Color laid into what the body gives back, mirrors and passes, linear Rec.709");
+    float painted PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that color");
     packed_float2 glints MEANING("Facets on a square point that can flash alone, and the perceptual roughness of each");
     effect_layer_content content
         MEANING("What the picture of the layer is: light from beneath, the color of the body, or light it gives off. Where a coloring picture is clear, the material keeps its own color");
@@ -69,7 +72,6 @@ typedef struct SUBJECT(light) effect_layer_body {
     uint32_t lines MEANING("effect_layer_line rows after the styles, before the lamps. The knots of the styles follow the lamps");
     packed_float2 lean MEANING("Slope the whole sheet leans by, right and down, as a card turned in the hand") USUAL(-0.5F, 0.5F);
     uint32_t tile MEANING("Place of the metal_surface_tile behind all other rows, in bytes from the first row, counted from 1. 0 for an even material");
-    float rise MEANING("Greatest slope in that tile, by which the host knows how far it bends the view");
 } effect_layer_body;
 
 typedef struct effect_layer_styles {
@@ -77,12 +79,20 @@ typedef struct effect_layer_styles {
 } effect_layer_styles;
 
 static_assert(sizeof(effect_layer_light) == 80U && alignof(effect_layer_light) == 4U);
-static_assert(sizeof(effect_layer_backing) == 36U && alignof(effect_layer_backing) == 4U);
+static_assert(sizeof(effect_layer_backing) == 40U && alignof(effect_layer_backing) == 4U);
 static_assert(alignof(effect_layer_body) == 16U && __builtin_offsetof(effect_layer_body, light) == sizeof(metal_surface_properties) + sizeof(effect_layer_backing));
-static_assert(__builtin_offsetof(effect_layer_body, glints) == __builtin_offsetof(effect_layer_body, front) + 2U * sizeof(effect_layer_face)
+static_assert(__builtin_offsetof(effect_layer_body, paint) == __builtin_offsetof(effect_layer_body, front) + 2U * sizeof(effect_layer_face)
               && __builtin_offsetof(effect_layer_body, lines) == __builtin_offsetof(effect_layer_body, glints) + 20U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("Perceptual roughness both faces of a body of this index need to gather light as far as its frost states") static inline float effect_layer_frosted(
+    const effect_layer_backing backing, const float index) {
+    const float way = backing.thickness / index + backing.distance;
+    const float reach = effect_layer_face_spread * (index - 1.0F) * __builtin_sqrtf(way * way + backing.distance * backing.distance);
+    const float alpha = reach > 0.0F ? 0.5F * backing.frost / reach : 0.0F;
+    return __builtin_sqrtf(alpha < 1.0F ? alpha : 1.0F);
+}
 
 #ifndef __METAL_VERSION__
 
@@ -95,12 +105,6 @@ static inline metal_surface_properties effect_layer_material(const metal_surface
     placed.subsurface_radius.y *= points;
     placed.subsurface_radius.z *= points;
     return placed;
-}
-
-static inline float effect_layer_roughness(const float radius, const float distance, const float index, const float faces) {
-    const float reach = effect_layer_face_spread * distance * (index - 1.0F) * __builtin_sqrtf(faces);
-    const float alpha = reach > 0.0F ? 0.5F * radius / reach : 0.0F;
-    return __builtin_sqrtf(alpha < 1.0F ? alpha : 1.0F);
 }
 
 MEANING("Whether what lies under a body is seen through it") static inline bool effect_layer_passes(const metal_surface_properties material, const effect_layer_content content) {
@@ -236,16 +240,22 @@ template <typename Content>
     const float3 toward(0.0F, 0.0F, 1.0F);
     const shading::Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), toward};
     const float smoothed = metal::sqrt(plain);
-    const auto backing = with<&effect_layer_backing::distance, &effect_layer_backing::roughness>(body.backing, plain * body.backing.distance, smoothed * body.backing.roughness);
-    const auto placed = with<&metal_surface_properties::thickness, &metal_surface_properties::thin_wall, &metal_surface_properties::roughness>(worn, form.depth(), 1.0F, smoothed * worn.roughness);
-    const auto painted = [&](const float4 color) { return float4(metal::mix(color.rgb, own.rgb, own.a), color.a); };
+    const float frosted = effect_layer_frosted(body.backing, body.material.ior);
+    const auto backing = with<&effect_layer_backing::distance, &effect_layer_backing::roughness>(body.backing, plain * body.backing.distance, smoothed * metal::max(body.backing.roughness, frosted));
+    const auto painted = [](const metal_surface_properties under, const float4 paint) __attribute__((always_inline)) {
+        const auto laid = [&](const float4 color) { return float4(metal::mix(color.rgb, paint.rgb, paint.a), color.a); };
+        return with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::transmission>(
+            under, laid(under.base), laid(under.conductor), laid(under.transmission));
+    };
+    const auto placed = painted(with<&metal_surface_properties::thickness, &metal_surface_properties::thin_wall, &metal_surface_properties::roughness>(
+                                    worn, form.depth(), 1.0F, smoothed * metal::max(worn.roughness, frosted)),
+        float4(body.paint, body.painted));
     const auto pictured = [&]() -> metal_surface_properties {
         switch (body.content) {
         case effect_layer_content_beneath:
             return placed;
         case effect_layer_content_color:
-            return with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::transmission>(
-                placed, painted(placed.base), painted(placed.conductor), painted(placed.transmission));
+            return painted(placed, own);
         case effect_layer_content_emission:
             return with<&metal_surface_properties::emission>(placed, float4(own.a * own.rgb, placed.emission.a));
         }
