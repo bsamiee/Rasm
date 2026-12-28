@@ -49,8 +49,8 @@ auto box_mesh(const ON_BoundingBox& box) -> std::unique_ptr<ON_Mesh> {
 auto combine(const ON_BoundingBox& lower, const ON_BoundingBox& upper, rhino_mesh_boolean_kind kind, rhino_cancellation cancellation = {}) -> Boolean_answer {
     const auto lower_mesh = box_mesh(lower);
     const auto upper_mesh = box_mesh(upper);
-    const void* const first = lower_mesh.get();
-    const void* const second = upper_mesh.get();
+    const ON_Geometry* const first = lower_mesh.get();
+    const ON_Geometry* const second = upper_mesh.get();
     const rhino_mesh_boolean request{
         .first = &first,
         .first_count = 1U,

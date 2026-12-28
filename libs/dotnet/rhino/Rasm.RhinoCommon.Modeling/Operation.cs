@@ -47,7 +47,7 @@ public abstract record GeometryEdit<T> : ISingleOperation<T, T> where T : Geomet
     private protected static unsafe Step<T> Fitted<TSource>(Tolerances tolerances, rhino_fit_kind kind, Func<T, IO<TSource>> input) where TSource : T
         => Step.Then<T>(staged => input(staged).Bind(source => IO.lift(() => {
             Fin<T> result = Native.Geometry<T>(kind, made => ModelingNative.rhino_fit_create(
-                (void*)Interop.NativeGeometryConstPointer(source), kind, tolerances.Absolute, (void**)made), source);
+                (ON_Geometry*)Interop.NativeGeometryConstPointer(source), kind, tolerances.Absolute, (ON_Geometry**)made), source);
             return kind is rhino_fit_kind.straighten ? result.Found.Map(fit => fit.IfNone(staged)) : result;
         })).Bracket());
 }

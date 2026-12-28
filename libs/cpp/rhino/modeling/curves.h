@@ -7,6 +7,7 @@
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -28,7 +29,7 @@ typedef struct rhino_height {
 } rhino_height;
 
 typedef struct rhino_curve_offset {
-    const void* surface;
+    const ON_Geometry* surface;
     const rhino_height* _Nullable heights;
     size_t height_count;
     double tolerance;
@@ -72,7 +73,7 @@ typedef enum rhino_overlap_mode : uint32_t { rhino_overlap_mode_whole_curves, rh
 typedef struct rhino_overlap {
     rhino_plane plane;
     double tolerance;
-    const void* _Nonnull const* _Nullable locked;
+    const ON_Geometry* _Nonnull const* _Nullable locked;
     size_t locked_count;
     rhino_overlap_mode mode;
     bool locked_alone;
@@ -115,16 +116,16 @@ typedef struct rhino_surface_sample {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_curve_offset_normal(const void* curve, const rhino_curve_offset* offset, rhino_curve_offset_report* report, void* _Nullable* _Nonnull result);
+[[gnu::nothrow]] rhino_status rhino_curve_offset_normal(const ON_Geometry* curve, const rhino_curve_offset* offset, rhino_curve_offset_report* report, ON_Geometry* _Nullable* _Nonnull result);
 
-[[gnu::nothrow]] rhino_status rhino_curve_symmetrize(const void* curve, const rhino_curve_symmetry* symmetry, void* _Nullable* _Nonnull result);
+[[gnu::nothrow]] rhino_status rhino_curve_symmetrize(const ON_Geometry* curve, const rhino_curve_symmetry* symmetry, ON_Geometry* _Nullable* _Nonnull result);
 
-[[gnu::nothrow]] rhino_status rhino_curve_symmetries_read(const void* curve, double tolerance, double angle_tolerance_radians, rhino_rows planes);
+[[gnu::nothrow]] rhino_status rhino_curve_symmetries_read(const ON_Geometry* curve, double tolerance, double angle_tolerance_radians, rhino_rows planes);
 
-[[gnu::nothrow]] rhino_status rhino_overlaps_read(const void* _Nonnull const* _Nullable geometries, size_t count, const rhino_overlap* options, rhino_rows fates);
+[[gnu::nothrow]] rhino_status rhino_overlaps_read(const ON_Geometry* _Nonnull const* _Nullable geometries, size_t count, const rhino_overlap* options, rhino_rows fates);
 
 [[gnu::nothrow]] rhino_status rhino_surface_curve_solve(
-    const void* surface, const rhino_surface_node* _Nullable nodes, size_t count, const rhino_surface_curve_options* options, rhino_rows samples, void* _Nullable* _Nullable curve);
+    const ON_Geometry* surface, const rhino_surface_node* _Nullable nodes, size_t count, const rhino_surface_curve_options* options, rhino_rows samples, ON_Geometry* _Nullable* _Nullable curve);
 
 #pragma clang assume_nonnull end
 

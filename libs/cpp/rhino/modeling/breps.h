@@ -6,6 +6,7 @@
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -109,7 +110,7 @@ typedef enum rhino_bend_constraint_kind : uint32_t {
 typedef struct rhino_bend_constraint {
     rhino_bend_constraint_kind kind;
     int32_t trim_or_side;
-    const void* _Nullable geometry;
+    const ON_Geometry* _Nullable geometry;
     rhino_vector2d uv;
     rhino_point point;
 } rhino_bend_constraint;
@@ -126,7 +127,7 @@ typedef struct rhino_face_bend {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_edge_chain_evaluate(const void* brep,
+[[gnu::nothrow]] rhino_status rhino_edge_chain_evaluate(const ON_Geometry* brep,
     const rhino_edge_chain_link* _Nullable chain,
     size_t link_count,
     rhino_tangent_direction direction,
@@ -135,9 +136,9 @@ typedef struct rhino_face_bend {
     rhino_rows samples,
     rhino_edge_chain_refusal* refusal);
 
-[[gnu::nothrow]] rhino_status rhino_brep_edit_apply(const void* brep, const rhino_brep_edit* edit, void* _Nullable* _Nonnull result, bool* _Nullable complete);
+[[gnu::nothrow]] rhino_status rhino_brep_edit_apply(const ON_Geometry* brep, const rhino_brep_edit* edit, ON_Geometry* _Nullable* _Nonnull result, bool* _Nullable complete);
 
-[[gnu::nothrow]] rhino_status rhino_brep_face_bend(const void* brep, const rhino_face_bend* bend, void* _Nullable* _Nonnull surface, int32_t* refused);
+[[gnu::nothrow]] rhino_status rhino_brep_face_bend(const ON_Geometry* brep, const rhino_face_bend* bend, ON_Geometry* _Nullable* _Nonnull surface, int32_t* refused);
 
 #pragma clang assume_nonnull end
 

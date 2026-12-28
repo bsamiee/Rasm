@@ -7,6 +7,7 @@
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -38,8 +39,8 @@ typedef struct rhino_loft_end {
 } rhino_loft_end;
 
 typedef struct rhino_loft_section {
-    const void* curve;
-    const void* _Nullable brep;
+    const ON_Geometry* curve;
+    const ON_Geometry* _Nullable brep;
     rhino_plane plane;
     double seam;
     int32_t trim;
@@ -130,14 +131,14 @@ typedef struct rhino_surface_crossing {
 
 [[gnu::nothrow]] rhino_status rhino_loft_create(const rhino_loft* loft, const rhino_loft_section* _Nullable sections, size_t count, rhino_rows breps, int32_t* refused);
 
-[[gnu::nothrow]] rhino_status rhino_multi_blend_create(const void* _Nonnull const* _Nullable boundaries, size_t count, const rhino_multi_blend* blend, rhino_rows surfaces);
+[[gnu::nothrow]] rhino_status rhino_multi_blend_create(const ON_Geometry* _Nonnull const* _Nullable boundaries, size_t count, const rhino_multi_blend* blend, rhino_rows surfaces);
 
-[[gnu::nothrow]] rhino_status rhino_fit_create(const void* geometry, rhino_fit_kind kind, double tolerance, void* _Nullable* _Nonnull fit);
+[[gnu::nothrow]] rhino_status rhino_fit_create(const ON_Geometry* geometry, rhino_fit_kind kind, double tolerance, ON_Geometry* _Nullable* _Nonnull fit);
 
 [[gnu::nothrow]] rhino_status rhino_unroll_create(
-    const void* source, const void* _Nonnull const* _Nullable marks, size_t mark_count, double absolute_tolerance, double relative_tolerance, rhino_rows results, int32_t* refused);
+    const ON_Geometry* source, const ON_Geometry* _Nonnull const* _Nullable marks, size_t mark_count, double absolute_tolerance, double relative_tolerance, rhino_rows results, int32_t* refused);
 
-[[gnu::nothrow]] rhino_status rhino_surface_crossings_read(const void* first, const void* second, const rhino_surface_intersection* options, rhino_rows crossings, rhino_rows curves);
+[[gnu::nothrow]] rhino_status rhino_surface_crossings_read(const ON_Geometry* first, const ON_Geometry* second, const rhino_surface_intersection* options, rhino_rows crossings, rhino_rows curves);
 
 #pragma clang assume_nonnull end
 

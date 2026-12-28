@@ -95,7 +95,7 @@ public closed record CurvatureSubject {
     private static unsafe Fin<Seq<Option<SurfaceCurvature>>> Computed(Mesh mesh, bool laplacian)
         => Native.Geometry<Mesh>((mesh.ObjectType, laplacian), made => {
             rhino_mesh_edit edit = new() { kind = rhino_mesh_edit_kind.compute_curvature, data = new() { uses_laplacian = laplacian } };
-            return ModelingNative.rhino_mesh_edit_apply((void*)Interop.NativeGeometryConstPointer(mesh), &edit, (void**)made);
+            return ModelingNative.rhino_mesh_edit_apply((ON_Geometry*)Interop.NativeGeometryConstPointer(mesh), &edit, (ON_Geometry**)made);
         }, mesh).Bind(static copy => {
             using Mesh computed = copy;
             return Principal(computed, negate: true);

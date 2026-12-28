@@ -130,9 +130,9 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
             fixed (nint* first = firsts)
             fixed (nint* second = seconds) {
                 rhino_mesh_boolean request = settings with {
-                    first = (void**)first,
+                    first = (ON_Geometry**)first,
                     first_count = (nuint)firsts.Length,
-                    second = (void**)second,
+                    second = (ON_Geometry**)second,
                     second_count = (nuint)seconds.Length,
                     cancellation = cancellation,
                     progress = progress,

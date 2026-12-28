@@ -69,13 +69,13 @@ public sealed record Duplicates(Plane Plane) : IOperation<Seq<GeometryBase>, Dup
                     rhino_overlap options = new() {
                         plane = Plane,
                         tolerance = tolerances.Absolute,
-                        locked = (void**)held,
+                        locked = (ON_Geometry**)held,
                         locked_count = (nuint)locked.Length,
                         mode = (rhino_overlap_mode)Extent,
                         locked_alone = LockedExclusive,
                         cancellation = cancellation,
                     };
-                    return ModelingNative.rhino_overlaps_read((void**)first, (nuint)pieces.Length, &options, *fates);
+                    return ModelingNative.rhino_overlaps_read((ON_Geometry**)first, (nuint)pieces.Length, &options, *fates);
                 }
             }, objects, Locked), token).BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error);
     }

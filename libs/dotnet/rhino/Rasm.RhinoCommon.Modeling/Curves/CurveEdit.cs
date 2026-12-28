@@ -265,7 +265,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
     private unsafe Step<Curve> Symmetrized(Conditions conditions, Plane plane, double radius, bool rotate)
         => Step.Then<Curve>(curve => curve.Nurbs.Bind(nurbs => IO.lift(() => Native.Geometry<Curve>(this, made => {
             rhino_curve_symmetry symmetry = new() { plane = plane, radius = radius, tolerance = conditions.Tolerances.Absolute, rotate = rotate };
-            return ModelingNative.rhino_curve_symmetrize((void*)Interop.NativeGeometryConstPointer(nurbs), &symmetry, (void**)made);
+            return ModelingNative.rhino_curve_symmetrize((ON_Geometry*)Interop.NativeGeometryConstPointer(nurbs), &symmetry, (ON_Geometry**)made);
         }, nurbs))).Bracket());
 
     private static Seq<double> Joined(Interval domain, Seq<double> interior) => domain.T0.Cons(toSeq(interior.Filter(t => t > domain.T0 && t < domain.T1).Distinct().Order())).Add(domain.T1).Strict();

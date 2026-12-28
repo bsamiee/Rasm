@@ -177,8 +177,8 @@ auto measured(benchmark::State& state, std::invocable auto apply, std::invocable
         origins | std::views::transform([&brick](const ON_3dPoint& origin) { return box_mesh(ON_BoundingBox{origin + 0.5 * brick, origin + 1.5 * brick}); }) | std::ranges::to<std::vector>();
     std::vector<std::unique_ptr<ON_Geometry>> cuts(piece_count);
     const auto cut = [&](std::size_t index) {
-        const void* const solid = bricks[index].get();
-        const void* const opening = openings[index].get();
+        const ON_Geometry* const solid = bricks[index].get();
+        const ON_Geometry* const opening = openings[index].get();
         const rhino_mesh_boolean request{
             .first = &solid,
             .first_count = 1U,

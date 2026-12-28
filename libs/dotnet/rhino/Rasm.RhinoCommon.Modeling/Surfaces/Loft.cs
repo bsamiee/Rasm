@@ -112,8 +112,8 @@ public closed record Loft : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
                Fault.Unless(!row.Curve.Continues || row.Curve.Domain.IsNone, RhinoReason.Unsupported, row.Curve.Domain, row.Index)))
            let rows = order.Between.Map((row, at) => row.Plane.Fold(
                new rhino_loft_section {
-                   curve = (void*)Interop.NativeGeometryConstPointer(curves[at]),
-                   brep = (void*)trims[at].Map(static along => Interop.NativeGeometryConstPointer(along.Brep)).IfNone(nint.Zero),
+                   curve = (ON_Geometry*)Interop.NativeGeometryConstPointer(curves[at]),
+                   brep = (ON_Geometry*)trims[at].Map(static along => Interop.NativeGeometryConstPointer(along.Brep)).IfNone(nint.Zero),
                    trim = Conversions.Unset(trims[at].Map(static along => along.TrimIndex)),
                    seam = Conversions.Unset(row.Curve.Seam.Filter(_ => row.Curve.Continues)),
                    reversed = row.Curve.Continues && row.Curve.Reversed,

@@ -117,7 +117,7 @@ TEST_CASE("A height table that is empty, unordered, unset, or past the path ends
     const Offset_path fixture{ON_Plane::World_xy};
     const auto offset = fixture.offset(stations);
     rhino_curve_offset_report report{};
-    test::expect_geometry_refusal(reason, [&](void*& output) { return rhino_curve_offset_normal(&fixture.path, &offset, &report, &output); });
+    test::expect_geometry_refusal(reason, [&](ON_Geometry*& output) { return rhino_curve_offset_normal(&fixture.path, &offset, &report, &output); });
     CHECK(report.stop == rhino_curve_offset_stop_unavailable);
 }
 
@@ -139,7 +139,7 @@ TEST_CASE("An offset out of refinements hands over its nearest curve and says it
     }
     SECTION("Cancelled before it starts") {
         offset.cancellation = test::cancelled;
-        test::expect_geometry_refusal(rhino_status_declined, [&](void*& output) { return rhino_curve_offset_normal(&path, &offset, &report, &output); });
+        test::expect_geometry_refusal(rhino_status_declined, [&](ON_Geometry*& output) { return rhino_curve_offset_normal(&path, &offset, &report, &output); });
         CHECK(report.stop == rhino_curve_offset_stop_cancelled);
     }
 }
