@@ -100,6 +100,16 @@ struct Covered_texels {
     float4 shares;
     bool4 covered;
 
+    template <typename Covers>
+    static auto around(const float2 point, const uint2 extent, const Covers covers) -> Covered_texels {
+        const bool near = metal::all(point > -1.0F && point < float2(extent));
+        const int2 base = int2(metal::floor(near ? point : float2(-2.0F)));
+        const float2 share = metal::fract(point);
+        const float2 along(1.0F - share.x, share.x);
+        const auto covered = lanes_of<4, bool>([&](const int index) { return covers(uint2(base + int2(index & 1, index >> 1))); });
+        return {base, float4(along * (1.0F - share.y), along * share.y), covered};
+    }
+
     auto corner(const int index) const -> int2 { return base + int2(index & 1, index >> 1); }
 
     auto weights() const -> float4 { return metal::select(float4(0.0F), shares, covered); }
@@ -128,12 +138,7 @@ struct Covered_sites {
     }
 
     auto around(const float2 point) const -> Covered_texels {
-        const bool near = metal::all(point > -1.0F && point < float2(extent));
-        const int2 base = int2(metal::floor(near ? point : float2(-2.0F)));
-        const float2 share = metal::fract(point);
-        const float2 along(1.0F - share.x, share.x);
-        const auto covered = lanes_of<4, bool>([&](const int index) { return covers(uint2(base + int2(index & 1, index >> 1))); });
-        return {base, float4(along * (1.0F - share.y), along * share.y), covered};
+        return Covered_texels::around(point, extent, [&](const uint2 texel) { return covers(texel); });
     }
 
     auto beyond(const imaging_continuation row) const -> Covered_texels { return around(float2(row.texel) - 0.5F); }
