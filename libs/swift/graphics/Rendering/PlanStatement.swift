@@ -119,22 +119,28 @@ struct PlanStatement: Sendable {
     }
 
     struct Use: Sendable {
-        var first: Int?
+        var first: (group: Int, step: Int)?
         var last = 0
         var usage: MTLTextureUsage = []
         var isWritten = false
+        var needsContent = false
 
-        var staysInTile: Bool { usage == .renderTarget && first == last }
+        var staysInTile: Bool { usage == .renderTarget && first?.group == last }
     }
 
     let resources: [Resource]
     let groups: [[Step]]
 
     var uses: [Use] {
-        groups.enumerated().reduce(into: Array(repeating: Use(), count: resources.count)) { uses, group in
-            group.element.flatMap(\.touches).filter { uses.indices.contains($0.place) }.forEach { place, access, usage in
+        let steps = groups.enumerated().flatMap { number, group in group.map { (group: number, step: $0) } }
+        return steps.enumerated().reduce(into: Array(repeating: Use(), count: resources.count)) { uses, entry in
+            let (number, (group, step)) = entry
+            step.touches.filter { uses.indices.contains($0.place) }.forEach { place, access, usage in
                 let known = uses[place]
-                uses[place] = Use(first: known.first ?? group.offset, last: group.offset, usage: known.usage.union(usage), isWritten: known.isWritten || access != .read)
+                let first = known.first ?? (group, number)
+                uses[place] = Use(
+                    first: first, last: group, usage: known.usage.union(usage), isWritten: known.isWritten || access != .read,
+                    needsContent: known.needsContent || (first.step == number && access != .written))
             }
         }
     }
