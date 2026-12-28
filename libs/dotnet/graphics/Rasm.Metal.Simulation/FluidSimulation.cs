@@ -23,9 +23,7 @@ public sealed record FluidScene(fluid_parameters Fluid, simulation_air Air) {
 public sealed unsafe class FluidSimulation : SolverState {
     private delegate scheduling_status SceneCall(simulation_scene* scene);
 
-    private FluidSimulation(SimulationLibrary library, nint state) : base(library, state) { }
-
-    protected override void Destroy(nint value) => NativeMethods.simulation_fluid_destroy((simulation_fluid*)value);
+    private FluidSimulation(SimulationLibrary library, nint state) : base(library, state, static address => NativeMethods.simulation_fluid_destroy((simulation_fluid*)address)) { }
 
     public NodaTime.Duration Time => Read(static state => NodaTime.Duration.FromSeconds(NativeMethods.simulation_fluid_time_read((simulation_fluid*)state)));
 

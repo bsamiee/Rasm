@@ -19,7 +19,7 @@ Files of the .NET workspace and the change each owns:
 |  [09]   | `.editorconfig` `[*.{cs,csx}]` and path sections           | C# style options, line width, naming, severities of one path               |
 |  [10]   | `.editorconfig` `[*.{csproj,props,targets}]`               | BuildCheck severities (`build_check.*`)                                    |
 |  [11]   | `.config/dotnet/ClangSharp.targets`                        | C header bindings generated at build                                       |
-|  [12]   | `.config/dotnet/ClangSharp.NativeLibrary.cs`               | Native library resolver of projects binding a `LibraryPath` header         |
+|  [12]   | `.config/dotnet/ClangSharp.Native{Library,Resource}.cs`    | Library resolver, handles and calls of projects binding a `LibraryPath`    |
 |  [13]   | `.config/dotnet/RoslynComponent.props`                     | Roslyn components: `netstandard2.0`, Roslyn references, no pinning         |
 |  [14]   | `.config/dotnet/Analyzers.targets`                         | Taraz packages with fixes, lists and member roles, banned symbols          |
 |  [15]   | `.config/dotnet/RhinoHost.targets`                         | Packages, internals, generator and build files of projects Rhino loads     |

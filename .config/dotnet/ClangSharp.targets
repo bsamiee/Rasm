@@ -91,8 +91,8 @@
     </ItemGroup>
 
     <ItemGroup Label="Bundled Libraries" Condition="'@(BindingHeader->HasMetadata('LibraryPath')->WithoutMetadataValue(`LibraryScope`, `System`))' != ''">
-        <Compile Include="$(MSBuildThisFileDirectory)ClangSharp.NativeLibrary.cs" />
-        <Using Include="System;System.IO" />
+        <Compile Include="$(MSBuildThisFileDirectory)ClangSharp.NativeLibrary.cs;$(MSBuildThisFileDirectory)ClangSharp.NativeResource.cs" />
+        <Using Include="System;System.IO;System.Threading" />
     </ItemGroup>
 
     <ItemGroup Label="Interface Digest" Condition="'@(BindingHeader)' != '' or '@(MetalSource)' != ''">
