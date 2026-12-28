@@ -48,7 +48,7 @@ public sealed record SpriteScene(Camera Camera, KernelRows Rows) {
 
     [Description("One drawing with what is asked of it, an output for each reading in their order")]
     public KernelRun Run(params Seq<SpriteReading> readings)
-        => new(new KernelPlan(typeof(SpriteScene).Assembly, BundledNativeLibrary.Export(nameof(Planners.effect_sprites_plan)), Camera.Lens.Extent, Stated) {
+        => new(new KernelPlan(typeof(SpriteScene).Assembly, BundledNativeLibrary.Export(nameof(Planners.effect_sprites_plan)), Camera.Lens.Extent, PlannedRun.Pinned(_ => Stated())) {
             Reads = Seq<(effect_sprites_role Role, Option<KernelResource> Resource)>(
                     (effect_sprites_role.sprites, Rows), (effect_sprites_role.count, Count.Map(static rows => (KernelResource)rows)), (effect_sprites_role.scene, Scene.Map(static picture => (KernelResource)picture)),
                     (effect_sprites_role.depth, Depth.Map(static picture => (KernelResource)picture)), (effect_sprites_role.pictures, Pictures.Map(static pictures => (KernelResource)pictures)),
@@ -60,13 +60,10 @@ public sealed record SpriteScene(Camera Camera, KernelRows Rows) {
 
     private Option<VolumeSlices> Slices => Volumes.Bind(static held => held.Slices);
 
-    private unsafe (nint Address, IDisposable Owner) Stated() {
-        PinnedMemory pins = new();
+    private effect_sprites Stated() {
         Matrix4x4 eye = Camera.ViewToWorld;
-        return ((nint)pins.Of<effect_sprites>(new[] {
-            Drawing.Parameters(
-                capacity: (uint)Rows.Count, view: Camera.Metric(), froxels: Slices.Map(static slices => slices.Froxels).IfNone(default(effect_froxels)),
-                sun: Sun.Map(way => Vector3.Normalize(new Vector3(Vector3.Dot(way, eye.X.AsVector3()), Vector3.Dot(way, eye.Y.AsVector3()), Vector3.Dot(way, eye.Z.AsVector3())))).IfNone(Vector3.UnitZ)),
-        }), pins);
+        return Drawing.Parameters(
+            capacity: (uint)Rows.Count, view: Camera.Metric(), froxels: Slices.Map(static slices => slices.Froxels).IfNone(default(effect_froxels)),
+            sun: Sun.Map(way => Vector3.Normalize(new Vector3(Vector3.Dot(way, eye.X.AsVector3()), Vector3.Dot(way, eye.Y.AsVector3()), Vector3.Dot(way, eye.Z.AsVector3())))).IfNone(Vector3.UnitZ));
     }
 }

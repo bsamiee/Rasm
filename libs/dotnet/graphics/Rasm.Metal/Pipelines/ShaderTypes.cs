@@ -23,9 +23,8 @@ namespace Rasm.Metal.Pipelines;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum ShaderFunction {
-    CornerColors, Distance, EffectFlameDrawn, EffectPopulationLayer, EffectPopulationLayerVaried, EffectPrismDelays, EffectPrismPicture, EffectStarField, EffectStarFieldVaried,
-    EffectTransitionContainer, EffectTransitionCurtain, EffectTransitionFlat, EffectTransitionGenie, EffectTransitionMelt, EffectTransitionMorph, EffectTransitionPage,
-    EffectTransitionPanels, ImagingAcesTable, ImagingColorMoves, ImagingColorProgram, ImagingColorProgramDrawn, ImagingCubicUpsample, ImagingDeband, ImagingDepth,
+    CornerColors, Distance, EffectFlameDrawn, EffectPopulationLayer, EffectPopulationLayerVaried, EffectStarField, EffectStarFieldVaried,
+    ImagingAcesTable, ImagingColorMoves, ImagingColorProgram, ImagingColorProgramDrawn, ImagingCubicUpsample, ImagingDeband, ImagingDepth,
     ImagingDepthVeil, ImagingDifferenceShown, ImagingDigest, ImagingEdgeMatte, ImagingFilmDamage, ImagingFilmExposure, ImagingFilmGate, ImagingFlickerRemoved,
     ImagingFringesRemoved, ImagingGainMapped, ImagingGamutCheck, ImagingGamutFit, ImagingLightLeak, ImagingNegativeDesaturation, ImagingNormals, ImagingOpaque, ImagingOverlaid,
     ImagingPeakKey, ImagingPictureGrain, ImagingPremultiplied, ImagingPresentConvert, ImagingPresentConvertArray, ImagingPresentCopy, ImagingPresentCopyArray,
