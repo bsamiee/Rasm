@@ -5,16 +5,16 @@
         "width": 0.4,
         "formed": [
             {
-                "base": "houndstooth",
+                "base": "canvas",
                 "stage": "material_weave",
-                "warp": { "yarn": { "color": [0.7, 0.62, 0.5], "diameter": 0.0042, "slubs": [{ "name": "slub", "frequency": 110.0, "length": 0.007, "swell": 0.8 }], "looseness": 0.7 }, "pitch": 0.0056, "crimp": 0.25 },
-                "weft": { "yarn": { "color": [0.48, 0.39, 0.29], "diameter": 0.0008 }, "pitch": 0.0009 },
+                "warp": { "yarn": { "color": [0.7, 0.62, 0.5], "diameter": 0.00445, "slubs": [{ "name": "slub", "frequency": 72, "length": 0.007, "swell": 0.45 }], "looseness": 0.31 }, "pitch": 0.00695, "crimp": 0.25, "compression": 0.49 },
+                "weft": { "yarn": { "color": [0.406, 0.312, 0.236], "diameter": 0.00131 }, "pitch": 0.00151 },
                 "ends": { "runs": [] },
                 "picks": { "runs": [] },
-                "ground": { "base": "squared", "columns": 2, "squares": ["x.", "x.", "x.", "x.", "x.", "x.", ".x", ".x", ".x", ".x", ".x", ".x"] },
-                "rise": 0.02
-            },
-            { "stage": "material_pile", "base": "boucle", "yarn": { "color": [0.624, 0.534, 0.4] }, "tufts": { "pitch": [0.0039, 0.0039] }, "nap": { "length": 0.0052, "cover": 0.9 } }
+                "ground": { "base": "squared", "columns": 2, "squares": ["x.", "x.", "x.", "x.", ".x", ".x", ".x", ".x"] },
+                "rise": 0.02,
+                "hairs": { "base": "wool", "strands": { "density": 0.08 } }
+            }
         ]
     },
     {
@@ -23,67 +23,108 @@
         "width": 0.314782,
         "formed": [
             {
-                "base": "houndstooth",
+                "base": "smooth_and_looped",
                 "stage": "material_weave",
-                "warp": { "pitch": 0.0019, "yarn": { "diameter": 0.0015 } },
-                "weft": { "pitch": 0.0019, "yarn": { "diameter": 0.0015 } },
+                "warp": { "pitch": 0.00231, "yarn": { "diameter": 0.00164, "melange": { "blend": { "share": 0 } }, "unevenness": 0.165, "looseness": 0.33, "shade": 0.16 }, "compression": 0.71 },
+                "weft": { "pitch": 0.00231, "yarn": { "diameter": 0.00164, "melange": { "blend": { "share": 0 } }, "unevenness": 0.165, "looseness": 0.33, "shade": 0.16 }, "compression": 0.71 },
                 "ends": {
                     "runs": [
-                        { "dye": 1, "count": 4 },
-                        { "dye": 2, "count": 4 },
-                        { "dye": 1, "count": 4 },
-                        { "dye": 2, "count": 4 },
-                        { "dye": 1, "count": 4 },
-                        { "dye": 2, "count": 4 },
-                        { "dye": 1, "count": 2 },
-                        { "dye": 2, "count": 2 },
-                        { "dye": 1, "count": 2 },
-                        { "dye": 2, "count": 2 },
-                        { "dye": 3, "count": 2 },
-                        { "dye": 2, "count": 2 },
-                        { "dye": 1, "count": 2 },
-                        { "dye": 2, "count": 2 },
-                        { "dye": 4, "count": 4 },
-                        { "dye": 2, "count": 4 }
+                        { "dye": "black", "count": 4 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "rose", "count": 4 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 4 },
+                        { "yarn": "smooth", "count": 3 },
+                        { "dye": "black", "count": 3 },
+                        { "dye": "ochre", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "dye": "ochre", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 }
                     ]
                 },
                 "picks": {
                     "runs": [
-                        { "dye": 1, "count": 4 },
-                        { "dye": 2, "count": 4 },
-                        { "dye": 1, "count": 4 },
-                        { "dye": 2, "count": 4 },
-                        { "dye": 1, "count": 4 },
-                        { "dye": 2, "count": 4 },
-                        { "dye": 1, "count": 2 },
-                        { "dye": 2, "count": 2 },
-                        { "dye": 1, "count": 2 },
-                        { "dye": 2, "count": 2 },
-                        { "dye": 3, "count": 2 },
-                        { "dye": 2, "count": 2 },
-                        { "dye": 1, "count": 2 },
-                        { "dye": 2, "count": 2 },
-                        { "dye": 4, "count": 4 },
-                        { "dye": 2, "count": 4 }
+                        { "dye": "black", "count": 4 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "rose", "count": 4 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 4 },
+                        { "yarn": "smooth", "count": 3 },
+                        { "dye": "black", "count": 3 },
+                        { "dye": "ochre", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "dye": "ochre", "count": 2 },
+                        { "dye": "black", "count": 2 },
+                        { "yarn": "smooth", "count": 2 }
                     ]
                 },
-                "dyes": [{ "color": [0.62, 0.59, 0.52] }, { "color": [0.018, 0.016, 0.017] }, { "color": [0.62, 0.33, 0.02] }, { "color": [0.6, 0.33, 0.31] }]
-            },
-            { "stage": "material_pile", "base": "boucle", "yarn": { "color": [0.31, 0.252, 0.169] }, "tufts": { "pitch": [0.0019, 0.0019] }, "nap": { "length": 0.0036, "cover": 0.31 } }
+                "dyes": [
+                    { "name": "white", "color": [0.68, 0.64, 0.58] },
+                    { "name": "black", "color": [0.031, 0.027, 0.027] },
+                    { "name": "ochre", "color": [0.54, 0.3, 0.014] },
+                    { "name": "rose", "color": [0.691, 0.345, 0.31] }
+                ],
+                "creel": { "smooth": { "yarn": { "diameter": 0.00164, "unevenness": 0.165, "looseness": 0.26, "shade": 0.16, "color": [0.626, 0.58, 0.526] }, "pitch": 0.00231, "compression": 0.66, "singed": 0.71 } },
+                "hairs": { "strands": { "density": 0.32, "width": 0.000072, "depth": 0.000038, "curl": 0.85 }, "paling": 0.72, "lift": 0.00057, "fuzz": 0.42, "color": { "sections": [{ "color": [0.046, 0.043, 0.041] }] } },
+                "distortion": 0.00034,
+                "distortion_reach": [0.014, 0.009]
+            }
         ]
     },
-    { "name": "polyhaven-denim-fabric-06", "reference": "Denim Fabric 06_Poly Haven", "width": 0.254158, "formed": [{ "stage": "material_weave", "base": "denim_2_1" }] },
+    {
+        "name": "polyhaven-denim-fabric-06",
+        "reference": "Denim Fabric 06_Poly Haven",
+        "width": 0.254158,
+        "formed": [{ "stage": "material_weave", "base": "denim_2_1", "warp": { "yarn": { "color": [0.004, 0.009, 0.022] } }, "weft": { "yarn": { "color": [0.028, 0.038, 0.063] } }, "hairs": { "strands": { "density": 0.003 } } }]
+    },
     {
         "name": "linen-crumpled",
         "reference": "Crumpled Linen Bedding Fabric_13200_Poliigon",
         "width": 0.3,
         "formed": [
-            { "base": "linen", "stage": "material_weave", "warp": { "yarn": { "color": [0.8, 0.78, 0.75], "diameter": 0.00026 }, "pitch": 0.00036 }, "weft": { "yarn": { "color": [0.8, 0.78, 0.75], "diameter": 0.00026 }, "pitch": 0.00036 } },
-            { "stage": "material_folding", "base": "crumpled", "crushing": { "size": 0.09, "wear": 0.0 } }
+            { "base": "linen", "stage": "material_weave", "warp": { "yarn": { "color": [0.69, 0.64, 0.61], "diameter": 0.00026 }, "pitch": 0.00036 }, "weft": { "yarn": { "color": [0.69, 0.64, 0.61], "diameter": 0.00026 }, "pitch": 0.00036 } },
+            { "stage": "material_folding", "base": "crumpled", "opening": 0.79, "crushing": { "size": 0.076, "slope": 0.025, "wear": 0 } }
         ]
     },
     { "name": "polyhaven-rough-linen", "reference": "Rough Linen_Poly Haven", "width": 0.270708, "formed": [{ "base": "linen", "stage": "material_weave" }] },
-    { "name": "polyhaven-velour-velvet", "reference": "Velour Velvet_Poly Haven", "width": 0.284228, "formed": [{ "chain": "furnishing_velvet" }] },
+    { "name": "polyhaven-velour-velvet", "reference": "Velour Velvet_Poly Haven", "width": 0.284228, "formed": [{ "chain": "furnishing_velvet" }, { "stage": "material_dye", "base": "cognac", "color": [0.55, 0.13, 0.21], "mottling": 0.12, "reach": 0.006, "depth": 0.18, "absorption": 0 }] },
     {
         "name": "polyhaven-fabric-pattern-05",
         "reference": "Fabric Pattern 05_Poly Haven",
@@ -114,26 +155,118 @@
         "name": "polyhaven-floral-jacquard",
         "reference": "Floral Jacquard_Poly Haven",
         "width": 0.2529498182468769,
-        "formed": [{ "base": "damask", "stage": "material_weave", "warp": { "yarn": { "color": [0.05, 0.05, 0.06], "fiber": { "roughness": 0.35 } } }, "weft": { "yarn": { "color": [0.075, 0.075, 0.088], "fiber": { "roughness": 0.35 } } }, "rise": 0.05 }]
+        "formed": [
+            {
+                "base": "damask",
+                "stage": "material_weave",
+                "warp": { "yarn": { "color": [0.055, 0.052, 0.063], "fiber": { "roughness": 0.35 }, "diameter": 0.000187 }, "pitch": 0.0002 },
+                "weft": { "yarn": { "color": [0.111, 0.108, 0.123], "fiber": { "roughness": 0.35 }, "diameter": 0.000285 }, "pitch": 0.00035 },
+                "rise": 0.42,
+                "figure": {
+                    "field": {
+                        "stage": "field_shape",
+                        "figures": [
+                            { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.078, 0], "[1]": [0, 0.062], "[2]": [0.0195, 0.0155] } }, "second": [2, 1, 27, 0] } },
+                            { "base": "petal", "shape": { "first": [0.001, 0.002, 0.001, 0.011], "second": [0.001, 0.0042, 0, 0] } },
+                            { "base": "petal", "shape": { "first": [0.001, 0.015, 0.001, 0.022], "second": [0.0013, 0.0028, 0, 0] } },
+                            "joined",
+                            { "base": "petal", "shape": { "first": [0.006, 0.002, 0.015, 0.011], "second": [0.0019, 0.0047, 0, 0] } },
+                            "joined",
+                            { "base": "petal", "shape": { "first": [0.007, 0.011, 0.011, 0.018], "second": [0.001, 0.0027, 0, 0] } },
+                            "joined",
+                            { "base": "petal", "shape": { "first": [0.003, 0.025, 0.012, 0.024], "second": [0.0012, 0.0022, 0, 0] } },
+                            "joined",
+                            { "base": "petal", "shape": { "first": [0.012, 0.024, 0.022, 0.014], "second": [0.0022, 0.004, 0, 0] } },
+                            "joined",
+                            { "base": "petal", "shape": { "first": [0.021, 0.013, 0.027, 0.006], "second": [0.0031, 0.0017, 0, 0] } },
+                            "joined",
+                            { "base": "petal", "shape": { "first": [0.027, 0.006, 0.023, 0.003], "second": [0.0017, 0.002, 0, 0] } },
+                            "joined",
+                            { "base": "petal", "shape": { "first": [0.029, 0.014, 0.034, 0.018], "second": [0.0023, 0.005, 0, 0] } },
+                            "joined",
+                            { "base": "petal", "shape": { "first": [0.019, 0.022, 0.034, 0.028], "second": [0.001, 0.0037, 0, 0] } },
+                            "joined",
+                            { "base": "petal", "shape": { "first": [0.014, 0.002, 0.018, 0.005], "second": [0.0007, 0.0024, 0, 0] } },
+                            "joined",
+                            { "base": "petal", "shape": { "first": [0.031, 0.008, 0.036, 0.003], "second": [0.0007, 0.0033, 0, 0] } },
+                            "joined",
+                            { "base": "petal", "shape": { "first": [0.026, 0.022, 0.033, 0.024], "second": [0.0007, 0.0027, 0, 0] } },
+                            "joined",
+                            { "base": "petal", "shape": { "first": [0.015, 0.029, 0.01, 0.03], "second": [0.0009, 0.002, 0, 0] } },
+                            "joined"
+                        ],
+                        "depth": 2
+                    }
+                },
+                "distortion": 0.00033,
+                "distortion_reach": [0.017, 0.011]
+            }
+        ]
     },
-    { "name": "polyhaven-gingham-check", "reference": "Gingham Check_Poly Haven", "width": 0.2836512307368927, "formed": [{ "base": "gingham", "stage": "material_weave", "ends": { "runs": [{ "count": 56 }, { "dye": "green", "count": 56 }] }, "picks": { "runs": [{ "count": 44 }, { "dye": "green", "count": 44 }] } }] },
+    {
+        "name": "polyhaven-gingham-check",
+        "reference": "Gingham Check_Poly Haven",
+        "width": 0.181,
+        "formed": [{ "base": "gingham", "stage": "material_weave", "ends": { "runs": [{ "count": 56 }, { "dye": "green", "count": 56 }] }, "picks": { "runs": [{ "count": 44 }, { "dye": "green", "count": 44 }] }, "dyes": { "green": { "color": [0.025, 0.083, 0.052] } } }]
+    },
     {
         "name": "substance-lehenga-fabric",
         "reference": "Lehenga Fabric_Substance",
         "width": 0.5,
         "fields": {
             "along": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 0.5, 0], "past": "held" },
-            "band": { "stage": "field_combination", "first": "along", "operation": "apart", "share": 1, "other": 0.14 },
-            "margin": { "stage": "field_combination", "first": "band", "operation": "difference", "share": 1, "other": 0.046 },
-            "drops": { "stage": "field_shape", "figures": ["drop_tile", "drop"], "depth": 1 },
-            "gold": { "stage": "field_combination", "first": "drops", "operation": "greatest", "share": 1, "second": "margin" },
+            "band": { "stage": "field_combination", "first": "along", "operation": "apart", "share": 1, "other": 0.5 },
+            "drops": {
+                "stage": "field_shape",
+                "figures": [
+                    { "base": "drop_tile", "shape": { "frame": { "rows": { "[0]": [0.011, 0.011], "[1]": [0.011, -0.011] } } } },
+                    { "base": "drop", "shape": { "first": [0, -0.005, 0, 0.004], "second": [0.0018, 0.0046, 0, 0] } }
+                ],
+                "depth": 1
+            },
+            "gold": { "stage": "field_combination", "operation": "least", "first": "spray", "second": "trim", "share": 1 },
             "outside": { "stage": "field_combination", "first": "margin", "operation": "product", "share": 1, "other": -1 },
-            "roses": { "stage": "field_shape", "figures": ["rosette", "petal_across", "petal_aslant", "joined"], "depth": 2 },
-            "flowers": { "stage": "field_combination", "first": "roses", "operation": "greatest", "share": 1, "second": "outside" }
+            "flowers": {
+                "stage": "field_shape",
+                "depth": 2,
+                "figures": [
+                    { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.125, 0], "[1]": [0, 0.125], "[2]": [0.03125, 0.03125] } }, "second": [2, 1, 27, 0] } },
+                    { "base": "petal", "shape": { "first": [0, 0.001, 0, 0.023], "second": [0.0014, 0.002, 0, 0] } },
+                    { "base": "petal", "shape": { "first": [0, 0.023, 0, 0.045], "second": [0.0018, 0.007, 0, 0] } },
+                    "joined",
+                    { "base": "petal", "shape": { "first": [0.004, 0.018, 0.017, 0.034], "second": [0.002, 0.006, 0, 0] } },
+                    "joined",
+                    { "base": "petal", "shape": { "first": [0.009, 0.014, 0.027, 0.022], "second": [0.0017, 0.005, 0, 0] } },
+                    "joined",
+                    { "base": "petal", "shape": { "first": [0.005, 0.004, 0.023, 0.008], "second": [0.0019, 0.004, 0, 0] } },
+                    "joined",
+                    { "base": "petal", "shape": { "first": [0.003, 0.003, 0.035, 0.032], "second": [0.0012, 0.0012, 0, 0] } },
+                    "joined",
+                    { "base": "petal", "shape": { "first": [0.035, 0.032, 0.042, 0.042], "second": [0.0012, 0.005, 0, 0] } },
+                    "joined",
+                    { "base": "petal", "shape": { "first": [0.035, 0.03, 0.05, 0.027], "second": [0.0019, 0.005, 0, 0] } },
+                    "joined",
+                    { "base": "petal", "shape": { "first": [0.033, 0.035, 0.03, 0.051], "second": [0.0018, 0.005, 0, 0] } },
+                    "joined",
+                    { "base": "petal", "shape": { "first": [0.023, 0.022, 0.031, 0.016], "second": [0.001, 0.003, 0, 0] } },
+                    "joined",
+                    { "base": "petal", "shape": { "first": [0.041, 0.004, 0.048, 0.016], "second": [0.003, 0.004, 0, 0] } },
+                    "joined",
+                    { "base": "petal", "shape": { "first": [0, 0.058, 0.063, 0.058], "second": [0.0016, 0.0016, 0, 0] } },
+                    "joined",
+                    { "base": "petal", "shape": { "first": [0.012, 0.052, 0.019, 0.05], "second": [0.0038, 0.0023, 0, 0] } },
+                    "joined",
+                    { "base": "petal", "shape": { "first": [0.054, 0.044, 0.055, 0.052], "second": [0.0028, 0.004, 0, 0] } },
+                    "joined"
+                ]
+            },
+            "margin": { "stage": "field_combination", "first": "band", "operation": "difference", "share": 1, "other": 0.257 },
+            "trim": { "stage": "field_combination", "operation": "greatest", "first": "drops", "second": "margin", "share": 1 },
+            "spray": { "stage": "field_combination", "operation": "greatest", "first": "flowers", "second": "outside", "share": 1 }
         },
         "formed": [
-            { "base": "satin", "stage": "material_weave", "warp": { "yarn": { "color": [0.13, 0.006, 0.006] } }, "weft": { "yarn": { "color": [0.13, 0.006, 0.006] } } },
-            { "stage": "material_laid_work", "base": "satin_stitch", "cords": { "thread": { "strand": { "color": [0.66, 0.42, 0.17] } } }, "lines": { "figure": { "field": "flowers" } } },
+            { "base": "satin", "stage": "material_weave", "warp": { "yarn": { "color": [0.159, 0.006, 0.009] } }, "weft": { "yarn": { "color": [0.159, 0.006, 0.009] } } },
+            { "stage": "material_laid_work", "base": "satin_stitch", "cords": { "thread": { "strand": { "color": [0.937, 0.732, 0.337] } } }, "lines": { "figure": { "field": "spray" } }, "loft": 0.001 },
             { "stage": "material_beadwork", "base": "lehenga", "lines": { "figure": { "field": "gold" } } }
         ]
     },
@@ -145,28 +278,28 @@
             {
                 "base": "damask",
                 "stage": "material_weave",
-                "warp": { "yarn": { "color": [0.33, 0.006, 0.018] } },
-                "weft": { "yarn": { "color": [0.33, 0.006, 0.018] } },
+                "warp": { "yarn": { "color": [0.28, 0.002, 0.014] } },
+                "weft": { "yarn": { "color": [0.36, 0.003, 0.023] } },
                 "figure": {
                     "field": {
                         "stage": "field_shape",
                         "figures": [
-                            { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.017, 0.0], "[1]": [0.0, 0.017], "[2]": [0.00425, 0.00425] } }, "second": [2.0, 1.0, 13.0, 0.0] } },
-                            { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.0, -0.0] } }, "first": [0.001594, 0.001594, 2.0, 0.0] } },
-                            { "base": "petal", "shape": { "first": [0.005711, 0.0, 0.005844, 0.001063], "second": [0.000398, 0.000398, 0.0, 0.0] } },
+                            { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.017, 0], "[1]": [0, 0.017], "[2]": [0.00425, 0.00425] } }, "second": [2, 1, 13, 0] } },
+                            { "base": "oval", "shape": { "frame": { "rows": { "[2]": [0, 0] } }, "first": [0.001594, 0.001594, 2, 0] } },
+                            { "base": "petal", "shape": { "first": [0.005711, 0, 0.005844, 0.001063], "second": [0.000398, 0.000398, 0, 0] } },
                             { "base": "joined" },
-                            { "base": "petal", "shape": { "first": [0.005844, 0.001063, 0.007039, 0.002523], "second": [0.000425, 0.000425, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.005844, 0.001063, 0.007039, 0.002523], "second": [0.000425, 0.000425, 0, 0] } },
                             { "base": "joined" },
-                            { "base": "petal", "shape": { "first": [0.007039, 0.002523, 0.0085, 0.003055], "second": [0.000425, 0.000425, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.007039, 0.002523, 0.0085, 0.003055], "second": [0.000425, 0.000425, 0, 0] } },
                             { "base": "joined" },
-                            { "base": "petal", "shape": { "first": [0.0, 0.005313, 0.001594, 0.005844], "second": [0.000398, 0.000398, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0, 0.005313, 0.001594, 0.005844], "second": [0.000398, 0.000398, 0, 0] } },
                             { "base": "joined" },
-                            { "base": "petal", "shape": { "first": [0.001594, 0.005844, 0.002656, 0.007039], "second": [0.000425, 0.000425, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.001594, 0.005844, 0.002656, 0.007039], "second": [0.000425, 0.000425, 0, 0] } },
                             { "base": "joined" },
-                            { "base": "petal", "shape": { "first": [0.002656, 0.007039, 0.002922, 0.0085], "second": [0.000398, 0.000398, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.002656, 0.007039, 0.002922, 0.0085], "second": [0.000398, 0.000398, 0, 0] } },
                             { "base": "joined" },
-                            { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.017, 0.0], "[1]": [0.0, 0.017], "[2]": [0.00425, 0.00425] } }, "second": [2.0, 1.0, 2.0, 0.0] } },
-                            { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.0085, -0.0085] } }, "first": [0.001594, 0.001594, 2.0, 0.0] } },
+                            { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.017, 0], "[1]": [0, 0.017], "[2]": [0.00425, 0.00425] } }, "second": [2, 1, 2, 0] } },
+                            { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.0085, -0.0085] } }, "first": [0.001594, 0.001594, 2, 0] } },
                             { "base": "joined" }
                         ],
                         "depth": 2
@@ -221,22 +354,31 @@
     {
         "name": "eyelet-lace",
         "reference": "Cotton Eyelet Lace Fabric, White_13072_Poliigon",
-        "width": 0.4,
+        "width": 0.347,
         "formed": [
-            { "stage": "material_drawn_cloth", "stitching": "eyelet" },
-            { "base": "poplin", "stage": "material_weave", "warp": { "yarn": { "color": [0.78, 0.77, 0.78], "diameter": 0.00019 }, "pitch": 0.00034 }, "weft": { "yarn": { "color": [0.78, 0.77, 0.78], "diameter": 0.00019 }, "pitch": 0.00034 } },
-            { "stage": "material_stamping", "base": "eyelet" },
-            { "stage": "material_stitching", "base": "eyelet" }
+            { "stage": "material_drawn_cloth", "stitching": { "base": "eyelet", "lines": { "path": { "base": "rings", "waypoints": "M.0048 0A.0048 .0053 0 0 1-.0048 0 .0048 .0053 0 0 1 .0048 0M.0108 .012A.0048 .0053 0 0 1 .0012 .012 .0048 .0053 0 0 1 .0108 .012" } } } },
+            { "base": "poplin", "stage": "material_weave", "warp": { "yarn": { "color": [0.727, 0.732, 0.745], "diameter": 0.00019 }, "pitch": 0.00034 }, "weft": { "yarn": { "color": [0.727, 0.732, 0.745], "diameter": 0.00019 }, "pitch": 0.00034 } },
+            { "stage": "material_stamping", "base": "eyelet", "shapes": { "extent": [0.0092, 0.0102] } },
+            { "stage": "material_stitching", "base": "eyelet", "width": 0.0012, "lines": { "path": { "base": "rings", "waypoints": "M.0048 0A.0048 .0053 0 0 1-.0048 0 .0048 .0053 0 0 1 .0048 0M.0108 .012A.0048 .0053 0 0 1 .0012 .012 .0048 .0053 0 0 1 .0108 .012" } } },
+            { "stage": "material_stamping", "name": "openwork", "base": "eyelet", "shapes": { "rows": { "spacing": [0.004, 0.004], "stagger": 0.5 }, "extent": [0.0014, 0.0016] } }
         ]
     },
     {
         "name": "ambientcg-fabric-004",
         "reference": "Fabric 004_ambientCG#procedural",
         "width": 0.04,
-        "source": "Width estimated from twenty carbon tows on 2 mm centers",
         "formed": [
-            { "stage": "material_composite", "base": "twill_carbon" },
-            { "stage": "material_paint", "coats": [{ "name": "finish", "base": "lacquer" }] }
+            {
+                "stage": "material_composite",
+                "base": "twill_carbon",
+                "pinholes": { "share": 0 },
+                "unevenness": 0.032,
+                "cover": 0.000085,
+                "roughness": 0.09,
+                "air": { "volume": 0 },
+                "cloth": { "warp": { "yarn": { "color": [0.033, 0.032, 0.041] } }, "weft": { "yarn": { "color": [0.061, 0.062, 0.078] } } },
+                "shrinkage": 0.032
+            }
         ]
     },
     {
@@ -283,8 +425,22 @@
             }
         ]
     },
-    { "name": "polyhaven-terry-cloth", "reference": "Terry Cloth_Poly Haven", "width": 0.367054, "formed": [{ "chain": "terry_toweling" }] },
-    { "name": "polyhaven-waffle-pique-cotton", "reference": "Waffle Pique Cotton_Poly Haven", "width": 0.280787176718274, "formed": [{ "base": "waffle", "stage": "material_weave", "warp": { "yarn": { "color": [0.78, 0.35, 0.004] } }, "weft": { "yarn": { "color": [0.78, 0.35, 0.004] } } }] },
+    {
+        "name": "polyhaven-terry-cloth",
+        "reference": "Terry Cloth_Poly Haven",
+        "width": 0.367054,
+        "formed": [
+            { "stage": "material_weave", "base": "terry_ground", "warp": { "yarn": { "color": [0.005, 0.066, 0.321], "diameter": 0.00062 } }, "weft": { "yarn": { "color": [0.005, 0.066, 0.321], "diameter": 0.0005 } } },
+            {
+                "stage": "material_pile",
+                "base": "terry",
+                "yarn": { "color": [0.004, 0.066, 0.291], "diameter": 0.00038 },
+                "nap": { "length": 0.00345, "lean": 0.21, "disorder": 0.12, "hollow": 0.12, "strokes": 2.4, "stroke_length": 0.0072, "stroke_width": 0.0058, "clump": 0.0019 },
+                "tufts": { "winding": 3.6, "crimp": 0.45, "height_spread": 0.037, "scatter": 0.47, "turn": 1.65 }
+            }
+        ]
+    },
+    { "name": "polyhaven-waffle-pique-cotton", "reference": "Waffle Pique Cotton_Poly Haven", "width": 0.280787176718274, "formed": [{ "base": "waffle", "stage": "material_weave", "warp": { "yarn": { "color": [0.78, 0.35, 0.004] } }, "weft": { "yarn": { "color": [0.78, 0.35, 0.004] } }, "rise": 0.27, "lean": -0.3 }] },
     {
         "name": "substance-cotton-tricotine-weave-front-side",
         "reference": "Cotton Tricotine Weave Front Side_Substance",
@@ -354,23 +510,30 @@
             {
                 "base": "hessian",
                 "stage": "material_weave",
-                "warp": { "yarn": { "color": [0.27, 0.18, 0.12], "melange": { "blend": { "color": [0.36, 0.25, 0.17] } }, "looseness": 0.8, "diameter": 0.0015 }, "pitch": 0.0031 },
-                "weft": { "yarn": { "color": [0.27, 0.18, 0.12], "melange": { "blend": { "color": [0.36, 0.25, 0.17] } }, "looseness": 0.8, "diameter": 0.0015 }, "pitch": 0.0031 },
-                "hairs": { "strands": { "density": 0.35 }, "fuzz": 0.3 }
+                "warp": { "yarn": { "color": [0.19, 0.114, 0.075], "melange": { "blend": { "color": [0.36, 0.25, 0.17] } }, "looseness": 0.8, "diameter": 0.0015 }, "pitch": 0.0031 },
+                "weft": { "yarn": { "color": [0.19, 0.114, 0.075], "melange": { "blend": { "color": [0.36, 0.25, 0.17] } }, "looseness": 0.8, "diameter": 0.0015 }, "pitch": 0.0031 },
+                "hairs": { "strands": { "density": 0.08 }, "fuzz": 0.3 }
             }
         ]
     },
     {
         "name": "corduroy",
         "reference": "Pleated Corduroy Fabric, Maroon_13075_Poliigon",
-        "width": 0.4,
+        "width": 0.314,
         "formed": [
-            { "stage": "material_weave", "base": "canvas", "warp": { "yarn": { "color": [0.045, 0.023, 0.028] } }, "weft": { "yarn": { "color": [0.045, 0.023, 0.028] } } },
-            { "stage": "material_pile", "base": "corduroy", "yarn": { "color": [0.055, 0.028, 0.034], "melange": [{ "color": [0.1, 0.04, 0.09], "share": 0.25 }], "diameter": 0.00107 }, "tufts": { "pitch": [0.01, 0.0012], "strands": 600 }, "nap": { "length": 0.0026 }, "wale": { "pitch": [0.005, 0.0], "depth": 0.0026 } }
+            { "stage": "material_weave", "base": "canvas", "warp": { "yarn": { "color": [0.013, 0.006, 0.007] } }, "weft": { "yarn": { "color": [0.013, 0.006, 0.007] } } },
+            {
+                "stage": "material_pile",
+                "base": "corduroy",
+                "yarn": { "color": [0.037, 0.017, 0.019], "melange": [{ "color": [0.065, 0.026, 0.036], "share": 0.25 }], "diameter": 0.00107 },
+                "tufts": { "pitch": [0.008, 0.0009], "strands": 600 },
+                "nap": { "length": 0.0026, "hollow": 0.79 },
+                "wale": { "pitch": [0.004, 0], "depth": 0.0026 }
+            }
         ]
     },
     { "name": "polyhaven-ribbed-corduroy", "reference": "Ribbed Corduroy_Poly Haven", "width": 0.2664041751752189, "formed": [{ "chain": "cotton_corduroy" }] },
-    { "name": "canvas", "reference": "Rough Canvas Fabric, White_13181_Poliigon", "width": 0.4, "formed": [{ "base": "canvas", "stage": "material_weave", "warp": { "yarn": { "color": [0.8, 0.79, 0.77] } }, "weft": { "yarn": { "color": [0.8, 0.79, 0.77] } } }] },
+    { "name": "canvas", "reference": "Rough Canvas Fabric, White_13181_Poliigon", "width": 0.4, "formed": [{ "base": "canvas", "stage": "material_weave", "warp": { "yarn": { "color": [0.643, 0.614, 0.62] } }, "weft": { "yarn": { "color": [0.643, 0.614, 0.62] } } }] },
     {
         "name": "woven-ochre",
         "reference": "Woven Ochre Fabric Upholstery, Orange_13433_Poliigon",
@@ -379,31 +542,137 @@
             {
                 "base": "canvas",
                 "stage": "material_weave",
-                "warp": { "yarn": { "color": [0.5, 0.17, 0.045], "plies": 3, "diameter": 0.0014 }, "pitch": 0.0037 },
-                "weft": { "yarn": { "color": [0.5, 0.17, 0.045], "plies": 3, "diameter": 0.0015 }, "pitch": 0.0021 },
+                "warp": { "yarn": { "color": [0.27, 0.115, 0.048], "plies": 3, "diameter": 0.0014 }, "pitch": 0.0037 },
+                "weft": { "yarn": { "color": [0.27, 0.115, 0.048], "plies": 3, "diameter": 0.0015 }, "pitch": 0.0021 },
                 "ends": { "runs": [{ "count": 1 }] },
                 "picks": { "runs": [{ "count": 1 }, { "dye": 1, "count": 1 }] },
-                "dyes": [{ "color": [0.62, 0.5, 0.31] }],
+                "dyes": [{ "color": [0.54, 0.36, 0.205] }],
                 "ground": { "base": "squared", "columns": 2, "squares": ["x.", ".x"] },
                 "hairs": { "strands": { "density": 0.02 } }
             }
         ]
     },
-    { "name": "cable-knit", "reference": "Cable Knit Fabric_13559_Poliigon", "width": 0.4, "formed": [{ "stage": "material_knit", "base": "cable", "yarn": { "color": [0.14, 0.36, 0.17] } }] },
-    { "name": "polyhaven-faux-fur-geometric", "reference": "Faux Fur Geometric_Poly Haven", "width": 0.3019999563694, "formed": [{ "chain": "faux_fur" }] },
-    { "name": "knitted-blanket", "reference": "Knitted Blanket_Textures", "width": 0.22, "formed": [{ "stage": "material_knit", "base": "purl", "yarn": { "color": [0.55, 0.55, 0.55], "diameter": 0.0013 }, "loop": { "gauge": [0.0026, 0.0021] }, "chart": { "wales": 4, "squares": ["kkpp", "kkpp", "ppkk", "ppkk"] } }] },
+    {
+        "name": "cable-knit",
+        "reference": "Cable Knit Fabric_13559_Poliigon",
+        "width": 0.44,
+        "formed": [
+            {
+                "stage": "material_knit",
+                "base": "cable",
+                "yarn": { "color": [0.15, 0.276, 0.149], "diameter": 0.00224, "shade": 0.124, "unevenness": 0.114, "melange": [{ "color": [0.074, 0.106, 0.043], "share": 0.118 }] },
+                "loop": { "gauge": [0.00355, 0.0031], "compression": 0.415, "depth": 0.49, "height": 1.04, "unevenness": 0.068 },
+                "ribbing": 0.52,
+                "chart": { "wales": 60, "squares": ["kkppkkkkkkppkkppkppkkppkkppkkppkppkkppkkkkkkkkkkkkppkkppkppk", "kkppkkkkkkppkkpppkkppkkppkkppkkpppkkppkkkkkkkkkkkkppkkpppkkp"] },
+                "cables": [
+                    { "wales": 3, "first": 4, "courses": 9, "lift": 0.83 },
+                    { "wales": 3, "first": 38, "courses": 11, "lift": -1.2 },
+                    { "wales": 3, "first": 44, "courses": 11, "lift": 1.2 }
+                ]
+            }
+        ]
+    },
+    {
+        "name": "polyhaven-faux-fur-geometric",
+        "reference": "Faux Fur Geometric_Poly Haven",
+        "width": 0.3019999563694,
+        "formed": [
+            { "stage": "material_knit", "base": "jersey", "yarn": { "color": [0.185, 0.115, 0.122], "melange": [] } },
+            {
+                "stage": "material_pile",
+                "base": "sheared_fur",
+                "carving": {
+                    "length": 0.53,
+                    "figure": {
+                        "field": {
+                            "stage": "field_shape",
+                            "figures": [
+                                { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.049, 0], "[1]": [0, 0.036], "[2]": [0.01225, 0.009] } }, "second": [2, 1, 1, 0] } },
+                                { "base": "petal", "shape": { "first": [0.0245, 0, 0, 0.018], "second": [0.0022, 0.0022, 0, 0] } }
+                            ],
+                            "depth": 2
+                        }
+                    },
+                    "groove": 0.0015,
+                    "depth": 0.36,
+                    "inlaid": 0.98
+                },
+                "nap": { "length": 0.00155, "lean": 0.13, "hollow": 0.085, "disorder": 0.075 },
+                "yarn": { "shade": 0.042, "color": [0.239, 0.137, 0.145], "diameter": 0.00071 },
+                "tufts": { "unevenness": 0.022, "disorder": 0.05, "crimp": 0.097, "height_spread": 0.04, "pitch": [0.00093, 0.00093], "level": 0.8, "spread": [1.1, 1.1], "strands": 57 },
+                "rows": { "runs": [{ "dye": 1, "count": 1 }] },
+                "dyes": [{ "color": [0.183, 0.095, 0.102] }]
+            }
+        ]
+    },
+    {
+        "name": "knitted-blanket",
+        "reference": "Knitted Blanket_Textures",
+        "width": 0.158,
+        "formed": [
+            {
+                "stage": "material_knit",
+                "base": "purl",
+                "yarn": { "color": [0.464, 0.466, 0.471], "diameter": 0.00124 },
+                "loop": { "gauge": [0.00265, 0.0023], "height": 1, "skew": 0.01, "compression": 0.64, "depth": 0.21 },
+                "chart": { "wales": 4, "squares": ["kkkk", "pppp", "kpkp", "pkpk"] },
+                "hairs": { "strands": { "density": 0.025 } }
+            }
+        ]
+    },
     {
         "name": "polyhaven-knitted-fleece",
         "reference": "Knitted Fleece_Poly Haven",
         "width": 0.26635669526830075,
-        "formed": [{ "stage": "material_knit", "base": "jersey", "yarn": { "color": [0.13, 0.105, 0.073], "melange": { "blend": { "share": 0.0 } }, "diameter": 0.00075, "looseness": 0.5 }, "loop": { "gauge": [0.00195, 0.00176] }, "hairs": { "strands": { "density": 0.03 }, "fuzz": 0.25 } }]
+        "formed": [{ "stage": "material_knit", "base": "jersey", "yarn": { "color": [0.069, 0.052, 0.035], "melange": { "blend": { "share": 0 } }, "diameter": 0.00075, "looseness": 0.5 }, "loop": { "gauge": [0.00195, 0.00176] }, "hairs": { "strands": { "density": 0.03 }, "fuzz": 0.25 } }]
     },
-    { "name": "polyhaven-polar-fleece", "reference": "Polar Fleece_Poly Haven", "width": 0.273287, "formed": [{ "chain": "polar_fleece" }] },
-    { "name": "polyhaven-poly-wool-herringbone", "reference": "Poly Wool Herringbone_Poly Haven", "width": 0.270079, "formed": [{ "base": "herringbone", "stage": "material_weave" }] },
+    {
+        "name": "polyhaven-polar-fleece",
+        "reference": "Polar Fleece_Poly Haven",
+        "width": 0.273287,
+        "formed": [
+            { "stage": "material_knit", "base": "jersey", "yarn": { "color": [0.68, 0.45, 0.25], "melange": [] } },
+            {
+                "stage": "material_pile",
+                "base": "felt",
+                "yarn": { "color": [0.71, 0.487, 0.291], "melange": [], "diameter": 0.0007, "looseness": 0.55 },
+                "tufts": { "pitch": [0.0009, 0.0009], "strands": 110, "disorder": 0.46, "crimp": 1.25, "crimp_length": 0.0005 },
+                "nap": { "length": 0.0013, "clump": 0.0016, "disorder": 0.4, "hollow": 0.16 },
+                "hairs": { "strands": { "density": 0.15 } }
+            }
+        ]
+    },
+    {
+        "name": "polyhaven-poly-wool-herringbone",
+        "reference": "Poly Wool Herringbone_Poly Haven",
+        "width": 0.296,
+        "formed": [{ "base": "herringbone", "stage": "material_weave", "warp": { "yarn": { "color": [0.147, 0.143, 0.137], "melange": [] } }, "weft": { "yarn": { "color": [0.24, 0.233, 0.221], "melange": [] } } }]
+    },
     {
         "name": "wool-speckled",
         "reference": "Speckled Knit Wool Fabric, Black_13579_Poliigon",
-        "width": 0.4,
-        "formed": [{ "base": "donegal", "stage": "material_weave", "warp": { "yarn": { "diameter": 0.0019, "slubs": { "slub": { "frequency": 9.0, "length": 0.006 } } }, "pitch": 0.0021 }, "weft": { "yarn": { "diameter": 0.0019, "slubs": { "slub": { "frequency": 9.0, "length": 0.006 } } }, "pitch": 0.0021 } }]
+        "width": 0.26,
+        "formed": [
+            {
+                "stage": "material_knit",
+                "base": "purl",
+                "yarn": {
+                    "color": [0.013, 0.012, 0.014],
+                    "diameter": 0.00132,
+                    "unevenness": 0.105,
+                    "shade": 0.17,
+                    "looseness": 0.35,
+                    "melange": [{ "name": "twist", "color": [0.042, 0.041, 0.047], "plies": 1 }],
+                    "slubs": [
+                        { "name": "neps", "color": [0.68, 0.65, 0.63], "share": 0.96, "frequency": 19, "length": 0.0028, "swell": 0.4 },
+                        { "name": "flecks", "color": [0.32, 0.307, 0.305], "share": 0.62, "frequency": 126, "length": 0.00087, "swell": 0.22 }
+                    ],
+                    "fiber": { "roughness": 0.79 },
+                    "ply_twist": -148
+                },
+                "loop": { "gauge": [0.0028, 0.00188], "unevenness": 0.078, "skew": 0.062, "compression": 0.54, "depth": 0.41, "height": 1.13 },
+                "hairs": { "strands": { "density": 0.125 } }
+            }
+        ]
     }
 ]

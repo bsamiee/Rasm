@@ -2,13 +2,17 @@
     {
         "name": "bamboo-thin",
         "reference": "Thin Bamboo Wicker_Textures",
-        "width": 0.4,
+        "width": 0.226,
         "formed": [
             {
                 "stage": "material_plaiting",
                 "base": "rattan",
-                "cords": { "upright": { "strand": { "color": [0.106, 0.058, 0.034], "shade": 0.35, "unevenness": 0.35, "reach": 3.0, "drift": 10.0 } }, "cross": { "strand": { "color": [0.09, 0.048, 0.028], "shade": 0.35, "unevenness": 0.35, "reach": 3.0, "drift": 10.0 } } },
-                "ways": { "uprights": { "pitch": 0.0065, "direction": 0.7854 }, "crosses": { "pitch": 0.0065, "direction": -0.7854 } }
+                "cords": {
+                    "upright": { "strand": { "color": [0.106, 0.058, 0.034], "shade": 0.145, "unevenness": 0.046, "reach": 0.093, "drift": 10, "diameter": 0.00198 }, "compression": 0.41 },
+                    "cross": { "strand": { "color": [0.09, 0.048, 0.028], "shade": 0.145, "unevenness": 0.046, "reach": 0.077, "drift": 10, "diameter": 0.00198 }, "compression": 0.41 }
+                },
+                "ways": { "uprights": { "pitch": 0.0076, "direction": 0.7854 }, "crosses": { "pitch": 0.0076, "direction": -0.7854 } },
+                "crossings": { "twill": { "over": 1, "under": 1 } }
             }
         ]
     },
@@ -20,8 +24,8 @@
             {
                 "stage": "material_plaiting",
                 "base": "rattan",
-                "cords": { "upright": { "strand": { "color": [0.06, 0.022, 0.016], "diameter": 0.0055 }, "compression": 0.83 }, "cross": { "strand": { "color": [0.19, 0.1, 0.05], "diameter": 0.0042, "shade": 0.25 }, "compression": 0.83 } },
-                "ways": { "uprights": { "pitch": 0.03125, "crimp": 0.2 }, "crosses": { "pitch": 0.0104, "crimp": 0.8 } },
+                "cords": { "upright": { "strand": { "color": [0.06, 0.022, 0.016], "diameter": 0.0032, "shade": 0.205, "unevenness": 0.112 }, "compression": 0.61 }, "cross": { "strand": { "color": [0.19, 0.1, 0.05], "diameter": 0.0046, "shade": 0.205, "unevenness": 0.112 }, "compression": 0.61 } },
+                "ways": { "uprights": { "pitch": 0.0158, "crimp": 0.2 }, "crosses": { "pitch": 0.0105, "crimp": 0.8 } },
                 "crossings": { "twill": { "over": 1, "under": 1 } }
             }
         ]

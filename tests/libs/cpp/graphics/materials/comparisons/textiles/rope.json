@@ -8,24 +8,26 @@
             {
                 "stage": "material_laid_work",
                 "base": "manila_rope",
-                "cords": { "rope": { "strand": { "color": [0.207, 0.155, 0.082], "melange": { "blend": { "color": [0.29, 0.22, 0.13] } }, "diameter": 0.017, "plies": 1, "ply_twist": 0.0, "twist": 9.0 }, "strands": 1 } },
-                "lines": { "pitch": [0.0165, 0.0], "direction": [-0.46, 0.0] }
+                "cords": { "rope": { "strand": { "color": [0.23, 0.17, 0.093], "melange": { "blend": { "color": [0.29, 0.22, 0.13] } }, "diameter": 0.022, "plies": 1, "ply_twist": 0, "twist": 8, "looseness": 0.052, "shade": 0.044 }, "strands": 1, "compression": 0.25 } },
+                "lines": { "pitch": [0.021, 0], "direction": [0.506, 0] },
+                "layers": 1
             },
-            { "stage": "material_hairs", "base": "manila" }
+            { "stage": "material_hairs", "base": "manila", "strands": { "density": 0.027 } }
         ]
     },
     {
         "name": "twisted",
         "reference": "Rope_Textures",
-        "width": 0.15,
+        "width": 0.246,
         "formed": [
             {
                 "stage": "material_laid_work",
                 "base": "manila_rope",
-                "cords": { "rope": { "strand": { "color": [0.275, 0.258, 0.223], "melange": { "blend": { "color": [0.36, 0.34, 0.3] } }, "diameter": 0.0162, "ply_twist": -10.5, "twist": 27.0 }, "turn": 0.0909 } },
-                "lines": { "pitch": [0.0375, 0.0], "direction": [1.5708, 0.0] }
+                "cords": { "rope": { "strand": { "color": [0.335, 0.32, 0.289], "melange": { "blend": { "color": [0.36, 0.34, 0.3] } }, "diameter": 0.039, "ply_twist": 0, "twist": 2, "plies": 1, "looseness": 0.052, "shade": 0.044 }, "turn": 0.0909, "strands": 1, "compression": 0.45 } },
+                "lines": { "pitch": [0.037, 0], "direction": [-0.711, 0] },
+                "layers": 1
             },
-            { "stage": "material_hairs", "base": "manila" }
+            { "stage": "material_hairs", "base": "manila", "strands": { "density": 0.027 } }
         ]
     }
 ]
