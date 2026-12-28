@@ -68,12 +68,12 @@ typedef struct imaging_contour_mark {
 
 typedef struct SUBJECT(pattern) imaging_contour_line {
     packed_float4 color MEANING("Linear light, premultiplied");
-    float width PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Width of the line, and the most a width in meters may take") USUAL(1.0F, 12.0F);
-    float meters PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width in the scene at the depth of the mark, 0 for a width in pixels alone") USUAL(0.0F, 0.05F);
+    float width PARAMETER(parameter_unit_pixel, 0.0F, __FLT_MAX__, "Width of the line, and the most a width in meters may take") USUAL(1.0F, 12.0F);
+    float meters PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Width in the scene at the depth of the mark, 0 for a width in pixels alone") USUAL(0.0F, 0.05F);
     float alignment PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Side of the edge the line lies on, -1 for the nearer surface, 0 for half on each, 1 for the farther one");
-    float wobble PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "How far the line strays from its edge") USUAL(0.0F, 6.0F);
+    float wobble PARAMETER(parameter_unit_pixel, 0.0F, __FLT_MAX__, "How far the line strays from its edge") USUAL(0.0F, 6.0F);
     float breaks PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the line left as gaps");
-    float spacing PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Distance from one stray or gap to the next") USUAL(4.0F, 64.0F);
+    float spacing PARAMETER(parameter_unit_pixel, 0.0F, __FLT_MAX__, "Distance from one stray or gap to the next") USUAL(4.0F, 64.0F);
     uint32_t seed MEANING("Another number gives other strays and gaps");
 } imaging_contour_line;
 

@@ -60,7 +60,7 @@ typedef struct Repair_donor {
 
 typedef struct SUBJECT(quality) Imaging_repair {
     Repair_stage stage MEANING("Where the grain of the picture arose. The difference to a donor is taken there, so grain from a darker place arrives as strong as it has to be");
-    float black MEANING("Light below which grain no longer shrinks with the light");
+    float black PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Light below which grain no longer shrinks with the light") USUAL(0.0001F, 0.01F);
     metal_sampling_code sampling MEANING("Nearest keeps grain whole. The others place a donor between pixels and soften its grain");
     uint32_t donors PARAMETER(parameter_unit_one, 0, repair_most_donors, "Donors in use, each pixel taking the one it trusts more. 0 spreads the light around the hole");
     Repair_donor donor[repair_most_donors];
@@ -90,7 +90,7 @@ typedef struct SUBJECT(quality) Picture_repair {
     Imaging_repair repair;
     Patch_search search;
     uint32_t searches MEANING("1 finds patches in the picture and takes them as the first donor");
-    float widest MEANING("Pixels across the widest hole, which decides how coarse a search starts and how far the light around a hole counts. 0 where nobody tells, for all of the picture");
+    float widest PARAMETER(parameter_unit_pixel, 0.0F, 16384.0F, "Pixels across the widest hole, which decides how coarse a search starts and how far the light around a hole counts. 0 where nobody tells, for all of the picture") USUAL(0.0F, 512.0F);
     uint32_t rounds PARAMETER(parameter_unit_one, 1, 8, "Rounds of search at each size") USUAL(2, 4);
     metal_grid_origin origin MEANING("Pixel of the whole picture at the first pixel of this one, so that a part of it draws the places it tries as the whole does");
 } Picture_repair;

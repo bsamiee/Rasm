@@ -17,12 +17,12 @@ extern "C" {
 
 typedef struct imaging_distance_transform {
     float threshold MEANING("A texel is a site where a chosen channel lies above this");
-    uint32_t first MEANING("Channels that make the first set of sites, bit 0 for red");
-    uint32_t second MEANING("Channels that make the second set of sites, 0 for none");
+    uint32_t first PARAMETER(parameter_unit_one, 1, 15, "Channels that make the first set of sites, bit 0 for red");
+    uint32_t second PARAMETER(parameter_unit_one, 0, 15, "Channels that make the second set of sites, 0 for none");
     uint32_t complement MEANING("1 to make the second set of the texels that fail its test");
     metal_wrap_mode_code across MEANING("Periodic where the right edge continues at the left one. Every other mode ends at the edge");
     metal_wrap_mode_code down;
-    packed_float2 texel_size MEANING("Width and height of a texel in the unit of the distance");
+    packed_float2 texel_size PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Size of a texel in the unit of the distance") LANES("width", "height");
 } imaging_distance_transform;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_distance_role : uint32_t {
