@@ -13,7 +13,7 @@ import numpy
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.textures.materials.listing import Channel, Listing, Plane
 from rasm.textures.materials.maps import Window
-from rasm.textures.materials.programs import Raster, STEP, stepped, Tile
+from rasm.textures.materials.programs import Raster, stepped, Tile
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -61,6 +61,8 @@ class SurfaceLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def raster(self, tile: Tile, /, *, origin: tuple[float, float] = (0.0, 0.0)) -> Outcome[Raster]:
         """Lays the surface over the size and pitch of a tile, `origin` the point in meters under its first corner.
 
+        A window is formed in one call, as a library may reach past each side of it for what it forms.
+
         Returns:
             The surface, or a fault for a tile that states neither a width nor a pitch.
         """
@@ -80,7 +82,7 @@ class SurfaceLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 squares = values.reshape(part.height // reduction, reduction, part.width // reduction, reduction, -1)
                 return Ok(dict(zip(properties, numpy.split(values if reduction == 1 else squares.mean(axis=(1, 3)), ends, axis=-1), strict=True)))
 
-            return stepped(formed, window, reduction, step=STEP)
+            return stepped(formed, window, reduction, step=None)
 
         return Ok(Raster(listing=self.listing, shape=tile.shape, texel=texel, uv_map=tile.uv_map, read=read))
 

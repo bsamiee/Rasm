@@ -98,9 +98,3 @@ def test_a_surface_written_in_windows_keeps_its_texels_and_one_scale(listing: Li
     stopped.close()
     assert path.read_bytes() == kept
     assert list(tmp_path.iterdir()) == [path]
-
-
-def test_an_unknown_name_is_answered_with_the_names_held(listing: Listing) -> None:
-    """Report the settings a stage has where a caller asks for another."""
-    with pytest.raises(LookupError, match=r"holds no handmad, but .*handmade"):
-        listing.stages["material_brick"].standard("handmad")

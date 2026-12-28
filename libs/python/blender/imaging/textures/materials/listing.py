@@ -194,9 +194,9 @@ class Channel(msgspec.Struct, frozen=True, kw_only=True):
 class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """Everything a shader library offers, `chains` the stages of materials and histories it ships by name, as a design states them."""
 
-    formations: tuple[Stage, ...] = msgspec.field(name="stages")
-    components: tuple[Part, ...] = msgspec.field(name="parts")
-    properties: tuple[Channel, ...] = msgspec.field(name="channels")
+    formations: tuple[Stage, ...] = msgspec.field(default=(), name="stages")
+    components: tuple[Part, ...] = msgspec.field(default=(), name="parts")
+    properties: tuple[Channel, ...] = msgspec.field(default=(), name="channels")
     chains: Mapping[str, object] = MappingProxyType({})
     interface: Interface = Interface(digest="", records=MappingProxyType({}), scalars=MappingProxyType({}), cases=MappingProxyType({}))
 
