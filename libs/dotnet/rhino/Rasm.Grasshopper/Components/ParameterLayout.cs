@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Reflection;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
@@ -17,6 +18,7 @@ namespace Rasm.Grasshopper.Components;
 internal sealed class ParameterLayout {
     private const string ShownKey = "Port.Shown";
     private static readonly Name s_identifier = new("__ioid");
+    private static readonly Name s_version = new("Plugin.Version");
     private readonly HashMap<(Side Side, Name Key), int> _indices;
     private readonly HashMap<Name, Seq<int>> _series;
 
@@ -74,9 +76,10 @@ internal sealed class ParameterLayout {
 
     // --- [RESTORATION]
 
-    [System.ComponentModel.Description("The archive of a component, with each parameter whose type the plug-in no longer has read as a generic one. Its name and wires stand ready for the input that takes its place, and one that was dropped along with its type leaves the others alone")]
-    internal static IReader Readable(IReader archive) {
-        return archive is GrasshopperIO.DataBase.Node stored && Unknown(stored) is { IsEmpty: false } ? Generic(stored) : archive;
+    [System.ComponentModel.Description("The archive of a component, with each parameter whose type the plug-in no longer has read as a generic one. Its name and wires stand ready for the input that takes its place, and one that was dropped along with its type leaves the others alone. The archive of a newer plug-in stays as it is, so Grasshopper keeps a component with types this one lacks whole, as a placeholder")]
+    internal static IReader Readable(IReader archive, Assembly plugin) {
+        return archive is GrasshopperIO.DataBase.Node stored && Unknown(stored) is { IsEmpty: false }
+            && !(stored.HasItem(s_version) && stored.Version(s_version) > plugin.GetName().Version) ? Generic(stored) : archive;
 
         static Seq<GrasshopperIO.DataBase.Node> Unknown(GrasshopperIO.DataBase.Node component)
             => from side in Seq("in", "out")
@@ -95,6 +98,8 @@ internal sealed class ParameterLayout {
             return copy;
         }
     }
+
+    internal static Unit Stamped(IWriter archive, Assembly plugin) => Optional(plugin.GetName().Version).Iter(version => archive.Version(s_version, version));
 
     internal static Unit Matched(Component owner, PortSet ports) {
         ComponentParameters parameters = owner.Parameters;
