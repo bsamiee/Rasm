@@ -68,16 +68,16 @@ struct vector_item {
 enum __attribute__((flag_enum)) vector_level_flags : uint16_t {
     vector_level_flags_none = 0U,
     vector_level_flags_clipped = 1U << 0U,
-    vector_level_flags_held = 1U << 1U MEANING("Its nodes composite in a color of their own, which then composites as one"),
+    vector_level_flags_held MEANING("Its nodes composite in a color of their own, which then composites as one") = 1U << 1U,
     vector_level_flags_isolated = 1U << 2U,
-    vector_level_flags_knockout = 1U << 3U MEANING("Nodes directly inside composite with what the nearest held level stands on"),
-    vector_level_flags_shaped = 1U << 4U MEANING("Opacity and mask count as shape"),
-    vector_level_flags_mask = 1U << 5U MEANING("Its color becomes the mask of the level around it"),
+    vector_level_flags_knockout MEANING("Nodes directly inside composite with what the nearest held level stands on") = 1U << 3U,
+    vector_level_flags_shaped MEANING("Opacity and mask count as shape") = 1U << 4U,
+    vector_level_flags_mask MEANING("Its color becomes the mask of the level around it") = 1U << 5U,
     vector_level_flags_luminosity = 1U << 6U,
     vector_level_flags_inverted = 1U << 7U,
-    vector_level_flags_opaque = 1U << 8U MEANING("A node inside that covers a tile hides what lies below the outermost level"),
-    vector_level_flags_linear = 1U << 9U MEANING("The page is linear in the color of a node inside"),
-    vector_level_flags_unseen = 1U << 10U MEANING("Part of a mask, which no result names")
+    vector_level_flags_opaque MEANING("A node inside that covers a tile hides what lies below the outermost level") = 1U << 8U,
+    vector_level_flags_linear MEANING("The page is linear in the color of a node inside") = 1U << 9U,
+    vector_level_flags_unseen MEANING("Part of a mask, which no result names") = 1U << 10U
 };
 
 struct vector_level {
