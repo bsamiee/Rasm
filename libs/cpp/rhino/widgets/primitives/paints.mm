@@ -27,6 +27,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/textures.h"
 #include "graphics/vector/paints.h"
 #include "rhino/enumerations.hxx"
@@ -404,7 +405,7 @@ auto draw_stroke(const Draw_pass& target, const Trace& trace, const Resolved_sty
     const View& view = target.view;
     const CRhinoDisplayPipeline& pipeline = target.pipeline;
     const auto stroke = [&](Shaders& shaders, const viewport::Pass& pass, const ON_Xform& clip, const ON_2dVector& half) {
-        auto& [pieces, points, stops, dashes] = shaders.strokes();
+        auto& [pieces, points, stops, ramp, dashes] = shaders.strokes();
         ON_Xform bias;
         const bool biased = view.viewport && view.viewport->GetClipCoordDepthBiasXform(CRhinoDisplayPipeline::RelativeDepthBias(), bias);
         const ON_Xform model = pipeline.ModelTransform();
@@ -426,25 +427,20 @@ auto draw_stroke(const Draw_pass& target, const Trace& trace, const Resolved_sty
             gaps.push_back(rhino_widget_dash_gap{.ends = {start, start + pattern[dash + 1U]}, .dots = {float(length <= 0.0F), float(pattern[(dash + 2U) % count] <= 0.0F)}});
             return gaps;
         });
-        stops.clear();
-        stops = std::ranges::fold_left(trace.gradient | std::views::transform([](const Gradient& gradient) static { return std::span{gradient.stops}; }) | std::views::join,
-            std::move(stops),
-            [&style](std::vector<vector_ramp_stop> held, const ON_ColorStop& stop) {
-                const simd_float4 color = rgba(with_opacity(stop.m_color, style.opacity));
-                const auto position = static_cast<float>(stop.m_position);
-                const auto since = [&](const vector_ramp_stop& prior) {
-                    const simd_float4 before = prior.before;
-                    const simd_float4 from = prior.color;
-                    return before + 0.5F * (position - prior.position) * (from + color);
-                };
-                held.push_back(vector_ramp_stop{.color = color, .before = held.empty() ? simd_float4{} : since(held.back()), .slope = {}, .position = position, .power = 1.0F});
-                return held;
-            });
+        ramp.clear();
+        std::ranges::for_each(trace.gradient, [&](const Gradient& gradient) {
+            stops.assign_range(std::span{gradient.stops} | std::views::transform([&style](const ON_ColorStop& stop) {
+                const CColorVec color{with_opacity(stop.m_color, style.opacity)};
+                return vector_stop{.color = {color.x, color.y, color.z, color.w}, .position = static_cast<float>(stop.m_position), .midpoint = 0.0F};
+            }));
+            ramp.resize(stops.size());
+            vector_ramp_write(stops.data(), stops.size(), {shading_color_primaries_rec709, shading_color_transfer_srgb}, shading_color_mixing_encoded, 0.0F, ramp.data());
+        });
         const auto bind_patterns = [&] {
             const rhino_widget_dash_gap solid{};
             const vector_ramp_stop plain{};
             const auto gaps = dashes.empty() ? std::span{&solid, 1UZ} : std::span<const rhino_widget_dash_gap>{dashes};
-            const auto colors = stops.empty() ? std::span{&plain, 1UZ} : std::span<const vector_ramp_stop>{stops};
+            const auto colors = ramp.empty() ? std::span{&plain, 1UZ} : std::span<const vector_ramp_stop>{ramp};
             return viewport::bind_bytes(pass.encoder, std::as_bytes(gaps), MTLRenderStageFragment, 2U).and_then([&] {
                 return viewport::bind_bytes(pass.encoder, std::as_bytes(colors), MTLRenderStageFragment, 1U);
             });

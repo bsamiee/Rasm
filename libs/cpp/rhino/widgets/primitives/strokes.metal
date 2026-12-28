@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
@@ -128,7 +129,10 @@ static inline auto stroke_coord(const Stroke_fragment sample) -> float3 {
     const float3 coord = stroke_coord(sample);
     const float at = uniforms.turns * (uniforms.gradient == vector_paint_kind_radial ? metal::length(coord) : coord.x);
     const float reach = 0.5F * metal::fwidth(at);
-    const auto graded = [&] { return Paint_ramp{{{}, shading_color_mixing_linear}, stops, uniforms.stop_count, uniforms.across}.average(float2(at - reach, at + reach)); };
+    const auto graded = [&] {
+        return Paint_ramp{{{shading_color_primaries_rec709, shading_color_transfer_srgb}, shading_color_mixing_encoded}, stops, uniforms.stop_count, uniforms.across}.average(
+            float2(at - reach, at + reach));
+    };
     return source_over(uniforms.halo * coverage.y, coverage.x > 0.0F ? coverage.x * (uniforms.stop_count > 0U ? graded() : uniforms.color) : float4(0.0F));
 }
 

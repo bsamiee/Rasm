@@ -41,7 +41,8 @@ struct Stroke_buffers {
 
     std::vector<Piece> pieces;
     std::vector<rhino_widget_stroke_point> points;
-    std::vector<vector_ramp_stop> stops;
+    std::vector<vector_stop> stops;
+    std::vector<vector_ramp_stop> ramp;
     std::vector<rhino_widget_dash_gap> dashes;
 };
 
