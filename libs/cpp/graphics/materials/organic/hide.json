@@ -300,7 +300,7 @@
             "sun": 0.4,
             "lean": 0.9,
             "unevenness": 0.1,
-            "reach": 0.3,
+            "patch": 0.3,
             "seed": 7
         }
     },
