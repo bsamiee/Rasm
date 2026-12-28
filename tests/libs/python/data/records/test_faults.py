@@ -176,5 +176,6 @@ def test_typed_narrows_exact_and_subclass_values_and_refuses_mismatches() -> Non
 
 def test_converted_value_reports_the_constraint_a_value_misses() -> None:
     """The sentence of msgspec follows the refusal as its cause, in place of a value the subject would accept."""
-    (fault,) = refused(converted_value(Positive, "width", -1.0), Reason.INVALID, subject="width")
+    fault, *others = refused(converted_value(Positive, "width", -1.0), Reason.INVALID, subject="width")
+    assert not others
     assert fault.message.startswith("width is invalid. Expected `float` >= ")

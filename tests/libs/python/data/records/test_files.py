@@ -3,6 +3,7 @@
 from collections.abc import Callable, Mapping
 from datetime import timedelta
 import errno
+from functools import partial
 import os
 from pathlib import Path
 import shutil
@@ -10,6 +11,7 @@ import stat
 import sys
 import threading
 from types import SimpleNamespace
+from typing import Protocol
 
 from expression import Error, NOTHING, Ok, Some
 import msgspec
@@ -29,15 +31,22 @@ class _Entry(msgspec.Struct, frozen=True, kw_only=True):
     tags: Mapping[str, int] = frozendict()
 
 
+class _Answers(Protocol):
+    """Makes a method of `Path` answer with errors before it works again, `None` a call that works. A `late` error comes once the work is done, as from a drive that lost its answer."""
+
+    def __call__(self, name: str, /, *codes: int | None, late: bool = False) -> list[int | None]:
+        """Returns the answers still to come."""
+
+
 _DECODER = msgspec.json.Decoder(_Entry)
 _NUMBERS = msgspec.json.Decoder(tuple[int, ...])
 
 
 @pytest.fixture
-def answers(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[int | None]]:
-    """Makes a method of `Path` answer with errors before it works again, `None` a call that works. A `late` error comes once the work is done, as from a drive that lost its answer."""
+def answers(monkeypatch: pytest.MonkeyPatch) -> _Answers:
+    """Stands in for the methods of `Path` until the case ends."""
 
-    def answering(name: str, *codes: int | None, late: bool = False) -> list[int | None]:
+    def answering(name: str, /, *codes: int | None, late: bool = False) -> list[int | None]:
         method, left = getattr(Path, name), list(codes)
 
         def answer(*args: object, **options: object) -> object:
@@ -139,10 +148,13 @@ def test_record_file_update_keeps_every_change_of_writers_working_at_once(tmp_pa
     store = RecordFile(path=tmp_path / "shared" / "queue.json", decoder=_NUMBERS)
     ready = threading.Barrier(6)
 
+    def appended(entry: int, held: tuple[int, ...]) -> Outcome[tuple[int, ...]]:
+        return Ok((*held, entry))
+
     def adding(session: int) -> None:
         ready.wait(10)
         for entry in range(session * 5, session * 5 + 5):
-            settled(store.update(lambda held, entry=entry: Ok((*held, entry)), initial=()))
+            settled(store.update(partial(appended, entry), initial=()))
 
     sessions = tuple(threading.Thread(target=adding, args=(session,)) for session in range(6))
     for session in sessions:
@@ -177,7 +189,7 @@ def test_record_file_update_starts_over_when_another_machine_wrote_meanwhile(tmp
     assert (read, settled(store.read())) == ([(7, 9)], (7,))
 
 
-def test_record_file_update_counts_a_write_once_when_the_drive_lost_its_answer(tmp_path: Path, answers: Callable[..., list[int | None]]) -> None:
+def test_record_file_update_counts_a_write_once_when_the_drive_lost_its_answer(tmp_path: Path, answers: _Answers) -> None:
     """A drive that goes away right after the rename leaves the record written, and the next look finds it so."""
     store = RecordFile(path=tmp_path / "shared.json", decoder=_NUMBERS)
     settled(store.write(()))
@@ -186,7 +198,7 @@ def test_record_file_update_counts_a_write_once_when_the_drive_lost_its_answer(t
     assert (left, settled(store.read())) == (([], [], []), (1,))
 
 
-def test_record_file_update_without_a_timeout_tries_once_while_a_reader_holds_the_file(tmp_path: Path, answers: Callable[..., list[int | None]]) -> None:
+def test_record_file_update_without_a_timeout_tries_once_while_a_reader_holds_the_file(tmp_path: Path, answers: _Answers) -> None:
     """A timer in an editor has no time to wait for a reader, and the record stays whole."""
     store = RecordFile(path=tmp_path / "shared.json", decoder=_NUMBERS)
     settled(store.write((1,)))
@@ -245,7 +257,7 @@ def test_move_renames_in_place_when_only_the_case_differs(tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize("refusals", [(), 4 * (errno.ENOTSUP,)], ids=["links", "no-links"])
-def test_move_and_exclusive_write_take_a_free_path_alone(tmp_path: Path, answers: Callable[..., list[int | None]], refusals: tuple[int, ...]) -> None:
+def test_move_and_exclusive_write_take_a_free_path_alone(tmp_path: Path, answers: _Answers, refusals: tuple[int, ...]) -> None:
     """A held path keeps its file, also on SMB drives of macOS and on exFAT, which refuse a hard link."""
     answers("hardlink_to", *refusals)
     source, target = (RecordFile(path=tmp_path / name, decoder=_NUMBERS) for name in ("source.json", "target.json"))
@@ -257,7 +269,7 @@ def test_move_and_exclusive_write_take_a_free_path_alone(tmp_path: Path, answers
     assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == {"source.json": b"[3]", "target.json": b"[1]"}
 
 
-def test_move_without_hard_links_leaves_the_file_another_machine_put_at_the_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: Callable[..., list[int | None]]) -> None:
+def test_move_without_hard_links_leaves_the_file_another_machine_put_at_the_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: _Answers) -> None:
     """A refused rename gives the claimed path back, and must not clean up what sits there by then."""
     source, target = tmp_path / "source.json", tmp_path / "target.json"
     source.write_bytes(b"ours")
@@ -276,7 +288,7 @@ def test_move_without_hard_links_leaves_the_file_another_machine_put_at_the_path
 
 
 @pytest.mark.parametrize("refusals,method,code", [((), "hardlink_to", errno.EEXIST), ((errno.ENOTSUP,), "replace", errno.ENOENT)], ids=["link", "rename"])
-def test_move_counts_when_the_drive_lost_its_answer(tmp_path: Path, answers: Callable[..., list[int | None]], refusals: tuple[int, ...], method: str, code: int) -> None:
+def test_move_counts_when_the_drive_lost_its_answer(tmp_path: Path, answers: _Answers, refusals: tuple[int, ...], method: str, code: int) -> None:
     """NFS repeats a request whose answer got lost and hears that the path is taken or the file is gone, though the first one did the work."""
     source, target = tmp_path / "source.json", tmp_path / "target.json"
     source.write_bytes(b"moved")
@@ -286,7 +298,7 @@ def test_move_counts_when_the_drive_lost_its_answer(tmp_path: Path, answers: Cal
     assert list(tmp_path.iterdir()) == [target]
 
 
-def test_atomic_write_waits_out_a_reader_that_blocks_the_rename(tmp_path: Path, answers: Callable[..., list[int | None]]) -> None:
+def test_atomic_write_waits_out_a_reader_that_blocks_the_rename(tmp_path: Path, answers: _Answers) -> None:
     """SMB drives answer `EBUSY` or `EACCES` while another machine reads the target, and any other refusal answers at once."""
     target = tmp_path / "state.json"
     target.write_bytes(b"v1")
@@ -335,7 +347,7 @@ def test_atomic_write_on_macos_takes_a_plain_sync_where_the_drive_has_no_full_on
     assert len(plain) == synced * len(full)
 
 
-def test_read_bytes_opens_the_file_again_when_another_machine_replaced_it(tmp_path: Path, answers: Callable[..., list[int | None]]) -> None:
+def test_read_bytes_opens_the_file_again_when_another_machine_replaced_it(tmp_path: Path, answers: _Answers) -> None:
     """NFS answers `ESTALE` for a file replaced between the open and the read."""
     path = tmp_path / "state.json"
     path.write_bytes(b"new")
