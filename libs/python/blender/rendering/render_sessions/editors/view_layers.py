@@ -24,7 +24,7 @@ from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import FUNCTIONS, Layout
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.tables import SettingsTable
-from rasm.materials.shading.presets import Clay, material, Utility
+from rasm.materials.overrides import Clay, material, Utility
 from rasm.records.faults import accumulated, combined, joined, Outcome
 from rasm.render_jobs.outputs import Fields, NumberKey, OutputName, TextKey
 from rasm.render_outputs.view_layers.collections import view_layer_split

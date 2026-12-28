@@ -1,4 +1,4 @@
-#include "bench/ledger.h"
+#include "ledger.h"
 
 #include <xxhash.h>
 
@@ -14,7 +14,7 @@
 #include <ranges>
 #include <span>
 
-#include "bench/trace.hpp"
+#include "trace.hpp"
 
 namespace {
 

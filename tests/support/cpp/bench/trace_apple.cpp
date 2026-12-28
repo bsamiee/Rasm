@@ -20,8 +20,8 @@
 #include <span>
 #include <utility>
 
-#include "bench/ledger.h"
-#include "bench/trace.hpp"
+#include "ledger.h"
+#include "trace.hpp"
 
 #ifdef __arm64e__
 #define BENCH_OBJC_IMPORT_ALIASES

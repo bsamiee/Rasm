@@ -32,8 +32,8 @@
 
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
-#include "metal/compute.hpp"
-#include "metal/pipeline_metrics.hpp"
+#include "compute.hpp"
+#include "pipeline_metrics.hpp"
 
 namespace bench {
 

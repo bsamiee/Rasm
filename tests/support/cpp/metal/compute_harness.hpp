@@ -19,7 +19,7 @@
 #include <variant>
 #include <vector>
 
-#include "metal/compute.hpp"
+#include "compute.hpp"
 
 namespace test::metal {
 

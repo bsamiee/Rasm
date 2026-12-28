@@ -17,9 +17,9 @@
 #include <utility>
 #include <vector>
 
-#include "materials/appearance.hpp"
-#include "materials/bakery.hpp"
-#include "materials/photograph.hpp"
+#include "appearance.hpp"
+#include "bakery.hpp"
+#include "photograph.hpp"
 
 using test::appearance::Reference_library;
 
