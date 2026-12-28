@@ -279,7 +279,7 @@ internal sealed class CommandScope {
         return stream.Output(_publishing.Map(work => work.Map(_ => ReleaseImages())), root, _frame, (timing, outcome) => {
             _ = Interlocked.Or(ref _abandoned, outcome.IsSucc ? 0 : 1);
             ignore(Ended(outcome.IsSucc));
-            ignore(_frame.Iter(static textures => textures.Raised()));
+            ignore(outcome.IsFail ? _frame.Iter(static textures => textures.Raised()) : unit);
             using IMTLSharedEvent? signal = Interlocked.Exchange(ref _signal, value: null);
             using Activity? active = Interlocked.Exchange(ref _span, value: null);
             (double gpuStart, double scheduleStart) = stream.FirstTimes.IfNone((timing.GpuStart, timing.ScheduleStart));

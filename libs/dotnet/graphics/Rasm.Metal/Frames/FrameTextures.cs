@@ -59,7 +59,7 @@ public sealed record FrameTextures(FrameTexture Read, FrameTexture Write, Frozen
             Some: role => Guides.TryGetValue(role, out FrameTexture guide) ? Some(guide) : None,
             None: () => Some(Read));
 
-    internal Unit Raised() => Signals.Iter(static signal => signal.Event.SignaledValue = signal.Value);
+    internal Unit Raised() => Signals.Filter(static signal => signal.Event.SignaledValue < signal.Value).Iter(static signal => signal.Event.SignaledValue = signal.Value);
 
     internal Fin<Unit> Kept(CommandResources resources)
         => (Seq(Read, Write) + toSeq(Guides.Values)).Traverse(texture => texture.Kept(resources)).As().Map(static _ => unit);

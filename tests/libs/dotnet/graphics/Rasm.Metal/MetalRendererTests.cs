@@ -1,7 +1,10 @@
 using System.Collections.Generic;
 using System.Drawing;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using Foundation;
 using Metal;
+using ObjCRuntime;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
@@ -148,6 +151,53 @@ public sealed class MetalRendererTests(TestHost host) {
 
         Vector4[] kept = [.. first.View.Span];
         Assert.Equal(original, kept);
+    }
+
+    // --- [HOST_COMMANDS]
+
+    [Fact]
+    public void ABufferItsHostDropsGivesBackWhatItHeld() {
+        PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
+        TextureShape shape = new(extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
+        using TexturePool pool = new(host.Device);
+        using IMTLTexture input = TextureSamples.Texture(host.Device, extent, Samples(extent, 1f));
+        using IMTLTexture output = TextureSamples.Texture(host.Device, extent, Samples(extent, 2f));
+        FrameTextures frame = new(input, output, []);
+        _ = TestHost.Renderer.Prepare(new Picture.Frame().Exposed(1f), frame).Run();
+
+        NativeHandle held = Dropped();
+
+        Assert.True(SpinWait.SpinUntil(() => {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            using TextureLease next = pool.Leased(shape).ThrowIfFail();
+            return next.Texture.Handle == held;
+        }, TimeSpan.FromSeconds(10)));
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        NativeHandle Dropped() {
+            using NSAutoreleasePool scope = new();
+            using TextureLease lease = pool.Leased(shape).ThrowIfFail();
+            IMTLCommandBuffer commands = Assert.IsType<IMTLCommandBuffer>(TestHost.Renderer.Queue.CommandBuffer(), exactMatch: false);
+            _ = TestHost.Renderer.Encode(new Picture.Frame().Exposed(1f), frame, commands).ThrowIfFail();
+            return lease.UsedBy(new GpuCommands(commands)).Handle;
+        }
+    }
+
+    [Fact]
+    public void ACommittedBufferIsRefusedAndItsSignalNeverGoesBack() {
+        PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
+        using IMTLTexture input = TextureSamples.Texture(host.Device, extent, Samples(extent, 1f));
+        using IMTLTexture output = TextureSamples.Texture(host.Device, extent, Samples(extent, 2f));
+        using IMTLSharedEvent ended = Assert.IsType<IMTLSharedEvent>(host.Device.CreateSharedEvent(), exactMatch: false);
+        using IMTLCommandBuffer commands = Assert.IsType<IMTLCommandBuffer>(TestHost.Renderer.Queue.CommandBuffer(), exactMatch: false);
+        ended.SignaledValue = 5;
+        commands.Commit();
+
+        Fin<Unit> encoded = TestHost.Renderer.Encode(new Picture.Frame(), new FrameTextures(input, output, []) { Signals = [(ended, 3UL)] }, commands);
+
+        _ = Expect.FailedReason(encoded, MetalReason.Refused);
+        Assert.Equal(5UL, ended.SignaledValue);
     }
 
     // --- [UNWRITTEN_TARGETS]
