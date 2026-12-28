@@ -359,8 +359,8 @@ extension Color_fill: ColorRecord {
     public static let alpha = ImageColorProgram.Alpha.premultiplied
 }
 
-extension Overlay: ColorRecord {
-    public static let function = "overlay"
+extension imaging_overlay: ColorRecord {
+    public static let function = "imaging_overlaid"
     public static let alpha = ImageColorProgram.Alpha.premultiplied
 }
 

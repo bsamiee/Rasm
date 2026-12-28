@@ -222,15 +222,15 @@ extension Difference_parameters {
     public static let standard = Self(reference: .init(), reach: .init(), gain: 1, low: 0, high: 0, floor: 0, midpoint: 0.5, alpha_base: 1, alpha_limit: 1, alpha_slope: 0, scaled: 0, pad: 0)
 }
 
-extension Overlay {
+extension imaging_overlay {
     public static let contours = Self(
-        field: .init(), above: .init(), below: .init(), hatch: .init(), luminance: .init(Gamut.sRGB.luminanceWeights), reference: 0.18, origin: 0, spacing: 1, origin_width: 3, line_width: 1.5,
-        above_opacity: 1, below_opacity: 1, kept_from: .infinity, saturation: 1, dim: 1, hatched_from: .infinity, hatch_opacity: 0, hatch_phase: 0, hatch_duty: 0.5, hatch_filter: 0,
-        hatch_wave: Self.hatch(pitch: 8))
+        field: .init(), above: .init(), below: .init(), hatch: .init(), scale: .init(), alpha: .premultiplied, measure: .light, light: Light_weights(Gamut.sRGB.luminanceWeights), reference: 0.18,
+        detail: 0, origin: 0, spacing: 1, origin_width: 3, line_width: 1.5, above_opacity: 1, below_opacity: 1, kept_from: .infinity, saturation: 1, dim: 1, hatched_from: .infinity,
+        hatched_span: 0, hatch_opacity: 0, hatch_phase: 0, hatch_duty: 0.5, hatch_filter: 0, hatch_wave: Self.hatch(pitch: 8), scale_low: 0, scale_high: 0, scale_opacity: 0)
     public static let isolation = Self(
-        field: .init(), above: .init(), below: .init(), hatch: .init(), luminance: .init(Gamut.sRGB.luminanceWeights), reference: 0, origin: 0.5, spacing: 0, origin_width: 1.5, line_width: 0,
-        above_opacity: 0, below_opacity: 1, kept_from: 0.5, saturation: 0, dim: 0.5, hatched_from: 0.5, hatch_opacity: 0, hatch_phase: 0, hatch_duty: 0.5, hatch_filter: 0,
-        hatch_wave: Self.hatch(pitch: 8))
+        field: .init(), above: .init(), below: .init(), hatch: .init(), scale: .init(), alpha: .premultiplied, measure: .red, light: Light_weights(Gamut.sRGB.luminanceWeights), reference: 0,
+        detail: 0, origin: 0.5, spacing: 0, origin_width: 1.5, line_width: 0, above_opacity: 0, below_opacity: 1, kept_from: 0.5, saturation: 0, dim: 0.5, hatched_from: 0.5,
+        hatched_span: 0, hatch_opacity: 0, hatch_phase: 0, hatch_duty: 0.5, hatch_filter: 0, hatch_wave: Self.hatch(pitch: 8), scale_low: 0, scale_high: 0, scale_opacity: 0)
 
     public static func hatch(pitch: Float, turn: Float = 0) -> SIMD2<Float> { SIMD2(cos(turn) - sin(turn), cos(turn) + sin(turn)) / pitch }
 }
