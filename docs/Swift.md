@@ -40,8 +40,8 @@ Layout rules:
 - SwiftPM scratch goes to `$CACHE_DIR/swiftpm/<package path>/.build` for every package
 - Benchmark builds with traits write a sibling scratch, `.build-AllocationCounting` for counted runs
 - SwiftPM uses its shared `build-cache`. Xcode compilation caching is off. Each project keeps its incremental build state in DerivedData
-- Xcode keeps DerivedData and test products under `$CACHE_DIR/xcode/<project>/{DerivedData,Products}`. Nx publishes outputs in `.artifacts/swift/<project>`
-- Nx resolves `swift/SourcePackages` under the cache directory from `UserDirectories`. On macOS an absolute `XDG_CACHE_HOME` takes precedence over `~/Library/Caches`
+- Xcode writes to `$CACHE_DIR/xcode/<project>/{DerivedData,Products}`. Nx publishes outputs in `.artifacts/swift/<project>`
+- Nx puts `swift/SourcePackages` in the `UserDirectories` cache. On macOS an absolute `XDG_CACHE_HOME` overrides `~/Library/Caches`
 
 ## [02]-[TOOLCHAIN]
 
@@ -72,24 +72,24 @@ Xcode and SwiftPM ownership:
 
 Root `Package.swift` declares targets as data under these constants:
 
-| [INDEX] | [CONSTANT]              | [HOLDS]                                                                                   |
-| :-----: | :---------------------- | :---------------------------------------------------------------------------------------- |
-|  [01]   | `cDialect`              | C standard of C targets and of the Clang importer                                         |
-|  [02]   | `languageSwiftSettings` | Shared Swift features, diagnostics and Clang importer flags                               |
-|  [03]   | `suiteSwiftSettings`    | `languageSwiftSettings` and the expression scope limit for suites and `TestSupport`       |
+| [INDEX] | [CONSTANT]              | [HOLDS]                                                                                     |
+| :-----: | :---------------------- | :------------------------------------------------------------------------------------------ |
+|  [01]   | `cDialect`              | C standard of C targets and of the Clang importer                                           |
+|  [02]   | `languageSwiftSettings` | Shared Swift features, diagnostics and Clang importer flags                                 |
+|  [03]   | `suiteSwiftSettings`    | `languageSwiftSettings` and the expression scope limit for suites and `TestSupport`         |
 |  [04]   | `resourceSwiftSettings` | `languageSwiftSettings`, the library expression scope limit and `UntypedThrows` as an error |
-|  [05]   | `swiftSettings`         | `resourceSwiftSettings` and `-warn-soft-deprecated` for targets without resource accessors |
-|  [06]   | `linkerSettings`        | Linker settings of every linking target (suite, executable, macro, dynamic library)       |
-|  [07]   | `disabledClangWarnings` | Clang groups `-Weverything` leaves out                                                    |
-|  [08]   | `cSettings`             | `-Weverything` as errors without `disabledClangWarnings`, for C and Objective-C sources   |
-|  [09]   | `cxxSettings`           | `cSettings` warnings for C++ and Objective-C++ sources                                    |
-|  [10]   | `suiteDependencies`     | Fixtures, traits, and assertion packages every suite links                                |
-|  [11]   | `catalog`               | Remote dependencies with their products, grouped by capability                            |
-|  [12]   | `exported`              | `(target, suite)` rows grouped by field                                                   |
-|  [13]   | `suites(of:at:_:)`      | Test targets of exported modules, GPU cases in a target of their own                      |
-|  [14]   | `layouts`               | C modules published as products                                                           |
-|  [15]   | `plugins`               | `MetalShaderPlugin`, depending on executable `MetalCompiler`, and `InterfaceDigestPlugin` |
-|  [16]   | `internalTargets`       | Build tools, native targets and test support without a published product                  |
+|  [05]   | `swiftSettings`         | `resourceSwiftSettings` and `-warn-soft-deprecated` for targets without resource accessors  |
+|  [06]   | `linkerSettings`        | Linker settings of every linking target (suite, executable, macro, dynamic library)         |
+|  [07]   | `disabledClangWarnings` | Clang groups `-Weverything` leaves out                                                      |
+|  [08]   | `cSettings`             | `-Weverything` as errors without `disabledClangWarnings`, for C and Objective-C sources     |
+|  [09]   | `cxxSettings`           | `cSettings` warnings for C++ and Objective-C++ sources                                      |
+|  [10]   | `suiteDependencies`     | Fixtures, traits, and assertion packages every suite links                                  |
+|  [11]   | `catalog`               | Remote dependencies with their products, grouped by capability                              |
+|  [12]   | `exported`              | `(target, suite)` rows grouped by field                                                     |
+|  [13]   | `suites(of:at:_:)`      | Test targets of exported modules, GPU cases in a target of their own                        |
+|  [14]   | `layouts`               | C modules published as products                                                             |
+|  [15]   | `plugins`               | `MetalShaderPlugin`, depending on executable `MetalCompiler`, and `InterfaceDigestPlugin`   |
+|  [16]   | `internalTargets`       | Build tools, native targets and test support without a published product                    |
 
 Declaration rules:
 - Targets name dependencies as strings, and `dependency(_:)` maps a `catalog` product to `.product(name:package:)` and any other name to a target
@@ -101,7 +101,7 @@ Declaration rules:
 - Products derive from rows: `exported` and `layouts` targets become `.library` and plugins `.plugin`
 - App library targets pass `packageAccess: false`
 - Shader targets hold a `Metal/` folder, exclude `Metal`, and take `plugins: ["MetalShaderPlugin"]`
-- `InterfaceDigestPlugin` computes each dynamic library’s expected digest from its public headers and the local includes they reach. Pass it to the resolver before reading the function table
+- `InterfaceDigestPlugin` hashes public headers and their local includes. Give the resolver this digest before reading the function table
 - App library targets exclude what the app project or another tool builds (`icons`, `server`, `Info.plist`, entry files, helpers)
 - Remote requirements take `from:` or `.upToNextMinor(from:)`, the forms `upgrade` moves, and `exact:` and `revision:` pins stay where they are
 - Pins at `revision:` hold an upstream fix no tag carries, and return to `from:` at the first tag holding it
@@ -144,7 +144,7 @@ Each setting has one owning file:
 |  [10]   | Debug optimization, bundle id, signing, Sparkle               | `app.xcconfig`                                                   |
 |  [11]   | Plist keys and entitlements path of one app                   | Target `build-settings` of its `project.xcproj`                  |
 |  [12]   | Version of one app                                            | Project `build-settings` `MARKETING_VERSION` of `project.xcproj` |
-|  [13]   | Test runtime environment and execution                        | `defaultOptions` in each `.xctestplan`                          |
+|  [13]   | Test runtime environment and execution                        | `defaultOptions` in each `.xctestplan`                           |
 |  [14]   | Metal paths Nx and hk read                                    | `.config/nx.json` `@rasm/nx-metal` options                       |
 
 Swift and linker settings in force, each set in manifests and mirrored by its `app.xcconfig` row:
@@ -169,11 +169,11 @@ Swift and linker settings in force, each set in manifests and mirrored by its `a
 
 `languageSwiftSettings` treats `ExplicitSendable`, `NoUseUnstructuredThrowingTask` and `StrictLanguageFeatures` as errors. Suites and `TestSupport` omit `UntypedThrows` because Swift Testing code throws untyped.
 
-The root package raises the expression scope limit from 1,000 to 10,000 for suites and `TestSupport` to cover the code `#expect` and `#require` generate. Both macros take a comparison as written. The standalone `DarwinExports` suites keep the 1,000 limit.
+`Package.swift` raises the expression scope limit from 1,000 to 10,000 for suites and `TestSupport` to accommodate code generated by `#expect` and `#require`. Pass comparisons directly to either macro. Standalone `DarwinExports` suites keep the 1,000 limit.
 
-The Swift importer and the compiled layout targets resolve headers from the same include root. `Package.swift` derives it from the package directory. App targets inherit the corresponding `HEADER_SEARCH_PATHS` from `app.xcconfig`. The C++ source in `VectorLayout` uses Clang’s nullability extension to share annotated declarations with Swift. Only that target opts out of the diagnostic for the extension itself. Clang still diagnoses missing and contradictory annotations.
+Swift imports and compiled layout targets share the include root that `Package.swift` derives from the package directory. App targets inherit `HEADER_SEARCH_PATHS` from `app.xcconfig`. `VectorLayout` uses Clang’s C++ nullability extension to share annotated declarations with Swift. Only that target disables the extension diagnostic. Clang still reports missing and contradictory annotations.
 
-The package passes `-no-parallel-scan` to the Swift frontend. Each invocation scans its Clang dependencies serially because concurrent module queries can abort while writing to the in-process module cache. Independent targets and compilation jobs still run in parallel.
+`-no-parallel-scan` makes each Swift frontend scan Clang dependencies serially. Concurrent module queries can abort while writing to the in-process cache. Independent targets and compilation jobs still run in parallel.
 
 Root targets with Swift Build resource accessors omit `-warn-soft-deprecated` because the generated Foundation calls trigger future deprecations. `TestSupport` and suites without declared resources add the flag to `suiteSwiftSettings`.
 
@@ -182,9 +182,9 @@ Package, build, and test settings in force:
 | [INDEX] | [SETTING]                                        | [FILE]                    | [ENABLES]                                                |
 | :-----: | :----------------------------------------------- | :------------------------ | :------------------------------------------------------- |
 |  [01]   | `.defaultIsolation(MainActor.self)`              | `Package.swift`           | Main-actor default for `Inspector` and `Relay`           |
-|  [02]   | `-std=c2y`, `-Xcc -std=c2y`, `-std=c++2d`        | `Package.swift`           | C2y for C and Swift imports, C++2d for C++ and ObjC++     |
+|  [02]   | `-std=c2y`, `-Xcc -std=c2y`, `-std=c++2d`        | `Package.swift`           | C2y for C and Swift imports, C++2d for C++ and ObjC++    |
 |  [03]   | Trait `Experimental`                             | `Package.swift`           | OpenTelemetry conventions still in development           |
-|  [04]   | `COMPILATION_CACHE_*`, `*_PREFIX_MAPPING*`       | `xcode.xcconfig`          | Cache location and path mappings when enabled             |
+|  [04]   | `COMPILATION_CACHE_*`, `*_PREFIX_MAPPING*`       | `xcode.xcconfig`          | Cache location and path mappings when enabled            |
 |  [05]   | `CLANG_DISABLE_CXX_MODULES = NO`                 | `xcode.xcconfig`          | Clang modules in Objective-C++ as in C and Objective-C   |
 |  [06]   | `ARCHS = arm64`                                  | `xcode.xcconfig`          | Apple silicon alone, where `ARCHS_STANDARD` adds Intel   |
 |  [07]   | `SWIFT_OPTIMIZATION_LEVEL[config=Release]`       | `xcode.xcconfig`          | Size-optimized Release builds of every Xcode target      |
@@ -218,7 +218,8 @@ Metal compilation:
 - State the digest of a library loaded elsewhere in `PipelineLibrary(device:library:digest:)`, or none for one without a `layout_` function
 - SwiftPM tracks declared inputs to the whole build command. Compiler dependency files narrow recompilation within it to affected AIR objects
 - `MetalCompiler` compiles shader units concurrently under a shared slot lock capped at half the active processor count
-- `MetalCompiler` shares a precompiled `textures.pcm` module and content-addressed AIR cache across checkouts under the first available location among `METAL_AIR_CACHE_DIR`, `CCHROOT` and the temporary directory
+- `MetalCompiler` shares `textures.pcm` and content-addressed AIR files across checkouts in the `metal-air` cache
+- It tries `METAL_AIR_CACHE_DIR`, `CCHROOT`, `XDG_CACHE_HOME`, the user cache and the temporary directory in order
 - `MetalCompiler` applies `MTL_*` overrides after `metal.cfg`. Debug source recording reaches both AIR compilation and metallib linking
 - `MTL_OPTIMIZATION_LEVEL[target=*_Effects] = s` selects `-Os` for the Effects shaders
 - Exclude `Metal/` from target sources so the build command owns the shader library
@@ -300,7 +301,7 @@ Commands:
 
 Suites, fixtures, and runs:
 - Suites use Swift Testing alone, as the plan's strict interop mode refuses XCTest
-- The root package exports `Fixtures` without a `Testing` dependency so benchmarks can use the same data as tests. `TestSupport` stays internal
+- `Package.swift` exports `Fixtures` without `Testing` so tests and benchmarks can share data. `TestSupport` stays internal
 - `.temporaryFolder` and `.socketFolder` give each case its own folder, available through `try TemporaryFolder.current`
 - `CaseResource.provide` owns setup and cleanup. The `Scoped` trait exposes the resource through `current` for the case's lifetime
 - `TestClock` advances registered sleeps and `ImmediateClock` skips them. `HeldClock` calls `pause` only for a positive remaining delay
@@ -321,8 +322,8 @@ Suites, fixtures, and runs:
 - Default cases pass Rendering a `CIContext` with `.useSoftwareRenderer`, as its own contexts take the system device
 - Test plan `Rasm-Package` holds one configuration, as each configuration reruns every test
 - Sanitizers run as `test` configurations `asan` (Address and Undefined Behavior) and `tsan` via `xcodebuild` switches, allowing 600 seconds per test
-- Nx stages results in `$CACHE_DIR/xcode/<project>/Results` and publishes each run in `.artifacts/swift/<project>/results/<scheme>-<plan>[-<suite>][-<configuration>]/`
-- Open `1.xcresult` for the original run. After a process crash, numbered bundles keep later attempts alongside it. The original failure still fails the run
+- Nx publishes from `$CACHE_DIR/xcode/<project>/Results` to `.artifacts/swift/<project>/results/<scheme>-<plan>[-<suite>][-<configuration>]/`
+- Open `1.xcresult` for the original run. After a crash, numbered bundles hold later attempts. The original failure still fails the run
 - Use `docs/benchmarks/swift.md` for Swift benchmarks
 
 ## [07]-[PUBLISHING]
@@ -335,7 +336,7 @@ Apps are release projects:
 - Apps sign with `CODE_SIGN_STYLE = Manual` and the SDK's `Apple Development` identity under `DEVELOPMENT_TEAM` of `app.xcconfig`
 - `sign-server.sh` signs the embedded server as `<bundle id>.<binary>` with `allow-jit`, adding `get-task-allow` outside deployment builds
 - `sign-server.sh` writes the server's LaunchAgent plist from its URL in the `.mcp.json` its script phase lists, constrained to the team
-- `pack` zips the archived app, and `-c release` exports Developer ID, builds a `.dmg`, notarizes, staples, and runs `syspolicy_check`
+- `pack` zips the archived app. With `-c release`, it exports with Developer ID, signs and notarizes the `.dmg`, then staples the ticket
 - `pack` writes Developer ID export options itself, so option `exportOptions` stays unset and no `ExportOptions.plist` exists
 - Release packaging requires `ASC_API_KEY_P8`, `ASC_API_KEY_ID`, and `ASC_API_ISSUER_ID` from Doppler config `release`
 - `SPARKLE_FEED_URL` and `SPARKLE_PUBLIC_KEY` in `app.xcconfig` fill `SUFeedURL` and `SUPublicEDKey`, and `infra` reads the feed URL there
@@ -360,11 +361,12 @@ Add shaders to a target:
 4. Run `nx sync`
 
 Add a C module:
-1. For a compiled `.target`, use `include/` or set `publicHeadersPath` to the public header root. Give a `.systemLibrary` the directory that contains its map
-2. Use SwiftPM’s generated map for a conventional layout. Write a map at the header root for selective membership, submodules or a system library. Put any `<Module>.apinotes` beside it
-3. Add the row to `layouts` where a public Swift signature names its types, else to `internalTargets` under `[NATIVE]`
-4. Declare the module as a direct dependency of each target that imports its types
-5. Run `nx sync`
+1. Use `include/` or set `publicHeadersPath` for a compiled `.target`. Point `.systemLibrary` at the folder containing its map
+2. Use SwiftPM’s generated map. For selective membership, submodules or a system library, write one at the header root
+3. Put `<Module>.apinotes` beside the map
+4. Add the row to `layouts` where a public Swift signature names its types, else to `internalTargets` under `[NATIVE]`
+5. Declare the module as a direct dependency of each target that imports its types
+6. Run `nx sync`
 
 Add an app:
 1. Add its library target at `products/<category>/<app>` to `exported` under `[APPLICATIONS]` with `packageAccess: false`
@@ -429,7 +431,7 @@ Cases that cost sessions time:
 - Modules reaching a macro compiled once per checkout -> expect it, as SwiftPM links each macro with an absolute `PackageFrameworks` rpath
 - C headers parsed as `gnu11` in Swift -> keep `-Xcc -std=c2y` in each manifest reaching C modules and in `app.xcconfig`
 - `unsupported operator in a literal expression` on a raw value -> write the folded literal, as `InferSendableFromCaptures` blocks operators there
-- A compiled Clang target using the wrong dialect -> apply `cSettings` to C and Objective-C and `cxxSettings` to C++ and Objective-C++
+- Wrong dialect in a compiled Clang target -> apply `cSettings` to C and Objective-C and `cxxSettings` to C++ and Objective-C++
 - Clang warning in a C-family target -> fix the source, as `disabledClangWarnings` holds groups that flag correct code alone
 - `argument unused during compilation: '-fmodules-cache-path'` on Objective-C++ -> keep `CLANG_DISABLE_CXX_MODULES = NO`
 - Metal flags in a response file or an input list -> set an `MTL_*` row or a `metal.cfg` line
