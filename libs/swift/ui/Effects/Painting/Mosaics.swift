@@ -100,6 +100,7 @@ internal import Synchronization
             let image: CGImage
             let count: Int
             let weights: Int
+            let reading: RecordRows
         }
 
         private static let known = Mutex(BoundedCache<Self, Drawn?>(capacity: 16))
@@ -145,12 +146,13 @@ internal import Synchronization
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let (inks, sheet) = (colors.map { color in color.displayP3(in: frame.context) }, sheet(over: frame))
         let placed = placed(in: inks, setting: sheet, over: frame)
-        let isStraight = [placed.course.following, placed.rows.turn, placed.rows.stagger].allSatisfy { share in share == 0 }
-        let isGrid = laid.isEmpty && placed.letters == 0 && placed.rows.finest <= 1 && isStraight
-        let isRanked = isGrid && placed.shaping == 0 && placed.evenness == 1 && placed.jitter == 0 && placed.coloring != .per_cell
+        let isGrid = laid.isEmpty && guides.pictures.isEmpty && placed.rows.finest <= 1 && placed.course.following == 0
+        let isRanked = isGrid && placed.shaping == 0 && (placed.evenness == 1 || placed.letters > 0) && placed.jitter == 0 && placed.coloring != .per_cell
+        let canRead = placed.letters == 0 || !glyphs.reading.isEmpty
+        let reach = frame.reach(of: placed.held.size, proportion: placed.held.aspect, turned: placed.follow > 0, angle: placed.course.hand + placed.rows.turn)
         return EffectDraw(
-            placed, colors: inks, picture: sheet.drawn.map { drawn in .image(drawn.image) }, reach: frame.reach(of: placed.held.size, proportion: placed.held.aspect, turned: placed.follow > 0),
-            refusal: isRanked ? nil : .textureInputs)
+            placed, payload: sheet.drawn?.reading ?? RecordRows(), colors: inks, picture: sheet.drawn.map { drawn in .image(drawn.image) }, reach: reach,
+            refusal: isRanked && canRead ? nil : .textureInputs)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -246,11 +248,12 @@ extension EffectFrame {
 
     internal func share(of length: EffectLength?) -> Float? { length.map { length in Float(points(length) / shortSide) } }
 
-    fileprivate func reach(of height: Float, proportion: Float, turned: Bool = false) -> CGSize {
+    fileprivate func reach(of height: Float, proportion: Float, turned: Bool = false, angle: Float = 0) -> CGSize {
         let extent = SIMD2(Float(bounds.width), Float(bounds.height))
         let cells = (extent / (Float(shortSide) * height * SIMD2(proportion, 1))).rounded(.toNearestOrEven)
         let reach = extent / pointwiseMax(cells, .one) * (turned ? 1.5 : 1)
-        return CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y))
+        let projected = abs(cos(angle)) * reach + abs(sin(angle)) * SIMD2(reach.y, reach.x)
+        return CGSize(width: CGFloat(projected.x), height: CGFloat(projected.y))
     }
 }
 
@@ -266,7 +269,10 @@ extension GlyphMosaic.Sheet {
             let (across, up) = (side * (index % columns), height - side * (index / columns + 1))
             sheet?.draw(tile.image, in: CGRect(x: across, y: up, width: side, height: side))
         }
-        return sheet?.makeImage().map { image in Drawn(image: image, count: tiles.count, weights: weights) }
+        let inks = tiles.map { tile in UInt32(tile.ink) }
+        let letters = glyphs.reading.map { letter in UInt32(exactly: letter) ?? .max }
+        let reading = letters.isEmpty ? RecordRows() : RecordRows(letters + inks + inks.sorted())
+        return sheet?.makeImage().map { image in Drawn(image: image, count: tiles.count, weights: weights, reading: reading) }
     }
 
     private var faces: [CTFont] {

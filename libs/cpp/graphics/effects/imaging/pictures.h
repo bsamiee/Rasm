@@ -80,13 +80,21 @@ struct Mosaic_cell {
     float2 center;
     float2 pitch;
     float2 local;
+    uint index;
 
-    static auto of(const Site at, const float height, const float proportion) -> Mosaic_cell {
+    static auto of(const Site at, const float height, const float proportion, const metal::float2x2 axes = rotation(0.0F), const float stagger = 0.0F) -> Mosaic_cell {
         const float2 cells = metal::max(metal::rint(at.extent() / (at.side() * height * float2(proportion, 1.0F))), 1.0F);
         const float2 pitch = at.extent() / cells;
-        const float2 place = at.uv() * cells;
-        const float2 cell = metal::floor(place);
-        return {at.bounds.xy + (cell + 0.5F) * pitch, pitch, place - cell - 0.5F};
+        const float2 span = float2(metal::dot(at.extent(), metal::abs(axes[0])), metal::dot(at.extent(), metal::abs(axes[1])));
+        const bool straight = axes[0].x == 1.0F && axes[0].y == 0.0F;
+        const float2 place = straight ? at.uv() * cells : (at.centered() * axes + 0.5F * span) / pitch;
+        const float shift = metal::fract(stagger * metal::floor(place.y));
+        const float2 cell = metal::floor(place - float2(shift, 0.0F));
+        const float2 middle = cell + 0.5F + float2(shift, 0.0F);
+        const float2 center = straight ? at.bounds.xy + middle * pitch : at.middle() + axes * (middle * pitch - 0.5F * span);
+        const uint columns = uint(straight ? cells.x : metal::ceil(span.x / pitch.x));
+        const uint index = cell.x < 0.0F ? ~0U : uint(metal::max(cell.y, 0.0F)) * columns + uint(cell.x);
+        return {center, pitch, place - middle, index};
     }
 };
 
@@ -254,18 +262,19 @@ static inline auto drawn(const thread imaging_hatching& record, const Site at) -
 // --- [AREAS]
 
 template <uint Most, typename Layer, typename State, typename Step>
-[[gnu::always_inline]] static inline auto fold_area(const Layer_site<Layer> at, const float2 center, const float2 extent, const State start, const Step step) -> State {
+[[gnu::always_inline]] static inline auto fold_area(
+    const Layer_site<Layer> at, const float2 center, const float2 extent, const State start, const Step step, const metal::float2x2 axes = rotation(0.0F)) -> State {
     const uint2 taps = uint2(metal::clamp(metal::ceil(0.5F * extent / at.site.pixel), 1.0F, float(Most)));
     const float weight = 1.0F / float(taps.x * taps.y);
     return fold(Steps<Most * Most>(taps.x * taps.y), start, [&](const uint index, const State held) {
         const float2 share = (float2(index % taps.x, index / taps.x) + 0.5F) / float2(taps) - 0.5F;
-        return step(held, at.clamped_linear()(center + share * extent), weight);
+        return step(held, at.clamped_linear()(center + axes * (share * extent)), weight);
     });
 }
 
 template <uint Most, typename Layer>
-[[gnu::always_inline]] static inline auto area_mean(const Layer_site<Layer> at, const float2 center, const float2 extent) -> float4 {
-    return fold_area<Most>(at, center, extent, float4(0.0F), [](const float4 held, const float4 light, const float weight) { return held + weight * light; });
+[[gnu::always_inline]] static inline auto area_mean(const Layer_site<Layer> at, const float2 center, const float2 extent, const metal::float2x2 axes = rotation(0.0F)) -> float4 {
+    return fold_area<Most>(at, center, extent, float4(0.0F), [](const float4 held, const float4 light, const float weight) { return held + weight * light; }, axes);
 }
 
 template <typename Layer>
@@ -277,9 +286,8 @@ template <typename Layer>
     const float2 inward = -metal::copysign(float2(1.0F), cell.local);
     const auto tiled = [&] {
         const bool beside = edge.x < edge.y;
-        const uint2 number = uint2((cell.center - site.bounds.xy) / cell.pitch);
         const float2 slope = Mosaic_piece::visibility(metal::min(size.x, size.y)) * (beside ? float2(inward.x, 0.0F) : float2(0.0F, inward.y));
-        const Mosaic_piece piece{1U + number.y * uint(metal::rint(site.extent().x / cell.pitch.x)) + number.x, beside ? edge.x : edge.y, slope, 0.0F};
+        const Mosaic_piece piece{1U + cell.index, beside ? edge.x : edge.y, slope, 0.0F};
         const float4 grout = site.ink(0U);
         const imaging_mosaic_setting setting = with<&imaging_mosaic_setting::grout, &imaging_mosaic_setting::covering>(record.setting, packed_float3(grout.rgb), grout.a);
         const float4 mean = unpremultiply(area_mean<6U>(at, cell.center, cell.pitch));
@@ -294,10 +302,29 @@ template <typename Layer>
     const auto printed = [&] {
         const float count = float(record.count);
         const float columns = metal::ceil(metal::sqrt(count));
-        const Mosaic_cell cell = Mosaic_cell::of(site, record.size, record.aspect);
-        const auto luma = [&](const float2 offset) { return luminance(at.clamped_linear()(cell.center + offset * cell.pitch)); };
-        const float4 mean = area_mean<6U>(at, cell.center, cell.pitch);
-        const float rank = metal::min(metal::floor(count * metal::saturate(luminance(mean))), count - 1.0F);
+        const auto axes = rotation(record.course.hand + record.rows.turn);
+        const Mosaic_cell cell = Mosaic_cell::of(site, record.size, record.aspect, axes, record.rows.stagger);
+        const auto luma = [&](const float2 offset) { return luminance(at.clamped_linear()(cell.center + axes * (offset * cell.pitch))); };
+        const float4 mean = area_mean<6U>(at, cell.center, cell.pitch, axes);
+        const float tone = metal::saturate(luminance(mean));
+        const auto letter = [&] {
+            const device uint* const text = site.items<uint>();
+            const uint characters = record.count / metal::max(record.weights, 1U);
+            const uint first = cell.index == ~0U ? characters : text[cell.index % record.letters];
+            const device uint* const inks = text + record.letters;
+            const device uint* const levels = inks + record.count;
+            const bool dark = record.coloring == imaging_glyph_coloring_text && luminance(site.ink(0U)) < metal::mix(0.5F, luminance(site.ink(1U)), site.ink(1U).a);
+            const float share = dark ? 1.0F - tone : tone;
+            const float wanted = metal::mix(metal::mix(float(levels[0]), float(levels[record.count - 1U]), share), float(levels[metal::min(uint(share * count), record.count - 1U)]), record.evenness);
+            const auto closest = [&] {
+                return fold(Steps<shading_grid_longest_side>(record.weights), first, [&](const uint weight, const uint best) {
+                    const uint next = first + weight * characters;
+                    return metal::abs(float(inks[next]) - wanted) < metal::abs(float(inks[best]) - wanted) ? next : best;
+                });
+            };
+            return first < characters ? float(closest()) : count;
+        };
+        const float rank = record.letters > 0U ? letter() : metal::min(metal::floor(count * tone), count - 1.0F);
         const auto alignment = [&] {
             const float2 gradient = central_difference(luma, float2(0.0F), 1.0F);
             const float2 tangent = float2(gradient.y, -gradient.x) * metal::select(-1.0F, 1.0F, gradient.y >= 0.0F);
@@ -307,7 +334,7 @@ template <typename Layer>
         const float2 uv = within * rotation(record.follow > 0.0F ? alignment() : 0.0F) + 0.5F;
         const float inset = 0.5F / float(record.side);
         const float2 tile = float2(metal::fmod(rank, columns), metal::floor(rank / columns)) + metal::clamp(uv, inset, 1.0F - inset);
-        const float mark = metal::all(uv == metal::saturate(uv)) ? site.image.sample(tile / float2(columns, metal::ceil(count / columns))).a : 0.0F;
+        const float mark = rank < count && metal::all(uv == metal::saturate(uv)) ? site.image.sample(tile / float2(columns, metal::ceil(count / columns))).a : 0.0F;
         const float4 tint = site.ink(0U);
         const float4 paper = site.ink(1U);
         const float4 original = unpremultiply(site.linear(site.color));
