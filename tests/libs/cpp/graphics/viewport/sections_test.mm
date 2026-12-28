@@ -91,15 +91,14 @@ auto check(const Subject& subject, float mirror) -> void {
         .count = static_cast<std::uint32_t>(placed.rows.size()), .triangles = std::ranges::max(placed.rows | std::views::transform(&viewport_body::count)), .work = viewport_batch_flags_all
     };
     viewport_model model{
-        .section = {.camera = scene.camera(kind), .count = static_cast<std::uint32_t>(subject.planes.size()), .tolerance = 1e-4F},
-        .notched = subject.notched ? 1U : 0U,
+        .section = {.camera = scene.camera(kind), .cut = {.count = static_cast<std::uint32_t>(subject.planes.size()), .notched = subject.notched ? 1U : 0U}, .tolerance = 1e-4F},
         .bodies = every.count,
         .batches = &every,
         .batch_count = 1U
     };
     model.section.camera.depth.scale = 10;
     model.section.camera.depth.empty = subject.perspective ? 0.0F : 1.0F;
-    std::ranges::copy(subject.planes, std::ranges::begin(model.section.planes));
+    std::ranges::copy(subject.planes, std::ranges::begin(model.section.cut.planes));
     const auto places = stage.plane(stage.size);
     const auto normals = stage.plane(stage.size);
     const auto names = scene.names();

@@ -47,8 +47,8 @@ using test::metal::Supplied;
 
 constexpr std::uint32_t side = 256U;
 constexpr float endless = std::numeric_limits<float>::infinity();
-constexpr viewport_level cut{.field = viewport_field_distance, .kind = viewport_line_flags_cut, .interval = endless, .count = 1, .cut = 1};
-constexpr viewport_level silhouette{.field = viewport_field_facing, .kind = viewport_line_flags_contour, .interval = endless, .count = 1};
+constexpr viewport_level cut{.field = viewport_field_distance, .kind = viewport_line_flags_cut, .interval = endless, .count = 1, .cut = 1, .material = viewport_every_surface};
+constexpr viewport_level silhouette{.field = viewport_field_facing, .kind = viewport_line_flags_contour, .interval = endless, .count = 1, .material = viewport_every_surface};
 
 constexpr auto pen(std::uint32_t kinds, std::uint32_t visible, std::uint32_t hidden = viewport_none, std::uint32_t within = viewport_none) -> viewport_pen {
     const auto stroked = [](std::uint32_t row) static { return viewport_pen_stroke{.stroke = row, .beneath = viewport_none, .beneath_paint = viewport_none}; };
@@ -59,6 +59,7 @@ struct Net {
     std::vector<viewport_edge> edges;
     std::vector<std::uint32_t> sides;
     std::vector<std::uint32_t> marks;
+    std::uint32_t drawn{};
 
     static auto of(const Solid& solid, std::span<const std::uint32_t> lines = {}) -> Net {
         const auto room = solid.triangles.size() + (lines.size() / 2U);
@@ -67,11 +68,14 @@ struct Net {
             .positions = solid.positions.data(),
             .triangles = solid.triangles.data(),
             .lines = lines.data(),
+            .normals = solid.normals.empty() ? nullptr : solid.normals.data(),
             .vertex_count = static_cast<std::uint32_t>(solid.positions.size()),
             .triangle_count = static_cast<std::uint32_t>(solid.triangles.size() / 3U),
             .line_count = static_cast<std::uint32_t>(lines.size() / 2U)
         };
-        net.edges.resize(viewport_edges_write(&mesh, net.edges.data(), net.sides.data(), net.marks.data()));
+        const auto counts = viewport_edges_write(&mesh, net.edges.data(), net.sides.data(), net.marks.data());
+        net.drawn = counts.drawn;
+        net.edges.resize(counts.written);
         net.marks.resize(net.edges.size());
         return net;
     }
@@ -145,13 +149,19 @@ auto drawn(const Study& study) -> Drawn {
     placed.reached.append_range(nets);
     const auto topology = [&](std::uint32_t at) {
         return viewport_topology{
-            .edges = nets[0].gpuAddress, .sides = nets[1].gpuAddress, .first_edge = at * counted(net.edges), .first_triangle = at * triangles, .first_vertex = at * counted(study.solid.positions)
+            .edges = nets[0].gpuAddress,
+            .sides = nets[1].gpuAddress,
+            .first_edge = at * net.drawn,
+            .first_triangle = at * triangles,
+            .first_vertex = at * counted(study.solid.positions),
+            .drawn_edges = net.drawn
         };
     };
     viewport_drawing drawing{
         .lines =
-            {.bodies = bodies,
-                .edges = bodies * counted(net.edges),
+            {.section = {.camera = scene.camera(shading_camera_projection_rectilinear), .cut = {.count = counted(study.planes), .notched = study.notched ? 1U : 0U}, .tolerance = 1e-4F},
+                .bodies = bodies,
+                .edges = bodies * net.drawn,
                 .triangles = bodies * triangles,
                 .vertices = bodies * counted(study.solid.positions),
                 .pens = counted(study.pens),
@@ -166,12 +176,10 @@ auto drawn(const Study& study) -> Drawn {
                 .bias = 0.001F,
                 .steadied = 2,
                 .reach = study.reach},
-        .section = {.camera = scene.camera(shading_camera_projection_rectilinear), .count = counted(study.planes), .tolerance = 1e-4F},
         .pens = study.pens.data(),
-        .levels = study.levels.data(),
-        .notched = study.notched ? 1U : 0U
+        .levels = study.levels.data()
     };
-    std::ranges::copy(study.planes, std::ranges::begin(drawing.section.planes));
+    std::ranges::copy(study.planes, std::ranges::begin(drawing.lines.section.cut.planes));
     const auto rooms = [&]<typename Row>(viewport_drawing_role role, const Row& row, std::size_t count = room) { return Supplied{.role = role, .object = stage.buffer(std::vector(count, row))}; };
     const std::array results{
         rooms(viewport_drawing_role_segments, viewport_segment{}),
@@ -295,7 +303,7 @@ TEST_CASE("Height lines stand at their interval and stop at their count", "[gpu]
     constexpr viewport_plane ground{.origin = {.x = 0, .y = 0, .z = -4}, .across = {.x = 1, .y = 0, .z = 0}, .up = {.x = 0, .y = 1, .z = 0}};
     const auto result = drawn(
         {.pens = {pen(viewport_line_flags_level, 0U)},
-            .levels = {{.plane = ground, .field = viewport_field_distance, .kind = viewport_line_flags_level, .first = 0.25F, .interval = 0.5F, .count = 3}}});
+            .levels = {{.plane = ground, .field = viewport_field_distance, .kind = viewport_line_flags_level, .first = 0.25F, .interval = 0.5F, .count = 3, .material = viewport_every_surface}}});
     CHECK(result.paths.size() == 3U);
     CHECK_THAT(result.length(1U, 0U), Catch::Matchers::WithinAbs(24, 1e-3));
     std::ranges::for_each(result.segments, [](const viewport_segment& segment) static {
