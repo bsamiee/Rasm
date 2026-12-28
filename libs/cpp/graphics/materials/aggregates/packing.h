@@ -1062,7 +1062,7 @@ template <bool Clear, typename Rich, typename... Around>
         const Dual<2> entered = removed + opened;
         const auto grades = bed.graded(richest);
         const auto fillet = [&](const Grade& grains) { return metal::min(exposure.fillet, 0.5F * grains.sizes.coarse); };
-        const auto resolved = [&](const Grade& grains) { return frequency_clamp(pixel / grains.sizes.fine); };
+        const auto resolved = [&](const Grade& grains) { return frequency_clamp(pixel / grains.sizes.coarse); };
         const auto each_grade = [&](const auto start, const auto step, const auto... continuing) __attribute__((always_inline)) {
             return fold(
                 grading.steps(),
