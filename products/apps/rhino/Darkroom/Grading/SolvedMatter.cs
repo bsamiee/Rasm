@@ -38,8 +38,19 @@ internal static class SolvedMatter {
         }
     }
 
+    [Description("A solve that found no room beside the others its picture asked for, with the way to try it again")]
+    private sealed record Refusal(Effect Effect, Seq<Effect> Asked, Error Reason, IO<Unit> Again) {
+        [Description("Whether the same is asked for again. A solve that changed, or one turned off beside it, can have made room")]
+        internal bool Holds(Effect effect, Seq<Effect> asked) => Lacks(effect) && Asked.Count == asked.Count && Asked.Zip(asked).ForAll(static pair => Same(pair.First, pair.Second));
+
+        internal bool Lacks(Effect effect) => Same(Effect, effect);
+
+        private static bool Same(Effect first, Effect second) => first.Id == second.Id && !SolvesAnew(first, second);
+    }
+
     private const int Cells = 96;
     private const int Worlds = 6;
+    private const int Refusals = 16;
     private const ulong HistoryShare = 32;
     private const float Gravity = 9.81f;
     private const float SourceShare = 0.12f;
@@ -57,7 +68,9 @@ internal static class SolvedMatter {
     private static readonly NodaTime.Duration s_seaStart = NodaTime.Duration.FromSeconds(12);
 
     private static readonly Atom<HashMap<Effect, Fin<double>>> s_states = Atom(HashMap<Effect, Fin<double>>());
-    private static readonly Atom<long> s_looks = Atom(0L);
+    private static readonly Atom<Seq<Refusal>> s_refused = Atom(Seq<Refusal>());
+    private static readonly Atom<long> s_returns = Atom(0L);
+    private static int s_trying;
     private static readonly Lazy<Fin<SceneCache>> s_scenes = new(static () => GradeEffect.Renderer
         .Map(static renderer => new SceneCache(renderer, Worlds, (ulong)renderer.Device.RecommendedMaxWorkingSetSize / HistoryShare)).RunSafe());
 
@@ -66,37 +79,52 @@ internal static class SolvedMatter {
 
     // --- [SUPPLY]
 
-    [Description("A solve under way moved on by a tenth, ended or failed")]
-    internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_states).Signal();
+    [Description("A solve under way moved on by a tenth, ended, failed or found room")]
+    internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_states).Signal() + HostEvent.Of(s_refused).Signal();
 
-    [Description("Rhino is looked at again or has closed a document, while an effect is left out for want of memory. There can be room for it by now, so each picture is drawn once more")]
-    internal static HostEvent<long> Looked { get; } = (ApplicationEvents.Fronted + DocumentEvents.Closing.Signal()).PerTurn()
-        .Choose(static _ => Conversions.Present(s_states.Value.Values.Any(WantsRoom), unit))
-        .Choose(static _ => {
-            ignore(s_states.Swap(static held => held.Filter(static (_, state) => !WantsRoom(state))));
-            return Some(s_looks.Swap(static looks => looks + 1));
-        }).Shared();
+    [Description("An effect that was left out for want of memory has been solved after all, so the pictures are drawn once more")]
+    internal static HostEvent<long> Returned { get; } = HostEvent.Of(s_returns);
 
     [Description("How often that was, which a picture is known by beside its revision")]
-    internal static long Looks => s_looks.Value;
+    internal static long Returns => s_returns.Value;
 
-    private static bool WantsRoom(Fin<double> state) => state.Match(Succ: static _ => false, Fail: MetalReason.OutOfMemory.IsCauseOf);
+    [Description("Tries what found no room once more, when Rhino is looked at again and when a document or a render gives its memory back")]
+    internal static IO<Unit> Follow
+        => (ApplicationEvents.Fronted + DocumentEvents.Closing.Signal() + (RenderEvents.Finished.Signal() | HostEvent.Empty<Unit>())).Within(static _ => Retried, Delivery.Started);
+
+    [Description("One try at a time, of the solves the last picture went without, stands for every picture that waits. It takes no room from what others solve, and the pictures stay as they are unless one of them finds some")]
+    private static IO<Unit> Retried
+        => (from first in use(static () => Interlocked.Exchange(ref s_trying, 1) is 0, static first => when(first, IO.lift(static () => ignore(Interlocked.Exchange(ref s_trying, 0)))).As())
+            from missed in IO.lift(() => s_refused.Value.Filter(_ => first).Strict())
+            from tried in missed.Head.Traverse(last => missed.Tail.Filter(held => held.Holds(held.Effect, last.Asked))
+                .Fold(last.Again, static (tried, next) => tried | @catch(MetalReason.OutOfMemory.IsCauseOf, _ => next.Again)) >> Returning).As()
+            select unit).Bracket()
+            | @catch(MetalReason.OutOfMemory.IsCauseOf, static _ => unitIO);
+
+    private static IO<Unit> Returning => s_refused.SwapIO(static _ => Seq<Refusal>()).Map(unit) >> s_returns.SwapIO(static returns => returns + 1).Map(unit);
 
     [Description("Solves what the effects of a chain ask for at the moment of a picture. One that fails is left out, and the picture is drawn without it")]
-    internal static IO<EffectContext> Supplied(EffectChain chain, EffectContext context)
-        => chain.Effects.Filter(static effect => effect.Runs)
-            .Choose(effect => Solving(effect, context).Map(solve => (Effect: effect, Solve: solve)))
-            .MapM(static row => Reported(row.Effect, row.Solve).Map(made => (row.Effect.Id, made)))
-            .Map(made => context with { Solved = toHashMap(made) });
+    internal static IO<EffectContext> Supplied(EffectChain chain, EffectContext context) => Supplied(chain, context, shown: context.Live || context.Rendering);
 
-    private static Option<Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>>> Solving(Effect effect, EffectContext context) {
+    [Description("The same for a frame that is only looked at, in whole or in part. It goes without a solve that has found no room, so no edit waits for it to fail again")]
+    internal static IO<EffectContext> Shown(EffectChain chain, EffectContext context) => Supplied(chain, context, shown: true);
+
+    private static IO<EffectContext> Supplied(EffectChain chain, EffectContext context, bool shown) {
+        Seq<(Effect Effect, Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>> Solve)> solves = chain.Effects.Filter(static effect => effect.Runs)
+            .Choose(effect => Solving(effect, context).Map(solve => (Effect: effect, Solve: solve))).Strict();
+        Seq<Effect> asked = solves.Map(static row => row.Effect).Strict();
+        return solves.MapM(row => Reported(row.Effect, asked, context, shown, row.Solve).Map(made => (row.Effect.Id, made)))
+            .Map(made => context with { Solved = toHashMap(made) });
+    }
+
+    private static Option<Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>>> Solving(Effect effect, EffectContext context, bool clears = true) {
         return effect switch {
             Effect<VolumeScene> { State: var scene } => scene.Volumes.Exists(static volume => volume.Form is VolumeForm.Sprites) ? Some(Sparked(scene)) : Filled(scene),
             Effect<Sky> { State: var sky } => Flowing(sky.Clock, sky.Clouds.Choose(deck => deck.Body is CloudVolume body
                 ? Some(((int)body.Grid, FluidQuantity.Smoke, 1f, Flow(deck, body, Interval(sky.Clock)))) : None)),
             Effect<Sea> { State: { Waves: var waves } sea } => waves.Map<Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>>>(number => progress =>
                 from scenes in IO.lift(static () => s_scenes.Value)
-                from at in scenes.Sea(Water(sea, context), sea.Clock.At(context).Held, Some(progress))
+                from at in scenes.Sea(Water(sea, context), sea.Clock.At(context).Held, Some(progress), clears)
                 select new Func<EffectContext, EffectSupply>(shown => new EffectSupply { Seas = toSeq(Range(0, number)).Map(_ => at(sea.Clock.At(shown).Held)).Strict() })),
             _ => None,
         };
@@ -116,7 +144,7 @@ internal static class SolvedMatter {
                 from given in burning.Solve(progress)
                 from scenes in IO.lift(static () => s_scenes.Value)
                 from embers in scenes.Sprites(Flow(scene, burning.Fire), [ParticleLook.Ember with { Emissivity = ParticleLook.Ember.Emissivity.Value / (float)scene.White.CandelasPerSquareMeter }],
-                    scene.Clock.At(context).Held, Some(progress))
+                    scene.Clock.At(context).Held, Some(progress), clears)
                 select new Func<EffectContext, EffectSupply>(shown => {
                     EffectSupply supply = given(shown);
                     return supply with { Embers = Some<Func<VolumeScene, Picture, EffectContext, Fin<Picture>>>((drawn, over, at) => drawn.With(burning.Fire, embers, supply.Volumes, over, at)) };
@@ -126,33 +154,56 @@ internal static class SolvedMatter {
             EffectClock clock, Seq<(int Number, FluidQuantity Quantity, float Gain, SolvedScene.Flow Flow)> asked)
             => Some(asked.Strict()).Filter(static rows => !rows.IsEmpty).Map<Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>>>(rows => progress =>
                 from scenes in IO.lift(static () => s_scenes.Value)
-                from solved in rows.MapM(row => scenes.Volume(row.Flow, row.Quantity, clock.At(context).Held, Some(progress)).Map(at => (row.Number, row.Gain, At: at)))
+                from solved in rows.MapM(row => scenes.Volume(row.Flow, row.Quantity, clock.At(context).Held, Some(progress), clears).Map(at => (row.Number, row.Gain, At: at)))
                 let given = toSeq(Range(1, solved.Fold(0, static (most, row) => int.Max(most, row.Number)))).Choose(number => solved.Find(row => row.Number == number) || solved.Head).Strict()
                 select new Func<EffectContext, EffectSupply>(shown => new EffectSupply { Volumes = given.Map(row => row.At(clock.At(shown).Held).Spread(row.Gain)).Strict() }));
     }
 
-    private static IO<Fin<T>> Reported<T>(Effect effect, Func<IProgress<double>, IO<T>> solve) {
-        return ((from made in solve(new Share(share => Said(share < 1d ? Some(Fin.Succ(double.Floor(10d * share) / 10d)) : None)))
+    private static IO<Fin<T>> Reported<T>(Effect effect, Seq<Effect> asked, EffectContext context, bool shown, Func<IProgress<double>, IO<T>> solve) {
+        return IO.lift(() => s_refused.Value.Find(held => shown && held.Holds(effect, asked)))
+            .Bind(refused => refused.Match(Some: held => Missed(held).Map(_ => Omitted(held.Reason)), None: Solved));
+
+        IO<Unit> Missed(Refusal refusal)
+            => unless(s_refused.Value.Head.Exists(last => ReferenceEquals(last, refusal)), s_refused.SwapIO(held => held.Exists(row => ReferenceEquals(row, refusal))
+                ? refusal.Cons(held.Filter(row => !ReferenceEquals(row, refusal))).Strict() : held).Map(unit)).As();
+
+        IO<Fin<T>> Solved()
+            => ((from made in solve(new Share(share => Said(share < 1d ? Some(Fin.Succ(double.Floor(10d * share) / 10d)) : None)))
                  from said in IO.lift(() => Said(None))
+                 from settled in Settled()
                  select Fin.Succ(made))
-                | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), error => IO.lift(() => Failed(error)).Map(_ => Fin.Fail<T>(Error.New(Wording.Write(LocalText.Culture, "Solved.Omitted",
-                    ("effect", effect.Kind.Name), ("reason", Reason(error, new QuantityFormat(LocalText.Culture)))), error)))))
+                | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), error => Failed(error).Map(_ => Omitted(error))))
             .Ensuring(IO.lift(() => s_states.Value.Find(effect).Exists(static held => held.IsSucc) ? Said(None) : unit));
 
-        Unit Failed(Error error) {
-            ignore(s_states.Value.Find(effect).Exists(static held => held.IsFail) ? unit : Session.Failed(error));
-            return Said(Some(Fin.Fail<double>(error)));
+        IO<Unit> Settled() => when(!shown && s_refused.Value.Exists(held => held.Holds(effect, asked)), Returning).As();
+
+        Fin<T> Omitted(Error error)
+            => Fin.Fail<T>(Error.New(Wording.Write(LocalText.Culture, "Solved.Omitted", ("effect", effect.Kind.Name), ("reason", Reason(error, new QuantityFormat(LocalText.Culture)))), error));
+
+        IO<Unit> Failed(Error error) {
+            bool cramped = MetalReason.OutOfMemory.IsCauseOf(error);
+            return unless(s_refused.Value.Exists(held => held.Effect.Id == effect.Id) || s_states.Value.Find(effect).Exists(static held => held.IsFail), IO.lift(() => Session.Failed(error))).As()
+                >> when(cramped, s_refused.SwapIO(held => new Refusal(effect, asked, error, Again()).Cons(held.Filter(row => !row.Holds(effect, asked))).Take(Refusals).Strict()).Map(unit)).As()
+                >> IO.lift(() => Said(Conversions.Present(!cramped, Fin.Fail<double>(error))));
         }
+
+        IO<Unit> Again()
+            => Solving(effect, new EffectContext(context.Extent, context.Working, context.Display) { Time = context.Time, Camera = context.Camera }, clears: false)
+                .Map(static retried => retried(new Share(static _ => { })).Map(static _ => unit)).IfNone(unitIO);
 
         Unit Said(Option<Fin<double>> state) => ignore(s_states.Swap(held => state.Match(Some: next => held.AddOrUpdate(effect, next), None: () => held.Remove(effect))));
     }
 
     [Description("What a person reads at the effect: how far its solve is, why it was left out, or that its water lies level")]
-    internal static Option<(string Text, bool Refused)> Note(Effect effect, QuantityFormat format)
-        => s_states.Value.Find(effect).Map(state => state.Match(
+    internal static Option<(string Text, bool Refused)> Note(Effect effect, QuantityFormat format) {
+        return s_states.Value.Find(effect).Map(state => state.Match(
                 Succ: share => (Wording.Write(format.Culture, "Solved.Under", ("percent", (int)double.Round(100d * share, MidpointRounding.ToEven))), false),
-                Fail: error => (Wording.Write(format.Culture, "Solved.LeftOut", ("reason", Reason(error, format))), true)))
+                Fail: LeftOut))
+            || s_refused.Value.Find(held => held.Lacks(effect)).Map(held => LeftOut(held.Reason))
             || Conversions.Present(effect is Effect<Sea> { State.Waves.IsNone: true }, (Wording.Write(format.Culture, "Solved.Level"), false));
+
+        (string, bool) LeftOut(Error error) => (Wording.Write(format.Culture, "Solved.LeftOut", ("reason", Reason(error, format))), true);
+    }
 
     private static string Reason(Error error, QuantityFormat format)
         => MetalReason.OutOfMemory.IsCauseOf(error) ? Wording.Write(format.Culture, "Solved.NoRoom") : Wording.Refusal(error, format, format.Culture);

@@ -246,7 +246,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                from stamp in source.Equals(doc) ? mark.Stamp : DocumentStamp.Of(source)
                from run in GradeEffect.Run(Some(source), stack)
                from camera in session.Camera
-               from opened in GradedFrame.Open(run with { Rendering = !final, SourceDenoise = completed ? run.SourceDenoise : None },
+               from opened in GradedFrame.Open(run with { Supplied = SolvedMatter.Shown, Rendering = !final, SourceDenoise = completed ? run.SourceDenoise : None },
                    session, camera, Some(stamp))
                select opened;
 
@@ -299,7 +299,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 : pictures.Read(wanted, _ => wanted.Traverse(subject => Open(subject, session, stack, completed)).As())
             let selected = saved.IsNone && wanted.IsNone ? held.Filter(static prior => prior.SessionId.IsSome) : wanted.Bind(_ => answer).Bind(static last => last.Value)
             from previous in comparisons.Read(earlier, _ => earlier.Traverse(kept => Scopes.Acquired(KeptFrames.Find(doc, kept, KeptSize.Picture))).As().Map(static found => found.Flatten()))
-            from revision in revisions.ValueIO.Map(static count => count + SolvedMatter.Looks)
+            from revision in revisions.ValueIO.Map(static count => count + SolvedMatter.Returns)
             from drawn in arrivals.Shown(displayed)
             from picture in selected.Traverse(exposure => exposure.Read(doc, new Grade(revision, stack, drawn, stops, shown.Scope.Plot.Filter(_ => stops)))).As()
             from scene in scenes.Read(staged, _ => staged ? watchScene.Map(Some) : IO.pure(Option<DocumentMark>.None))
@@ -337,7 +337,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         return new StateReading<PictureReading>(cache.Read(read),
             Source.merge(worked.Changed, cache.Changed, arrived.Source, live.Changed,
                 model.Feed, cameras.Feed, projections.Feed, styles.Feed, KeptFrames.Changed.Signal().Feed, renderChanged.Feed,
-                RenderJob.Changed.Feed, SolvedMatter.Looked.Signal().Feed));
+                RenderJob.Changed.Feed, SolvedMatter.Returned.Signal().Feed));
     }
 
     private static HashMap<Key, Transform> Sheeted(RhinoDoc doc, Rectangle3d sheet)

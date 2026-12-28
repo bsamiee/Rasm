@@ -51,7 +51,7 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
 
     [Description("A quantity of a flow at every moment, for the pictures of a shot. One moment is solved before this answers and tells how the cells are read. "
         + "Any other is solved as a picture that reads it is drawn and held until its commands end, so pictures drawn one after another hold one moment each")]
-    public IO<Func<NodaTime.Duration, VolumeGrid>> Volume(SolvedScene.Flow flow, FluidQuantity quantity, NodaTime.Duration now, Option<IProgress<double>> progress = default) {
+    public IO<Func<NodaTime.Duration, VolumeGrid>> Volume(SolvedScene.Flow flow, FluidQuantity quantity, NodaTime.Duration now, Option<IProgress<double>> progress = default, bool clears = true) {
         IO<Standing<(Solver<FluidScene> Fluid, Option<Solver<ParticleDesign>> Carried)>> standing = Leased(_flows, flow, Opened);
         return Roomed((from world in standing
                        from frame in use(world.World.Advance(now, progress))
@@ -60,11 +60,11 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
                        select new Func<NodaTime.Duration, VolumeGrid>(time => new VolumeGrid(cells(time), stated.Reading with {
                            picture = new field_picture_slot { form = field_picture_form.volume },
                            time = (float)flow.Moment(time).TotalSeconds,
-                       }))).Bracket());
+                       }))).Bracket(), clears);
     }
 
     [Description("A sea at every moment in the same way, with the foam on it")]
-    public IO<Func<NodaTime.Duration, SeaRelief>> Sea(SolvedScene.Water water, NodaTime.Duration now, Option<IProgress<double>> progress = default) {
+    public IO<Func<NodaTime.Duration, SeaRelief>> Sea(SolvedScene.Water water, NodaTime.Duration now, Option<IProgress<double>> progress = default, bool clears = true) {
         IO<Standing<(Solver<OceanSea> Sea, Solver<OceanFoam> Foam)>> standing = Leased(_waters, water, Opened);
         return Roomed((from world in standing
                        from frame in use(world.World.Advance(now, progress))
@@ -73,7 +73,7 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
                        let waves = Cells(water, world.Name, 0u, standing, static (reached, solver) => reached.Sea(solver.Sea).Map(static KernelResource (relief) => relief.Waves))
                        let foam = Cells(water, world.Name, 1u, standing, static (reached, solver) => reached.Sea(solver.Sea, Some(solver.Foam))
                            .Bind(static relief => IO.lift(relief.Foam.Map(static KernelResource (white) => white.Ages).ToFin(Fault.Of(MetalReason.Missing, typeof(OceanFoam))))))
-                       select new Func<NodaTime.Duration, SeaRelief>(time => new SeaRelief(waves(time), stated.Bands) { Foam = (foam(time), Region(stated.Bands, side, time)) })).Bracket());
+                       select new Func<NodaTime.Duration, SeaRelief>(time => new SeaRelief(waves(time), stated.Bands) { Foam = (foam(time), Region(stated.Bands, side, time)) })).Bracket(), clears);
 
         unsafe effect_water_window Region(effect_water_bands bands, uint side, NodaTime.Duration time) {
             simulation_foam rings = water.Foam.Record;
@@ -82,7 +82,7 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
     }
 
     [Description("The particles a flow carries at every moment in the same way, as a camera sees them, lit and hidden by the volumes around them where those are given. The camera stands in the axes the flow is solved in")]
-    public IO<Func<NodaTime.Duration, Camera, Option<SurroundingVolumes>, SpriteScene>> Sprites(SolvedScene.Flow flow, Seq<ParticleLook> looks, NodaTime.Duration now, Option<IProgress<double>> progress = default) {
+    public IO<Func<NodaTime.Duration, Camera, Option<SurroundingVolumes>, SpriteScene>> Sprites(SolvedScene.Flow flow, Seq<ParticleLook> looks, NodaTime.Duration now, Option<IProgress<double>> progress = default, bool clears = true) {
         IO<Standing<(Solver<FluidScene> Fluid, Option<Solver<ParticleDesign>> Carried)>> standing = Leased(_flows, flow, Opened);
         return Roomed((from world in standing
                        from particles in IO.lift(Carried(world.Solver))
@@ -91,7 +91,7 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
                        from bound in ParticleView.Bound(renderer, looks, Gamut.StandardRgb)
                        select new Func<NodaTime.Duration, Camera, Option<SurroundingVolumes>, SpriteScene>((time, camera, around) => new ParticleView(camera) { Looks = looks, Volumes = around }.Seen(bound, particles, new LivingParticles(
                            Rows(world.Name, 0u, living.Particles, static held => held.Particles, time), Rows(world.Name, 1u, living.Homes, static held => held.Homes, time), Rows(world.Name, 2u, living.Order, static held => held.Order, time),
-                           Rows(world.Name, 3u, living.Store, static held => held.Store, time), Rows(world.Name, 4u, living.Count, static held => held.Count, time), flow.Moment(time).TotalSeconds), flow.Interval))).Bracket());
+                           Rows(world.Name, 3u, living.Store, static held => held.Store, time), Rows(world.Name, 4u, living.Count, static held => held.Count, time), flow.Moment(time).TotalSeconds), flow.Interval))).Bracket(), clears);
 
         KernelRows Rows(UInt128 name, uint number, KernelRows stated, Func<LivingParticles, KernelRows> read, NodaTime.Duration time) {
             (UInt128 key, IO<IGpuResource> opened) = Reached(flow, name, (1u << 16) + number, standing, time, (reached, solver) => IO.lift(Carried(solver)).Bind(reached.Living).Map(KernelResource (living) => read(living)));
@@ -134,8 +134,8 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
             from foam in use(world.Foam(sea, water.Foam))
             select new Standing<(Solver<OceanSea> Sea, Solver<OceanFoam> Foam)>(world, (sea, foam), [foam, sea, world])).BracketFail();
 
-    [Description("Once more with the room of every world no picture reads now, where a Mac has none left")]
-    private IO<T> Roomed<T>(IO<T> solving) => solving | @catch(MetalReason.OutOfMemory.IsCauseOf, _ => IO.lift(Clear) >> solving);
+    [Description("Once more with the room of every world no picture reads now, where a Mac has none left. A caller that spares them gets an answer from the room there is")]
+    private IO<T> Roomed<T>(IO<T> solving, bool clears = true) => solving | @catch(error => clears && MetalReason.OutOfMemory.IsCauseOf(error), _ => IO.lift(Clear) >> solving);
 
     private static IO<Standing<TSolver>> Leased<TScene, TSolver>(IScopedAsyncCache<TScene, Standing<TSolver>> worlds, TScene scene, Func<TScene, IO<Standing<TSolver>>> opened) where TScene : SolvedScene {
         return use(IO.liftVAsync(_ => worlds.ScopedGetOrAddAsync(scene, MadeAsync))).Map(static lease => lease.Value);

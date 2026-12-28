@@ -331,7 +331,7 @@ internal static class ViewRows {
     internal static ItemPicture.Live Picture(Workspace workspace, QueuedRender entry) {
         int moment = workspace.View.Entry == Some(entry.Id) ? workspace.View.Moment : 0;
         return new((workspace.Grade.Stack, workspace.Looks, workspace.View.Preview, entry, moment,
-            Revision: workspace.Picture.SourceId == entry.Id ? workspace.Picture.Revision : SolvedMatter.Looks, Kept: KeptFrames.Revision(entry.Id)),
+            Revision: workspace.Picture.SourceId == entry.Id ? workspace.Picture.Revision : SolvedMatter.Returns, Kept: KeptFrames.Revision(entry.Id)),
             size => RenderPicture.Entry(workspace, entry, moment, KeptFrames.At(entry.Id, moment),
                 workspace.View.Preview.Filter(static preview => preview is not PicturePreview.Layer).Map(preview => preview.Applied(workspace.Stack)), size));
     }

@@ -27,7 +27,7 @@ public static class SetupLights {
                 }).IfNone(LightSky.None),
                 Lamps = lights.Choose(light => Lamp(light).Map(lamp => Seen(light, gamma) switch {
                     var (gel, brightness) => lamp with {
-                        Role = Enum.TryParse(light.Name, out LightRigRole role) ? role : LightRigRole.Accent,
+                        Role = toSeq(Enum.GetValues<LightRigRole>()).Find(role => string.Equals(role.ToString(), light.Name, StringComparison.Ordinal)).IfNone(LightRigRole.Accent),
                         Azimuth = light.Azimuth,
                         Elevation = light.Elevation,
                         Distance = (float)light.Distance,
