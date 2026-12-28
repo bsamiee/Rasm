@@ -4,6 +4,9 @@
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#ifndef __METAL_VERSION__
+#include "graphics/shading/light/sources.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -12,6 +15,7 @@ enum {
     effect_cloud_most_steps = 256,
     effect_cloud_most_shadow_steps = 64,
     effect_cloud_most_near_steps = 6,
+    effect_cloud_most_lamps = 16,
     effect_cloud_most_stations = 256,
     effect_cloud_most_textures = 8,
     effect_cloud_most_cells = 512
@@ -237,7 +241,10 @@ typedef struct SUBJECT(form) effect_cloud_following {
 typedef struct SUBJECT(form) effect_cloud_drawing {
     const effect_cloud_deck* _Nullable decks MEANING("Decks of the sky, in any order");
     const effect_cloud_following* _Nullable following MEANING("What each deck follows, one for each, null where none follows a field");
+    const metal_light* _Nullable lamps
+        MEANING("Lamps within the clouds or beside them, in the axes and values of the picture, as effect_lightning_lamps_read gives those of a strike. They have no pictures and no masks");
     uint32_t count SUPPLIED("Decks given, up to effect_cloud_most_decks");
+    uint32_t lamp_count PARAMETER(parameter_unit_one, 0, effect_cloud_most_lamps, "Lamps given. Each costs as much as another sun");
     float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0e7F, "Farthest distance drawn, 0 for as far as the highest deck stands over the horizon") USUAL(20000.0F, 300000.0F);
     uint32_t samples PARAMETER(parameter_unit_one, 1, effect_cloud_most_steps, "Steps along a ray of the view") USUAL(32, 128) SUBJECT(quality);
     uint32_t octaves PARAMETER(parameter_unit_one, 0, 8, "Stages over which scattered light spreads. 0 keeps light scattered once") USUAL(2, 5) SUBJECT(quality);
@@ -248,11 +255,12 @@ typedef struct SUBJECT(form) effect_cloud_drawing {
     uint32_t rays PARAMETER(parameter_unit_one, 0, 1U << 28U, "Rays traced through the ice of each deck for its halos, 0 for a smooth glow") USUAL(0, 1U << 25U) SUBJECT(quality);
     uint32_t frame SUPPLIED("Index that moves every sample, so frames average");
     float share PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Side of the drawn clouds over that of the picture") USUAL(0.25F, 1.0F) SUBJECT(quality);
+    float interval SUPPLIED("Seconds since the picture before, 0 for a picture of its own");
     float half_life PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time in which half of an earlier picture is forgotten, 0 for a picture of its own") USUAL(0.0F, 0.2F) SUBJECT(quality);
     float deviations PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Deviations an earlier pixel may lie from its neighbors now") USUAL(1.0F, 2.0F) SUBJECT(quality);
 } effect_cloud_drawing;
 
-static_assert(sizeof(effect_cloud_drawing) == 64U && alignof(effect_cloud_drawing) == 8U && sizeof(effect_cloud_following) == 40U);
+static_assert(sizeof(effect_cloud_drawing) == 80U && alignof(effect_cloud_drawing) == 8U && sizeof(effect_cloud_following) == 40U);
 
 #endif
 

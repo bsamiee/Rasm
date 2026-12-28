@@ -78,6 +78,7 @@ internal struct SkyTextures: Sendable {
 
     public var decks: [Deck]
     public var textures: [any MTLTexture]
+    public var lamps: [metal_light] = []
 
     @safe public var drawing: effect_cloud_drawing {
         get { unsafe held.record }
@@ -131,7 +132,7 @@ extension Clouds {
         return rows
     }
 
-    @unsafe internal func withDrawing<Answer>(_ rows: [SkyTextures.Followed?], at time: Double, _ read: (UnsafePointer<effect_cloud_drawing>) -> Answer) -> Answer {
+    @unsafe internal func withDrawing<Answer>(_ rows: [SkyTextures.Followed?], at time: Double, after interval: Double, _ read: (UnsafePointer<effect_cloud_drawing>) -> Answer) -> Answer {
         let arena = RecordArena()
         let records = unsafe decks.map { deck in unsafe deck.record(in: arena) }
         let follows = unsafe zip(decks, rows).map { deck, row in
@@ -144,7 +145,8 @@ extension Clouds {
         let steps = Int64(exactly: (240 * time).rounded()) ?? 0
         var stated = unsafe drawing
         unsafe (stated.decks, stated.following) = (arena.list(records).map { first in unsafe UnsafePointer(first) }, arena.list(follows).map { first in unsafe UnsafePointer(first) })
-        unsafe (stated.count, stated.frame) = (UInt32(clamping: decks.count), stated.frame &+ UInt32(truncatingIfNeeded: steps))
+        unsafe (stated.count, stated.frame, stated.interval) = (UInt32(clamping: decks.count), stated.frame &+ UInt32(truncatingIfNeeded: steps), Float(interval))
+        unsafe (stated.lamps, stated.lamp_count) = (arena.list(lamps).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: lamps.count))
         return unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: stated, read) }
     }
 }

@@ -105,12 +105,13 @@ internal import simd
         }
         let given: [effect_sky_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: scene.depth.map { .texture($0) }, .aurora: curtains.map { .texture($0) }]
         let stream = try textures.session.resources(of: Self.self, for: (target.width, target.height), in: graph) { _ in Pass.Plan.Stream() }
-        _ = try graph.encode(plan(seen: view, at: frame.context.time, reading: given, writing: [.picture: .texture(target)], following: stream))
+        _ = try graph.encode(
+            plan(seen: view, at: frame.context.time, after: frame.context.frameTiming?.elapsed ?? 0, reading: given, writing: [.picture: .texture(target)], following: stream))
         try textures.present(target, as: metal_pixel_encoding(encoding: linear, alpha: .premultiplied), in: frame, into: &graph)
     }
 
     public func plan(
-        seen view: shading_camera_view, at time: Double = 0, size: SIMD2<Int>? = nil, reading given: [effect_sky_role: Pass.Plan.Resource?] = [:],
+        seen view: shading_camera_view, at time: Double = 0, after interval: Double = 0, size: SIMD2<Int>? = nil, reading given: [effect_sky_role: Pass.Plan.Resource?] = [:],
         writing: [effect_sky_role: Pass.Plan.Resource], encoding: shading_color_encoding = shading_color_encoding(), following stream: Pass.Plan.Stream? = nil
     ) throws(RenderingError) -> Pass.Plan {
         try RenderingError.require(aurora == nil || (given[.aurora] ?? nil) != nil, .requiredInput)
@@ -129,12 +130,12 @@ internal import simd
         let reading = own.merging(numbered) { _, picture in picture }.merging(given) { own, given in given ?? own }
         let most = writing.values.contains { $0.texture?.pixelFormat == .rgba16Float } ? Float(Float16.greatestFiniteMagnitude) : .infinity
         return Pass.Plan(size: size, reading: reading, writing: writing, stream: stream, library: .bundle(EffectLibrary.bundle)) { [self] request, storage, bytes, refusal in
-            withScene(seen: view, at: time, under: above, through: veils, encoding: encoding, most: most) { scene in unsafe effect_sky_plan(scene, request, storage, bytes, refusal) }
+            withScene(seen: view, at: time, after: interval, under: above, through: veils, encoding: encoding, most: most) { scene in unsafe effect_sky_plan(scene, request, storage, bytes, refusal) }
         }
     }
 
     public func lamps(seen view: shading_camera_view) -> [metal_light] {
-        withScene(seen: view, at: 0, under: nil, through: [], encoding: shading_color_encoding(), most: .infinity) { scene in
+        withScene(seen: view, at: 0, after: 0, under: nil, through: [], encoding: shading_color_encoding(), most: .infinity) { scene in
             unsafe Array(unsafeUninitializedCapacity: Int(effect_sky_most_bodies)) { lights, count in
                 count = unsafe lights.baseAddress.map { lights in unsafe Int(effect_sky_lights_read(scene, lights)) } ?? 0
             }
@@ -142,7 +143,7 @@ internal import simd
     }
 
     private func withScene<Answer>(
-        seen view: shading_camera_view, at time: Double, under above: [SkyTextures.Followed?]?, through veils: [Fog.Bound], encoding: shading_color_encoding, most: Float,
+        seen view: shading_camera_view, at time: Double, after interval: Double, under above: [SkyTextures.Followed?]?, through veils: [Fog.Bound], encoding: shading_color_encoding, most: Float,
         _ read: (UnsafePointer<effect_sky_scene>) -> Answer
     ) -> Answer {
         var scene = effect_sky_scene()
@@ -159,7 +160,7 @@ internal import simd
                 unsafe scene.night = night.map { _ in unsafe stars }
                 switch (clouds, above) {
                 case let (clouds?, above?):
-                    return unsafe clouds.withDrawing(above, at: time) { drawing in
+                    return unsafe clouds.withDrawing(above, at: time, after: interval) { drawing in
                         unsafe scene.clouds = drawing
                         return unsafe withUnsafePointer(to: scene, read)
                     }
