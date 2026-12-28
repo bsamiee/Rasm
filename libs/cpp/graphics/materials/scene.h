@@ -3,6 +3,7 @@
 #include <stddef.h>
 
 #include "design.h"
+#include "geometry.h"
 #include "geometry/meshes/body.h"
 #include "graphics/scheduling/pace.h"
 #include "graphics/shading/camera.h"
