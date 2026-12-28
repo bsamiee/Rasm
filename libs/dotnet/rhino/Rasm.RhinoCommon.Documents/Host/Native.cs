@@ -1,12 +1,10 @@
 using System.Buffers;
-using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using Rasm.ClangSharp;
+using Rasm.RhinoCommon.Documents.Files;
 using Rhino;
 using Rhino.Display;
 using Rhino.Runtime;
@@ -26,9 +24,6 @@ public delegate rhino_status SessionEntry<T>(rhino_session* session, T* value) w
 public delegate rhino_status NativeRegistration(rhino_session* session, void* context, rhino_handle* handle);
 
 public delegate T SentEntry<TValue, out T>(TValue* value) where TValue : unmanaged;
-
-internal sealed record HostArchive(
-    [property: JsonPropertyName("archive3dm")] int Version, [property: JsonPropertyName("opennurbs")] int OpenNurbs, [property: JsonPropertyName("data")] byte[] Data);
 
 internal static unsafe class NativeSession {
     public static Fin<NativeResource> Open(Guid product)
@@ -54,10 +49,6 @@ internal static unsafe class NativeSession {
         }
     }
 }
-
-[JsonSourceGenerationOptions(RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
-[JsonSerializable(typeof(HostArchive))]
-internal sealed partial class HostArchives : JsonSerializerContext;
 
 public sealed unsafe class RowReceiver<T> : IDisposable {
     internal delegate Fin<T> Reading(void* rows, int count, Func<int, Fin<Option<GeometryBase>>> take);
@@ -184,18 +175,9 @@ public static unsafe class Native {
 
     public static Fin<T> Archived<TObject, T>(Option<TObject> value, Func<rhino_archive, T> call) where TObject : CommonObject
         => value.Match(
-            Some: held => Optional(held.ToJSON(options: null))
-                .Bind(static json => Optional(JsonSerializer.Deserialize(json, HostArchives.Default.HostArchive)))
-                .ToFin(Fault.Of(RhinoReason.Unreadable, held.GetType()))
-                .Map(archive => Pinned<byte, T>(archive.Data, data =>
-                    call(new() { data = data, count = (nuint)archive.Data.Length, version = archive.Version, opennurbs = unchecked((uint)archive.OpenNurbs) }))),
+            Some: held => RhinoArchive.FromObject(held).Map(archive => Pinned<byte, T>(archive.Data, data =>
+                call(new() { data = data, count = (nuint)archive.Data.Length, version = archive.Version, opennurbs = archive.OpenNurbs }))),
             None: () => call(default));
-
-    public static Fin<T> Unarchived<T>(rhino_archive archive) where T : CommonObject
-        => Calls.Checked<T>(
-            CommonObject.FromBase64String(
-                archive.version, unchecked((int)archive.opennurbs), Convert.ToBase64String(new ReadOnlySpan<byte>(archive.data, checked((int)archive.count)))),
-            typeof(T));
 
     // --- [STATUS]
 

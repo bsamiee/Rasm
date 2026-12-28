@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Documents.Events;
@@ -105,8 +106,8 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
                     IO<Unit> reaction = live.ValueIO.Bind(active => active ? react(args) : unitIO).Scoped(Some(scope))
                         .Catch(error => error.Is(Errors.Cancelled) && !live.Value, static _ => unitIO).As();
                     IO<Unit> run = delivery is Delivery.Started
-                        ? IO.lift(() => ignore(Session.StartInAsync(owner, reaction, Label)))
-                        : IO.lift(() => ignore(Session.RunIn(owner, reaction, Label)));
+                        ? IO.lift(() => ignore(Session.StartAsync(reaction, Label, owner: owner)))
+                        : IO.lift(() => ignore(Session.Run(reaction, Label, owner: owner)));
                     ignore((delivery is Delivery.Raised && !RhinoApp.InvokeRequired ? run : MainLoop.Post(run)).Run());
                 })
                 select unit);

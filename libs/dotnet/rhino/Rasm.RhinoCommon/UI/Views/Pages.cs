@@ -154,7 +154,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
             Objects = read.Map(static current => current.Map(static held => held.Objects).IfNone([])).OnMainThread,
             Viewport = read.Map(static current => current.Bind(static held => held.Viewport)).OnMainThread,
             Selected = read.Map(static current => current.Map(static held => held.Selection).IfNone(SelectionSet.Empty)).OnMainThread,
-            Modify = edit => Calls.Captured<ObjectPropertiesPageEventArgs, Unit>(callback => ModifyPage(args => callback(args)),
+            Modify = edit => Calls.Answered<ObjectPropertiesPageEventArgs, Unit>(callback => ModifyPage(args => callback(args)),
                 args => (Scopes.Changed(() => _editing, active => _editing = active, value: true) >> edit).Bracket()
                     .Ensuring(IO.lift(() => UpdatePage(args)))).OnMainThread,
         };

@@ -34,7 +34,7 @@ public static class Picker {
     public static Field<TState, Picked<T>> InViewport<TState, T>(Expression<Func<TState, Picked<T>>> member, Func<RhinoDoc, IO<Picked<T>>> pick) where TState : notnull where T : notnull
         => Of(member, (_, doc) => IO.lift(() => Optional(EtoExtensions.WindowsFromDocument<Window>(doc).FirstOrDefault(static window => window.HasFocus)))
             .Bind(focused => focused.Match(
-                Some: window => Calls.Captured<EventArgs, Picked<T>>(picked => window.PushPickButton((_, args) => picked(args)), _ => pick(doc)),
+                Some: window => Calls.Answered<EventArgs, Picked<T>>(picked => window.PushPickButton((_, args) => picked(args)), _ => pick(doc)),
                 None: () => pick(doc))), static picked => picked.Name);
 
     // --- [TABLES]

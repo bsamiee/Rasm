@@ -3,10 +3,18 @@ using Rhino.FileIO;
 using Rhino.Runtime;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Rasm.RhinoCommon.Documents.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+internal sealed record HostArchive(
+    [property: JsonPropertyName("archive3dm")] int Version, [property: JsonPropertyName("opennurbs")] int OpenNurbs, [property: JsonPropertyName("data")] byte[] Data);
+
+[JsonSourceGenerationOptions(RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
+[JsonSerializable(typeof(HostArchive))]
+internal sealed partial class HostArchives : JsonSerializerContext;
 
 public sealed class RhinoArchive : IEquatable<RhinoArchive> {
     private readonly byte[] _data;
@@ -31,10 +39,7 @@ public sealed class RhinoArchive : IEquatable<RhinoArchive> {
 
     public string ToJson() => JsonSerializer.Serialize(new HostArchive(Version, unchecked((int)OpenNurbs), _data), HostArchives.Default.HostArchive);
 
-    public Fin<T> ToObject<T>() where T : CommonObject
-        => Try.lift(() => CommonObject.FromBase64String(Version, unchecked((int)OpenNurbs), Convert.ToBase64String(_data))).Run()
-            .MapFail(static error => Fault.Of(RhinoReason.Unreadable, typeof(T), inner: error))
-            .Bind(static value => Calls.Checked<T>(value, typeof(T)));
+    public Fin<T> ToObject<T>() where T : CommonObject => Read<T>(() => CommonObject.FromBase64String(Version, unchecked((int)OpenNurbs), Convert.ToBase64String(_data)));
 
     public bool Equals([NotNullWhen(true)] RhinoArchive? other)
         => other is not null && Version == other.Version && OpenNurbs == other.OpenNurbs && _data.AsSpan().SequenceEqual(other._data);
@@ -54,8 +59,10 @@ public sealed class RhinoArchive : IEquatable<RhinoArchive> {
             .MapFail(error => Fault.Of(RhinoReason.Unwritable, value.GetType(), inner: error))
             .Bind(json => Conversions.Present(json).ToFin(Fault.Of(RhinoReason.Unwritable, value.GetType())));
 
-    public static Fin<T> Deserialized<T>(string json) where T : CommonObject
-        => Try.lift(() => CommonObject.FromJSON(json)).Run()
+    public static Fin<T> Deserialized<T>(string json) where T : CommonObject => Read<T>(() => CommonObject.FromJSON(json));
+
+    private static Fin<T> Read<T>(Func<CommonObject?> read) where T : CommonObject
+        => Try.lift(read).Run()
             .MapFail(static error => Fault.Of(RhinoReason.Unreadable, typeof(T), inner: error))
             .Bind(static value => Calls.Checked<T>(value, typeof(T)));
 

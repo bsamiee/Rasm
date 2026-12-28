@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
@@ -106,13 +107,14 @@ public static class Calls {
 
     // --- [CALLBACKS]
 
-    public static IO<T> Captured<T>(Func<Action<Fin<T>>, IO<Unit>> host, [CallerArgumentExpression(nameof(host))] string expression = "")
+    [Description("Runs a call of the host that answers through a callback, and fails where the callback was never called")]
+    public static IO<T> Answered<T>(Func<Action<Fin<T>>, IO<Unit>> host, [CallerArgumentExpression(nameof(host))] string expression = "")
         => atomIO(Option<Fin<T>>.None).Bind(answer =>
             host(value => answer.Swap(_ => Some(value)))
             >> IO.lift(() => Conversions.Required(answer.Value, expression: expression).Bind(static result => result)));
 
-    public static IO<T> Captured<TArgs, T>(Action<Action<TArgs>> host, Func<TArgs, IO<T>> body, [CallerArgumentExpression(nameof(host))] string expression = "")
-        => Captured<T>(answer => IO.lift(() => host(args => answer(Session.Joined(body(args))))), expression);
+    public static IO<T> Answered<TArgs, T>(Action<Action<TArgs>> host, Func<TArgs, IO<T>> body, [CallerArgumentExpression(nameof(host))] string expression = "")
+        => Answered<T>(answer => IO.lift(() => host(args => answer(Session.Joined(body(args))))), expression);
 
     // --- [SCRIPTS]
 
@@ -121,21 +123,15 @@ public static class Calls {
             .Traverse(static value => Fault.Unless(value.Length > 0 && !value.AsSpan().ContainsAny(s_unquotable), RhinoReason.Unqualified, value).Map(_ => $"\"{value}\"")).As()
             .Map(values => string.Format(CultureInfo.InvariantCulture, macro.Format, [.. values]));
 
-    public static Fin<RhinoDoc> Scripted(RhinoDoc doc) {
-        uint serial = doc.RuntimeSerialNumber;
-        bool running = Command.InCommand();
-        return Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial)
-            .Bind(open => (
-                    Fault.Unless(!running || Command.InScriptRunnerCommand(), RhinoReason.Unavailable, running),
-                    Fault.Unless(!open.IsHeadless, RhinoReason.Unsupported, open.IsHeadless))
-                .Apply((_, _) => open)
-                .As());
-    }
-
     public static IO<Unit> Script(RhinoDoc doc, string script, bool echo = false, Option<string> display = default)
-        => IO.lift(() => Scripted(doc))
-            .Bind(open => Accepted(() => RhinoApp.RunScript(open.RuntimeSerialNumber, script, Conversions.Unset(display), echo)))
-            .OnMainThread;
+        => (from serial in IO.lift(() => doc.RuntimeSerialNumber)
+            from open in IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial))
+            from scriptable in IO.lift(() => (
+                    Fault.Unless(!Command.InCommand() || Command.InScriptRunnerCommand(), RhinoReason.Unavailable, nameof(Command.InCommand)),
+                    Fault.Unless(!open.IsHeadless, RhinoReason.Unsupported, serial))
+                .Apply(static (_, _) => unit).As())
+            from ran in Accepted(() => RhinoApp.RunScript(serial, script, Conversions.Unset(display), echo))
+            select ran).OnMainThread;
 
     // --- [TRAVERSALS]
 
