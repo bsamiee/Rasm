@@ -103,17 +103,7 @@ def scaled(source: Source, face: Face, /) -> Outcome[Source]:
                     for glyph in source.glyphs
                 },
             ).glyphs,
-            metrics=copy.replace(
-                metrics,
-                ascender=otRound(metrics.ascender * unit),
-                descender=otRound(metrics.descender * unit),
-                line_gap=otRound(metrics.line_gap * unit),
-                win_ascent=otRound(metrics.win_ascent * unit),
-                win_descent=otRound(metrics.win_descent * unit),
-                x_height=otRound(metrics.x_height * unit),
-                cap_height=otRound(metrics.cap_height * unit),
-                caret_offset=otRound(metrics.caret_offset * unit),
-            ),
+            metrics=metrics.scaled(unit),
         )
     )
 

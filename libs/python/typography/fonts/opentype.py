@@ -15,6 +15,7 @@ lazy from pathlib import Path
 import msgspec
 lazy from expression import Error, Ok
 lazy from fontTools.feaLib.error import FeatureLibError
+lazy from fontTools.misc.roundTools import otRound
 lazy from fontTools.misc.timeTools import epoch_diff
 lazy from fontTools.ttLib import TTFont, TTLibError
 lazy from fontTools.ttLib.woff2 import compress
@@ -82,6 +83,11 @@ class VerticalMetrics(msgspec.Struct, frozen=True, kw_only=True):
     def line_height(self) -> int:
         """Distance between the baselines of two lines."""
         return self.ascender - self.descender + self.line_gap
+
+    def scaled(self, factor: float, /) -> VerticalMetrics:
+        """Returns the metrics in other units, the slant and the lowest readable size kept."""
+        lengths = {name: otRound(value * factor) for name, value in msgspec.structs.asdict(self).items()}
+        return replace(msgspec.structs.replace(self, **lengths), italic_angle=self.italic_angle, lowest_ppem=self.lowest_ppem)
 
     def aligned(self, family: Collection[VerticalMetrics], /) -> VerticalMetrics:
         """Returns these metrics at the line of the family's tallest font and the family's greatest Windows extents, the values every font of a family shares."""

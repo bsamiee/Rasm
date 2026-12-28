@@ -8,7 +8,6 @@ lazy from collections.abc import Collection, Iterable, Iterator, Mapping
 lazy import copy
 
 import msgspec
-lazy from expression.collections import Map
 lazy from fontTools.feaLib import ast
 lazy from fontTools.unicodedata import ot_tags_from_script, OTTags
 lazy from ufo2ft.featureCompiler import FeatureCompiler
@@ -117,51 +116,31 @@ def _value(adjustment: ValueRecord, /) -> ast.ValueRecord:
     return ast.ValueRecord(xPlacement=adjustment.x_placement, yPlacement=adjustment.y_placement, xAdvance=adjustment.x_advance, yAdvance=adjustment.y_advance or None)
 
 
-def _chained[L: Substitution | Adjustment](
+def _chained[L: (Substitution, Adjustment)](
     name: str,
     rules: tuple[Context[tuple[L, ...]], ...],
     statement: type[ast.ChainContextSubstStatement | ast.ChainContextPosStatement],
     ignore: type[ast.IgnoreSubstStatement | ast.IgnorePosStatement],
     /,
 ) -> tuple[tuple[ast.LookupBlock, ...], tuple[ast.Statement, ...]]:
-    """Returns the nested lookups the rules apply, each change of single glyphs packed into the first nested lookup of its flags agreeing on its glyphs, then the chaining statements, each repeated class named once, a rule applying none an exception."""
-
-    def pack(state: tuple[Map[int, Substitution | Adjustment], Map[int, int]], entry: tuple[int, L], /) -> tuple[Map[int, Substitution | Adjustment], Map[int, int]]:
-        slots, placed = state
-        at, applied = entry
-
-        def merge(held: Substitution | Adjustment, /) -> Substitution | Adjustment | None:
-            """Returns one nested lookup holding the changes of two of the same flags that disagree on no glyph, `None` for any other pair."""
-            match held, applied:
-                case _ if (held.flags, held.mark_attachment, held.mark_filtering) != (applied.flags, applied.mark_attachment, applied.mark_filtering):
-                    return None
-                case (Substitution(rules=one, alternates=False), Substitution(rules=two, alternates=False)) if all(one.get(glyphs, change) == change for glyphs, change in two.items()):
-                    return copy.replace(held, rules=one | two)
-                case (Adjustment(rules=one), Adjustment(rules=two)) if all(one.get(glyphs, change) == change for glyphs, change in two.items()):
-                    return copy.replace(held, rules=one | two)
-                case _:
-                    return None
-
-        slot, merged = next(((index, combined) for index, held in slots.to_seq() if applied not in isolated and held not in isolated and (combined := merge(held)) is not None), (len(slots), applied))
-        return slots.add(slot, merged), placed.add(at, slot)
-
+    """Returns the nested lookups the rules apply, changes of single glyphs sharing as few as they can, then the chaining statements, each repeated class named once, a rule applying none an exception."""
     uses = tuple((glyphs, held, applied) for rule in rules for glyphs, held in rule.input for applied in held)
-    lookups = tuple(dict.fromkeys(applied for _, _, applied in uses))
-    isolated = frozenset(applied for glyphs, held, applied in uses if len(held) > 1 or not applied.rules.keys() >= {(glyph,) for glyph in glyphs})
-    slots, indexes = reduce(pack, enumerate(lookups), (Map[int, Substitution | Adjustment].empty(), Map[int, int].empty()))
-    placed = {lookup: indexes[index] for index, lookup in enumerate(lookups)}
-    nested = tuple(*_blocks(f"{name}_{index}", lookup) for index, lookup in slots.to_seq())
+    alone = tuple(dict.fromkeys(applied for glyphs, held, applied in uses if len(held) > 1 or not applied.rules.keys() >= {(glyph,) for glyph in glyphs}))
+    changes = dict.fromkeys(applied for _, _, applied in uses if applied not in alone)
+    packed: tuple[L, ...] = reduce(_packed, changes, ())
+    blocks = tuple(_blocks(f"{name}_{index}", lookup) for index, lookup in enumerate((*packed, *alone)))
+    placed = dict(zip(alone, blocks[len(packed) :], strict=True)) | {applied: next(held for held, slot in zip(blocks, packed) if _packed((slot,), applied) == (slot,)) for applied in changes}
     counted = Counter(*(*rule.backtrack, *(glyphs for glyphs, _ in rule.input), *rule.lookahead) for rule in rules)
     shared = {
         glyphs: ast.GlyphClassDefinition(f"{name}_{index}", ast.GlyphClass(list(glyphs))) for index, glyphs in enumerate(glyphs for glyphs, count in counted.items() if count > 1 and len(glyphs) > 1)
     }
     classes = {glyphs: ast.GlyphClassName(shared[glyphs]) if glyphs in shared else ast.GlyphClass(list(glyphs)) for glyphs in counted}
-    return nested, (
+    return tuple(*blocks), (
         *shared.values(),
         *(
             *(
                 *((ast.SubtableStatement(),) if splits else ()),
-                statement(before, within, after, [[nested[placed[applied]] for applied in held] or None for _, held in rule.input])
+                statement(before, within, after, [[placed[applied][-1] for applied in held] or None for _, held in rule.input])
                 if any(held for _, held in rule.input)
                 else ignore([(before, within, after)]),
             )
@@ -169,6 +148,16 @@ def _chained[L: Substitution | Adjustment](
             for before, within, after in (([classes[held] for held in rule.backtrack], [classes[held] for held, _ in rule.input], [classes[held] for held in rule.lookahead]),)
         ),
     )
+
+
+def _packed[L: (Substitution, Adjustment)](slots: tuple[L, ...], applied: L, /) -> tuple[L, ...]:
+    """Adds a change to the first lookup that differs from it in its rules alone and agrees on its glyphs, or as a lookup of its own."""
+    blank = copy.replace(applied, rules=frozendict())
+    at = next(
+        (index for index, held in enumerate(slots) if copy.replace(held, rules=frozendict()) == blank and all(held.rules.get(glyphs, change) == change for glyphs, change in applied.rules.items())),
+        len(slots),
+    )
+    return (*slots[:at], copy.replace(slots[at], rules=slots[at].rules | applied.rules) if at < len(slots) else applied, *slots[at + 1 :])
 
 
 def _splits[A](rules: Iterable[Context[A]], /) -> Iterator[bool]:
@@ -186,7 +175,8 @@ def _splits[A](rules: Iterable[Context[A]], /) -> Iterator[bool]:
 
 
 def _statements(source: Source, kinds: tuple[type[Lookup], ...], systems: Collection[tuple[str, str]], inherited: Mapping[str, Iterable[ast.LookupReferenceStatement]], /) -> Iterator[ast.Statement]:
-    """Native lookup definitions and exact feature/system references, including generated positioning dependencies."""
+    """Lookup definitions, then features by language system, one the original registers for `locl` alone or not at all taking those of its script's default system, else of `DFLT`, as a shaper that finds a system reads no other."""
+    known = {system for lookup in source.lookups for tag, registered in lookup.features.items() if tag != "locl" for system in registered}
     entries = sorted(((index, lookup) for index, lookup in enumerate(source.lookups) if isinstance(lookup, kinds)), key=lambda entry: entry[1].order)
     blocks = [(lookup.features, _blocks(f"lookup{index}", lookup)) for index, lookup in entries]
 
@@ -197,12 +187,13 @@ def _statements(source: Source, kinds: tuple[type[Lookup], ...], systems: Collec
         block.statements = [
             *(
                 ast.ScriptStatement(script),
-                ast.LanguageStatement(language, include_default=False, required=any(registered.get((script, language), False) for registered, _ in active)),
+                ast.LanguageStatement(language, include_default=False, required=any(registered.get(system, False) for registered, _ in active for system in reached)),
                 *attachments,
                 *(ast.LookupReferenceStatement(held) for _, held in active),
             )
             for script, language in systems
-            if (active := [(registered, held) for registered, held in members if not registered or (script, language) in registered]) or attachments
+            for reached in ({(script, language), next((system for system in ((script, language), (script, "dflt")) if system in known), (OTTags.DEFAULT_SCRIPT, "dflt"))},)
+            if (active := [(registered, held) for registered, held in members if not registered or not reached.isdisjoint(registered)]) or attachments
         ]
         return block
 

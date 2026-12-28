@@ -5,7 +5,7 @@ lazy from collections.abc import Callable, Collection, Hashable, Iterable, Mappi
 lazy import copy
 lazy from functools import partial, reduce
 lazy from graphlib import TopologicalSorter
-lazy from itertools import accumulate, compress, groupby, islice, pairwise
+lazy from itertools import accumulate, compress, islice, pairwise
 lazy import math
 lazy from operator import not_
 
@@ -25,6 +25,7 @@ lazy from rasm.fonts.sources.glyphs import Anchor, Glyph, Role, Side, Source
 lazy from rasm.fonts.sources.lookups import ChainedAdjustment, ChainedSubstitution, Context, Substitution, ValueRecord
 lazy from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.records.faults import Outcome
+lazy from rasm.records.iterables import grouped
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -250,15 +251,15 @@ def _parted(source: Source, face: Face, letters: tuple[Glyph, ...], boxes: Mappi
         for index, (name, motion) in enumerate(dict.fromkeys((name, motion) for name, _, motion, _ in moves), 1)
         for glyph, (body, _), parts in (groups[name],)
     }
-    variants = {name: (name, *(glyph.name.text for _, glyph in held)) for name, held in groupby(alternates.items(), key=lambda item: item[0][0])}
+    variants = {name: (name, *held) for name, held in grouped((name, glyph.name.text) for (name, _), glyph in alternates.items()).items()}
     rules = tuple(
         Context[tuple[Substitution, ...]](
             backtrack=(others,) * (not after),
             input=(((name,), (Substitution(features=frozendict(), rules=frozendict({(name,): (alternates[name, motion].name.text,)})),)),),
             lookahead=(others,) * after,
         )
-        for (name, after, motion), held in groupby(moves, key=lambda row: row[:3])
-        for others in (tuple(*variants.get(other, (other,)) for *_, other in held),)
+        for (name, after, motion), held in grouped(((name, after, motion), other) for name, after, motion, other in moves).items()
+        for others in (tuple(*variants.get(other, (other,)) for other in held),)
     )
     order = max((lookup.order for lookup in source.lookups), default=0) + 1
     dots = (ChainedSubstitution(features=frozendict(calt=frozendict()), order=order, flags=LOOKUP_FLAG_IGNORE_MARKS, rules=rules),) if rules else ()
@@ -324,9 +325,8 @@ def _neighbors(owner: Glyph, candidates: Iterable[Glyph], /) -> Iterable[tuple[G
 
 def _classes(rows: Iterable[tuple[str, Hashable]], variants: Mapping[str, tuple[str, ...]], /) -> dict[str, tuple[str, ...]]:
     """Glyphs each mapped to the class of glyphs holding the same rest of every row naming them, with their `calt` variants, so rules over the classes stay class-based."""
-    signatures = {name: frozenset(rest for _, rest in group) for name, group in groupby(sorted(rows, key=lambda row: row[0]), key=lambda row: row[0])}
-    shared = {signature: tuple(*variants.get(name, (name,)) for name, rests in signatures.items() if rests == signature) for signature in set(signatures.values())}
-    return {name: shared[signature] for name, signature in signatures.items()}
+    alike = grouped((frozenset(rest), name) for name, rest in grouped(rows).items()).values()
+    return {name: held for names in alike for held in (tuple(*variants.get(name, (name,)) for name in names),) for name in names}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

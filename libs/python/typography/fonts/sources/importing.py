@@ -1,16 +1,14 @@
 """Import of a compiled font into an editable source: glyph names from characters and substitutions, outlines, anchors, records, and substitution lookups."""
 
-from dataclasses import dataclass
 lazy from collections import Counter, deque
 lazy from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 lazy import copy
 lazy from functools import partial
-lazy from itertools import accumulate, chain
+lazy from itertools import chain
 lazy import unicodedata
 
 import msgspec
-lazy from expression import Error, NOTHING, Ok, Option, Some
-lazy from expression.collections import Map, Seq
+lazy from expression import Error, Ok
 lazy from fontTools.otlLib.builder import LOOKUP_FLAG_USE_MARK_FILTERING_SET
 lazy from fontTools.pens.filterPen import DecomposingFilterPen
 lazy from fontTools.ttLib import TTLibError
@@ -26,28 +24,6 @@ lazy from rasm.fonts.sources.names import Form, GlyphName
 lazy from rasm.fonts.sources.outlines import Outline
 lazy from rasm.records.faults import Fault, Outcome, Reason
 lazy from rasm.records.iterables import grouped
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class _Claims:
-    """A breadth-first round of naming suggestions and the names assigned so far."""
-
-    named: Map[str, GlyphName]
-    taken: Map[str, None]
-    pending: tuple[tuple[str, GlyphName], ...]
-
-    def advance(self, claim: tuple[str, GlyphName], /, *, gid: Callable[[str], int], alternatives: Callable[[str, GlyphName, Map[str, GlyphName]], Iterable[tuple[str, GlyphName]]]) -> _Claims:
-        """Assigns the first usable name and offers substitutions that the assignment opens."""
-        glyph, name = claim
-        if glyph not in self.named:
-            name = copy.replace(name, suffixes=(*name.suffixes, f"gid{gid(glyph)}")) if name.text in self.taken else name
-            if len(name.text) <= GlyphName.LIMIT:
-                named = self.named.add(glyph, name)
-                return _Claims(named, self.taken.add(name.text, None), tuple(alternatives(glyph, name, named)))
-        return copy.replace(self, pending=())
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -245,7 +221,7 @@ def _classes(order: list[str], definition: BaseTable | None, /) -> Callable[[int
 
 def _text_names(
     cmap: dict[int, str], face: Face, rules: Mapping[int, Mapping[tuple[str, ...], tuple[str, ...]]], offered: Mapping[int, Mapping[str, object]], /, *, gid: Callable[[str], int]
-) -> Map[str, GlyphName]:
+) -> dict[str, GlyphName]:
     """Names encoded glyphs, then the glyphs their substitutions reach in breadth-first priority, a positional form before any other alternate."""
     coded = sorted(
         (
@@ -281,7 +257,10 @@ def _text_names(
         *((glyph, GlyphName(stem=(code,))) for _, _, code, glyph, parts in coded if parts.startswith("<")),
     )
 
-    def alternatives(glyph: str, name: GlyphName, claimed: Map[str, GlyphName], /) -> Iterator[tuple[str, GlyphName]]:
+    named: dict[str, GlyphName] = {}
+    taken, pending = set[str](), deque(claims)
+
+    def alternatives(glyph: str, name: GlyphName, /) -> Iterator[tuple[str, GlyphName]]:
         yield from (
             (target, copy.replace(name, form=form) if form is not None and len(name.codes) == 1 else copy.replace(name, suffixes=(*name.suffixes, f"alt{index}")))
             for target, form, index in alternates.get(glyph, ())
@@ -289,20 +268,17 @@ def _text_names(
         yield from (
             (target, GlyphName(stem=tuple(*part.codes for part in names), form=Form.joined(right=names[0].form.right, left=names[-1].form.left)))
             for parts, target in ligatures.get(glyph, ())
-            for names in (tuple(part for part in map(claimed.get, parts) if part is not None and part.codes),)
+            for names in (tuple(named[part] for part in parts if part in named and named[part].codes),)
             if len(names) == len(parts)
         )
 
-    assign = partial(_Claims.advance, gid=gid, alternatives=alternatives)
-
-    def expanded(held: _Claims, /) -> Option[tuple[Map[str, GlyphName], _Claims]]:
-        if not held.pending:
-            return NOTHING
-        steps = tuple(accumulate(held.pending, assign, initial=copy.replace(held, pending=())))
-        last = steps[-1]
-        return Some((last.named, copy.replace(last, pending=tuple(*step.pending for step in steps))))
-
-    (named,) = deque(Seq.unfold(expanded, _Claims(Map[str, GlyphName].empty(), Map[str, None].empty(), claims)), maxlen=1)
+    while pending:
+        glyph, name = pending.popleft()
+        unique = copy.replace(name, suffixes=(*name.suffixes, f"gid{gid(glyph)}")) if name.text in taken else name
+        if glyph not in named and len(unique.text) <= GlyphName.LIMIT:
+            named[glyph] = unique
+            taken.add(unique.text)
+            pending.extend(alternatives(glyph, unique))
     return named
 
 
