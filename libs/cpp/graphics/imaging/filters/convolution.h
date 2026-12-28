@@ -27,7 +27,7 @@ enum {
     residual_constant_denoised MEANING("1 to weigh the detail against its neighbors before it is put back")
 };
 
-enum : uint32_t { imaging_deconvolution_most_taps = 255U, imaging_deconvolution_most_rounds = 16U };
+enum : uint32_t { imaging_deconvolution_most_taps = 255U, imaging_deconvolution_most_rounds = 16U, imaging_deconvolution_most_areas = 64U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -56,7 +56,8 @@ typedef struct SUBJECT(quality) imaging_convolution {
 typedef enum __attribute__((enum_extensibility(closed))) imaging_deconvolution_role : uint32_t {
     imaging_deconvolution_role_picture MEANING("The blurred picture in linear light, premultiplied"),
     imaging_deconvolution_role_spread
-    MEANING("Where the light of one pixel landed, in red, green and blue: the blur of a lens at that focus, or the path of a shake. Each lane counts by its share of its own sum"),
+    MEANING("Where the light of one pixel landed, in red, green and blue: the blur of a lens at that focus, or the path of a shake. Each lane counts by its share of its own sum. A blur that "
+            "differs by place holds one for each area, side by side as the areas lie in the picture"),
     imaging_deconvolution_role_filter MEANING("Transform of the filter that restores, for every picture of one size with this spread"),
     imaging_deconvolution_role_spectrum MEANING("Transform of the spread, read where light was clipped"),
     imaging_deconvolution_role_strength MEANING("Share of what was lost that comes back at each place, in red, at any size. All of it where nobody supplies it"),
@@ -68,7 +69,7 @@ typedef struct SUBJECT(quality) imaging_restoring_filter {
     uint32_t height PARAMETER(parameter_unit_pixel, 1, imaging_deconvolution_most_taps, "Rows of a spread that is held. The pixel itself stands on row height / 2");
     float noise PARAMETER(parameter_unit_one, 0.000001F, 1.0F, "Power of the noise against that of the picture. Detail the spread passed more weakly than this stays blurred") USUAL(0.001F, 0.01F);
     float smoothness PARAMETER(
-        parameter_unit_one, 0.0F, INFINITY, "Times the noise counts more at one cycle for each pixel, by the square of the frequency, as pictures hold less fine detail than coarse")
+        parameter_unit_one, 0.0F, __FLT_MAX__, "Times the noise counts more at one cycle for each pixel, by the square of the frequency, as pictures hold less fine detail than coarse")
         USUAL(0.0F, 60.0F);
 } imaging_restoring_filter;
 
@@ -84,7 +85,27 @@ typedef struct SUBJECT(quality) imaging_deconvolution {
     metal_wrap_mode_code down;
     packed_float2 shake PARAMETER(parameter_unit_pixel, -254.0F, 254.0F, "Way the picture moved while it was exposed, at an even pace. It draws the spread and gives its size where nobody holds one")
         USUAL(-32.0F, 32.0F) LANES("across", "down");
+    float turn PARAMETER(parameter_unit_radian, -0.5F, 0.5F, "Angle the picture turned clockwise about its middle in that time, beside the shake. The path of each place is then its own")
+        USUAL(-0.02F, 0.02F);
+    float corners PARAMETER(parameter_unit_pixel,
+        0.0F,
+        21.0F,
+        "Deviation of the blur of a lens that is sharp in the middle and soft in the corners of the whole picture. It grows with the square "
+        "of the distance from the middle, as a curved field of focus does") USUAL(0.0F, 4.0F);
+    uint32_t columns PARAMETER(parameter_unit_one,
+        0U,
+        imaging_deconvolution_most_areas,
+        "Areas across the whole picture that the spreads held stand for, each as wide as the others. Between "
+        "their middles the blur passes from one to the next. 0 for one spread everywhere") USUAL(3, 9);
+    uint32_t rows PARAMETER(parameter_unit_one, 0U, imaging_deconvolution_most_areas, "Areas down the whole picture") USUAL(3, 9);
+    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
+    metal_grid_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it");
 } imaging_deconvolution;
+
+typedef struct imaging_area_step {
+    float residual MEANING("Share of what is still missing that this round adds");
+    float momentum MEANING("Share of the round before that goes on");
+} imaging_area_step;
 
 typedef struct imaging_convolution_tiles {
     uint32_t hop_across MEANING("Pixels one tile adds to the picture. The rest of its samples overlap the tile before");
@@ -142,7 +163,8 @@ static_assert(sizeof(imaging_convolution) == 28U && alignof(imaging_convolution)
 static_assert(sizeof(imaging_convolution_tiles) == 32U && alignof(imaging_convolution_tiles) == 4U);
 static_assert(sizeof(imaging_fourier_lines) == 8U && alignof(imaging_fourier_lines) == 4U);
 static_assert(sizeof(imaging_restoring_filter) == 16U && alignof(imaging_restoring_filter) == 4U);
-static_assert(sizeof(imaging_deconvolution) == 44U && alignof(imaging_deconvolution) == 4U);
+static_assert(sizeof(imaging_area_step) == 8U && alignof(imaging_area_step) == 4U);
+static_assert(sizeof(imaging_deconvolution) == 76U && alignof(imaging_deconvolution) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -11,9 +11,10 @@ public import SwiftUI
 
 @DefaultedCodable @MemberwiseInit(.public) public struct Deblurring: ComputeEffect {
     @TaggedCodable(tag: "kind") public enum Blur: Sendable {
-        case shake(_ length: EffectLength, toward: Angle = .zero)
+        case shake(_ length: EffectLength, toward: Angle = .zero, turning: Angle = .zero)
         case lens(_ radius: EffectLength, through: imaging_defocus = .portrait, opening: FieldPicture? = nil)
-        case spread(_ picture: FieldPicture, version: UInt64? = nil)
+        case corners(_ deviation: EffectLength)
+        case spread(_ picture: FieldPicture, version: UInt64? = nil, areas: SIMD2<UInt32> = .zero)
     }
 
     @Init(label: "_") public var blur: Blur
@@ -21,9 +22,9 @@ public import SwiftUI
 
     public var drivers: EffectDriver {
         switch blur {
-        case .shake: []
+        case .shake, .corners: []
         case .lens(_, _, let opening): opening?.drivers ?? []
-        case .spread(let picture, _): picture.drivers
+        case .spread(let picture, _, _): picture.drivers
         }
     }
 
@@ -31,10 +32,14 @@ public import SwiftUI
         var restoring = look
         let pixel = Double(frame.context.pixelLength)
         switch blur {
-        case .shake(let length, let way):
+        case .shake(let length, let way, let turn):
             let pixels = frame.points(length) / pixel
             (restoring.filter.width, restoring.filter.height) = (1, 1)
             restoring.shake = .init(x: Float(pixels * cos(way.radians)), y: Float(pixels * sin(way.radians)))
+            restoring.turn = Float(turn.radians)
+            return (restoring, nil)
+        case .corners(let deviation):
+            restoring.corners = Float(frame.points(deviation) / pixel)
             return (restoring, nil)
         case .lens(let radius, let look, let opening):
             var lens = Defocus(.even(radius), look: look, opening: opening).record(over: size, in: frame)
@@ -43,7 +48,9 @@ public import SwiftUI
             let side = 2 * UInt32(min(reach.rounded(.up), 4096)) + 1
             (restoring.filter.width, restoring.filter.height) = (side, side)
             return (restoring, lens)
-        case .spread: return (restoring, nil)
+        case .spread(_, _, let areas):
+            (restoring.columns, restoring.rows) = (areas.x, areas.y)
+            return (restoring, nil)
         }
     }
 
@@ -63,8 +70,8 @@ public import SwiftUI
             case (.lens(_, _, let opening), let lens?):
                 try self.spread(
                     of: lens.held, through: graph.texture(of: opening, over: textures, in: frame), across: Int(restoring.filter.width), over: source, session: textures.session, into: &graph)
-            case (.spread(let picture, let version), _): (try graph.texture(of: picture.holding(.data), over: textures, in: frame), version)
-            case (.shake, _), (.lens, nil): (nil, nil)
+            case (.spread(let picture, let version, _), _): (try graph.texture(of: picture.holding(.data), over: textures, in: frame), version)
+            case (.shake, _), (.corners, _), (.lens, nil): (nil, nil)
             }
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in [.plan(restoring.plan(of: input, blurredBy: spread.picture, version: spread.version, into: output))]

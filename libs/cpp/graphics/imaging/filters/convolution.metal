@@ -96,6 +96,55 @@ struct Tiles {
     }
 };
 
+struct Area_blur {
+    imaging_deconvolution record;
+    metal::texture2d<float> shares;
+
+    auto over(const metal::texture2d<float> light, const uint2 position) const -> float3 {
+        return metal::is_null_texture(shares)
+                   ? along_path(light, position)
+                   : gathered([&](const int2 way, const uint2 tap) { return share(tap, float2(position)) * texel(light, int2(position) - way, record.across, record.down).rgb; });
+    }
+
+    auto returned(const metal::texture2d<float> light, const uint2 position) const -> float3 {
+        return metal::is_null_texture(shares) ? along_path(light, position) : gathered([&](const int2 way, const uint2 tap) {
+            const int2 landed = int2(position) + way;
+            return share(tap, float2(landed)) * texel(light, landed, record.across, record.down).rgb;
+        });
+    }
+
+private:
+    auto areas() const -> uint2 { return uint2(record.columns, record.rows); }
+
+    auto share(const uint2 tap, const float2 pixel) const -> float3 {
+        const float2 place = (float2(uint2(record.origin.x, record.origin.y)) + pixel + 0.5F) / float2(uint2(record.whole.x, record.whole.y));
+        return shares.sample(edge_linear, float2(tap * areas()) + metal::clamp(place * float2(areas()), 0.5F, float2(areas()) - 0.5F)).rgb;
+    }
+
+    template <typename Landed>
+    auto gathered(const Landed landed) const -> float3 {
+        const uint2 extent(record.filter.width, record.filter.height);
+        return fold(Steps<uint(convolution_tap_limit)>(extent.x * extent.y), float3(0.0F), [&](const uint index, const float3 held) {
+            const uint2 tap(index % extent.x, index / extent.x);
+            return held + landed(int2(tap) - int2(extent / 2U), tap);
+        });
+    }
+
+    auto along_path(const metal::texture2d<float> light, const uint2 position) const -> float3 {
+        constexpr uint most = 2U * uint(imaging_deconvolution_most_taps);
+        const float2 middle = 0.5F * float2(uint2(record.whole.x, record.whole.y)) - float2(uint2(record.origin.x, record.origin.y));
+        const float2 from = shading::sample_position(position) - middle;
+        const float2 shake = float2(record.shake);
+        const Steps<most> steps(metal::ceil(metal::length(shake + record.turn * float2(-from.y, from.x))) + 1.0F);
+        const float3 sum = fold(steps, float3(0.0F), [&](const uint step, const float3 held) {
+            const float moment = (float(step) + 0.5F) / float(steps.count) - 0.5F;
+            const metal::float2x2 half_turn = rotation(bearing(0.5F * record.turn * moment));
+            return held + trilinear(light, middle + half_turn * (half_turn * from + moment * shake), 0.0F, record.across, record.down).rgb;
+        });
+        return sum / float(steps.count);
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto weighed(const float3 weight) -> float4 { return float4(weight, (weight.r + weight.g + weight.b) / 3.0F); }
@@ -386,4 +435,65 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     const uint2 position = grid_position();
     const float4 light = picture.read(position);
     output.write(float4(metal::select(light.rgb, metal::max(light.rgb, spread.read(position).rgb), clipped(light, record.clipping)), light.a), position);
+}
+
+// --- [RESTORING_BY_AREA]
+
+[[kernel]] void imaging_corner_spreads(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant imaging_deconvolution& record [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const uint2 extent(record.filter.width, record.filter.height);
+    const float2 whole = float2(uint2(record.whole.x, record.whole.y));
+    const float2 from = ((float2(position / extent) + 0.5F) / float2(uint2(record.columns, record.rows)) - 0.5F) * whole;
+    const float deviation = metal::max(4.0F * record.corners * metal::length_squared(from) / metal::length_squared(whole), 0.01F);
+    const float2 way = float2(int2(position % extent) - int2(extent / 2U));
+    output.write(float4(float3(metal::exp(-0.5F * metal::length_squared(way) / (deviation * deviation))), 1.0F), position);
+}
+
+[[kernel]] void imaging_area_totals(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> spreads [[texture(1)]], constant imaging_deconvolution& record [[buffer(0)]]) {
+    const uint2 area = grid_position();
+    const uint2 extent(record.filter.width, record.filter.height);
+    const float3 total = fold(Steps<uint(convolution_tap_limit)>(extent.x * extent.y), float3(0.0F), [&](const uint index, const float3 held) {
+        return held + spreads.read(area * extent + uint2(index % extent.x, index / extent.x)).rgb;
+    });
+    output.write(float4(total, 1.0F), area);
+}
+
+[[kernel]] void imaging_area_shares(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> spreads [[texture(1)]],
+    metal::texture2d<float, metal::access::read> totals [[texture(2)]],
+    constant imaging_deconvolution& record [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const uint2 areas(record.columns, record.rows);
+    const uint2 area = position % areas;
+    output.write(float4(safe_div(spreads.read(area * uint2(record.filter.width, record.filter.height) + position / areas).rgb, totals.read(area).rgb), 1.0F), position);
+}
+
+[[kernel]] void imaging_area_missing(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> picture [[texture(1)]],
+    metal::texture2d<float> estimate [[texture(2)]],
+    metal::texture2d<float> shares [[texture(3)]],
+    constant imaging_deconvolution& record [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const float4 light = picture.read(position);
+    const float3 missing = light.rgb - Area_blur{record, shares}.over(estimate, position);
+    output.write(float4(metal::select(missing, metal::max(missing, 0.0F), clipped(light, record.rounds > 1U ? record.clipping : INFINITY)), light.a), position);
+}
+
+[[kernel]] void imaging_area_advanced(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> estimate [[texture(1)]],
+    metal::texture2d<float, metal::access::read> before [[texture(2)]],
+    metal::texture2d<float> missing [[texture(3)]],
+    metal::texture2d<float> shares [[texture(4)]],
+    constant imaging_deconvolution& record [[buffer(0)]],
+    constant imaging_area_step& step [[buffer(1)]]) {
+    constexpr float square_of_turn = 4.0F * M_PI_F * M_PI_F;
+    const uint2 position = grid_position();
+    const int2 at = int2(position);
+    const float4 light = estimate.read(position);
+    const auto beside = [&](const int2 offset) { return texel(estimate, at + offset, record.across, record.down).rgb; };
+    const float3 curved = 4.0F * light.rgb - beside(int2(-1, 0)) - beside(int2(1, 0)) - beside(int2(0, -1)) - beside(int2(0, 1));
+    const float3 held = record.filter.noise * (light.rgb + record.filter.smoothness / square_of_turn * curved);
+    const float3 residual = Area_blur{record, shares}.returned(missing, position) - held;
+    output.write(float4(light.rgb + step.momentum * (light.rgb - before.read(position).rgb) + step.residual * residual, light.a), position);
 }
