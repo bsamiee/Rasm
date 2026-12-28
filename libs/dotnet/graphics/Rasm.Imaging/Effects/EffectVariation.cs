@@ -12,14 +12,6 @@ namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record VariationSource {
-    public sealed record Area(CoverageSource Source) : VariationSource;
-
-    public sealed record Time(NodaTime.Duration Length) : VariationSource;
-
-    public sealed record Element : VariationSource;
-}
-
 public sealed record EffectVariation {
     private sealed record Slots(Property<Effect> Value) {
         internal Option<Property<Effect, Option<Coverage>>> Follows { get; init; }
@@ -131,11 +123,6 @@ public sealed record EffectVariation {
             Some: follows => follows.Read(Effect).Flatten().Map(static value => value.Layers).IfNone([]),
             None: () => Effect.Modulation.Layers);
 
-    public Option<VariationSource> By
-        => (Moves ? Some<VariationSource>(new VariationSource.Time(Keys.Bind(static keys => keys.Points.Last).Map(static key => key.Time).IfNone(NodaTime.Duration.Zero))) : None)
-            || (Differs ? Some<VariationSource>(new VariationSource.Element()) : None)
-            || Layers.Head.Map<VariationSource>(static layer => new VariationSource.Area(layer.Source));
-
     public Option<(double First, double Second)> Ends
         => Keys.Map(static keys => (First: keys.Points[0].Value, Second: keys.Points[keys.Points.Count - 1].Value))
             || (from layer in Layers.Head
@@ -144,9 +131,9 @@ public sealed record EffectVariation {
                 select (First: end * double.Lerp(floor, 1d, (float)layer.At(Fraction.MinValue)),
                         Second: end * double.Lerp(floor, 1d, (float)layer.At(Fraction.MaxValue))));
 
-    private bool Moves => Effect.Motions.Exists(motion => motion.Setting == Setting.Key);
+    public bool Moves => Effect.Motions.Exists(motion => motion.Setting == Setting.Key);
 
-    private bool Differs => !Moves && Elements.Exists(field => field.Read(Effect).Exists(static value => value is not 0f));
+    public bool Differs => !Moves && Elements.Exists(field => field.Read(Effect).Exists(static value => value is not 0f));
 
     private float Least => _slots.Least.Bind(least => least.Read(Effect)).IfNone(0f);
 
@@ -154,18 +141,18 @@ public sealed record EffectVariation {
 
     // --- [EDITS]
 
-    public Fin<Effect> Driven(VariationSource by) {
-        Option<(double First, double Second)> ends = Moves && by is not VariationSource.Element ? Ends : None;
-        return (Differs ? Still.Evened() : Still.Effect).Bind(effect => {
-            EffectVariation still = this with { Effect = effect };
-            return by switch {
-                VariationSource.Area area => still.Covered(area.Source),
-                VariationSource.Time time => Timed(effect, time.Length),
-                VariationSource.Element => still.Elements.FoldM(effect, static (current, property) =>
-                    property.Read(current).Exists(static held => held is not 0f) ? current : property.Written(current, 1f)).As(),
-            };
-        }).Bind(next => ends.Map(pair => (this with { Effect = next }).WithEnds(pair)).IfNone(next));
-    }
+    public Fin<Effect> Driven(CoverageSource source)
+        => Replaced(still => still.WithLayers(still.Layers.Head.Map(layer => layer with { Source = source }).IfNone(() => new CoverageLayer(source)).Cons(still.Layers.Skip(1))));
+
+    public Fin<Effect> Driven(NodaTime.Duration length) => Replaced(still => Timed(still.Effect, length));
+
+    public Fin<Effect> Scattered()
+        => Replaced(static still => still.Elements.FoldM(still.Effect, static (current, property) =>
+            property.Read(current).Exists(static held => held is not 0f) ? current : property.Written(current, 1f)).As(), keepsEnds: false);
+
+    private Fin<Effect> Replaced(Func<EffectVariation, Fin<Effect>> drive, bool keepsEnds = true)
+        => (Differs ? Still.Evened() : Still.Effect).Bind(effect => drive(this with { Effect = effect }))
+            .Bind(next => (Moves && keepsEnds ? Ends : None).Map(pair => (this with { Effect = next }).WithEnds(pair)).IfNone(next));
 
     public Fin<Effect> Flattened()
         => Still.WithLayers(Coverage.Whole.Layers).Bind(clear => _slots.Least.Map(least => least.Written(clear, 0f)).IfNone(clear))
@@ -208,9 +195,6 @@ public sealed record EffectVariation {
         });
 
     private Fin<Effect> Evened() => Elements.FoldM(Effect, static (current, property) => property.Written(current, 0f)).As();
-
-    private Fin<Effect> Covered(CoverageSource source)
-        => WithLayers(Layers.Head.Map(layer => layer with { Source = source }).IfNone(() => new CoverageLayer(source)).Cons(Layers.Skip(1)));
 
     private Fin<Effect> Leading(Func<CoverageLayer, Fin<CoverageLayer>> change)
         => Layers.Head.Match(Some: layer => change(layer).Bind(next => WithLayers(next.Cons(Layers.Skip(1)))), None: () => Effect);
