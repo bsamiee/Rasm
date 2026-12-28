@@ -16,11 +16,14 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/layouts/units.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -148,10 +151,37 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         constexpr float micrometer = 1.0e-6F;
         const Dual<2> worn = held.surroundings.worn;
         const float covered = side > 0U ? 0.0F : depth * (held.surface.thickness + worn.value);
-        const Impression eaten = fold(Steps<field_rows_limit>(pits.count), Impression{}, [&](const uint i, const Impression& before) __attribute__((always_inline)) {
+        struct Crust {
+            Impression marks;
+            float interior;
+        };
+        const auto [eaten, interior] = fold(Steps<field_rows_limit>(pits.count), Crust{}, [&](const uint i, const Crust& before) __attribute__((always_inline)) -> Crust {
             const material_marks grade = pits.first[i];
             const Impression fresh = grade.landed(held.stock);
-            return with<&Impression::wall>(before.joined(fresh, grade.ridge), min(before.wall, fresh.wall));
+            const float pressed = metal::saturate(fresh.pressed.value);
+            const auto remaining = [&] {
+                const float width = grade.size * metal::exp2(-grade.stretch);
+                const float seen = metal::isfinite(fresh.wall.value) ? frequency_clamp(held.stock.footprint() / width) : 0.0F;
+                const float near = seen > 0.0F ? metal::min(pressed, shape_coverage(fresh.wall + halo).value) : 0.0F;
+                const auto distant = [&] {
+                    const float least = grade.least;
+                    const float margin = 2.0F * halo / width;
+                    const auto inside = [&](const float inset) {
+                        const float high = metal::fdim(1.0F, inset);
+                        const float low = metal::fdim(least, inset);
+                        const float span = metal::saturate(safe_div(high, 1.0F - least, 1.0F));
+                        return span * (high * high + high * low + low * low) / (1.0F + least + least * least);
+                    };
+                    const float2 areas = fold(Steps<material_mark_halvings>(grade.halvings), float2(inside(margin), 1.0F), [&](const uint level, const float2 sum) {
+                        const float scale = float(level + 1U);
+                        return sum + metal::powr(grade.abundance, scale) * float2(inside(margin * metal::exp2(scale)), 1.0F);
+                    });
+                    return areas.x > 0.0F ? -expm1(log1p(-pressed) * (areas.x / areas.y)) : 0.0F;
+                };
+                return seen < 1.0F ? metal::mix(distant(), near, seen) : near;
+            };
+            const float core = halo > 0.0F && pressed > 0.0F ? remaining() : pressed;
+            return {before.marks.joined(fresh, grade.ridge), before.interior + (1.0F - before.interior) * core};
         });
         const Dual<2> mask = screen(held);
         const Dual<2> open = mask * (pits.count > 0U ? eaten.pressed : Dual<2>(1.0F));
@@ -159,7 +189,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         const Dual<2> area = open * (1.0F - held.surroundings.pierced(covered + thickness * micrometer + hollow));
         const Layer_loss lost = loss.lost(held);
         const float gone = lost.share.value;
-        const float bitten = pits.count > 0U && halo > 0.0F ? (metal::isfinite(eaten.wall.value) ? shape_coverage(-eaten.wall - halo).value : 0.0F) : lost.beside(halo).value;
+        const float bitten = pits.count > 0U ? metal::saturate(safe_div(eaten.pressed.value - interior, eaten.pressed.value)) : lost.beside(halo).value;
         const auto matter = [&](const material_constituent made) __attribute__((always_inline)) {
             return with<&shading_surface_properties::fluorescence>(made.surface(held.surface), held.surface.fluorescence * float4(float3(1.0F), depth));
         };
