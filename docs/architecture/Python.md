@@ -11,15 +11,16 @@ Library paths read `libs/python/<category>/<package>/[<subject>/]<module>.py`. P
 - Category folders hold packages alone. They have no module, manifest or import name of their own
 - Put work that needs no Blender session in a package importing none of Blender's modules, so products and suites run it anywhere
 - Packages editing data-blocks, node trees or editors import `bpy` and take their calculations from a portable package
+- Blender's uv root sits at `libs/python/blender`, as uv and ty find a workspace by walking up from a file. Products and suites join it by path
 - Generated stub distributions can hold related native bindings and select build inputs by interpreter
 
-| [INDEX] | [BLENDER_CATEGORY] | [RESPONSIBILITY]                                           |
-| :-----: | :----------------- | :--------------------------------------------------------- |
-|  [01]   | `application`      | IDs, RNA, registration, editors, assets and `.blend` files |
-|  [02]   | `scenes`           | Lighting calculations and object, camera and world edits   |
-|  [03]   | `authoring`        | Node trees, materials and compositor effects               |
-|  [04]   | `imaging`          | Raster processing, Blender images and texture synthesis    |
-|  [05]   | `rendering`        | Render queues, native output settings and render execution |
+| [INDEX] | [BLENDER_CATEGORY] | [RESPONSIBILITY]                                                        |
+| :-----: | :----------------- | :---------------------------------------------------------------------- |
+|  [01]   | `application`      | IDs, objects, RNA, registration, editors, assets and `.blend` files     |
+|  [02]   | `scenes`           | Lights, worlds and the calculations behind them                         |
+|  [03]   | `authoring`        | Node trees, materials and compositor effects                            |
+|  [04]   | `imaging`          | Raster processing, Blender images, texture synthesis and picture review |
+|  [05]   | `rendering`        | Cameras, passes, output files, queues and render execution              |
 
 ## [02]-[PACKAGES]
 
@@ -148,7 +149,7 @@ Folders are packages of one subject, each with an `__init__.py`.
 
 ## [06]-[MODULES]
 
-Modules hold one concept whole: a record with its methods, a tagged union with its cases and the functions matching them, or an enum with its facts. Functions that all take the same first argument are methods missing from its type.
+Modules hold one concept whole: a record with its methods, a tagged union with its cases and the functions matching them, or an enum with its facts.
 
 - Name the module for its concept, singular for one concept and plural for its kinds (`shapes.py` with a `Shape` union and its cases)
 - Group independent functions in a module, never in a class of static methods or a `SimpleNamespace`
@@ -159,8 +160,7 @@ Each name has one definition and one import path, the module that defines it. Re
 
 In a library, every module ends with `__all__`:
 - List each operation an outside caller can use, and each type of its signature that caller constructs, matches, implements or receives
-- Judge a name by what a program outside this repository needs. Names nothing here reads can belong in the list
-- Leave out a step of another operation. Names that differ by one input are one name with that parameter
+- Use [API design](../API.md) to judge which operations belong in the list
 - Write `__all__ = ()` in a module only its siblings read
 - Names left out are internal to the distribution. Siblings can import them, as `__all__` limits a star import alone
 
