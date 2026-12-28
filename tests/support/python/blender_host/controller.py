@@ -19,7 +19,7 @@ import msgspec
 import pytest
 
 from rasm.blender_host.plugin import FAULTS, takes
-from rasm.blender_host.runner import case_folders, collect, ended_within, Ending, Host, open_display
+from rasm.blender_host.runner import case_folders, collect, ended_within, Host, open_display
 from rasm.blender_host.worker import CASES, Finished, JOURNAL, LOG, Started
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -137,43 +137,37 @@ class _Run:
 
     def _end(self, worker: _Worker, status: int, /) -> None:
         """Report what a Blender that ended left unsaid, and give the cases it never came to to the next."""
-        share, left = worker.share, tuple(case for case in worker.share.cases if case not in worker.finished)
+        share, current = worker.share, worker.started
+        left = tuple(case for case in share.cases if case not in worker.finished and (current is None or case != current.nodeid))
         native, errors = collect(worker.profile, worker.folder)
-        stack = _PYTEST_FRAME.sub("", native).strip()
-        crashed = status < 0 or status > 255
+        stack, crashed = _PYTEST_FRAME.sub("", native).strip(), status < 0 or status > 255
         cause = f"Blender ended on {signal.Signals(-status).name if status < 0 else f'status {status}'}"
-        following = _Share(windowed=share.windowed, cases=left)
-        match worker.started, left:
-            case _ if share.crash is not None:
-                scene = worker.folder / "crashed.blend"
-                found = f"Scene before the line that ended it: {scene}" if scene.exists() else "The case saved no scene when run again alone"
-                self._fail(share.cases, "\n\n".join((share.crash, *(("Run again alone, the case ended well",) if worker.finished else ()), found)), "call")
-                return
+        if share.crash is not None:
+            scene = worker.folder / "crashed.blend"
+            found = f"Scene before the line that ended it: {scene}" if scene.exists() else "The case saved no scene when run again alone"
+            self._fail(share.cases, "\n\n".join((share.crash, *(("Run again alone, the case ended well",) if worker.finished else ()), found)), "call")
+            return
+        for error in errors:
+            if not any(error in failure for failure in worker.failures):
+                self._fault(error)
+        match current, left:
             case None, (first, *others) if not worker.finished:
                 self._fail((first,), f"{cause} before a case could start\n\n{stack or worker.printed()}", "setup")
                 self._fail(others, f"{cause} before a case could start, as {first} shows", "setup")
+                return
             case _, (_, *_) if (worker.folder / "session-exit.json").exists():
-                ending = msgspec.json.decode((worker.folder / "session-exit.json").read_bytes(), type=Ending)
-                raise self.session.Interrupted(f"pytest ended on {ending.exit_code} with {len(left)} cases left in {worker.folder}")
-            case Started(nodeid, start), _:
-                text = "\n\n".join(filter(None, (f"{cause} in this case", stack, worker.printed(start))))
-                following = _Share(windowed=share.windowed, cases=tuple(case for case in left if case != nodeid))
+                raise self.session.Interrupted(f"pytest ended with {len(left)} cases left in {worker.folder}")
+            case Started(nodeid, log), _:
+                text = "\n\n".join(filter(None, (f"{cause} in this case", stack, worker.printed(log))))
                 if crashed:
                     self.pending.append(_Share(windowed=share.windowed, cases=(nodeid,), crash=text))
                 else:
                     self._fail((nodeid,), text, "call")
-                self._requeue(following)
             case _:
                 if crashed or left:
                     self._fault("\n\n".join(filter(None, (f"{cause} after its last case, with {worker.folder}", stack))))
-                self._requeue(following)
-        for error in errors:
-            if not any(error in failure for failure in worker.failures):
-                self._fault(error)
-
-    def _requeue(self, share: _Share, /) -> None:
-        if share.cases:
-            self.pending.appendleft(share)
+        if left:
+            self.pending.appendleft(_Share(windowed=share.windowed, cases=left))
 
     # --- [REPORTS]
 
