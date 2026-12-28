@@ -227,7 +227,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     // --- [CHOICE]
 
     internal Option<View> Addition(CultureInfo culture)
-        => Added.Map<View>(add => Form.Pressable([new Layers { Style = StyleRole.Add }], Some<Interaction>(new Interaction.Press(_ => add)),
+        => Added.Map<View>(add => Buttons.Pressable([new Layers { Style = StyleRole.Add }], Some<Interaction>(new Interaction.Press(_ => add)),
             Accessible.Derived with { Label = Readout.Words.Write(culture, "Add") }, role: StyleRole.ListRow) with { Key = s_added });
 
     internal Option<IO<Unit>> Removing(OutlineRow<CollectionItem<T>> row)

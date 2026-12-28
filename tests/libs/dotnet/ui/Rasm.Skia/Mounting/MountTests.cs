@@ -6,6 +6,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
@@ -92,7 +93,8 @@ public sealed class MountTests(RasterFixture raster) {
     public void AWidenedPaneRedrawsItsComponentAsIfOpenedAtTheNewWidth() {
         Key pane = new Key.Named("shelf");
         Seq<Key> cards = toSeq(Range(0, 4)).Map(static index => (Key)new Key.Ordinal((uint)index)).Strict();
-        PaneContent shelf = Floating(pane, new Board<Key>(cards, static key => new Item<Key>(key.Identifier), identity, new StyleLength(100f))) with { Width = Sizing.Fill };
+        PaneContent shelf = Floating(pane, new CollectionView<Key>(new Bound<Seq<Key>>(new Key.Named("cards"), "Cards", Some(cards), static _ => unitIO),
+            static key => new Item<Key>(key.Identifier), identity) { Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new StyleLength(100f)) } }) with { Width = Sizing.Fill };
         int Rows(Mount mount)
             => cards.Map(key => Assert.Single(mount.Spoken[pane].Flattened,
                 node => node.Key is Key.Path { Segments: var path } && path.Last == Some(key) && !path.Init.Exists(segment => segment == key)).Frame.Top).Distinct().Count;

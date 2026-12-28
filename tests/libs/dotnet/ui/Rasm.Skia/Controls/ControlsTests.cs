@@ -381,7 +381,6 @@ public sealed class ControlsTests(RasterFixture ui) {
 
     public static TheoryData<View> ZeroWidthCards
         => [
-            new Board<Key>([new Key.Ordinal(0), new Key.Ordinal(1)], static key => new Item<Key>(key.Identifier), identity, new StyleLength(0f)),
             new CollectionView<Key>(new Bound<Seq<Key>>(RasterFixture.Pane, "Tiles", Some<Seq<Key>>([new Key.Ordinal(0), new Key.Ordinal(1)]), static _ => unitIO),
                 static key => new Item<Key>(key.Identifier), identity) { Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new StyleLength(0f)) } },
         ];

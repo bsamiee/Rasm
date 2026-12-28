@@ -39,7 +39,7 @@ internal sealed record ItemViews<T>(CollectionView<T> Collection, CollectionRows
         => Face.Body.IsEmpty ? None : Some<View>(new Form<T>(Held, Face.Body));
 
     internal Option<View> Removal
-        => Collection.Removing(Row).Map(remove => Form.Dismiss(new Key.Named(nameof(Removal)).Under(Row.Key), Readout.Words.Write(Culture, "Item.Remove", ("item", Face.Name)), remove));
+        => Collection.Removing(Row).Map(remove => Buttons.Dismiss(new Key.Named(nameof(Removal)).Under(Row.Key), Readout.Words.Write(Culture, "Item.Remove", ("item", Face.Name)), remove));
 
     internal Seq<Command<Unit>> Menu => Face.Actions.IsEmpty ? [] : Toolbar<T>.Listed(Face.Actions, Collection.Targets(Rows, Row));
 
