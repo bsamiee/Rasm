@@ -194,7 +194,7 @@ struct Knit_lattice {
     uint4 folding MEANING("Wales purled on every course, a bit each for the first 128");
 
     [[gnu::always_inline]] static auto of(const material_knit knit, const Pattern_period period) -> Knit_lattice {
-        const float2 repeat = knit.chart_repeat();
+        const float2 chart_size = knit.chart_repeat();
         const Repeating_lattice lattice = repeating(knit.spacings()[0], period);
         const uint wales = knit.chart.extent().x;
         const Steps<material_chart_wales> squares(knit.drawn_in > 0.0F ? knit.chart.squares.count : 0U);
