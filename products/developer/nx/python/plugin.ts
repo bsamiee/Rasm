@@ -501,6 +501,7 @@ const plugin = Plugin({
                       ]
                     : [];
                 const { builds = [], cacheKeys = [], pure = false, compiles = false } = manifests[member.id] ?? {};
+                const packs = builds.flatMap(Struct.get('projects'));
                 const wheels = builds.flatMap(Struct.get('platforms'));
                 const { systems, here } = UvWorkspace.delivery(wheels, [...wheels, SHARED]);
                 const isNative = wheels.some((wheel) => here.includes(wheel));
@@ -595,8 +596,8 @@ const plugin = Plugin({
                     clean,
                     project: {
                         name: projectName,
-                        ...(versioned && { release: { version: { versionActionsOptions: { lock } } } }),
-                        ...(dependencyProjects.length + builds.length > 0 && { implicitDependencies: Array.dedupe([...dependencyProjects, ...builds.flatMap(Struct.get('projects'))]) }),
+                        ...(versioned && { release: { version: { versionActionsOptions: { lock, ...(packs.length > 0 && { packs }) } } } }),
+                        ...(dependencyProjects.length + packs.length > 0 && { implicitDependencies: Array.dedupe([...dependencyProjects, ...packs]) }),
                         targets: [...checkTargets, ...upgrade, ...build, ...install, ...publish, ...test, ...bench],
                     },
                 };

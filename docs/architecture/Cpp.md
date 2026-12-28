@@ -22,6 +22,7 @@ Library kind follows what a package compiles on the building platform, so a pack
 |  [04]   | Units a foreign runtime loads (.NET, Swift, plug-in host)    | `SHARED`    |
 
 - Shared libraries export C alone, as each one in the `llvm` family links its own hidden libc++ and a C++ type crossing it meets a second copy
+- They link packages `PRIVATE` and install the headers their own include. Link `PUBLIC` a shared library whose functions they call, as readers need both files
 - Foreign runtimes load one shared library for the packages they use together, built by a composing package that links them
 - Packages it links keep their version, library kind and install, as C++ and Swift read them directly
 - Composing packages hold the library's lifecycle and its session, and domain code stays in the package owning it

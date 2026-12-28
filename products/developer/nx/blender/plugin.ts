@@ -113,7 +113,7 @@ const plugin = Plugin({
                         name: projectName,
                         ...hostMetadata(ownSuites),
                         clean: { patterns: [globIn(outputPath, `${escapeGlob(declared.id)}-*.zip`)], cachePatterns: Array.isReadonlyArrayNonEmpty(ownSuites) ? [escapeGlob(environments(root, projectName))] : [] },
-                        ...(!isProbe && { release: { version: { versionActionsOptions: { storeUrl: options.storeUrl.href, ...(Array.isReadonlyArrayNonEmpty(supportedPlatforms) && { platforms: supportedPlatforms }) } } } }),
+                        ...(!isProbe && { release: { version: { versionActionsOptions: { storeUrl: options.storeUrl.href, packs: closure.map((dir) => nameOf(dir, posix.basename(dir))), ...(Array.isReadonlyArrayNonEmpty(supportedPlatforms) && { platforms: supportedPlatforms }) } } } }),
                         targets: [
                             {
                                 verb: 'pack',
