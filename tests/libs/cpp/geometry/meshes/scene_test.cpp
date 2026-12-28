@@ -3,12 +3,10 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <span>
-#include <thread>
 
 #include "geometry/meshes/body.h"
 #include "geometry/meshes/scene.h"
@@ -62,28 +60,17 @@ TEST_CASE("the mesh whose rows are refused is named, a stretched placement is re
     CHECK(made == nullptr);
 }
 
-TEST_CASE("preparation one caller ends is made whole for the next, and tells how far it is") {
+TEST_CASE("preparation a caller ends once it has begun is made whole for the next one") {
     const auto stage = required(staged(std::array{sheet(300U, 300U, [](float u, float v) static { return packed_float3{.x = u, .y = v, .z = 0.0F}; })}));
     const auto& shape = *stage.shapes.front();
     const mesh_edge* edges{};
     const std::uint32_t* sides{};
     std::size_t count{};
-    std::uint32_t cancelled{};
     double share{};
-    std::atomic<bool> ended{};
-    mesh_status first{};
-    {
-        const std::jthread watch{[&] {
-            while (!ended.load(std::memory_order_acquire) && std::atomic_ref{share}.load(std::memory_order_relaxed) <= 0.0) {
-                std::this_thread::yield();
-            }
-            std::atomic_ref{cancelled}.store(1U, std::memory_order_relaxed);
-        }};
-        first = mesh_shape_edges_read(&shape, &cancelled, &share, &edges, &count, &sides);
-        ended.store(true, std::memory_order_release);
-    }
-    CHECK((first == mesh_status_cancelled ? share < 1.0 && edges == nullptr : first == mesh_status_done));
-    CHECK(share > 0.0);
+    const auto* const ends_once_told = static_cast<const std::uint32_t*>(static_cast<const void*>(&share));
+    CHECK(mesh_shape_edges_read(&shape, ends_once_told, &share, &edges, &count, &sides) == mesh_status_cancelled);
+    CHECK(edges == nullptr);
+    CHECK((share > 0.0 && share < 1.0));
     REQUIRE(mesh_shape_edges_read(&shape, nullptr, &share, &edges, &count, &sides) == mesh_status_done);
     CHECK(count == 300UZ * (3UZ * 300UZ + 2UZ));
     CHECK_THAT(share, Catch::Matchers::WithinAbs(1.0, 0.0));
