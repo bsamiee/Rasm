@@ -80,14 +80,6 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
 
     public abstract IO<Seq<TexturePlacement>> Laid(RhinoDoc doc, Option<UnitsNet.Length> repeat, int channel, Seq<(GeometryBase Shape, Transform Motion)> shapes);
 
-    public IO<Seq<Seq<Mesh>>> Meshed(RhinoDoc doc, Option<UnitsNet.Length> repeat, int channel, Seq<(GeometryBase Shape, Transform Motion)> shapes)
-        => (from meshing in use(Calls.Of(() => MeshingParameters.DocumentCurrentSetting(doc)))
-            from laid in OnMesh().Laid(doc, repeat, channel, shapes)
-            from meshes in laid.IsEmpty
-                ? shapes.MapM(row => Tessellated(doc, row.Shape))
-                : shapes.Zip(laid).Strict().MapM(row => row.Second.Projected(meshing, row.First.Shape))
-            select meshes).OnMainThread;
-
     protected static Fin<Seq<Option<Transform>>> Locals(Seq<(GeometryBase Shape, Transform Motion)> shapes)
         => Calls.Each(shapes, Fin<Option<Transform>> (row, index) => (row.Motion.IsIdentity, row.Motion.TryGetInverse(out Transform inverse)) switch {
             (true, _) => Option<Transform>.None,
