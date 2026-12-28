@@ -390,7 +390,7 @@ struct Sprite_painter {
     MEANING("The sprite as the opening of the lens spreads it, with all its light. The edges a move crosses are as wide as one step of it, so the discs along it join") [[gnu::always_inline]] auto
     opened(const Placed_sprite placed, const float2 offset, const float2 travel) const -> float4 {
         const effect_bokeh bokeh = drawing.bokeh;
-        const metal_iris_parameters iris = bokeh.iris;
+        const imaging_iris iris = bokeh.iris;
         const float4 sides(placed.sprite.axes);
         const float4 light = placed.shown() ? 4.0F * metal::abs(wedge(sides.xy, sides.zw)) * averaged(placed) : float4(effect_sprite_area(placed.sprite));
         const float area = M_PI_F * placed.opened * placed.opened * (1.0F - iris.obstruction) * (1.0F + iris.obstruction) / iris.squeeze;

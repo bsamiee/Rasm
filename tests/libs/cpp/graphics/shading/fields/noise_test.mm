@@ -54,17 +54,17 @@ auto unjittered_voronoi(const shading_noise_input& item) -> double {
     };
     const auto feature = item.noise.voronoi.feature;
     switch (feature) {
-    case metal_voronoi_feature_code_f1:
-    case metal_voronoi_feature_code_f2: {
+    case shading_voronoi_feature_f1:
+    case shading_voronoi_feature_f2: {
         std::array<double, 2> nearest{};
         std::ranges::partial_sort_copy(std::views::indices(places[rank]) | std::views::transform(power_mean), nearest);
-        return feature == metal_voronoi_feature_code_f1 ? nearest.front() / reach : nearest.back() / (2.0 * reach);
+        return feature == shading_voronoi_feature_f1 ? nearest.front() / reach : nearest.back() / (2.0 * reach);
     }
-    case metal_voronoi_feature_code_distance_to_edge:
+    case shading_voronoi_feature_distance_to_edge:
         return std::ranges::min(axes | std::views::transform([&point](std::size_t axis) { return 0.5 - std::abs(point[axis] - std::round(point[axis])); })) / reach;
-    case metal_voronoi_feature_code_n_sphere_radius:
+    case shading_voronoi_feature_n_sphere_radius:
         return 0.5;
-    case metal_voronoi_feature_code_walls:
+    case shading_voronoi_feature_walls:
         return std::numeric_limits<double>::quiet_NaN();
     }
 }
@@ -159,7 +159,7 @@ auto differentiated(const std::invocable<const Realised&> auto& form, std::span<
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-auto noise_input(int rank, metal_noise_basis_code basis, metal_perlin_parameters perlin, metal_voronoi_parameters voronoi, std::array<float, 4> point) -> shading_noise_input {
+auto noise_input(int rank, shading_noise_basis basis, shading_perlin perlin, shading_voronoi voronoi, std::array<float, 4> point) -> shading_noise_input {
     return {
         .noise =
             {.wavelength = {.x = 1, .y = rank > 1 ? 1.0F : 0.0F, .z = rank > 2 ? 1.0F : 0.0F},
@@ -172,7 +172,7 @@ auto noise_input(int rank, metal_noise_basis_code basis, metal_perlin_parameters
                 .gabor = {.frequency = 2.25F, .anisotropy = 0.25F, .orientation = 0.6F},
                 .impulses = 8,
                 .magic = {.depth = 1},
-                .wave = {.type = metal_wave_type_code_bands, .profile = metal_wave_profile_code_sine, .detail_scale = 1},
+                .wave = {.type = shading_wave_type_bands, .profile = shading_wave_profile_sine, .detail_scale = 1},
                 .shard = {.sharpness = 8, .count = 2}},
         .point = std::bit_cast<packed_float4>(point)
     };
@@ -181,7 +181,7 @@ auto noise_input(int rank, metal_noise_basis_code basis, metal_perlin_parameters
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE_METHOD(shading::Probes, "Scale and drift move every pattern, and a pixel wider than its cells sees its mean", "[native][gpu][shading][noise]") {
-    const auto basis = GENERATE(from_range(magic_enum::enum_values<metal_noise_basis_code>()));
+    const auto basis = GENERATE(from_range(magic_enum::enum_values<shading_noise_basis>()));
     const auto rank = GENERATE(1, 2, 3, 4);
     CAPTURE(basis, rank);
     constexpr std::size_t count = 2048;
@@ -192,7 +192,7 @@ TEST_CASE_METHOD(shading::Probes, "Scale and drift move every pattern, and a pix
     const auto sampled = [&](float scale, float drift, float footprint) {
         const auto inputs = std::views::indices(count) | std::views::transform([&](std::size_t at) {
             const auto [x, y, z, w] = placed(at);
-            auto input = noise_input(rank, basis, {}, {.feature = metal_voronoi_feature_code_f1, .exponent = 2, .randomness = 1}, {(x * scale) + drift, (y * scale) - drift, z * scale, w});
+            auto input = noise_input(rank, basis, {}, {.feature = shading_voronoi_feature_f1, .exponent = 2, .randomness = 1}, {(x * scale) + drift, (y * scale) - drift, z * scale, w});
             input.noise.wavelength = {.x = scale * input.noise.wavelength.x, .y = scale * input.noise.wavelength.y, .z = scale * input.noise.wavelength.z};
             input.noise.place.origin = {.x = drift, .y = -drift, .z = 0};
             input.noise.magic.depth = 0;
@@ -217,23 +217,23 @@ TEST_CASE_METHOD(shading::Probes, "Scale and drift move every pattern, and a pix
 }
 
 TEST_CASE_METHOD(shading::Probes, "One octave of each terrain is its closed form in the noise beneath it", "[native][gpu][shading][noise]") {
-    const auto [kind, offset, terrain] = GENERATE(table<metal_fractal_code, float, double (*)(double, double)>(
-        {{metal_fractal_code_multifractal, 0.25F, [](double level, double lift) static { return 1 + level + lift; }},
-            {metal_fractal_code_hetero_terrain, 0.5F, [](double level, double lift) static { return level + lift; }},
-            {metal_fractal_code_hybrid_multifractal, 1.5F, [](double level, double lift) static { return level + lift; }},
-            {metal_fractal_code_ridged_multifractal, 1.0F, [](double level, double lift) static { return (lift - std::abs(level)) * (lift - std::abs(level)); }}}));
+    const auto [kind, offset, terrain] = GENERATE(table<shading_fractal, float, double (*)(double, double)>(
+        {{shading_fractal_multifractal, 0.25F, [](double level, double lift) static { return 1 + level + lift; }},
+            {shading_fractal_hetero_terrain, 0.5F, [](double level, double lift) static { return level + lift; }},
+            {shading_fractal_hybrid_multifractal, 1.5F, [](double level, double lift) static { return level + lift; }},
+            {shading_fractal_ridged_multifractal, 1.0F, [](double level, double lift) static { return (lift - std::abs(level)) * (lift - std::abs(level)); }}}));
     CAPTURE(kind, offset);
-    const auto sampled = [this](metal_perlin_parameters law) {
+    const auto sampled = [this](shading_perlin law) {
         const auto inputs = shading::crossed(
             [=](int rank, int step) {
                 const auto at = float(step);
-                return noise_input(rank, metal_noise_basis_code_perlin, law, {}, {(0.37F * at) + 0.11F, (-0.53F * at) + 0.29F, (0.71F * at) - 0.43F, (0.19F * at) + 0.61F});
+                return noise_input(rank, shading_noise_basis_perlin, law, {}, {(0.37F * at) + 0.11F, (-0.53F * at) + 0.29F, (0.71F * at) - 0.43F, (0.19F * at) + 0.61F});
             },
             std::views::iota(1, 5),
             std::views::iota(-4, 5));
         return probe<float>("noise_probe", inputs.size(), inputs);
     };
-    const auto levels = sampled({.fractal = metal_fractal_code_fbm, .offset = 0, .gain = 0});
+    const auto levels = sampled({.fractal = shading_fractal_fbm, .offset = 0, .gain = 0});
     constexpr double swing = 0.14;
     const auto expected = levels | std::views::transform([&](float value) { return 0.5 + (swing * terrain((double(value) - 0.5) / swing, double(offset))); });
     CHECK_THAT(sampled({.fractal = kind, .offset = offset, .gain = 2}), Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 2e-6, .relative = 2e-6}));
@@ -355,12 +355,12 @@ TEST_CASE_METHOD(shading::Probes, "A Boolean model covers the share its law stat
 }
 
 TEST_CASE_METHOD(shading::Probes, "Unjittered Voronoi distances and cell radii follow the unit lattice", "[native][gpu][shading][noise]") {
-    constexpr std::array features{metal_voronoi_feature_code_f1, metal_voronoi_feature_code_f2};
-    constexpr std::array boundaries{metal_voronoi_feature_code_distance_to_edge, metal_voronoi_feature_code_n_sphere_radius};
+    constexpr std::array features{shading_voronoi_feature_f1, shading_voronoi_feature_f2};
+    constexpr std::array boundaries{shading_voronoi_feature_distance_to_edge, shading_voronoi_feature_n_sphere_radius};
     constexpr std::array powers{0.5F, 1.0F, 2.0F, 3.0F, inf};
     constexpr std::array ranks{2, 3, 4};
-    const auto lattice = [](int rank, metal_voronoi_feature_code feature, float exponent) static {
-        return noise_input(rank, metal_noise_basis_code_voronoi, {}, {.feature = feature, .exponent = exponent, .randomness = 0}, {-2.6875F, 5.1875F, 0.40625F, -0.0625F});
+    const auto lattice = [](int rank, shading_voronoi_feature feature, float exponent) static {
+        return noise_input(rank, shading_noise_basis_voronoi, {}, {.feature = feature, .exponent = exponent, .randomness = 0}, {-2.6875F, 5.1875F, 0.40625F, -0.0625F});
     };
     const auto inputs = std::views::concat(shading::crossed(lattice, ranks, features, powers), shading::crossed(lattice, ranks, boundaries, std::array{2.0F})) | std::ranges::to<std::vector>();
     const auto result = probe<float>("noise_probe", inputs.size(), inputs);

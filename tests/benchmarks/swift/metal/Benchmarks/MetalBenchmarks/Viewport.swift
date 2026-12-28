@@ -292,15 +292,15 @@ extension Workload {
                 }
             }.shows(light: 0.2...1.03, detail: 0.001...0.3, changed: 0.8...1)
         }
-        Self("Frame_history", "motion-of-10-objects") { stage in
+        Self("reconstruction_frame_history", "motion-of-10-objects") { stage in
             let identifiers = try await stage.picture(.r32UInt) { place in UInt32(8 * place.x) + 1 }
             let reactive = try stage.device.texture(.r16Float, stage.size.x, stage.size.y, storage: .private)
-            let view = try Frame_motion(stage.camera(), after: stage.camera(moved: 0.04), covering: stage.output)
-            let objects = (UInt32(0)..<10).map { number in Object_motion(number..<number + 1, previousFromCurrent: matrix_identity_float4x4, reactivity: 0.25) }
+            let view = try reconstruction_frame_motion(stage.camera(), after: stage.camera(moved: 0.04), covering: stage.output)
+            let objects = (UInt32(0)..<10).map { number in reconstruction_object_motion(number..<number + 1, previousFromCurrent: matrix_identity_float4x4, reactivity: 0.25) }
             let depths = try await stage.depths()
             return { _, graph throws(RenderingError) in
                 try graph.encode(
-                    .plan(Frame_history.live.plan(seeing: view, reading: [.depth: depths, .identifiers: identifiers], moved: objects, writing: [.motion: stage.output, .reactive: reactive])))
+                    .plan(reconstruction_frame_history.live.plan(seeing: view, reading: [.depth: depths, .identifiers: identifiers], moved: objects, writing: [.motion: stage.output, .reactive: reactive])))
             }
         }.shows(light: -60...60, detail: 1e-3...50, changed: 0.9...1)
     }

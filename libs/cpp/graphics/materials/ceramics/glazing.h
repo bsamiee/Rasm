@@ -120,7 +120,7 @@ typedef struct ROLE(finish, 0.6F) SUBJECT(light) material_ceramic_glazing {
     float chipped PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pieces whose arrises broke after the glaze was fired, the rest glazed over their breaks");
     uint32_t seed SEED("Draw of the cuts and the breaks");
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{grid_steps(float2(panel.repeat))}}; }
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{grid_steps(float2(panel.repeat))}}; }
 #endif
     STAGE
 } material_ceramic_glazing;
@@ -252,16 +252,16 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
 [[gnu::always_inline]] inline auto material_decoration::fixed(const Surface_state glazed, const Dual<2> kept, const Motif_trace mark, const float ior, const float reduction) const -> Surface_state {
     const float load = loaded(mark);
     const Dual<2> raised = section(mark.edge) * thickness * kept;
-    const metal_surface_properties under = glazed.surface;
-    const float3 seen = metal::saturate(surface_color(under) * metal::mix(float3(1.0F), under.coat.rgb, under.coat.a));
+    const shading_surface_properties under = glazed.surface;
+    const float3 seen = metal::saturate(shading_surface_color(under) * metal::mix(float3(1.0F), under.coat.rgb, under.coat.a));
     const Band_spectrum ground = glazed.entered(Band_spectrum::reflecting(seen, under.metamerism), ior);
     const Band_spectrum body = ((color.dissolved(reduction) + color.dispersed(ior)) * (raised.value * load)).over(ground).mapped([&](const float4 within) { return saunderson_external(within, ior); });
-    const auto enamel = with<&metal_surface_properties::metamerism,
-        &metal_surface_properties::ior,
-        &metal_surface_properties::conductor,
-        &metal_surface_properties::film_weight,
-        &metal_surface_properties::film_thickness,
-        &metal_surface_properties::film_ior>(dielectric_surface(metal::saturate(body.color()), luster.roughness),
+    const auto enamel = with<&shading_surface_properties::metamerism,
+        &shading_surface_properties::ior,
+        &shading_surface_properties::conductor,
+        &shading_surface_properties::film_weight,
+        &shading_surface_properties::film_thickness,
+        &shading_surface_properties::film_ior>(dielectric_surface(metal::saturate(body.color()), luster.roughness),
         body.metamerism(),
         ior,
         float4(float3(luster.metal), luster.metalness),

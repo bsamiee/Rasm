@@ -57,7 +57,7 @@ auto rows_of(const auto& rows) { return borrowed(rows.first, rows.count); }
 
 auto casts(const imaging_shafts& shafts) -> bool { return std::max({shafts.light.x, shafts.light.y, shafts.light.z, shafts.shade}) > 0.0F; }
 
-auto focal_length(const Lens_prescription& glass) -> float {
+auto focal_length(const imaging_lens_prescription& glass) -> float {
     struct Ray {
         double height;
         double slope;
@@ -65,7 +65,7 @@ auto focal_length(const Lens_prescription& glass) -> float {
     };
 
     return static_cast<float>(
-        -1.0 / std::ranges::fold_left(std::span{glass.faces}.first(glass.count), Ray{.height = 1.0, .slope = 0.0, .index = 1.0}, [](const Ray& held, const Lens_face& face) static {
+        -1.0 / std::ranges::fold_left(std::span{glass.faces}.first(glass.count), Ray{.height = 1.0, .slope = 0.0, .index = 1.0}, [](const Ray& held, const imaging_lens_face& face) static {
             const auto slope = held.slope - held.height * (double{face.index} - held.index) * double{face.curvature};
             return Ray{.height = held.height + double{face.thickness} * slope / double{face.index}, .slope = slope, .index = double{face.index}};
         }).slope);
@@ -90,7 +90,7 @@ auto accepted(const imaging_flare_scene& scene, const scheduling_request& reques
     };
     const auto traced = [&] {
         const auto& focus = scene.flare.lens.focus;
-        return every(within("glass.count", scene.glass.count, 2.0, lens_face_limit), within_limits(scene, focus.focal_length, focus.f_number, focus.sensor_height));
+        return every(within("glass.count", scene.glass.count, 2.0, imaging_lens_face_limit), within_limits(scene, focus.focal_length, focus.f_number, focus.sensor_height));
     };
     const auto shaded = [&] { return every(within_limits(scene, scene.shafts.samples, scene.shafts.falloff), within("shafts.lamp.radius", scene.shafts.lamp.radius, 0.0, widest_lamp)); };
     const std::expected<void, scheduling_refusal> none{};
@@ -108,7 +108,7 @@ auto accepted(const imaging_flare_scene& scene, const scheduling_request& reques
 
 // --- [PARTS]
 
-auto reflections_of(Plan& plan, const Lens_prescription& glass) -> Resource {
+auto reflections_of(Plan& plan, const imaging_lens_prescription& glass) -> Resource {
     const auto rows = glass.count * (glass.count - 1U) / 2U;
     const auto table = plane(scheduling_format_rgba32_float, imaging_reflection_columns, rows);
     return plan.prepared(imaging_flare_role_reflections, table, [&](Plan& made) {
@@ -163,7 +163,7 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
         auto flare = scene.flare;
         flare.elements = static_cast<std::uint32_t>(drawn.size());
         flare.lens.focus.focal_length = scene.glass.count > 0U ? focal_length(scene.glass) : flare.lens.focus.focal_length;
-        flare.lens = lens_stopped(flare.lens, whole.x, whole.y);
+        flare.lens = imaging_lens_stopped(flare.lens, whole.x, whole.y);
         const auto lit = drawn.empty() && scene.glass.count == 0U && cast + imaged > 0U ? 0U : scene.lamps.count;
         const auto strip = as_role(imaging_flare_role_lamps, plane(scheduling_format_rgba32_float, std::max(scene.lamps.count, 1U), 1U));
         const Record part{seen.part};

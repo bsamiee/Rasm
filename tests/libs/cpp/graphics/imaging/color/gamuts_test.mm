@@ -27,7 +27,7 @@ TEST_CASE("The limits ACES publishes for its reference gamut compression land on
     const auto inverted = GENERATE(0U, 1U);
     const auto exposure = GENERATE(0.25F, 4.0F);
     CAPTURE(inverted, exposure);
-    const Gamut_compression_parameters settings{
+    const imaging_gamut_compression settings{
         .threshold = {.x = float(thresholds[0]), .y = float(thresholds[1]), .z = float(thresholds[2])},
         .scale = {.x = scale(thresholds[0], limits[0]), .y = scale(thresholds[1], limits[1]), .z = scale(thresholds[2], limits[2])},
         .power = float(power),

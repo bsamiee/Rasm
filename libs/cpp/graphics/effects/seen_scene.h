@@ -91,7 +91,7 @@ struct Scene_picture {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto reflected(const thread Scene_picture& picture,
-    const constant metal_environment& around,
+    const constant shading_light_environment& around,
     const float3 point,
     const float3 heading,
     const float cone,

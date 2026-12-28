@@ -108,7 +108,7 @@ auto population_of(const effect_precipitation_scene& scene, const shading_camera
     const auto pitch = start / static_cast<float>(look.sheets);
     const packed_float4 stands = camera.view_to_world.rows[3];
     const std::array eye{double{stands.x}, double{stands.y}, double{stands.z}};
-    const auto wind = shading_weather_wind_at(falling.spell.wind, stands.y + (speed * speed / standard_gravity));
+    const auto wind = shading_weather_wind_at(falling.spell.wind, stands.y + (speed * speed / shading_standard_gravity));
     const auto fallen = shading_weather_descent(speed, wind.y);
     const packed_float2 slant{wind.x / fallen, wind.z / fallen};
 
@@ -140,7 +140,7 @@ auto population_of(const effect_precipitation_scene& scene, const shading_camera
         .stands_for = 1.0F / kept,
         .temperature = falling.spell.fall.temperature,
         .kind = kind,
-        .key = mixed_word(mixed_word(falling.spell.fall.seed + falling.number) + (16U * doubling) + (4U * std::uint32_t{kind}) + number)
+        .key = shading_mixed_word(shading_mixed_word(falling.spell.fall.seed + falling.number) + (16U * doubling) + (4U * std::uint32_t{kind}) + number)
     };
     const auto moved = [&](std::size_t axis, float rate) { return eye[axis] - (double{rate} * scene.time); };
     const auto sheared = [&](std::size_t axis, float lean) { return eye[axis] + (double{lean} * eye[1]); };
@@ -189,7 +189,7 @@ auto frame_of(effect_precipitation_scene scene, std::span<const shading_weather_
         .scene = scene,
         .seen = seen.seen,
         .wind = wind_of(spells),
-        .carried = look.pace * shading_weather_mean_pace(form, shading_weather_drops_of(fall, form)).speed / standard_gravity,
+        .carried = look.pace * shading_weather_mean_pace(form, shading_weather_drops_of(fall, form)).speed / shading_standard_gravity,
         .mist = mean([](const shading_weather_precipitation& each) static { return each.mist; }),
         .veil = look.count * look.width * look.width * mean([](const shading_weather_precipitation& each) static { return shading_weather_extinction(each) - each.mist; }),
         .frozen = fall.frozen,
@@ -223,7 +223,7 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
         const auto populations = populations_of(scene, camera, spells);
         const auto frame = frame_of(scene, spells, seen, populations.size());
         const std::vector<Handle> handles{
-            {.record = 0U, .offset = offsetof(effect_precipitation_scene, surroundings) + offsetof(metal_environment, radiance), .texture = given_whole(plan, effect_precipitation_role_surroundings)}
+            {.record = 0U, .offset = offsetof(effect_precipitation_scene, surroundings) + offsetof(shading_light_environment, radiance), .texture = given_whole(plan, effect_precipitation_role_surroundings)}
         };
 
         const auto down = std::max(static_cast<std::uint32_t>(std::lround(static_cast<float>(across) * static_cast<float>(camera.lens.height) / static_cast<float>(camera.lens.width))), 2U);

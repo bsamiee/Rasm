@@ -5,7 +5,7 @@ public import ShadingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Imaging_flow {
+extension imaging_flow {
     public func plan(
         from first: any MTLTexture, to second: any MTLTexture, forward: (any MTLTexture)? = nil, backward: (any MTLTexture)? = nil, making: Set<imaging_flow_role> = []
     ) -> Pass.Plan {
@@ -16,8 +16,8 @@ extension Imaging_flow {
     }
 }
 
-extension Imaging_frame_between {
-    public init(at moment: Float, of interval: Float, flow: Imaging_flow = .footage, forward: motion_field = .init(), backward: motion_field = .init()) {
+extension imaging_frame_between {
+    public init(at moment: Float, of interval: Float, flow: imaging_flow = .footage, forward: shading_motion_field = .init(), backward: shading_motion_field = .init()) {
         self.init(flow: flow, forward: forward, backward: backward, interval: interval, moment: moment)
     }
 

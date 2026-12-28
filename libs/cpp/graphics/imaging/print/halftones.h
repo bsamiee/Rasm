@@ -15,15 +15,15 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) Print_limit { print_limit_reach = 4U, print_limit_footprint = 16U } Print_limit;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_print_limit { imaging_print_limit_reach = 4U, imaging_print_limit_footprint = 16U } imaging_print_limit;
 
-typedef enum __attribute__((enum_extensibility(closed))) Screen_tile {
-    screen_tile_side = 256U,
-    screen_tile_width MEANING("Columns of the screens: those of a tile, then one with the order a mark starts at for each step of its share") = screen_tile_side + 1U,
-    screen_tile_fields = 8U
-} Screen_tile;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_screen_tile {
+    imaging_screen_tile_side = 256U,
+    imaging_screen_tile_width MEANING("Columns of the screens: those of a tile, then one with the order a mark starts at for each step of its share") = imaging_screen_tile_side + 1U,
+    imaging_screen_tile_fields = 8U
+} imaging_screen_tile;
 
-enum { screen_constant_upright = 1 };
+enum { imaging_screen_constant_upright = 1 };
 
 #ifdef __METAL_VERSION__
 constexpr constant float meters_per_inch = 0.0254F;
@@ -102,10 +102,10 @@ struct Screen_names {
 
 // --- [MARKS]
 
-typedef enum __attribute__((enum_extensibility(closed))) Mark_outline : uint32_t { mark_outline_ellipse, mark_outline_box, mark_outline_star, mark_outline_cross, mark_outline_heart } Mark_outline;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_mark_outline : uint32_t { imaging_mark_outline_ellipse, imaging_mark_outline_box, imaging_mark_outline_star, imaging_mark_outline_cross, imaging_mark_outline_heart } imaging_mark_outline;
 
-typedef struct SUBJECT(pattern) Screen_mark {
-    Mark_outline outline MEANING("Shape every mark of the screen has, unless a picture gives it");
+typedef struct SUBJECT(pattern) imaging_screen_mark {
+    imaging_mark_outline outline MEANING("Shape every mark of the screen has, unless a picture gives it");
     packed_float2 size PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Width and height of a full mark in pitches") USUAL(0.2F, 4.0F);
     packed_float2 growth PARAMETER(parameter_unit_one, 0.0F, 4.0F, "How width and height follow the tone, 0 for a fixed measure and 1 for even growth") USUAL(0.0F, 1.0F);
     float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of a mark from the rows") USUAL(-3.1415927F, 3.1415927F);
@@ -124,23 +124,23 @@ typedef struct SUBJECT(pattern) Screen_mark {
     auto distance(float2 extent, float2 at) const -> float;
     auto reached(float2 at) const -> float;
 #endif
-} Screen_mark;
+} imaging_screen_mark;
 
-typedef struct SUBJECT(pattern) Screen_lattice {
+typedef struct SUBJECT(pattern) imaging_screen_lattice {
     uint32_t columns PARAMETER(parameter_unit_one, 1.0F, 256.0F, "Marks along a side of the threshold tile, after which the screen repeats. For grain the tile's side over the distance between grains")
         USUAL(4.0F, 32.0F);
     float aspect PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Distance between rows in pitches, 0.866 with half a pitch of stagger for a hexagonal screen");
     float stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of each row along the last, in pitches");
-} Screen_lattice;
+} imaging_screen_lattice;
 
-typedef struct SUBJECT(pattern) Screen_sequence {
+typedef struct SUBJECT(pattern) imaging_screen_sequence {
     float dispersion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 grows all marks together, 1 prints full marks that multiply. Between them both happen");
     float disorder PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Order in which marks start, 0 for the even order of a dither matrix and 1 for chance");
     float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest shift of a mark from its place, in pitches");
     uint32_t seed SEED("Order marks start in and the way each strays");
-} Screen_sequence;
+} imaging_screen_sequence;
 
-typedef struct SUBJECT(variation) Screen_grain {
+typedef struct SUBJECT(variation) imaging_screen_grain {
     float dot PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Diameter of one grain in texels of the threshold tile, 0 for marks on a lattice") USUAL(1.0F, 8.0F);
     float spacing PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Reach over which grains repel, in grain diameters") USUAL(1.5F, 3.0F);
     float elongation PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Length of a grain over its width");
@@ -151,9 +151,9 @@ typedef struct SUBJECT(variation) Screen_grain {
     packed_float3 headings LANES("first", "second", "third") PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Directions the rocker went over the plate in, one after the other")
         USUAL(-3.1415927F, 3.1415927F);
     uint32_t seed SEED("Set of grains");
-} Screen_grain;
+} imaging_screen_grain;
 
-typedef struct SUBJECT(variation) Screen_drops {
+typedef struct SUBJECT(variation) imaging_screen_drops {
     float size PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Median diameter of a drop, 0 for a screen of marks or grain. The tone says how many fall, and a darker one adds drops and moves none")
         USUAL(0.0F, 5.0e-4F);
     float size_spread PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Deviation of the logarithm of size");
@@ -161,56 +161,56 @@ typedef struct SUBJECT(variation) Screen_drops {
     float clear PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of the area left clear between bursts of drops, 0 spreads them evenly");
     float burst PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Size of a burst") USUAL(1.0e-3F, 0.03F);
     uint32_t seed SEED("Draw of the drops");
-} Screen_drops;
+} imaging_screen_drops;
 
-typedef struct SUBJECT(variation) Screen_mesh {
+typedef struct SUBJECT(variation) imaging_screen_mesh {
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Distance between the threads a thin stencil steps along, 0 for a stencil that bridges them") USUAL(0.0F, 1.0e-3F);
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the threads its edges step across") USUAL(-3.1415927F, 3.1415927F);
     float facing PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Way out of a shape on the side that steps, the one the light undercut") USUAL(-3.1415927F, 3.1415927F);
     float both PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that step the other side takes too");
-} Screen_mesh;
+} imaging_screen_mesh;
 
 // --- [ROWS]
 
-typedef enum __attribute__((enum_extensibility(closed))) Screen_layout : uint32_t {
-    screen_layout_rows,
-    screen_layout_rings,
-    screen_layout_rays,
-    screen_layout_form MEANING("Rows solved along the form of the picture, straight where no solved field is bound")
-} Screen_layout;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_screen_layout : uint32_t {
+    imaging_screen_layout_rows,
+    imaging_screen_layout_rings,
+    imaging_screen_layout_rays,
+    imaging_screen_layout_form MEANING("Rows solved along the form of the picture, straight where no solved field is bound")
+} imaging_screen_layout;
 
-typedef struct SUBJECT(pattern) Screen_wave {
+typedef struct SUBJECT(pattern) imaging_screen_wave {
     float amplitude PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of the waves the rows run in");
     float length PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Distance from crest to crest");
     float sharpness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 for round waves, 1 for a zigzag");
-} Screen_wave;
+} imaging_screen_wave;
 
-typedef struct SUBJECT(variation) Screen_wander {
+typedef struct SUBJECT(variation) imaging_screen_wander {
     float amplitude PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a row from its place");
     float size PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Distance between bends");
-} Screen_wander;
+} imaging_screen_wander;
 
-typedef struct SUBJECT(pattern) Print_screen {
+typedef struct SUBJECT(pattern) imaging_print_screen {
     float ruling PARAMETER(
         parameter_unit_one, 0.0F, 10000.0F, "Marks along an inch, 0 for a plate cut by hand. For drops an inch over the size that carries most of their ink, which a print works out from them")
         USUAL(30.0F, 200.0F);
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the rows of marks, from the form where they follow it") USUAL(-3.1415927F, 3.1415927F);
     packed_float2 phase PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Shift of the screen in marks") USUAL(-0.5F, 0.5F);
-    Screen_layout layout MEANING("Straight rows, rings around the center, rays from it, or rows along the form");
+    imaging_screen_layout layout MEANING("Straight rows, rings around the center, rays from it, or rows along the form");
     packed_float2 center PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Place on the sheet rings and rays start from") USUAL(-0.2F, 0.2F);
     uint32_t arms PARAMETER(parameter_unit_one, 0.0F, 720.0F, "Rays around the center, or arms of the spiral rings wind into, 0 for closed rings");
     float least_dot PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Smallest dot and hole the plate holds as a share of a cell. Lighter tones keep the size and drop whole dots");
     float relief PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Shift of a row from the darkest tone to the lightest, which engraves form into lines");
     float tool PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Radius of the knife or gouge that rounds a hand-cut edge");
     float bend PARAMETER(parameter_unit_one, -10.0F, 10.0F, "Share of the shifts in the picture of bends the screen follows");
-    Screen_wave wave;
-    Screen_wander wander;
-    Screen_lattice lattice;
-    Screen_mark mark;
-    Screen_sequence sequence;
-    Screen_grain grain;
-    Screen_drops drops;
-    Screen_mesh mesh MEANING("Threads of a stencil, which cut its edges into teeth");
+    imaging_screen_wave wave;
+    imaging_screen_wander wander;
+    imaging_screen_lattice lattice;
+    imaging_screen_mark mark;
+    imaging_screen_sequence sequence;
+    imaging_screen_grain grain;
+    imaging_screen_drops drops;
+    imaging_screen_mesh mesh MEANING("Threads of a stencil, which cut its edges into teeth");
     uint32_t field PARAMETER(parameter_unit_one, 0.0F, 7.0F, "Solved field the rows follow. Plates with one number share its rows, their beginnings and their ends");
     int32_t run PARAMETER(
         parameter_unit_one, -16, 16, "Whole marks of that field one mark of this plate runs over, which with the rows it rises gives an exact rational angle. 0 and 0 for the field's own marks");
@@ -224,7 +224,7 @@ typedef struct SUBJECT(pattern) Print_screen {
     auto place(float2 point, Plate_tone tone, uint draw, Screen_bend bent) const -> Screen_place;
     auto density(float2 along, float2 across) const -> float;
 
-    auto uneven() const -> bool { return grain.dot == 0.0F && (sequence.dispersion > 0.0F || sequence.jitter > 0.0F || mark.outline == mark_outline_star || mark.outline == mark_outline_heart); }
+    auto uneven() const -> bool { return grain.dot == 0.0F && (sequence.dispersion > 0.0F || sequence.jitter > 0.0F || mark.outline == imaging_mark_outline_star || mark.outline == imaging_mark_outline_heart); }
 
     template <typename Name>
     auto held(float2 cell, float tone, uint draw, Name name) const -> float;
@@ -232,9 +232,9 @@ typedef struct SUBJECT(pattern) Print_screen {
     auto contrast(float scattered) const -> float;
     auto unresolved_contrast(float scattered, float texel) const -> float;
 #endif
-} Print_screen;
+} imaging_print_screen;
 
-typedef struct SUBJECT(pattern) Print_raster {
+typedef struct SUBJECT(pattern) imaging_print_raster {
     packed_float2 resolution LANES("across", "down") PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Addressable dots along an inch, 0 without a print head") USUAL(72.0F, 1200.0F);
     float dot PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the mark one dot leaves");
     float roundness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 for the square elements of a thermal head, 1 for pins, drops and beams");
@@ -245,23 +245,23 @@ typedef struct SUBJECT(pattern) Print_raster {
     uint32_t passes PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Passes that print each row in turns, which hide a dead element behind the others. 0 or 1 for one") USUAL(1.0F, 8.0F);
     float banding PARAMETER(parameter_unit_meter, -0.001F, 0.001F, "Error of the sheet's advance between passes");
     uint32_t seed SEED("Dead elements and the way each mark strays");
-    metal_grid_origin origin SUPPLIED("Dot of the whole print at the first one of the raster handed in, which covers what a view shows");
-} Print_raster;
+    shading_kernel_origin origin SUPPLIED("Dot of the whole print at the first one of the raster handed in, which covers what a view shows");
+} imaging_print_raster;
 
 static_assert(
-    sizeof(Screen_mark) == 52U && sizeof(Screen_lattice) == 12U && sizeof(Screen_sequence) == 16U && sizeof(Screen_grain) == 44U && sizeof(Screen_drops) == 24U && sizeof(Screen_mesh) == 16U);
-static_assert(sizeof(Print_screen) == 252U && alignof(Print_screen) == 4U && __builtin_offsetof(Print_screen, wave) == 48U && __builtin_offsetof(Print_screen, grain) == 148U);
-static_assert(sizeof(Print_raster) == 52U && alignof(Print_raster) == 4U);
-static_assert(__builtin_offsetof(Print_raster, band) == 28U && __builtin_offsetof(Print_raster, seed) == 40U);
+    sizeof(imaging_screen_mark) == 52U && sizeof(imaging_screen_lattice) == 12U && sizeof(imaging_screen_sequence) == 16U && sizeof(imaging_screen_grain) == 44U && sizeof(imaging_screen_drops) == 24U && sizeof(imaging_screen_mesh) == 16U);
+static_assert(sizeof(imaging_print_screen) == 252U && alignof(imaging_print_screen) == 4U && __builtin_offsetof(imaging_print_screen, wave) == 48U && __builtin_offsetof(imaging_print_screen, grain) == 148U);
+static_assert(sizeof(imaging_print_raster) == 52U && alignof(imaging_print_raster) == 4U);
+static_assert(__builtin_offsetof(imaging_print_raster, band) == 28U && __builtin_offsetof(imaging_print_raster, seed) == 40U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
 
-static inline Stripes screen_stripes(const Print_screen screen, const float texel_size, const uint32_t lane) {
+static inline imaging_stripes imaging_screen_stripes(const imaging_print_screen screen, const float texel_size, const uint32_t lane) {
     const float turned = STATIC_CAST(float, screen.run* screen.run + screen.rise * screen.rise);
     const float marks = screen.ruling * texel_size / 0.0254F;
-    const Stripes rows = {
+    const imaging_stripes rows = {
         .spacing = screen.lattice.aspect * __builtin_sqrtf(turned > 0.0F ? turned : 1.0F) / marks,
         .pitch = 1.0F / screen.lattice.aspect,
         .stagger = screen.lattice.stagger,
@@ -276,7 +276,7 @@ static inline Stripes screen_stripes(const Print_screen screen, const float texe
     return rows;
 }
 
-static inline packed_float2 screen_wave(const Print_screen screen, const uint32_t which) {
+static inline packed_float2 imaging_screen_wave_vector(const imaging_print_screen screen, const uint32_t which) {
     const float turn = screen.angle + (screen.run != 0 || screen.rise != 0 ? __builtin_atan2f(STATIC_CAST(float, screen.rise), STATIC_CAST(float, screen.run)) : 0.0F);
     const float marks = screen.ruling / 0.0254F;
     const float rows = marks / screen.lattice.aspect;
@@ -290,18 +290,18 @@ static inline packed_float2 screen_wave(const Print_screen screen, const uint32_
     return wave;
 }
 
-MEANING("Marks along an inch as a print draws them, which for drops follow from their size") static inline float screen_ruling(const Print_screen screen) {
+MEANING("Marks along an inch as a print draws them, which for drops follow from their size") static inline float imaging_screen_ruling(const imaging_print_screen screen) {
     const float spread = screen.drops.size_spread;
     return screen.drops.size > 0.0F ? 0.0254F / (screen.drops.size * __builtin_expf(spread * __builtin_fminf(2.0F * spread, 2.5F))) : screen.ruling;
 }
 
 MEANING("Meters from repeat to repeat of the figure two screens make where both print. Under two pitches the eye finds none, and two screens of one ruling and angle have one without "
         "end") static inline float
-imaging_screen_figure(const Print_screen first, const Print_screen second) {
+imaging_screen_figure(const imaging_print_screen first, const imaging_print_screen second) {
     float beat = INFINITY;
     for (uint32_t pair = 0U; pair < 9U; pair++) {
-        const packed_float2 wave = screen_wave(first, pair / 3U);
-        const packed_float2 other = screen_wave(second, pair % 3U);
+        const packed_float2 wave = imaging_screen_wave_vector(first, pair / 3U);
+        const packed_float2 other = imaging_screen_wave_vector(second, pair % 3U);
         beat = __builtin_fminf(beat, __builtin_fminf(__builtin_hypotf(wave.x - other.x, wave.y - other.y), __builtin_hypotf(wave.x + other.x, wave.y + other.y)));
     }
     return 1.0F / beat;
@@ -317,7 +317,7 @@ MEANING("Angle between two screens of one ruling whose figure repeats after so m
 
 // --- [ROWS]
 
-inline auto Print_screen::place(const float2 point, const Plate_tone tone, const uint draw, const Screen_bend bent) const -> Screen_place {
+inline auto imaging_print_screen::place(const float2 point, const Plate_tone tone, const uint draw, const Screen_bend bent) const -> Screen_place {
     struct Axes {
         float2 local;
         float2 right;
@@ -327,7 +327,7 @@ inline auto Print_screen::place(const float2 point, const Plate_tone tone, const
     };
 
     const float frequency = ruling / meters_per_inch;
-    const bool followed = layout == screen_layout_form && metal::any(bent.rows.place.across != 0.0F);
+    const bool followed = layout == imaging_screen_layout_form && metal::any(bent.rows.place.across != 0.0F);
     const auto straight = [&] {
         const float2 turn = bearing(angle);
         const float2 side(-turn.y, turn.x);
@@ -368,34 +368,34 @@ inline auto Print_screen::place(const float2 point, const Plate_tone tone, const
         const float wound_arms = float(arms);
         const float ring = radius * frequency / lattice.aspect - wound_arms * turns;
         const float count = metal::max(1.0F, metal::rint(math_tau * (metal::floor(ring) + 0.5F) * lattice.aspect));
-        return layout == screen_layout_rays ? Screen_place{{radius * frequency, turns * wound_arms}, outward * frequency, around * wound_arms}
+        return layout == imaging_screen_layout_rays ? Screen_place{{radius * frequency, turns * wound_arms}, outward * frequency, around * wound_arms}
                                             : Screen_place{{turns * count, ring}, around * count, outward * frequency / lattice.aspect - around * wound_arms};
     };
-    const bool centered = layout == screen_layout_rings || layout == screen_layout_rays;
+    const bool centered = layout == imaging_screen_layout_rings || layout == imaging_screen_layout_rays;
     const Screen_place laid = centered ? wound() : Screen_place{plane * axes.rates, axes.right * axes.rates.x, swung * axes.rates.y};
     return {float2(laid.cell.x - lattice.stagger * laid.cell.y, laid.cell.y) + float2(phase) + axes.middle, laid.along - lattice.stagger * laid.across, laid.across};
 }
 
 // --- [THRESHOLD_TILES]
 
-inline auto Screen_mark::distance(const float2 extent, const float2 at) const -> float {
+inline auto imaging_screen_mark::distance(const float2 extent, const float2 at) const -> float {
     const float narrow = metal::min(extent.x, extent.y);
     const float radius = roundness * narrow;
     switch (outline) {
-    case mark_outline_ellipse:
+    case imaging_mark_outline_ellipse:
         return (metal::length(at / extent) - 1.0F) * narrow;
-    case mark_outline_box:
+    case imaging_mark_outline_box:
         return rounded_box(extent, radius)(at.x, at.y).distance;
-    case mark_outline_star:
+    case imaging_mark_outline_star:
         return star_polygon(extent, sides, inset, roundness)(at.x, at.y).distance;
-    case mark_outline_cross:
+    case imaging_mark_outline_cross:
         return cross_bars(extent, (1.0F - inset) * narrow, (1.0F - inset) * radius)(at.x, at.y).distance;
-    case mark_outline_heart:
+    case imaging_mark_outline_heart:
         return heart(extent)(at.x, at.y).distance;
     }
 }
 
-inline auto Screen_mark::reached(const float2 at) const -> float {
+inline auto imaging_screen_mark::reached(const float2 at) const -> float {
     constexpr float largest = 4.0F;
     constexpr uint halvings = 14U;
     const float2 full = 0.5F * float2(size);
@@ -408,14 +408,14 @@ inline auto Screen_mark::reached(const float2 at) const -> float {
 }
 
 struct Mark_growth {
-    Screen_mark mark;
+    imaging_screen_mark mark;
     metal::texture2d<float, metal::access::read> picture;
 
     auto operator()(const float2 at) const -> float {
         const auto pictured = [&] {
             const float2 place = at / float2(mark.size) + 0.5F;
             const bool inside = metal::all(place >= 0.0F && place <= 1.0F);
-            return inside ? luminance(sampled(picture, place * float2(texture_extent(picture)), {metal_sampling_code_linear, 1, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp}))
+            return inside ? luminance(sampled(picture, place * float2(texture_extent(picture)), {shading_texture_filter_linear, 1, shading_texture_wrap_clamp, shading_texture_wrap_clamp}))
                           : 1.0F + metal::length(at);
         };
         return metal::is_null_texture(picture) ? mark.reached(at) : pictured();
@@ -423,12 +423,12 @@ struct Mark_growth {
 };
 
 template <typename Name>
-static inline auto marks_order(const Print_screen screen, const float2 cell, const Mark_growth growth, const Name name) -> float {
+static inline auto marks_order(const imaging_print_screen screen, const float2 cell, const Mark_growth growth, const Name name) -> float {
     constexpr uint reach = 2U;
     constexpr uint span = 2U * reach + 1U;
-    const Screen_lattice lattice = screen.lattice;
-    const Screen_mark shape = screen.mark;
-    const Screen_sequence sequence = screen.sequence;
+    const imaging_screen_lattice lattice = screen.lattice;
+    const imaging_screen_mark shape = screen.mark;
+    const imaging_screen_sequence sequence = screen.sequence;
     const int columns = int(metal::max(lattice.columns, 1U));
     const uint doublings = lattice.columns > 1U ? 32U - metal::clz(lattice.columns - 1U) : 0U;
     const float grown = metal::mix(1.0F / float(columns * columns), 1.0F, 1.0F - sequence.dispersion);
@@ -455,7 +455,7 @@ static inline auto marks_order(const Print_screen screen, const float2 cell, con
 
 template <typename Table>
 static inline auto order_share(const Table thresholds, const uint plate, const float order) -> float {
-    constexpr uint side = screen_tile_side;
+    constexpr uint side = imaging_screen_tile_side;
     const auto held = [&](const uint at) { return thresholds.read(uint2(side, side * plate + at)).x; };
     const float alike = 0x1p-18F * (held(side - 1U) - held(0U));
     const uint below = partition_point(0U, side, [&](const uint at) { return held(at) < order - alike; });
@@ -465,7 +465,7 @@ static inline auto order_share(const Table thresholds, const uint plate, const f
 }
 
 template <typename Table>
-static inline auto named_order(const Table thresholds, const uint plate, const Print_screen screen, const float2 cell, const Mark_growth growth, const Screen_names names) -> float3 {
+static inline auto named_order(const Table thresholds, const uint plate, const imaging_print_screen screen, const float2 cell, const Mark_growth growth, const Screen_names names) -> float3 {
     constexpr float step = 1.0F / 64.0F;
     const auto share = [&](const float2 offset) { return order_share(thresholds, plate, marks_order(screen, cell + offset, growth, names)); };
     const float held = share(float2(0.0F));
@@ -473,8 +473,8 @@ static inline auto named_order(const Table thresholds, const uint plate, const P
 }
 
 template <typename Table>
-static inline auto tile_order(const Table thresholds, const uint plate, const Print_screen screen, const Screen_place place) -> float3 {
-    constexpr int side = int(screen_tile_side);
+static inline auto tile_order(const Table thresholds, const uint plate, const imaging_print_screen screen, const Screen_place place) -> float3 {
+    constexpr int side = int(imaging_screen_tile_side);
     const float2 at = metal::fract(place.cell / float(screen.lattice.columns)) * float(side) - 0.5F;
     const int2 low = int2(metal::floor(at));
     const float2 share = at - float2(low);
@@ -506,19 +506,19 @@ inline auto Plate_tone::ruled(const float gained, const float ratio) const -> fl
     return printed <= 0.0F || printed >= 1.0F ? printed : printed <= 0.5F + M_SQRT2_F * gain ? light() : metal::max(dark(), 0.5F);
 }
 
-inline auto Print_screen::density(const float2 along, const float2 across) const -> float {
+inline auto imaging_print_screen::density(const float2 along, const float2 across) const -> float {
     const bool lined = mark.growth.x == 0.0F && mark.crossing == 0.0F && grain.dot == 0.0F;
     return lined ? metal::length(across) : metal::sqrt(0.5F * (metal::length_squared(along) + metal::length_squared(across)));
 }
 
 static inline auto screen_resolved(const float cells_per_texel) -> float { return 1.0F - metal::smoothstep(0.25F, 0.5F, cells_per_texel); }
 
-inline auto Print_screen::contrast(const float scattered) const -> float { return ruling > 0.0F ? metal::exp(-math_tau * scattered * ruling / meters_per_inch) : 0.0F; }
+inline auto imaging_print_screen::contrast(const float scattered) const -> float { return ruling > 0.0F ? metal::exp(-math_tau * scattered * ruling / meters_per_inch) : 0.0F; }
 
-inline auto Print_screen::unresolved_contrast(const float scattered, const float texel) const -> float { return contrast(scattered) * (1.0F - screen_resolved(ruling / meters_per_inch * texel)); }
+inline auto imaging_print_screen::unresolved_contrast(const float scattered, const float texel) const -> float { return contrast(scattered) * (1.0F - screen_resolved(ruling / meters_per_inch * texel)); }
 
 template <typename Name>
-inline auto Print_screen::held(const float2 cell, const float tone, const uint draw, const Name name) const -> float {
+inline auto imaging_print_screen::held(const float2 cell, const float tone, const uint draw, const Name name) const -> float {
     const bool dark = tone > 0.5F;
     const float share = dark ? 1.0F - tone : tone;
     const auto thinned = [&] {
@@ -529,7 +529,7 @@ inline auto Print_screen::held(const float2 cell, const float tone, const uint d
     return share < least_dot ? thinned() : tone;
 }
 
-inline auto Print_screen::edge(const float order, const float tone, const float slope, const float pitch) const -> float {
+inline auto imaging_print_screen::edge(const float order, const float tone, const float slope, const float pitch) const -> float {
     const bool dark = tone > 0.5F;
     const float share = dark ? 1.0F - tone : tone;
     const float depth = dark ? 1.0F - order : order;
@@ -554,7 +554,7 @@ inline auto Plate_tone::cut(const float radius, const float texel) const -> floa
 
 template <typename Threshold>
 static inline auto screened_edge(
-    const Print_screen screen, const Threshold threshold, const float2 point, const Plate_tone tone, const float texel, const uint field, const Screen_bend bend, const float allowed) -> float {
+    const imaging_print_screen screen, const Threshold threshold, const float2 point, const Plate_tone tone, const float texel, const uint field, const Screen_bend bend, const float allowed) -> float {
     const bool ruled = screen.mark.growth.x == 0.0F && screen.mark.crossing == 0.0F && metal::all(screen.heading() == int2(1, 0));
     const auto screened = [&] {
         const Screen_place place = screen.place(point, tone, field, bend);
@@ -579,7 +579,7 @@ static inline auto screened_edge(
     return screen.ruling > 0.0F ? screened() : tone.cut(screen.tool, texel);
 }
 
-static inline auto screened_coverage(const Print_screen screen, const float edge, const float inside, const float gained, const float texel, const float band) -> float {
+static inline auto screened_coverage(const imaging_print_screen screen, const float edge, const float inside, const float gained, const float texel, const float band) -> float {
     const float cells = screen.ruling / meters_per_inch * texel;
     const float tone = 0.5F - edge;
     const float mean = metal::saturate(tone + gained / texel * cells * dot_perimeter(metal::saturate(tone)));
@@ -588,14 +588,14 @@ static inline auto screened_coverage(const Print_screen screen, const float edge
 
 // --- [MARKS]
 
-static inline auto raster_pitch(const Print_raster raster) -> float2 { return meters_per_inch / float2(raster.resolution); }
+static inline auto raster_pitch(const imaging_print_raster raster) -> float2 { return meters_per_inch / float2(raster.resolution); }
 
 template <typename Printed>
-static inline auto marks_edge(const Print_raster raster, const float2 point, const uint2 extent, const Printed printed) -> float4 {
+static inline auto marks_edge(const imaging_print_raster raster, const float2 point, const uint2 extent, const Printed printed) -> float4 {
     const float2 pitch = raster_pitch(raster);
     const float radius = 0.5F * raster.dot;
     const float2 needed = metal::ceil((radius + raster.coalescence + raster.wander) / pitch);
-    const int2 reach = int2(metal::select(float2(0.0F), metal::min(needed, float(print_limit_reach)), needed > 0.0F));
+    const int2 reach = int2(metal::select(float2(0.0F), metal::min(needed, float(imaging_print_limit_reach)), needed > 0.0F));
     const int2 home = int2(metal::floor(point / pitch));
     const int2 side = 2 * reach + 1;
     const int2 first(uint2(raster.origin.x, raster.origin.y));
@@ -624,7 +624,7 @@ static inline auto marks_edge(const Print_raster raster, const float2 point, con
         };
         return metal::all(at >= first && at < first + int2(extent)) ? marked() : held;
     };
-    return fold(Steps<(2U * print_limit_reach + 1U) * (2U * print_limit_reach + 1U)>(uint(side.x * side.y)), float4(metal::max(pitch.x, pitch.y)), nearer);
+    return fold(Steps<(2U * imaging_print_limit_reach + 1U) * (2U * imaging_print_limit_reach + 1U)>(uint(side.x * side.y)), float4(metal::max(pitch.x, pitch.y)), nearer);
 }
 
 #endif

@@ -24,7 +24,7 @@ namespace imaging {
 TEST_CASE("A filter weighs each clamped neighbor by the tap at its offset, up to the most taps it may hold", "[gpu][filters]") {
     constexpr std::int32_t width = 5;
     constexpr std::int32_t height = 3;
-    constexpr std::uint32_t most = convolution_tap_limit;
+    constexpr std::uint32_t most = imaging_convolution_tap_limit;
     const auto [filter, twist] = GENERATE(table<imaging_correlation_filter, std::uint32_t>(
         {{{.width = 3U, .height = 2U, .left = -1, .top = 0}, 0U},
             {{.width = 3U, .height = 2U, .left = -1, .top = 0}, 5U},
@@ -51,8 +51,8 @@ TEST_CASE("A filter weighs each clamped neighbor by the tap at its offset, up to
             .weight_count = weights.size(),
             .joining = imaging_correlation_joining_sum,
             .gain = 2.0F,
-            .across = metal_wrap_mode_code_clamp,
-            .down = metal_wrap_mode_code_clamp
+            .across = shading_texture_wrap_clamp,
+            .down = shading_texture_wrap_clamp
         };
         const auto actual = stage.picture(imaging_correlation_plan, correlation, imaging_correlation_role_answer, {{imaging_correlation_role_picture, picture}});
         std::ranges::for_each(std::views::indices(std::int32_t{width * height}), [&](std::int32_t at) {

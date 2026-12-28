@@ -193,7 +193,7 @@ public:
 
     auto scene(const simulation_fluid_scene& stated, double frame) const -> std::expected<Scene, scheduling::Failure>;
     auto field(const State& state, simulation_quantity quantity, double time) const -> std::expected<field_picture, scheduling::Failure>;
-    auto motion(const State& state) const -> std::expected<motion_field, scheduling::Failure>;
+    auto motion(const State& state) const -> std::expected<shading_motion_field, scheduling::Failure>;
 
     auto blank(Step& step, const Scene& scene) const -> std::expected<State, scheduling::Failure>;
     auto stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, scheduling::Failure>;

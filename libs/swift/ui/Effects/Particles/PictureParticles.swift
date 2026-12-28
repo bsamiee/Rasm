@@ -53,10 +53,10 @@ public import SwiftUI
         }
     }
 
-    private func encode(_ pictures: [(texture: any MTLTexture, pixels: metal_pixel_encoding)], as pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
+    private func encode(_ pictures: [(texture: any MTLTexture, pixels: shading_color_pixel)], as pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
         let lit = try pictures.map { picture throws(RenderingError) in
             let light = try graph.effectTexture(like: picture.texture, format: .rgba16Float, label: "Effects.Pieces.Light")
-            try graph.encode(ImagePresentation.copy(picture.texture, into: light, color: .init(from: picture.pixels, to: metal_pixel_encoding())))
+            try graph.encode(ImagePresentation.copy(picture.texture, into: light, color: .init(from: picture.pixels, to: shading_color_pixel())))
             return light
         }
         var pieces = try pieces(of: lit, over: SIMD2(pair.output.width, pair.output.height), in: pair.stage.frame)
@@ -87,7 +87,7 @@ public import SwiftUI
         painting.view = .flat(over: picture)
         let reading: [effect_sprites_role: Pass.Plan.Resource?] = [.count: sorted.map { sorted in .buffer(sorted.counts) }, .sprites: .buffer(sprites)]
         _ = try graph.encode(Pass.Plan(unsafe effect_sprites_plan, painting, reading: reading, writing: [.picture: .texture(picture)], library: .bundle(EffectLibrary.bundle)))
-        try graph.encode(ImagePresentation.copy(picture, into: pair.output, color: .init(from: metal_pixel_encoding(), to: pair.pixels.output)))
+        try graph.encode(ImagePresentation.copy(picture, into: pair.output, color: .init(from: shading_color_pixel(), to: pair.pixels.output)))
     }
 
     // --- [PAIRS]

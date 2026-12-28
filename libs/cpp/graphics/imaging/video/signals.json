@@ -1,5 +1,5 @@
 {
-    "Video_raster": {
+    "imaging_video_raster": {
         "525": {
             "title": "525 lines",
             "source": "ITU-R BT.470-6, M/NTSC, 30000/1001 frames a second, line blanking of 10.9 µs. The picture starts 9.4 µs after the sync edge, as in SMPTE 170M as commonly stated",
@@ -14,14 +14,14 @@
         "262": { "title": "262 lines, progressive", "source": "One field of the 525 lines sent again and again without interlace, as consoles do", "line": 6.3555556e-5, "picture": 5.26556e-5, "lead": 9.4e-6, "sync": 4.7e-6, "lines": 262, "active": { "count": 240 }, "field_sync": 3 },
         "625": { "title": "625 lines", "source": "ITU-R BT.470-6, line blanking of 12.05 µs inside its 12 ± 0.3 µs", "line": 6.4e-5, "picture": 5.195e-5, "lead": 1.04e-5, "sync": 4.7e-6, "lines": 625, "active": { "count": 576, "fields": 2 }, "field_sync": 3 }
     },
-    "Video_carrier": { "ntsc": { "title": "NTSC", "source": "ITU-R BT.470-6, 227.5 cycles a line", "system": "ntsc", "cycles": 455, "run": 2 } },
-    "Video_band": {
+    "imaging_video_carrier": { "ntsc": { "title": "NTSC", "source": "ITU-R BT.470-6, 227.5 cycles a line", "system": "ntsc", "cycles": 455, "run": 2 } },
+    "imaging_video_band": {
         "ntsc": { "title": "NTSC", "source": "FCC 47 CFR 73.682 as commonly stated, I and Q at 1.3 and 0.5 MHz. Sharpness of the cutoff estimated", "luma": 4200000.0, "chroma": [1300000.0, 500000.0], "axis": 0.5759587, "lobes": 3.0 },
         "pal": { "title": "PAL", "source": "ITU-R BT.470-6, systems B and G. Sharpness of the cutoff estimated", "luma": 5000000.0, "chroma": [1300000.0, 1300000.0], "lobes": 3.0 },
         "pal_narrow": { "title": "PAL, narrow", "source": "Luma of 4.2 MHz as in systems M and N. Sharpness of the cutoff estimated", "luma": 4200000.0, "chroma": [1300000.0, 1300000.0], "lobes": 3.0 },
         "secam": { "title": "SECAM", "source": "Estimated, luma kept below the color carriers", "luma": 3800000.0, "chroma": [1300000.0, 1300000.0], "lobes": 4.0 }
     },
-    "Video_standard": {
+    "imaging_video_standard": {
         "ntsc": { "title": "NTSC", "raster": "525", "carrier": "ntsc", "band": "ntsc", "gamma": 2.2 },
         "ntsc_progressive": { "title": "NTSC, 262 lines", "raster": "262", "carrier": "ntsc", "band": "ntsc", "gamma": 2.2 },
         "nes": {
@@ -36,12 +36,12 @@
         "pal_n": { "title": "PAL-N", "source": "ITU-R BT.470-6, 229.2516 cycles of color a line", "raster": "625", "carrier": { "system": "pal", "cycles": 573129, "run": 2500 }, "band": "pal_narrow", "gamma": 2.2 },
         "secam": { "title": "SECAM", "source": "ITU-R BT.470-6, resting carriers at 272 and 282 times the line rate", "raster": "625", "carrier": { "system": "secam", "cycles": 272, "run": 1 }, "band": "secam", "gamma": 2.2 }
     },
-    "Video_camera": {
+    "imaging_video_camera": {
         "studio": { "source": "Estimated, a broadcast camera", "clip": 1.1, "detail": 0.6, "detail_time": 1.4e-7, "noise": 0.003 },
         "vidicon": { "source": "Estimated, three pickup tubes a little out of register", "clip": 1.0, "detail": 0.3, "detail_time": 2e-7, "lag": 0.09, "noise": 0.012, "red": [0.0015, 0.0], "blue": [-0.002, 0.001] },
         "camcorder": { "source": "Estimated, one small chip", "clip": 0.95, "detail": 1.1, "detail_time": 3e-7, "noise": 0.02 }
     },
-    "Video_patch": {
+    "imaging_video_patch": {
         "straight": { "title": "Straight through", "source": "Estimated. Changes nothing, and holds the times each fault takes once it is given an amount", "smear_time": 4e-6, "frequency": 94400.0 },
         "inverted": { "base": "straight", "source": "Estimated", "gain": -2.0, "bias": 0.4 },
         "folded": { "base": "straight", "source": "Estimated", "gain": 1.2, "fold": 0.55, "kept_sync": 1 },
@@ -51,7 +51,7 @@
         "pulled": { "base": "straight", "source": "Estimated", "pull": 6e-6, "kept_sync": 1 },
         "feedback": { "base": "straight", "source": "Estimated", "mix": 0.85, "kept_sync": 1 }
     },
-    "Video_channel": {
+    "imaging_video_channel": {
         "wire": { "title": "Clean wire", "source": "Estimated. Changes nothing, and holds the times and frequencies each fault takes once it is given an amount", "echo_delay": 1.6e-6, "beat_frequency": 920000.0, "mains": 60.0 },
         "cable": { "base": "wire", "source": "Estimated", "noise": 0.002 },
         "cable_50_hertz": { "title": "Cable, mains of 50 Hz", "base": "cable", "mains": 50.0 },
@@ -60,13 +60,13 @@
         "fringe": { "base": "wire", "source": "Estimated", "carrier_noise": 0.2, "bandwidth": 4200000.0, "echo": 0.12, "echo_delay": 2.4e-6, "echo_phase": 2.6, "beat": 0.03, "hum": 0.02 },
         "empty": { "base": "wire", "title": "Empty channel", "source": "Estimated, noise a hundred times the carrier", "carrier_noise": 100.0, "bandwidth": 4200000.0 }
     },
-    "Video_decoder": {
+    "imaging_video_decoder": {
         "trap": { "source": "Estimated, a trap that cuts luma at the carrier", "band": { "luma": 3000000.0, "chroma": [500000.0, 500000.0], "lobes": 2.0, "delay": 1.2e-7 } },
         "comb_filter": { "source": "Estimated, a comb over the lines beside that gives way at edges", "band": { "luma": 4200000.0, "chroma": [600000.0, 600000.0], "lobes": 2.0 }, "comb": 1.0, "comb_luma": 1.0, "comb_caution": 8.0 },
         "delay_line": { "source": "Estimated, color averaged over two lines as in a PAL set", "band": { "luma": 3800000.0, "chroma": [800000.0, 800000.0], "lobes": 2.0 }, "comb": 1.0 },
         "studio": { "source": "Estimated, a monitor of a control room", "band": { "luma": 6000000.0, "chroma": [1300000.0, 1300000.0], "lobes": 2.0 }, "comb": 1.0, "comb_luma": 1.0, "comb_caution": 12.5 }
     },
-    "Video_transport": {
+    "imaging_video_transport": {
         "steady": {
             "source": "Runs true, and holds the place and pace each fault takes once it is given an amount. Heads change 4.5 lines above the end of the picture, measured on one tape of NTSC and one of PAL, within the 5 to 8 lines before the field pulse of IEC 774-1, 5.5.2, https://archive.org/details/iec60774-1-1994. The rest estimated",
             "head_lines": 4.5,
@@ -95,7 +95,7 @@
         },
         "quadruplex_pal": { "title": "Quadruplex, PAL", "base": "quadruplex", "passes": 20 }
     },
-    "Video_tape": {
+    "imaging_video_tape": {
         "vhs": {
             "title": "VHS",
             "source": "1 MHz from sync tip to white, emphasis of 14 dB with 1.3 µs, the same for NTSC and PAL, https://github.com/oyvindln/vhs-decode/blob/vhs_decode/vhsdecode/format_defs/vhs.py. Luma of 3 MHz, https://en.wikipedia.org/wiki/VHS. White clip at 160% of the step from sync tip to white, IEC 774-1, https://archive.org/details/iec60774-1-1994. Noise, dropouts and color band estimated",
@@ -177,7 +177,7 @@
         },
         "quadruplex_pal": { "title": "Quadruplex, PAL", "base": "quadruplex", "band": { "luma": 5000000.0 }, "transport": "quadruplex_pal" }
     },
-    "Video_receiver": {
+    "imaging_video_receiver": {
         "portable": { "title": "Portable television", "source": "Estimated", "decoder": { "base": "trap", "peaking": 0.5 }, "leveling": 0.8, "color_gain": 4.0, "killer": 0.12, "saturation": 0.14, "gamma": 2.4, "flywheel": 6.0, "vertical_slip": 9.0 },
         "comb": { "title": "Television with a comb filter", "source": "Estimated", "decoder": { "base": "comb_filter", "peaking": 0.3 }, "leveling": 0.9, "color_gain": 4.0, "killer": 0.12, "gamma": 2.4, "flywheel": 6.0, "vertical_slip": 9.0 },
         "pal": { "title": "PAL television", "source": "Estimated", "decoder": { "base": "delay_line", "peaking": 0.3 }, "leveling": 0.9, "color_gain": 4.0, "killer": 0.12, "gamma": 2.4, "flywheel": 6.0, "vertical_slip": 9.0 },
@@ -194,8 +194,8 @@
         "capture": { "title": "Capture", "source": "Estimated. Signal values without the gamma of a set, each line put straight by its own sync, as a time base corrector does", "base": "comb", "decoder": "comb_filter", "leveling": 1.0, "gamma": 1.0, "flywheel": 0.0 },
         "capture_pal": { "title": "Capture, PAL", "base": "capture", "decoder": "delay_line" }
     },
-    "Video_link": { "wire": { "source": "One run of a clean wire", "patch": "straight", "channel": "wire", "copies": 1 } },
-    "Video_path": {
+    "imaging_video_link": { "wire": { "source": "One run of a clean wire", "patch": "straight", "channel": "wire", "copies": 1 } },
+    "imaging_video_path": {
         "ntsc": { "title": "NTSC", "standard": "ntsc", "links": [{ "base": "wire", "channel": "cable" }], "receiver": "portable" },
         "comb": { "title": "NTSC with a comb filter", "base": "ntsc", "receiver": "comb" },
         "console": { "base": "ntsc", "standard": "nes" },

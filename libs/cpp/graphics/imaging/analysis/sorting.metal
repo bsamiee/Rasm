@@ -9,7 +9,7 @@ constexpr constant uint word_bits = CHAR_BIT * sizeof(uint);
 constexpr constant uint row_levels = 12U;
 constexpr constant uint row_most_texels = 1U << 15U;
 
-static_assert(1U << row_levels == sort_row_texels);
+static_assert(1U << row_levels == imaging_sort_row_texels);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,9 +23,9 @@ struct Row_key {
 
 static inline auto row_key(const float4 value, const int channel) -> Row_key {
     const bool spanned = channel == 0;
-    const bool member = !spanned || value.y != float(span_place_outside);
+    const bool member = !spanned || value.y != float(imaging_span_place_outside);
     const uint rank = ordered_float(spanned ? value.x : value[metal::abs(channel) - 1]);
-    return {channel < 0 ? ~rank : rank, (uint(member) << 1U) | uint(spanned && value.z != 0.0F), !member || (spanned && value.y == float(span_place_start))};
+    return {channel < 0 ? ~rank : rank, (uint(member) << 1U) | uint(spanned && value.z != 0.0F), !member || (spanned && value.y == float(imaging_span_place_start))};
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -47,7 +47,7 @@ static inline auto row_key(const float4 value, const int channel) -> Row_key {
     const uint size = 1U << levels;
     const uint shift = word_bits + levels;
     const ulong carried = (4UL << shift) - 1UL;
-    each_share<sort_row_texels>(size, worker, [&](const uint x) {
+    each_share<imaging_sort_row_texels>(size, worker, [&](const uint x) {
         const Row_key key = row_key(x < width ? keys.read(uint2(x, row_index)) : float4(0.0F), channel);
         const uint segment = (key.opens || x >= width ? (x + 1U) << 2U : 0U) | key.place;
         row[x] = as_type<uint2>((ulong(segment) << shift) | (ulong(key.rank) << levels) | ulong(x));
@@ -55,7 +55,7 @@ static inline auto row_key(const float4 value, const int channel) -> Row_key {
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(Steps<row_levels>(channel == 0 ? levels : 0U), [&](const uint level) {
         const uint offset = 1U << level;
-        each_share<sort_row_texels>(size / 2U, worker, [&](const uint k) {
+        each_share<imaging_sort_row_texels>(size / 2U, worker, [&](const uint k) {
             const uint mid = 2U * (k & ~(offset - 1U)) + offset;
             const uint x = mid + (k & (offset - 1U));
             const ulong key = as_type<ulong>(row[x]);
@@ -68,7 +68,7 @@ static inline auto row_key(const float4 value, const int channel) -> Row_key {
         const uint block = 2U << level;
         each(Steps<row_levels>(level + 1U), [&](const uint step) {
             const uint gap = block >> (step + 1U);
-            each_share<sort_row_texels>(size / 2U, worker, [&](const uint k) {
+            each_share<imaging_sort_row_texels>(size / 2U, worker, [&](const uint k) {
                 const uint x = k + (k & ~(gap - 1U));
                 const uint2 a = row[x];
                 const uint2 b = row[x + gap];
@@ -79,7 +79,7 @@ static inline auto row_key(const float4 value, const int channel) -> Row_key {
             metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         });
     });
-    each_share<sort_row_texels>(width, worker, [&](const uint x) { output.write(input.read(uint2(uint(as_type<ulong>(row[x])) & (size - 1U), row_index)), uint2(x, row_index)); });
+    each_share<imaging_sort_row_texels>(width, worker, [&](const uint x) { output.write(input.read(uint2(uint(as_type<ulong>(row[x])) & (size - 1U), row_index)), uint2(x, row_index)); });
 }
 
 [[kernel]] void imaging_row_ranks(const metal::texture2d<float, metal::access::read> keys [[texture(0)]],

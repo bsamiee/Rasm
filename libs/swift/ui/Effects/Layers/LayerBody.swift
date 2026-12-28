@@ -33,7 +33,7 @@ internal import ShadingLayout
             ? with { body in body.surface = surface.flatMap { surface in surface.front.beading.bare < 1 ? surface.solid(showing: outline.liesOverPart ? .beneath : .color) : nil } } : self
     }
 
-    private var edges: (across: metal_wrap_mode_code, down: metal_wrap_mode_code) { (surface?.backing.across ?? .clamp, surface?.backing.down ?? .clamp) }
+    private var edges: (across: shading_texture_wrap, down: shading_texture_wrap) { (surface?.backing.across ?? .clamp, surface?.backing.down ?? .clamp) }
 
     internal var beside: (picture: FieldPicture?, refusal: RenderingError?) {
         let shown = [outline.drawing, heights].shared
@@ -44,7 +44,7 @@ internal import ShadingLayout
         unsafe foil == nil && flakes == nil
             ? nil
             : effect_layer_finish(
-                body: body, flakes: flakes?.scatter.record(at: frame.context.time, stream: "flakes") ?? metal_scatter_parameters(), flake: flakes?.record(in: frame) ?? effect_layer_flake(),
+                body: body, flakes: flakes?.scatter.record(at: frame.context.time, stream: "flakes") ?? shading_scatter_settings(), flake: flakes?.record(in: frame) ?? effect_layer_flake(),
                 foil: foil?.record(in: frame) ?? effect_layer_foil(), reserved: (0, 0, 0))
     }
 
@@ -112,7 +112,7 @@ internal import ShadingLayout
         let colors = rows.colors.map { color in SIMD4<Float16>(EffectDraw.stored(color, in: context, for: format)) }
         let layer = unsafe effect_layer(
             body: body, regions: list(edge.regions), styles: list(rows.styles), lines: list(rows.lines), lamps: list(lit.lamps), knots: list(rows.knots), sides: list(edge.sides), colors: arena.list(colors),
-            tile: tile.isEmpty ? nil : UnsafeRawPointer(arena.copy(tile)).assumingMemoryBound(to: metal_surface_tile.self), knot_count: UInt32(rows.knots.count), side_count: UInt32(edge.sides.count),
+            tile: tile.isEmpty ? nil : UnsafeRawPointer(arena.copy(tile)).assumingMemoryBound(to: shading_surface_tile.self), knot_count: UInt32(rows.knots.count), side_count: UInt32(edge.sides.count),
             color_count: UInt32(colors.count))
         return unsafe (layer, rows.colors, refusals)
     }

@@ -30,8 +30,8 @@ typedef struct material_search_entry {
 } material_search_entry;
 
 typedef struct material_likeness {
-    Appearance_measurement picture MEANING("Picture or colors to look like");
-    Appearance_comparison comparison MEANING("What tells two pictures apart");
+    imaging_appearance_measurement picture MEANING("Picture or colors to look like");
+    imaging_appearance_comparison comparison MEANING("What tells two pictures apart");
     float color PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Weight of the colors") USUAL(0.0F, 4.0F);
     float texture PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Weight of the patterns, which colors stated without a picture leave out") USUAL(0.0F, 4.0F);
 } material_likeness;
@@ -107,7 +107,7 @@ typedef struct material_search_match_list {
     OPERATION(matches_rank, \
         material_status, \
         (const material_matches* matches, \
-            const Appearance_measurement* _Nullable const* _Nonnull looks MEANING("Look of each match in their order, null for one nobody measured"), \
+            const imaging_appearance_measurement* _Nullable const* _Nonnull looks MEANING("Look of each match in their order, null for one nobody measured"), \
             const material_likeness* likeness, \
             float least MEANING("As search_find takes it"), \
             material_matches* _Nullable* _Nonnull ranked, \
@@ -122,13 +122,13 @@ typedef struct material_search_match_list {
             uint32_t columns, \
             uint32_t rows, \
             float width MEANING("Real width of the picture in meters, 0 when unknown"), \
-            Appearance_measurement* measured, \
+            imaging_appearance_measurement* measured, \
             const material_error* _Nullable* _Nullable error), \
         MEANING("Measures how a picture looks, as the looks of a library are measured. It reads patterns from 4 to 128 pixels across, so a photograph is averaged down to a few hundred pixels " \
                 "first")) \
     OPERATION(appearance_compare, \
-        Appearance_difference, \
-        (const Appearance_measurement* first, const Appearance_measurement* second, Appearance_comparison comparison), \
+        imaging_appearance_difference, \
+        (const imaging_appearance_measurement* first, const imaging_appearance_measurement* second, imaging_appearance_comparison comparison), \
         MEANING("Tells how far the colors and the patterns of two pictures are apart, and the light, size and turn between them"))
 
 MATERIAL_SEARCH_OPERATIONS(MATERIAL_DECLARATION)

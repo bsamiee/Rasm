@@ -97,7 +97,7 @@ internal sealed class MaterialPainter : ISurfacePainter {
     ];
 
     private static readonly Seq<TextureLane> s_lit = material_texel.Properties
-        .Filter(static property => (int)property * sizeof(float) < Unsafe.SizeOf<metal_surface_properties>() || s_relief.Contains(property)).Bind(MaterialPlane.Every).Strict();
+        .Filter(static property => (int)property * sizeof(float) < Unsafe.SizeOf<shading_surface_properties>() || s_relief.Contains(property)).Bind(MaterialPlane.Every).Strict();
 
     private readonly RhinoDoc _document;
     private readonly TimeProvider _clock;

@@ -13,7 +13,7 @@ public import Rendering
     public var step: Float = 1 / 255
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let record = Deband(radius: Float(min(frame.points(radius), max(frame.bounds.width, frame.bounds.height))), threshold: threshold, dither: dither, step: step)
+        let record = imaging_deband(radius: Float(min(frame.points(radius), max(frame.bounds.width, frame.bounds.height))), threshold: threshold, dither: dither, step: step)
         return EffectDraw(record, reach: .square(record.held.radius))
     }
 }
@@ -26,7 +26,7 @@ public import Rendering
     public var drivers: EffectDriver { protection?.drivers ?? [] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let record = Antialias(light: .init(), threshold: threshold, search: max(1, UInt32(Double(searchLength) * frame.budget.sampleScale)), encoded: 0)
+        let record = imaging_antialias(light: .init(), threshold: threshold, search: max(1, UInt32(Double(searchLength) * frame.budget.sampleScale)), encoded: 0)
         return EffectDraw(record, picture: protection, reach: .square(Float(record.search) * Float(frame.context.pixelLength)))
     }
 }

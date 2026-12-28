@@ -10,8 +10,8 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET float billow_datum = 0.25F;
-PRESET float billow_widest = 0.85F;
+PRESET float effect_billow_datum = 0.25F;
+PRESET float effect_billow_widest = 0.85F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -44,11 +44,11 @@ static inline auto lobes(const float3 point, const uint field) -> Lobe {
     constexpr uint4 x(0U, 1U, 0U, 1U);
     constexpr uint4 y(0U, 0U, 1U, 1U);
     const uint3 cell = as_type<uint3>(lattice.cell);
-    const uint4 columns = mixed_word(mixed_word(cell_root(field) + cell.x + x) + cell.y + y);
+    const uint4 columns = shading_mixed_word(shading_mixed_word(cell_root(field) + cell.x + x) + cell.y + y);
     const auto plane = [&](const uint z) {
-        const uint4 words = mixed_word(columns + cell.z + z);
+        const uint4 words = shading_mixed_word(columns + cell.z + z);
         const auto draw = [&](const int lane) { return unit_draws(cell_word(words, lane)); };
-        const float4 radius = metal::mix(float4(narrowest), float4(billow_widest), draw(3));
+        const float4 radius = metal::mix(float4(narrowest), float4(effect_billow_widest), draw(3));
         const float4 up = draw(1);
         const auto squared = [&](const float4 offset, const float4 direction) {
             const float4 away = offset - (1.0F - radius) * signed_draw(direction);
@@ -91,11 +91,11 @@ MEANING("Distance to a surface once billows of ever smaller size have risen on i
     const auto risen = [&](const uint index, const Octave held) {
         const float3 at = turn * held.at;
         const Lobe lobe = lobes(at / held.size, seed + index);
-        const float rise = frequency_clamp(finest / held.size) * held.height * (lobe.height - billow_datum);
+        const float rise = frequency_clamp(finest / held.size) * held.height * (lobe.height - effect_billow_datum);
         return Octave{at, 0.5F * held.size, held.height * gain * (1.0F + intermittency * signed_draw(lobe.vigor)), held.distance - rise};
     };
     const auto open = [&](const Octave held) {
-        return held.size > finest && held.distance < held.height + 2.0F * layer && held.distance > -held.height * billow_datum / (1.0F - gain) - buried * layer;
+        return held.size > finest && held.distance < held.height + 2.0F * layer && held.distance > -held.height * effect_billow_datum / (1.0F - gain) - buried * layer;
     };
     return fold(Steps<Octaves>(), Octave{point, billows.turbulence, height, distance}, risen, open).distance;
 }

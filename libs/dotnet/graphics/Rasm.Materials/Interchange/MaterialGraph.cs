@@ -443,14 +443,14 @@ internal sealed class MaterialGraph {
         return texel with { height = raised, coat_height = raised, visibility = shade.Map(signal => signal.At(index).X).IfNone(texel.visibility) };
     }
 
-    private Option<Func<material_texel, int, material_texel>> Texel(XElement shader, Option<metal_surface_properties> coated) => shader.Name.LocalName switch {
+    private Option<Func<material_texel, int, material_texel>> Texel(XElement shader, Option<shading_surface_properties> coated) => shader.Name.LocalName switch {
         "mix" => (Port(shader, "bg").Bind(Shown).Bind(under => Texel(under, coated)), Port(shader, "fg").Bind(Shown).Bind(over => Texel(over, coated)), Input(shader, "mix")).Apply(static (under, over, share) =>
             (Func<material_texel, int, material_texel>)((start, index) => SurfaceModel.Mixed(under(start, index), over(start, index), share.At(index).X))).As(),
         var category when SurfaceModel.Listed.TryGetValue(category, out SurfaceModel? model) => Some(Raised(shader, model, coated)),
         _ => None,
     };
 
-    private Func<material_texel, int, material_texel> Raised(XElement shader, SurfaceModel model, Option<metal_surface_properties> coated) {
+    private Func<material_texel, int, material_texel> Raised(XElement shader, SurfaceModel model, Option<shading_surface_properties> coated) {
         FrozenDictionary<string, Signal> ports = (toSeq(shader.Elements("input")) + Definition(shader).ToSeq().Bind(static definition => toSeq(definition.Elements("input")))).Map(Name).Distinct()
             .Choose(name => Input(shader, name).Map(signal => (Name: name, Signal: signal))).ToFrozenDictionary(static row => row.Name, static row => row.Signal, StringComparer.Ordinal);
         return (start, index) => model.Raise(start, name => ports.TryGetValue(name, out Signal? signal) ? signal.At(index) : Vector4.Zero, coated);

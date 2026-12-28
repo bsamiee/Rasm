@@ -24,8 +24,8 @@ public actor ClipDecoder {
 
     enum Step: Hashable, Sendable {
         case still
-        case between(Float, Imaging_flow?)
-        case flowing(from: Int, Imaging_flow)
+        case between(Float, imaging_flow?)
+        case flowing(from: Int, imaging_flow)
     }
 
     struct Look: Hashable, Sendable {
@@ -148,9 +148,9 @@ public actor ClipDecoder {
         case .still: return try await drawn(sample(look.index, backward: backward), as: look.reading, eye: look.eye)
         case .between(let share, let flow):
             let (first, second) = (try await still(look.index, as: look.reading), try await still(look.index + 1, as: look.reading))
-            let unmoved = motion_field(across: .zero, down: .zero, span: 1, moment: 0, confident: 0, fit: .stretched)
+            let unmoved = shading_motion_field(across: .zero, down: .zero, span: 1, moment: 0, confident: 0, fit: .stretched)
             let seconds = Float((timeline.time(of: look.index + 1) - timeline.time(of: look.index)) / .seconds(1))
-            let between = Imaging_frame_between(at: share, of: seconds, flow: flow ?? .footage, forward: flow == nil ? unmoved : motion_field())
+            let between = imaging_frame_between(at: share, of: seconds, flow: flow ?? .footage, forward: flow == nil ? unmoved : shading_motion_field())
             let texture = try queue.makeTexture(width: width, height: height)
             try await run(between.plan(between: first.texture, and: second.texture, forward: flow == nil ? first.texture : nil, into: texture))
             return ImageTexture(texture, colorSpace: first.colorSpace, orientation: first.orientation, alpha: first.alpha)

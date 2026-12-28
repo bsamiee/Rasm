@@ -31,7 +31,7 @@ typedef struct SUBJECT(form) material_electrode {
 } material_electrode;
 
 typedef struct SUBJECT(form) material_wafer {
-    metal_conductor absorber MEANING("Measured index and extinction of the crystal or film that takes the light");
+    shading_conductor absorber MEANING("Measured index and extinction of the crystal or film that takes the light");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness its etched pyramids leave");
     float texture PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that meets the wafer twice between etched pyramids, 0 for a flat one");
     float film PARAMETER(parameter_unit_micrometer, 0.0F, 1.0F, "Thickness of the film that keeps light in, which sets the color, 0 for none") USUAL(0.06F, 0.12F);
@@ -134,8 +134,8 @@ inline auto material_electrode::line(const Dual<2> across, const Dual<2> along, 
 
 inline auto material_wafer::reflected(const float coating, const float etching, const float ambient) const -> float3 {
     constexpr float2 pyramid_cosines(0.57735F, 0.96225F);
-    const metal_thin_film layer{.thickness = coating, .index = film_ior};
-    return observed(metal_spectral_quadrature(visible_light), illuminant_d65, [&](const Wavelengths at) {
+    const shading_thin_film layer{.thickness = coating, .index = film_ior};
+    return observed(shading_spectrum_samples(shading_visible_light), illuminant_d65, [&](const Wavelengths at) {
         const Phasor substrate(absorber.index(at), absorber.extinction(at));
         const auto facet = [&](const float cosine) { return film_light(cosine, at, layer, substrate, ambient).reflected; };
         const float4 once = facet(1.0F);

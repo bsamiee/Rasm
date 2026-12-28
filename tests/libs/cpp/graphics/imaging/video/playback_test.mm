@@ -26,26 +26,26 @@ using test::metal::Operation_stage;
 
 // --- [SIGNALS]
 
-auto through(const Video_standard& standard, Video_wiring wiring) -> Video_path {
-    Video_path path{.standard = standard, .receiver = video_receiver_pal, .seed = 1U};
+auto through(const imaging_video_standard& standard, imaging_video_wiring wiring) -> imaging_video_path {
+    imaging_video_path path{.standard = standard, .receiver = video_receiver_pal, .seed = 1U};
     path.links[0] = {.channel = {.wiring = wiring}, .copies = 1U};
     path.receiver.gamma = standard.gamma;
     return path;
 }
 
-auto received(const Operation_stage& stage, const Video_path& path, auto light) -> std::vector<std::array<float, 4>> {
+auto received(const Operation_stage& stage, const imaging_video_path& path, auto light) -> std::vector<std::array<float, 4>> {
     return stage.picture(imaging_video_plan, imaging_video{.path = path}, imaging_video_role_seen, {{imaging_video_role_picture, stage.plane(light)}});
 }
 
 // --- [DISPLAYS]
 
-auto seen(const Operation_stage& stage, const imaging_display& tube, const Display_view& view, std::array<float, 4> color) -> std::vector<std::array<float, 4>> {
+auto seen(const Operation_stage& stage, const imaging_display& tube, const imaging_display_viewing& view, std::array<float, 4> color) -> std::vector<std::array<float, 4>> {
     const imaging_video video{.display = tube, .view = view, .width = 1U, .height = 1U};
     const auto even = stage.plane({.width = 1U, .height = 1U}, [&](std::uint32_t, std::uint32_t) { return color; });
     return stage.picture(imaging_video_plan, video, imaging_video_role_seen, {{imaging_video_role_shown, even}});
 }
 
-auto mean_light(const Operation_stage& stage, const imaging_display& tube, const Display_view& view, std::array<float, 4> color) -> std::array<double, 3> {
+auto mean_light(const Operation_stage& stage, const imaging_display& tube, const imaging_display_viewing& view, std::array<float, 4> color) -> std::array<double, 3> {
     const auto pixels = seen(stage, tube, view, color);
     const auto mean = [&](std::size_t lane) {
         return std::ranges::fold_left(pixels, 0.0, [lane](double held, const std::array<float, 4>& pixel) { return held + double{pixel[lane]}; }) / static_cast<double>(pixels.size());
@@ -65,7 +65,7 @@ auto close_tube() -> imaging_display {
     return tube;
 }
 
-auto close_view(float headroom) -> Display_view {
+auto close_view(float headroom) -> imaging_display_viewing {
     auto view = imaging_display_view(imaging_display_pvm_20m4u);
     view.photosite = 1.0F;
     view.zoom = 1.6F;
@@ -81,7 +81,7 @@ auto close_view(float headroom) -> Display_view {
 
 TEST_CASE("Every color system and wiring returns a flat color it was sent", "[native][gpu][media]") {
     const auto standard = GENERATE(video_standard_ntsc, video_standard_nes, video_standard_pal, video_standard_secam);
-    const auto wiring = GENERATE(video_wiring_composite, video_wiring_separate, video_wiring_component);
+    const auto wiring = GENERATE(imaging_video_wiring_composite, imaging_video_wiring_separate, imaging_video_wiring_component);
     const auto color = GENERATE(std::array{0.5F, 0.5F, 0.5F, 1.0F}, std::array{0.5F, 0.2F, 0.1F, 1.0F}, std::array{0.1F, 0.25F, 0.5F, 1.0F});
     CAPTURE(standard.carrier.system, standard.raster.lines, wiring, color);
     @autoreleasepool {

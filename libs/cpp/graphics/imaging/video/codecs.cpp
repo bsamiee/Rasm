@@ -62,19 +62,19 @@ struct Saved {
     Resource picture;
     std::uint32_t width;
     std::uint32_t height;
-    metal_pixel_encoding pixels;
+    shading_color_pixel pixels;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto codes_of(const metal_pixel_encoding& pixels) -> metal_pixel_encoding {
-    return {.encoding = {.primaries = pixels.encoding.primaries, .transfer = shading_color_transfer_srgb}, .alpha = metal_pixel_alpha_premultiplied};
+auto codes_of(const shading_color_pixel& pixels) -> shading_color_pixel {
+    return {.encoding = {.primaries = pixels.encoding.primaries, .transfer = shading_color_transfer_srgb}, .alpha = shading_color_alpha_premultiplied};
 }
 
-auto holds_codes(const metal_pixel_encoding& pixels) -> bool { return pixels.encoding.transfer == shading_color_transfer_srgb && pixels.alpha == metal_pixel_alpha_premultiplied; }
+auto holds_codes(const shading_color_pixel& pixels) -> bool { return pixels.encoding.transfer == shading_color_transfer_srgb && pixels.alpha == shading_color_alpha_premultiplied; }
 
-auto converted(Plan& plan, Resource picture, const metal_pixel_encoding& from, const metal_pixel_encoding& to, const scheduling_resource& output) -> Resource {
-    return plan.run({.function = "imaging_present_convert"}, output, {.resources = {picture}, .records = {Record{Present_color{.source = from, .destination = to}}}, .reach = {Reach{}}});
+auto converted(Plan& plan, Resource picture, const shading_color_pixel& from, const shading_color_pixel& to, const scheduling_resource& output) -> Resource {
+    return plan.run({.function = "imaging_present_convert"}, output, {.resources = {picture}, .records = {Record{imaging_present_color{.source = from, .destination = to}}}, .reach = {Reach{}}});
 }
 
 // --- [FIELDS]
@@ -139,9 +139,9 @@ auto planned(const imaging_codec& clip, const scheduling_request& request) -> Pl
     std::ranges::generate(stages, [&] { return std::array{plan.scratch(image), plan.scratch(image)}; });
     stages.push_back({shown.next, clean.next});
     plan.update({.function = "imaging_codec_prediction",
-                    .grid = {(request.width - 1U) / jpeg_limit_tile_width + 1U, (request.height - 1U) / jpeg_limit_tile_height + 1U, 1U},
+                    .grid = {(request.width - 1U) / imaging_jpeg_limit_tile_width + 1U, (request.height - 1U) / imaging_jpeg_limit_tile_height + 1U, 1U},
                     .unit = scheduling_unit_groups,
-                    .group = {jpeg_limit_tile_width, jpeg_limit_tile_height, 1U},
+                    .group = {imaging_jpeg_limit_tile_width, imaging_jpeg_limit_tile_height, 1U},
                     .cut = scheduling_axis_flags_all},
         stages.front(),
         {.resources = {picture, shown.previous, clean.previous, older, blocks.next}, .records = {Record{stream}, Record{clip.pixels}}},
@@ -162,9 +162,9 @@ auto planned(const imaging_codec& clip, const scheduling_request& request) -> Pl
 
 // --- [JPEG]
 
-auto coded(Plan& plan, const imaging_jpeg_copy& copy, const Saved& before, const scheduling_resource& output, const metal_pixel_encoding& returned) -> Resource {
-    constexpr std::uint32_t across = jpeg_limit_tile_width;
-    constexpr std::uint32_t down = jpeg_limit_tile_height;
+auto coded(Plan& plan, const imaging_jpeg_copy& copy, const Saved& before, const scheduling_resource& output, const shading_color_pixel& returned) -> Resource {
+    constexpr std::uint32_t across = imaging_jpeg_limit_tile_width;
+    constexpr std::uint32_t down = imaging_jpeg_limit_tile_height;
     const auto tiles = [](std::uint32_t pixels, std::uint32_t cut, std::uint32_t tile) { return (imaging_jpeg_lead(cut, tile) + pixels - 1U) / tile + 1U; };
     return plan.run({.function = "imaging_jpeg_generation",
                         .grid = {tiles(output.extent[0], copy.left, across), tiles(output.extent[1], copy.top, down), 1U},

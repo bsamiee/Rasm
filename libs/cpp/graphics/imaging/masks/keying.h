@@ -27,7 +27,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_peak_key_role :
 } imaging_peak_key_role;
 
 typedef struct SUBJECT(color) imaging_peak_key {
-    Light_weights light;
+    imaging_light_weights light;
     float size PARAMETER(parameter_unit_pixel, 0x1p-20F, __FLT_MAX__, "Radius of the largest peak. Smaller ones are found down to an eighth of it") USUAL(4.0F, 64.0F);
     float stops PARAMETER(parameter_unit_stop, -__FLT_MAX__, __FLT_MAX__, "Stops a peak stands above its surroundings") USUAL(0.0F, 6.0F);
     float within PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Stops below the brightest light a peak can still be") USUAL(0.0F, 12.0F);
@@ -36,10 +36,10 @@ typedef struct SUBJECT(color) imaging_peak_key {
 typedef enum __attribute__((enum_extensibility(closed))) imaging_screen_key_limit : uint32_t { imaging_screen_key_limit_backings = 4U } imaging_screen_key_limit;
 
 typedef struct SUBJECT(color) imaging_screen_key {
-    metal_table_texture plate MEANING("The backing alone, lit as it is in the shot, at any size. None keys by the colors below");
-    metal_table_texture ground MEANING("Light the new ground throws on the subject, as a blurred picture of it gives, at any size. None takes the light below");
-    metal_table_texture core MEANING("Where everything is subject whatever its color, in red");
-    metal_table_texture holdout MEANING("Where nothing is, in red, as for a rig beyond the edge of the screen");
+    shading_texture_table plate MEANING("The backing alone, lit as it is in the shot, at any size. None keys by the colors below");
+    shading_texture_table ground MEANING("Light the new ground throws on the subject, as a blurred picture of it gives, at any size. None takes the light below");
+    shading_texture_table core MEANING("Where everything is subject whatever its color, in red");
+    shading_texture_table holdout MEANING("Where nothing is, in red, as for a rig beyond the edge of the screen");
     packed_float3 backings MEANING("Light of up to four backings. A pixel is keyed by the one it holds most of")[imaging_screen_key_limit_backings];
     uint32_t count;
     packed_float3 light MEANING("Light the new ground throws on the subject, the same everywhere");
@@ -53,17 +53,17 @@ typedef struct SUBJECT(color) imaging_screen_key {
     float spill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the backing's light taken off the subject, which gets as much of the new ground's in its place");
 } imaging_screen_key;
 
-typedef struct Threshold_matte {
+typedef struct imaging_threshold_matte {
     packed_float4 foreground MEANING("Light where the level passes, premultiplied");
     packed_float4 background MEANING("Light where it does not, premultiplied");
     float threshold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Level at which the light passes");
     float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Level on each side of the threshold over which the two mix") USUAL(0.0F, 0.25F);
     packed_float3 luminance;
-} Threshold_matte;
+} imaging_threshold_matte;
 
 static_assert(sizeof(imaging_peak_key) == 24U && alignof(imaging_peak_key) == 4U && sizeof(imaging_peak_key_role) == 4U);
 static_assert(sizeof(imaging_screen_key) == 112U && alignof(imaging_screen_key) == 8U && __builtin_offsetof(imaging_screen_key, count) == 80U);
-static_assert(sizeof(Threshold_matte) == 52U && alignof(Threshold_matte) == 4U);
+static_assert(sizeof(imaging_threshold_matte) == 52U && alignof(imaging_threshold_matte) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -82,7 +82,7 @@ static_assert(sizeof(Threshold_matte) == 52U && alignof(Threshold_matte) == 4U);
     };
 
     const float2 place = site.point / site.extent;
-    const auto read = [&](const metal_table_texture picture, const float3 absent) { return metal::is_null_texture(picture) ? absent : bilinear(picture, place * float2(texture_extent(picture))).rgb; };
+    const auto read = [&](const shading_texture_table picture, const float3 absent) { return metal::is_null_texture(picture) ? absent : bilinear(picture, place * float2(texture_extent(picture))).rgb; };
     const bool plated = !metal::is_null_texture(key.plate);
     const float3 plate = read(key.plate, float3(0.0F));
     const float core = metal::saturate(read(key.core, float3(0.0F)).r);
@@ -106,10 +106,10 @@ static_assert(sizeof(Threshold_matte) == 52U && alignof(Threshold_matte) == 4U);
     return (1.0F - holdout) * float4(association(color.a) * left, color.a * (1.0F - through));
 }
 
-inline auto matted(const Threshold_matte matte, const float level, const float alpha) -> float4 {
+inline auto matted(const imaging_threshold_matte matte, const float level, const float alpha) -> float4 {
     const float share = smooth_edge(matte.threshold - matte.softness, matte.threshold + matte.softness, level);
     return metal::mix(float4(matte.background) * alpha, float4(matte.foreground), share);
 }
 
-inline auto threshold_matte_applied(const float4 color, const float2, const Threshold_matte matte) -> float4 { return matted(matte, luminance(color, float3(matte.luminance)), 1.0F) * color.a; }
+inline auto threshold_matte_applied(const float4 color, const float2, const imaging_threshold_matte matte) -> float4 { return matted(matte, luminance(color, float3(matte.luminance)), 1.0F) * color.a; }
 #endif

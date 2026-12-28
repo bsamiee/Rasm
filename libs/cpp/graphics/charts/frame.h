@@ -19,8 +19,8 @@ typedef enum __attribute__((enum_extensibility(closed))) chart_layout : uint32_t
 } chart_layout;
 
 typedef struct chart_frame {
-    value_scale across;
-    value_scale up;
+    shading_value_scale across;
+    shading_value_scale up;
     packed_float2 origin MEANING("Page point at the low end of both scales, or the center of a round frame");
     packed_float2 extent MEANING("Way on the page from there to the high ends, or the inner and outer radius of a round frame");
     float start PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the low end across in a round frame, turning from the right of the page to its bottom");
@@ -29,7 +29,7 @@ typedef struct chart_frame {
 } chart_frame;
 
 typedef struct chart_page {
-    metal_packed_float4x4 clip MEANING("Page, right and down in pixels or any other unit, to clip space. A plane of a model stands the chart there");
+    packed_float4x4 clip MEANING("Page, right and down in pixels or any other unit, to clip space. A plane of a model stands the chart there");
     packed_float2 extent MEANING("Pixels of the target across and down");
     shading_color_encoding encoding MEANING("Encoding of the target");
 } chart_page;
@@ -82,8 +82,8 @@ typedef struct chart_column {
 
 typedef struct chart_channel {
     chart_column column;
-    metal_table_texture ranks MEANING("Values in rising order, for a ranked scale");
-    value_scale scale;
+    shading_texture_table ranks MEANING("Values in rising order, for a ranked scale");
+    shading_value_scale scale;
     uint32_t first MEANING("Its first knot among those bound. They hold what the drawing takes at each share of the scale: a size, a turn or a color");
     uint32_t knots MEANING("Knots it has. Without any the drawing takes the share itself, which a scale from 0 to 1 makes the number");
     field_blend blend;
@@ -150,12 +150,12 @@ MEANING("Shares of the two scales under a point of the page") static inline pack
 }
 
 MEANING("Page point of a pair of values") static inline packed_float2 chart_frame_place(const chart_frame frame, const float across, const float up) {
-    return chart_frame_point(frame, value_scale_share(frame.across, across), value_scale_share(frame.up, up));
+    return chart_frame_point(frame, shading_value_scale_share(frame.across, across), shading_value_scale_share(frame.up, up));
 }
 
 MEANING("Values under a point of the page") static inline packed_float2 chart_frame_values(const chart_frame frame, const float right, const float down) {
     const packed_float2 shares = chart_frame_shares(frame, right, down);
-    const packed_float2 values = {value_scale_value(frame.across, shares.x), value_scale_value(frame.up, shares.y)};
+    const packed_float2 values = {shading_value_scale_value(frame.across, shares.x), shading_value_scale_value(frame.up, shares.y)};
     return values;
 }
 

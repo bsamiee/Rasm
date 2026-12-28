@@ -46,7 +46,7 @@ TEST_CASE("Quieting photon noise evens a flat picture and keeps its mean light",
     };
 
     constexpr std::uint32_t side = 64;
-    constexpr Noise_profile noise{.shot = 0.01F, .read = 0.0004F};
+    constexpr imaging_noise_profile noise{.shot = 0.01F, .read = 0.0004F};
     const auto photons = GENERATE(5.0, 30.0);
     CAPTURE(photons);
     std::mt19937 draws{1};

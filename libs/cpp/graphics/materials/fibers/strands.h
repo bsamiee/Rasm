@@ -328,7 +328,7 @@ static inline auto bounded_moment(const float octaves) -> float {
 static inline auto hidden(const float3 slopes) -> Dual<2> { return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, metal::float2x2(slopes.x, slopes.z, slopes.z, slopes.y)}; }
 
 MEANING("Widens each highlight by the slopes in meters hidden under it, the coat by all of them and the body where it is bare") [[gnu::always_inline]] static inline auto widened(
-    const metal_surface_properties surface, const metal::float2x2 slopes) -> metal_surface_properties {
+    const shading_surface_properties surface, const metal::float2x2 slopes) -> shading_surface_properties {
     const float power = slopes[0].x + slopes[1].y;
     const float2 leaning(slopes[0].x - slopes[1].y, slopes[0].y + slopes[1].x);
     const auto resolved = [&](const float roughness, const float2 moment, const float met) {
@@ -338,12 +338,12 @@ MEANING("Widens each highlight by the slopes in meters hidden under it, the coat
     const material_highlight core = resolved(surface.roughness, surface.anisotropy, bare);
     const material_highlight broad = resolved(surface.haze_roughness, surface.haze_anisotropy, bare);
     const material_highlight coat = resolved(surface.coat_roughness, surface.coat_anisotropy, 1.0F);
-    return with<&metal_surface_properties::roughness,
-        &metal_surface_properties::anisotropy,
-        &metal_surface_properties::haze_roughness,
-        &metal_surface_properties::haze_anisotropy,
-        &metal_surface_properties::coat_roughness,
-        &metal_surface_properties::coat_anisotropy>(surface, core.roughness, float2(core.moment), broad.roughness, float2(broad.moment), coat.roughness, float2(coat.moment));
+    return with<&shading_surface_properties::roughness,
+        &shading_surface_properties::anisotropy,
+        &shading_surface_properties::haze_roughness,
+        &shading_surface_properties::haze_anisotropy,
+        &shading_surface_properties::coat_roughness,
+        &shading_surface_properties::coat_anisotropy>(surface, core.roughness, float2(core.moment), broad.roughness, float2(broad.moment), coat.roughness, float2(coat.moment));
 }
 
 // --- [ONE_STRAND]

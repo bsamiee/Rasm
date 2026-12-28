@@ -84,7 +84,7 @@ public struct ClipSpeed: ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral,
     public var length: Duration? = nil
     public var speed: ClipSpeed = 1
     public var between: Between = .held
-    public var flow: Imaging_flow = .footage
+    public var flow: imaging_flow = .footage
     public var volume: Float = 1
     public var keepsPitch: Bool = true
 }
@@ -195,7 +195,7 @@ extension ClipEdit: Codable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Imaging_flow: @retroactive Hashable { public func hash(into hasher: inout Hasher) { withUnsafeBytes(of: self) { bytes in unsafe hasher.combine(bytes: bytes) } } }
+extension imaging_flow: @retroactive Hashable { public func hash(into hasher: inout Hasher) { withUnsafeBytes(of: self) { bytes in unsafe hasher.combine(bytes: bytes) } } }
 
 // --- [CUTS]
 

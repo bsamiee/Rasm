@@ -17,52 +17,52 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) metal_distance_field_code : uint32_t {
-    metal_distance_field_code_empty,
-    metal_distance_field_code_ellipse MEANING("Half its size, the exponent of its outline, 2 for an ellipse, and the share of its shorter half side left open in the middle, 0 for a whole one"),
-    metal_distance_field_code_box MEANING("Half its size, the radius of its corners as a share of its shorter half side, then their smoothness, 0 for round corners and 1 for continuous ones"),
-    metal_distance_field_code_polygon,
-    metal_distance_field_code_cross,
-    metal_distance_field_code_heart,
-    metal_distance_field_code_triangle,
-    metal_distance_field_code_capsule,
-    metal_distance_field_code_picture MEANING("Figure read from the picture of distances its shape holds and cut off at its edges: half its size, the texels one stored number stands for, 0 for one, "
+typedef enum __attribute__((enum_extensibility(closed))) shading_distance_field : uint32_t {
+    shading_distance_field_empty,
+    shading_distance_field_ellipse MEANING("Half its size, the exponent of its outline, 2 for an ellipse, and the share of its shorter half side left open in the middle, 0 for a whole one"),
+    shading_distance_field_box MEANING("Half its size, the radius of its corners as a share of its shorter half side, then their smoothness, 0 for round corners and 1 for continuous ones"),
+    shading_distance_field_polygon,
+    shading_distance_field_cross,
+    shading_distance_field_heart,
+    shading_distance_field_triangle,
+    shading_distance_field_capsule,
+    shading_distance_field_picture MEANING("Figure read from the picture of distances its shape holds and cut off at its edges: half its size, the texels one stored number stands for, 0 for one, "
                                               "and the layer it lies in where the picture is an array. The second row starts with the number its outline lies at"),
-    metal_distance_field_code_repeated MEANING("Next steps read at the nearest copy of a pattern, with both steps of it and the middle of a figure as the frame, and their number third in the second "
+    shading_distance_field_repeated MEANING("Next steps read at the nearest copy of a pattern, with both steps of it and the middle of a figure as the frame, and their number third in the second "
                                                "row. A repeat among them stands in the copy of this one"),
-    metal_distance_field_code_inverted,
-    metal_distance_field_code_banded MEANING("Outline on top of the stack as a line of the width given"),
-    metal_distance_field_code_union,
-    metal_distance_field_code_difference,
-    metal_distance_field_code_intersection,
-    metal_distance_field_code_morph
-} metal_distance_field_code;
+    shading_distance_field_inverted,
+    shading_distance_field_banded MEANING("Outline on top of the stack as a line of the width given"),
+    shading_distance_field_union,
+    shading_distance_field_difference,
+    shading_distance_field_intersection,
+    shading_distance_field_morph
+} shading_distance_field;
 
-typedef enum __attribute__((enum_extensibility(closed))) metal_field_limit : uint32_t {
-    metal_field_limit_repeats MEANING("Repeats that stand in one another at once") = 3U,
-    metal_field_limit_stack = 8U,
-    metal_field_limit_instructions = 1024U
-} metal_field_limit;
+typedef enum __attribute__((enum_extensibility(closed))) field_limit : uint32_t {
+    field_limit_repeats MEANING("Repeats that stand in one another at once") = 3U,
+    field_limit_stack = 8U,
+    field_limit_instructions = 1024U
+} field_limit;
 
-typedef struct metal_field_program_parameters {
+typedef struct field_program {
     uint32_t count;
     uint32_t depth;
-} metal_field_program_parameters;
+} field_program;
 
-typedef struct metal_field_instruction_parameters {
-    metal_distance_field_code operation;
-    metal_packed_float3x2 frame;
+typedef struct field_instruction {
+    shading_distance_field operation;
+    packed_float3x2 frame;
     packed_float4 first;
     packed_float4 second;
-} metal_field_instruction_parameters;
+} field_instruction;
 
-static_assert(sizeof(metal_field_program_parameters) == 8U && alignof(metal_field_program_parameters) == 4U);
-static_assert(sizeof(metal_field_instruction_parameters) == 60U && alignof(metal_field_instruction_parameters) == 4U);
+static_assert(sizeof(field_program) == 8U && alignof(field_program) == 4U);
+static_assert(sizeof(field_instruction) == 60U && alignof(field_instruction) == 4U);
 
 // --- [SHAPE_FIELDS]
 
 typedef struct SUBJECT(form) field_figure {
-    metal_field_instruction_parameters shape MEANING("A shape in a frame of its own, or in a list with joins of its own, how the shapes before it join");
+    field_instruction shape MEANING("A shape in a frame of its own, or in a list with joins of its own, how the shapes before it join");
     float carried PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Number it brings along, as the height, color or opacity of what it cuts out. Figures that run together mix theirs")
         USUAL(0.0F, 1.0F) SUBJECT(pattern);
 } field_figure;
@@ -75,7 +75,7 @@ typedef struct LANES("distance", "carried", "width", "covered") SUBJECT(form) fi
         MEANING("Distances to the outline of a traced figure in red, below 0 inside it, for the figures that read a picture. An array holds one in each layer, as a stag and a date");
     field_placement place SUBJECT(pattern);
     float joined PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance apart at which two figures of a plain list still run together, in any order, 0 to keep their corners") SUBJECT(pattern);
-    uint32_t depth PARAMETER(parameter_unit_one, 0, metal_field_limit_stack, "Shapes its own joins hold at once, 0 for a plain list that takes in every figure");
+    uint32_t depth PARAMETER(parameter_unit_one, 0, field_limit_stack, "Shapes its own joins hold at once, 0 for a plain list that takes in every figure");
 #ifdef __METAL_VERSION__
     template <typename Read>
     auto operator()(Field_site at, Read read) const -> Field_sample;
@@ -827,7 +827,7 @@ template <typename Number>
 
 struct No_pictures {
     template <typename Number>
-    auto operator()(const metal_field_instruction_parameters, const Number, const Number) const -> Number {
+    auto operator()(const field_instruction, const Number, const Number) const -> Number {
         return Number(INFINITY);
     }
 };
@@ -850,12 +850,12 @@ static inline auto tapped_pixel(const Read read) -> Tapped_pixel {
 
 MEANING("Distance to the figure a step reads from a picture, laid about the middle over twice its half size. Past one texel a pixel takes it from its ink, as the mean loses thin limbs, and past the "
         "picture it is the way to the nearest place of the outline") template <typename Texture>
-[[gnu::always_inline]] static inline auto picture_distance(const Texture picture, const metal_field_instruction_parameters step, const Dual<2>& across, const Dual<2>& up) -> Dual<2> {
+[[gnu::always_inline]] static inline auto picture_distance(const Texture picture, const field_instruction step, const Dual<2>& across, const Dual<2>& up) -> Dual<2> {
     const float4 stated = step.first;
     const float outline = step.second.x;
     const float2 size = float2(texture_extent(picture));
     const auto read = [&]() __attribute__((always_inline)) -> Dual<2> {
-        const Filtered_picture<Texture> distances{picture, field_sampling_smooth, {{metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp}}};
+        const Filtered_picture<Texture> distances{picture, field_sampling_smooth, {{shading_texture_wrap_clamp, shading_texture_wrap_clamp}}};
         const metal::float2x2 sides(float2(across.slope.x, up.slope.x), float2(across.slope.y, up.slope.y));
         const metal::float2x2 pixel(0.5F * sides[0] / stated.xy, 0.5F * sides[1] / stated.xy);
         const float2 texel = 2.0F * stated.xy / size;
@@ -902,7 +902,7 @@ struct Uncarried {
 };
 
 template <typename Number, typename Pictures = No_pictures>
-[[gnu::always_inline]] static inline auto shape_composed(const metal_field_instruction_parameters instruction,
+[[gnu::always_inline]] static inline auto shape_composed(const field_instruction instruction,
     const Number x,
     const Number y,
     const Shape_sample<Number> top,
@@ -917,42 +917,42 @@ template <typename Number, typename Pictures = No_pictures>
         return shape(x * frame[0].x + y * frame[1].x + frame[2].x, x * frame[0].y + y * frame[1].y + frame[2].y);
     };
     switch (instruction.operation) {
-    case metal_distance_field_code_empty:
+    case shading_distance_field_empty:
         return {};
-    case metal_distance_field_code_ellipse:
+    case shading_distance_field_ellipse:
         return drawn(superellipse(first.xy, first.z, first.w));
-    case metal_distance_field_code_box:
+    case shading_distance_field_box:
         return drawn(Rounded_rectangle{first.xy, float4(first.z * narrow), first.w});
-    case metal_distance_field_code_polygon:
+    case shading_distance_field_polygon:
         return drawn(star_polygon(first.xy, first.z, first.w, second.x));
-    case metal_distance_field_code_cross:
+    case shading_distance_field_cross:
         return drawn(cross_bars(first.xy, (1.0F - first.z) * narrow, first.w * (1.0F - first.z) * narrow));
-    case metal_distance_field_code_heart:
+    case shading_distance_field_heart:
         return drawn(heart(first.xy));
-    case metal_distance_field_code_triangle:
+    case shading_distance_field_triangle:
         return drawn(triangle(first.xy, first.z, first.w));
-    case metal_distance_field_code_capsule:
+    case shading_distance_field_capsule:
         return drawn(capsule(first.xy, first.zw, second.x, second.y));
-    case metal_distance_field_code_picture:
+    case shading_distance_field_picture:
         return drawn([&](const Number across, const Number up) { return Shape_sample<Number>{pictures(instruction, across, up), INFINITY}; });
-    case metal_distance_field_code_repeated:
+    case shading_distance_field_repeated:
         return top;
-    case metal_distance_field_code_inverted:
+    case shading_distance_field_inverted:
         return shape_inverted(top);
-    case metal_distance_field_code_banded:
+    case shading_distance_field_banded:
         return top.outlined(first.x);
-    case metal_distance_field_code_union:
+    case shading_distance_field_union:
         return shape_union(below, top, first.x);
-    case metal_distance_field_code_difference:
+    case shading_distance_field_difference:
         return shape_inverted(shape_union(shape_inverted(below), top, first.x));
-    case metal_distance_field_code_intersection:
+    case shading_distance_field_intersection:
         return shape_inverted(shape_union(shape_inverted(below), shape_inverted(top), first.x));
-    case metal_distance_field_code_morph:
+    case shading_distance_field_morph:
         return shape_morph(below, top, first.x);
     }
 }
 
-template <typename Number = float, typename Slots = metal::make_integer_sequence<ushort, metal_field_limit_stack>, typename Carried = Uncarried>
+template <typename Number = float, typename Slots = metal::make_integer_sequence<ushort, field_limit_stack>, typename Carried = Uncarried>
 struct Shape_stack;
 
 template <typename Number, ushort... Slot, typename Carried>
@@ -964,12 +964,12 @@ struct Shape_stack<Number, metal::integer_sequence<ushort, Slot...>, Carried> {
 
     metal::array<Shape_sample<Number>, sizeof...(Slot)> samples = {};
     metal::array<Carried, sizeof...(Slot)> carried = {};
-    metal::array<Frame, metal_field_limit_repeats> frames = {};
+    metal::array<Frame, field_limit_repeats> frames = {};
     uint passed = 0U;
 
     template <typename Pictures = No_pictures>
-    [[gnu::always_inline]] auto after(const metal_field_instruction_parameters instruction, const Number x, const Number y, const Pictures pictures = {}, const Carried own = {}) const -> Shape_stack {
-        constexpr uint most = metal_field_limit_repeats;
+    [[gnu::always_inline]] auto after(const field_instruction instruction, const Number x, const Number y, const Pictures pictures = {}, const Carried own = {}) const -> Shape_stack {
+        constexpr uint most = field_limit_repeats;
         const uint step = passed + 1U;
         const auto outward = [](const metal::array<Frame, most> held) { return collected<most>([&](const uint level) { return level + 1U < most ? held[level + 1U] : Frame{}; }); };
         const auto left = [&] { return unrolled<0, int(most)>(frames, [&](const int, const metal::array<Frame, most> held) { return held[0].last < step ? outward(held) : held; }); };
@@ -984,15 +984,15 @@ struct Shape_stack<Number, metal::integer_sequence<ushort, Slot...>, Carried> {
             return {samples, carried, collected<most>([&](const uint level) { return level == 0U ? nearest : open[level - 1U]; }), step};
         };
         const auto drawn = [&]() __attribute__((always_inline)) -> Shape_stack {
-            const bool leaf = instruction.operation < metal_distance_field_code_repeated;
-            const bool joins = instruction.operation >= metal_distance_field_code_union;
+            const bool leaf = instruction.operation < shading_distance_field_repeated;
+            const bool joins = instruction.operation >= shading_distance_field_union;
             const ushort drop = ushort(int(!leaf) + int(joins));
             const Shape_sample<Number> top = shape_composed(instruction, x, y, samples[0], samples[1], pictures, open[0].held);
             const auto met = [&]() -> Carried {
                 const float amount = instruction.first.x;
                 const Number lead = samples[1].distance - samples[0].distance;
                 const auto nearer = [&]() -> Number { return amount > 0.0F ? min(1.0F, max(0.0F, lead * (0.5F / amount) + 0.5F)) : Number(float(primal(lead) > 0.0F)); };
-                const Number share = instruction.operation == metal_distance_field_code_union ? nearer() : Number(instruction.operation == metal_distance_field_code_morph ? amount : 0.0F);
+                const Number share = instruction.operation == shading_distance_field_union ? nearer() : Number(instruction.operation == shading_distance_field_morph ? amount : 0.0F);
                 return carried[1] * (1.0F - share) + carried[0] * share;
             };
             const Carried brought = leaf ? own : joins ? met() : carried[0];
@@ -1007,33 +1007,33 @@ struct Shape_stack<Number, metal::integer_sequence<ushort, Slot...>, Carried> {
                 step
             };
         };
-        return instruction.operation == metal_distance_field_code_repeated ? entered() : drawn();
+        return instruction.operation == shading_distance_field_repeated ? entered() : drawn();
     }
 };
 
 template <typename Pictures = No_pictures>
 struct Shape_program {
     const device uchar* instructions;
-    metal_field_program_parameters extent;
+    field_program extent;
     Pictures pictures = {};
 
     template <typename Slots, typename Number>
     [[gnu::always_inline]] auto walked(const Number x, const Number y) const -> Shape_sample<Number> {
         const auto step = [&](const device uchar* const record, const Shape_stack<Number, Slots> held)
-                              __attribute__((always_inline)) { return held.after(parameters_of<metal_field_instruction_parameters>(record), x, y, pictures); };
-        return fold_chain<metal_field_limit_instructions>(instructions, extent.count, Shape_stack<Number, Slots>{}, step).samples[0];
+                              __attribute__((always_inline)) { return held.after(parameters_of<field_instruction>(record), x, y, pictures); };
+        return fold_chain<field_limit_instructions>(instructions, extent.count, Shape_stack<Number, Slots>{}, step).samples[0];
     }
 
     template <typename Number>
     [[gnu::always_inline]] auto operator()(const Number x, const Number y) const -> Shape_sample<Number> {
-        return extent.depth <= 2U ? walked<metal::make_integer_sequence<ushort, 2>>(x, y) : walked<metal::make_integer_sequence<ushort, metal_field_limit_stack>>(x, y);
+        return extent.depth <= 2U ? walked<metal::make_integer_sequence<ushort, 2>>(x, y) : walked<metal::make_integer_sequence<ushort, field_limit_stack>>(x, y);
     }
 };
 
-Shape_program(const device uchar*, metal_field_program_parameters) -> Shape_program<>;
+Shape_program(const device uchar*, field_program) -> Shape_program<>;
 
 template <typename Pictures>
-Shape_program(const device uchar*, metal_field_program_parameters, Pictures) -> Shape_program<Pictures>;
+Shape_program(const device uchar*, field_program, Pictures) -> Shape_program<Pictures>;
 
 // --- [COVERAGE]
 
@@ -1286,9 +1286,9 @@ static inline auto curve_side_along(const Outline_side side, const float3 from, 
 template <typename Read>
 [[gnu::always_inline]] inline auto field_shape::operator()(const Field_site at, const Read read) const -> Field_sample {
     const auto offset = place_duals(place(read.placed(at, place.basis)));
-    const Steps<metal_field_limit_instructions> count(figures.count);
+    const Steps<field_limit_instructions> count(figures.count);
     const auto rows = read.rows(figures);
-    const auto pictures = [&](const metal_field_instruction_parameters step, const Dual<2>& across, const Dual<2>& up)
+    const auto pictures = [&](const field_instruction step, const Dual<2>& across, const Dual<2>& up)
                               __attribute__((always_inline)) { return picture_distance(read.picture(picture, step.first.w), step, across, up); };
     const auto seen = [](const Shape_sample<Dual<2>> shape, const Dual<2>& carried) {
         const Shape_contour edge = Shape_contour::of(shape);
@@ -1310,7 +1310,7 @@ template <typename Read>
     const auto drawn = [&] {
         return depth == 0U && figures.count > 1U ? listed()
                : depth <= 2U                     ? programmed(metal::make_integer_sequence<ushort, 2>{})
-                                                 : programmed(metal::make_integer_sequence<ushort, metal_field_limit_stack>{});
+                                                 : programmed(metal::make_integer_sequence<ushort, field_limit_stack>{});
     };
     return figures.count != 0U ? drawn() : Field_sample(float4(INFINITY, 0.0F, 0.0F, 0.0F));
 }

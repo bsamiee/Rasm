@@ -1,5 +1,5 @@
 {
-    "light_gel": {
+    "shading_light_gel": {
         "neutral": { "color": [1, 1, 1] },
         "warm": { "color": [1, 0.78, 0.5] },
         "deep_warm": { "color": [1, 0.58, 0.28] },
@@ -13,7 +13,7 @@
         "fire": { "color": [1, 0.5, 0.2] },
         "teal": { "color": [0.2, 0.72, 0.72] }
     },
-    "light_rig_lamp": {
+    "shading_light_rig_lamp": {
         "softbox": { "role": "key", "shape": "ellipse", "azimuth": 0, "elevation": 0, "distance": 0, "size": 0.3947911, "aspect": 1, "edge": 1, "fade": 1, "focus": 0, "beam": 6.2831853, "blend": 0.15, "stops": 0, "temperature": 0, "gel": "neutral" },
         "square_softbox": { "base": "softbox", "shape": "rectangle" },
         "strip_softbox": { "base": "square_softbox", "aspect": 0.25, "edge": 0.5, "fade": 0.5 },
@@ -25,8 +25,8 @@
         "medium_softbox": { "base": "softbox", "size": 0.6703288 },
         "hard_light": { "base": "softbox", "size": 0.0092502, "focus": 0.1348 }
     },
-    "light_rig_card": { "flag": { "azimuth": 0, "elevation": 0, "size": 0.6981317, "aspect": 1, "distance": 2, "color": [0, 0, 0] }, "bounce": { "base": "flag", "color": [0.9, 0.9, 0.9] } },
-    "light_sky": {
+    "shading_light_rig_card": { "flag": { "azimuth": 0, "elevation": 0, "size": 0.6981317, "aspect": 1, "distance": 2, "color": [0, 0, 0] }, "bounce": { "base": "flag", "color": [0.9, 0.9, 0.9] } },
+    "shading_light_sky": {
         "none": { "kind": "overcast", "level": 0, "horizon": 1, "ground": 1, "azimuth": 0, "elevation": 0.7853982, "haze": 0.084, "altitude": 0, "sun": 1, "temperature": 0, "gel": "neutral" },
         "even": { "base": "none", "level": 1 },
         "overcast": {
@@ -37,7 +37,7 @@
         },
         "clear": { "base": "even", "kind": "clear", "ground": 0.2 }
     },
-    "light_daylight": {
+    "shading_light_daylight": {
         "measured": {
             "source": "Sun over sky of 3,944 AERONET retrievals of level 2 at nine places, by height and haze, within 0.11 stops in every cell from 14 to 40 degrees. Direct sunlight after Gillette, Pierpoint and Treado, 127.5 klx outside the air, with its color through 1.5 air masses in ASTM G173 and the loss of molecules, ozone and fine haze at each primary. Under 14 and over 40 degrees the same law goes on, down to 759 lx at the horizon after the Explanatory Supplement to the Astronomical Almanac",
             "clear": 0.126,
@@ -58,10 +58,10 @@
             ]
         }
     },
-    "light_rim": { "edge": { "amount": 0.6, "radius": 0.5, "falloff": 1.4, "gel": "neutral" } },
-    "light_blinds": { "venetian": { "slats": 6, "shade": 0.45 } },
-    "light_dapples": { "scattered": { "count": 12, "seed": 0, "sharpness": 8, "sharpness_spread": 14, "intensity": 0.3, "intensity_spread": 0.5 } },
-    "light_rig": {
+    "shading_light_rim": { "edge": { "amount": 0.6, "radius": 0.5, "falloff": 1.4, "gel": "neutral" } },
+    "shading_light_blinds": { "venetian": { "slats": 6, "shade": 0.45 } },
+    "shading_light_dapples": { "scattered": { "count": 12, "seed": 0, "sharpness": 8, "sharpness_spread": 14, "intensity": 0.3, "intensity_spread": 0.5 } },
+    "shading_light_rig": {
         "photographic": {
             "title": "Key and fill",
             "family": "studio",
@@ -377,7 +377,7 @@
         },
         "sci_fi_panel": { "title": "Sci-Fi Panel", "family": "environment", "base": "unlit", "sky": { "base": "even", "level": 0.06 }, "lamps": [{ "base": "large_softbox", "azimuth": 0.7854, "stops": -0.9905, "gel": "cyan" }], "vignette": 0.3, "blinds": { "base": "venetian", "slats": 4 } }
     },
-    "light_rig_distribution": {
+    "shading_light_rig_distribution": {
         "balanced": {
             "areas": [{ "across": [-0.8, 0.8], "up": [-0.7, 0.85], "gels": ["warm", "deep_warm", "neutral", "cool", "sky", "magenta", "cyan", "pink", "blue", "green", "fire", "teal"] }],
             "sets": [

@@ -81,7 +81,7 @@ struct Point_list {
 };
 
 struct Tile {
-    metal_grid_origin first{};
+    shading_kernel_origin first{};
     std::uint32_t width{};
     std::uint32_t height{};
     Texels lattice{.x = first.x, .y = first.y};
@@ -110,7 +110,7 @@ struct Host_object {
 struct Domain {
     material_domain bounds{};
     Host_object owner{};
-    Relief_domain relief{.texel_size = bounds.placement.texel, .across = bounds.across, .down = bounds.down};
+    imaging_relief_domain relief{.texel_size = bounds.placement.texel, .across = bounds.across, .down = bounds.down};
     Texels extent{.x = bounds.width, .y = bounds.height};
     id<MTLBuffer> _Nullable continuations{};
 
@@ -129,11 +129,11 @@ struct Domain {
 
     auto at_pitch(float pitch) const -> Domain;
 
-    auto over(const Window& window) const -> Relief_domain;
+    auto over(const Window& window) const -> imaging_relief_domain;
 
-    MEANING("Texels of a map over one window that lie in another") auto inside(const Window& over, const Window& need) const -> Sample_region;
+    MEANING("Texels of a map over one window that lie in another") auto inside(const Window& over, const Window& need) const -> shading_sample_region;
 
-    auto region(const Tile& tile, std::uint32_t stride, metal_grid_origin continued = {}) const -> Material_region;
+    auto region(const Tile& tile, std::uint32_t stride, shading_kernel_origin continued = {}) const -> material_region;
 };
 
 // --- [START]
@@ -143,8 +143,8 @@ struct Environment {
 
     std::vector<material_supply> supplies;
     std::optional<std::uint32_t> cycles;
-    std::optional<Relief_sky_view> exposure;
-    std::optional<Relief_erosion> weathering;
+    std::optional<imaging_relief_sky_view> exposure;
+    std::optional<imaging_relief_erosion> weathering;
     std::optional<material_wash> wash;
     std::optional<material_grouping> grouping;
     std::optional<material_outline> outline;
@@ -171,7 +171,7 @@ struct Environment {
     auto hold(scheduling::Storing& storing) -> void;
 
 private:
-    auto known(id<MTLTexture> _Nullable relief) const -> std::vector<Material_supply>;
+    auto known(id<MTLTexture> _Nullable relief) const -> std::vector<material_supply_row>;
 };
 
 struct Placement_maps {
@@ -208,7 +208,7 @@ auto placement_bytes(const Domain& domain, const Environment& environment) -> He
 
 // --- [REGIONS]
 
-auto region_search(const Domain& domain, Region_rule rule) -> imaging_region_search;
+auto region_search(const Domain& domain, imaging_region_rule rule) -> imaging_region_search;
 
 }
 

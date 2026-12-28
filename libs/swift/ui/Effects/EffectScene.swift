@@ -24,7 +24,7 @@ internal import simd
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Surroundings: Sendable {
         public var radiance: FieldPicture
-        public var turn: metal_packed_quaternion = .zero
+        public var turn: packed_quaternion = .zero
         public var gain: SIMD3<Float> = .one
     }
 
@@ -89,8 +89,8 @@ extension EffectScene {
         )
     }
 
-    internal var environment: metal_environment {
-        var environment = metal_environment()
+    internal var environment: shading_light_environment {
+        var environment = shading_light_environment()
         (environment.turn, environment.gain) = (surroundings?.turn ?? .zero, packed_float3(surroundings?.gain ?? .one))
         return environment
     }

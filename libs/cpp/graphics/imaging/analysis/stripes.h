@@ -18,7 +18,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { stripes_most_texels = 1 << 14 };
+enum { imaging_stripes_most_texels = 1 << 14 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,7 +47,7 @@ typedef struct SUBJECT(pattern) imaging_course {
     float slack PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its distance a row can stray as it moves with the picture before it is laid again. 0 lays every frame from nothing")
         USUAL(0.3F, 0.6F);
     float interval SUPPLIED("Seconds since the frame before");
-    motion_field motion SUPPLIED("What the picture of motion holds");
+    shading_motion_field motion SUPPLIED("What the picture of motion holds");
 } imaging_course;
 
 typedef struct SUBJECT(pattern) imaging_rows {
@@ -66,7 +66,7 @@ typedef struct imaging_site {
     uint16_t key MEANING("Key of its draws, which stays with it as it moves");
 } imaging_site;
 
-typedef struct Stripes {
+typedef struct imaging_stripes {
     float spacing PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Distance between rows in pixels of the picture") USUAL(1.0F, 4096.0F);
     float pitch PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Distance between marks along a row, in spacings") USUAL(0.05F, 256.0F);
     float stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of each row along the last, in marks");
@@ -77,11 +77,11 @@ typedef struct Stripes {
     packed_float4 tone MEANING("Weights of the four lanes of the tone picture whose sum with the ground is its darkness");
     float ground MEANING("Darkness where all four are 0");
     imaging_course course;
-} Stripes;
+} imaging_stripes;
 
 static_assert(sizeof(imaging_course) == 64U && alignof(imaging_course) == 4U && __builtin_offsetof(imaging_course, motion) == 32U);
 static_assert(
-    sizeof(imaging_site) == 16U && alignof(imaging_site) == 4U && sizeof(imaging_rows) == 40U && sizeof(Stripes) == 116U && alignof(Stripes) == 4U && __builtin_offsetof(Stripes, course) == 52U);
+    sizeof(imaging_site) == 16U && alignof(imaging_site) == 4U && sizeof(imaging_rows) == 40U && sizeof(imaging_stripes) == 116U && alignof(imaging_stripes) == 4U && __builtin_offsetof(imaging_stripes, course) == 52U);
 
 #ifndef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -94,16 +94,16 @@ MEANING("Texels a side of the solved pictures takes for a spacing in pixels, mor
         "have") static inline uint32_t
 imaging_stripes_side(const uint32_t side, const float spacing, const float closest) {
     const float scaled = __builtin_ceilf(imaging_stripes_texels(closest) / spacing * STATIC_CAST(float, side));
-    const uint32_t most = side > stripes_most_texels ? side : stripes_most_texels;
+    const uint32_t most = side > imaging_stripes_most_texels ? side : imaging_stripes_most_texels;
     return scaled < 1.0F ? 1U : scaled < STATIC_CAST(float, most) ? STATIC_CAST(uint32_t, scaled) : most;
 }
 
-MEANING("Times closer than their spacing the rows crowd in the darkest places") static inline float imaging_stripes_crowded(const Stripes rows) {
+MEANING("Times closer than their spacing the rows crowd in the darkest places") static inline float imaging_stripes_crowded(const imaging_stripes rows) {
     const float closer = __builtin_powf(rows.middle, -rows.crowding.x);
     return closer < 1.0F ? 1.0F : closer > rows.reach ? rows.reach : closer;
 }
 
-[[gnu::nothrow]] size_t imaging_stripes_plan(const Stripes* _Nonnull rows, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_stripes_plan(const imaging_stripes* _Nonnull rows, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

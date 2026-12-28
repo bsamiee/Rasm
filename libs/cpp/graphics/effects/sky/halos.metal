@@ -195,7 +195,7 @@ auto turned_crystal(const effect_halo_population kind, const float2 strayed, con
 
     const uint2 pixel = grid_position();
     const uint last = output.get_width() - 1U;
-    const Summed rest = fold(Steps<grid_longest_side>(last), Summed{float3(0.0F), float3(0.0F), float3(0.0F)}, [&](const uint index, const Summed held) {
+    const Summed rest = fold(Steps<shading_grid_longest_side>(last), Summed{float3(0.0F), float3(0.0F), float3(0.0F)}, [&](const uint index, const Summed held) {
         const uint node = index + 1U;
         const float3 level = gathered(raw, node, last, source) * node_weight(node, last);
         return Summed{held.whole + level, held.lean + metal::cospi(float(node) / float(last)) * level, held.before + (node <= pixel.x ? level * (node == pixel.x ? 0.5F : 1.0F) : float3(0.0F))};

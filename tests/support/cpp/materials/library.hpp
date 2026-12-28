@@ -38,7 +38,7 @@ struct Region {
     std::uint32_t height{};
     float overlap{};
     bool tiles{};
-    metal_grid_origin first{};
+    shading_kernel_origin first{};
     std::uint32_t source_width{};
     std::uint32_t source_height{};
     std::uint32_t reduction{1U};

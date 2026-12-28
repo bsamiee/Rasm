@@ -856,7 +856,7 @@ inline auto material_fracture_network::spaced(const float scale) const -> materi
     const float2 cell = metal::floor(patch) * held;
     const int4 key(frame.homed(int2(layer, int(cell.x))), int(cell.y), pose_of_patch);
     const uint4 words = hashed(key, seed);
-    const uint name = mixed_word(words.z);
+    const uint name = shading_mixed_word(words.z);
     const float4 draw = unit_draws(words);
     const float4 pose = signed_draws(words << 16U);
     const float run_out = 1.0F - set.ligament;
@@ -1149,7 +1149,7 @@ template <typename State, typename Step>
         const float offside = away(parent.place);
         const float breadth = half_width * (1.0F - metal::sign(offside) * uneven_cut) * safe_div(1.0F, metal::length(normal * frame.density));
         const Divided<State> next =
-            cut(parent, offside, (normal + bow * run(parent.place) * along) * parent.rate, away, parent.shut, breadth, 2.0F * Piece::half_width * variance * shortness, mixed_word(words.z));
+            cut(parent, offside, (normal + bow * run(parent.place) * along) * parent.rate, away, parent.shut, breadth, 2.0F * Piece::half_width * variance * shortness, shading_mixed_word(words.z));
         const float side = next.route.side;
         const float narrowed = 0.5F * (1.0F - side * uneven_cut);
         const Piece::Block freed{piece.own.center + reached * (0.5F * Piece::half_width * (uneven_cut + side) * narrowness), words.x + uint(side > 0.0F), piece.own.share * narrowed};
@@ -1157,7 +1157,7 @@ template <typename State, typename Step>
             .own = freed,
             .loose = next.parted && !piece.joined() ? freed : piece.loose,
             .spread = piece.spread - Dual<3>::outer(reached, reached * ((1.0F - narrowed * narrowed) * narrowness * narrowness)),
-            .whole = unit_draws(uint2(mixed_word(words.y))).x > set.division || set.halvings(freed.share) < 0.5F,
+            .whole = unit_draws(uint2(shading_mixed_word(words.y))).x > set.division || set.halvings(freed.share) < 0.5F,
             .wall = next.piece.wall
         };
         return with<&Divided<State>::piece>(next, child);
@@ -1425,7 +1425,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     const auto altered = host.with<&Surface_state::surface>(walls);
     const auto grown = [&](const material_constituent mineral) { return mineral.filling(dielectric_surface(float3(1.0F), mineral.roughness), host.surface.thickness); };
     const auto laid = [&] {
-        const auto body = with<&metal_surface_properties::roughness>(phase_mixed(walls, grown(vein.body), vein.opacity), vein.body.roughness);
+        const auto body = with<&shading_surface_properties::roughness>(phase_mixed(walls, grown(vein.body), vein.opacity), vein.body.roughness);
         return altered.replaced(body, vein.share, kinds.x).replaced(grown(vein.residue), vein.margin, kinds.y);
     };
     return (vein.body.stated() ? laid() : altered)

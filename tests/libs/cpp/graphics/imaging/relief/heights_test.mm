@@ -44,7 +44,7 @@ TEST_CASE("A normal map gives back the heights it was made from, on a tile of an
         return std::array{static_cast<float>(-right / length), static_cast<float>(down / length), static_cast<float>(1.0 / length), 1.0F};
     });
     const imaging_relief relief{
-        .domain = {.texel_size = {static_cast<float>(pitch[0]), static_cast<float>(pitch[1])}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic}, .cycles = 2U
+        .domain = {.texel_size = {static_cast<float>(pitch[0]), static_cast<float>(pitch[1])}, .across = shading_texture_wrap_periodic, .down = shading_texture_wrap_periodic}, .cycles = 2U
     };
     const auto found = stage.picture(imaging_relief_plan, relief, imaging_relief_role_heights, {{.role = imaging_relief_role_normals, .object = normals}});
     const auto mean = std::ranges::fold_left(found | std::views::transform([](const auto& texel) static { return double{texel[0]}; }), 0.0, std::plus{}) / (width * height);
@@ -63,7 +63,7 @@ TEST_CASE("A mip level of normals keeps the mean slope, and states how the slope
     const auto normals = stage.target(MTLPixelFormatRGBA32Float, true);
     const auto spreads = stage.target(MTLPixelFormatRGBA32Float, true);
     stage.run(imaging_relief_plan,
-        imaging_relief{.domain = {.texel_size = {0.5F, 0.25F}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_clamp}, .channel = 1U},
+        imaging_relief{.domain = {.texel_size = {0.5F, 0.25F}, .across = shading_texture_wrap_periodic, .down = shading_texture_wrap_clamp}, .channel = 1U},
         std::array{Supplied{.role = imaging_relief_role_normal_levels, .object = normals}, Supplied{.role = imaging_relief_role_spread_levels, .object = spreads}},
         std::array{Supplied{.role = imaging_relief_role_heights, .object = ridged}});
     const auto holds = [&](id<MTLTexture> levels, const std::array<double, 4>& expected) {
@@ -78,7 +78,7 @@ TEST_CASE("A hole in a slope counts for nothing far off, and beside it normals a
     constexpr auto side = 16U;
     constexpr double rise = 0.3;
     const test::metal::Operation_stage stage{side, side};
-    const imaging_relief relief{.domain = {.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp}};
+    const imaging_relief relief{.domain = {.texel_size = {1.0F, 1.0F}, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp}};
     const auto missing = [](std::uint32_t x, std::uint32_t y) static { return x > 5U && x < 10U && y > 5U && y < 10U; };
     const auto sloped =
         stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{missing(x, y) ? std::numeric_limits<float>::quiet_NaN() : static_cast<float>(rise * x), 0.0F, 0.0F, 1.0F}; });
@@ -102,7 +102,7 @@ TEST_CASE("A hole in a slope counts for nothing far off, and beside it normals a
 TEST_CASE("A missing height takes the coarser heights there are around it, and stays missing where there are none", "[gpu][relief]") {
     with_image(8U, 1U, [](const Image& image) static {
         constexpr float none = std::numeric_limits<float>::quiet_NaN();
-        constexpr Relief_domain domain{.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp};
+        constexpr imaging_relief_domain domain{.texel_size = {1.0F, 1.0F}, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp};
         const auto row = [&](const auto& heights) {
             return checked(image.gpu.texture(MTLSizeMake(heights.size(), 1U, 1U), MTLPixelFormatR32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, std::as_bytes(std::span{heights})));
         };
@@ -133,7 +133,7 @@ TEST_CASE("Levels of an uneven field are the mean of the heights under them, a h
     });
     const auto levels = stage.target(MTLPixelFormatR32Float, true);
     stage.run(imaging_relief_plan,
-        imaging_relief{.domain = {.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp}, .channel = 1U},
+        imaging_relief{.domain = {.texel_size = {1.0F, 1.0F}, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp}, .channel = 1U},
         {.role = imaging_relief_role_levels, .object = levels},
         {{.role = imaging_relief_role_heights, .object = field}});
     const auto held = std::views::indices(count) | std::views::filter([&](std::uint32_t at) { return at != hole; }) | std::views::transform(signal) | std::ranges::to<std::vector>();
@@ -154,7 +154,7 @@ TEST_CASE("Principal curvatures of a quadric come back in order and point along 
         const double aside = v * std::cos(angle) - u * std::sin(angle);
         return std::array{static_cast<float>(-0.5 * (most * along * along + least * aside * aside)), 0.0F, 0.0F, 1.0F};
     });
-    const imaging_relief relief{.domain = {.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp}, .curvature = {.radius = 1.0F}};
+    const imaging_relief relief{.domain = {.texel_size = {1.0F, 1.0F}, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp}, .curvature = {.radius = 1.0F}};
     const auto found = stage.picture(imaging_relief_plan, relief, imaging_relief_role_curvature, {{.role = imaging_relief_role_heights, .object = quadric}})[side * side / 2U];
     CAPTURE(most, least, angle, found);
     CHECK_THAT(std::span{found}.first(2U), Catch::Matchers::RangeEquals(std::array{most, least}, test::Tolerance{1e-5}));

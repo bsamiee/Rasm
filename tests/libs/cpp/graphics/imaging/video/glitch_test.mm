@@ -31,7 +31,7 @@ using test::metal::Supplied;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-constexpr metal_scatter_parameters covering{
+constexpr shading_scatter_settings covering{
     .density = 1.0F,
     .size = 1.0F,
     .gain = 1.0F,
@@ -45,16 +45,16 @@ constexpr metal_scatter_parameters covering{
     .layers = 1U
 };
 
-constexpr Glitch intact{
+constexpr imaging_glitch_settings intact{
     .blocks = covering,
     .heading = {1.0F, 0.0F},
     .follow = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
     .light = {.rgb = {.x = 0.25F, .y = 0.625F, .z = 0.125F}},
     .aspect = 1.0F,
-    .wrap = metal_wrap_mode_code_clamp
+    .wrap = shading_texture_wrap_clamp
 };
 
-constexpr metal_pixel_encoding codes{.encoding = {.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_srgb}, .alpha = metal_pixel_alpha_premultiplied};
+constexpr shading_color_pixel codes{.encoding = {.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_srgb}, .alpha = shading_color_alpha_premultiplied};
 
 auto places(std::uint32_t x, std::uint32_t y) -> std::array<float, 4> { return {static_cast<float>(x), static_cast<float>(y), 0.0F, 1.0F}; }
 
@@ -115,7 +115,7 @@ TEST_CASE("Damage bends color where a picture puts its blocks, and leaves luma a
             .field = 1U,
             .lane = field_lane_x,
             .reach = field_reach_element,
-            .offset = offsetof(Glitch, blocks) + offsetof(metal_scatter_parameters, density),
+            .offset = offsetof(imaging_glitch_settings, blocks) + offsetof(shading_scatter_settings, density),
             .lanes = 1U,
             .scalar = parameter_scalar_float32
         };

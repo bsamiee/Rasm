@@ -39,8 +39,8 @@ typedef struct SUBJECT(light) simulation_particle_sight {
     simulation_domain domain;
     shading_camera_view view MEANING("Camera as the shutter closes");
     shading_camera_view opened MEANING("Camera as the shutter opens, that of the close where it stands still. Particles at rest then streak as it moves");
-    metal_distant_light sun;
-    metal_dome_light dome;
+    shading_distant_light sun;
+    shading_dome_light dome;
     packed_float3 up MEANING("Direction in the scene the upper light comes from. All zeros for its second axis");
     effect_froxels froxels MEANING("How the slices of the volumes around the particles are cut");
     float shutter PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time the picture is exposed, which draws a moving particle as a streak") USUAL(0.0F, 0.04F);

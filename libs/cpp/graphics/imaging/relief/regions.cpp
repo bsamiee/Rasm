@@ -51,7 +51,7 @@ namespace {
 auto accepted(const imaging_region_search& asked, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr auto longest = double{std::numeric_limits<std::int16_t>::max()};
     const bool measures = includes(request.wanted, imaging_region_role_distances);
-    return every(sized(request, measures ? longest : double{relief_side}),
+    return every(sized(request, measures ? longest : double{imaging_relief_side}),
         within_limits(asked),
         measures ? within("rule.low", asked.rule.low, least_normal, 1.0) : std::expected<void, scheduling_refusal>{},
         supplies(request, imaging_region_role_positions, "positions", asked.continuations > 0U));
@@ -82,12 +82,12 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
     auto rule = asked.rule;
     rule.capacity = std::min(texels + 1U, rule.capacity > 0U ? rule.capacity : texels / texels_a_region + 2U);
     const auto sides = std::max(width, height);
-    const auto lines = rule.diagonal != 0U ? std::uint32_t{region_seam_lines} : straight_lines;
-    const bool repeats = asked.domain.across == metal_wrap_mode_code_periodic || asked.domain.down == metal_wrap_mode_code_periodic;
+    const auto lines = rule.diagonal != 0U ? std::uint32_t{imaging_region_seam_lines} : straight_lines;
+    const bool repeats = asked.domain.across == shading_texture_wrap_periodic || asked.domain.down == shading_texture_wrap_periodic;
     const auto held = [&](imaging_region_role role, const scheduling_resource& content, Resource made) { return plan.holds(role) ? plan.required(role, content) : made; };
     const auto scratch = [&](bool holds, std::uint64_t words, bool zeroed = false) { return holds ? plan.scratch(buffer(words * sizeof(std::uint32_t), zeroed)) : Resource::none; };
 
-    const auto shaped = buffer(rule.capacity * sizeof(Region));
+    const auto shaped = buffer(rule.capacity * sizeof(imaging_region));
     const auto picture = plan.required(imaging_region_role_values, plan.picture(scheduling_format_any));
     const auto values = texture(0U, picture);
     const auto elements = texture(1U, plan.supplied(imaging_region_role_elements));
@@ -101,10 +101,10 @@ auto searched(const imaging_region_search& asked, const scheduling_request& requ
     const auto charts = texture(4U, lies.numbers);
     const auto positions = texture(5U, lies.positions);
     const bool meshed = lies.positions != Resource::none;
-    const auto pieces = scratch(true, std::uint64_t{rule.capacity} * region_piece_words);
-    const auto links = scratch(repeats, std::uint64_t{sides} * lines * region_link_words);
-    const auto middles = scratch(meshed, std::uint64_t{rule.capacity} * region_middle_sums * 2U, true);
-    const auto spreads = scratch(true, std::uint64_t{rule.capacity} * region_spread_sums * 2U, true);
+    const auto pieces = scratch(true, std::uint64_t{rule.capacity} * imaging_region_piece_words);
+    const auto links = scratch(repeats, std::uint64_t{sides} * lines * imaging_region_link_words);
+    const auto middles = scratch(meshed, std::uint64_t{rule.capacity} * imaging_region_middle_sums * 2U, true);
+    const auto spreads = scratch(true, std::uint64_t{rule.capacity} * imaging_region_spread_sums * 2U, true);
     const Reads search{.records = {Record{rule}, Record{asked.domain}}};
     const auto ruled = [&](const scheduling_pass& pass, scheduling_access access, std::initializer_list<scheduling_argument> others) {
         std::vector arguments{values, elements, texture(2U, labels, access), texture(3U, lies.coverage), charts};

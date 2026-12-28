@@ -40,11 +40,11 @@ internal import simd
         public let peak: SIMD2<Float>
 
         fileprivate init(_ columns: ArraySlice<SIMD4<Float>>) {
-            func column(_ column: Measured_column) -> SIMD4<Float> { columns[columns.startIndex + Int(column.rawValue)] }
-            (mean, deviation, least, greatest) = (column(.measured_column_mean), column(.measured_column_deviation), column(.measured_column_least), column(.measured_column_greatest))
-            let amount = column(.measured_column_amount)
+            func column(_ column: imaging_measured_column) -> SIMD4<Float> { columns[columns.startIndex + Int(column.rawValue)] }
+            (mean, deviation, least, greatest) = (column(.imaging_measured_column_mean), column(.imaging_measured_column_deviation), column(.imaging_measured_column_least), column(.imaging_measured_column_greatest))
+            let amount = column(.imaging_measured_column_amount)
             (weight, count, share, coverage) = (amount.x, amount.y, amount.z, amount.w)
-            (place, spread, peak) = (column(.measured_column_place).lowHalf, column(.measured_column_place).highHalf, column(.measured_column_peak).lowHalf)
+            (place, spread, peak) = (column(.imaging_measured_column_place).lowHalf, column(.imaging_measured_column_place).highHalf, column(.imaging_measured_column_peak).lowHalf)
         }
     }
 
@@ -60,7 +60,7 @@ internal import simd
         fileprivate init(_ held: Held, to asked: PictureMeasurement) {
             let texels = held.tables.mapValues(ImageGPU.texels)
             func table(_ role: imaging_measurement_role) -> [SIMD4<Float>] { texels[role] ?? [] }
-            func rows(_ role: imaging_measurement_role) -> [Reading] { table(role).chunks(ofCount: Int(measured_columns)).map(Reading.init) }
+            func rows(_ role: imaging_measurement_role) -> [Reading] { table(role).chunks(ofCount: Int(imaging_measured_columns)).map(Reading.init) }
             let colors = table(.palette)
             let half = colors.count / 2
             (readings, followed, ranks, tones, patches) = (rows(.readings), rows(.followed), table(.ranks), table(.tones), table(.patches))
@@ -78,7 +78,7 @@ internal import simd
         let tallies: (any MTLBuffer)?
 
         init(_ asked: PictureMeasurement, on device: any MTLDevice) throws(RenderingError) {
-            let rows = SIMD2(Int(measured_columns), asked.rows.count)
+            let rows = SIMD2(Int(imaging_measured_columns), asked.rows.count)
             let sizes: [imaging_measurement_role: SIMD2<Int>?] = [
                 .readings: rows, .followed: asked.followed.map { _ in rows }, .ranks: asked.ranks.map { ranks in SIMD2(ranks.shares.count, 1) },
                 .palette: asked.palette.map { palette in SIMD2(Int(palette.count), 2) }, .tones: asked.tiles.map { tiles in SIMD2(Int(tiles.columns), Int(tiles.rows)) },
@@ -99,23 +99,23 @@ internal import simd
     }
 
     private struct Parts {
-        var followed = Imaging_followed()
+        var followed = imaging_followed()
         var palette = imaging_palette()
         var tiles = imaging_tiles()
         var patches = imaging_patches()
         var sum = imaging_running_sum()
     }
 
-    public var rows: [Imaging_measured]
+    public var rows: [imaging_measured]
     public var isSingleColumn = false
-    public var followed: Imaging_followed? = nil
+    public var followed: imaging_followed? = nil
     public var ranks: Ranks? = nil
     public var palette: imaging_palette? = nil
     public var scopes: [Scope] = []
     public var tiles: imaging_tiles? = nil
     public var patches: imaging_patches? = nil
     public var sum: imaging_running_sum? = nil
-    public var alignment: metal_packed_float3x2 = .init()
+    public var alignment: packed_float3x2 = .init()
     public var samples: UInt32 = 0
     public var part: imaging_part = .init()
 
@@ -193,11 +193,11 @@ internal import simd
 
 extension RasterRevision {
     public func answers(
-        longestSide: Int? = nil, using renderer: Renderer, to question: (Imaging_measured) throws(RenderingError) -> PictureMeasurement
+        longestSide: Int? = nil, using renderer: Renderer, to question: (imaging_measured) throws(RenderingError) -> PictureMeasurement
     ) async throws(RenderingError) -> PictureMeasurement.Answers {
         let color = PixelContract(keeping: layout)
         let texture = try await renderer.imageContext(color: color).picture(of: self, longestSide: longestSide).texture
-        var pixels = Imaging_measured(.channels, light: color.drawableColorSpace.gamut.luminanceWeights)
+        var pixels = imaging_measured(.channels, light: color.drawableColorSpace.gamut.luminanceWeights)
         pixels.coverage = 1
         return try await question(pixels).answers(of: texture, using: renderer)
     }
@@ -208,35 +208,35 @@ extension imaging_measures {
     public static let levels = Self(x: .light, y: .peak, z: .least, w: .spread)
 }
 
-extension Imaging_measured {
-    public init(_ measures: imaging_measures, light: SIMD3<Float> = Gamut.sRGB.luminanceWeights, alpha: metal_pixel_alpha = .premultiplied) {
+extension imaging_measured {
+    public init(_ measures: imaging_measures, light: SIMD3<Float> = Gamut.sRGB.luminanceWeights, alpha: shading_color_alpha = .premultiplied) {
         self.init()
-        (self.measures, self.light, self.alpha) = (measures, Light_weights(light), alpha)
+        (self.measures, self.light, self.alpha) = (measures, imaging_light_weights(light), alpha)
     }
 }
 
 extension imaging_scope {
-    public static func histogram(of pixels: Imaging_measured, bins: Int, perStop: Float, from start: Float = 1, toe: Float = 1) -> Self {
+    public static func histogram(of pixels: imaging_measured, bins: Int, perStop: Float, from start: Float = 1, toe: Float = 1) -> Self {
         Self(
             kind: .histogram, columns: UInt32(bins), rows: 1, planes: UInt32(imaging_scope_planes), levels: .init(stops: 1, start: start, bins: perStop, toe: toe), to_plane: .init(), seed: 0,
             pixels: pixels)
     }
 
-    public static func waveform(of pixels: Imaging_measured, size: SIMD2<Int>) -> Self {
+    public static func waveform(of pixels: imaging_measured, size: SIMD2<Int>) -> Self {
         Self(
             kind: .waveform, columns: UInt32(size.x), rows: UInt32(size.y), planes: UInt32(imaging_scope_planes), levels: .init(stops: 0, start: 0, bins: Float(size.y), toe: 0), to_plane: .init(),
             seed: 0, pixels: pixels)
     }
 
-    public static func vectorscope(of pixels: Imaging_measured, size: SIMD2<Int>, toYPbPr transform: metal_packed_float4x4, magnification: Float) -> Self {
+    public static func vectorscope(of pixels: imaging_measured, size: SIMD2<Int>, toYPbPr transform: packed_float4x4, magnification: Float) -> Self {
         plane(of: pixels, size: size, placing: transform, by: simd_float4x4(.zero, SIMD4(magnification, 0, 0, 0), SIMD4(0, magnification, 0, 0), SIMD4(0.5, 0.5, 0, 1)))
     }
 
-    public static func chromaticity(of pixels: Imaging_measured, size: SIMD2<Int>, toXYZ transform: metal_packed_float4x4) -> Self {
+    public static func chromaticity(of pixels: imaging_measured, size: SIMD2<Int>, toXYZ transform: packed_float4x4) -> Self {
         plane(of: pixels, size: size, placing: transform, by: simd_float4x4(SIMD4(1, 0, 0, 1), SIMD4(0, 1, 0, 1), SIMD4(0, 0, 0, 1), .zero))
     }
 
-    private static func plane(of pixels: Imaging_measured, size: SIMD2<Int>, placing color: metal_packed_float4x4, by place: simd_float4x4) -> Self {
+    private static func plane(of pixels: imaging_measured, size: SIMD2<Int>, placing color: packed_float4x4, by place: simd_float4x4) -> Self {
         let columns = (place * simd_float4x4(color.rows.0, color.rows.1, color.rows.2, color.rows.3)).columns
         return Self(
             kind: .plane, columns: UInt32(size.x), rows: UInt32(size.y), planes: 1, levels: .init(), to_plane: .init(rows: (columns.0, columns.1, columns.2, columns.3)), seed: 0, pixels: pixels)

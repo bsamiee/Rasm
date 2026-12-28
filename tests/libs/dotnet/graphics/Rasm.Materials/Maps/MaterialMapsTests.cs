@@ -25,7 +25,7 @@ public sealed class MaterialMapsTests {
     public void AuthoredAnisotropyAndTangentReturnFromTheirSlopeMoment(float anisotropy, double degrees) {
         RoughnessLobe lobe = (material_texel.Unformed.surface with {
             coat_roughness = 0.25f,
-            coat_anisotropy = metal_surface_properties.SlopeMoment(anisotropy, UnitsNet.Angle.FromDegrees(degrees)),
+            coat_anisotropy = shading_surface_properties.SlopeMoment(anisotropy, UnitsNet.Angle.FromDegrees(degrees)),
         }).CoatLobe;
 
         Expect.Close([0.25f, anisotropy], [lobe.Roughness, lobe.Anisotropy], 1e-5f);
@@ -35,7 +35,7 @@ public sealed class MaterialMapsTests {
 
     [Fact]
     public void PicturesOfAColorBecomeLinearWhereMeasuredPropertiesKeepTheirSamples() {
-        metal_surface_properties surface = MaterialMaps.Of(MaterialValues.Empty, [
+        shading_surface_properties surface = MaterialMaps.Of(MaterialValues.Empty, [
             PropertyPlane.Of(MaterialProperty.Base, Photograph(new(new Vector3(0.5f), 0.25f))), PropertyPlane.Of(MaterialProperty.SpecularRoughness, Photograph(new(0.5f))),
         ]).ThrowIfFail().Values.Texel.surface;
 

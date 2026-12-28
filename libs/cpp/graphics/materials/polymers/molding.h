@@ -113,10 +113,10 @@ struct Melt_front {
 
 // --- [FILLING]
 
-[[gnu::always_inline]] static inline auto dulled(const metal_surface_properties surface, const float added, const float share = 1.0F, const float kept = 1.0F) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto dulled(const shading_surface_properties surface, const float added, const float share = 1.0F, const float kept = 1.0F) -> shading_surface_properties {
     const float bare = share * (1.0F - surface.coat.a);
     const auto rougher = [&](const float own, const float part) { return mixed_roughness(own, metal::min(own * kept + added, 1.0F), part); };
-    return with<&metal_surface_properties::roughness, &metal_surface_properties::haze_roughness, &metal_surface_properties::coat_roughness>(
+    return with<&shading_surface_properties::roughness, &shading_surface_properties::haze_roughness, &shading_surface_properties::coat_roughness>(
         surface, rougher(surface.roughness, bare), rougher(surface.haze_roughness, bare), rougher(surface.coat_roughness, share * surface.coat.a));
 }
 
@@ -174,7 +174,7 @@ struct Melt_front {
     };
     const auto welded = [&](const Surface_state so, const Dual<2> line) __attribute__((always_inline)) {
         const float lost = weld_loss * line.value;
-        const auto turned = with<&metal_surface_properties::conductor>(so.surface, float4(so.surface.conductor.rgb, so.surface.conductor.a * (1.0F - lost)));
+        const auto turned = with<&shading_surface_properties::conductor>(so.surface, float4(so.surface.conductor.rgb, so.surface.conductor.a * (1.0F - lost)));
         return so.with<&Surface_state::surface, &Surface_state::flakes>(dulled(turned, 0.25F * weld_loss, line.value), so.flakes.thinned(1.0F - lost)).raised(line * -weld_depth);
     };
     const auto joined = [&](const Surface_state so) __attribute__((always_inline)) {
@@ -214,7 +214,7 @@ struct Melt_front {
             const Dual<2> tooth = part.raggedness > 0.0F ? 1.0F + wave(0.5F * part.radius, 16U + index) * (0.5F * part.raggedness) : Dual<2>(1.0F);
             const float strained = mound(max(beyond, 0.0F), part.halo, pixel).value;
             const auto pale = turbid(dulled(face.surface, part.dulling, strained), part.scattering * strained + part.raggedness * round.value);
-            return face.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(pale, pale.opacity * (1.0F - part.opening * round.value)))
+            return face.with<&Surface_state::surface>(with<&shading_surface_properties::opacity>(pale, pale.opacity * (1.0F - part.opening * round.value)))
                 .raised(round * tooth * part.step + mound(beyond, part.clearance, pixel) * part.fin);
         };
         const Surface_state flowed = part.opening * part.radius * weld_width > 0.0F && filling.poured() ? trailed() : so;

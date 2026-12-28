@@ -6,13 +6,13 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Relief_sky_view {
+typedef struct imaging_relief_sky_view {
     float radius PARAMETER(parameter_unit_meter, 0.0F, 1.0e6F, "Distance within which relief shades a point") USUAL(0.001F, 0.1F);
-    uint32_t slices PARAMETER(parameter_unit_one, 0, relief_slices, "Directions the horizon is traced along, 0 for the usual count") USUAL(4, 12);
-    uint32_t steps PARAMETER(parameter_unit_one, 0, relief_steps, "Samples along each direction, 0 for the usual count") USUAL(6, 16);
-} Relief_sky_view;
+    uint32_t slices PARAMETER(parameter_unit_one, 0, imaging_relief_slices, "Directions the horizon is traced along, 0 for the usual count") USUAL(4, 12);
+    uint32_t steps PARAMETER(parameter_unit_one, 0, imaging_relief_steps, "Samples along each direction, 0 for the usual count") USUAL(6, 16);
+} imaging_relief_sky_view;
 
-static_assert(sizeof(Relief_sky_view) == 12U && alignof(Relief_sky_view) == 4U);
+static_assert(sizeof(imaging_relief_sky_view) == 12U && alignof(imaging_relief_sky_view) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -22,7 +22,7 @@ static_assert(sizeof(Relief_sky_view) == 12U && alignof(Relief_sky_view) == 4U);
 
 MEANING("Mean direction of the open sky, right, down and outward, then the share of its light that arrives") template <typename Horizon>
 static inline auto sky_view(const float2 slope, const uint slices, const Horizon horizon) -> float4 {
-    const Steps<relief_slices> steps(slices > 0U ? slices : uint(relief_directions));
+    const Steps<imaging_relief_slices> steps(slices > 0U ? slices : uint(imaging_relief_directions));
     const metal::float2x3 found = fold(steps, metal::float2x3(0.0F), [&](const uint slice, const metal::float2x3 held) {
         const float2 along = bearing(M_PI_F * (float(slice) + 0.5F) / float(steps.count));
         const float2 tangent = metal::dot(slope, along) * float2(1.0F, -1.0F);
@@ -65,13 +65,13 @@ static inline auto steepest_rise(const Steps<Most> steps, const float least, con
 }
 
 template <typename Sampled>
-static inline auto horizon_slope(const Sampled sampled, const float2 texel_size, const Relief_sky_view settings, const float height, const float2 along, const float tangent) -> float {
+static inline auto horizon_slope(const Sampled sampled, const float2 texel_size, const imaging_relief_sky_view settings, const float height, const float2 along, const float tangent) -> float {
     const float2 direction = safe_div(along, texel_size);
     const float density = metal::length(direction);
     const float2 ray = safe_div(direction, float2(density));
-    const float reach = metal::min(settings.radius * density, float(relief_side));
-    const uint samples = settings.steps > 0U ? metal::max(settings.steps, 2U) : uint(relief_directions);
-    const Steps<relief_steps> steps(reach >= 1.0F ? samples : 0U);
+    const float reach = metal::min(settings.radius * density, float(imaging_relief_side));
+    const uint samples = settings.steps > 0U ? metal::max(settings.steps, 2U) : uint(imaging_relief_directions);
+    const Steps<imaging_relief_steps> steps(reach >= 1.0F ? samples : 0U);
     const float pace = metal::log2(metal::max(reach, 1.0F)) / float(metal::max(steps.count, 2U) - 1U);
     const float breadth = metal::log2(metal::max(M_LN2_F * pace, FLT_MIN));
     const auto way = [&](const float step) { return float2(metal::fast::exp2(step * pace), metal::fma(step, pace, breadth)); };

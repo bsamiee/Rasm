@@ -49,7 +49,7 @@ inline auto facing_plane(const float3 normal, const uint axis) -> metal::float3x
 [[kernel]] void viewport_textured(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const viewport::Surface_textures given,
     const metal::texture2d<float, metal::access::sample> levels [[texture(5)]],
-    const metal_table_texture table [[texture(6)]],
+    const shading_texture_table table [[texture(6)]],
     const metal::texture2d<float, metal::access::read> under [[texture(7)]],
     const constant viewport_texture& settings [[buffer(0)]],
     constant viewport_texture_start* const starts [[buffer(1)]]) {
@@ -131,7 +131,7 @@ inline auto facing_plane(const float3 normal, const uint axis) -> metal::float3x
         const float seen = view.distance(middle) * (1.0F - board.bias) <= surface ? 1.0F : board.hidden;
         const float side = metal::dot(board.plane.normal(), view.ray(here).direction) < 0.0F ? 1.0F : board.back;
         const float share = board.opacity * seen * side * inside.x * inside.y;
-        const float4 color = anisotropic(picture, (at - float2(0.0F, size.y)) * texels, metal::float2x2(steps[0] * texels, steps[1] * texels), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
+        const float4 color = anisotropic(picture, (at - float2(0.0F, size.y)) * texels, metal::float2x2(steps[0] * texels, steps[1] * texels), shading_texture_wrap_clamp, shading_texture_wrap_clamp);
         return source_over(behind, share * color);
     };
     const bool met = present(middle) && view.distance(middle) > 0.0F && metal::all(inside > 0.0F);

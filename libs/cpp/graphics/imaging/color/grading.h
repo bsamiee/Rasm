@@ -20,34 +20,34 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) Grading_style_code : uint32_t { grading_style_code_log, grading_style_code_linear, grading_style_code_video } Grading_style_code;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_grading_style : uint32_t { imaging_grading_style_log, imaging_grading_style_linear, imaging_grading_style_video } imaging_grading_style;
 
-typedef enum __attribute__((enum_extensibility(closed))) Zone_curve_code : uint32_t {
-    zone_curve_code_forward,
-    zone_curve_code_inverse MEANING("Takes a level back to the place the curve gives it"),
-    zone_curve_code_tailed MEANING("The same, with a quadratic from a place on")
-} Zone_curve_code;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_zone_curve : uint32_t {
+    imaging_zone_curve_forward,
+    imaging_zone_curve_inverse MEANING("Takes a level back to the place the curve gives it"),
+    imaging_zone_curve_tailed MEANING("The same, with a quadratic from a place on")
+} imaging_zone_curve;
 
-typedef enum __attribute__((enum_extensibility(closed))) Hue_curve_kind_code : uint32_t {
-    hue_curve_kind_code_hue_hue,
-    hue_curve_kind_code_hue_sat,
-    hue_curve_kind_code_hue_lum,
-    hue_curve_kind_code_lum_sat,
-    hue_curve_kind_code_sat_sat,
-    hue_curve_kind_code_lum_lum,
-    hue_curve_kind_code_sat_lum,
-    hue_curve_kind_code_hue_fx
-} Hue_curve_kind_code;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_hue_curve_kind : uint32_t {
+    imaging_hue_curve_kind_hue_hue,
+    imaging_hue_curve_kind_hue_sat,
+    imaging_hue_curve_kind_hue_lum,
+    imaging_hue_curve_kind_lum_sat,
+    imaging_hue_curve_kind_sat_sat,
+    imaging_hue_curve_kind_lum_lum,
+    imaging_hue_curve_kind_sat_lum,
+    imaging_hue_curve_kind_hue_fx
+} imaging_hue_curve_kind;
 
-typedef struct SUBJECT(color) Grading_style_parameters {
+typedef struct SUBJECT(color) imaging_grading_settings {
     float saturation_scale PARAMETER(parameter_unit_one, 1e-3F, 16.0F, "Factor that brings a saturated color of the style to a saturation of about 1") USUAL(1.0F, 4.0F);
-    Grading_style_code style MEANING("Numbers the picture holds");
-    Log_curve_parameters encoding MEANING("Curve from light to the stops a grade of light works in, unused by the other styles");
+    imaging_grading_style style MEANING("Numbers the picture holds");
+    shading_log_curve encoding MEANING("Curve from light to the stops a grade of light works in, unused by the other styles");
 
 #ifdef __METAL_VERSION__
     template <bool Inverse>
     auto applied(const float3 color) const -> float3 {
-        return style == grading_style_code_linear ? encoding(color, Inverse) : color;
+        return style == imaging_grading_style_linear ? encoding(color, Inverse) : color;
     }
 
     auto to_hsy(const float3 rgb, const float3 weights) const -> float3 {
@@ -66,7 +66,7 @@ typedef struct SUBJECT(color) Grading_style_parameters {
 
 private:
     auto hsy_saturation(const float3 rgb, const float luma) const -> float {
-        return saturation_scale * (style == grading_style_code_linear ? Relative_colorfulness::of(rgb, luma) : colorfulness(rgb - luma));
+        return saturation_scale * (style == imaging_grading_style_linear ? Relative_colorfulness::of(rgb, luma) : colorfulness(rgb - luma));
     }
 
     auto hsy_gain(const float3 hsy, const float3 chroma) const -> float {
@@ -92,32 +92,32 @@ private:
             const float gain = a == 0.0F ? (b > 0.0F ? c / b : INFINITY) : b >= 0.0F ? 2.0F * c / (b + discriminant) : (discriminant - b) / (2.0F * a);
             return blend == 1.0F ? metal::min(gain, 50.0F) : gain;
         };
-        return saturation <= 0.0F || distance == 0.0F ? 0.0F : style != grading_style_code_linear ? saturation / distance : blend > 0.0F ? linear() : saturation / dark;
+        return saturation <= 0.0F || distance == 0.0F ? 0.0F : style != imaging_grading_style_linear ? saturation / distance : blend > 0.0F ? linear() : saturation / dark;
     }
 #endif
-} Grading_style_parameters;
+} imaging_grading_settings;
 
-typedef struct Imaging_exposure {
+typedef struct imaging_exposure_stops {
     packed_float3 stops MEANING("Stops of light added to red, green and blue");
-} Imaging_exposure;
+} imaging_exposure_stops;
 
-typedef struct Imaging_transfer {
+typedef struct imaging_transfer {
     shading_transfer curve;
     uint32_t inverted MEANING("1 turns codes into light, 0 light into codes");
-} Imaging_transfer;
+} imaging_transfer;
 
-typedef struct Affine_parameters {
-    metal_packed_float4x4 matrix;
-} Affine_parameters;
+typedef struct imaging_affine {
+    packed_float4x4 matrix;
+} imaging_affine;
 
-typedef struct Range_parameters {
+typedef struct imaging_range {
     float gain PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Factor on each channel") USUAL(0.0F, 2.0F);
     float offset PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Level added after it") USUAL(-1.0F, 1.0F);
     float low PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Lowest level the result keeps") USUAL(0.0F, 1.0F);
     float high PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Highest level the result keeps") USUAL(0.0F, 1.0F);
-} Range_parameters;
+} imaging_range;
 
-typedef struct Cdl_parameters {
+typedef struct imaging_cdl {
     uint32_t forward;
     uint32_t clamps;
     packed_float3 slope PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on each channel") USUAL(0.5F, 2.0F);
@@ -125,9 +125,9 @@ typedef struct Cdl_parameters {
     packed_float3 power PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Power on each channel after the offset") USUAL(0.5F, 2.0F);
     float saturation PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the distance of a color from its gray") USUAL(0.0F, 2.0F);
     packed_float3 luma;
-} Cdl_parameters;
+} imaging_cdl;
 
-typedef struct Primary_parameters {
+typedef struct imaging_primary {
     packed_float3 offset PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Level added to each channel") USUAL(-0.25F, 0.25F);
     float anchor PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Level the scale turns about") USUAL(0.0F, 1.0F);
     packed_float3 scale PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the distance of each channel from the anchor") USUAL(0.5F, 2.0F);
@@ -141,7 +141,7 @@ typedef struct Primary_parameters {
     float clamp_white PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Highest level the result keeps") USUAL(0.0F, 1.0F);
     packed_float3 lift PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Light added to black, which fades out toward 1") USUAL(-0.5F, 0.5F);
     float preserve_hue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hue a power on each channel keeps");
-} Primary_parameters;
+} imaging_primary;
 
 typedef struct SUBJECT(color) imaging_tone_zone {
     float red PARAMETER(parameter_unit_one, 0.01F, 1.99F, "Light of the zone in red, darker below 1 and brighter above") USUAL(0.5F, 1.5F);
@@ -163,53 +163,53 @@ typedef struct SUBJECT(color) imaging_tone_zones {
 
 enum { imaging_tone_table_width = 8, imaging_tone_table_rows = 24 };
 
-typedef struct Tone_parameters {
-    metal_table_texture zones MEANING("Curves of the zones, as imaging_tone_zones_table writes them");
-    Grading_style_parameters style;
+typedef struct imaging_tone {
+    shading_texture_table zones MEANING("Curves of the zones, as imaging_tone_zones_table writes them");
+    imaging_grading_settings style;
     uint32_t zone_count;
-} Tone_parameters;
+} imaging_tone;
 
-typedef struct Rgb_curve_parameters {
-    metal_table_texture curves;
-    Grading_style_parameters style;
+typedef struct imaging_rgb_curve {
+    shading_texture_table curves;
+    imaging_grading_settings style;
     float preserve_hue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hue the curves of the channels keep");
-} Rgb_curve_parameters;
+} imaging_rgb_curve;
 
-typedef struct Hue_curve_parameters {
-    metal_table_texture curves;
-    Grading_style_parameters style;
+typedef struct imaging_hue_curve {
+    shading_texture_table curves;
+    imaging_grading_settings style;
     packed_float3 luminance;
-} Hue_curve_parameters;
+} imaging_hue_curve;
 
-typedef enum __attribute__((enum_extensibility(closed))) Imaging_hue_space : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_hue_space : uint32_t {
     imaging_hue_space_hexagonal MEANING("The hexagon of red, green and blue at constant luminance, as OpenColorIO grades hue"),
     imaging_hue_space_perceived MEANING("Oklab, where a hue stays itself as chroma rises")
-} Imaging_hue_space;
+} imaging_hue_space;
 
-typedef enum __attribute__((enum_extensibility(closed))) Imaging_selective_view : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_selective_view : uint32_t {
     imaging_selective_view_graded,
     imaging_selective_view_isolated MEANING("The selection in color and the rest in gray"),
     imaging_selective_view_matte MEANING("The selection alone, as light")
-} Imaging_selective_view;
+} imaging_selective_view;
 
-typedef struct SUBJECT(color) Imaging_selective_grade {
+typedef struct SUBJECT(color) imaging_selective_grade {
     packed_float4 tint MEANING("Light the selection is mixed toward, its share in the last channel");
     float turn MEANING("Turns the hue moves");
     float chroma PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Factor on chroma") USUAL(0.0F, 2.0F);
     float density PARAMETER(parameter_unit_one, -1.0F, 8.0F, "Dye added to the color's own, 1 for twice as much and -1 for none. A gray holds no dye and stays") USUAL(-1.0F, 2.0F);
     float stops MEANING("Stops the light moves");
-    Imaging_hue_space space MEANING("Where the hue turns and the chroma grows");
-    Imaging_selective_view shown;
+    imaging_hue_space space MEANING("Where the hue turns and the chroma grows");
+    imaging_selective_view shown;
     uint32_t fields MEANING("1 where the chain of a selection follows this record, with the handles of its pictures. A picture without a slot is the color this step finds. 0 grades everything");
     imaging_canvas canvas MEANING("Lengths and time those fields are read in");
-    Light_weights light;
-    Grading_style_parameters style MEANING("How the picture is encoded, which the hexagonal space measures saturation by");
+    imaging_light_weights light;
+    imaging_grading_settings style MEANING("How the picture is encoded, which the hexagonal space measures saturation by");
     float outside PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the selection left out of it. A field this follows selects as well, by the picture before the first step");
-} Imaging_selective_grade;
+} imaging_selective_grade;
 
-typedef enum __attribute__((enum_extensibility(closed))) Imaging_color_moves_limit : uint32_t { imaging_color_moves_limit_rows = 16U, imaging_color_moves_limit_steps = 32U } Imaging_color_moves_limit;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_color_moves_limit : uint32_t { imaging_color_moves_limit_rows = 16U, imaging_color_moves_limit_steps = 32U } imaging_color_moves_limit;
 
-typedef struct Imaging_color_move {
+typedef struct imaging_color_move {
     packed_float3 from MEANING("Oklab color that moves");
     packed_float3 to MEANING("Oklab color it becomes. The same color as before holds it and what lies around it");
     packed_float3 reach MEANING("Oklab distance at which the change has faded, in lightness, in chroma and across hue. Infinity takes all of an axis along");
@@ -223,36 +223,36 @@ typedef struct Imaging_color_move {
         return left * left * left;
     }
 #endif
-} Imaging_color_move;
+} imaging_color_move;
 
-typedef struct SUBJECT(color) Imaging_color_moves {
+typedef struct SUBJECT(color) imaging_color_moves {
     uint32_t count
         MEANING("Moves that follow, each applied to what the ones before it left. Two colors never change places. Where a reach is far shorter than its way, a color stops short of its goal");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the change");
-} Imaging_color_moves;
+} imaging_color_moves;
 
-typedef struct Ink_change {
+typedef struct imaging_ink_change {
     packed_float3 ink PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Density of cyan, magenta and yellow added, where 1 passes a tenth of the light and a negative value takes ink away")
         USUAL(-1.0F, 1.0F);
     float black PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Density added to every channel") USUAL(-1.0F, 1.0F);
-} Ink_change;
+} imaging_ink_change;
 
-typedef struct SUBJECT(color) Selective_color_parameters {
-    metal_table_texture families MEANING("Density each channel gains by hue, black included, as three periodic curves laid out like those of Hue_curve_parameters. 0 is magenta, 1/6 is red. A slope "
+typedef struct SUBJECT(color) imaging_selective_color {
+    shading_texture_table families MEANING("Density each channel gains by hue, black included, as three periodic curves laid out like those of imaging_hue_curve. 0 is magenta, 1/6 is red. A slope "
                                          "of 0 at each family holds its "
                                          "ink. None changes neutrals alone");
-    Ink_change whites;
-    Ink_change neutrals;
-    Ink_change blacks;
+    imaging_ink_change whites;
+    imaging_ink_change neutrals;
+    imaging_ink_change blacks;
     packed_float3 luminance MEANING("Share of each channel in luminance");
     float middle PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Light the neutral family is centered on") USUAL(0.1F, 0.3F);
     float reach PARAMETER(parameter_unit_stop, 0x1p-126F, __FLT_MAX__, "Stops from the middle to full white or black") USUAL(1.0F, 8.0F);
     packed_float3 response MEANING("Share of each channel in a black-and-white picture, from the film's sensitivity behind its filter");
     float monochrome PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of black and white, 0 keeps the color");
     float relative PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a change that scales with the ink a color already holds, 0 adds the same density everywhere");
-} Selective_color_parameters;
+} imaging_selective_color;
 
-typedef struct Wheels_parameters {
+typedef struct imaging_wheels {
     packed_float3 global PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on all light, in each channel") USUAL(0.0F, 2.0F);
     packed_float3 shadows PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the shadows") USUAL(0.0F, 2.0F);
     packed_float3 midtones PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the midtones") USUAL(0.0F, 2.0F);
@@ -262,40 +262,40 @@ typedef struct Wheels_parameters {
     float highlights_end PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Luminance from which on they are whole") USUAL(0.0F, 4.0F);
     packed_float3 luminance;
     packed_float3 saturation PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the saturation of shadows, midtones and highlights") USUAL(0.0F, 2.0F);
-} Wheels_parameters;
+} imaging_wheels;
 
-typedef struct Ramp_parameters {
+typedef struct imaging_ramp {
     packed_float3 luminance;
     float offset PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Shift along the colors, in shares of all of them") USUAL(-1.0F, 1.0F);
     float darkest PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Lightness, the cube root of luminance, at the first color") USUAL(0.0F, 1.0F);
     float lightest PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Lightness at the last color") USUAL(0.0F, 1.0F);
-    metal_table_texture colors;
-    metal_table_texture opacity;
-} Ramp_parameters;
+    shading_texture_table colors;
+    shading_texture_table opacity;
+} imaging_ramp;
 
-static_assert(sizeof(Grading_style_parameters) == 84U && alignof(Grading_style_parameters) == 4U);
-static_assert(sizeof(Imaging_exposure) == 12U && alignof(Imaging_exposure) == 4U && sizeof(Imaging_transfer) == 236U && alignof(Imaging_transfer) == 4U);
-static_assert(sizeof(Affine_parameters) == 64U && alignof(Affine_parameters) == 4U);
-static_assert(sizeof(Range_parameters) == 16U && alignof(Range_parameters) == 4U);
-static_assert(sizeof(Cdl_parameters) == 60U && alignof(Cdl_parameters) == 4U);
-static_assert(sizeof(Primary_parameters) == 92U && alignof(Primary_parameters) == 4U);
+static_assert(sizeof(imaging_grading_settings) == 84U && alignof(imaging_grading_settings) == 4U);
+static_assert(sizeof(imaging_exposure_stops) == 12U && alignof(imaging_exposure_stops) == 4U && sizeof(imaging_transfer) == 236U && alignof(imaging_transfer) == 4U);
+static_assert(sizeof(imaging_affine) == 64U && alignof(imaging_affine) == 4U);
+static_assert(sizeof(imaging_range) == 16U && alignof(imaging_range) == 4U);
+static_assert(sizeof(imaging_cdl) == 60U && alignof(imaging_cdl) == 4U);
+static_assert(sizeof(imaging_primary) == 92U && alignof(imaging_primary) == 4U);
 static_assert(sizeof(imaging_tone_zone) == 24U && alignof(imaging_tone_zone) == 4U && sizeof(imaging_tone_zones) == 124U && alignof(imaging_tone_zones) == 4U);
-static_assert(sizeof(Tone_parameters) == 96U && alignof(Tone_parameters) == 8U);
-static_assert(sizeof(Rgb_curve_parameters) == 96U && alignof(Rgb_curve_parameters) == 8U);
-static_assert(sizeof(Hue_curve_parameters) == 104U && alignof(Hue_curve_parameters) == 8U);
-static_assert(sizeof(Imaging_hue_space) == 4U && sizeof(Imaging_selective_view) == 4U && sizeof(Imaging_color_moves_limit) == 4U);
-static_assert(sizeof(Imaging_selective_grade) == 160U && alignof(Imaging_selective_grade) == 4U);
-static_assert(sizeof(Imaging_color_move) == 36U && alignof(Imaging_color_move) == 4U && sizeof(Imaging_color_moves) == 8U && alignof(Imaging_color_moves) == 4U);
-static_assert(sizeof(Ink_change) == 16U && alignof(Ink_change) == 4U);
-static_assert(sizeof(Selective_color_parameters) == 96U && alignof(Selective_color_parameters) == 8U);
-static_assert(sizeof(Wheels_parameters) == 84U && alignof(Wheels_parameters) == 4U);
-static_assert(sizeof(Ramp_parameters) == 40U && alignof(Ramp_parameters) == 8U);
+static_assert(sizeof(imaging_tone) == 96U && alignof(imaging_tone) == 8U);
+static_assert(sizeof(imaging_rgb_curve) == 96U && alignof(imaging_rgb_curve) == 8U);
+static_assert(sizeof(imaging_hue_curve) == 104U && alignof(imaging_hue_curve) == 8U);
+static_assert(sizeof(imaging_hue_space) == 4U && sizeof(imaging_selective_view) == 4U && sizeof(imaging_color_moves_limit) == 4U);
+static_assert(sizeof(imaging_selective_grade) == 160U && alignof(imaging_selective_grade) == 4U);
+static_assert(sizeof(imaging_color_move) == 36U && alignof(imaging_color_move) == 4U && sizeof(imaging_color_moves) == 8U && alignof(imaging_color_moves) == 4U);
+static_assert(sizeof(imaging_ink_change) == 16U && alignof(imaging_ink_change) == 4U);
+static_assert(sizeof(imaging_selective_color) == 96U && alignof(imaging_selective_color) == 8U);
+static_assert(sizeof(imaging_wheels) == 84U && alignof(imaging_wheels) == 4U);
+static_assert(sizeof(imaging_ramp) == 40U && alignof(imaging_ramp) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-[[gnu::nothrow]] MEANING("Writes the curves of the zones that change anything to rows of imaging_tone_table_width texels, imaging_tone_table_rows at most, and gives the zone_count of Tone_parameters")
-uint32_t imaging_tone_zones_table(imaging_tone_zones zones, Grading_style_code style, packed_float4* _Nonnull texels);
+[[gnu::nothrow]] MEANING("Writes the curves of the zones that change anything to rows of imaging_tone_table_width texels, imaging_tone_table_rows at most, and gives the zone_count of imaging_tone")
+uint32_t imaging_tone_zones_table(imaging_tone_zones zones, imaging_grading_style style, packed_float4* _Nonnull texels);
 
 #ifdef __cplusplus
 }
@@ -319,8 +319,8 @@ struct Curve_table {
         }(metal::make_integer_sequence<int, N>{});
         const auto head = lanes(metal::vec<uint, N>(0U));
         const metal::vec<bool, N> stated = head[0] != 0.0F;
-        const metal::vec<bool, N> inverse = head[3] != float(zone_curve_code_forward);
-        const metal::vec<bool, N> tailed = head[3] == float(zone_curve_code_tailed);
+        const metal::vec<bool, N> inverse = head[3] != float(imaging_zone_curve_forward);
+        const metal::vec<bool, N> tailed = head[3] == float(imaging_zone_curve_tailed);
         const auto solved = [&]() __attribute__((always_inline)) {
             const metal::vec<uint, N> count = metal::vec<uint, N>(head[0]);
             const metal::vec<float, N> whole = metal::select(metal::vec<float, N>(0.0F), metal::floor(t), head[2] != 0.0F && !inverse);
@@ -378,7 +378,7 @@ private:
     }
 };
 
-[[gnu::always_inline]] inline auto tone_applied(const float3 color, const Tone_parameters parameters, const Step_payload payload) -> float3 {
+[[gnu::always_inline]] inline auto tone_applied(const float3 color, const imaging_tone parameters, const Step_payload payload) -> float3 {
     const auto graded = [&] {
         const Curve_table zones{payload.texels(parameters.zones)};
         const float3 encoded = parameters.style.applied<false>(color);
@@ -392,7 +392,7 @@ private:
     return parameters.zone_count != 0U ? graded() : color;
 }
 
-[[gnu::always_inline]] inline auto rgb_curve_applied(const float3 color, const Rgb_curve_parameters parameters, const Step_payload payload) -> float3 {
+[[gnu::always_inline]] inline auto rgb_curve_applied(const float3 color, const imaging_rgb_curve parameters, const Step_payload payload) -> float3 {
     const Curve_table curves{payload.texels(parameters.curves)};
     const float3 encoded = parameters.style.applied<false>(color);
     const float3 curved = curves(encoded, uint3(0U, 1U, 2U), encoded);
@@ -400,30 +400,30 @@ private:
     return parameters.preserve_hue == 0.0F ? mastered : Hue_preservation::applied(parameters.style.applied<true>(curved), mastered, parameters.preserve_hue);
 }
 
-[[gnu::always_inline]] inline auto hue_curve_applied(const float3 color, const Hue_curve_parameters parameters, const Step_payload payload) -> float3 {
+[[gnu::always_inline]] inline auto hue_curve_applied(const float3 color, const imaging_hue_curve parameters, const Step_payload payload) -> float3 {
     const Curve_table curves{payload.texels(parameters.curves)};
     const float3 weights = float3(parameters.luminance);
     const float3 hsy = parameters.style.to_hsy(color, weights);
     const float level = parameters.style.applied<false>(float3(hsy.z)).x;
-    const float3 hued = curves(float3(hsy.x), uint3(hue_curve_kind_code_hue_hue, hue_curve_kind_code_hue_sat, hue_curve_kind_code_hue_lum), float3(hsy.x, 1.0F, 1.0F));
-    const float3 leveled = curves(float3(hsy.y, level, level), uint3(hue_curve_kind_code_sat_sat, hue_curve_kind_code_lum_sat, hue_curve_kind_code_lum_lum), float3(hsy.y, 1.0F, level));
+    const float3 hued = curves(float3(hsy.x), uint3(imaging_hue_curve_kind_hue_hue, imaging_hue_curve_kind_hue_sat, imaging_hue_curve_kind_hue_lum), float3(hsy.x, 1.0F, 1.0F));
+    const float3 leveled = curves(float3(hsy.y, level, level), uint3(imaging_hue_curve_kind_sat_sat, imaging_hue_curve_kind_lum_sat, imaging_hue_curve_kind_lum_lum), float3(hsy.y, 1.0F, level));
     const float3 shares = metal::max(float3(leveled.xy, hued.y), 0.0F);
     const float saturation = shares.x * shares.y * shares.z;
     const float luma_gain = 1.0F - (1.0F - metal::max(hued.z, 0.0F)) * metal::min(saturation, 1.0F);
     const float luma = parameters.style.applied<true>(float3(leveled.z)).x;
     const float hue = metal::fract(hued.x);
-    const float2 shifts = curves(float2(saturation, hue), uint2(hue_curve_kind_code_sat_lum, hue_curve_kind_code_hue_fx), float2(1.0F, 0.0F));
+    const float2 shifts = curves(float2(saturation, hue), uint2(imaging_hue_curve_kind_sat_lum, imaging_hue_curve_kind_hue_fx), float2(1.0F, 0.0F));
     const float saturation_gain = metal::max(shifts.x, 0.0F);
-    const float graded = metal::select(luma * luma_gain * saturation_gain, luma + (luma_gain + saturation_gain - 2.0F) * 0.1F, parameters.style.style == grading_style_code_log);
+    const float graded = metal::select(luma * luma_gain * saturation_gain, luma + (luma_gain + saturation_gain - 2.0F) * 0.1F, parameters.style.style == imaging_grading_style_log);
     return parameters.style.from_hsy(float3(hue + shifts.y, saturation, graded), weights);
 }
 
-inline auto selective_color_applied(const float3 color, const Selective_color_parameters parameters, const Step_payload payload) -> float3 {
+inline auto selective_color_applied(const float3 color, const imaging_selective_color parameters, const Step_payload payload) -> float3 {
     const float3 light = metal::max(color, 0.0F);
     const float2 range = channel_range(light);
     const float purity = 1.0F - safe_div(range.x, range.y, 1.0F);
     const float stops = (light_stops(metal::dot(light, float3(parameters.luminance))) - metal::log2(parameters.middle)) / parameters.reach;
-    const auto density = [](const Ink_change change) { return float3(change.ink) + change.black; };
+    const auto density = [](const imaging_ink_change change) { return float3(change.ink) + change.black; };
     const float2 ends = metal::smoothstep(0.0F, 1.0F, float2(stops, -stops));
     const float3 neutral = metal::mix(metal::mix(density(parameters.neutrals), density(parameters.whites), ends.x), density(parameters.blacks), ends.y);
     const Curve_table families{payload.texels(parameters.families)};
@@ -437,15 +437,15 @@ inline auto selective_color_applied(const float3 color, const Selective_color_pa
     return parameters.monochrome == 0.0F ? printed : metal::mix(printed, float3(metal::dot(printed, float3(parameters.response))), parameters.monochrome);
 }
 
-inline auto affine_applied(const float3 color, const Affine_parameters parameters) -> float3 { return (transform(parameters.matrix) * float4(color, 1.0F)).rgb; }
+inline auto affine_applied(const float3 color, const imaging_affine parameters) -> float3 { return (transform(parameters.matrix) * float4(color, 1.0F)).rgb; }
 
-inline auto range_applied(const float3 color, const Range_parameters parameters) -> float3 { return metal::clamp(color * parameters.gain + parameters.offset, parameters.low, parameters.high); }
+inline auto range_applied(const float3 color, const imaging_range parameters) -> float3 { return metal::clamp(color * parameters.gain + parameters.offset, parameters.low, parameters.high); }
 
-inline auto exposure_applied(const float3 color, const Imaging_exposure exposure) -> float3 { return color * metal::exp2(float3(exposure.stops)); }
+inline auto exposure_applied(const float3 color, const imaging_exposure_stops exposure) -> float3 { return color * metal::exp2(float3(exposure.stops)); }
 
-inline auto transferred(const float3 color, const Imaging_transfer step) -> float3 { return transfer_applied(color, step.curve, step.inverted != 0U); }
+inline auto transferred(const float3 color, const imaging_transfer step) -> float3 { return transfer_applied(color, step.curve, step.inverted != 0U); }
 
-inline auto cdl_applied(const float3 color, const Cdl_parameters parameters) -> float3 {
+inline auto cdl_applied(const float3 color, const imaging_cdl parameters) -> float3 {
     const auto bounded = [&](const float3 value) { return parameters.clamps != 0U ? metal::saturate(value) : value; };
     const auto raised = [&](const float3 value) {
         const float3 signal = metal::select(value, float3(0.0F), metal::isnan(value));
@@ -460,7 +460,7 @@ inline auto cdl_applied(const float3 color, const Cdl_parameters parameters) -> 
     return bounded(parameters.forward != 0U ? saturated(raised(metal::fma(color, slope, offset))) : (raised(saturated(bounded(color))) - offset) * slope);
 }
 
-inline auto primary_applied(const float3 color, const Primary_parameters parameters) -> float3 {
+inline auto primary_applied(const float3 color, const imaging_primary parameters) -> float3 {
     const float3 power = float3(parameters.power);
     const float span = parameters.white - parameters.black;
     const float3 beneath = 1.0F - metal::saturate(color);
@@ -475,7 +475,7 @@ inline auto primary_applied(const float3 color, const Primary_parameters paramet
     return metal::clamp(metal::mix(float3(metal::dot(float3(parameters.luminance), rgb)), rgb, chroma), parameters.clamp_black, parameters.clamp_white);
 }
 
-inline auto wheels_applied(const float3 color, const Wheels_parameters parameters) -> float3 {
+inline auto wheels_applied(const float3 color, const imaging_wheels parameters) -> float3 {
     const float3 luminance = float3(parameters.luminance);
     const float luma = metal::dot(luminance, color);
     const auto [lifted, raised] = smooth_edge(float2(0.0F, parameters.highlights_start), float2(parameters.shadows_end, parameters.highlights_end), float2(luma));
@@ -486,7 +486,7 @@ inline auto wheels_applied(const float3 color, const Wheels_parameters parameter
     return metal::mix(float3(metal::dot(luminance, balanced)), balanced, share);
 }
 
-inline auto ramp_applied(const float3 color, const Ramp_parameters parameters, const Step_payload payload) -> float3 {
+inline auto ramp_applied(const float3 color, const imaging_ramp parameters, const Step_payload payload) -> float3 {
     const float luma = metal::dot(float3(parameters.luminance), color);
     const float lightness = metal::copysign(metal::fast::powr(metal::abs(luma), 1.0F / 3.0F), luma);
     const float place = (lightness - parameters.darkest) / (parameters.lightest - parameters.darkest);
@@ -507,7 +507,7 @@ inline auto dyed(const float3 rgb, const float density) -> float3 {
     return density != 0.0F && peak > 0.0F ? denser() : rgb;
 }
 
-[[gnu::always_inline]] inline auto selective_grade_applied(const float4 color, const Step_site site, const Imaging_selective_grade grade, const Step_payload payload) -> float4 {
+[[gnu::always_inline]] inline auto selective_grade_applied(const float4 color, const Step_site site, const imaging_selective_grade grade, const Step_payload payload) -> float4 {
     const auto picked = [&]() __attribute__((always_inline)) {
         const Field_textures textures = Field_textures::behind(payload.first, grade.canvas.lengths(site.extent));
         return selected(payload.first, grade.canvas.site(site.point, site.extent), Selection_host{textures, associated(color)});
@@ -546,17 +546,17 @@ inline auto dyed(const float3 rgb, const float density) -> float3 {
 
 // --- [MOVES]
 
-[[gnu::always_inline]] inline auto color_carried(const float3 start, const Imaging_color_moves moves, const device Imaging_color_move* const rows) -> float3 {
+[[gnu::always_inline]] inline auto color_carried(const float3 start, const imaging_color_moves moves, const device imaging_color_move* const rows) -> float3 {
     constexpr float margin = 2.0F;
     const Steps<imaging_color_moves_limit_rows> count(moves.count);
-    const auto holds = [](const Imaging_color_move row) { return metal::all(float3(row.from) == float3(row.to)); };
-    const auto sharpness = [](const Imaging_color_move row) { return 1.0F / metal::min3(row.reach[0], row.reach[1], row.reach[2]); };
+    const auto holds = [](const imaging_color_move row) { return metal::all(float3(row.from) == float3(row.to)); };
+    const auto sharpness = [](const imaging_color_move row) { return 1.0F / metal::min3(row.reach[0], row.reach[1], row.reach[2]); };
     const float held_sharpness = fold(count, 0.0F, [&](const uint at, const float sum) { return holds(rows[at]) ? sum + sharpness(rows[at]) : sum; });
     const auto free = [&](const float3 place) {
         return fold(count, 1.0F, [&](const uint at, const float left) { return holds(rows[at]) ? left * (1.0F - rows[at].weight(place, float3(rows[at].from))) : left; });
     };
     return fold(count, start, [&](const uint at, const float3 before) {
-        const Imaging_color_move row = rows[at];
+        const imaging_color_move row = rows[at];
         const float3 way = moves.share * (float3(row.to) - float3(row.from));
         const float needed = margin * metal::length(way) * (sharpness(row) + held_sharpness);
         const Steps<imaging_color_moves_limit_steps> steps(metal::max(metal::ceil(needed), float(metal::any(way != 0.0F))));
@@ -569,9 +569,9 @@ inline auto dyed(const float3 rgb, const float density) -> float3 {
     });
 }
 
-[[gnu::always_inline]] inline auto color_moves_applied(const float3 color, const Imaging_color_moves moves, const Step_payload payload) -> float3 {
+[[gnu::always_inline]] inline auto color_moves_applied(const float3 color, const imaging_color_moves moves, const Step_payload payload) -> float3 {
     const float3 start = rgb_to_oklab(color);
-    const float3 goal = color_carried(start, moves, reinterpret_cast<const device Imaging_color_move*>(payload.first));
+    const float3 goal = color_carried(start, moves, reinterpret_cast<const device imaging_color_move*>(payload.first));
     return metal::all(goal == start) ? color : oklab_to_rgb(goal);
 }
 #endif

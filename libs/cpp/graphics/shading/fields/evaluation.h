@@ -362,15 +362,15 @@ struct Scatter_fields {
 
     auto at(const float2 place) const -> Field_site { return with<&Field_site::point>(middle, middle.point + axes * place); }
 
-    [[gnu::always_inline]] auto operator()(const metal_scatter_parameters& scatter, const float2 place) const -> Scatter_numbers {
-        static_assert(__builtin_offsetof(metal_scatter_parameters, attractor) == 3U * sizeof(float));
+    [[gnu::always_inline]] auto operator()(const shading_scatter_settings& scatter, const float2 place) const -> Scatter_numbers {
+        static_assert(__builtin_offsetof(shading_scatter_settings, attractor) == 3U * sizeof(float));
         const float4 plain(scatter.density, scatter.size, scatter.gain, scatter.attractor);
         const float4 found = fields_followed(chain, types, at(place), host, plain, field_reach_element, first);
         const float3 most = metal::min(found.xyz, plain.xyz);
         return {most.x, most.y, most.z, found.w};
     }
 
-    auto operator()(const metal_table_texture stream, const float2 place) const -> float2 {
+    auto operator()(const shading_texture_table stream, const float2 place) const -> float2 {
         return bilinear(stream, metal::saturate(host.placed(at(place), field_basis_frame).point.xy) * float2(texture_extent(stream))).xy;
     }
 };

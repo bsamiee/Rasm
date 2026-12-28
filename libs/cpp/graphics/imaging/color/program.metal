@@ -15,12 +15,12 @@
 
 [[stitchable]] auto imaging_next_step(const device uchar* const step) -> const device uchar* { return next_record(step); }
 
-template <auto& Applied, metal_pixel_alpha Alpha>
+template <auto& Applied, shading_color_alpha Alpha>
 [[stitchable]] auto color_step(const float4 color, const uint2 position, const uint4 part, const device uchar* const step) -> float4 {
     return color_worked<Applied, Alpha>(color, Step_site::of(position, part), step);
 }
 
-#define INSTANTIATE_COLOR_STEP(code, alpha, applied) INSTANTIATE(IMAGING_STEP_NAME(code), stitchable, color_step, applied, metal_pixel_alpha_##alpha);
+#define INSTANTIATE_COLOR_STEP(code, alpha, applied) INSTANTIATE(IMAGING_STEP_NAME(code), stitchable, color_step, applied, shading_color_alpha_##alpha);
 
 IMAGING_COLOR_STEPS(INSTANTIATE_COLOR_STEP)
 IMAGING_PICTURE_STEPS(INSTANTIATE_COLOR_STEP)
@@ -54,8 +54,8 @@ static inline auto part_drawn(const imaging_color_part part, const uint2 extent)
 
 // --- [TABLES]
 
-[[kernel]] void imaging_aces_table(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Aces_rendering& rendering [[buffer(0)]]) {
-    const Aces_rendering held = rendering;
+[[kernel]] void imaging_aces_table(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant imaging_aces_rendering& rendering [[buffer(0)]]) {
+    const imaging_aces_rendering held = rendering;
     const uint2 position = grid_position();
     output.write(held.table_entry(position, output.get_width()), position);
 }

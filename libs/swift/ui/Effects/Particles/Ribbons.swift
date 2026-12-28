@@ -103,7 +103,7 @@ internal import SwiftUI
             return field_knot(at: knot.at, value: SIMD4(light, knot.value.w))
         }
         let look = effect_ribbon_look(
-            speeds: colors?.scale ?? value_scale(), blend: colors?.blend ?? .linear, knots: UInt32(knots.count), root: frame.context.straight(root, in: space),
+            speeds: colors?.scale ?? shading_value_scale(), blend: colors?.blend ?? .linear, knots: UInt32(knots.count), root: frame.context.straight(root, in: space),
             tip: frame.context.straight(tip, in: space), extent: extent, scale: extent.min(), width: Float(across / 2), taper: Float(taper), softness: Float(softness), fading: Float(fading),
             share: share, in_box: inBox ? 1 : 0
         ).held

@@ -42,7 +42,7 @@ using scheduling::within_limits;
 
 auto over_cells(const char* function) -> scheduling_pass { return {.function = function, .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {32U, 32U, 1U}}; }
 
-auto quieted(Plan& plan, const Noise_reduction& reduction, const Noise_seen& seen, Resource strength) -> Resource {
+auto quieted(Plan& plan, const imaging_noise_reduction& reduction, const Noise_seen& seen, Resource strength) -> Resource {
     constexpr Reach beside{.across = 1U, .down = 1U};
     constexpr Reach patches{.across = 3U, .down = 3U};
     const auto& levels = seen.contents;
@@ -56,7 +56,7 @@ auto quieted(Plan& plan, const Noise_reduction& reduction, const Noise_seen& see
         const auto finer = filtered[coarse - 1U];
         return plan.run({.function = "imaging_noise_merged"},
             levels[coarse - 1U],
-            {.resources = {finer, quieter, reduced(plan, finer, levels[coarse - 1U], 1U, {.reduction = pyramid_reduction_mean})}, .reach = {Reach{}, beside, beside}});
+            {.resources = {finer, quieter, reduced(plan, finer, levels[coarse - 1U], 1U, {.reduction = imaging_pyramid_reduction_mean})}, .reach = {Reach{}, beside, beside}});
     });
 }
 
@@ -121,7 +121,7 @@ auto planned(const imaging_defects& settings, const scheduling_request& request)
 
 // --- [ALIASING]
 
-auto planned(const Antialias& edges, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+auto planned(const imaging_antialias& edges, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return within_limits(edges).transform([&] {
         Plan plan{request, imaging_antialiasing_role_smooth};
         const auto picture = plan.supplied(imaging_antialiasing_role_picture);
@@ -157,7 +157,7 @@ auto planned(const imaging_debanding& settings, const scheduling_request& reques
     });
 }
 
-auto planned(const Fringe_removal& fringes, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+auto planned(const imaging_fringe_removal& fringes, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return every(supplies(request, imaging_restoration_role_picture, "picture"), within_limits(fringes)).transform([&] {
         return restored(request, {.function = "imaging_fringes_removed"}, fringes, fringes.radius + 1.0F);
     });
@@ -165,7 +165,7 @@ auto planned(const Fringe_removal& fringes, const scheduling_request& request) -
 
 // --- [FLICKER]
 
-auto planned(const Flicker_removal& flicker, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+auto planned(const imaging_flicker_removal& flicker, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return every(supplies(request, imaging_flicker_role_picture, "picture"),
         supplies(request, imaging_flicker_role_levels, "levels"),
         supplies(request, imaging_flicker_role_steady, "steady"),
@@ -199,7 +199,7 @@ auto noise_seen(Plan& plan, const imaging_noise& settings, Resource picture, std
     const auto coarser = std::views::iota(1U, count)
                          | std::views::transform([&](std::uint32_t halvings) { return Pyramid_level{.halvings = halvings, .target = plan.scratch(levels[halvings]), .mip = 0U}; })
                          | std::ranges::to<std::vector>();
-    fill_levels(plan, noisy, content, coarser, {.reduction = pyramid_reduction_mean});
+    fill_levels(plan, noisy, content, coarser, {.reduction = imaging_pyramid_reduction_mean});
     std::vector noisier{noisy};
     noisier.append_range(coarser | std::views::transform(&Pyramid_level::target));
     std::ranges::for_each(std::views::zip(std::views::iota(0U), noisier), [&](const auto& level) {
@@ -219,7 +219,7 @@ extern "C" auto imaging_defects_plan(const imaging_defects* defects, const sched
     return scheduling::stated([&] { return planned(*defects, *request); }, storage, size, refusal);
 }
 
-extern "C" auto imaging_antialiasing_plan(const Antialias* edges, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+extern "C" auto imaging_antialiasing_plan(const imaging_antialias* edges, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return planned(*edges, *request); }, storage, size, refusal);
 }
 
@@ -227,11 +227,11 @@ extern "C" auto imaging_debanding_plan(const imaging_debanding* debanding, const
     return scheduling::stated([&] { return planned(*debanding, *request); }, storage, size, refusal);
 }
 
-extern "C" auto imaging_fringe_removal_plan(const Fringe_removal* fringes, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+extern "C" auto imaging_fringe_removal_plan(const imaging_fringe_removal* fringes, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return planned(*fringes, *request); }, storage, size, refusal);
 }
 
-extern "C" auto imaging_flicker_plan(const Flicker_removal* flicker, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+extern "C" auto imaging_flicker_plan(const imaging_flicker_removal* flicker, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return planned(*flicker, *request); }, storage, size, refusal);
 }
 

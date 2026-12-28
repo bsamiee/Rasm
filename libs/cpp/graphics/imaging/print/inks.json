@@ -1,5 +1,5 @@
 {
-    "Print_ink": {
+    "imaging_ink": {
         "offset_black": {
             "source": "color.org/chardata/FOGRA51_Spectral.txt: refusal fitted to the two-ink and three-ink solids of patches 81, 657, 721, 729, 1262, 1266 and 1278",
             "printed": "reflectance_offset_black",

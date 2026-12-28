@@ -81,7 +81,7 @@ struct Drawn_unit {
     Surface_location stock;
     Dual<2> lift;
 
-    [[gnu::always_inline]] static auto of(const material_set_unit unit, const Region_stock cut, const Surface_location place, const float2 copy) -> Drawn_unit {
+    [[gnu::always_inline]] static auto of(const material_set_unit unit, const imaging_region_stock cut, const Surface_location place, const float2 copy) -> Drawn_unit {
         const float2 along = metal::any(float2(unit.along) != 0.0F) ? float2(unit.along) : float2(1.0F, 0.0F);
         const float4 draws = normal_draws(int4(int(unit.element), 0, 0, 0), cut.seed);
         const float3 leant = normal_draws(int4(int(unit.element), 1, 0, 0), cut.seed).xyz;

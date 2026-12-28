@@ -77,8 +77,8 @@ auto lines_of(const imaging_extremum& extremum) -> std::vector<imaging_extremum_
 auto padded(scheduling_resource content, const std::vector<imaging_extremum_line>& lines) -> scheduling_resource {
     const auto beyond = [](const imaging_extremum_line& line) static { return line.across * line.down != 0 ? 2U * static_cast<std::uint32_t>(std::abs(line.radius)) : 0U; };
     const auto margin = std::ranges::max(lines | std::views::transform(beyond));
-    content.extent[0] = std::min<std::uint32_t>(content.extent[0] + margin, extremum_longest_side);
-    content.extent[1] = std::min<std::uint32_t>(content.extent[1] + margin, extremum_longest_side);
+    content.extent[0] = std::min<std::uint32_t>(content.extent[0] + margin, imaging_extremum_longest_side);
+    content.extent[1] = std::min<std::uint32_t>(content.extent[1] + margin, imaging_extremum_longest_side);
     return content;
 }
 
@@ -87,8 +87,8 @@ auto planned(const imaging_extremum& extremum, const scheduling_request& request
     const auto fewest = tabled ? 1.0 : 0.0;
     const auto longest = static_cast<double>(std::max(request.width, request.height));
     return every(within("radius", std::abs(extremum.radius), tabled ? least_normal : 0.0, tabled ? greatest_finite : longest),
-        within("columns", extremum.columns, fewest, extremum_longest_side),
-        within("rows", extremum.rows, fewest, extremum_longest_side),
+        within("columns", extremum.columns, fewest, imaging_extremum_longest_side),
+        within("rows", extremum.rows, fewest, imaging_extremum_longest_side),
         supplies(request, imaging_extremum_role_table, "table", tabled))
         .transform([&] {
             Plan plan{request, imaging_extremum_role_extreme};

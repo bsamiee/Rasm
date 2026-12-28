@@ -13,33 +13,33 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct SUBJECT(color) metal_pigment {
+typedef struct SUBJECT(color) shading_pigment {
     packed_float3 color COLOR("Color of an opaque film of this substance alone in a binder of index 1.5, linear Rec.709. Used where no band is measured");
     float scattering PARAMETER(parameter_unit_per_meter, 0.0F, 2.0e+6F, "Light turned back per meter of the undiluted substance, in green light and a binder of index 1.5") USUAL(5.0e+3F, 1.5e+6F);
     float index PARAMETER(parameter_unit_one, 0.0F, 5.0F, "Refractive index of its grains, which decides how much a binder hides them, 0 where unknown") USUAL(1.4F, 3.0F);
     float grain PARAMETER(parameter_unit_micrometer, 0.0F, 200.0F, "Diameter of the grains that were measured, 0 where unknown") USUAL(0.1F, 50.0F);
     float packing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Volume share of all grains in the film whose scattering was measured, 0 where unknown") USUAL(0.05F, 0.6F);
-    float reflectance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Reflectance measured on that opaque film every 0.03 um from 0.43 um, 0 throughout for a color alone")[metal_spectral_bands];
-} metal_pigment;
+    float reflectance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Reflectance measured on that opaque film every 0.03 um from 0.43 um, 0 throughout for a color alone")[shading_spectral_bands];
+} shading_pigment;
 
-typedef struct SUBJECT(color) metal_colorant {
-    metal_pigment pigment;
+typedef struct SUBJECT(color) shading_pigment_share {
+    shading_pigment pigment;
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Volume of the substance in a volume of dry film");
     float grind PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Doublings of its grains from the size that was measured, finer below 0") USUAL(-3.0F, 5.0F);
-} metal_colorant;
+} shading_pigment_share;
 
-ROWS(metal_colorant);
+ROWS(shading_pigment_share);
 
-typedef struct SUBJECT(color) metal_dissolved_colorant {
-    float oxidized PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e+7F, "Light absorbed per meter of melt every 0.03 um from 0.43 um, at a share of 1 with its ion fully oxidized")[metal_spectral_bands];
-    float reduced PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e+7F, "The same with its ion fully reduced")[metal_spectral_bands];
+typedef struct SUBJECT(color) shading_dissolved_colorant {
+    float oxidized PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e+7F, "Light absorbed per meter of melt every 0.03 um from 0.43 um, at a share of 1 with its ion fully oxidized")[shading_spectral_bands];
+    float reduced PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e+7F, "The same with its ion fully reduced")[shading_spectral_bands];
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight of the substance in a weight of melt") USUAL(0.0F, 0.1F);
-} metal_dissolved_colorant;
+} shading_dissolved_colorant;
 
-ROWS(metal_dissolved_colorant);
+ROWS(shading_dissolved_colorant);
 
-static_assert(sizeof(metal_pigment) == 60U && sizeof(metal_colorant) == 68U && alignof(metal_colorant) == 4U);
-static_assert(sizeof(metal_dissolved_colorant) == 68U && alignof(metal_dissolved_colorant) == 4U);
+static_assert(sizeof(shading_pigment) == 60U && sizeof(shading_pigment_share) == 68U && alignof(shading_pigment_share) == 4U);
+static_assert(sizeof(shading_dissolved_colorant) == 68U && alignof(shading_dissolved_colorant) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -137,9 +137,9 @@ struct Pigment {
 
     static auto from(const float3 color, const float scattering = 1.0F) -> Pigment { return from(Band_spectrum::reflecting(color), scattering); }
 
-    static auto from(const metal_colorant colorant, const float binder, const float solids) -> Pigment {
+    static auto from(const shading_pigment_share colorant, const float binder, const float solids) -> Pigment {
         constexpr float reference = 1.5F;
-        const thread metal_pigment& body = colorant.pigment;
+        const thread shading_pigment& body = colorant.pigment;
         const Band_spectrum measured = Band_spectrum::loaded(&body.reflectance[0]);
         const Band_spectrum seen = measured.total() > 0.0F ? measured : Band_spectrum::reflecting(float3(body.color));
         const Band_spectrum ratio = seen.mapped([&](const float4 band) { return kubelka_munk_ratio(saunderson_internal(band, reference)); });
@@ -159,7 +159,7 @@ struct Pigment {
         return {absorption.mapped(shadowed) * colorant.share, scattering * (packed * colorant.share)};
     }
 
-    static auto dissolved(const metal_dissolved_colorant colorant, const float reduction) -> Pigment {
+    static auto dissolved(const shading_dissolved_colorant colorant, const float reduction) -> Pigment {
         return {mix(Band_spectrum::loaded(&colorant.oxidized[0]), Band_spectrum::loaded(&colorant.reduced[0]), reduction) * colorant.share, 0.0F};
     }
 

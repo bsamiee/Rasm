@@ -1,5 +1,5 @@
 {
-    "Whole_sheet": {
+    "imaging_whole_sheet": {
         "flat": { "source": "Estimated", "paper": { "size": [0.21, 0.297], "contact": 1.0, "age": { "color": [0.93, 0.8, 0.5], "edge_reach": 0.01 } } },
         "folded": {
             "source": "Bands 0.9 to 1.1 mm wide at half depth on a railroad map of 1891, Library of Congress 95682120, public domain. The rest estimated",
@@ -52,17 +52,17 @@
         },
         "dog_eared": { "source": "Estimated", "base": "flat", "curls": [{ "from": [0.075, -0.15], "to": [0.106, -0.112], "radius": [9e-4, 0.0016], "turn": 2.7 }] }
     },
-    "Sheet_light": {
+    "imaging_sheet_light": {
         "window": { "source": "Estimated", "toward": [-0.7, -0.6, 1.0], "ambient": 0.5, "spread": 0.05 },
         "low": { "source": "Estimated, for folds, flutes and cockle", "base": "window", "toward": [-0.8, -0.5, 0.8] },
         "raking": { "source": "Estimated, for a plate mark and ink that stands up", "base": "window", "toward": [-1.0, -0.35, 0.45], "ambient": 0.4 }
     },
-    "Paper_waves": {
+    "imaging_paper_waves": {
         "swells": { "source": "Estimated", "height": 3e-4, "width": 0.05, "length": 0.08, "angle": 0.4 },
         "cockle": { "source": "Estimated, a sheet that dried after rain", "height": 8e-4, "width": 0.035, "length": 0.0875 },
         "flutes": { "source": "C flute, 7.2 mm", "height": 3e-5, "width": 0.0072, "angle": 1.5707964 }
     },
-    "Paper_marks": {
+    "imaging_paper_marks": {
         "foxing": { "source": "Estimated", "scattered": { "shape": "spot", "spacing": 0.02, "size": 9e-4, "size_spread": 0.75, "softness": 1.0, "variation": 1.0 }, "browning": 4.0 },
         "stain": {
             "source": "Crest, fade and what stays inside of tide lines on Library of Congress maps 2012585020, 97689769 and 2015585060, public domain. Its size, outline and dose estimated",
@@ -81,19 +81,19 @@
         "air": { "source": "Estimated", "scattered": { "shape": "spot", "spacing": 0.015, "size": 0.001, "size_spread": 0.5, "roughness": 0.2 }, "water": -1.0 },
         "shives": { "source": "Estimated", "scattered": { "shape": "line", "spacing": 0.011, "size": 4.9e-4, "size_spread": 0.3, "width": 3.2e-5, "curl": 3.0, "angle_spread": 3.1415927, "variation": 1.0 }, "charring": 0.45 }
     },
-    "Paper_fastener": {
+    "imaging_paper_fastener": {
         "clear_tape": { "source": "Estimated", "kind": "tape", "size": [0.06, 0.019], "color": [0.93, 0.86, 0.62, 0.06], "roughness": 0.18, "thickness": 5e-5 },
         "masking_tape": { "source": "Estimated", "kind": "tape", "size": [0.07, 0.024], "color": [0.72, 0.55, 0.31, 0.88], "roughness": 0.75, "thickness": 1.3e-4 },
         "staple": { "source": "Estimated", "kind": "staple", "size": [0.0125, 6e-4], "color": [0.56, 0.56, 0.55, 1.0], "roughness": 0.32, "thickness": 5e-4 },
         "pin": { "source": "Estimated", "kind": "pin", "size": [0.0095, 0.0095], "color": [0.55, 0.42, 0.17, 1.0], "roughness": 0.25, "thickness": 0.0012 },
         "paste": { "source": "Estimated", "kind": "paste", "size": [0.03, 0.02], "roughness": 1.0 }
     },
-    "Paper_rip": {
+    "imaging_paper_rip": {
         "opened": { "source": "Slits of 1 to 3 mm where the folds of a railroad map of 1891, Library of Congress 95682120, public domain wore through. The rest estimated", "count": 2, "action": "opened", "opening": 0.002, "following": 0.5, "straying": 0.004, "core": 6e-4, "lift": 4e-4 },
         "corner": { "source": "Estimated", "count": 2, "action": "removed", "following": 0.5, "straying": 0.004, "core": 0.0022, "lift": 6e-4 },
         "pasted": { "source": "Estimated. The face of a poster in a stack goes first, and its gray back by a border of its own some way behind, by eye on photographs of old stacks", "base": "corner", "following": 0.7, "straying": 0.008, "core": 0.0015, "ply": 0.015, "lift": 0.0 }
     },
-    "Paper_stock": {
+    "imaging_paper_stock": {
         "coated": {
             "source": "Clouds of a base of 75 g/m2 scaled from handsheets of 60 g/m2 (diva2:855738) under an even coat, and those of the other stocks by the square root of their weight. The rest estimated",
             "reflectance": "reflectance_coated_paper",
@@ -156,5 +156,5 @@
             "grade": { "weight": 0.25, "density": 729.0, "formation": 0.035 }
         }
     },
-    "synonyms": { "Sheet_light": ["lamp", "lighting"], "Whole_sheet": ["paper", "poster", "page"], "Paper_stock": ["paper"], "Paper_marks": ["stains", "spots", "drops"], "Paper_waves": ["cockle", "corrugation"] }
+    "synonyms": { "imaging_sheet_light": ["lamp", "lighting"], "imaging_whole_sheet": ["paper", "poster", "page"], "imaging_paper_stock": ["paper"], "imaging_paper_marks": ["stains", "spots", "drops"], "imaging_paper_waves": ["cockle", "corrugation"] }
 }

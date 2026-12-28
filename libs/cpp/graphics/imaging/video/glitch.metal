@@ -12,14 +12,14 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void imaging_glitch(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_glitch")]] [[kernel]] void glitch(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],
     metal::texture2d<float> motion [[texture(2)]],
     metal::texture2d<float, metal::access::write> moves [[texture(3)]],
-    constant Glitch& parameters [[buffer(0)]],
+    constant imaging_glitch_settings& parameters [[buffer(0)]],
     const device uchar* const fields [[buffer(1)]],
-    constant metal_pixel_encoding& pixels [[buffer(2)]]) {
-    const Glitch record = parameters;
+    constant shading_color_pixel& pixels [[buffer(2)]]) {
+    const imaging_glitch_settings record = parameters;
     const uint2 position = grid_position();
     const float2 extent = float2(texture_extent(picture));
     const float2 point = pixel_offset(position, extent);
@@ -31,7 +31,7 @@
         Field_textures::behind(fields, extent),
         middle,
         metal::float2x3(float3(scale.x, 0.0F, 0.0F), float3(0.0F, scale.y, 0.0F)),
-        uint(__builtin_offsetof(Glitch, blocks))
+        uint(__builtin_offsetof(imaging_glitch_settings, blocks))
     };
     const auto field = shading::Motion_reader::over(motion, record.motion, extent);
     const auto drag = [&](const float2 at) { return field(at + 0.5F * extent, 1.0F); };

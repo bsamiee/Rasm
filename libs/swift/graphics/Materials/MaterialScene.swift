@@ -64,9 +64,9 @@ extension MaterialSurface: Equatable {
 
 @safe public final class Studio: Sendable {
     @MemberwiseInit(.public) public struct Surroundings: Sendable {
-        public var backdrop: metal_studio = .photographic
+        public var backdrop: shading_light_studio = .photographic
         public var panorama: (any MTLTexture)? = nil
-        public var turn: metal_packed_quaternion = .zero
+        public var turn: packed_quaternion = .zero
         public var gain: SIMD3<Float> = SIMD3(repeating: 1)
         public var sun: Float = 0
         public var masks: [LightMask] = []
@@ -76,8 +76,8 @@ extension MaterialSurface: Equatable {
     }
 
     public struct Environment: Sendable {
-        public let record: metal_environment
-        public let sun: metal_light
+        public let record: shading_light_environment
+        public let sun: shading_light
         public let radiance: any MTLTexture
         public let filtered: any MTLTexture
     }
@@ -94,13 +94,13 @@ extension MaterialSurface: Equatable {
     @unsafe private static func rig(_ lamps: [SceneLamp], in surroundings: Surroundings, library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> UnsafePointer<material_light_sources>? {
         let emitters = lamps.compactMap(\.emitter)
         let places = lamps.reductions(0) { place, lamp in place + (lamp.emitter == nil ? 0 : 1) }
-        func handle(_ picture: FieldPicture?) throws(RenderingError) -> metal_filtered_texture {
+        func handle(_ picture: FieldPicture?) throws(RenderingError) -> shading_texture_picture {
             let handle = try picture.map { picture throws(RenderingError) in
                 let texture = try picture.texture(on: library.device)
                 arena.keep(texture)
                 return try unsafe UInt64(UInt(bitPattern: library.opaque(texture)))
             }
-            return metal_filtered_texture(handle: handle ?? 0)
+            return shading_texture_picture(handle: handle ?? 0)
         }
         let masks = try surroundings.masks.map { mask throws(RenderingError) in
             var record = mask.record
@@ -130,21 +130,21 @@ extension MaterialSurface: Equatable {
         try unsafe self.init(Self.rig(lamps, in: surroundings, library: library, arena: arena), in: library)
     }
 
-    public convenience init(_ lamps: [metal_light], in surroundings: Surroundings = Surroundings(), library: MaterialLibrary) throws(RenderingError) {
+    public convenience init(_ lamps: [shading_light], in surroundings: Surroundings = Surroundings(), library: MaterialLibrary) throws(RenderingError) {
         try self.init(lamps.map { lamp in SceneLamp(lamp) }, in: surroundings, library: library)
     }
 
     public convenience init(in library: MaterialLibrary) throws(RenderingError) { try unsafe self.init(nil, in: library) }
 
-    public convenience init(_ rig: light_rig, in library: MaterialLibrary) throws(RenderingError) {
+    public convenience init(_ rig: shading_light_rig, in library: MaterialLibrary) throws(RenderingError) {
         let placed = unsafe rig.placed()
         try self.init(placed.lamps, in: Surroundings(backdrop: placed.surroundings, masks: placed.masks), library: library)
     }
 
     public convenience init(_ rig: MaterialLibrary.Preset, in library: MaterialLibrary) throws(RenderingError) {
-        try unsafe RenderingError.require(rig.record.count == MemoryLayout<light_rig>.size, .parameters)
+        try unsafe RenderingError.require(rig.record.count == MemoryLayout<shading_light_rig>.size, .parameters)
         defer { withExtendedLifetime(rig) {} }
-        try unsafe self.init(rig.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: light_rig.self) }, in: library)
+        try unsafe self.init(rig.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_light_rig.self) }, in: library)
     }
 
     deinit { withExtendedLifetime(library) { unsafe library.runtime.lighting_destroy(handle) } }
@@ -161,7 +161,7 @@ extension MaterialSurface: Equatable {
 
     public var revision: UInt64 { edits.withLock(\.self) }
 
-    public var lamps: [metal_light] {
+    public var lamps: [shading_light] {
         edits.withLock { _ in
             let rig = unsafe library.runtime.lighting_sources_read(handle)
             return unsafe Array(UnsafeBufferPointer(start: rig.lights.first, count: Int(rig.lights.count)))
@@ -172,7 +172,7 @@ extension MaterialSurface: Equatable {
         edits.withLock { _ in
             var radiance: UnsafeMutableRawPointer?
             var filtered: UnsafeMutableRawPointer?
-            var sun = metal_light()
+            var sun = shading_light()
             let record = unsafe library.runtime.lighting_environment_read(handle, &radiance, &filtered, &sun)
             func map(_ held: UnsafeMutableRawPointer?) -> any MTLTexture {
                 switch unsafe held {
@@ -191,7 +191,7 @@ extension MaterialSurface: Equatable {
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Strands: Sendable {
         @Init(label: "_") public var points: [material_strand_point]
         public var segments: [UInt32]
-        public var fiber: metal_fiber = .hair
+        public var fiber: shading_surface_fiber = .hair
     }
 
     @safe @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Mesh: Sendable {
@@ -246,7 +246,7 @@ extension MaterialSurface: Equatable {
         public var thickness: Float = 0
         public var rounding: Float = 0.1
         public var center: SIMD3<Float> = .zero
-        public var turn: metal_packed_quaternion = .zero
+        public var turn: packed_quaternion = .zero
         public var object: UInt32 = 0
         public var cut: UInt32 = 0
         public var contents: UInt64 = 0
@@ -412,7 +412,7 @@ extension MaterialSurface: Equatable {
 extension material_view: NativeRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {}
 
 extension MaterialLibrary {
-    public var rigs: OrderedDictionary<String, Preset> { stages[String(describing: light_rig.self)]?.presets ?? [:] }
+    public var rigs: OrderedDictionary<String, Preset> { stages[String(describing: shading_light_rig.self)]?.presets ?? [:] }
 
     public var drawsScenes: Bool { withExtendedLifetime(self) { unsafe runtime.scene_supported(handle) } }
 }

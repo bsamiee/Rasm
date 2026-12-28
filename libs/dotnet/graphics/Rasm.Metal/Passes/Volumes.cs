@@ -15,7 +15,7 @@ namespace Rasm.Metal.Passes;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("What the slices of one frame leave for the next: the camera and the cut they were drawn with, the seconds of their time and their number")]
-internal sealed record DrawnSlices(Froxel_grid Grid, double Time, uint Frame);
+internal sealed record DrawnSlices(reconstruction_froxel_grid Grid, double Time, uint Frame);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,7 +35,7 @@ internal static class LitVolumes {
 
     internal static Fin<Work> Encode(ProceduralField.PaintedFlame painted) {
         effect_volume placed = Placed(painted.Burning, painted.Time, painted.Stream, []);
-        return Fault.Unless(placed.medium.code is metal_medium_code.smoke && painted.Burning.Turn.IsIdentity, MetalReason.Unsupported, (painted.Burning.Medium, painted.Burning.Turn)).Map(Work (_) =>
+        return Fault.Unless(placed.medium.code is shading_medium_form.smoke && painted.Burning.Turn.IsIdentity, MetalReason.Unsupported, (painted.Burning.Medium, painted.Burning.Turn)).Map(Work (_) =>
             new Work.Kernel(KernelRecord.Of(bind => new effect_flame_picture {
                 glow = bind(ColorKernels.Table(painted.Colors.Samples.AsSpan(), painted.Encoding.Transfer)), frame = painted.Frame, extinction = placed.medium.smoke.extinction,
                 slices = uint.Clamp((uint)painted.Slices, 1u, (uint)InternalMetalTypes.effect_flame_most_slices), flame = placed.flame,
@@ -54,14 +54,14 @@ internal static class LitVolumes {
                 effect_volume placed = Placed(volume, held.Time, held.Stream, held.Grids);
                 return placed with { fire = placed.fire with { brightness = placed.fire.brightness / (float)scene.White.CandelasPerSquareMeter } };
             }).ToArray()), volume_count = (uint)volumes.Count, sprite_capacity = held.Embers.Map(static embers => (uint)embers.Rows.Count).IfNone(0u),
-            lamps = pins.Of<metal_light>(scene.Lamps.Map(Atmospheres.Upright).ToArray()), lamp_count = (uint)scene.Lamps.Count,
-            masks = pins.Of<light_mask>(scene.Masks.Map((mask, place) => Atmospheres.Upright(mask.Mask) with {
-                picture = new metal_filtered_texture { handle = held.Masks.At(place).Flatten().Map(_ => (ulong)held.Masks.Take(place + 1).Somes().Count).IfNone(0UL) },
+            lamps = pins.Of<shading_light>(scene.Lamps.Map(Atmospheres.Upright).ToArray()), lamp_count = (uint)scene.Lamps.Count,
+            masks = pins.Of<shading_light_mask>(scene.Masks.Map((mask, place) => Atmospheres.Upright(mask.Mask) with {
+                picture = new shading_texture_picture { handle = held.Masks.At(place).Flatten().Map(_ => (ulong)held.Masks.Take(place + 1).Somes().Count).IfNone(0UL) },
             }).ToArray()), mask_count = (uint)scene.Masks.Count,
             shades = pins.Of<effect_volume_shade>(held.Shades.Map(static shade => new effect_volume_shade { view = Atmospheres.Upright(shade.Camera), lamp = (uint)shade.Lamp, bias = 0.02f }).ToArray()),
             shade_count = (uint)held.Shades.Count,
-            accumulation = stream.Map(frames => AccumulatedPicture.Averaged(frames.Settings, before.Map(drawn => double.Abs(held.Time - drawn.Time)).IfNone(0d))).IfNone(new metal_accumulation { exposure = 1f }),
-            previous = before.Map(static drawn => drawn.Grid).IfNone(default(Froxel_grid)),
+            accumulation = stream.Map(frames => AccumulatedPicture.Averaged(frames.Settings, before.Map(drawn => double.Abs(held.Time - drawn.Time)).IfNone(0d))).IfNone(new reconstruction_accumulation { exposure = 1f }),
+            previous = before.Map(static drawn => drawn.Grid).IfNone(default(reconstruction_froxel_grid)),
         };
     }
 

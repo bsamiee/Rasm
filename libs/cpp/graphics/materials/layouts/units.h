@@ -144,9 +144,9 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
 
     [[gnu::always_inline]] auto drawn(const struct Unit_place unit, const material_unit_object wall, const uint object, const uint instance, const float2 period) const -> struct Unit_draw;
 
-    auto steps() const -> Pattern_steps;
+    auto steps() const -> shading_pattern_steps;
 
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{divided() ? steps() : Pattern_steps{}}}; }
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{divided() ? steps() : shading_pattern_steps{}}}; }
 
     auto module(const Pattern_period period) const -> struct Unit_module;
 
@@ -833,13 +833,13 @@ public:
 
 // --- [SURFACE_SAMPLING]
 
-inline auto material_units::steps() const -> Pattern_steps {
-    const auto lifted = [&]() -> Pattern_steps {
+inline auto material_units::steps() const -> shading_pattern_steps {
+    const auto lifted = [&]() -> shading_pattern_steps {
         const float2 repeats = bond.module(sides(), joint, {}).repeats(FLT_MAX);
         return {float2(repeats.x, 0.0F), float2(0.0F, repeats.y), angle};
     };
     const Tile_outline scale{{}, pitch()};
-    return coursed() ? lifted() : Pattern_steps{scale.place(float4(bond.tiling.along)), scale.place(float4(bond.tiling.up)), angle};
+    return coursed() ? lifted() : shading_pattern_steps{scale.place(float4(bond.tiling.along)), scale.place(float4(bond.tiling.up)), angle};
 }
 
 [[gnu::always_inline]] inline auto material_units::module(const Pattern_period period) const -> Unit_module {
@@ -847,7 +847,7 @@ inline auto material_units::steps() const -> Pattern_steps {
     const bool upright = coursed() && angle == 0.0F;
     const Bond_module set = coursed() ? bond.module(sides(), joint, upright ? period : Pattern_period()) : Bond_module{};
     const auto patterned = [&] {
-        const Pattern_steps repeat = steps();
+        const shading_pattern_steps repeat = steps();
         return repeating(bond.tiling.symmetry, metal::float2x2(float2(repeat.along), float2(repeat.up)), period, angle);
     };
     const Repeating_pattern pattern = coursed() ? Repeating_pattern{} : patterned();
@@ -983,7 +983,7 @@ MEANING("Cuts a gap that waits for it, or takes the cut back") [[gnu::always_inl
 [[gnu::always_inline]] static inline auto faced(const Surface_state unit) -> Surface_state { return gapped(unit, -1.0F); }
 
 [[gnu::always_inline]] static inline auto pierced(const Surface_state unit, const float solid = 1.0F) -> Surface_state {
-    return unit.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(unit.surface, unit.surface.opacity * shape_coverage(-unit.unit.opening).value * solid));
+    return unit.with<&Surface_state::surface>(with<&shading_surface_properties::opacity>(unit.surface, unit.surface.opacity * shape_coverage(-unit.unit.opening).value * solid));
 }
 
 MEANING("Whether the gap beside a unit runs through the wall, so that no mortar holds in it") [[gnu::always_inline]] static inline auto runs_through(const Surface_state held) -> bool {
@@ -1029,7 +1029,7 @@ template <typename Distort>
                                           &Surface_state::lot,
                                           &Surface_state::wear,
                                           &Surface_state::corner,
-                                          &Surface_state::unit>(with<&metal_surface_properties::thickness>(held.surface, thickness),
+                                          &Surface_state::unit>(with<&shading_surface_properties::thickness>(held.surface, thickness),
                                           unit.stock,
                                           outline,
                                           held.height + rise,

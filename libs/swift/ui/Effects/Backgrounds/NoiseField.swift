@@ -74,8 +74,8 @@ internal import simd
         let side = Float(max(frame.points(span) / Double(frame.context.pixelLength), 0x1p-10))
         let (cosine, sine) = (Float(cos(angle.radians)) / side, Float(sin(angle.radians)) / side)
         let middle = SIMD2(Float(center.x), Float(center.y)) * pixels
-        let placed = metal_packed_float3x2(rows: (SIMD2(cosine, -sine), SIMD2(sine, cosine) * -1, SIMD2(-(cosine * middle.x) + sine * middle.y, sine * middle.x + cosine * middle.y)))
-        let seeded = metal_seed_parameters(seed: seed, stream: "noise-texture")
+        let placed = packed_float3x2(rows: (SIMD2(cosine, -sine), SIMD2(sine, cosine) * -1, SIMD2(-(cosine * middle.x) + sine * middle.y, sine * middle.x + cosine * middle.y)))
+        let seeded = shading_random_seed(seed: seed, stream: "noise-texture")
         let sway = bend?.noise.layout(cell: cell, time: frame.context.time, seed: seeded) ?? .init()
         let light = matter.light == .zero ? .zero : simd_normalize(matter.light) * Float(min(cell.width, cell.height))
         let toward = matter.sun.map { sun in (SIMD2(Float(sun.center.x), Float(sun.center.y)) * pixels - middle, Float(max(sun.distance, 0))) }

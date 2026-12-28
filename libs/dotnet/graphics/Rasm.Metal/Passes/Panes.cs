@@ -28,7 +28,7 @@ internal static class Panes {
         return new() {
             layer = new effect_layer {
                 body = new effect_layer_body {
-                    material = ShadingTypes.metal_surface_properties_dielectric with {
+                    material = ShadingTypes.shading_surface_properties_dielectric with {
                         roughness = pane.Roughness,
                         ior = pane.RefractiveIndex,
                         dispersion = pane.Dispersion,
@@ -47,7 +47,7 @@ internal static class Panes {
                 },
                 regions = pins.Of<effect_layer_region>(shaped
                     ? new[] { new effect_layer_region { rectangle = Vector128.Create(0f, 0f, size.X, size.Y), radii = Vector128.Create(corner), smoothness = 1f } } : []),
-                lamps = pins.Of<metal_light>(pane.Lamps.Map(lamp => Atmospheres.Upright(lamp.Placed(Matrix4x4.CreateScale(canvas.ShortSide)))).ToArray()),
+                lamps = pins.Of<shading_light>(pane.Lamps.Map(lamp => Atmospheres.Upright(lamp.Placed(Matrix4x4.CreateScale(canvas.ShortSide)))).ToArray()),
             },
             margin = new Vector4(-glazed.Origin.X, -glazed.Origin.Y, glazed.Origin.X + extent.Width - size.X, glazed.Origin.Y + extent.Height - size.Y),
             pixel = 1f, encoding = ColorEncoding.Linear(glazed.Working).Stored, reads = 64u, across = pane.Across, down = pane.Down,

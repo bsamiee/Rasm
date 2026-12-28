@@ -34,9 +34,9 @@ using test::metal::Operation_stage;
 
 constexpr std::uint32_t side = 512U;
 
-auto photographed(const Film_stock& stock) -> Film_photograph {
-    Film_photograph photograph{
-        .process = {.camera = film_stage_metered, .print = film_stage_metered, .printing = film_printing_timed, .projection = film_projection_xenon, .working = rec709_gamut},
+auto photographed(const imaging_film_stock& stock) -> imaging_film_photograph {
+    imaging_film_photograph photograph{
+        .process = {.camera = film_stage_metered, .print = film_stage_metered, .printing = film_printing_timed, .projection = film_projection_xenon, .working = shading_rec709_gamut},
         .gauge = film_gauge_still35
     };
     photograph.process.camera.stock = stock;

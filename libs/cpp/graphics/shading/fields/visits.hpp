@@ -26,7 +26,7 @@ struct Largest_element {
 };
 
 struct Largest_elements {
-    std::array<Largest_element, metal_scatter_levels> levels;
+    std::array<Largest_element, shading_scatter_levels> levels;
 
     auto widest() const -> float { return std::ranges::max(levels | std::views::transform(&Largest_element::size)); }
 };
@@ -75,7 +75,7 @@ inline auto gamma_above(double shape, double value) -> double {
     return value <= 0.0 ? 1.0 : value < shape + 1.0 ? 1.0 - (mass() * series() / shape) : mass() / fraction();
 }
 
-inline auto survival(const metal_distribution_parameters& law, double value) -> double {
+inline auto survival(const shading_random_distribution& law, double value) -> double {
     const auto location = double{law.location};
     const auto spread = double{law.spread};
     const auto least = double{law.least};
@@ -83,32 +83,32 @@ inline auto survival(const metal_distribution_parameters& law, double value) -> 
     const auto positive = std::max(value, 0.0);
     const auto above = [](double standard) static { return 0.5 * std::erfc(standard / std::numbers::sqrt2); };
     switch (law.law) {
-    case metal_distribution_code_fixed:
-    case metal_distribution_code_tabulated:
+    case shading_random_law_fixed:
+    case shading_random_law_tabulated:
         return 1.0;
-    case metal_distribution_code_uniform:
+    case shading_random_law_uniform:
         return (most - value) / (most - least);
-    case metal_distribution_code_normal:
+    case shading_random_law_normal:
         return above((value - location) / spread);
-    case metal_distribution_code_log_normal:
+    case shading_random_law_log_normal:
         return above(std::log(positive / location) / spread);
-    case metal_distribution_code_power: {
+    case shading_random_law_power: {
         const auto span = std::log(most / least);
         const auto raised = std::pow(positive / (spread > 0.0 ? least : most), -spread);
         return std::abs(spread * span) < 1.0e-6 ? std::log(most / positive) / span : spread > 0.0 ? raised : 1.0 - raised;
     }
-    case metal_distribution_code_gamma:
+    case shading_random_law_gamma:
         return gamma_above(spread, positive / location);
-    case metal_distribution_code_poisson:
+    case shading_random_law_poisson:
         return positive > 0.0 ? 1.0 - gamma_above(std::ceil(positive), location) : 1.0;
-    case metal_distribution_code_marshall_palmer:
-        return std::exp(-positive / double{metal_distribution_drop_scale(law)});
-    case metal_distribution_code_weibull:
+    case shading_random_law_marshall_palmer:
+        return std::exp(-positive / double{shading_distribution_drop_scale(law)});
+    case shading_random_law_weibull:
         return std::exp(-std::pow(positive / location, spread));
     }
 }
 
-inline auto largest(const metal_distribution_parameters& law, double rank) -> float {
+inline auto largest(const shading_random_distribution& law, double rank) -> float {
     constexpr auto rarest = 0x1p-64;
     const auto high = std::min(law.most, std::numeric_limits<float>::max());
     const auto drawn = [&] {
@@ -118,20 +118,20 @@ inline auto largest(const metal_distribution_parameters& law, double rank) -> fl
         const auto found = std::ranges::partition_point(values, [&](std::uint32_t bits) { return survival(law, double{std::bit_cast<float>(bits)}) > wanted; });
         return std::bit_cast<float>(first + static_cast<std::uint32_t>(std::ranges::distance(values.begin(), found)));
     };
-    const bool ended = law.law == metal_distribution_code_tabulated || (rank <= 0.0 && std::isfinite(law.most));
-    return law.law == metal_distribution_code_fixed ? 1.0F : ended ? law.most : high > 0.0F ? drawn() : 0.0F;
+    const bool ended = law.law == shading_random_law_tabulated || (rank <= 0.0 && std::isfinite(law.most));
+    return law.law == shading_random_law_fixed ? 1.0F : ended ? law.most : high > 0.0F ? drawn() : 0.0F;
 }
 
-inline auto smallest(const metal_distribution_parameters& law) -> float { return law.law == metal_distribution_code_fixed ? 1.0F : law.least; }
+inline auto smallest(const shading_random_distribution& law) -> float { return law.law == shading_random_law_fixed ? 1.0F : law.least; }
 
 // --- [ELEMENTS]
 
-inline auto largest_elements(const metal_scatter_parameters& scatter) -> Largest_elements {
-    const auto levels = std::clamp(scatter.levels, 1U, std::uint32_t{metal_scatter_levels});
+inline auto largest_elements(const shading_scatter_settings& scatter) -> Largest_elements {
+    const auto levels = std::clamp(scatter.levels, 1U, std::uint32_t{shading_scatter_levels});
     const auto rarest = std::exp2(-2.0 * levels);
     const auto flown = scatter.flying != 0U ? 1.0 : 0.0;
     const auto tail = [rarest](double depth) { return std::clamp((std::exp2(-2.0 * depth) - rarest) / (1.0 - rarest), 0.0, 1.0); };
-    const auto drawn = [&](const metal_distribution_parameters& law, float correlation, double depth) {
+    const auto drawn = [&](const shading_random_distribution& law, float correlation, double depth) {
         return largest(law, correlation >= 1.0F ? tail(depth + 1.0 + flown) : correlation <= -1.0F ? 1.0 - tail(depth - flown) : 0.0);
     };
     const auto ending = [&](std::uint32_t level) {
@@ -145,13 +145,13 @@ inline auto largest_elements(const metal_scatter_parameters& scatter) -> Largest
     return found;
 }
 
-inline auto stands(const metal_scatter_parameters& scatter) -> bool { return scatter.levels > 0U && scatter.spacing > 0.0F && scatter.density > 0.0F; }
+inline auto stands(const shading_scatter_settings& scatter) -> bool { return scatter.levels > 0U && scatter.spacing > 0.0F && scatter.density > 0.0F; }
 
-inline auto strayed(const metal_scatter_parameters& scatter) -> float {
+inline auto strayed(const shading_scatter_settings& scatter) -> float {
     return std::abs(scatter.attraction) + scatter.wander + (scatter.lifetime > 0.0F ? scatter.launch + std::hypot(scatter.fall.x, scatter.fall.y) : 0.0F);
 }
 
-inline auto places(const metal_scatter_parameters& scatter, float radius, float swept = 0.0F) -> float {
+inline auto places(const shading_scatter_settings& scatter, float radius, float swept = 0.0F) -> float {
     const auto jitter = scatter.sites.handle != 0U ? 2.0F : 1.0F - std::clamp(scatter.separation / scatter.spacing, 0.0F, 1.0F);
     const auto along = std::floor((2.0F * radius) + swept + jitter) + 1.0F;
     const auto across = std::floor((2.0F * std::numbers::sqrt2_v<float> * radius) + (2.0F * jitter) + 2.0F);
@@ -162,12 +162,12 @@ inline auto places(const metal_scatter_parameters& scatter, float radius, float 
 
 template <Reaches Reach>
 struct Walk {
-    metal_scatter_parameters scatter{};
+    shading_scatter_settings scatter{};
     Largest_elements ends{};
     Reach reach;
     float crowd = std::numeric_limits<float>::infinity();
 
-    auto levels() const -> std::uint32_t { return std::min(scatter.levels, std::uint32_t{metal_scatter_levels}); }
+    auto levels() const -> std::uint32_t { return std::min(scatter.levels, std::uint32_t{shading_scatter_levels}); }
 
     auto opening() const -> float { return std::isfinite(crowd) ? 2.0F : 1.0F; }
 
@@ -194,7 +194,7 @@ struct Walk {
             const auto [radius, swept] = shown(step > flown ? step - flown : 0U, scale, cell);
             return held + opening() + (present() < crowd * cell * cell ? places(scatter, radius / cell, swept / cell) : 0.0F);
         };
-        return stands(scatter) ? std::ranges::fold_left(std::views::indices(steps * std::clamp(scatter.layers, 1U, std::uint32_t{metal_scatter_layers})), 0.0F, visited) : 0.0F;
+        return stands(scatter) ? std::ranges::fold_left(std::views::indices(steps * std::clamp(scatter.layers, 1U, std::uint32_t{shading_scatter_layers})), 0.0F, visited) : 0.0F;
     }
 };
 
@@ -208,22 +208,22 @@ auto passing(const std::predicate<double> auto& passes) -> double {
     return times(static_cast<std::uint32_t>(std::ranges::distance(steps.begin(), std::ranges::partition_point(steps, [&](std::uint32_t step) { return !passes(times(step)); }))));
 }
 
-auto least_spacing(const metal_scatter_parameters& scatter, const Reaches auto& reach) -> double {
+auto least_spacing(const shading_scatter_settings& scatter, const Reaches auto& reach) -> double {
     const auto ends = largest_elements(scatter);
     const auto passes = [&](double times) {
         auto asked = scatter;
         asked.spacing *= static_cast<float>(times);
-        return Walk{.scatter = asked, .ends = ends, .reach = reach}.visits() <= float{metal_scatter_visits};
+        return Walk{.scatter = asked, .ends = ends, .reach = reach}.visits() <= float{shading_scatter_visits};
     };
     return double{scatter.spacing} * passing(passes);
 }
 
-inline auto most_layers(const metal_scatter_parameters& scatter) -> double {
+inline auto most_layers(const shading_scatter_settings& scatter) -> double {
     const auto still = [](const Element_seen&) static { return Element_reach{}; };
     auto alone = scatter;
     alone.layers = 1U;
-    alone.spacing = std::numeric_limits<float>::max() * std::exp2(-static_cast<float>(metal_scatter_levels));
-    return double{std::floor(float{metal_scatter_visits} / std::max(Walk{.scatter = alone, .ends = {}, .reach = still}.visits(), 1.0F))};
+    alone.spacing = std::numeric_limits<float>::max() * std::exp2(-static_cast<float>(shading_scatter_levels));
+    return double{std::floor(float{shading_scatter_visits} / std::max(Walk{.scatter = alone, .ends = {}, .reach = still}.visits(), 1.0F))};
 }
 
 }

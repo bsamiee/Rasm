@@ -45,7 +45,7 @@ inline auto scored(scheduling::Plan& plan, scheduling::Resource picture, const s
         {.resources = drawn | std::views::transform(ordered) | std::ranges::to<std::vector>(), .records = {scheduling::Record{count}}});
     const auto whole = plan.run(
         {.function = "imaging_score_values", .weight = static_cast<float>(std::bit_width(table.extent[0]))}, scheduling::plane(scores.format, width, height), {.resources = {picture, quantiles}});
-    const auto held = leveled(plan, whole, scores, scores.levels, {.reduction = pyramid_reduction_mean});
+    const auto held = leveled(plan, whole, scores, scores.levels, {.reduction = imaging_pyramid_reduction_mean});
     const auto hidden = plan.run(
         {.function = "imaging_score_hidden", .grid = {table.extent[1], 1U, 1U}, .unit = scheduling_unit_simdgroups}, scheduling::plane(table.format, table.extent[1], 1U), {.resources = {held}});
     return {.scores = held, .table = plan.run({.function = "imaging_score_means", .weight = static_cast<float>(table.extent[0])}, table, {.resources = {quantiles, hidden}})};

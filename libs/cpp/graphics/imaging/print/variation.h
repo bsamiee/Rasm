@@ -14,22 +14,22 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct SUBJECT(variation) Film_variation {
+typedef struct SUBJECT(variation) imaging_film_variation {
     float amount PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the film as a share of its thickness");
     float width PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Distance between changes across the direction");
     float length PARAMETER(parameter_unit_meter, 1.0e-5F, 10.0F, "Distance between changes along the direction");
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction the pattern runs in") USUAL(-3.1415927F, 3.1415927F);
-} Film_variation;
+} imaging_film_variation;
 
-typedef enum __attribute__((enum_extensibility(closed))) Mark_shape : uint32_t {
-    mark_shape_spot MEANING("Drop, bubble, stain or speck, an area with a ragged outline"),
-    mark_shape_line MEANING("Fiber, hair or ridge, bent and thinning toward its ends"),
-    mark_shape_lap MEANING("Pleat, with a ramp on one side and a cut edge on the other"),
-    mark_shape_run MEANING("Water that ran down and stopped in a bead")
-} Mark_shape;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_mark_shape : uint32_t {
+    imaging_mark_shape_spot MEANING("Drop, bubble, stain or speck, an area with a ragged outline"),
+    imaging_mark_shape_line MEANING("Fiber, hair or ridge, bent and thinning toward its ends"),
+    imaging_mark_shape_lap MEANING("Pleat, with a ramp on one side and a cut edge on the other"),
+    imaging_mark_shape_run MEANING("Water that ran down and stopped in a bead")
+} imaging_mark_shape;
 
-typedef struct SUBJECT(variation) Scattered_marks {
-    Mark_shape shape;
+typedef struct SUBJECT(variation) imaging_scattered_marks {
+    imaging_mark_shape shape;
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Mean distance between marks, 0 for none") USUAL(0.0F, 0.2F);
     float clear PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of the area left clear between bursts of marks, 0 spreads them evenly");
     float burst PARAMETER(parameter_unit_meter, 1.0e-4F, 1.0F, "Size of a burst");
@@ -44,9 +44,9 @@ typedef struct SUBJECT(variation) Scattered_marks {
     float angle_spread PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Deviation of that direction. Past 1 every direction up to it is as likely");
     float variation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the strength that differs from mark to mark");
     uint32_t seed SEED("Draw of these marks alone, so they can be dealt again while the others stay");
-} Scattered_marks;
+} imaging_scattered_marks;
 
-static_assert(sizeof(Film_variation) == 16U && alignof(Film_variation) == 4U && sizeof(Scattered_marks) == 60U && alignof(Scattered_marks) == 4U);
+static_assert(sizeof(imaging_film_variation) == 16U && alignof(imaging_film_variation) == 4U && sizeof(imaging_scattered_marks) == 60U && alignof(imaging_scattered_marks) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -54,7 +54,7 @@ static_assert(sizeof(Film_variation) == 16U && alignof(Film_variation) == 4U && 
 
 // --- [FILMS]
 
-static inline auto varied(const Film_variation variation, const float2 point, const float texel, const uint field) -> float {
+static inline auto varied(const imaging_film_variation variation, const float2 point, const float texel, const uint field) -> float {
     const auto turn = rotation(-variation.angle);
     const float2 size(variation.length, variation.width);
     const auto drawn = [&] { return gradient_noise(field)(turn * point / size, metal::float2x2(turn[0] * texel / size, turn[1] * texel / size)).value; };
@@ -119,7 +119,7 @@ struct Mark_cover {
     }
 };
 
-static inline auto marked(const thread Scattered_marks& marks, const float size, const float4 draw, const uint key, const float2 local, const Dried_rim rim, const float texel) -> Mark_cover {
+static inline auto marked(const thread imaging_scattered_marks& marks, const float size, const float4 draw, const uint key, const float2 local, const Dried_rim rim, const float texel) -> Mark_cover {
     const float reach = 0.5F * size;
     const float share = local.x / reach;
     const float side = draw.y < 0.5F ? 1.0F : -1.0F;
@@ -170,13 +170,13 @@ static inline auto marked(const thread Scattered_marks& marks, const float size,
     };
     const auto traced = [&] {
         switch (marks.shape) {
-        case mark_shape_spot:
+        case imaging_mark_shape_spot:
             return spotted();
-        case mark_shape_line:
+        case imaging_mark_shape_line:
             return lined();
-        case mark_shape_lap:
+        case imaging_mark_shape_lap:
             return lapped();
-        case mark_shape_run:
+        case imaging_mark_shape_run:
             return ran();
         }
     };
@@ -215,13 +215,13 @@ MEANING("Distance outside the nearest of the drops that make a tone, below 0 ins
     });
 }
 
-static inline auto scattered(const Scattered_marks marks, const float2 point, const float texel, const uint field, const Dried_rim rim = {0.0F, 0.0F}) -> Mark_cover {
+static inline auto scattered(const imaging_scattered_marks marks, const float2 point, const float texel, const uint field, const Dried_rim rim = {0.0F, 0.0F}) -> Mark_cover {
     constexpr uint most_steps = 1024U;
     constexpr uint crowd = 64U;
     constexpr float frayed = 2.5F;
     const uint own = branch(field, marks.seed);
     const auto found = [&] {
-        const bool round = marks.shape == mark_shape_spot;
+        const bool round = marks.shape == imaging_mark_shape_spot;
         const Mark_law law{marks.size, marks.size_spread, 0.0F, marks.angle_spread};
         const Mark_bursts bursts{marks.clear, marks.burst};
         const metal::float2x2 frame = rotation(marks.angle);

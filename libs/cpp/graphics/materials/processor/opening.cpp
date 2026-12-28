@@ -140,7 +140,7 @@ auto Library::stride(const std::string& kernel, NSUInteger slot) const -> std::s
     return found != layouts.end() ? found->size : 0U;
 }
 
-auto Library::measured_loss(const std::string& stage) const -> Material_loss {
+auto Library::measured_loss(const std::string& stage) const -> material_loss {
     auto kind = material_loss_none;
     emulation::Bindings bindings{};
     bindings.buffers.front() = &kind;
@@ -152,7 +152,7 @@ auto Library::measured_loss(const std::string& stage) const -> Material_loss {
 
 // --- [TEXTURES]
 
-auto Library::longest_side() const -> std::uint32_t { return pixel_maximum_texture_side; }
+auto Library::longest_side() const -> std::uint32_t { return imaging_pixel_maximum_texture_side; }
 
 auto pixel_type(MTLPixelFormat format) -> MTLDataType {
     const auto read = [](const emulation::Texel_layout& layout) static {

@@ -178,11 +178,11 @@ constexpr constant float clinging_water MEANING("Share of the volume of melting 
         const float forward = metal::mix(asymmetry, grains.asymmetry, safe_div(inside, inside + boundaries));
         const material_constituent pack = grains.attenuating(absorption, inclusions + boundaries, forward).solved();
         const auto body = pack.filling(face.surface, depth);
-        const auto lit = with<&metal_surface_properties::transmission>(recolored(body, pack.over(surface_color(ground.surface), depth) * face.surface.base.rgb), float4(body.transmission.rgb, 0.0F));
-        const auto beneath = with<&metal_surface_properties::roughness, &metal_surface_properties::ior, &metal_surface_properties::haze>(ground.surface, lit.roughness, lit.ior, lit.haze);
+        const auto lit = with<&shading_surface_properties::transmission>(recolored(body, pack.over(shading_surface_color(ground.surface), depth) * face.surface.base.rgb), float4(body.transmission.rgb, 0.0F));
+        const auto beneath = with<&shading_surface_properties::roughness, &shading_surface_properties::ior, &shading_surface_properties::haze>(ground.surface, lit.roughness, lit.ior, lit.haze);
         const float crystal = metal::max(0.5F * hoar, grain);
         const float facets = hoar > 0.0F ? grown : metal::saturate(faceted / grain);
-        const float warmed = (1.0F - luminance(surface_color(ground.surface))) * metal::exp(-thickness.value / sunlit);
+        const float warmed = (1.0F - luminance(shading_surface_color(ground.surface))) * metal::exp(-thickness.value / sunlit);
         const auto seen = phase_mixed(phase_mixed(lit, face.surface, facets), beneath, pack.transmitted(depth).a);
         const auto flakes = shading::Flakes::of(facets / (M_PI_F * crystal * crystal), metal::mix(0.05F, 0.4F, snow.moisture));
         const Surface_state pored = face.with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::moisture, &Surface_state::flakes>(

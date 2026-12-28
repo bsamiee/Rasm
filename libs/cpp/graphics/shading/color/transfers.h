@@ -27,7 +27,7 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_transfer_segmen
     shading_transfer_segment_power
 } shading_transfer_segment;
 
-typedef struct Log_curve_parameters {
+typedef struct shading_log_curve {
     packed_float3 log2_slope;
     packed_float3 log_side_offset;
     packed_float3 linear_side_slope;
@@ -38,12 +38,12 @@ typedef struct Log_curve_parameters {
 #ifdef __METAL_VERSION__
     auto operator()(float3 value, bool inverse) const -> float3;
 #endif
-} Log_curve_parameters;
+} shading_log_curve;
 
-typedef struct Dynamic_range_parameters {
+typedef struct shading_dynamic_range {
     float white;
     float peak;
-} Dynamic_range_parameters;
+} shading_dynamic_range;
 
 typedef struct shading_transfer {
     shading_transfer_law law;
@@ -51,26 +51,26 @@ typedef struct shading_transfer {
     float greatest PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light no code goes past, 0 for no bound");
     packed_float3 exponent PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Exponent of a power law");
     packed_float3 offset PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Offset of a power law, 0 for a power down to 0");
-    Log_curve_parameters logarithm MEANING("Curve of a logarithmic law");
+    shading_log_curve logarithm MEANING("Curve of a logarithmic law");
     shading_transfer_segment segment MEANING("Law that takes the place of the logarithm below the joint");
     float joint PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Light where the lower segment ends");
-    Log_curve_parameters lower MEANING("Curve of a logarithmic lower segment");
+    shading_log_curve lower MEANING("Curve of a logarithmic lower segment");
     packed_float3 power PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Scale, shift and exponent of a power as the lower segment. Its code is scale (light + shift) to the exponent")
         LANES("scale", "shift", "exponent");
-    Dynamic_range_parameters range MEANING("Luminance of a level of 1 and of the display's peak, in cd/m2, for ST 2084 and HLG");
+    shading_dynamic_range range MEANING("Luminance of a level of 1 and of the display's peak, in cd/m2, for ST 2084 and HLG");
     float black PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, __FLT_MAX__, "Luminance of the display's black, for HLG");
     packed_float3 luminance PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Luminance of each primary, for HLG");
 } shading_transfer;
 
-static_assert(sizeof(Log_curve_parameters) == 76U && alignof(Log_curve_parameters) == 4U);
-static_assert(sizeof(Dynamic_range_parameters) == 8U && alignof(Dynamic_range_parameters) == 4U);
+static_assert(sizeof(shading_log_curve) == 76U && alignof(shading_log_curve) == 4U);
+static_assert(sizeof(shading_dynamic_range) == 8U && alignof(shading_dynamic_range) == 4U);
 static_assert(sizeof(shading_transfer) == 232U && alignof(shading_transfer) == 4U);
 static_assert(__builtin_offsetof(shading_transfer, logarithm) == 36U && __builtin_offsetof(shading_transfer, segment) == 112U && __builtin_offsetof(shading_transfer, lower) == 120U);
 static_assert(__builtin_offsetof(shading_transfer, power) == 196U && __builtin_offsetof(shading_transfer, range) == 208U && __builtin_offsetof(shading_transfer, luminance) == 220U);
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET Log_curve_parameters shading_working_logarithm = {
+PRESET shading_log_curve shading_working_logarithm = {
     .log2_slope = {0.04F, 0.04F, 0.04F},
     .log_side_offset = {0.49895725F, 0.49895725F, 0.49895725F},
     .linear_side_slope = {1.0F, 1.0F, 1.0F},
@@ -98,7 +98,7 @@ PRESET shading_transfer shading_transfer_acescc = {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Hybrid_log_gamma {
-    Dynamic_range_parameters range;
+    shading_dynamic_range range;
     float black;
     float3 luminance;
 
@@ -158,7 +158,7 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto Log_curve_parameters::operator()(const float3 value, const bool inverse) const -> float3 {
+inline auto shading_log_curve::operator()(const float3 value, const bool inverse) const -> float3 {
     const float3 linear_scale(linear_side_slope);
     const float3 linear_offset(linear_side_offset);
     const float3 log_scale(log2_slope);
@@ -193,7 +193,7 @@ static inline auto transfer_applied(const float3 value, const shading_transfer t
         return metal::select(inverse ? raised : metal::select(raised, spread * raised - offset, upper), inverse ? held * slope : held / slope, has_toe && !upper);
     };
     const auto logarithmic = [&](const float3 held) {
-        const Log_curve_parameters curve = transfer.logarithm;
+        const shading_log_curve curve = transfer.logarithm;
         const auto joined = [&] {
             const float3 knee(transfer.joint);
             const float3 joint = inverse ? curve(knee, false) : knee;

@@ -160,7 +160,7 @@ auto validate_sampling(const Program& program, const material_domain& domain, co
     auto over = domain;
     over.width = std::min(domain.width, shown);
     over.height = std::min(domain.height, shown);
-    const auto closes = [](metal_wrap_mode_code wrap) static { return wrap == metal_wrap_mode_code_clamp || wrap == metal_wrap_mode_code_periodic; };
+    const auto closes = [](shading_texture_wrap wrap) static { return wrap == shading_texture_wrap_clamp || wrap == shading_texture_wrap_periodic; };
     return validate_program(program, over).and_then([&] { return validate_domain(library, over, around); }).and_then([&] {
         return scheduling::valid(
             {{.holds = domain.positions == nullptr && domain.charts == nullptr && domain.slots == nullptr, .reason = "each call of a sampler states its points, so the domain is a plane"},
@@ -242,7 +242,7 @@ private:
     MEANING("Ends a look. Pages that stood on one at another pitch are prepared anew") auto stand(std::uint32_t named, Overview_maps found) -> void;
     auto surround(std::uint32_t entry) -> void;
     auto laid(id<MTLBuffer> listed, const Batch& batch, std::optional<std::size_t> raised = std::nullopt) -> Tile;
-    auto join(id<MTLBuffer> into, id<MTLBuffer> from, std::size_t slot, Material_batch settings, const Tile& tile) -> void;
+    auto join(id<MTLBuffer> into, id<MTLBuffer> from, std::size_t slot, material_sampling_batch settings, const Tile& tile) -> void;
     auto averaged(id<MTLBuffer> joined, std::size_t groups, std::size_t points) -> material_texel;
 
     auto forget() -> void {
@@ -344,7 +344,7 @@ auto Sampler::accepted(const material_points& points, std::span<const material_p
     std::vector<id<MTLTexture> _Nullable> outputs{output.rows};
     outputs.append_range(output.planes | std::views::transform(&Plane::texture));
     return scheduling::valid(
-        {{.holds = read(places, MTLDataTypeFloat) && places.pixelFormat == MTLPixelFormatRGBA32Float && std::max(places.width, places.height) <= grid_longest_side,
+        {{.holds = read(places, MTLDataTypeFloat) && places.pixelFormat == MTLPixelFormatRGBA32Float && std::max(places.width, places.height) <= shading_grid_longest_side,
              .reason = "the places of the points are an RGBA32Float texture of up to 16,384 texels a side, readable on this device"},
             {.holds = read(steps, MTLDataTypeFloat) && (steps.pixelFormat == MTLPixelFormatRGBA16Float || steps.pixelFormat == MTLPixelFormatRGBA32Float),
                 .reason = "the steps of the points are an RGBA16Float or RGBA32Float texture of the size of the places"},
@@ -366,9 +366,9 @@ auto Sampler::accepted(const material_points& points, std::span<const material_p
 auto Sampler::fitting_slots(std::size_t objects) const -> std::size_t {
     const auto columns = std::size_t{relief_.levels.table.columns};
     const auto each = relief_.slot_bytes();
-    const auto tile = static_cast<double>(stages.tile_texels()) * static_cast<double>(stages.tile_bytes() + sizeof(material_texel) + sizeof(Material_point));
+    const auto tile = static_cast<double>(stages.tile_texels()) * static_cast<double>(stages.tile_bytes() + sizeof(material_texel) + sizeof(material_point));
     const auto room = static_cast<std::size_t>(std::max(budget_ - tile - beside(), 0.0)) / std::max(each, 1UZ);
-    const auto highest = std::size_t{grid_longest_side} / material_page_slot * columns;
+    const auto highest = std::size_t{shading_grid_longest_side} / material_page_slot * columns;
     return each > 0U ? std::min({pieces(relief_.levels.table.count * objects, columns) * columns, room / columns * columns, highest}) : 0U;
 }
 
@@ -450,8 +450,8 @@ auto Sampler::opening_tasks() -> std::vector<Task> {
 
 auto Sampler::read_points() -> void {
     const auto named = static_cast<std::uint32_t>(entries_.size());
-    const auto pass = [&](const char* kernel, id<MTLBuffer> counts, id<MTLBuffer> into, const Material_pages& table) {
-        const Material_batch batch{.first = 0U, .count = 0U, .objects = named, .spacing = seen_.stated.spacing};
+    const auto pass = [&](const char* kernel, id<MTLBuffer> counts, id<MTLBuffer> into, const material_pages& table) {
+        const material_sampling_batch batch{.first = 0U, .count = 0U, .objects = named, .spacing = seen_.stated.spacing};
         recorder->enqueue(
             {.kernel = {.name = kernel},
                 .grid = seen_.extent,
@@ -631,9 +631,9 @@ auto Sampler::surround(std::uint32_t entry) -> void {
 
 auto Sampler::laid(id<MTLBuffer> listed, const Batch& batch, std::optional<std::size_t> raised) -> Tile {
     const auto& [textures, objects, spacing, contents] = seen_.stated;
-    const Material_batch settings{.first = batch.run.first, .count = batch.run.count, .objects = static_cast<std::uint32_t>(objects.size()), .spacing = spacing};
+    const material_sampling_batch settings{.first = batch.run.first, .count = batch.run.count, .objects = static_cast<std::uint32_t>(objects.size()), .spacing = spacing};
     Point_list points{.arguments = relief_.arguments(raised ? 0.0F : relief_.levels.table.bias), .closing = batch.run.closing};
-    points.arguments.push_back({.slot = material_points_buffer, .value = Range{.buffer = stages.scratch_buffer("points", sizeof(Material_point) * stages.tile_texels())}});
+    points.arguments.push_back({.slot = material_points_buffer, .value = Range{.buffer = stages.scratch_buffer("points", sizeof(material_point) * stages.tile_texels())}});
     auto listing = Recorder::pass({.name = raised ? "material_pages_listed" : "material_points_listed"},
         batch.tile,
         raised ? std::vector<id<MTLTexture> _Nullable>{} : std::vector<id<MTLTexture> _Nullable>(std::from_range, textures),
@@ -682,7 +682,7 @@ auto Sampler::point_tasks() -> std::vector<Task> {
     return made;
 }
 
-auto Sampler::join(id<MTLBuffer> into, id<MTLBuffer> from, std::size_t slot, Material_batch settings, const Tile& tile) -> void {
+auto Sampler::join(id<MTLBuffer> into, id<MTLBuffer> from, std::size_t slot, material_sampling_batch settings, const Tile& tile) -> void {
     recorder->enqueue(tile.placed(
         {.kernel = {.name = "material_joined"},
             .grid = MTLSizeMake(pieces(settings.count, material_points_together), 1U, 1U),
@@ -800,7 +800,7 @@ extern "C" auto material_program_sample(
         const auto& library = *program->state->library;
         const auto size = MTLSizeMake(std::clamp(count, 1UZ, side), std::clamp(pieces(count, side), 1UZ, side), 1U);
         const auto texels = static_cast<std::uint32_t>(std::clamp(std::ceil(program->state->width() / footprint), 1.0F, 0x1p31F));
-        const material_domain domain{.placement = {.texel = footprint}, .width = texels, .height = texels, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp};
+        const material_domain domain{.placement = {.texel = footprint}, .width = texels, .height = texels, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp};
         Storing storing{.memory = library.queue->memory()};
         const auto image = [&] { return storing.kept([&] { return texture(storing.memory, {.format = MTLPixelFormatRGBA32Float, .extent = size}, MTLResourceStorageModeShared); }); };
         const std::array planes{image(), image(), image()};

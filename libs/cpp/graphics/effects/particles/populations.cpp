@@ -35,13 +35,13 @@ using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto strata(const metal_scatter_parameters& elements) -> std::uint32_t {
-    const auto levels = std::min(elements.levels, std::uint32_t{metal_scatter_levels}) + (elements.flying != 0U ? 1U : 0U);
-    return levels * std::clamp(elements.layers, 1U, std::uint32_t{metal_scatter_layers});
+auto strata(const shading_scatter_settings& elements) -> std::uint32_t {
+    const auto levels = std::min(elements.levels, std::uint32_t{shading_scatter_levels}) + (elements.flying != 0U ? 1U : 0U);
+    return levels * std::clamp(elements.layers, 1U, std::uint32_t{shading_scatter_layers});
 }
 
-auto walked(const metal_population_parameters& population, float contact, float margin) {
-    return [contact, margin, ends = shading::largest_elements(population.elements)](const metal_population_parameters& asked) {
+auto walked(const effect_population_scatter& population, float contact, float margin) {
+    return [contact, margin, ends = shading::largest_elements(population.elements)](const effect_population_scatter& asked) {
         return visited(
             asked,
             ends,
@@ -50,16 +50,16 @@ auto walked(const metal_population_parameters& population, float contact, float 
     };
 }
 
-auto across(const population_emission& emission, float tile) -> Visits { return walked(emission.population, 0.0F, 0.5F * std::numbers::sqrt2_v<float> * tile)(emission.population); }
+auto across(const effect_population_emission& emission, float tile) -> Visits { return walked(emission.population, 0.0F, 0.5F * std::numbers::sqrt2_v<float> * tile)(emission.population); }
 
-auto beside(const population_emission& emission) {
+auto beside(const effect_population_emission& emission) {
     return walked(emission.population, emission.contact, emission.clearance + (emission.contact * shading::largest_elements(emission.population.elements).widest()));
 }
 
-auto parted(const population_emission& emission) -> bool { return emission.clearance > 0.0F || emission.contact > 0.0F; }
+auto parted(const effect_population_emission& emission) -> bool { return emission.clearance > 0.0F || emission.contact > 0.0F; }
 
-auto walkable(const population_emission& emission) -> std::expected<void, scheduling_refusal> {
-    constexpr auto budget = float{metal_population_budget};
+auto walkable(const effect_population_emission& emission) -> std::expected<void, scheduling_refusal> {
+    constexpr auto budget = float{effect_population_budget};
     constexpr Population_controls controls{.elements = "emission.population.elements.spacing", .clusters = "emission.population.clusters.spacing", .members = "emission.population.clusters.gain"};
     const auto tile = double{emission.tile};
     const auto passes = [&](double times) { return across(emission, static_cast<float>(tile / times)).whole() <= budget; };
@@ -115,9 +115,9 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
 
         // --- [ELEMENTS]
 
-        const auto elements = plan.result(effect_population_role_elements, buffer(std::uint64_t{emission.capacity} * sizeof(population_element)));
+        const auto elements = plan.result(effect_population_role_elements, buffer(std::uint64_t{emission.capacity} * sizeof(effect_population_element)));
         plan.update(over("population_emit"), elements, driven({starts}), scheduling_access_written);
-        std::ranges::for_each(std::views::repeat(emission.population, parted(emission) ? 1 : 0), [&](const metal_population_parameters& population) {
+        std::ranges::for_each(std::views::repeat(emission.population, parted(emission) ? 1 : 0), [&](const effect_population_scatter& population) {
             plan.update({.function = "population_part", .grid = {emission.capacity, 1U, 1U}, .cut = scheduling_axis_flags_x, .weight = std::max(beside(emission)(population).whole(), 1.0F)},
                 elements,
                 driven({count}));
@@ -133,9 +133,9 @@ auto drawable(const effect_population_layer& layer, std::uint32_t width, std::ui
     const auto& sprite = layer.sprite;
     const auto crowd = sprite.crowding > 0.0F && sprite.style.inverted == 0U ? 2.0F * sprite.crowding / (pixel * pixel) : std::numeric_limits<float>::infinity();
     const auto ends = shading::largest_elements(layer.population.elements);
-    const auto reach = [&](const shading::Element_seen& element) { return shading::Element_reach{.radius = population_sprite_reach(sprite, element.size, element.scale, pixel), .swept = 0.0F}; };
+    const auto reach = [&](const shading::Element_seen& element) { return shading::Element_reach{.radius = effect_population_sprite_reach(sprite, element.size, element.scale, pixel), .swept = 0.0F}; };
     constexpr Population_controls controls{.elements = "population.elements.spacing", .clusters = "population.clusters.spacing", .members = "population.clusters.gain"};
-    return within_visits(layer.population, float{population_most_painted}, controls, [&](const metal_population_parameters& asked) { return visited(asked, ends, reach, crowd); });
+    return within_visits(layer.population, float{effect_population_most_painted}, controls, [&](const effect_population_scatter& asked) { return visited(asked, ends, reach, crowd); });
 }
 
 }

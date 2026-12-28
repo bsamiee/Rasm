@@ -480,10 +480,10 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
     const Surface_state bed = held.with<&Surface_state::stock>(seated);
     const float pulled = string.coverage() * unit_draws(uint2(string.element)).x;
     const float depth = metal::exp(variety * parting.share * triangular_quantile(unit_draws(int4(as_type<int>(plate), 0, 0, 0), seed).x));
-    const auto toned = [&](const metal_surface_properties surface, const float shade, const Band_spectrum further, const float roughness) __attribute__((always_inline)) {
+    const auto toned = [&](const shading_surface_properties surface, const float shade, const Band_spectrum further, const float roughness) __attribute__((always_inline)) {
         const Band_spectrum own = Pigment::from(Band_spectrum::reflecting(surface.base.rgb, surface.metamerism)).absorption;
         const Band_spectrum seen = Pigment{own.mapped(further, [&](const float4 had, const float4 more) { return shade * metal::max(had + more, 0.0F); }), 1.0F}.opaque();
-        return with<&metal_surface_properties::base, &metal_surface_properties::metamerism, &metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
+        return with<&shading_surface_properties::base, &shading_surface_properties::metamerism, &shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(
             surface, float4(seen.color(), 1.0F), seen.metamerism(), roughness, roughness);
     };
     const auto faced = [&](const uint step, const Faced before) __attribute__((always_inline)) -> Faced {
@@ -566,7 +566,7 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
         const float around = math_tau * girth.radius;
         const Surface_location chart{float3(-place[0].value, -arc.value, 0.0F), float3(width, 0.0F, 0.0F), float3(0.0F, width, 0.0F), 1.0F, {{float3(0.0F), float3(0.0F, around, 0.0F)}}};
         return held.with<&Surface_state::site, &Surface_state::stock, &Surface_state::period, &Surface_state::height, &Surface_state::coat, &Surface_state::surface, &Surface_state::surroundings>(
-            chart, chart, Pattern_period(float2(0.0F, around)), 0.0F, 0.0F, with<&metal_surface_properties::opacity>(held.surface, 1.0F), with<&Surface_surroundings::worn>(held.surroundings, worn));
+            chart, chart, Pattern_period(float2(0.0F, around)), 0.0F, 0.0F, with<&shading_surface_properties::opacity>(held.surface, 1.0F), with<&Surface_surroundings::worn>(held.surroundings, worn));
     };
     const auto cut = [&](const Surface_state bark) __attribute__((always_inline)) -> Surface_state {
         const Dual<2> relief(bark.height.value, (bark.height.slope.x * place[0].slope + bark.height.slope.y * arc.slope) * (-1.0F / width));
@@ -576,7 +576,7 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
         const Dual<2> share = shape_coverage(-held.edge);
         const float left = metal::mix(1.0F, metal::mix(shape_coverage(air).value, 1.0F, round), share.value);
         const auto shown = [](const Surface_state found, const float opacity)
-                               __attribute__((always_inline)) { return found.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(found.surface, opacity)); };
+                               __attribute__((always_inline)) { return found.with<&Surface_state::surface>(with<&shading_surface_properties::opacity>(found.surface, opacity)); };
         const Surface_state laid =
             bark.with<&Surface_state::site,
                     &Surface_state::stock,

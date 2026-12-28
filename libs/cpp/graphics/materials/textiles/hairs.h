@@ -120,7 +120,7 @@ template <uint Visits>
         const float share = fuzz / (inherited + fuzz);
         const float3 dyed = metal::mix(covered.surface.fuzz.rgb, metal::mix(ground, color(0.5F * kept, kept, 0U, 0.0F), paling), share);
         const float roughness = metal::mix(covered.surface.fuzz_roughness, lie, share);
-        return covered.with<&Surface_state::surface>(with<&metal_surface_properties::fuzz, &metal_surface_properties::fuzz_roughness>(covered.surface, float4(dyed, inherited + fuzz), roughness));
+        return covered.with<&Surface_state::surface>(with<&shading_surface_properties::fuzz, &shading_surface_properties::fuzz_roughness>(covered.surface, float4(dyed, inherited + fuzz), roughness));
     };
     return {fuzz > 0.0F ? fine() : covered, layer.opacity};
 }

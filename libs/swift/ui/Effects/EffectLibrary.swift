@@ -83,7 +83,7 @@ public enum EffectLibrary: Sendable {
             )
         }
         func converted(_ source: any MTLTexture, into target: any MTLTexture, from: PixelColorSpace, to: PixelColorSpace) throws(RenderingError) -> [Pass] {
-            try ImagePresentation.copy(source, into: target, color: .init(from: metal_pixel_encoding(space: from), to: metal_pixel_encoding(space: to)))
+            try ImagePresentation.copy(source, into: target, color: .init(from: shading_color_pixel(space: from), to: shading_color_pixel(space: to)))
         }
         let imported = try linear.input.map { texture throws(RenderingError) in try converted(source, into: texture, from: color, to: color.linear) } ?? []
         let presented = try linear.output.map { texture throws(RenderingError) in try converted(texture, into: destination, from: color.linear, to: target) } ?? []

@@ -16,9 +16,9 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum { match_bins = 256U, imaging_match_regions = 8U, imaging_match_references = 16U };
+enum { imaging_match_bins = 256U, imaging_match_regions = 8U, imaging_match_references = 16U };
 
-typedef struct SUBJECT(color) Color_match {
+typedef struct SUBJECT(color) imaging_color_match {
     float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the whole match applied");
     float tone PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light and contrast taken from the reference");
     float color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of cast and palette taken from the reference");
@@ -28,7 +28,7 @@ typedef struct SUBJECT(color) Color_match {
     packed_float3 protected_color PARAMETER(parameter_unit_one, -0.5F, 1.0F, "Oklab color to leave alone, such as skin") LANES("lightness", "a", "b");
     float protected_reach PARAMETER(parameter_unit_one, 1e-3F, 1.0F, "Oklab distance over which that color is left alone") USUAL(0.02F, 0.3F);
     float protection PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the change kept off that color");
-} Color_match;
+} imaging_color_match;
 
 typedef struct SUBJECT(color) imaging_match_fit {
     uint32_t rounds PARAMETER(parameter_unit_one, 1U, 256U, "Directions of color matched in turn") USUAL(8U, 32U);
@@ -52,12 +52,12 @@ typedef struct imaging_match_pass {
 } imaging_match_pass;
 
 typedef struct imaging_match_row {
-    Color_match change;
+    imaging_color_match change;
     uint32_t first_anchor;
     uint32_t anchors;
 } imaging_match_row;
 
-static_assert(sizeof(Color_match) == 44U && alignof(Color_match) == 4U);
+static_assert(sizeof(imaging_color_match) == 44U && alignof(imaging_color_match) == 4U);
 static_assert(sizeof(imaging_match_fit) == 32U && sizeof(imaging_match_round) == 36U && sizeof(imaging_match_pass) == 8U);
 static_assert(sizeof(imaging_match_row) == 52U && alignof(imaging_match_row) == 4U);
 
@@ -81,7 +81,7 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_match_role : uint
 } imaging_match_role;
 
 typedef struct imaging_match_region {
-    Color_match change MEANING("How far the region follows its references");
+    imaging_color_match change MEANING("How far the region follows its references");
     uint32_t references MEANING("Reference pictures of the region, which take turns. They come after those of the regions before");
     uint32_t anchors MEANING("Colors of the region that have to arrive, such as a gray card seen in both pictures. They come after those of the regions before");
 } imaging_match_region;
@@ -90,7 +90,7 @@ typedef struct imaging_match {
     imaging_match_fit fit;
     const imaging_match_region* _Nullable regions;
     size_t region_count;
-    const Imaging_color_move* _Nullable anchors
+    const imaging_color_move* _Nullable anchors
         MEANING("Oklab color in the picture, the color it is in the reference, and how far around it the rest follows. An infinite reach carries the whole region. No protection holds an anchor back");
     size_t anchor_count;
 } imaging_match;

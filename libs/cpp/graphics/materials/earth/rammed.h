@@ -47,7 +47,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_rammed_earth {
         return fold(Steps<field_rows_limit>(mixes.count), 0U, [&](const uint row, const uint sum) { return sum + mixes.first[row].courses; });
     }
 
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{{float2(0.0F, lifts.height * float(sequence())), float2(0.0F), 0.0F}}}; }
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{{float2(0.0F, lifts.height * float(sequence())), float2(0.0F), 0.0F}}}; }
 
     auto pressure(const Dual<2> below, const Dual<2> above) const -> Dual<2>;
 #endif

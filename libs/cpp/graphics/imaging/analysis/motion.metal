@@ -85,7 +85,7 @@ struct Matcher {
     float doubt;
     float noise;
 
-    [[gnu::always_inline]] static auto over(const metal::texture2d<float> target, const thread Patch& patch, const float2 at, const Imaging_flow settings) -> Matcher {
+    [[gnu::always_inline]] static auto over(const metal::texture2d<float> target, const thread Patch& patch, const float2 at, const imaging_flow settings) -> Matcher {
         const float noise = settings.contrast * settings.contrast;
         const Relighting relighting = Relighting::over(patch, noise);
         const Drift across = relighting.drift([&](const int2 spot) { return patch.slope(spot)[0]; });
@@ -148,7 +148,7 @@ struct Matcher {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto matched(const metal::texture2d<float> reference, const metal::texture2d<float> target, const metal::texture2d<float> coarse, const Imaging_flow settings, const uint2 id) -> float4 {
+auto matched(const metal::texture2d<float> reference, const metal::texture2d<float> target, const metal::texture2d<float> coarse, const imaging_flow settings, const uint2 id) -> float4 {
     struct Choice {
         float2 motion;
         float cost;
@@ -189,7 +189,7 @@ auto matched(const metal::texture2d<float> reference, const metal::texture2d<flo
     return float4(refined.xy, refined.z * (1.0F - likeness * likeness), guide);
 }
 
-auto agreement(const metal::texture2d<float> forward, const metal::texture2d<float> backward, const Imaging_flow settings, const uint2 id) -> float {
+auto agreement(const metal::texture2d<float> forward, const metal::texture2d<float> backward, const imaging_flow settings, const uint2 id) -> float {
     const float2 motion = forward.read(id).xy;
     const float2 landed = shading::sample_position(id) + motion;
     const float2 returned = backward.sample(edge_linear, landed).xy;
@@ -207,7 +207,7 @@ auto agreement(const metal::texture2d<float> forward, const metal::texture2d<flo
     metal::texture2d<float> reference [[texture(1)]],
     metal::texture2d<float> target [[texture(2)]],
     metal::texture2d<float> coarse [[texture(3)]],
-    constant Imaging_flow& settings [[buffer(0)]]) {
+    constant imaging_flow& settings [[buffer(0)]]) {
     const uint2 position = grid_position();
     output.write(matched(reference, target, coarse, settings, position), position);
 }
@@ -216,7 +216,7 @@ auto agreement(const metal::texture2d<float> forward, const metal::texture2d<flo
     metal::texture2d<float> forward [[texture(1)]],
     metal::texture2d<float> backward [[texture(2)]],
     metal::texture2d<float, metal::access::read> picture [[texture(3)]],
-    constant Imaging_flow& settings [[buffer(0)]]) {
+    constant imaging_flow& settings [[buffer(0)]]) {
     constexpr uint most_side = 64U;
     constexpr float least_textured = 1.0F / 64.0F;
     const uint2 extent = texture_extent(picture);
@@ -238,7 +238,7 @@ auto agreement(const metal::texture2d<float> forward, const metal::texture2d<flo
     metal::texture2d<float> forward [[texture(1)]],
     metal::texture2d<float> backward [[texture(2)]],
     metal::texture2d<float, metal::access::read> cut [[texture(3)]],
-    constant Imaging_flow& settings [[buffer(0)]]) {
+    constant imaging_flow& settings [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float confidence = read_or(cut, uint2(0U), float4(0.0F)).r > 0.0F ? -1.0F : agreement(forward, backward, settings, position);
     output.write(float4(forward.read(position).xy, confidence, 0.0F), position);
@@ -246,20 +246,20 @@ auto agreement(const metal::texture2d<float> forward, const metal::texture2d<flo
 
 // --- [FRAMES]
 
-[[kernel]] void imaging_frame_between(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_frame_between")]] [[kernel]] void frame_between(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> first [[texture(1)]],
     metal::texture2d<float> second [[texture(2)]],
     metal::texture2d<float> forward [[texture(3)]],
     metal::texture2d<float> backward [[texture(4)]],
     metal::texture2d<float, metal::access::read> first_choices [[texture(5)]],
     metal::texture2d<float, metal::access::read> second_choices [[texture(6)]],
-    constant Imaging_frame_between& between [[buffer(0)]],
+    constant imaging_frame_between& between [[buffer(0)]],
     constant imaging_motion_tiles* const tiles [[buffer(1)]]) {
     constexpr float least_share = float(HALF_EPSILON);
     const uint2 position = grid_position();
     const float2 extent = float2(texture_extent(output));
     const float2 at = shading::sample_position(position);
-    const Imaging_frame_between record = between;
+    const imaging_frame_between record = between;
     const Moving_picture<Flat_depth> before{first, shading::Motion_reader::over(forward, record.forward, extent), first_choices, {}, tiles[0], 0.0F};
     const Moving_picture<Flat_depth> after{second, shading::Motion_reader::over(backward, record.backward, extent), second_choices, {}, tiles[1], 0.0F};
     const bool cut = before.motion.cut(at, record.interval) || after.motion.cut(at, -record.interval);

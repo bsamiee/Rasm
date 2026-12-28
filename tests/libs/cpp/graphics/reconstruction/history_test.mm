@@ -37,8 +37,8 @@ constexpr auto level(float light) -> std::array<float, 4> { return {light, light
 
 struct View {
     Operation_stage stage{side, side};
-    Frame_history history = [] {
-        auto unlimited = frame_history_still;
+    reconstruction_frame_history history = [] {
+        auto unlimited = reconstruction_frame_history_still;
         unlimited.accumulation = {.interval = 1.0F, .half_life = endless, .response = 0.0F, .clip = endless, .certainty = endless, .separation = 0.1F, .turn = 0.5F, .exposure = 1.0F};
         unlimited.view.current.depth = {.scale = 1.0F, .empty = endless};
         unlimited.rounds = 0U;
@@ -47,15 +47,15 @@ struct View {
 
     View() { stage.stream.reset(graphics_stream_create()); }
 
-    auto plane(history_role role, std::invocable<std::uint32_t, std::uint32_t> auto texel) const -> Supplied { return {.role = role, .object = stage.plane(texel)}; }
+    auto plane(reconstruction_history_role role, std::invocable<std::uint32_t, std::uint32_t> auto texel) const -> Supplied { return {.role = role, .object = stage.plane(texel)}; }
 
-    auto plane(history_role role, std::array<float, 4> texel) const -> Supplied {
+    auto plane(reconstruction_history_role role, std::array<float, 4> texel) const -> Supplied {
         return plane(role, [texel](std::uint32_t, std::uint32_t) { return texel; });
     }
 
-    auto shown(std::initializer_list<Supplied> supplied) const -> std::vector<std::array<float, 4>> { return stage.picture(reconstruction_history_plan, history, history_role_picture, supplied); }
+    auto shown(std::initializer_list<Supplied> supplied) const -> std::vector<std::array<float, 4>> { return stage.picture(reconstruction_history_plan, history, reconstruction_history_role_picture, supplied); }
 
-    auto shown(const auto& light, float meters = 2.0F) const -> std::vector<std::array<float, 4>> { return shown({plane(history_role_light, light), plane(history_role_depth, level(meters))}); }
+    auto shown(const auto& light, float meters = 2.0F) const -> std::vector<std::array<float, 4>> { return shown({plane(reconstruction_history_role_light, light), plane(reconstruction_history_role_depth, level(meters))}); }
 };
 
 }
@@ -79,9 +79,9 @@ TEST_CASE("A frame loses half its weight in one half life at any frame rate", "[
         View view;
         view.history.accumulation.interval = 1.0F / static_cast<float>(rate);
         view.history.accumulation.half_life = 1.0F;
-        const auto depth = view.plane(history_role_depth, level(2.0F));
-        const auto lit = view.plane(history_role_light, level(1.0F));
-        const auto dark = view.plane(history_role_light, level(0.0F));
+        const auto depth = view.plane(reconstruction_history_role_depth, level(2.0F));
+        const auto lit = view.plane(reconstruction_history_role_light, level(1.0F));
+        const auto dark = view.plane(reconstruction_history_role_light, level(0.0F));
         const auto frame = [&](const Supplied& light) { return view.shown({light, depth}); };
         std::ranges::for_each(std::views::repeat(lit, 12 * rate), frame);
         std::ranges::for_each(std::views::repeat(dark, rate - 1), frame);
@@ -105,13 +105,13 @@ TEST_CASE("Noisy layers of light converge to their means while the albedo keeps 
             return static_cast<float>(hashed >> 8U & 1'023U) / 1'023.0F * 2.0F;
         };
         const auto lit = [&](float share) { return std::array{light[0] * share, light[1] * share, light[2] * share, 1.0F}; };
-        const auto albedo = view.plane(history_role_diffuse_albedo, [&](std::uint32_t x, std::uint32_t y) { return level(reflected(x, y)); });
-        const auto depth = view.plane(history_role_depth, [](std::uint32_t, std::uint32_t y) static { return level(y == 0U ? endless : 5.0F); });
-        const auto normal = view.plane(history_role_normal, {0.0F, 0.0F, 1.0F, 0.0F});
+        const auto albedo = view.plane(reconstruction_history_role_diffuse_albedo, [&](std::uint32_t x, std::uint32_t y) { return level(reflected(x, y)); });
+        const auto depth = view.plane(reconstruction_history_role_depth, [](std::uint32_t, std::uint32_t y) static { return level(y == 0U ? endless : 5.0F); });
+        const auto normal = view.plane(reconstruction_history_role_normal, {0.0F, 0.0F, 1.0F, 0.0F});
         const auto frame = [&](std::size_t at) {
             const auto mirrored = [&](std::uint32_t x, std::uint32_t y) { return paired ? noise(x, y, at + frames) : 0.0F; };
-            const auto total = view.plane(history_role_light, [&](std::uint32_t x, std::uint32_t y) { return lit(reflected(x, y) * noise(x, y, at) + mirrored(x, y)); });
-            const auto specular = view.plane(history_role_reflected, [&](std::uint32_t x, std::uint32_t y) { return lit(mirrored(x, y)); });
+            const auto total = view.plane(reconstruction_history_role_light, [&](std::uint32_t x, std::uint32_t y) { return lit(reflected(x, y) * noise(x, y, at) + mirrored(x, y)); });
+            const auto specular = view.plane(reconstruction_history_role_reflected, [&](std::uint32_t x, std::uint32_t y) { return lit(mirrored(x, y)); });
             return paired ? view.shown({total, albedo, depth, normal, specular}) : view.shown({total, albedo, depth, normal});
         };
         std::ranges::for_each(std::views::indices(frames - 1U), frame);

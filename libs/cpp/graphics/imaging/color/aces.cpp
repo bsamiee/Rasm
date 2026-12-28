@@ -22,11 +22,11 @@ namespace {
 
 constexpr auto reference = double{imaging_aces_reference};
 constexpr auto hues = double{imaging_aces_hues};
-constexpr metal_working_gamut acescg{
+constexpr shading_color_gamut acescg{
     .to_xyz = {.c0 = {0.6624541811F, 0.2722287168F, -0.0055746495F}, .c1 = {0.1340042065F, 0.6740817658F, 0.0040607335F}, .c2 = {0.1561876870F, 0.0536895174F, 1.0103391003F}},
     .from_xyz = {.c0 = {1.6410233797F, -0.6636628587F, 0.0117218943F}, .c1 = {-0.3248032942F, 1.6153315917F, -0.0082844420F}, .c2 = {-0.2364246952F, 0.0167563477F, 0.9883948585F}}
 };
-constexpr metal_working_gamut cones{
+constexpr shading_color_gamut cones{
     .to_xyz = {.c0 = {4.804610951F, 1.0F, -0.04092219F}, .c1 = {-1.627259704F, 1.0F, -0.054915069F}, .c2 = {-0.696F, 1.0F, -8.304F}},
     .from_xyz = {.c0 = {0.1554375873F, -0.1557012553F, 0.0002636679554F}, .c1 = {0.2539009575F, 0.7523254621F, -0.006226419571F}, .c2 = {0.01754773563F, 0.1036480655F, -0.1211958011F}}
 };
@@ -35,7 +35,7 @@ constexpr metal_working_gamut cones{
 
 auto scaled(const packed_float3& color, float share) -> packed_float3 { return {share * color.x, share * color.y, share * color.z}; }
 
-auto adapted(const metal_working_gamut& gamut, float adaptation) -> metal_working_gamut {
+auto adapted(const shading_color_gamut& gamut, float adaptation) -> shading_color_gamut {
     const auto& [red, green, blue] = gamut.to_xyz;
     const auto white = shading_transformed(cones.from_xyz, {red.x + green.x + blue.x, red.y + green.y + blue.y, red.z + green.z + blue.z});
     const packed_float3 gain{adaptation / white.x, adaptation / white.y, adaptation / white.z};
@@ -57,7 +57,7 @@ auto compressed(double response) -> double {
 
 auto flared(double level) -> double { return 0.5 * (level + std::sqrt(level * (level + (4.0 * double{imaging_aces_flare})))); }
 
-auto rendered(double peak, const metal_working_gamut& limit) -> Aces_rendering {
+auto rendered(double peak, const shading_color_gamut& limit) -> imaging_aces_rendering {
     constexpr double field = 5.0 * reference;
     constexpr double background = 20.0;
     constexpr double surround = 0.59;
@@ -68,7 +68,7 @@ auto rendered(double peak, const metal_working_gamut& limit) -> Aces_rendering {
     const double white = compressed(adaptation);
     const double gamma = surround * (1.48 + std::sqrt(background / reference));
     const auto unit = static_cast<float>(1.0 / (3.05 * white));
-    const metal_packed_float3x3 opponents{
+    const packed_float3x3 opponents{
         .c0 = {2.0F * unit, chroma, chroma / 9.0F}, .c1 = {unit, -12.0F / 11.0F * chroma, chroma / 9.0F}, .c2 = {unit / 20.0F, chroma / 11.0F, -2.0F / 9.0F * chroma}
     };
     constexpr float per_opponent = 1.0F / (1403.0F * chroma);
@@ -91,12 +91,12 @@ auto rendered(double peak, const metal_working_gamut& limit) -> Aces_rendering {
 
     const auto reach_cones = adapted(acescg, static_cast<float>(adaptation));
     const auto limit_cones = adapted(limit, static_cast<float>(adaptation));
-    const auto opponent = [&](const metal_working_gamut& from, const packed_float3& light) {
+    const auto opponent = [&](const shading_color_gamut& from, const packed_float3& light) {
         const auto cone = shading_transformed(from.to_xyz, light);
         const auto response = [](float taken) static { return static_cast<float>(compressed(double{taken})); };
         return shading_transformed(opponents, {response(cone.x), response(cone.y), response(cone.z)});
     };
-    const auto hue = [&](const metal_working_gamut& from, const packed_float3& light) {
+    const auto hue = [&](const shading_color_gamut& from, const packed_float3& light) {
         const auto aab = opponent(from, light);
         const double turned = std::atan2(double{aab.z}, double{aab.y}) * (hues / (2.0 * std::numbers::pi));
         return static_cast<float>(turned < 0.0 ? turned + hues : turned);
@@ -116,7 +116,7 @@ auto rendered(double peak, const metal_working_gamut& limit) -> Aces_rendering {
     const auto repeated = std::ranges::unique(knots);
     knots.erase(repeated.begin(), repeated.end());
 
-    Aces_rendering rendering{
+    imaging_aces_rendering rendering{
         .aab_from_cone = opponents,
         .cone_from_aab =
             {.c0 = scaled({460.0F, 460.0F, 460.0F}, 1.0F / (1403.0F * unit)), .c1 = scaled({451.0F, -891.0F, -220.0F}, per_opponent), .c2 = scaled({288.0F, -261.0F, -6300.0F}, per_opponent)},
@@ -156,6 +156,6 @@ auto rendered(double peak, const metal_working_gamut& limit) -> Aces_rendering {
 
 }
 
-extern "C" auto imaging_aces_rendering_for(float peak, metal_working_gamut limit) noexcept -> Aces_rendering { return rendered(double{peak}, limit); }
+extern "C" auto imaging_aces_rendering_for(float peak, shading_color_gamut limit) noexcept -> imaging_aces_rendering { return rendered(double{peak}, limit); }
 
 }

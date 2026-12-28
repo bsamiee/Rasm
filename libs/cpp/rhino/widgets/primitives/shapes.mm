@@ -1154,14 +1154,14 @@ auto source_of(const rhino_picture& picture, const ON_Xform& screen, const ON_Bo
 
 auto is_among(MTLPixelFormat format, std::same_as<MTLPixelFormat> auto... formats) -> bool { return ((format == formats) || ...); }
 
-auto color_of(const rhino_picture_frame& frame, MTLPixelFormat source, MTLPixelFormat target) -> Present_color {
+auto color_of(const rhino_picture_frame& frame, MTLPixelFormat source, MTLPixelFormat target) -> imaging_present_color {
     const auto encoding = [](MTLPixelFormat format, shading_color_primaries primaries, bool linear) static {
-        const bool decoded = linear || pixel_format_layout(format, MTLBlitOptionNone).srgb;
-        return metal_pixel_encoding{.encoding = {.primaries = primaries, .transfer = decoded ? shading_color_transfer_linear : shading_color_transfer_srgb}, .alpha = metal_pixel_alpha_premultiplied};
+        const bool decoded = linear || imaging_pixel_format_layout(format, MTLBlitOptionNone).srgb;
+        return shading_color_pixel{.encoding = {.primaries = primaries, .transfer = decoded ? shading_color_transfer_linear : shading_color_transfer_srgb}, .alpha = shading_color_alpha_premultiplied};
     };
     const bool wide = frame.primaries == rhino_picture_primaries_display_p3;
     const auto converted = [&] {
-        return Present_color{
+        return imaging_present_color{
             .source = encoding(source, wide ? shading_color_primaries_display_p3 : shading_color_primaries_rec709, frame.linear),
             .destination = encoding(target, shading_color_primaries_rec709, false),
             .source_peak = frame.headroom,
@@ -1172,10 +1172,10 @@ auto color_of(const rhino_picture_frame& frame, MTLPixelFormat source, MTLPixelF
             .frame = 0U
         };
     };
-    return frame.primaries == rhino_picture_primaries_target ? Present_color{} : converted();
+    return frame.primaries == rhino_picture_primaries_target ? imaging_present_color{} : converted();
 }
 
-auto packed(const ON_Xform& to_clip) -> metal_packed_float4x4 {
+auto packed(const ON_Xform& to_clip) -> packed_float4x4 {
     const auto column = [&to_clip](const ON_4dPoint& axis) {
         const simd_float4 at = clipped(to_clip * axis);
         return packed_float4{at.x, at.y, at.z, at.w};
@@ -1210,7 +1210,7 @@ auto lens_of(const rhino_picture& picture, double meters) -> shading_camera_lens
     };
 }
 
-auto projected_uniforms(const rhino_picture& picture, double meters, const ON_Xform& model_to_clip, bool worn, const Present_uniforms& presentation) -> Present_projected_uniforms {
+auto projected_uniforms(const rhino_picture& picture, double meters, const ON_Xform& model_to_clip, bool worn, const imaging_present_uniforms& presentation) -> imaging_present_projected_uniforms {
     const ON_Plane camera = *values::plane_of(picture.camera);
     const ON_Xform placed = ON_Xform{camera.origin, camera.xaxis, camera.yaxis, camera.zaxis} * ON_Xform::DiagonalTransformation(1.0 / meters);
     return {
@@ -1252,7 +1252,7 @@ auto draw_picture(const Draw_pass& target, const Reader& reader, const rhino_pic
         const id<MTLTexture> depth = picture.projection == rhino_picture_projection_worn ? (__bridge id<MTLTexture>)given.depth : nil;
         const bool unfiltered = !pass.encoder.device.supports32BitFloatFiltering && is_among(texture.pixelFormat, MTLPixelFormatR32Float, MTLPixelFormatRG32Float, MTLPixelFormatRGBA32Float);
         const float share = picture.projection == rhino_picture_projection_worn && depth == nil ? picture.fallback_opacity : 1.0F;
-        const auto submit = [&](const auto& placed, NSUInteger slot, NSUInteger count, const Present_uniforms& uniforms, std::span<const simd_float4> sections) {
+        const auto submit = [&](const auto& placed, NSUInteger slot, NSUInteger count, const imaging_present_uniforms& uniforms, std::span<const simd_float4> sections) {
             return shaders.pipelines()
                 .bind(pass, shaders.picture(flat, !sections.empty()), {.shown = target.shown})
                 .and_then([&] { return viewport::bind_bytes(pass.encoder, std::as_bytes(std::span{&placed, 1UZ}), MTLRenderStageVertex, slot); })
@@ -1266,7 +1266,7 @@ auto draw_picture(const Draw_pass& target, const Reader& reader, const rhino_pic
                 });
         };
         const auto uniforms_with = [&](std::span<const simd_float4> sections) {
-            return Present_uniforms{
+            return imaging_present_uniforms{
                 .opacity = static_cast<float>(style.opacity) * picture.opacity * share,
                 .flipped = 0U,
                 .software_linear = unfiltered ? 1U : 0U,

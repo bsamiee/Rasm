@@ -29,8 +29,8 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr Imaging_selective_grade untouched{
-    .chroma = 1, .space = imaging_hue_space_hexagonal, .light = {.rgb = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}}, .style = {.saturation_scale = 1, .style = grading_style_code_video}
+constexpr imaging_selective_grade untouched{
+    .chroma = 1, .space = imaging_hue_space_hexagonal, .light = {.rgb = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}}, .style = {.saturation_scale = 1, .style = imaging_grading_style_video}
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -13,7 +13,7 @@ enum { material_community_layers = 4, material_lobe_splits = 12, material_vine_f
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(age) material_crust {
-    nucleation_sites sites MEANING("Mounds the layer grows in, their growth following that of the layer");
+    material_nucleation_sites sites MEANING("Mounds the layer grows in, their growth following that of the layer");
     float relief PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Height of a mound over its radius") USUAL(0.0F, 0.6F);
     float gathering PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Most a mound rises, over the thickness of the layer it draws from") USUAL(0.5F, 4.0F);
     float crystal PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Size of the crumbs on its skin, 0 for none") USUAL(0.0001F, 0.001F);

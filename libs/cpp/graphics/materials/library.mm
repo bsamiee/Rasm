@@ -63,15 +63,15 @@ auto on_device(const material_library& library) -> std::expected<std::reference_
     return library.state != nullptr ? std::expected<std::reference_wrapper<const Library>, Failure>{*library.state} : failure(Cause::unsupported, "the library was opened without a device");
 }
 
-auto Library::loss_of(std::string_view stage) const -> Material_loss {
+auto Library::loss_of(std::string_view stage) const -> material_loss {
     const auto found = losses.find(stage);
     return found != losses.end() ? found->second : material_loss_none;
 }
 
-auto Library::found_losses() const -> std::map<std::string, Material_loss, std::less<>> {
+auto Library::found_losses() const -> std::map<std::string, material_loss, std::less<>> {
     return catalog->records | std::views::transform([this](const Definition& stage) { return std::pair{stage.name, measured_loss(stage.name)}; }) | std::views::filter([](const auto& found) static {
         return found.second != material_loss_none;
-    }) | std::ranges::to<std::map<std::string, Material_loss, std::less<>>>();
+    }) | std::ranges::to<std::map<std::string, material_loss, std::less<>>>();
 }
 
 // --- [PROGRAMS]

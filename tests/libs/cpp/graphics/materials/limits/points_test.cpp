@@ -34,7 +34,7 @@ auto heights(material_program& program, const material_domain& domain, std::vect
     std::vector steps(places.size(), packed_float4{0.004F, 0.0F, 0.0F, 0.004F});
     std::vector<packed_float4> texels(places.size());
     const auto memory_of = [](std::vector<packed_float4>& held) static {
-        return texture_memory{.first = held.data(), .width = static_cast<std::uint32_t>(held.size()), .height = 1U, .lanes = 4U, .scalar = texture_scalar_float32};
+        return shading_texture_memory{.first = held.data(), .width = static_cast<std::uint32_t>(held.size()), .height = 1U, .lanes = 4U, .scalar = shading_texture_scalar_float32};
     };
     auto place_memory = memory_of(places);
     auto step_memory = memory_of(steps);
@@ -55,7 +55,7 @@ TEST_CASE("ripples over bricks whose length follows a field lie as true at 90 m 
     constexpr std::size_t columns = 125U;
     constexpr auto close = 5.0e-4F;
     constexpr auto tall = 0.01F;
-    constexpr material_domain courtyard{.placement = {.texel = 0x1p-7F}, .width = 12800U, .height = 12800U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp};
+    constexpr material_domain courtyard{.placement = {.texel = 0x1p-7F}, .width = 12800U, .height = 12800U, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp};
     const auto places = std::views::indices(2UZ * columns) | std::views::transform([](std::size_t index) static {
         const auto from = index < columns ? 1.0F : 90.0F;
         return packed_float4{from + static_cast<float>(index % columns) * 0.004F, from, 0.0F, 1.0F};

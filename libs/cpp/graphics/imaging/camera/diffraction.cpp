@@ -64,14 +64,14 @@ auto sampled(const imaging_diffraction& diffraction, const scheduling_request& r
     constexpr float samples_per_wave = 12.0F;
     constexpr float finest = 8.0F;
     const auto narrowest = imaging_diffraction_narrowest(diffraction);
-    const auto turns = airy_zero * diffraction.iris.circumradius / (std::numbers::pi_v<float> * narrowest);
+    const auto turns = imaging_airy_zero * diffraction.iris.circumradius / (std::numbers::pi_v<float> * narrowest);
     const auto width = static_cast<float>(request.width) / diffraction.iris.squeeze;
     const auto height = static_cast<float>(request.height);
     const auto side = std::max(static_cast<float>(request.width), height);
     return {
         .pupil = static_cast<std::uint32_t>(std::clamp(std::ceil(margin * std::max(width, height) * turns), least, float{imaging_diffraction_pupil_limit})),
         .finer = static_cast<std::uint32_t>(
-            std::clamp(std::ceil(0.5F * samples_per_wave * turns / std::min(diffraction.iris.squeeze, 1.0F)), 1.0F, std::clamp(std::floor(static_cast<float>(grid_longest_side) / side), 1.0F, finest)))
+            std::clamp(std::ceil(0.5F * samples_per_wave * turns / std::min(diffraction.iris.squeeze, 1.0F)), 1.0F, std::clamp(std::floor(static_cast<float>(shading_grid_longest_side) / side), 1.0F, finest)))
     };
 }
 
@@ -161,9 +161,9 @@ auto profile_along(const imaging_diffraction& diffraction, const std::vector<Edg
     const auto& bands = diffraction.bands.x > 0.0F ? diffraction.bands : daylight;
     const packed_float2 way{std::cos(angle), std::sin(angle)};
     const auto landed = [&](float length) {
-        const auto ring = diffraction.radius * diffraction.scale * (1.0F + diffraction.dispersion * (length / airy_wavelength - 1.0F));
+        const auto ring = diffraction.radius * diffraction.scale * (1.0F + diffraction.dispersion * (length / imaging_airy_wavelength - 1.0F));
         auto light = std::views::indices(taps)
-                     | std::views::transform([&](std::uint32_t index) { return power_along(edges, way, diffraction.iris.obstruction, airy_zero / ring * step * (static_cast<float>(index) + 0.5F)); })
+                     | std::views::transform([&](std::uint32_t index) { return power_along(edges, way, diffraction.iris.obstruction, imaging_airy_zero / ring * step * (static_cast<float>(index) + 0.5F)); })
                      | std::ranges::to<std::vector>();
         const auto whole = std::max(std::ranges::fold_left(light, 0.0F, std::plus{}), std::numeric_limits<float>::min());
         std::ranges::for_each(light, [whole](float& energy) { energy /= whole; });
@@ -179,7 +179,7 @@ auto rows_of(const imaging_diffraction& diffraction, float reach, std::uint32_t 
     const auto boundary = opening_of(diffraction);
     const auto rays = rays_of(boundary);
     const auto profiles = profiled(rays);
-    const auto edges = edges_of(boundary, imaging_iris_parts(boundary, airy_zero * boundary.iris.circumradius * reach / imaging_diffraction_narrowest(diffraction)));
+    const auto edges = edges_of(boundary, imaging_iris_parts(boundary, imaging_airy_zero * boundary.iris.circumradius * reach / imaging_diffraction_narrowest(diffraction)));
     const auto step = reach / static_cast<float>(std::max(taps, 1U));
     auto rows = profiles
                 | std::views::transform([&](std::uint32_t edge) { return profile_along(diffraction, edges, imaging_iris_facing(boundary, static_cast<std::int32_t>(edge)), step, taps); })
@@ -208,7 +208,7 @@ auto planned(imaging_diffraction diffraction, const scheduling_request& request)
         .transform([&] {
             Plan plan{request, imaging_diffraction_role_picture};
             const auto picture = plan.supplied(imaging_diffraction_role_aperture, plane(scheduling_format_any, 0U, 0U));
-            const bool drawn = picture != Resource::none || plan.holds(imaging_diffraction_role_pupil) || plan.wants(imaging_diffraction_role_pupil) || !lens_glass_clear(beside);
+            const bool drawn = picture != Resource::none || plan.holds(imaging_diffraction_role_pupil) || plan.wants(imaging_diffraction_role_pupil) || !imaging_lens_glass_clear(beside);
             const auto sampling = sampled(diffraction, request);
             const auto pupil = drawn ? prepared_pupil(plan, diffraction, sampling, picture) : Resource::none;
             const auto waves = [&] {

@@ -80,7 +80,7 @@ struct Bench {
 
 auto neutral() -> material_texel {
     material_texel texel{};
-    texel.surface = metal_surface_properties_dielectric;
+    texel.surface = shading_surface_properties_dielectric;
     texel.surface.base = {1, 1, 1, 1};
     texel.surface.subsurface_radius = {0.02F, 0.02F, 0.02F, 0};
     return texel;
@@ -166,7 +166,7 @@ TEST_CASE("A body that absorbs nothing vanishes in uniform light, whatever it is
 
 TEST_CASE("A slope that falls to the right turns its light side to a lamp on the right", "[gpu][materials][lighting]") {
     const Bench bench;
-    const metal_light lamp{.shape = metal_light_shape_distant, .center = {.x = 1, .y = 0, .z = 1}, .angular_radius = 0.02F, .radiance = {.x = 1, .y = 1, .z = 1}};
+    const shading_light lamp{.shape = shading_light_shape_distant, .center = {.x = 1, .y = 0, .z = 1}, .angular_radius = 0.02F, .radiance = {.x = 1, .y = 1, .z = 1}};
     const auto room = bench.lighting({.lights = {.first = &lamp, .count = 1U}, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
     const auto lit = [&](float across, float down) {
         auto texel = changed([](auto& surface) { surface.specular.w = 0; });
@@ -185,8 +185,8 @@ TEST_CASE("A softbox over a matte plane gives the light its size, distance and r
     constexpr float half = 0.5F;
     constexpr float distance = 1.25F;
     constexpr float radiance = 3;
-    const metal_light softbox{
-        .shape = metal_light_shape_rectangle,
+    const shading_light softbox{
+        .shape = shading_light_shape_rectangle,
         .center = {.x = 0, .y = 0, .z = distance},
         .across = {.x = half, .y = 0, .z = 0},
         .up = {.x = 0, .y = -half, .z = 0},
@@ -220,7 +220,7 @@ TEST_CASE("A sun drawn into a panorama leaves it as a lamp, with the light it ha
         const auto pixels = sky(most);
         const auto panorama = checked(bench.gpu.texture(MTLSizeMake(2 * height, height, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{pixels})));
         const auto room = bench.lighting({.panorama = (__bridge void*)panorama, .sun = sun});
-        metal_light lamp{};
+        shading_light lamp{};
         material_lighting_environment_read(room.get(), nullptr, nullptr, &lamp);
         const auto matte = surface_of(changed([](auto& surface) { surface.specular.w = 0; }));
         const auto seen = bench.lit(shape_of(material_form_plane, matte, 1), *room, shot_from(simd_float3{0, 0, 1}, 0.01F, 256));

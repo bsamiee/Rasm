@@ -31,10 +31,10 @@ namespace {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-constexpr metal_packed_float3x2 centered{.rows = {{1, 0}, {0, 1}, {0.5F, 0.5F}}};
+constexpr packed_float3x2 centered{.rows = {{1, 0}, {0, 1}, {0.5F, 0.5F}}};
 
-auto places(float density, float spacing, float size, float gain, std::uint32_t levels, metal_distribution_parameters sizes) -> metal_scatter_parameters {
-    metal_scatter_parameters made{};
+auto places(float density, float spacing, float size, float gain, std::uint32_t levels, shading_random_distribution sizes) -> shading_scatter_settings {
+    shading_scatter_settings made{};
     made.density = density;
     made.size = size;
     made.gain = gain;
@@ -48,8 +48,8 @@ auto places(float density, float spacing, float size, float gain, std::uint32_t 
     return made;
 }
 
-auto clustered(float size) -> metal_population_parameters {
-    constexpr metal_distribution_parameters graded{.table = {}, .law = metal_distribution_code_power, .location = 0, .spread = 1.6F, .least = 1, .most = 6, .reserved = 0};
+auto clustered(float size) -> effect_population_scatter {
+    constexpr shading_random_distribution graded{.table = {}, .law = shading_random_law_power, .location = 0, .spread = 1.6F, .least = 1, .most = 6, .reserved = 0};
     return {
         .elements = places(0.3F, 0.025F, size, 1, 3, graded),
         .clusters = places(1, 0.25F, 0.06F, 60, 1, {}),
@@ -57,7 +57,7 @@ auto clustered(float size) -> metal_population_parameters {
     };
 }
 
-auto emitted(const metal_population_parameters& population, std::uint32_t tiles, float contact = 0) -> std::vector<population_element> {
+auto emitted(const effect_population_scatter& population, std::uint32_t tiles, float contact = 0) -> std::vector<effect_population_element> {
     const test::metal::Operation_stage stage{1U, 1U};
     effect_population asked{
         .emission = {.population = population, .within = centered, .origin = {-0.5F, -0.5F}, .tile = 1.0F / static_cast<float>(tiles), .clearance = 0, .contact = contact, .tiles = tiles},
@@ -69,8 +69,8 @@ auto emitted(const metal_population_parameters& population, std::uint32_t tiles,
     REQUIRE(asked.emission.capacity > 32);
     const std::initializer_list<test::metal::Supplied> counted{{.role = effect_population_role_starts, .object = stage.buffer(starts)}};
     CHECK(stage.items<std::uint32_t>(effect_population_plan, asked, effect_population_role_count, 1U, counted).front() == asked.emission.capacity);
-    auto elements = stage.items<population_element>(effect_population_plan, asked, effect_population_role_elements, asked.emission.capacity, counted);
-    std::erase_if(elements, [](const population_element& element) static { return element.share <= 0; });
+    auto elements = stage.items<effect_population_element>(effect_population_plan, asked, effect_population_role_elements, asked.emission.capacity, counted);
+    std::erase_if(elements, [](const effect_population_element& element) static { return element.share <= 0; });
     return elements;
 }
 
@@ -81,7 +81,7 @@ auto emitted(const metal_population_parameters& population, std::uint32_t tiles,
 TEST_CASE("Every element belongs to one tile, however finely the region is cut", "[gpu][effects][populations]") {
     @autoreleasepool {
         const auto keys = [](std::uint32_t tiles) static {
-            auto held = emitted(clustered(0.002F), tiles) | std::views::transform(&population_element::key) | std::ranges::to<std::vector>();
+            auto held = emitted(clustered(0.002F), tiles) | std::views::transform(&effect_population_element::key) | std::ranges::to<std::vector>();
             std::ranges::sort(held);
             return held;
         };
@@ -96,20 +96,20 @@ TEST_CASE("Farther layers are stored first, in the same order every time", "[gpu
         auto population = clustered(0.002F);
         population.elements.layers = 3;
         population.elements.recession = 2;
-        CHECK(std::ranges::equal(emitted(population, 16), emitted(population, 16), {}, &population_element::key, &population_element::key));
+        CHECK(std::ranges::equal(emitted(population, 16), emitted(population, 16), {}, &effect_population_element::key, &effect_population_element::key));
         population.clusters.density = 0;
         const auto stored = emitted(population, 16);
         CHECK(stored.front().scale < stored.back().scale);
-        CHECK(std::ranges::is_sorted(stored, {}, &population_element::scale));
+        CHECK(std::ranges::is_sorted(stored, {}, &effect_population_element::scale));
     }
 }
 
 TEST_CASE("Elements kept in contact never overlap", "[gpu][effects][populations]") {
     @autoreleasepool {
         const auto held = emitted(clustered(0.006F), 32, 1);
-        const auto gap = [](const population_element& one, const population_element& other) static { return std::hypot(one.site.x - other.site.x, one.site.y - other.site.y) - one.size - other.size; };
+        const auto gap = [](const effect_population_element& one, const effect_population_element& other) static { return std::hypot(one.site.x - other.site.x, one.site.y - other.site.y) - one.size - other.size; };
         const auto nearest = [&](std::size_t at) {
-            return std::ranges::min(held | std::views::drop(at + 1U) | std::views::transform([&](const population_element& other) { return gap(held[at], other); }));
+            return std::ranges::min(held | std::views::drop(at + 1U) | std::views::transform([&](const effect_population_element& other) { return gap(held[at], other); }));
         };
         CHECK(std::ranges::min(std::views::indices(held.size() - 1U) | std::views::transform(nearest)) >= -1e-6F);
     }
@@ -119,13 +119,13 @@ TEST_CASE("Pixels carry the light of the stored elements at any resolution", "[n
     constexpr effect_placement everywhere{
         .mix = 1,
         .reads = 1,
-        .blending = {.mode = blending_mode_code_normal, .white = 1},
+        .blending = {.mode = shading_blend_mode_normal, .white = 1},
         .pixel = 1,
         .encoding = {.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_linear}
     };
     constexpr std::array<_Float16, 4> white{1, 1, 1, 1};
     const auto population = clustered(0.00075F);
-    const auto light = [](const population_element& element) static { return std::numbers::pi * double(element.size * element.size * element.gain * element.share); };
+    const auto light = [](const effect_population_element& element) static { return std::numbers::pi * double(element.size * element.size * element.gain * element.share); };
     const auto stored = std::ranges::fold_left(emitted(population, 32) | std::views::transform(light), 0.0, std::plus{});
     std::ranges::for_each(std::array{24UZ, 96UZ, 384UZ}, [&](std::size_t side) {
         const auto pixel = 1.0 / static_cast<double>(side);

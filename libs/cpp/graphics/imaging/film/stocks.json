@@ -1,5 +1,5 @@
 {
-    "Film_spectrum": {
+    "imaging_film_spectrum": {
         "even": { "source": "Exact, 1 at every wavelength", "shortest": 0.3, "interval": 0.6, "values": [1.0, 1.0] },
         "clear": { "source": "Exact, 0 at every wavelength", "shortest": 0.3, "interval": 0.6, "values": [0.0, 0.0] },
         "negative_cyan": {
@@ -161,7 +161,7 @@
         "block_magenta": { "source": "Chosen, one band for each primary", "shortest": 0.44, "interval": 0.01, "values": [0.0, 1.3e-5, 0.000158, 0.00193, 0.023, 0.223, 0.777, 0.977, 0.998, 1.0, 1.0, 1.0, 0.998, 0.977, 0.777, 0.223, 0.023, 0.00193, 0.000158, 1.3e-5] },
         "block_yellow": { "source": "Chosen, one band for each primary", "shortest": 0.38, "interval": 0.01, "values": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.998, 0.977, 0.777, 0.223, 0.023, 0.00193, 0.000158, 1.3e-5] }
     },
-    "Film_developer": {
+    "imaging_film_developer": {
         "ecn2": { "title": "ECN-2", "source": "Kodak H-24.07, 3:00 at 41.1 C and 3:40 for a stop. Activation, still bath and exhaustion assumed", "seconds": 180.0, "temperature": 314.25, "activation": 8000.0, "still": 0.7, "push_step": 0.29, "speed_gain": 0.21, "exhaustion": 0.12 },
         "c41": { "title": "C-41", "source": "Kodak Z-131, 3:15 at 37.8 C and 3:45 for a stop. Activation, still bath and exhaustion assumed", "seconds": 195.0, "temperature": 310.95, "activation": 8000.0, "still": 0.7, "push_step": 0.206, "speed_gain": 0.29, "exhaustion": 0.12 },
         "e6": { "title": "E-6", "source": "Kodak Z-119, first developer 6:00 at 38 C and 8:00 for a stop. Activation, still bath and exhaustion assumed", "seconds": 360.0, "temperature": 311.15, "activation": 8000.0, "still": 0.7, "push_step": 0.415, "speed_gain": 0.6, "exhaustion": 0.1 },
@@ -181,7 +181,7 @@
         "ra4": { "title": "RA-4", "source": "Kodak E-4070, 0:45 at 35 C. The rest assumed", "seconds": 45.0, "temperature": 308.15, "activation": 8000.0, "still": 0.7, "push_step": 0.3, "speed_gain": 0.15, "exhaustion": 0.05 },
         "tray": { "source": "Assumed, paper developer at 20 C", "seconds": 90.0, "temperature": 293.15, "activation": 7651.0, "still": 0.8, "push_step": 0.3, "speed_gain": 0.15, "exhaustion": 0.1 }
     },
-    "Film_granularity": {
+    "imaging_film_granularity": {
         "vision3_500t": {
             "title": "Vision3 500T",
             "layers": [
@@ -608,7 +608,7 @@
             "cloud_density": 1.0
         }
     },
-    "Film_halation": {
+    "imaging_film_halation": {
         "motion_picture_negative": { "shares": [0.42, 0.1, 0.012, 0.0], "thickness": 125.0, "index": 1.48, "antihalation": 1.6 },
         "still_negative": { "shares": [0.42, 0.1, 0.012, 0.0], "thickness": 125.0, "index": 1.48, "antihalation": 0.6 },
         "ektachrome_100d": { "title": "Ektachrome 100D", "shares": [0.42, 0.12, 0.015, 0.0], "thickness": 125.0, "index": 1.48, "antihalation": 0.9 },
@@ -623,7 +623,7 @@
         "silver_paper": { "shares": [0.03, 0.0, 0.0, 0.0], "thickness": 230.0, "index": 1.5, "antihalation": 1.0 },
         "scanner": { "title": "Inverting scanner", "shares": [0.0, 0.0, 0.0, 0.0], "thickness": 100.0, "index": 1.5, "antihalation": 1.0 }
     },
-    "Film_stock": {
+    "imaging_film_stock": {
         "vision3_500t": {
             "title": "Vision3 500T",
             "source": "Kodak H-1-5219, charts traced, grain fitted to its rms curves through 48 um. Inhibition, depths, halation and clouds assumed",

@@ -1,5 +1,5 @@
 {
-    "Imaging_film_burn": {
+    "imaging_film_burn": {
         "stuck_frame": {
             "source": "Estimated on a scale where 0 is a room and 1 about 300 °C, at which the base gives way: water leaves the gelatin near 0.45, dry gelatin gives way near 0.7, cyan is the weakest dye and yellow the strongest. The lamp opens a black frame after 11 to 14 s, by arithmetic over the heat alone",
             "lamp": { "center": [700.0, 450.0], "beam": 1100.0, "pace": 1.0, "heating": 0.22, "cooling": 0.13, "spreading": 200.0, "soaking": 0.06, "absorption": 0.75, "unevenness": 0.08, "unevenness_size": 1000.0 },

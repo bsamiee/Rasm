@@ -16,12 +16,12 @@ internal import simd
     public var smoothness: Float = 1
     public var leastLoop: Float = 0
     public var channels: SIMD4<Float> = SIMD4(1, 0, 0, 0)
-    public var frame: metal_packed_float3x2 = .unplaced
+    public var frame: packed_float3x2 = .unplaced
 }
 
 @MemberwiseInit(.public) public struct HandDrawing: Sendable {
     @MemberwiseInit(.public) public struct Layer: Sendable {
-        public var rows: Stripes
+        public var rows: imaging_stripes
         public var onset: Float = 0
         public var full: Float = 1
     }
@@ -29,7 +29,7 @@ internal import simd
     public var layers: [Layer]
     public var hand: vector_hand = .hatching
     public var medium: vector_medium = .pencil_2b
-    public var paper: paper_tooth = .copy
+    public var paper: shading_paper_tooth = .copy
     public var width: Float
     public var color: SIMD4<Float>
     public var light: SIMD3<Float> = SIMD3(0.2126, 0.7152, 0.0722)
@@ -124,7 +124,7 @@ extension HandDrawing {
         let photographed = Shade(texels: texels, extent: small, scale: SIMD2<Float>(size) / SIMD2<Float>(small), light: light)
         return try await Array(zip(layers, solved)).concurrentMap { [self] layer, rows async throws(RenderingError) in
             let scale = SIMD2<Float>(size) / SIMD2(Float(rows.stripes.width), Float(rows.stripes.height))
-            let contours = VectorContours(levels: [0], period: 1, frame: metal_packed_float3x2(rows: (SIMD2(scale.x, 0), SIMD2(0, scale.y), .zero)))
+            let contours = VectorContours(levels: [0], period: 1, frame: packed_float3x2(rows: (SIMD2(scale.x, 0), SIMD2(0, scale.y), .zero)))
             let drawn = try await VectorPenLine.drawn(contours.traced(in: rows.stripes, along: rows.waves, on: ring).map(\.path), by: hand)
             return drawn.map { line in
                 VectorLine(line, width: width, color: color, medium: medium) { place in simd_smoothstep(layer.onset, layer.full, photographed.darkness(at: place)) }

@@ -22,14 +22,14 @@ extension Pass {
 }
 
 extension MTLTexture {
-    fileprivate func transfer(into region: MTLRegion, slice: Int, level: Int, options: MTLBlitOption, bytesPerRow: Int) throws(RenderingError) -> pixel_transfer {
+    fileprivate func transfer(into region: MTLRegion, slice: Int, level: Int, options: MTLBlitOption, bytesPerRow: Int) throws(RenderingError) -> imaging_pixel_transfer {
         let holdsSlice =
             switch textureType {
             case .typeCube, .typeCubeArray: slice >= 0 && slice / 6 < arrayLength
             case .type1DArray, .type2DArray: (0..<arrayLength).contains(slice)
             default: slice == 0
             }
-        let (block, size, origin) = (pixel_layout(format: pixelFormat, options: options).block, region.size, region.origin)
+        let (block, size, origin) = (imaging_pixel_layout(format: pixelFormat, options: options).block, region.size, region.origin)
         try RenderingError.require(sampleCount == 1, .sampleCount(1))
         try RenderingError.require(storageMode != .memoryless && !isFramebufferOnly && block.bytes > 0, .parameters)
         try RenderingError.require((0..<mipmapLevelCount).contains(level) && holdsSlice, .region)
@@ -41,10 +41,10 @@ extension MTLTexture {
         }
         try RenderingError.require(fits, .region)
         let (blocks, remainder) = bytesPerRow.quotientAndRemainder(dividingBy: block.bytes)
-        try RenderingError.require(remainder == 0 && blocks >= pixel_transfer_row_blocks(block, size.width), .parameters)
+        try RenderingError.require(remainder == 0 && blocks >= imaging_pixel_transfer_row_blocks(block, size.width), .parameters)
         let mostBlocks = block.maximumRowBlocks(on: device, type: textureType)
         try RenderingError.require(blocks <= mostBlocks, .capacity(blocks, limit: mostBlocks))
-        let transfer = pixel_transfer(block: block, extent: size, rowStride: bytesPerRow, imageStride: .init(packing: .pitched, bytes: 0))
+        let transfer = imaging_pixel_transfer(block: block, extent: size, rowStride: bytesPerRow, imageStride: .init(packing: .pitched, bytes: 0))
         try RenderingError.require(transfer.required_bytes > 0 && transfer.required_bytes <= device.maxBufferLength, .capacity(transfer.required_bytes, limit: device.maxBufferLength))
         return transfer
     }

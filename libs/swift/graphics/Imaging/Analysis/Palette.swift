@@ -65,9 +65,9 @@ public struct ImagePalette: Equatable, Sendable {
                 }
             let (fitted, width, height) = try image.fitted(longestSide: longestSide)
             let picture = try await renderer.imageContext(color: PixelContract(prefersDisplayP3: false)).picture(of: fitted, width: width, height: height, fit: .stretched)
-            var pixels = Imaging_measured(.channels)
+            var pixels = imaging_measured(.channels)
             pixels.coverage = 1
-            let palette = imaging_palette(count: UInt32(min(max(1, count), mostColors)), turns: 16, perceived: 1, gamut: metal_working_gamut(.sRGB))
+            let palette = imaging_palette(count: UInt32(min(max(1, count), mostColors)), turns: 16, perceived: 1, gamut: shading_color_gamut(.sRGB))
             let found = try await PictureMeasurement(rows: [pixels], palette: palette).answers(of: picture.texture, using: renderer).palette
             return Self(found.map { color, share, _ in Swatch(linearRGB: simd_clamp(color, .zero, .one), weight: share) }.sorted { left, right in left.dominance > right.dominance })
         case let bounds where bounds.isEmpty: return nil

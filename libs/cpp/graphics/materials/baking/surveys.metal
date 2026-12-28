@@ -30,7 +30,7 @@ struct Piece_sum {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where its turns are all held by others") auto claimed(device Material_piece* const pieces, const uint key, const uint entries)
+MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where its turns are all held by others") auto claimed(device material_piece_sums* const pieces, const uint key, const uint entries)
     -> uint {
     struct Claim {
         uint probe;
@@ -59,8 +59,8 @@ MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where i
 
 [[kernel]] void material_open_sky(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> relief [[texture(1)]],
-    constant Material_region& region [[buffer(2)]],
-    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
+    constant material_region& region [[buffer(2)]],
+    constant material_supply_row* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
     const uint2 pixel = grid_position();
     const Supplies known{supplies, Raster_place{shading::sample_position(pixel)}, region};
     output.write(float4(known.opened(held_lanes(relief.read(pixel)))[3].value), pixel);
@@ -71,10 +71,10 @@ MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where i
     metal::texture2d<float, metal::access::read> positions [[texture(2)]],
     metal::texture2d<uint, metal::access::read> charts [[texture(3)]],
     metal::texture2d<uint, metal::access::read> slots [[texture(4)]],
-    constant Piece_measure& asked [[buffer(0)]],
-    constant Material_region& region [[buffer(2)]],
-    device Material_piece* pieces [[buffer(3)]],
-    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
+    constant material_piece_measure& asked [[buffer(0)]],
+    constant material_region& region [[buffer(2)]],
+    device material_piece_sums* pieces [[buffer(3)]],
+    constant material_supply_row* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
     const uint row = grid_position().x;
     const bool opens = asked.property == uint(material_property_sky);
     const auto weighed = [&](const uint2 pixel) -> Piece_sum {
@@ -95,11 +95,11 @@ MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where i
         elements.get_width(),
         [&](const uint column, const uint) { return elements.read(uint2(column, row)).x; },
         [&](const uint key, const uint start, const uint length) {
-            const Piece_sum sum = fold(Steps<uint(relief_side)>(length), Piece_sum{}, [&](const uint step, const Piece_sum held) {
+            const Piece_sum sum = fold(Steps<uint(imaging_relief_side)>(length), Piece_sum{}, [&](const uint step, const Piece_sum held) {
                 const Piece_sum own = weighed(uint2(start + step, row));
                 return Piece_sum{held.area + own.area, held.lanes + own.lanes};
             });
-            const auto add = [&](device Material_piece& piece) {
+            const auto add = [&](device material_piece_sums& piece) {
                 add_wide(piece.area, sum.area);
                 each(Steps<material_piece_lanes>(), [&](const uint lane) { return add_wide(piece.sums[lane], sum.lanes[lane]); });
             };
@@ -110,9 +110,9 @@ MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where i
 }
 
 [[kernel]] void material_pieces_averaged(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Piece_measure& asked [[buffer(0)]], const device Material_piece* pieces [[buffer(3)]]) {
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant material_piece_measure& asked [[buffer(0)]], const device material_piece_sums* pieces [[buffer(3)]]) {
     const uint2 at = grid_position();
-    const device Material_piece& piece = pieces[at.y * asked.side + at.x];
+    const device material_piece_sums& piece = pieces[at.y * asked.side + at.x];
     const float area = float(metal::max(wide_sum(piece.area), 1L)) * piece_steps;
     const float4 mean = float4(float(wide_sum(piece.sums[0])), float(wide_sum(piece.sums[1])), float(wide_sum(piece.sums[2])), float(wide_sum(piece.sums[3]))) / area;
     output.write(float4(float(piece.key & 0xFFFFU), float(piece.key >> 16U), 0.0F, 0.0F), at);
@@ -127,21 +127,21 @@ MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where i
     metal::texture2d<float, metal::access::read> washed [[texture(5)]],
     metal::texture2d<float, metal::access::sample> soil [[texture(6)]],
     metal::texture2d<float, metal::access::sample> unworn [[texture(7)]],
-    constant Material_region& region [[buffer(2)]],
+    constant material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
     device Surface_state* states [[buffer(4)]],
     const device float* reached [[buffer(5)]],
-    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]],
-    constant Material_pages& table [[buffer(material_pages_buffer), function_constant(material_points_stated)]],
-    const device Material_listed* listed [[buffer(material_listed_buffer), function_constant(material_points_stated)]],
+    const device material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]],
+    constant material_pages& table [[buffer(material_pages_buffer), function_constant(material_points_stated)]],
+    const device material_listed* listed [[buffer(material_listed_buffer), function_constant(material_points_stated)]],
     const device uint* slots [[buffer(material_slots_buffer), function_constant(material_points_stated)]],
-    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
+    constant material_supply_row* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
     const Bake_pixel texel{region};
     const auto surround = [&] {
         const Surface_state held = before != nullptr ? before[texel.index] : states[texel.index];
         const Raster_place seat = raster_place(texel.pixel, held.site, region);
         const float2 windowed = seat.at + float2(window_origin(region));
-        const auto nearest = [&](const float2 at, const Relief_domain domain, const auto image) { return Raster_place{at}.texel(domain, texture_extent(image)); };
+        const auto nearest = [&](const float2 at, const imaging_relief_domain domain, const auto image) { return Raster_place{at}.texel(domain, texture_extent(image)); };
         const auto spread = [&](const auto image) { return spanning_duals(image, seat, region); };
         const auto pages = [&] { return Prepared_pages{table, listed, slots, points[texel.index].entry}; };
         const Supplies known{supplies, seat, region};

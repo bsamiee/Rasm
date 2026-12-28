@@ -92,7 +92,7 @@ static inline auto sparkled(const effect_ground_snow snow, const float3 point, c
             const float3 straight = base.a > 0.0F ? base.rgb / base.a : float3(0.0F);
             const float3 given_off = metal::max(straight - brightest * white, 0.0F);
             const float3 dry = metal::clamp((straight - given_off) / white, 0.005F, brightest);
-            const metal_surface_properties plain = with<&metal_surface_properties::base>(metal_surface_properties(metal_surface_properties_dielectric), float4(dry, 1.0F));
+            const shading_surface_properties plain = with<&shading_surface_properties::base>(shading_surface_properties(shading_surface_properties_dielectric), float4(dry, 1.0F));
             const float3 soaked = shading::wetted(plain, ground.soil.porosity, found.moisture, water_index).base.rgb;
             const float3 bed = white * metal::mix(0.7F * dry, soaked, metal::exp(-2.0F * ground.turbidity * found.puddle));
             const float shine = metal::max(found.flooded, metal::smoothstep(0.1F, 0.6F, safe_div(found.film, 0.1F * ground.soil.roughness, float(found.film > 0.0F))));

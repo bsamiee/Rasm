@@ -194,7 +194,7 @@ extension TransitionGuide {
 }
 
 extension TransitionFieldGrid {
-    internal var field: motion_field { motion_field(across: SIMD2(Float(columns), 0), down: SIMD2(0, Float(rows)), span: 1, moment: 0, confident: 0, fit: .stretched) }
+    internal var field: shading_motion_field { shading_motion_field(across: SIMD2(Float(columns), 0), down: SIMD2(0, Float(rows)), span: 1, moment: 0, confident: 0, fit: .stretched) }
 
     internal func texture(on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg32Float, width: columns, height: rows, mipmapped: false)

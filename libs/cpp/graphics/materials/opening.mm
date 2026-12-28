@@ -81,7 +81,7 @@ auto Library::stride(const std::string& kernel, NSUInteger slot) const -> std::s
     return at != NSNotFound && at < bindings.count ? static_cast<id<MTLBufferBinding>>(bindings[at]).bufferDataSize : 0U;
 }
 
-auto Library::measured_loss(const std::string& stage) const -> Material_loss {
+auto Library::measured_loss(const std::string& stage) const -> material_loss {
     constexpr auto places = 5U;
     const auto kernel = lost_kernel(stage);
     NSString* const name = @(kernel.c_str());
@@ -95,9 +95,9 @@ auto Library::measured_loss(const std::string& stage) const -> Material_loss {
 
 // --- [TEXTURES]
 
-auto pixel_type(MTLPixelFormat format) -> MTLDataType { return pixel_format_layout(format, MTLBlitOptionNone).sampled; }
+auto pixel_type(MTLPixelFormat format) -> MTLDataType { return imaging_pixel_format_layout(format, MTLBlitOptionNone).sampled; }
 
-auto texel_bytes(MTLPixelFormat format) -> std::size_t { return pixel_format_layout(format, MTLBlitOptionNone).block.bytes; }
+auto texel_bytes(MTLPixelFormat format) -> std::size_t { return imaging_pixel_format_layout(format, MTLBlitOptionNone).block.bytes; }
 
 auto levels_of(id<MTLTexture> _Nullable texture, std::size_t first, std::size_t count, MTLTextureSwizzleChannels channels) -> id<MTLTexture> _Nullable {
     return [texture newTextureViewWithPixelFormat:texture.pixelFormat textureType:MTLTextureType2D levels:NSMakeRange(first, count) slices:NSMakeRange(0U, 1U) swizzle:channels];

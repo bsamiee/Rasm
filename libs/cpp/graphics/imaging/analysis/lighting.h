@@ -20,14 +20,14 @@ enum { imaging_light_longest_side = 128, imaging_light_facing_side = 16 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(light) imaging_lighting {
-    Light_weights light;
-    metal_packed_float3x3 to_xyz MEANING("Columns are the primaries of the picture as XYZ, by which the warmth of the light is found");
+    imaging_light_weights light;
+    packed_float3x3 to_xyz MEANING("Columns are the primaries of the picture as XYZ, by which the warmth of the light is found");
     shading_camera_view view MEANING("Camera the picture was taken with, for normals or a depth in the world. Left at 0, normals already count right, up and toward the viewer");
     float likeness PARAMETER(parameter_unit_one, 0.001F, 1.0F, "Difference of hue and chroma over lightness at which two places stop counting as one substance") USUAL(0.03F, 0.12F);
     float height PARAMETER(parameter_unit_radian, 0.0F, 1.5707964F, "Angle of the light toward the viewer, assumed where only the picture is given, as that does not tell it") USUAL(0.35F, 1.05F);
     float elapsed MEANING("Seconds since the last frame of the clip, 0 to begin again, as after a cut");
     float settling PARAMETER(parameter_unit_second, 0.0F, 60.0F, "Time in which a reading covers 63% of a change, 0 for a picture by itself") USUAL(0.2F, 2.0F);
-    Sample_region region MEANING("Pixels of the scene that are read, all 0 for the whole. Each picture still covers the whole scene");
+    shading_sample_region region MEANING("Pixels of the scene that are read, all 0 for the whole. Each picture still covers the whole scene");
 } imaging_lighting;
 
 static_assert(sizeof(imaging_lighting) == 240U && alignof(imaging_lighting) == 4U);
@@ -103,7 +103,7 @@ static_assert(sizeof(imaging_light) == 148U && alignof(imaging_light) == 4U && s
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline metal_light imaging_light_lamp(const imaging_light light, const shading_camera_pose camera, const float albedo) {
+static inline shading_light imaging_light_lamp(const imaging_light light, const shading_camera_pose camera, const float albedo) {
     const packed_float3 way = light.direction;
     const packed_float4 right = camera.view_to_world.rows[0];
     const packed_float4 above = camera.view_to_world.rows[1];
@@ -111,7 +111,7 @@ static inline metal_light imaging_light_lamp(const imaging_light light, const sh
     const float returned = albedo / 3.14159265F;
     const packed_float3 toward = {right.x * way.x + above.x * way.y + behind.x * way.z, right.y * way.x + above.y * way.y + behind.y * way.z, right.z * way.x + above.z * way.y + behind.z * way.z};
     const packed_float3 irradiance = {light.lamp.x / returned, light.lamp.y / returned, light.lamp.z / returned};
-    return metal_light_facing(metal_light_shape_distant, toward, light.angular_radius, irradiance);
+    return shading_light_facing(shading_light_shape_distant, toward, light.angular_radius, irradiance);
 }
 
 #ifdef __cplusplus
@@ -128,15 +128,15 @@ extern "C" {
 [[gnu::nothrow]]
 MEANING("The rig with its lamps where the lights of a picture stood, in their colors and as bright beside each other. The rig says what no picture tells: which roles have a lamp, how wide "
         "each is and how far away. Its key, fill and rim follow, the sun of a clear day as its key where no lamp is one, and one from above stays. Then comes a lamp for each accent, up to most, 3 "
-        "as a rule. Colors are linear Rec.709. Lamps take room for most, and cards for those of the rig, which turn with the key. What a day is exposed for is written as its illuminance") light_rig
-imaging_rig_follow(const light_rig* _Nonnull rig,
-    const light_daylight* _Nonnull daylight,
+        "as a rule. Colors are linear Rec.709. Lamps take room for most, and cards for those of the rig, which turn with the key. What a day is exposed for is written as its illuminance") shading_light_rig
+imaging_rig_follow(const shading_light_rig* _Nonnull rig,
+    const shading_light_daylight* _Nonnull daylight,
     const imaging_light* _Nonnull light,
     const imaging_light_accent* _Nullable accents,
     size_t accent_count,
     uint32_t most,
-    light_rig_lamp* _Nullable lamps,
-    light_rig_card* _Nullable cards);
+    shading_light_rig_lamp* _Nullable lamps,
+    shading_light_rig_card* _Nullable cards);
 
 #ifdef __cplusplus
 }

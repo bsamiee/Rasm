@@ -12,7 +12,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct metal_accumulation {
+typedef struct reconstruction_accumulation {
     float interval MEANING("Seconds since the previous frame");
     float half_life MEANING("Seconds in which the weight of a frame halves, 0 to start anew");
     float response MEANING("Seconds in which the short memory halves that tells a change of light from noise");
@@ -21,9 +21,9 @@ typedef struct metal_accumulation {
     float separation MEANING("Share of its distance a point may stand off the plane of a surface and still belong to it");
     float turn MEANING("Radians a surface may turn and still be the same one");
     float exposure MEANING("Exposure of this frame over that of the previous one, 1 for light in scene units");
-} metal_accumulation;
+} reconstruction_accumulation;
 
-static_assert(sizeof(metal_accumulation) == 32U && alignof(metal_accumulation) == 4U);
+static_assert(sizeof(reconstruction_accumulation) == 32U && alignof(reconstruction_accumulation) == 4U);
 
 #ifdef __METAL_VERSION__
 namespace shading {
@@ -54,7 +54,7 @@ struct Surface {
 
     auto stored() const -> uint2 { return uint2(as_type<uint>(distance), metal::pack_float_to_snorm10a2(normal)); }
 
-    auto matching(const float2 lean, const metal_accumulation settings) const {
+    auto matching(const float2 lean, const reconstruction_accumulation settings) const {
         constexpr float stored_turn = 2.0F / 511.0F;
         const float3 axis = safe_normalize(normal.xyz);
         const bool turning = metal::any(axis != 0.0F) && settings.turn < M_PI_F;
@@ -118,7 +118,7 @@ static inline auto history_decay(const float interval, const float half_life) ->
 static inline auto mean_square(const float3 color) -> float { return metal::length_squared(color) / 3.0F; }
 
 template <uint Taps>
-[[gnu::always_inline]] static inline auto accumulated(const metal_accumulation settings, const thread Neighborhood<Taps>& window, const Reprojected_history before) -> History {
+[[gnu::always_inline]] static inline auto accumulated(const reconstruction_accumulation settings, const thread Neighborhood<Taps>& window, const Reprojected_history before) -> History {
     const History prior = before.history.exposed(settings.exposure);
     const History around = before.around.exposed(settings.exposure);
     const float4 center = window.levels[Taps / 2U];
@@ -234,7 +234,7 @@ template <typename Agreement>
 }
 
 template <typename Window, typename Agreement>
-static inline auto accumulated(const metal_accumulation settings,
+static inline auto accumulated(const reconstruction_accumulation settings,
     const float4 center,
     const Window window,
     const metal::texture2d<float> mean,
@@ -249,7 +249,7 @@ static inline auto accumulated(const metal_accumulation settings,
 }
 
 template <typename Agreement>
-static inline auto accumulated(const metal_accumulation settings,
+static inline auto accumulated(const reconstruction_accumulation settings,
     const metal::texture2d<float, metal::access::read> current,
     const metal::texture2d<float> mean,
     const metal::texture2d<float> state,

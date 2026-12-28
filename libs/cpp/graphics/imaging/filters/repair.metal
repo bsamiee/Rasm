@@ -25,28 +25,28 @@ constexpr constant float finest_drawn = 1.12F;
 struct Donated {
     float4 color;
     float trust;
-    Repair_evidence evidence;
+    imaging_repair_evidence evidence;
 };
 
 struct Donors {
-    Imaging_repair repair;
+    imaging_repair repair;
     metal::texture2d<float, metal::access::read> holes;
-    const thread metal::array<metal::texture2d<float>, repair_most_donors>& pictures;
-    const thread metal::array<metal::texture2d<float>, repair_most_donors>& motions;
+    const thread metal::array<metal::texture2d<float>, imaging_repair_most_donors>& pictures;
+    const thread metal::array<metal::texture2d<float>, imaging_repair_most_donors>& motions;
 
     auto operator()(const uint2 position) const -> Donated {
         const float2 at = shading::sample_position(position);
         const float2 extent = float2(texture_extent(holes));
-        const Donated none{float4(0.0F), 0.0F, repair_evidence_copied};
-        return fold(Steps<repair_most_donors>(repair.donors), none, [&](const uint index, const Donated held) {
-            const Repair_donor donor = repair.donor[index];
+        const Donated none{float4(0.0F), 0.0F, imaging_repair_evidence_copied};
+        return fold(Steps<imaging_repair_most_donors>(repair.donors), none, [&](const uint index, const Donated held) {
+            const imaging_repair_donor donor = repair.donor[index];
             const metal::texture2d<float> picture = pictures[index];
             const shading::Motion moved = shading::Motion_reader::over(motions[index], donor.motion, extent)(at, donor.seconds);
             const float2 place = at + moved.offset + float2(donor.offset);
             const bool reaches = !metal::is_null_texture(picture) && shading::inside_extent(place, texture_extent(picture));
             const auto seen = [&] {
-                const float4 color = sampled(picture, place, Texture_filter{repair.sampling, 3, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp});
-                const bool copied = donor.evidence == repair_evidence_copied && shading::inside_extent(place, texture_extent(holes));
+                const float4 color = sampled(picture, place, Texture_filter{repair.sampling, 3, shading_texture_wrap_clamp, shading_texture_wrap_clamp});
+                const bool copied = donor.evidence == imaging_repair_evidence_copied && shading::inside_extent(place, texture_extent(holes));
                 const float open = copied ? 1.0F - metal::saturate(holes.read(uint2(place)).a) : 1.0F;
                 return Donated{color, present(color) && color.a > 0.0F ? moved.confidence * open : 0.0F, donor.evidence};
             };
@@ -63,7 +63,7 @@ struct Place {
 
 struct Grain {
     metal::texture2d<float, metal::access::read> sizes;
-    Repair_grain_pass pass;
+    imaging_repair_grain_pass pass;
 
     auto laid(const float3 light, const uint2 position, const float share) const -> float3 {
         struct Sum {
@@ -71,9 +71,9 @@ struct Grain {
             float2 variance;
         };
 
-        const Noise_profile noise = noise_bounded(sizes.read(uint2(0U)).xy);
+        const imaging_noise_profile noise = noise_bounded(sizes.read(uint2(0U)).xy);
         const float2 at = shading::sample_position(position + uint2(pass.origin.x, pass.origin.y));
-        const Sum sum = fold(Steps<noise_most_sizes>(), Sum{float3(0.0F), float2(0.0F)}, [&](const uint size, const Sum held) {
+        const Sum sum = fold(Steps<imaging_noise_most_sizes>(), Sum{float3(0.0F), float2(0.0F)}, [&](const uint size, const Sum held) {
             const float2 variance = sizes.read(uint2(1U + size, 0U)).rg;
             const auto added = [&] { return Sum{held.level + metal::sqrt(variance).xyy * drawn(at, size), held.variance + variance}; };
             return metal::any(variance > 0.0F) ? added() : held;
@@ -101,30 +101,30 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto known_texel(const metal::texture2d<float, metal::access::read> level, const int2 at) -> float4 { return texel(level, at, metal_wrap_mode_code_black, metal_wrap_mode_code_black); }
+inline auto known_texel(const metal::texture2d<float, metal::access::read> level, const int2 at) -> float4 { return texel(level, at, shading_texture_wrap_black, shading_texture_wrap_black); }
 
 inline auto straight(const float4 weighed) -> float3 { return weighed.rgb / metal::max(weighed.a, FLT_MIN); }
 
-inline auto staged(const float3 light, const Imaging_repair repair) -> float3 {
+inline auto staged(const float3 light, const imaging_repair repair) -> float3 {
     const float3 amount = metal::abs(light);
     switch (repair.stage) {
-    case repair_stage_light:
+    case imaging_repair_stage_light:
         return light;
-    case repair_stage_photons:
+    case imaging_repair_stage_photons:
         return metal::copysign(metal::sqrt(amount + repair.black) - metal::sqrt(repair.black), light);
-    case repair_stage_density:
+    case imaging_repair_stage_density:
         return metal::copysign(metal::log2(1.0F + amount / repair.black), light);
     }
 }
 
-inline auto unstaged(const float3 level, const Imaging_repair repair) -> float3 {
+inline auto unstaged(const float3 level, const imaging_repair repair) -> float3 {
     const float3 amount = metal::abs(level);
     switch (repair.stage) {
-    case repair_stage_light:
+    case imaging_repair_stage_light:
         return level;
-    case repair_stage_photons:
+    case imaging_repair_stage_photons:
         return metal::copysign(amount * (amount + 2.0F * metal::sqrt(repair.black)), level);
-    case repair_stage_density:
+    case imaging_repair_stage_density:
         return metal::copysign(repair.black * (metal::exp2(amount) - 1.0F), level);
     }
 }
@@ -147,12 +147,12 @@ inline auto reduced_share(const int2 offset) -> float {
 }
 
 struct Patch {
-    static constexpr constant uint most = (2U * repair_most_radius + 1U) * (2U * repair_most_radius + 1U);
+    static constexpr constant uint most = (2U * imaging_repair_most_radius + 1U) * (2U * imaging_repair_most_radius + 1U);
 
     int radius;
 
     explicit Patch(const uint wanted)
-        : radius(int(metal::clamp(wanted, 1U, uint(repair_most_radius)))) {}
+        : radius(int(metal::clamp(wanted, 1U, uint(imaging_repair_most_radius)))) {}
 
     auto side() const -> uint { return 2U * uint(radius) + 1U; }
 
@@ -170,11 +170,11 @@ struct Patch {
 [[kernel]] void imaging_repair_differences(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> holes [[texture(2)]],
-    const metal::array<metal::texture2d<float>, repair_most_donors> pictures [[texture(3)]],
-    const metal::array<metal::texture2d<float>, repair_most_donors> motions [[texture(5)]],
-    constant Imaging_repair& parameters [[buffer(0)]]) {
+    const metal::array<metal::texture2d<float>, imaging_repair_most_donors> pictures [[texture(3)]],
+    const metal::array<metal::texture2d<float>, imaging_repair_most_donors> motions [[texture(5)]],
+    constant imaging_repair& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const Imaging_repair repair = parameters;
+    const imaging_repair repair = parameters;
     const float4 color = source.read(position);
     const float kept = present(color) ? metal::max(color.a, 0.0F) * (1.0F - metal::saturate(holes.read(position).a)) : 0.0F;
     const float3 level = staged(unpremultiply(color).rgb, repair);
@@ -212,15 +212,15 @@ struct Patch {
     metal::texture2d<float, metal::access::read> filled [[texture(2)]],
     metal::texture2d<float, metal::access::read> prior [[texture(3)]],
     metal::texture2d<float> allowed [[texture(4)]],
-    constant Patch_pass& parameters [[buffer(0)]]) {
+    constant imaging_patch_pass& parameters [[buffer(0)]]) {
     constexpr metal::sampler nearest(metal::coord::normalized, metal::address::clamp_to_edge);
     constexpr uint seeds = 24U;
     constexpr uint nearby = 4U;
     const uint2 position = grid_position();
     const int2 at = int2(position);
     const int2 extent = int2(texture_extent(known));
-    const Patch_pass pass = parameters;
-    const Patch_search search = pass.search;
+    const imaging_patch_pass pass = parameters;
+    const imaging_patch_search search = pass.search;
     const Patch patch(search.radius);
     const float scale = metal::exp2(-float(pass.level));
     const float2 along = float2(search.along);
@@ -286,7 +286,7 @@ struct Patch {
     metal::texture2d<float, metal::access::read> known [[texture(1)]],
     metal::texture2d<float, metal::access::read> filled [[texture(2)]],
     metal::texture2d<float, metal::access::read> places [[texture(3)]],
-    constant Patch_pass& parameters [[buffer(0)]]) {
+    constant imaging_patch_pass& parameters [[buffer(0)]]) {
     constexpr float level_with = 1e-4F;
     const uint2 position = grid_position();
     const int2 at = int2(position);
@@ -318,15 +318,15 @@ struct Patch {
 
 [[kernel]] void imaging_grain_sizes(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> measured [[texture(1)]]) {
     constexpr uint rounds = 4U;
-    float2 found[noise_most_sizes]{};
-    const Steps<noise_most_sizes> sizes(measured.get_width() - 1U);
-    each(Steps<rounds * noise_most_sizes>(rounds * sizes.count), [&](const uint step) {
+    float2 found[imaging_noise_most_sizes]{};
+    const Steps<imaging_noise_most_sizes> sizes(measured.get_width() - 1U);
+    each(Steps<rounds * imaging_noise_most_sizes>(rounds * sizes.count), [&](const uint step) {
         const uint seen = step % sizes.count;
         const float2 others = fold(sizes, float2(0.0F), [&](const uint size, const float2 held) { return size == seen ? held : held + grain_answer(seen, size) * found[size]; });
         found[seen] = metal::max((measured.read(uint2(1U + seen, 0U)).rg - others) / grain_answer(seen, seen), 0.0F);
     });
     output.write(measured.read(uint2(0U)), uint2(0U));
-    each(Steps<noise_most_sizes>(), [&](const uint size) { output.write(float4(found[size], 0.0F, 1.0F), uint2(1U + size, 0U)); });
+    each(Steps<imaging_noise_most_sizes>(), [&](const uint size) { output.write(float4(found[size], 0.0F, 1.0F), uint2(1U + size, 0U)); });
 }
 
 // --- [PICTURE]
@@ -335,15 +335,15 @@ struct Patch {
     metal::texture2d<float, metal::access::write> evidence [[texture(1)]],
     metal::texture2d<float, metal::access::read> source [[texture(2)]],
     metal::texture2d<float, metal::access::read> holes [[texture(3)]],
-    const metal::array<metal::texture2d<float>, repair_most_donors> pictures [[texture(4)]],
-    const metal::array<metal::texture2d<float>, repair_most_donors> motions [[texture(6)]],
+    const metal::array<metal::texture2d<float>, imaging_repair_most_donors> pictures [[texture(4)]],
+    const metal::array<metal::texture2d<float>, imaging_repair_most_donors> motions [[texture(6)]],
     metal::texture2d<float, metal::access::read> spread [[texture(8)]],
     metal::texture2d<float, metal::access::read> before [[texture(9)]],
     metal::texture2d<float, metal::access::read> grain [[texture(10)]],
-    constant Imaging_repair& parameters [[buffer(0)]],
-    constant Repair_grain_pass& pass [[buffer(1)]]) {
+    constant imaging_repair& parameters [[buffer(0)]],
+    constant imaging_repair_grain_pass& pass [[buffer(1)]]) {
     const uint2 position = grid_position();
-    const Imaging_repair repair = parameters;
+    const imaging_repair repair = parameters;
     const float4 color = source.read(position);
     const float share = metal::saturate(holes.read(position).a);
 
@@ -365,7 +365,7 @@ struct Patch {
             const auto grained = [&] { return map_unpremultiplied(joined, [&](const float3 light) { return Grain{grain, pass}.laid(light, position, share); }); };
             return given || metal::is_null_texture(grain) ? joined : grained();
         };
-        const float2 kinds(float(donor.evidence == repair_evidence_recorded), float(donor.evidence == repair_evidence_copied));
+        const float2 kinds(float(donor.evidence == imaging_repair_evidence_recorded), float(donor.evidence == imaging_repair_evidence_copied));
         return Filling{given || (repair.donors == 0U && around.a > 0.0F) ? filled() : color, own + share * (given ? float4(0.0F, kinds, 0.0F) : float4(0.0F, 0.0F, 0.0F, 1.0F))};
     };
     const Filling result = share > 0.0F ? repaired() : Filling{color, own};

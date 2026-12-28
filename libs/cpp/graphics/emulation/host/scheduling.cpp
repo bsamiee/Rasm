@@ -392,7 +392,7 @@ auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions option
             const auto kept = std::make_shared<const emulation::Raster>(raster);
             const auto levels = kept->levels();
             const auto& [first, row, slice, width, height, depth] = levels.front();
-            const texture_memory stated{
+            const shading_texture_memory stated{
                 .first = first,
                 .row = row,
                 .slice = slice,
@@ -401,7 +401,7 @@ auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions option
                 .depth = type == MTLTextureType3D ? depth : 0U,
                 .pictures = type == MTLTextureType2DArray ? depth : 0U,
                 .lanes = layout.lanes,
-                .scalar = static_cast<texture_scalar>(layout.scalar)
+                .scalar = static_cast<shading_texture_scalar>(layout.scalar)
             };
             return id<MTLTexture>{registered(std::make_shared<MTLTexture>(stated, std::vector{std::from_range, levels}, kept))};
         };

@@ -31,7 +31,7 @@ struct Boolean_model {
     float falloff = 1.0F;
     uint levels = 1U;
     float spacing = 0.0F;
-    metal_distribution_code law = metal_distribution_code_uniform;
+    shading_random_law law = shading_random_law_uniform;
     float location = 0.0F;
     float deviation = 0.0F;
     float stray = 0.0F;
@@ -44,7 +44,7 @@ struct Boolean_model {
 
     auto moments() const -> float2 {
         const auto uniform = [&] { return (1.0F + least) * float2(1.0F, 1.0F + least * least) * float2(1.0F / 3.0F, 0.25F) + float2(least * least / 3.0F, 0.0F); };
-        return law == metal_distribution_code_uniform ? uniform() : sizes().mean([](const float fraction) { return fraction * fraction * float2(1.0F, fraction); });
+        return law == shading_random_law_uniform ? uniform() : sizes().mean([](const float fraction) { return fraction * fraction * float2(1.0F, fraction); });
     }
 
     MEANING("Side of a square as large as the mean element, over its size, and the variance of the number kept for each that is laid") auto element() const -> float2 {

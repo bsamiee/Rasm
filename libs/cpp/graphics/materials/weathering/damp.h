@@ -210,7 +210,7 @@ struct material_rising_damp::Risen {
         const Deposit clung{saturating_growth(bloomed, clinging), safe_div(marks.aged, marks.bloomed.value)};
         const Deposit film = clung.worn(held.surroundings.worn);
         const Dual<2> crumbs = max(saturating_growth(taken.without_unresolved_variance(), clinging) - max(held.surroundings.worn - clung.depth, 0.0F), 0.0F);
-        const auto powder = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(held.surface, 1.0F, 1.0F);
+        const auto powder = with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(held.surface, 1.0F, 1.0F);
         const Surface_state crumbled = held.strewn(crumbs, powder, -expm1(crumbs * -matter.scattering), held.pores);
         return film.laid(crumbled, matter, 1.0F, held.constituent + uint(film.hiding(matter) > 0.5F))
             .with<&Surface_state::moisture, &Surface_state::hardness, &Surface_state::age>(max(max(held.moisture.field(), wet), min(brine, 1.0F)),

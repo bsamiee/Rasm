@@ -53,11 +53,11 @@ public sealed partial record Clip([property: Description("The movie, or any one 
     }
 
     [Description("Motion of the picture that shows toward the one before it, laid over a picture of any shape, and seconds of the clip that pass in a second. None where nothing shows or nothing can move")]
-    internal Option<(Picture Vectors, motion_field Field, float Pace)> Motion(EffectContext context, PictureSequence held)
+    internal Option<(Picture Vectors, shading_motion_field Field, float Pace)> Motion(EffectContext context, PictureSequence held)
         => held.Count == Some(1) ? None : At(context, held).Map(shown => {
             int other = shown.Index is 0 ? 1 : shown.Index - 1;
             return ((Picture)new Picture.Generated(held.Extent, new Reprojection.Flow(held.Picture(shown.Index), held.Picture(other), FlowSettings.Default)),
-                ShadingTypes.motion_field_displacement((float)((other - shown.Index) / held.Rate)) with { moment = -(float)shown.Since, fit = picture_fit.covering }, (float)shown.Pace);
+                ShadingTypes.shading_motion_field_displacement((float)((other - shown.Index) / held.Rate)) with { moment = -(float)shown.Since, fit = shading_picture_fit.covering }, (float)shown.Pace);
         });
 
     // --- [READING]

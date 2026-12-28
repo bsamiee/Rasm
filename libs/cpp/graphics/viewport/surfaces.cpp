@@ -119,14 +119,14 @@ auto planned(const viewport_measuring& measuring, const scheduling_request& requ
     const auto& measure = measuring.measure;
     return every(flat("measure.camera.camera.lens", measure.camera),
         within("measure.reading", measure.reading, viewport_reading_angle, viewport_reading_light),
-        within("measure.lamps", measure.lamps, 0.0, measuring.lamps != nullptr ? double{metal_most_lamps} : 0.0),
+        within("measure.lamps", measure.lamps, 0.0, measuring.lamps != nullptr ? double{shading_most_lamps} : 0.0),
         within_limits(measuring))
         .transform([&] {
             const auto lit = measure.reading == viewport_reading_light ? static_cast<float>(measure.lamps) : 0.0F;
             return drawn(request,
                 {.function = "viewport_measured", .result = viewport_measure_role_picture, .weight = measure.reading == viewport_reading_curvature ? around : 1.0F + lit},
                 {{.role = viewport_measure_role_scene}, {.role = viewport_measure_role_scene_depths}},
-                {Record{measure}, listed(borrowed(measuring.lamps, measure.lamps), metal_light{})});
+                {Record{measure}, listed(borrowed(measuring.lamps, measure.lamps), shading_light{})});
         });
 }
 
@@ -210,13 +210,13 @@ auto seated(const viewport_marking& marking) -> Seat {
     return {.plane = marks.frame, .starts = {double{marks.pixel} * density * (corner(entire(marking.whole, marks.camera).camera.lens) - corner(lens))}};
 }
 
-auto repeat_of(const hatch_family& family) -> double {
-    const auto lengths = std::span{family.lengths}.first(std::min(family.dashes, std::uint32_t{hatch_most_dashes}));
+auto repeat_of(const shading_hatch_family& family) -> double {
+    const auto lengths = std::span{family.lengths}.first(std::min(family.dashes, std::uint32_t{shading_hatch_most_dashes}));
     const auto dashed = std::ranges::fold_left(lengths, 0.0, [](double sum, float length) static { return sum + std::abs(double{length}); });
     return family.dashes > 0U ? dashed : double{shading_hatch_pitch(family.marks)} * double{family.spacing};
 }
 
-auto start_of(const hatch_family& family, simd_double2 from, double largest) -> hatch_start {
+auto start_of(const shading_hatch_family& family, simd_double2 from, double largest) -> shading_hatch_start {
     constexpr auto turn = 0x1p32;
     const auto angle = double{family.angle};
     const simd_double2 heading{std::cos(angle), std::sin(angle)};
@@ -311,7 +311,7 @@ auto levels_of(Plan& plan, const viewport_texturing& texturing, bool plain) -> i
         return made.run({.function = "viewport_texture_read"}, whole, {.resources = {made.required(viewport_texture_role_picture, stored)}, .records = {Record{map}}});
     };
     const auto mixed = [&] {
-        const auto made = [=](Plan& apart) { return imaging::leveled(apart, read(apart), levels, levels.levels, {.reduction = pyramid_reduction_mean}); };
+        const auto made = [=](Plan& apart) { return imaging::leveled(apart, read(apart), levels, levels.levels, {.reduction = imaging_pyramid_reduction_mean}); };
         return imaging::Scored_picture{.scores = plan.prepared(viewport_texture_role_levels, levels, made), .table = Resource::none};
     };
     const bool colored = map == viewport_texture_map_color || map == viewport_texture_map_opaque;
@@ -365,7 +365,7 @@ auto planned(const viewport_board& board, const scheduling_request& request) -> 
 
 // --- [VISIBILITY]
 
-auto rounds_of(const metal_occlusion_filter& filter, const scheduling_request& request) -> std::vector<metal_occlusion_filter> {
+auto rounds_of(const shading_visibility_filter& filter, const scheduling_request& request) -> std::vector<shading_visibility_filter> {
     constexpr auto widest = 2.0;
     const auto stride = std::min(double{filter.stride}, double{filter.pixel} * std::max(request.width, request.height));
     const auto wide = stride / (widest * double{filter.pixel});
@@ -373,7 +373,7 @@ auto rounds_of(const metal_occlusion_filter& filter, const scheduling_request& r
     const auto finest = std::sqrt(3.0 / (std::exp2(2.0 * count) - 1.0));
     return std::views::indices(static_cast<std::uint32_t>(count)) | std::views::transform([=](std::uint32_t round) {
         const auto share = finest * std::exp2(round);
-        return metal_occlusion_filter{
+        return shading_visibility_filter{
             .smoothing = static_cast<float>(double{filter.smoothing} * share),
             .normal_power = static_cast<float>(double{filter.normal_power} / (share * share)),
             .stride = static_cast<float>(stride * share),
@@ -425,12 +425,12 @@ auto planned(const viewport_reflection& reflection, const scheduling_request& re
         const auto surface = surface_of(plan);
         const auto meters = plan.picture(scheduling_format_r32_float);
         const auto distances = plan.run({.function = "viewport_distances"}, meters, {.resources = surface, .records = {Record{reflection.camera}}});
-        const auto nearest = imaging::leveled(plan, distances, meters, pyramid_level_slots, {.reduction = pyramid_reduction_least});
+        const auto nearest = imaging::leveled(plan, distances, meters, imaging_pyramid_level_slots, {.reduction = imaging_pyramid_reduction_least});
         const auto blurred = imaging::leveled(plan,
             plan.required(viewport_reflection_role_scene, plan.picture(scheduling_format_any)),
             plan.picture(scheduling_format_rgba16_float),
-            reflection.roughness > 0.0F ? std::uint32_t{pyramid_level_slots} : 1U,
-            {.reduction = pyramid_reduction_mean});
+            reflection.roughness > 0.0F ? std::uint32_t{imaging_pyramid_level_slots} : 1U,
+            {.reduction = imaging_pyramid_reduction_mean});
         plan.output({.function = "viewport_reflected", .weight = reflection.steps},
             as_role(viewport_reflection_role_picture, plan.picture(scheduling_format_any)),
             {.resources = beside(surface, {nearest, blurred}), .records = {Record{reflection}}});

@@ -14,8 +14,8 @@ public import Rendering
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Region: Sendable {
         public var references: [Reference]
-        public var change: Color_match = .standard
-        public var anchors: [Imaging_color_move] = []
+        public var change: imaging_color_match = .standard
+        public var anchors: [imaging_color_move] = []
         public var matte: FieldPicture? = nil
         public var table: FieldPicture? = nil
     }

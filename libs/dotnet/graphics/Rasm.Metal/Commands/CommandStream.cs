@@ -109,23 +109,23 @@ internal sealed class CommandStream : MPSCommandBuffer {
                ? Copied(source, target, clip, conversion, blit)
                : IO.pure(unit);
 
-    private IO<Unit> Copied(IMTLTexture source, IMTLTexture target, Rectangle clip, Option<Present_color> color, bool blit) {
+    private IO<Unit> Copied(IMTLTexture source, IMTLTexture target, Rectangle clip, Option<imaging_present_color> color, bool blit) {
         bool layered = source.TextureType is MTLTextureType.k2DArray;
         MTLSize size = new(clip.Width, clip.Height, 1);
         MTLRegion covered = new(new MTLOrigin(clip.X, clip.Y, 0), size with { Depth = (nint)nuint.Min(source.ArrayLength, target.ArrayLength) });
         return (blit, target.Drawn) switch {
             (true, _) => Blit(pass => toSeq(Range(0, (int)covered.Size.Depth)).Iter(slice =>
                 pass.CopyFromTexture(source, (nuint)slice, 0, covered.Origin, size, target, (nuint)slice, 0, covered.Origin))),
-            (_, true) when Converting(color.IfNone(static () => new Present_color {
-                source = new metal_pixel_encoding { alpha = metal_pixel_alpha.premultiplied }, destination = new metal_pixel_encoding { alpha = metal_pixel_alpha.premultiplied },
+            (_, true) when Converting(color.IfNone(static () => new imaging_present_color {
+                source = new shading_color_pixel { alpha = shading_color_alpha.premultiplied }, destination = new shading_color_pixel { alpha = shading_color_alpha.premultiplied },
             }), ShaderFunction.ImagingPresentStep) is var step => (KernelRecord.Stitched([step]) with { Constants = step.Constants }).Draw(this, target, source, coverage: Some(covered)),
             _ => color.Match(Some: conversion => Converting(conversion, layered ? ShaderFunction.ImagingPresentConvertArray : ShaderFunction.ImagingPresentConvert),
                     None: () => new KernelRecord(layered ? ShaderFunction.ImagingPresentCopyArray : ShaderFunction.ImagingPresentCopy))
                 .Encode(this, [Some(target), Some(source)], coverage: Some(covered)),
         };
 
-        static KernelRecord Converting(Present_color conversion, ShaderFunction function)
-            => KernelRecord.Of(conversion).Called(function) with { Constants = [(InternalMetalTypes.present_constant_alpha, (uint)conversion.destination.alpha)] };
+        static KernelRecord Converting(imaging_present_color conversion, ShaderFunction function)
+            => KernelRecord.Of(conversion).Called(function) with { Constants = [(InternalMetalTypes.imaging_present_constant_alpha, (uint)conversion.destination.alpha)] };
     }
 
     internal static bool PresentationFormat(MTLPixelFormat format)

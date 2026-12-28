@@ -15,18 +15,18 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct SUBJECT(light) metal_fiber {
+typedef struct SUBJECT(light) shading_surface_fiber {
     float roughness PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Spread of light along the fiber: filament silk low, scaled wool high") USUAL(0.15F, 0.6F);
     float spread PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Spread of light around the fiber, a clean cylinder low and a crushed or pithy one high") USUAL(0.2F, 0.7F);
     float ior PARAMETER(parameter_unit_one, 1.0F, 2.5F, "Refractive index") USUAL(1.46F, 1.64F);
     float tilt PARAMETER(parameter_unit_radian, -0.5F, 0.5F, "Lean of the scales, open toward the tip above 0. Human hair 0.035, spun filament 0") USUAL(0.0F, 0.07F);
-} metal_fiber;
+} shading_surface_fiber;
 
-static_assert(sizeof(metal_fiber) == 16U && alignof(metal_fiber) == 4U);
+static_assert(sizeof(shading_surface_fiber) == 16U && alignof(shading_surface_fiber) == 4U);
 
 // --- [PRESETS]
 
-PRESET metal_fiber metal_fiber_hair = {.roughness = 0.3F, .spread = 0.3F, .ior = 1.55F, .tilt = 0.035F};
+PRESET shading_surface_fiber shading_surface_fiber_hair = {.roughness = 0.3F, .spread = 0.3F, .ior = 1.55F, .tilt = 0.035F};
 
 #ifdef __METAL_VERSION__
 namespace shading {
@@ -41,7 +41,7 @@ struct Fiber_response {
     float turning MEANING("Variance light gains in its turn around the fiber");
     Energy outgoing;
     float4 metamerism;
-    fluorescence glow;
+    shading_fluorescence glow;
 
     auto normal() const -> float3 { return frame[2]; }
 
@@ -145,14 +145,14 @@ private:
 };
 
 struct Fiber {
-    metal_fiber optics;
+    shading_surface_fiber optics;
     float3 absorption;
     float3 axis;
     float3 normal;
     float4 metamerism = float4(0.0F);
-    fluorescence glow = {};
+    shading_fluorescence glow = {};
 
-    static auto of(const metal_fiber optics, const metal_surface_properties& surface, const float3 axis, const float3 normal) -> Fiber {
+    static auto of(const shading_surface_fiber optics, const shading_surface_properties& surface, const float3 axis, const float3 normal) -> Fiber {
         return {optics, absorbing(surface.base.rgb * surface.base.a, optics.spread), axis, normal, surface.metamerism, glow_of(surface)};
     }
 

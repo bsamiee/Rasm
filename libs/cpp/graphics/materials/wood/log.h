@@ -462,8 +462,8 @@ static inline auto between_lumens(const float3 mean, const float mouth, const fl
     return safe_div(2.0F * mean, linear + metal::sqrt(metal::max(linear * linear - 4.0F * (1.0F - open) * (1.0F - mouth) * mean, 0.0F)));
 }
 
-[[gnu::always_inline]] static inline auto with_lumens(const metal_surface_properties face, const float3 floor, const float mouth, const float share) -> metal_surface_properties {
-    const auto lumen = with<&metal_surface_properties::base, &metal_surface_properties::specular, &metal_surface_properties::roughness>(
+[[gnu::always_inline]] static inline auto with_lumens(const shading_surface_properties face, const float3 floor, const float mouth, const float share) -> shading_surface_properties {
+    const auto lumen = with<&shading_surface_properties::base, &shading_surface_properties::specular, &shading_surface_properties::roughness>(
         face, float4(floor, face.base.a), float4(face.specular.rgb, face.specular.a * mouth), 1.0F);
     return phase_mixed(face, lumen, share);
 }
@@ -840,13 +840,13 @@ template <typename Present>
     const float walls = slope * (1.0F - wood.cells.solid.value);
     const Dual<2> ribbed = at.hidden(walls * walls * laid.z * laid.z) + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, walls * walls * Dual<2>::outer(across, across));
     const float along = roughness_variance(roughness);
-    const auto face = with<&metal_surface_properties::base, &metal_surface_properties::ior, &metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
+    const auto face = with<&shading_surface_properties::base, &shading_surface_properties::ior, &shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(
         held.surface, float4(wood.tint, 1.0F), cellulose_index, roughness, diffuse_roughness);
-    const auto lustrous = with<&metal_surface_properties::haze,
-        &metal_surface_properties::haze_roughness,
-        &metal_surface_properties::haze_anisotropy,
-        &metal_surface_properties::haze_lean,
-        &metal_surface_properties::haze_within>(with_lumens(face, wood.floor, wood.mouth, open),
+    const auto lustrous = with<&shading_surface_properties::haze,
+        &shading_surface_properties::haze_roughness,
+        &shading_surface_properties::haze_anisotropy,
+        &shading_surface_properties::haze_lean,
+        &shading_surface_properties::haze_within>(with_lumens(face, wood.floor, wood.mouth, open),
         float4(float3(1.0F), metal::saturate(luster * wood.flash * (1.0F - open) * level)),
         variance_roughness(0.5F + 0.5F * along),
         (1.0F - along) / (1.0F + along) * float2(laid.y * laid.y - laid.x * laid.x, -2.0F * laid.x * laid.y),
@@ -1119,7 +1119,7 @@ static inline auto kept_to(const float sapwood, const float ripe) -> float { ret
     const auto ended = [&] {
         const Dual<2> beyond = (straight.growth - stem.radius) * point.size;
         return faced.with<&Surface_state::surface, &Surface_state::edge>(
-            with<&metal_surface_properties::opacity>(faced.surface, faced.surface.opacity * shape_coverage(beyond).value), max(faced.edge, beyond));
+            with<&shading_surface_properties::opacity>(faced.surface, faced.surface.opacity * shape_coverage(beyond).value), max(faced.edge, beyond));
     };
     return dried(waned != 0U ? ended() : faced, cut);
 }

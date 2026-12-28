@@ -40,7 +40,7 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_defocus_role : ui
 } imaging_defocus_role;
 
 typedef struct imaging_defocus {
-    Lens lens;
+    imaging_lens lens;
     packed_float2 zone PARAMETER(parameter_unit_meter, 0.0F, 1.0e+9F, "Distances before and behind the focus that stay sharp, past which the blur grows as it does from the focus") USUAL(0.0F, 1.0F);
     packed_float2 strength PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Factors on the blur in front of the focus and behind it") USUAL(0.0F, 2.0F);
     packed_float4 channel_scale PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Factors on the blur of red, green, blue and alpha");
@@ -54,7 +54,7 @@ typedef struct imaging_defocus {
         imaging_defocus_detail_limit,
         "The same for a light so bright that its blur shows by itself, as blades, rings and dust need more than an even area. Below the other it changes nothing") USUAL(16.0F, 64.0F);
     float time SUPPLIED("Seconds at which the fields are read");
-    metal_wrap_mode_code border MEANING("What lies beyond the sides of the picture");
+    shading_texture_wrap border MEANING("What lies beyond the sides of the picture");
 } imaging_defocus;
 
 typedef struct imaging_defocus_level {
@@ -68,8 +68,8 @@ typedef struct imaging_defocus_level {
     float last;
     uint32_t layered MEANING("1 where the alpha of the scene is the share of a pixel it holds");
     uint32_t standing MEANING("First level that stands whole beside a window, past the last where none does");
-    metal_grid_origin origin MEANING("First pixel of the window in the whole picture");
-    metal_grid_origin whole MEANING("Pixels of the whole picture");
+    shading_kernel_origin origin MEANING("First pixel of the window in the whole picture");
+    shading_kernel_origin whole MEANING("Pixels of the whole picture");
 
 #ifdef __METAL_VERSION__
     auto extent(const uint at) const -> float2 { return float2((uint2(whole.x, whole.y) + (1U << at) - 1U) >> at); }
@@ -90,16 +90,16 @@ typedef struct imaging_defocus_shapes {
     uint32_t rows;
 } imaging_defocus_shapes;
 
-static_assert(sizeof(imaging_defocus) == sizeof(Lens) + 60U && alignof(imaging_defocus) == 4U && __builtin_offsetof(imaging_defocus, radius) == sizeof(Lens) + 32U);
+static_assert(sizeof(imaging_defocus) == sizeof(imaging_lens) + 60U && alignof(imaging_defocus) == 4U && __builtin_offsetof(imaging_defocus, radius) == sizeof(imaging_lens) + 32U);
 static_assert(sizeof(imaging_defocus_level) == 56U && alignof(imaging_defocus_level) == 4U && __builtin_offsetof(imaging_defocus_level, origin) == 40U);
 static_assert(sizeof(imaging_defocus_shapes) == 32U && alignof(imaging_defocus_shapes) == 4U && __builtin_offsetof(imaging_defocus_shapes, columns) == 24U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Farthest the opening reaches in any color, over the radius of the blur") static inline float imaging_defocus_spread(const Lens_pupil pupil, const packed_float4 channel_scale) {
+MEANING("Farthest the opening reaches in any color, over the radius of the blur") static inline float imaging_defocus_spread(const imaging_lens_pupil pupil, const packed_float4 channel_scale) {
     const float warm = channel_scale.x > channel_scale.y ? channel_scale.x : channel_scale.y;
     const float cold = channel_scale.z > channel_scale.w ? channel_scale.z : channel_scale.w;
-    return lens_reach(pupil) * (warm > cold ? warm : cold);
+    return imaging_lens_reach(pupil) * (warm > cold ? warm : cold);
 }
 
 #ifdef __METAL_VERSION__
@@ -113,7 +113,7 @@ MEANING("Farthest the opening reaches in any color, over the radius of the blur"
     const float nearer = kept.x < 1.0F ? sharp / (1.0F - kept.x) : INFINITY;
     const float farther = sharp / (1.0F + kept.y);
     const float apart = inverse < farther ? farther - inverse : inverse > nearer ? nearer - inverse : 0.0F;
-    return lens_spread(defocus.lens.focus) * (apart < 0.0F ? defocus.strength.x : defocus.strength.y) * apart;
+    return imaging_lens_spread(defocus.lens.focus) * (apart < 0.0F ? defocus.strength.x : defocus.strength.y) * apart;
 }
 
 // --- [OCCLUSION]
@@ -142,7 +142,7 @@ template <typename Tap, typename Radius>
     const thread imaging_defocus& defocus, const float2 position, const float4 bounds, const float pixel, const uint reads, const float turn, const bool even, const Tap tap, const Radius radius_at)
     -> float4 {
     constexpr uint most_reads = 256U;
-    const Lens_pupil pupil = defocus.lens.pupil;
+    const imaging_lens_pupil pupil = defocus.lens.pupil;
     const float4 scale(defocus.channel_scale);
     const float4 center = tap(position);
     const float own = radius_at(position);
@@ -193,8 +193,8 @@ typedef struct imaging_defocus_shot {
     imaging_defocus defocus;
     imaging_defocus_shapes shapes MEANING("What the sheet of shapes holds, read where that is wanted");
     uint32_t halvings SUPPLIED("Times the whole picture was halved to the light that spreads far, 0 where a window gathers that light from around itself");
-    metal_grid_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it. The pictures of the fields lie over the whole, all others over the part");
-    metal_grid_origin whole SUPPLIED("Pixels of the whole picture. The projection and the sensor of the lens, the radius and the limit are then those of the whole. 0 where the picture is all of it");
+    shading_kernel_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it. The pictures of the fields lie over the whole, all others over the part");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture. The projection and the sensor of the lens, the radius and the limit are then those of the whole. 0 where the picture is all of it");
 } imaging_defocus_shot;
 
 [[gnu::nothrow]]

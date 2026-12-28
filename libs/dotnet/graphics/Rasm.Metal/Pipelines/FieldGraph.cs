@@ -22,7 +22,7 @@ internal sealed record FieldChain(ReadOnlyMemory<byte> Record, ReadOnlyMemory<by
     [Description("The record with the chain and the handles of its pictures behind it. A word of the record at the offset states how far on the chain begins")]
     internal BoundRecord Behind(Seq<(int Offset, KernelResource Source)> handles, Option<int> offset = default) {
         int start = checked((Record.Length + ShadingTypes.field_alignment - 1) / ShadingTypes.field_alignment * ShadingTypes.field_alignment);
-        int stride = Unsafe.SizeOf<metal_table_texture>();
+        int stride = Unsafe.SizeOf<shading_texture_table>();
         byte[] bytes = [.. Record.Span, .. new byte[start - Record.Length], .. Bytes.Span, .. new byte[Pictures.Count * stride]];
         offset.Iter(at => MemoryMarshal.Write(bytes.AsSpan(at), (uint)start));
         return Bytes.IsEmpty ? new(Record, handles) : new(bytes, handles + Pictures.Map((picture, index) => (start + Bytes.Length + index * stride, (KernelResource)picture)).Strict());
@@ -122,8 +122,8 @@ internal static class DrawnEffect {
 
     [Description("Whether a pixel of a picture this large can visit every place an effect asks for, as the library that draws it counts them. Past that, elements would go missing. "
         + "A refusal names the control to change and the nearest value that passes")]
-    internal static unsafe Fin<Unit> Fits<T>(string check, Func<Func<Picture, metal_table_texture>, T> record, PixelExtent extent) where T : unmanaged {
-        T stated = record(static _ => new metal_table_texture { handle = ulong.MaxValue });
+    internal static unsafe Fin<Unit> Fits<T>(string check, Func<Func<Picture, shading_texture_table>, T> record, PixelExtent extent) where T : unmanaged {
+        T stated = record(static _ => new shading_texture_table { handle = ulong.MaxValue });
         scheduling_refusal refusal = default;
         return ((delegate* unmanaged[Cdecl]<void*, uint, uint, scheduling_refusal*, byte>)BundledNativeLibrary.Export(check))(&stated, (uint)extent.Width, (uint)extent.Height, &refusal) is not 0
             ? unit
@@ -133,13 +133,13 @@ internal static class DrawnEffect {
     [Description("Kernel of an effect whose numbers follow fields, on a canvas where every pixel is a point. Followers count their offsets from the record of the effect. "
         + "A window draws its part of a larger canvas, and what the effect reads behind its record stands in the steps")]
     internal static unsafe Fin<KernelRecord> Of<T>(
-        ShaderFunction even, ShaderFunction varied, Func<Func<Picture, metal_table_texture>, T> record, FieldGraph graph, ReadOnlyMemory<byte> colors,
+        ShaderFunction even, ShaderFunction varied, Func<Func<Picture, shading_texture_table>, T> record, FieldGraph graph, ReadOnlyMemory<byte> colors,
         Option<(PixelExtent Drawn, PixelExtent Canvas, Point Origin)> window = default, Seq<BoundRecord> steps = default) where T : unmanaged {
         BoundRecord stated = BoundRecord.Of<T>(bind => record(source => bind(source)));
         byte[] whole = [
             .. MemoryMarshal.AsBytes<effect_placement>([
                 new() {
-                    mix = 1f, reads = 1u, blending = new Blending_parameters { mode = Blending_mode_code.normal }, time = graph.Time, shutter = graph.Shutter, pixel = 1f,
+                    mix = 1f, reads = 1u, blending = new shading_blend_settings { mode = shading_blend_mode.normal }, time = graph.Time, shutter = graph.Shutter, pixel = 1f,
                     margin = window.Map(static held => -new Vector4(
                         held.Origin.X, held.Origin.Y, held.Canvas.Width - held.Origin.X - held.Drawn.Width, held.Canvas.Height - held.Origin.Y - held.Drawn.Height)).IfNone(Vector4.Zero),
                     across = WrapMode.Clamp, down = WrapMode.Clamp,
@@ -150,8 +150,8 @@ internal static class DrawnEffect {
             Record = new(Placed(chain), []),
             Buffers = [
                 (stated with { Bytes = chain.Record[sizeof(effect_placement)..] }).Followed(steps), new BoundRecord(colors, []),
-                new BoundRecord(new byte[int.Max(chain.Pictures.Count, 1) * sizeof(metal_table_texture)],
-                    chain.Pictures.Map(static (picture, index) => (index * sizeof(metal_table_texture), (KernelResource)picture)).Strict()),
+                new BoundRecord(new byte[int.Max(chain.Pictures.Count, 1) * sizeof(shading_texture_table)],
+                    chain.Pictures.Map(static (picture, index) => (index * sizeof(shading_texture_table), (KernelResource)picture)).Strict()),
             ],
         });
 

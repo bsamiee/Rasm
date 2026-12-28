@@ -30,7 +30,7 @@ typedef struct effect_sky_bodies {
     effect_sky_body sun;
     effect_sky_body moon;
     float phase PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Angle at the moon between the sun and the eye, 0 when it is full");
-    metal_packed_float3x3 stars MEANING("Turn of a direction from the equator and equinox of 2000 into the scene");
+    packed_float3x3 stars MEANING("Turn of a direction from the equator and equinox of 2000 into the scene");
 } effect_sky_bodies;
 
 static_assert(sizeof(effect_sky_place) == 40U && alignof(effect_sky_place) == 8U && sizeof(effect_sky_bodies) == 2U * sizeof(effect_sky_body) + 40U);

@@ -27,16 +27,16 @@ using Catch::Matchers::WithinRel;
 namespace {
 
 constexpr std::uint32_t side = 8U;
-constexpr metal_medium_coefficients fog{.absorption = {.x = 0.01F, .y = 0.02F, .z = 0.1F}, .scattering = {.x = 0.04F, .y = 0.08F, .z = 0.1F}};
+constexpr shading_medium fog{.absorption = {.x = 0.01F, .y = 0.02F, .z = 0.1F}, .scattering = {.x = 0.04F, .y = 0.08F, .z = 0.1F}};
 constexpr effect_volume bank{
     .place = {.origin = {.x = -20, .y = -20, .z = -8}},
     .size = {.x = 40, .y = 40, .z = 5},
     .amount = 1,
-    .medium = {.code = metal_medium_code_coefficients, .coefficients = fog},
+    .medium = {.code = shading_medium_form_coefficients, .coefficients = fog},
     .tint = {.x = 1, .y = 1, .z = 1}
 };
 
-auto lit_bank(const metal_light& sun, std::uint32_t samples) -> effect_volume_scene {
+auto lit_bank(const shading_light& sun, std::uint32_t samples) -> effect_volume_scene {
     return {
         .view =
             {.camera =
@@ -70,7 +70,7 @@ TEST_CASE("A lit bank of fog attenuates and scatters by its closed form up to th
     @autoreleasepool {
         constexpr auto radius = 0.00465F;
         const auto radiance = static_cast<float>(2 / (std::numbers::pi * std::pow(std::sin(double{radius}), 2.0)));
-        const metal_light sun{.shape = metal_light_shape_distant, .center = {.x = 0, .y = 1, .z = 0}, .angular_radius = radius, .radiance = {.x = radiance, .y = radiance, .z = radiance}};
+        const shading_light sun{.shape = shading_light_shape_distant, .center = {.x = 0, .y = 1, .z = 0}, .angular_radius = radius, .radiance = {.x = radiance, .y = radiance, .z = radiance}};
         const auto scene = lit_bank(sun, samples);
         const test::metal::Operation_stage stage{side, side};
         const auto depth = stage.plane([surface](std::uint32_t, std::uint32_t) { return std::array{surface, 0.0F, 0.0F, 0.0F}; });

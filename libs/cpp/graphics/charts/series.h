@@ -86,8 +86,8 @@ MEANING("Buckets over a frame, none wider than so many units of its page, unless
         "value "
         "its scale across is measured from") static inline chart_buckets chart_buckets_over(const chart_frame frame, const float page, const uint32_t most, const double origin) {
     const float beside = 4.0F;
-    const float start = value_scale_coordinate(frame.across, frame.across.lowest);
-    const float end = value_scale_coordinate(frame.across, frame.across.highest);
+    const float start = shading_value_scale_coordinate(frame.across, frame.across.lowest);
+    const float end = shading_value_scale_coordinate(frame.across, frame.across.highest);
     const float low = __builtin_fminf(start, end);
     const float high = __builtin_fmaxf(start, end);
     const float fine = __builtin_floorf(__builtin_log2f((high - low) * page / chart_frame_lengths(frame).x));

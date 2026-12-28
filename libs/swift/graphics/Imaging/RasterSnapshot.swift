@@ -34,7 +34,7 @@ public struct RasterSnapshot: Equatable, Sendable {
     private let tiles: [TileCoordinate: Data]
 
     public init(pixelWidth: Int, pixelHeight: Int, pixelFormat: MTLPixelFormat = .rgba8Unorm, colorSpace: CGColorSpace? = nil, tiles: [TileCoordinate: Data] = [:]) throws(RenderingError) {
-        let block = pixel_layout(format: pixelFormat, options: []).block
+        let block = imaging_pixel_layout(format: pixelFormat, options: []).block
         try RenderingError.require(pixelWidth >= 0 && pixelHeight >= 0 && block.width == 1 && block.height == 1, .parameters)
         let space = colorSpace ?? CGColorSpace(name: pixelFormat == .rgba16Float || pixelFormat == .rgba32Float ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.sRGB)
         self = try Self(width: pixelWidth, height: pixelHeight, format: pixelFormat, bytesPerPixel: block.bytes, colorSpace: space, tiles: [:]).applying(tiles.mapValues(Patch.replace))

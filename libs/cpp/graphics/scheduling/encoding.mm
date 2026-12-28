@@ -188,7 +188,7 @@ auto dispatch_work(id<MTLComputePipelineState> state, simd_ulong3 group, simd_ul
 }
 
 auto divisible_axes(const Pass& pass, const Pipeline& pipeline) -> simd_ulong3 {
-    const auto reachable = strided(pass) ? scheduling_axis_flags_x : pipeline.slots(scheduling_stage_main).buffers[grid_origin_slot] ? scheduling_axis_flags_all : scheduling_axis_flags_none;
+    const auto reachable = strided(pass) ? scheduling_axis_flags_x : pipeline.slots(scheduling_stage_main).buffers[shading_grid_origin_slot] ? scheduling_axis_flags_all : scheduling_axis_flags_none;
     const auto axes = pass.counted ? 0U : unsigned{pass.cut} & unsigned{reachable};
     return {axes & 1U, (axes >> 1U) & 1U, (axes >> 2U) & 1U};
 }
@@ -214,7 +214,7 @@ auto launch_of(const Pass& pass, const Pipeline& pipeline, id<MTLComputePipeline
     const auto origin = grid_dimensions(pass.origin);
     const auto biggest = std::numeric_limits<std::uint32_t>::max();
     const bool fits = simd_all(extent <= biggest) && simd_all(origin <= biggest) && simd_all(extent - 1U <= biggest - origin);
-    const bool slots = pass.textures.size() <= texture_slots && std::ranges::all_of(pass.arguments, [](const Argument& argument) static { return argument.slot < grid_origin_slot; });
+    const bool slots = pass.textures.size() <= texture_slots && std::ranges::all_of(pass.arguments, [](const Argument& argument) static { return argument.slot < shading_grid_origin_slot; });
     const auto memory = state.device.maxThreadgroupMemoryLength;
     const auto statically_used = state.staticThreadgroupMemoryLength;
     const auto lengths = group_memory(pass);
@@ -223,7 +223,7 @@ auto launch_of(const Pass& pass, const Pipeline& pipeline, id<MTLComputePipeline
     const bool scratch = (!pipeline.slots(scheduling_stage_main).scratch || needed > 0U) && needed <= memory - std::min(memory, statically_used);
     return valid({{.holds = fits, .reason = "exceeds the kernel's coordinate range"},
                      {.holds = slots, .reason = "exceeds the argument slots available to the kernel"},
-                     {.holds = strided(pass) || pipeline.slots(scheduling_stage_main).buffers[grid_origin_slot] || simd_all(origin == 0U), .reason = "has no grid origin binding"},
+                     {.holds = strided(pass) || pipeline.slots(scheduling_stage_main).buffers[shading_grid_origin_slot] || simd_all(origin == 0U), .reason = "has no grid origin binding"},
                      {.holds = scratch, .reason = "requires threadgroup memory within what the device offers"},
                      {.holds = allowed, .reason = "requests a group outside the pipeline's dimensions"},
                      {.holds = allowed && pass.weight >= 0.0 && std::isfinite(dispatch_work(state, wanted, extent, pass.weight)), .reason = "requires a finite nonnegative workload"}})
@@ -590,7 +590,7 @@ auto dispatched(
         return bind(frame, into, pipeline.slots(scheduling_stage_main), {.textures = pass.textures, .arguments = pass.arguments}, first.x, part.x)
             .and_then([&] { return stored(frame, bytes(simd_uint(first))); })
             .transform([&](const Range& origin) {
-                into.memory(grid_origin_slot, origin.buffer, origin.offset);
+                into.memory(shading_grid_origin_slot, origin.buffer, origin.offset);
                 frame.order(accesses);
                 frame.retain(state);
                 std::invoke(open);

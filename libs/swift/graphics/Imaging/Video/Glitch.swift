@@ -6,9 +6,9 @@ public import ShadingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Glitch {
+extension imaging_glitch_settings {
     public func plan(
-        of picture: any MTLTexture, holding pixels: metal_pixel_encoding, following motion: (any MTLTexture)? = nil, driven fields: Data = Data(), over pictures: [any MTLTexture] = [], into torn: any MTLTexture,
+        of picture: any MTLTexture, holding pixels: shading_color_pixel, following motion: (any MTLTexture)? = nil, driven fields: Data = Data(), over pictures: [any MTLTexture] = [], into torn: any MTLTexture,
         moves: (any MTLTexture)? = nil
     ) throws(RenderingError) -> Pass.Plan {
         let written: [imaging_glitch_role: (any MTLTexture)?] = [.torn: torn, .moves: moves]

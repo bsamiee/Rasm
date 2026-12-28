@@ -28,7 +28,7 @@ namespace {
 constexpr std::uint32_t side = 8U;
 constexpr float pitch = 1.0e-3F;
 
-auto proof_of(std::span<const Print_plate> plates) -> Print_proof {
+auto proof_of(std::span<const imaging_print_plate> plates) -> imaging_print_proof {
     auto proof = print_proof_offset;
     proof.process.texel_size = pitch;
     proof.process.size = {side * pitch, side * pitch};
@@ -50,8 +50,8 @@ auto proof_of(std::span<const Print_plate> plates) -> Print_proof {
 
 TEST_CASE("A plate image holds the first dot of a row in the highest bit", "[gpu][print]") {
     @autoreleasepool {
-        const std::array plates{Print_plate{.ink = print_ink_carbon_black, .press = {.film = 2.0e-5F}}};
-        const Plate_setter setter{.resolution = 25.4F};
+        const std::array plates{imaging_print_plate{.ink = print_ink_carbon_black, .press = {.film = 2.0e-5F}}};
+        const imaging_plate_setter setter{.resolution = 25.4F};
         auto proof = proof_of(plates);
         proof.setter = &setter;
         const Operation_stage stage{side, side};
@@ -71,8 +71,8 @@ TEST_CASE("A plate image holds the first dot of a row in the highest bit", "[gpu
 // --- [SCREENS]
 
 TEST_CASE("A view one millimeter across takes no picture wider than itself, whatever rain, folds and lamp bring into it", "[print]") {
-    const Paper_marks drops{.scattered = {.shape = mark_shape_spot, .spacing = 0.03F, .size = 4.0e-3F}, .carrying = 0.012F};
-    const Paper_curl curl{.from = {0.075F, -0.15F}, .to = {0.106F, -0.112F}, .radius = {1.0e-3F, 1.0e-3F}, .turn = 2.7F};
+    const imaging_paper_marks drops{.scattered = {.shape = imaging_mark_shape_spot, .spacing = 0.03F, .size = 4.0e-3F}, .carrying = 0.012F};
+    const imaging_paper_curl curl{.from = {0.075F, -0.15F}, .to = {0.106F, -0.112F}, .radius = {1.0e-3F, 1.0e-3F}, .turn = 2.7F};
     auto proof = print_proof_offset;
     proof.process.texel_size = 2.5e-7F;
     proof.columns = side;
@@ -95,8 +95,8 @@ TEST_CASE("A photocopier spreads a dot evenly in every direction", "[gpu][print]
     @autoreleasepool {
         constexpr std::uint32_t width = 64U;
         constexpr float texel = 5.0e-5F;
-        const Photocopier copier{.blur = 4.0F * texel, .exposure = 0.5F, .contrast = 1.0F, .drum_length = 0.1F, .supply = 1.0F};
-        const Scanned_picture scanned{
+        const imaging_photocopier copier{.blur = 4.0F * texel, .exposure = 0.5F, .contrast = 1.0F, .drum_length = 0.1F, .supply = 1.0F};
+        const imaging_scanned_picture scanned{
             .scan = {.texel_size = texel, .enlargement = 1.0F, .gutter_reach = 0.03F, .lamp = 0.012F, .drag_length = 0.05F, .streak_width = 4.0e-3F, .white = 1.0F},
             .copies = 1U,
             .copier = &copier,

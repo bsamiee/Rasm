@@ -178,7 +178,7 @@ internal import simd
         }
     }
 
-    public func lamps(seen view: shading_camera_view) -> [metal_light] {
+    public func lamps(seen view: shading_camera_view) -> [shading_light] {
         withScene(seen: view, at: 0, after: 0, under: nil, through: [], shadedBy: nil, encoding: shading_color_encoding(), most: .infinity) { scene in
             unsafe Array(unsafeUninitializedCapacity: Int(effect_sky_most_bodies)) { lights, count in
                 count = unsafe lights.baseAddress.map { lights in unsafe Int(effect_sky_lights_read(scene, lights)) } ?? 0

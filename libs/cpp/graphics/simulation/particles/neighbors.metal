@@ -6,7 +6,7 @@
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void simulation_neighbors_cells(
-    device uint2* const pairs [[buffer(0)]], const device float* const points [[buffer(1)]], constant uint& count [[buffer(2)]], constant neighbor_grid& grid [[buffer(3)]]) {
+    device uint2* const pairs [[buffer(0)]], const device float* const points [[buffer(1)]], constant uint& count [[buffer(2)]], constant simulation_neighbor_grid& grid [[buffer(3)]]) {
     const uint index = grid_index().x;
     const Neighbor_cells cells{grid};
     const auto placed = [&] {

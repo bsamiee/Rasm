@@ -14,7 +14,7 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(form) material_corrugation {
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of that depth from flute to flute over its mean") USUAL(0.0F, 0.3F);
     uint32_t seed SEED("Draw of the flutes");
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{flutes.steps()}}; }
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{flutes.steps()}}; }
 #endif
     STAGE
 } material_corrugation;
@@ -93,11 +93,11 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(form) material_board_edge {
     const float lined = shape_coverage(found.liners).value;
     const float waved = shape_coverage(found.mediums).value;
     const Dual<2> open = (1.0F - shape_coverage(found.liners)) * (1.0F - shape_coverage(found.mediums));
-    const auto browned = with<&metal_surface_properties::base>(held.surface, float4(float3(medium), held.surface.base.a));
-    const auto seen = phase_mixed(phase_mixed(with<&metal_surface_properties::roughness>(browned, 1.0F), browned, waved), held.surface, lined);
+    const auto browned = with<&shading_surface_properties::base>(held.surface, float4(float3(medium), held.surface.base.a));
+    const auto seen = phase_mixed(phase_mixed(with<&shading_surface_properties::roughness>(browned, 1.0F), browned, waved), held.surface, lined);
     return held
         .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::local_visibility, &Surface_state::constituent>(
-            with<&metal_surface_properties::opacity, &metal_surface_properties::thin_wall>(seen, seen.opacity * shape_coverage(inside).value, 0.0F),
+            with<&shading_surface_properties::opacity, &shading_surface_properties::thin_wall>(seen, seen.opacity * shape_coverage(inside).value, 0.0F),
             max(held.edge, inside),
             held.local_visibility * metal::mix(1.0F, shaded, open.value),
             held.constituent + uint(waved * (1.0F - lined) > lined))

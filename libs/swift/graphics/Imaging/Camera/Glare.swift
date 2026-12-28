@@ -24,8 +24,8 @@ extension imaging_glare {
     }
 
     public func plan(
-        size: SIMD2<Int>? = nil, by causes: [imaging_glare_cause], reading: [imaging_glare_role: Pass.Plan.Resource?], halved halvings: Int = 0, from origin: metal_grid_origin = .init(),
-        in whole: metal_grid_origin = .init(), writing: [imaging_glare_role: Pass.Plan.Resource] = [:], making: Set<imaging_glare_role> = []
+        size: SIMD2<Int>? = nil, by causes: [imaging_glare_cause], reading: [imaging_glare_role: Pass.Plan.Resource?], halved halvings: Int = 0, from origin: shading_kernel_origin = .init(),
+        in whole: shading_kernel_origin = .init(), writing: [imaging_glare_role: Pass.Plan.Resource] = [:], making: Set<imaging_glare_role> = []
     ) -> Pass.Plan {
         Pass.Plan(size: size, reading: reading, writing: writing, making: making, library: .imaging) { request, storage, size, refusal in
             causes.withUnsafeBufferPointer { causes in

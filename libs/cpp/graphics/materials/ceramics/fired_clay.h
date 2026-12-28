@@ -352,7 +352,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
     const Fired_body clay = drawing.share.value > 0.0F ? figured() : grained;
     const Dual<2> glass = clay.glass * heat.skin;
     const float3 color = tinted(clay.color.color(), float3(metal::exp(lot.stray * piece.departure.x)));
-    const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::metamerism>(
+    const auto face = with<&shading_surface_properties::roughness, &shading_surface_properties::metamerism>(
         recolored(held.surface, color), mixed_roughness(held.surface.roughness, sintered, glass.value), clay.color.metamerism());
     const auto ashed = [&] {
         const material_flame flame = flames.first[heat.flame];

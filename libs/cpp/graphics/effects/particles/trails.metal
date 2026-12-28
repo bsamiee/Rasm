@@ -14,7 +14,7 @@ constexpr constant uint placement_attempts = 8U;
 
 [[kernel]] void effect_trails_seed(device float4* const agents [[buffer(0)]],
     constant uint& seed [[buffer(1)]],
-    constant metal_scatter_parameters& starts [[buffer(2)]],
+    constant shading_scatter_settings& starts [[buffer(2)]],
     const device uchar* const fields [[buffer(3)]],
     constant float2& span [[buffer(4)]],
     metal::texture2d<float, metal::access::write> trail [[texture(0)]],

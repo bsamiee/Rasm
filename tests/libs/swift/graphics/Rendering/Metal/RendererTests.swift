@@ -22,7 +22,7 @@ private let shaders = """
     }
 
     kernel void placed(
-        device atomic_uint* counts [[buffer(0)]], constant uint& width [[buffer(1)]], constant packed_uint3& origin [[buffer(\(grid_origin_slot))]], uint3 at [[thread_position_in_grid]]) {
+        device atomic_uint* counts [[buffer(0)]], constant uint& width [[buffer(1)]], constant packed_uint3& origin [[buffer(\(shading_grid_origin_slot))]], uint3 at [[thread_position_in_grid]]) {
         const uint3 place = at + uint3(origin);
         atomic_fetch_add_explicit(&counts[place.y * width + place.x], 1, memory_order_relaxed);
     }

@@ -52,7 +52,7 @@ constexpr metal::sampler smooth(metal::coord::normalized, metal::filter::linear,
     const float certain = metal::is_null_texture(sums) || !present(pixel) ? 1.0F : certainty.sample(smooth, uv).g;
     const auto fitted = [&] {
         const guided::Moments sum = guided::Moments::scalar([&](const uint slice) { return sums.sample(smooth, uv, slice); });
-        const Guide_measure measure = imaging_light_and_color;
+        const imaging_guide_measure measure = imaging_light_and_color;
         const float3 step = fit.tolerance * sum.level.xyz / metal::max(sum.level.w, FLT_MIN);
         const float shown = facing((sum.line(metal::length_squared(step) + FLT_MIN) * float4(measure(pixel), 1.0F)).x);
         return 1.0F - linearstep(fit.subject, metal::max(fit.backdrop, fit.subject + FLT_EPSILON), 1.0F - shown);
@@ -128,7 +128,7 @@ constexpr metal::sampler smooth(metal::coord::normalized, metal::filter::linear,
     const float2 uv = shading::sample_position(position) / float2(texture_extent(output));
     const float4 front = cutout.sample(smooth, uv);
     const float4 laid = source_over(scene.sample(smooth, uv), front);
-    const auto thrown = [&] { return trilinear(exchanged, uv * float2(texture_extent(exchanged)), level, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp).rgb; };
+    const auto thrown = [&] { return trilinear(exchanged, uv * float2(texture_extent(exchanged)), level, shading_texture_wrap_clamp, shading_texture_wrap_clamp).rgb; };
     const float3 change = metal::is_null_texture(exchanged) ? float3(0.0F) : settings.spill * front.a * thrown();
     output.write(float4(metal::max(laid.rgb + change, metal::min(laid.rgb, 0.0F)), laid.a), position);
 }

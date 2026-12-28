@@ -25,9 +25,9 @@ internal static class Reprojections {
                 [(imaging_flow_role.first, flow.Picture), (imaging_flow_role.second, flow.Target)]),
             Reprojection.Joined joined => PlannedOperation.Of(nameof(Planners.imaging_motion_layers_plan), pins => Layered(joined, pins), imaging_motion_role.joined,
                 joined.Layers.Map(static (layer, index) => (imaging_motion_role.layer + (uint)index, new PlannedSource(layer.Vectors)))),
-            Reprojection.Between between => PlannedOperation.Of(nameof(Planners.imaging_frame_between_plan), new Imaging_frame_between {
+            Reprojection.Between between => PlannedOperation.Of(nameof(Planners.imaging_frame_between_plan), new imaging_frame_between {
                 flow = between.Settings.Parameters(), interval = between.Interval, moment = between.Moment,
-                forward = between.Forward.Map(static held => held.Field).IfNone(default(motion_field)), backward = between.Backward.Map(static held => held.Field).IfNone(default(motion_field)),
+                forward = between.Forward.Map(static held => held.Field).IfNone(default(shading_motion_field)), backward = between.Backward.Map(static held => held.Field).IfNone(default(shading_motion_field)),
             }, imaging_flow_role.picture, [
                 (imaging_flow_role.first, between.Picture), (imaging_flow_role.second, between.Next),
                 (imaging_flow_role.forward, between.Forward.Map(static held => held.Vectors)), (imaging_flow_role.backward, between.Backward.Map(static held => held.Vectors)),
@@ -52,7 +52,7 @@ internal static class Reprojections {
         Matrix4x4[] poses = Posed(blur.Turned, CameraTypes.imaging_shutter_span(shutter, Vector2.UnitY) / interval);
         return new() {
             blur = new imaging_motion_blur {
-                shutter = shutter, motion = ShadingTypes.motion_field_displacement(interval), depth = ShaderTypes.Metered, light = Vector2.UnitY,
+                shutter = shutter, motion = ShadingTypes.shading_motion_field_displacement(interval), depth = ShaderTypes.Metered, light = Vector2.UnitY,
                 discontinuity = blur.Discontinuity, reach = (float)blur.Radius, taps = (uint)blur.Taps, poses = (uint)poses.Length, seed = blur.Seed.Parameters(),
             },
             poses = pins.Of<Matrix4x4>(poses), origin = blur.Window.Corner, whole = blur.Window.Size,

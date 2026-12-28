@@ -33,7 +33,7 @@ static_assert(sizeof(vector_contour_counts) == 16U);
 #ifndef __METAL_VERSION__
 
 typedef struct SUBJECT(form) vector_contours {
-    metal_packed_float3x2 frame MEANING("Pixels of the field to units of the paths");
+    packed_float3x2 frame MEANING("Pixels of the field to units of the paths");
     packed_float4 channels MEANING("Weight of each channel of the field in the value traced");
     const float* levels MEANING("Values to trace, ascending. With slopes they mirror about 0, as the middles of rows at 0 and their edges at 0.5 do");
     uint32_t level_count PARAMETER(parameter_unit_one, 1U, vector_level_limit, "Values to trace");

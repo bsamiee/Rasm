@@ -18,19 +18,19 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { relighting_most_rays = 64, relighting_most_taps = 256 };
+enum { imaging_relighting_most_rays = 64, imaging_relighting_most_taps = 256 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct SUBJECT(light) Relighting_lamp {
-    metal_light light MEANING("The lamp in meters of the world, as it lights any surface. Its picture, profile and masks stay resident with the caller, and a spectrum counts by its color alone");
+typedef struct SUBJECT(light) imaging_relighting_lamp {
+    shading_light light MEANING("The lamp in meters of the world, as it lights any surface. Its picture, profile and masks stay resident with the caller, and a spectrum counts by its color alone");
     float range PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance at which the light of a lamp that is not distant has faded out, 0 for never");
     float shadow_distance PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance over which a shadow is searched, 0 for none");
     float rim PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light kept for edges that turn away");
     uint32_t reserved;
-} Relighting_lamp;
+} imaging_relighting_lamp;
 
-typedef struct SUBJECT(light) Relighting {
+typedef struct SUBJECT(light) imaging_relighting {
     shading_camera_view view;
     packed_float3 level
         MEANING("What a white matte surface turned to the full light shows in the scene as it was taken, a pi-th of the light that falls on it. Albedo is found by it where none is bound");
@@ -45,51 +45,51 @@ typedef struct SUBJECT(light) Relighting {
     float discontinuity PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance between surfaces that hide one another");
     float shadow_bias PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance behind a surface where its shadow starts");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the surfaces under the new lamps");
-    uint32_t lamps PARAMETER(parameter_unit_one, 0, metal_most_lamps, "Lamps bound");
-    uint32_t rays PARAMETER(parameter_unit_one, 0, relighting_most_rays, "Rays spread over a lamp that has a size, which soften the edge of its shadow. 0 counts as 1, toward its middle") USUAL(1, 16);
-} Relighting;
+    uint32_t lamps PARAMETER(parameter_unit_one, 0, shading_most_lamps, "Lamps bound");
+    uint32_t rays PARAMETER(parameter_unit_one, 0, imaging_relighting_most_rays, "Rays spread over a lamp that has a size, which soften the edge of its shadow. 0 counts as 1, toward its middle") USUAL(1, 16);
+} imaging_relighting;
 
-typedef struct SUBJECT(light) Present_light {
+typedef struct SUBJECT(light) imaging_present_light {
     float reach PARAMETER(parameter_unit_short_side, 0.0F, 2.0F, "Distance over which places of one hue are compared. The brightest of them count as fully lit") USUAL(0.1F, 0.6F);
     float likeness PARAMETER(parameter_unit_one, 0.001F, 1.0F, "Difference of hue and chroma over lightness at which two places stop counting as one substance") USUAL(0.03F, 0.12F);
-    uint32_t taps PARAMETER(parameter_unit_one, 0, relighting_most_taps, "Places compared for each pixel, 0 to leave the light unestimated") USUAL(32, 128);
-} Present_light;
+    uint32_t taps PARAMETER(parameter_unit_one, 0, imaging_relighting_most_taps, "Places compared for each pixel, 0 to leave the light unestimated") USUAL(32, 128);
+} imaging_present_light;
 
-typedef struct Rig_glow {
+typedef struct imaging_rig_glow {
     packed_float2 center MEANING("Middle of the glow, from -1 at the left and lower edges to 1 at the right and upper");
     float sharpness MEANING("How fast it falls away from there");
     packed_float3 light;
-} Rig_glow;
+} imaging_rig_glow;
 
-static_assert(sizeof(Rig_glow) == 24U && alignof(Rig_glow) == 4U);
-static_assert(sizeof(Relighting_lamp) == 128U && alignof(Relighting_lamp) == 8U && __builtin_offsetof(Relighting_lamp, range) == 112U);
-static_assert(sizeof(Relighting) == 224U && alignof(Relighting) == 4U && __builtin_offsetof(Relighting, level) == 160U);
-static_assert(sizeof(Present_light) == 12U && alignof(Present_light) == 4U);
+static_assert(sizeof(imaging_rig_glow) == 24U && alignof(imaging_rig_glow) == 4U);
+static_assert(sizeof(imaging_relighting_lamp) == 128U && alignof(imaging_relighting_lamp) == 8U && __builtin_offsetof(imaging_relighting_lamp, range) == 112U);
+static_assert(sizeof(imaging_relighting) == 224U && alignof(imaging_relighting) == 4U && __builtin_offsetof(imaging_relighting, level) == 160U);
+static_assert(sizeof(imaging_present_light) == 12U && alignof(imaging_present_light) == 4U);
 
 #ifndef __METAL_VERSION__
 
-typedef enum __attribute__((enum_extensibility(closed))) relighting_role : uint32_t {
-    relighting_role_scene MEANING("Linear light with coverage in alpha"),
-    relighting_role_depth MEANING("Distance of each pixel, in the coding the record states"),
-    relighting_role_normals MEANING("Unit vectors in the world. Left out, the slope of the depth gives them"),
-    relighting_role_albedo MEANING("Share of light each surface returns. Left out, the scene over its present light gives it"),
-    relighting_role_light
+typedef enum __attribute__((enum_extensibility(closed))) imaging_relighting_role : uint32_t {
+    imaging_relighting_role_scene MEANING("Linear light with coverage in alpha"),
+    imaging_relighting_role_depth MEANING("Distance of each pixel, in the coding the record states"),
+    imaging_relighting_role_normals MEANING("Unit vectors in the world. Left out, the slope of the depth gives them"),
+    imaging_relighting_role_albedo MEANING("Share of light each surface returns. Left out, the scene over its present light gives it"),
+    imaging_relighting_role_light
     MEANING("Light already on the scene, as a share of the full light in each channel, 1 where nothing shades it. Left out, it is estimated, and a caller that asks for it gets the estimate"),
-    relighting_role_hidden MEANING("Share of the light from every side that other surfaces hide, in red"),
-    relighting_role_open MEANING("Unit direction that light still arrives from on the whole, with coverage in alpha. Left out, the way each surface faces"),
-    relighting_role_bounced MEANING("Light that arrives from other surfaces, as a white matte one would show it"),
-    relighting_role_picture
-} relighting_role;
+    imaging_relighting_role_hidden MEANING("Share of the light from every side that other surfaces hide, in red"),
+    imaging_relighting_role_open MEANING("Unit direction that light still arrives from on the whole, with coverage in alpha. Left out, the way each surface faces"),
+    imaging_relighting_role_bounced MEANING("Light that arrives from other surfaces, as a white matte one would show it"),
+    imaging_relighting_role_picture
+} imaging_relighting_role;
 
-typedef struct Relit_scene {
-    Relighting relighting;
-    Present_light present MEANING("How the light already there is estimated where the caller supplies none. Two paints of one hue read as light and shade");
-    const Relighting_lamp* _Nullable lamps;
-} Relit_scene;
+typedef struct imaging_relit_scene {
+    imaging_relighting relighting;
+    imaging_present_light present MEANING("How the light already there is estimated where the caller supplies none. Two paints of one hue read as light and shade");
+    const imaging_relighting_lamp* _Nullable lamps;
+} imaging_relit_scene;
 
 typedef struct imaging_rig_picture {
-    const light_rig* _Nonnull rig;
-    const light_daylight* _Nonnull daylight MEANING("Measured days, which a clear sky reads");
+    const shading_light_rig* _Nonnull rig;
+    const shading_light_daylight* _Nonnull daylight MEANING("Measured days, which a clear sky reads");
 } imaging_rig_picture;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -100,8 +100,8 @@ extern "C" {
 
 [[gnu::nothrow]]
 MEANING("Passes that light a scene again from its depth. It starts from the scene and its depth, with normals, albedo, present light, occlusion and bounced light where the caller holds them") RECORD(
-    relighting_role) size_t
-    imaging_relight_plan(const Relit_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    imaging_relighting_role) size_t
+    imaging_relight_plan(const imaging_relit_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Light of a rig as a picture without a subject: what a surface shows that faces the camera in the middle and turns away to a quarter turn at the edges") size_t
 imaging_rig_picture_plan(const imaging_rig_picture* _Nonnull picture, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

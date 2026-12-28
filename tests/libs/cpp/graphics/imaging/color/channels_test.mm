@@ -42,9 +42,9 @@ TEST_CASE("Differences in straight light take the whole gain of target over floo
     with_image(shifts.size(), 1, [&](const Image& image) {
         const auto reference = image.solid({0.375F, 0.375F, 0.375F, 0.75F}, shifts.size());
         const auto reach = image.plane(std::to_array<std::array<float, 4>>({{1, 0, 0, 0}, {quantile, 1, 0, 0}}), 2);
-        const Difference_parameters parameters{
-            .reference = std::bit_cast<metal_table_texture>(reference.gpuResourceID),
-            .reach = std::bit_cast<metal_table_texture>(reach.gpuResourceID),
+        const imaging_difference_settings parameters{
+            .reference = std::bit_cast<shading_texture_table>(reference.gpuResourceID),
+            .reach = std::bit_cast<shading_texture_table>(reach.gpuResourceID),
             .gain = target,
             .low = 1,
             .high = 8,
@@ -69,27 +69,27 @@ TEST_CASE("Differences in straight light take the whole gain of target over floo
 }
 
 TEST_CASE("Channel routes select from the input or a second image, and each later step reads its own record", "[gpu][color]") {
-    constexpr std::array reverse{channel_source_code_input_alpha, channel_source_code_input_blue, channel_source_code_input_green, channel_source_code_input_red};
+    constexpr std::array reverse{imaging_channel_source_input_alpha, imaging_channel_source_input_blue, imaging_channel_source_input_green, imaging_channel_source_input_red};
     const auto attached = GENERATE(false, true);
     const auto routes = GENERATE_COPY(reverse,
-        std::array{channel_source_code_source_alpha, channel_source_code_source_blue, channel_source_code_source_green, channel_source_code_source_red},
-        std::array{channel_source_code_source_green, channel_source_code_input_red, channel_source_code_input_blue, channel_source_code_source_blue});
+        std::array{imaging_channel_source_source_alpha, imaging_channel_source_source_blue, imaging_channel_source_source_green, imaging_channel_source_source_red},
+        std::array{imaging_channel_source_source_green, imaging_channel_source_input_red, imaging_channel_source_input_blue, imaging_channel_source_source_blue});
     CAPTURE(attached, routes);
     constexpr auto input = std::to_array<std::array<float, 4>>({{0.125F, 0.25F, 0.375F, 0.5F}, {0.1875F, 0.3125F, 0.4375F, 0.5625F}});
     constexpr auto second = std::to_array<std::array<float, 4>>({{0.625F, 0.75F, 0.875F, 1}, {0.6875F, 0.8125F, 0.9375F, 0.0625F}});
-    const auto route = [](const auto& channels, metal_table_texture source = {}) static {
+    const auto route = [](const auto& channels, shading_texture_table source = {}) static {
         const auto [red, green, blue, alpha] = channels;
-        return Instruction<Channels_parameters>{.parameters = {.source = source, .red = red, .green = green, .blue = blue, .alpha = alpha}};
+        return Instruction<imaging_channels>{.parameters = {.source = source, .red = red, .green = green, .blue = blue, .alpha = alpha}};
     };
     with_image(input.size(), 1, [&](const Image& image) {
         const auto source = attached ? std::optional{image.plane(second, second.size())} : std::nullopt;
         const struct {
-            Instruction<Channels_parameters> routed;
-            metal_step_header opaque{};
-            Instruction<Channels_parameters> reversed;
+            Instruction<imaging_channels> routed;
+            parameter_step opaque{};
+            Instruction<imaging_channels> reversed;
         } program{
-            .routed = route(routes, source ? std::bit_cast<metal_table_texture>((*source).gpuResourceID) : metal_table_texture{}),
-            .opaque = {.stride = sizeof(metal_step_header), .reserved = {}},
+            .routed = route(routes, source ? std::bit_cast<shading_texture_table>((*source).gpuResourceID) : shading_texture_table{}),
+            .opaque = {.stride = sizeof(parameter_step), .reserved = {}},
             .reversed = route(reverse)
         };
         auto reads = source ? std::vector<id<MTLAllocation>>{*source} : std::vector<id<MTLAllocation>>{};
@@ -110,7 +110,7 @@ TEST_CASE("A matte shows the table entry of each whole index and clears every ot
     with_image(indices.size(), 1, [&](const Image& image) {
         const auto entries = image.plane(table, table.size());
         const auto input = indices | std::views::transform([](float index) static { return std::array{index, 1.0F, 1.0F, 1.0F}; }) | std::ranges::to<std::vector>();
-        const auto actual = image.color_program("imaging_matte", Matte_parameters{.table = std::bit_cast<metal_table_texture>(entries.gpuResourceID)}, input, {entries});
+        const auto actual = image.color_program("imaging_matte", imaging_matte{.table = std::bit_cast<shading_texture_table>(entries.gpuResourceID)}, input, {entries});
         CHECK_THAT(actual, Catch::Matchers::RangeEquals(expected));
     });
 }

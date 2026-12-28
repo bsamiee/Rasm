@@ -127,7 +127,7 @@ public import SwiftUI
 extension SurfaceEffect where Self == LensFlare {
     public static func pointGlare(radius: EffectLength = 120, arms: Int = 6) -> Self {
         var look = ImageFlare()
-        look.flare.lens.pupil = Lens_pupil(blades: 7)
+        look.flare.lens.pupil = imaging_lens_pupil(blades: 7)
         var star = imaging_flare_element(.star, size: 1, light: SIMD3(repeating: 0.6))
         (star.spikes, star.sharpness, star.falloff) = (UInt32(clamping: arms), 18, 2)
         look.elements = [imaging_flare_element(.glow, size: 1 / 6)] + (arms > 0 ? [star] : [])

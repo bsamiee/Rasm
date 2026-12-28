@@ -37,11 +37,11 @@ auto carried(const imaging_dither& dither, const scheduling_request& request) ->
     const auto& threshold = dither.rounding.dither;
     const auto spreads = [&] { return within_limits(dither, dither.errors).and_then([&] { return passes_on(dither.errors); }); };
     const auto screened = [&] {
-        const bool reads = threshold.source == threshold_code_screen || threshold.source == threshold_code_picture;
-        const double least = threshold.source == threshold_code_masks && !includes(request.held, imaging_dither_role_thresholds) ? 1.0 : 0.0;
-        return every(supplies(request, imaging_dither_role_thresholds, "thresholds", reads), within("mask.frames", dither.mask.frames, least, noise_mask_limit_texels)).and_then([&] {
+        const bool reads = threshold.source == imaging_threshold_screen || threshold.source == imaging_threshold_picture;
+        const double least = threshold.source == imaging_threshold_masks && !includes(request.held, imaging_dither_role_thresholds) ? 1.0 : 0.0;
+        return every(supplies(request, imaging_dither_role_thresholds, "thresholds", reads), within("mask.frames", dither.mask.frames, least, imaging_noise_mask_limit_texels)).and_then([&] {
             const auto texels = std::uint64_t{dither.mask_side} * dither.mask_side * dither.mask.frames;
-            return within("mask_side", texels, least, noise_mask_limit_texels);
+            return within("mask_side", texels, least, imaging_noise_mask_limit_texels);
         });
     };
     return sized(request).and_then([&] { return supplies(request, imaging_dither_role_scene, "scene"); }).and_then([&] { return dither.errors.columns > 0U ? spreads() : screened(); });
@@ -51,10 +51,10 @@ auto carried(const imaging_dither& dither, const scheduling_request& request) ->
 
 auto ranked_noise(Plan& plan, const imaging_noise_mask& mask, const scheduling_resource& ranks) -> Resource {
     const auto texels = ranks.extent[0] * ranks.extent[1];
-    const auto steps = std::clamp<std::uint32_t>(noise_mask_limit_visits / texels - 1U, 1U, noise_mask_limit_steps);
+    const auto steps = std::clamp<std::uint32_t>(imaging_noise_mask_limit_visits / texels - 1U, 1U, imaging_noise_mask_limit_steps);
     const auto order = plan.result(ranks);
     std::ranges::for_each(std::views::indices(texels) | std::views::stride(steps), [&](std::uint32_t first) {
-        plan.update({.function = "imaging_noise_mask_ranks", .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {noise_mask_limit_threads, 1U, 1U}},
+        plan.update({.function = "imaging_noise_mask_ranks", .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {imaging_noise_mask_limit_threads, 1U, 1U}},
             order,
             {.records = {Record{imaging_noise_mask_pass{.mask = mask, .first = first, .steps = std::min(steps, texels - first)}}}});
     });
@@ -66,8 +66,8 @@ auto noise_values(Plan& plan, const imaging_noise_mask& mask, Resource ranks, co
 }
 
 auto planned(const imaging_noise_mask& mask, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(within("width", request.width, 1.0, noise_mask_limit_texels),
-        within("height", request.height, 1.0, noise_mask_limit_texels / request.width),
+    return every(within("width", request.width, 1.0, imaging_noise_mask_limit_texels),
+        within("height", request.height, 1.0, imaging_noise_mask_limit_texels / request.width),
         within("frames", mask.frames, 1.0, request.height))
         .and_then([&] { return within("height", request.height, request.height / mask.frames * mask.frames, request.height / mask.frames * mask.frames); })
         .and_then([&] { return within_limits(mask, mask.spread, mask.persistence); })
@@ -85,16 +85,16 @@ auto planned(const imaging_noise_mask& mask, const scheduling_request& request) 
 
 auto dithered(Plan& plan, const imaging_dither& dither, Resource scene, Resource palette, const scheduling_resource& picture) -> void {
     auto rounding = dither.rounding;
-    const bool masks = rounding.dither.source == threshold_code_masks;
+    const bool masks = rounding.dither.source == imaging_threshold_masks;
     const auto content = plane(scheduling_format_rgba32_float, dither.mask_side, dither.mask_side * dither.mask.frames);
     const auto made = [&](Plan& apart) {
         auto mask = dither.mask;
-        mask.domain = noise_mask_domain_code_uniform;
+        mask.domain = imaging_noise_mask_domain_uniform;
         return noise_values(apart, mask, ranked_noise(apart, mask, content), as_role(imaging_dither_role_thresholds, content));
     };
     const auto thresholds = masks ? plan.prepared(imaging_dither_role_thresholds, content, made) : plan.supplied(imaging_dither_role_thresholds, plane(scheduling_format_any, 0U, 0U));
     rounding.dither.frames = masks && !plan.holds(imaging_dither_role_thresholds) ? dither.mask.frames : rounding.dither.frames;
-    const auto handles = std::views::single(Handle{.record = 0U, .offset = offsetof(Quantized, dither) + offsetof(Dither_parameters, thresholds), .texture = thresholds})
+    const auto handles = std::views::single(Handle{.record = 0U, .offset = offsetof(imaging_quantized, dither) + offsetof(imaging_dither_thresholds, thresholds), .texture = thresholds})
                          | std::views::filter([](const Handle& handle) static { return handle.texture != Resource::none; })
                          | std::ranges::to<std::vector>();
     plan.output({.function = "imaging_dithered", .weight = 1.0F + static_cast<float>(rounding.mixture)},

@@ -41,7 +41,7 @@ extension Workload {
         Self(PictureTransition<effect_transition_page>.pagePeel, "page-peel")
         Self(
             PictureTransition<FlatGeometry>.motionMorph.with { morph in
-                let field = motion_field(across: SIMD2(1_920, 0), down: SIMD2(0, 1_080), span: 1, moment: 0, confident: 0, fit: .stretched)
+                let field = shading_motion_field(across: SIMD2(1_920, 0), down: SIMD2(0, 1_080), span: 1, moment: 0, confident: 0, fit: .stretched)
                 (morph.scene.motion, morph.scene.returning) = (field, field)
                 morph.scene.returning.span = -1
             }, "morph-by-motion"

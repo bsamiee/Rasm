@@ -45,7 +45,7 @@ template <typename Plate>
 [[gnu::always_inline]] inline auto marked(const viewport_marks marks,
     constant viewport_mark* const rows,
     constant viewport_plane* const cuts,
-    constant hatch_start* const starts,
+    constant shading_hatch_start* const starts,
     const viewport::Surface surface,
     const metal::float2x3 steps,
     const uint2 pixel,
@@ -61,7 +61,7 @@ template <typename Plate>
                 const auto inked = [&] {
                     return source_over(held,
                         premultiply(float4(mark.ink),
-                            hatch_coverage(with<&hatch_family::pen>(mark.family, mark.family.pen / marks.pixel),
+                            hatch_coverage(with<&shading_hatch_family::pen>(mark.family, mark.family.pen / marks.pixel),
                                 at,
                                 across,
                                 darkness,
@@ -107,7 +107,7 @@ inline auto faded(const float reach, const float distance) -> float {
     const constant viewport_marks& settings [[buffer(0)]],
     constant viewport_mark* const rows [[buffer(1)]],
     constant viewport_plane* const cuts [[buffer(2)]],
-    constant hatch_start* const starts [[buffer(3)]]) {
+    constant shading_hatch_start* const starts [[buffer(3)]]) {
     const uint2 pixel = grid_position();
     const viewport_marks marks = settings;
     const viewport::Surfaces<viewport::View> surfaces = given.surfaces(marks.camera);

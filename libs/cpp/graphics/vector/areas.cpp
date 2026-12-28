@@ -524,7 +524,7 @@ struct Hatcher {
 };
 
 auto ruled(const vector_hatch& hatch, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
-    const auto lengths = std::span{hatch.family.lengths}.first(std::min(hatch.family.dashes, std::uint32_t{hatch_most_dashes}));
+    const auto lengths = std::span{hatch.family.lengths}.first(std::min(hatch.family.dashes, std::uint32_t{shading_hatch_most_dashes}));
     const auto period = std::ranges::fold_left(lengths, 0.0, [](double sum, float length) static { return sum + std::abs(double{length}); });
     return every(kept_within(std::as_bytes(std::span{&hatch, 1UZ}), limits_of<vector_hatch>(), row),
         within("family.spacing", hatch.family.spacing, least_normal, greatest_finite, row),
@@ -569,7 +569,7 @@ extern "C" auto vector_paths_hatch(const vector_hatch* _Nullable hatches,
     return scheduling::stated([&] { return hatched(data::outcomes::borrowed(hatches, count), *area, rule); }, storage, size, refusal);
 }
 
-extern "C" auto vector_marks_widths(const Stroke_marks marks, vector_width* widths) noexcept -> void {
+extern "C" auto vector_marks_widths(const shading_stroke_marks marks, vector_width* widths) noexcept -> void {
     constexpr auto rows = std::size_t{vector_marks_width_count} / 2U;
     const auto pressed = [](float pressure, float taper, float from) static {
         const float share = taper > 0.0F ? std::min(from / taper, 1.0F) : 1.0F;

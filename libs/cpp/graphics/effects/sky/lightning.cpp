@@ -127,7 +127,7 @@ auto forked(const effect_lightning_channel& channel, const Draws& draws, std::sp
     };
     auto bends = channel.bends;
     bends.depth -= std::min(bends.depth, 2U);
-    bends.seed.stream ^= mixed_word(number + 1U);
+    bends.seed.stream ^= shading_mixed_word(number + 1U);
     auto fork = bent(guide, bends);
     std::ranges::for_each(std::views::indices(fork.size()), [&](std::size_t place) {
         const auto left = 1.0F - (static_cast<float>(place) / static_cast<float>(fork.size() - 1U));
@@ -238,7 +238,7 @@ auto block_of(const effect_lightning& lightning) -> Record {
 
 // --- [LAMPS]
 
-auto lamps_of(const effect_lightning& lightning, std::size_t capacity) -> std::vector<metal_light> {
+auto lamps_of(const effect_lightning& lightning, std::size_t capacity) -> std::vector<shading_light> {
     const auto bolt = bolt_of(lightning);
     const std::span rows{bolt.rows};
     const auto cores = light_of(lightning, lightning.gas.core, bolt);
@@ -277,15 +277,15 @@ auto lamps_of(const effect_lightning& lightning, std::size_t capacity) -> std::v
         const auto& end = rows[piece.last].position;
         const auto way = mixed(end, 0.5F, start, -0.5F);
         const auto reach = std::max(2.0F * std::hypot(way.x, way.y, way.z), std::numeric_limits<float>::min());
-        return metal_light{
-            .shape = metal_light_shape_tube,
+        return shading_light{
+            .shape = shading_light_shape_tube,
             .center = mixed(start, 0.5F, end, 0.5F),
             .across = way,
             .up = mixed(field_branch_turned(&unbound, way, 0.5F * std::numbers::pi_v<float>, 0.0F), piece.area / piece.length, {}, 0.0F),
             .radiance = mixed(radiance(piece), piece.length / reach, {}, 0.0F)
         };
     };
-    std::vector<metal_light> lamps;
+    std::vector<shading_light> lamps;
     std::ranges::for_each(places, [&](std::size_t path) {
         const auto [first, last] = std::pair{paths[path].first, paths[path].last + 1U};
         lamps.append_range(std::views::indices(tubes[path]) | std::views::transform([&](std::size_t tube) {
@@ -334,7 +334,7 @@ extern "C" auto effect_lightning_write(const effect_lightning* lightning, void* 
     return drawable(*lightning) ? written(block_of(*lightning).bytes, data::outcomes::borrowed(static_cast<std::byte*>(block), size)) : 0UZ;
 }
 
-extern "C" auto effect_lightning_lamps_read(const effect_lightning* lightning, metal_light* lamps, std::size_t capacity) noexcept -> std::size_t {
+extern "C" auto effect_lightning_lamps_read(const effect_lightning* lightning, shading_light* lamps, std::size_t capacity) noexcept -> std::size_t {
     return drawable(*lightning) ? written(lamps_of(*lightning, capacity), data::outcomes::borrowed(lamps, capacity)) : 0UZ;
 }
 

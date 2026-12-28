@@ -307,7 +307,7 @@ extension TransientPool {
             return Pass.render(descriptor: unsafe .drawing(draw.pointee, in: places, isEnding: isEnding), label: function, weight: weight) { commands }
         case nil:
             let origin = unsafe SIMD3(step.origin.0, step.origin.1, step.origin.2)
-            let start: [Pass.Binding: Pass.Argument] = origin == .zero ? [:] : [.buffer(Int(grid_origin_slot)): .value(origin)]
+            let start: [Pass.Binding: Pass.Argument] = origin == .zero ? [:] : [.buffer(Int(shading_grid_origin_slot)): .value(origin)]
             let bindings = try unsafe arguments(of: step, at: .main, in: places, reaching: plan.reaching).merging(start) { _, start in start }
             var pass = try unsafe Pass(
                 function, bindings: bindings, library: plan.library, constants: constants(of: step), linkage: FunctionLinkage(step), grid: Pass.Grid(step, in: places), cut: step.cut, weight: weight)

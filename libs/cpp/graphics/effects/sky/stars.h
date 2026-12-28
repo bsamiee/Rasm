@@ -40,7 +40,7 @@ typedef struct SUBJECT(light) effect_sky_star {
 } effect_sky_star;
 
 typedef struct SUBJECT(light) effect_sky_night {
-    metal_packed_float3x3 turn SUPPLIED("Turn of a star's direction into the scene, as effect_sky_bodies gives it");
+    packed_float3x3 turn SUPPLIED("Turn of a star's direction into the scene, as effect_sky_bodies gives it");
     uint32_t count SUPPLIED("Stars in the list given, up to effect_sky_most_stars. 0 draws at random as many as the sky holds down to the faintest");
     float faintest PARAMETER(parameter_unit_one, -1.0F, 10.9F, "Magnitude of the faintest star drawn at random. 6.5 is where the eye ends, with 8,800 stars over the whole sky") USUAL(4.0F, 9.0F);
     float gathered PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those of magnitude 4.5 that lie along the Milky Way. Fainter ones crowd it more, twice as much 5 magnitudes on")
@@ -56,7 +56,7 @@ typedef struct SUBJECT(light) effect_sky_night {
     float airglow PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Light of the upper air overhead, which grows toward the horizon") USUAL(5.0e-5F, 5.0e-4F);
     float zodiacal PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Sunlight on dust between the planets, along their plane a quarter turn from the sun") USUAL(1.0e-4F, 2.0e-4F);
     float starlight PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Light of the Milky Way's unseen stars, in the middle of its band") USUAL(1.0e-4F, 5.0e-4F);
-    metal_seed_parameters seed;
+    shading_random_seed seed;
 } effect_sky_night;
 
 static_assert(sizeof(effect_sky_star) == 20U && alignof(effect_sky_star) == 4U);
@@ -75,8 +75,8 @@ typedef struct SUBJECT(light) effect_star_spread {
     metal::texture2d<float, metal::access::sample> instrument;
     metal::texture2d<float, metal::access::sample> reach;
 #else
-    metal_table_texture instrument MEANING("Light an instrument spreads each star over, a share of the whole in each texel, as imaging_diffraction_plan draws it");
-    metal_table_texture reach MEANING("Greatest share on each ring of that table or past it, as the same plan gives it. Without it every star is drawn as wide as the table");
+    shading_texture_table instrument MEANING("Light an instrument spreads each star over, a share of the whole in each texel, as imaging_diffraction_plan draws it");
+    shading_texture_table reach MEANING("Greatest share on each ring of that table or past it, as the same plan gives it. Without it every star is drawn as wide as the table");
 #endif
     float instrument_radius PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Half width of that spread, 0 for the halo and spikes below");
     float halo PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light scattered into a halo") USUAL(0.0F, 0.2F);
@@ -91,9 +91,9 @@ typedef struct SUBJECT(light) effect_star_spread {
 } effect_star_spread;
 
 typedef struct SUBJECT(light) effect_star_field {
-    metal_scatter_parameters stars MEANING("Places, core radii and central light of the stars, in short sides of the picture from its middle");
-    metal_scatter_parameters clusters MEANING("Places of the clusters more of them gather in. Size is their radius and gain their count of stars");
-    metal_cluster_parameters cluster;
+    shading_scatter_settings stars MEANING("Places, core radii and central light of the stars, in short sides of the picture from its middle");
+    shading_scatter_settings clusters MEANING("Places of the clusters more of them gather in. Size is their radius and gain their count of stars");
+    effect_cluster cluster;
     effect_star_spread spread;
     packed_float2 streak PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Distance the field moves while the shutter is open");
     float flight PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Levels of stars flown past while it is open");
@@ -210,12 +210,12 @@ template <typename Stars>
 static inline auto with_luminance(const float4 spectrum, const float level) -> float4 { return spectrum * (level / luminance(air_seen(spectrum))); }
 
 static inline auto glowing(const float temperature) -> float4 {
-    return metal_thermal_emitter{.temperature = temperature, .optical_depth = INFINITY}(Wavelengths{float4(daylit_air.wavelengths), float4(0.0F)});
+    return shading_spectrum_thermal{.temperature = temperature, .optical_depth = INFINITY}(Wavelengths{float4(shading_daylit_air.wavelengths), float4(0.0F)});
 }
 
 static inline auto star_light(const effect_sky_star star, const float color) -> float4 {
     constexpr float one_lux = -13.98F;
-    const float4 white = with_luminance(float4(daylit_air.irradiance), 1.0F);
+    const float4 white = with_luminance(float4(shading_daylit_air.irradiance), 1.0F);
     const float4 hue = metal::max(metal::mix(white, with_luminance(glowing(star.temperature), 1.0F), color), 0.0F);
     return with_luminance(hue, metal::exp10(-0.4F * (star.magnitude - one_lux)));
 }
@@ -287,7 +287,7 @@ static inline auto night_light(const float3 ray, const float3 sun, const constan
     const bool smooth = metal::is_null_texture(galaxy);
     const float3 band = smooth ? banded() : pictured();
     const float4 stars = with_luminance(glowing(mean_temperature), night.starlight) * (smooth ? float4(luminance(band)) : float4(shading_air_shares(packed_float3(band))));
-    return with_luminance(lines, night.airglow) * metal::rsqrt(1.0F - shell * shell * (1.0F - ray.y * ray.y)) + with_luminance(float4(daylit_air.irradiance), night.zodiacal) * zodiacal() + stars;
+    return with_luminance(lines, night.airglow) * metal::rsqrt(1.0F - shell * shell * (1.0F - ray.y * ray.y)) + with_luminance(float4(shading_daylit_air.irradiance), night.zodiacal) * zodiacal() + stars;
 }
 
 // --- [SPREAD]
@@ -447,7 +447,7 @@ struct Star_walk {
     template <typename Read, typename Read_cluster, typename Tint>
     [[gnu::always_inline]] auto operator()(const float2 at, const Read read, const Read_cluster read_cluster, const Tint tint) const -> float3 {
         constexpr float widest = float(effect_star_most_cells);
-        const metal_scatter_parameters elements = record.stars;
+        const shading_scatter_settings elements = record.stars;
         const float remaining = metal::max(1.0F - metal::max(approach(), 0.0F), FLT_EPSILON);
         const auto radius = [&](const float size, const float gain, const Scatter_lattice lattice) { return metal::min(reach(size, gain), widest * lattice.pitch); };
         const auto reached = [&](const float size, const float gain, const Scatter_lattice lattice) { return metal::min(radius(size, gain, lattice) / remaining, widest * lattice.pitch); };

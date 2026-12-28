@@ -12,46 +12,46 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) metal_wrap_mode_code : uint32_t {
-    metal_wrap_mode_code_black MEANING("Nothing lies past an edge"),
-    metal_wrap_mode_code_clamp MEANING("The pixels of an edge go on past it"),
-    metal_wrap_mode_code_periodic MEANING("The picture starts again past an edge, as a tile does"),
-    metal_wrap_mode_code_mirror MEANING("The picture turns back at an edge, as in a mirror")
-} metal_wrap_mode_code;
+typedef enum __attribute__((enum_extensibility(closed))) shading_texture_wrap : uint32_t {
+    shading_texture_wrap_black MEANING("Nothing lies past an edge"),
+    shading_texture_wrap_clamp MEANING("The pixels of an edge go on past it"),
+    shading_texture_wrap_periodic MEANING("The picture starts again past an edge, as a tile does"),
+    shading_texture_wrap_mirror MEANING("The picture turns back at an edge, as in a mirror")
+} shading_texture_wrap;
 
-typedef enum __attribute__((enum_extensibility(closed))) metal_sampling_code : uint32_t {
-    metal_sampling_code_nearest MEANING("The pixel a place falls in, whose value stays whole"),
-    metal_sampling_code_linear MEANING("The two pixels nearest a place along each axis, by how near they lie"),
-    metal_sampling_code_cubic MEANING("A curve through four pixels along each axis, which keeps edges sharper"),
-    metal_sampling_code_lanczos MEANING("A windowed sinc, the sharpest, which can ring beside a hard edge")
-} metal_sampling_code;
+typedef enum __attribute__((enum_extensibility(closed))) shading_texture_filter : uint32_t {
+    shading_texture_filter_nearest MEANING("The pixel a place falls in, whose value stays whole"),
+    shading_texture_filter_linear MEANING("The two pixels nearest a place along each axis, by how near they lie"),
+    shading_texture_filter_cubic MEANING("A curve through four pixels along each axis, which keeps edges sharper"),
+    shading_texture_filter_lanczos MEANING("A windowed sinc, the sharpest, which can ring beside a hard edge")
+} shading_texture_filter;
 
-typedef enum __attribute__((enum_extensibility(closed))) metal_sampling_limit : uint32_t { metal_sampling_limit_reach = 8U } metal_sampling_limit;
+typedef enum __attribute__((enum_extensibility(closed))) shading_sampling_limit : uint32_t { shading_sampling_limit_reach = 8U } shading_sampling_limit;
 
-typedef enum __attribute__((enum_extensibility(closed))) picture_fit : uint32_t {
-    picture_fit_stretched MEANING("The whole picture, drawn out to the shape"),
-    picture_fit_contained MEANING("The whole picture in its own proportions, with room left beside it"),
-    picture_fit_covering MEANING("The shape filled in the proportions of the picture, whose sides are cut")
-} picture_fit;
+typedef enum __attribute__((enum_extensibility(closed))) shading_picture_fit : uint32_t {
+    shading_picture_fit_stretched MEANING("The whole picture, drawn out to the shape"),
+    shading_picture_fit_contained MEANING("The whole picture in its own proportions, with room left beside it"),
+    shading_picture_fit_covering MEANING("The shape filled in the proportions of the picture, whose sides are cut")
+} shading_picture_fit;
 
 #ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
 
-typedef enum __attribute__((enum_extensibility(closed))) texture_scalar : uint32_t {
-    texture_scalar_float32,
-    texture_scalar_float16,
-    texture_scalar_uint32,
-    texture_scalar_int32,
-    texture_scalar_uint16,
-    texture_scalar_int16,
-    texture_scalar_uint8,
-    texture_scalar_int8,
-    texture_scalar_unorm16 MEANING("A share from 0 to 1, held as a whole number from 0 to 65,535"),
-    texture_scalar_unorm8 MEANING("A share from 0 to 1, held as a whole number from 0 to 255")
-} texture_scalar;
+typedef enum __attribute__((enum_extensibility(closed))) shading_texture_scalar : uint32_t {
+    shading_texture_scalar_float32,
+    shading_texture_scalar_float16,
+    shading_texture_scalar_uint32,
+    shading_texture_scalar_int32,
+    shading_texture_scalar_uint16,
+    shading_texture_scalar_int16,
+    shading_texture_scalar_uint8,
+    shading_texture_scalar_int8,
+    shading_texture_scalar_unorm16 MEANING("A share from 0 to 1, held as a whole number from 0 to 65,535"),
+    shading_texture_scalar_unorm8 MEANING("A share from 0 to 1, held as a whole number from 0 to 255")
+} shading_texture_scalar;
 
-typedef struct texture_memory {
+typedef struct shading_texture_memory {
     void* first MEANING("First texel, aligned to its scalar. A library working without a GPU takes this record wherever an operation takes a texture. It copies the record and leaves the texels where "
                         "they are, so "
                         "the caller keeps them in place, and those of a picture unchanged, for as long as it would keep a texture");
@@ -62,10 +62,10 @@ typedef struct texture_memory {
     uint32_t depth MEANING("Slices of a volume, 0 for a flat picture");
     uint32_t pictures MEANING("Slices of an array, 0 for one picture");
     uint32_t lanes MEANING("Numbers of one texel, 1 to 4. A lane past them reads as 0, and the fourth as 1");
-    texture_scalar scalar;
-} texture_memory;
+    shading_texture_scalar scalar;
+} shading_texture_memory;
 
-static_assert(sizeof(texture_memory) == 48U && alignof(texture_memory) == 8U);
+static_assert(sizeof(shading_texture_memory) == 48U && alignof(shading_texture_memory) == 8U);
 
 #pragma clang assume_nonnull end
 
@@ -73,15 +73,15 @@ static_assert(sizeof(texture_memory) == 48U && alignof(texture_memory) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Shares of a picture that a shape so large spans across and down, 1 where it spans just the whole") static inline packed_float2 picture_fitted_scale(
-    const picture_fit fit, const packed_float2 extent, const packed_float2 size) {
+MEANING("Shares of a picture that a shape so large spans across and down, 1 where it spans just the whole") static inline packed_float2 shading_picture_fitted_scale(
+    const shading_picture_fit fit, const packed_float2 extent, const packed_float2 size) {
     const packed_float2 widths = {extent.x / size.x, extent.y / size.y};
     const float least = widths.x < widths.y ? widths.x : widths.y;
     const float most = widths.x < widths.y ? widths.y : widths.x;
-    const float held = fit == picture_fit_contained ? least : most;
+    const float held = fit == shading_picture_fit_contained ? least : most;
     const packed_float2 whole = {1.0F, 1.0F};
     const packed_float2 scale = {widths.x / held, widths.y / held};
-    return fit == picture_fit_stretched ? whole : scale;
+    return fit == shading_picture_fit_stretched ? whole : scale;
 }
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -118,10 +118,10 @@ template <typename Texture>
 Texture_level(Texture, uint) -> Texture_level<Texture>;
 
 struct Texture_filter {
-    metal_sampling_code sampling;
+    shading_texture_filter sampling;
     int reach;
-    metal_wrap_mode_code across;
-    metal_wrap_mode_code down;
+    shading_texture_wrap across;
+    shading_texture_wrap down;
     bool associated = false;
     float2 bend MEANING("B and C of a cubic, after Mitchell and Netravali") = float2(0.0F, 0.75F);
 
@@ -170,33 +170,33 @@ struct Footprint {
 // --- [WRAPPING]
 
 template <typename T>
-static inline auto wrap_period(const metal_wrap_mode_code wrap, const T size) -> T {
-    return size * T(metal::subsat(uint(wrap), uint(metal_wrap_mode_code_clamp)));
+static inline auto wrap_period(const shading_texture_wrap wrap, const T size) -> T {
+    return size * T(metal::subsat(uint(wrap), uint(shading_texture_wrap_clamp)));
 }
 
 template <typename Index>
-static inline auto wrapped_index(const metal_wrap_mode_code wrap, const Index index, const int extent) -> Index {
+static inline auto wrapped_index(const shading_texture_wrap wrap, const Index index, const int extent) -> Index {
     const auto inside = index >= 0 && index < extent;
     const int period = wrap_period(wrap, extent);
     const auto cycled = [&] {
         const Index remainder = index % period;
         const Index positive = metal::select(remainder, remainder + period, remainder < 0);
-        return wrap == metal_wrap_mode_code_mirror ? metal::min(positive, period - 1 - positive) : positive;
+        return wrap == shading_texture_wrap_mirror ? metal::min(positive, period - 1 - positive) : positive;
     };
-    return metal::all(inside) ? index : period > 0 ? cycled() : metal::select(metal::min(metal::max(index, Index(0)), Index(extent - 1)), Index(-1), wrap == metal_wrap_mode_code_black && !inside);
+    return metal::all(inside) ? index : period > 0 ? cycled() : metal::select(metal::min(metal::max(index, Index(0)), Index(extent - 1)), Index(-1), wrap == shading_texture_wrap_black && !inside);
 }
 
-static inline auto wrapped_point(const metal_wrap_mode_code across, const metal_wrap_mode_code down, const float2 point, const float2 size, const float2 offset = float2(0.0F)) -> float3 {
+static inline auto wrapped_point(const shading_texture_wrap across, const shading_texture_wrap down, const float2 point, const float2 size, const float2 offset = float2(0.0F)) -> float3 {
 #pragma METAL fp math_mode(safe)
-    const auto along = [&](const metal_wrap_mode_code wrap, const int axis) {
+    const auto along = [&](const shading_texture_wrap wrap, const int axis) {
         const float period = wrap_period(wrap, size[axis]);
         const auto cycled = [&] {
             const float turn = coordinate_remainder(coordinate_remainder(point[axis], period) + coordinate_remainder(offset[axis], period), period);
             const float span = metal::abs(turn);
-            return float2(wrap == metal_wrap_mode_code_mirror ? metal::min(span, period - span) : metal::select(turn, turn + period, turn < 0.0F), 1.0F);
+            return float2(wrap == shading_texture_wrap_mirror ? metal::min(span, period - span) : metal::select(turn, turn + period, turn < 0.0F), 1.0F);
         };
         const float at = point[axis] + offset[axis];
-        const float covered = wrap == metal_wrap_mode_code_black ? metal::saturate(0.5F + metal::min(at, size[axis] - at)) : 1.0F;
+        const float covered = wrap == shading_texture_wrap_black ? metal::saturate(0.5F + metal::min(at, size[axis] - at)) : 1.0F;
         const bool placed = metal::isfinite(point[axis]) && metal::isfinite(offset[axis]) && size[axis] > 0.0F;
         return !placed ? float2(0.0F) : period > 0.0F ? cycled() : float2(metal::clamp(at, 0.5F, size[axis] - 0.5F), covered);
     };
@@ -206,7 +206,7 @@ static inline auto wrapped_point(const metal_wrap_mode_code across, const metal_
 }
 
 inline auto Texture_filter::wrapped(const float2 point, const float2 size) const -> float3 {
-    const bool nearest = sampling == metal_sampling_code_nearest;
+    const bool nearest = sampling == shading_texture_filter_nearest;
     return wrapped_point(across, down, nearest ? metal::floor(point) : point, size, float2(nearest ? 0.5F : 0.0F));
 }
 
@@ -229,7 +229,7 @@ static inline auto fetched(const Texture texture, const int2 index, const Map ma
 }
 
 template <typename Texture, typename Map = Sample_identity>
-static inline auto texel(const Texture texture, const int2 index, const metal_wrap_mode_code across, const metal_wrap_mode_code down, const Map map = {}) -> float4 {
+static inline auto texel(const Texture texture, const int2 index, const shading_texture_wrap across, const shading_texture_wrap down, const Map map = {}) -> float4 {
     return fetched(texture, int2(wrapped_index(across, index.x, int(texture.get_width())), wrapped_index(down, index.y, int(texture.get_height()))), map);
 }
 
@@ -280,9 +280,9 @@ static inline auto same_chart(const metal::texture2d<T, metal::access::read> cha
 
 // --- [TABLES]
 
-static inline auto table_size(const metal_table_texture table) -> uint { return table.get_width() * table.get_height(); }
+static inline auto table_size(const shading_texture_table table) -> uint { return table.get_width() * table.get_height(); }
 
-static inline auto table_entry(const metal_table_texture table, const uint index) -> float4 { return table.read(uint2(index % table.get_width(), index / table.get_width())); }
+static inline auto table_entry(const shading_texture_table table, const uint index) -> float4 { return table.read(uint2(index % table.get_width(), index / table.get_width())); }
 
 static inline auto table_sample(const metal::texture2d<float> table, const float2 uv) -> float4 {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
@@ -336,7 +336,7 @@ static inline auto cubic_weight(const T span, const float2 bend) -> T {
 }
 
 template <typename Texture, typename Map = Sample_identity>
-static inline auto bilinear(const Texture texture, const float2 point, const metal_wrap_mode_code across, const metal_wrap_mode_code down, const float2 offset = float2(0.0F), const Map map = {})
+static inline auto bilinear(const Texture texture, const float2 point, const shading_texture_wrap across, const shading_texture_wrap down, const float2 offset = float2(0.0F), const Map map = {})
     -> float4 {
     const int2 size = int2(texture_extent(texture));
     const float3 wrapped = wrapped_point(across, down, point, float2(size), offset);
@@ -358,7 +358,7 @@ static inline auto bilinear(const Texture texture, const float2 point, const met
 
 template <typename Texture, typename Map = Sample_identity>
 static inline auto bilinear(const Texture texture, const float2 point, const Map map = {}) -> float4 {
-    return bilinear(texture, point, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, float2(0.0F), map);
+    return bilinear(texture, point, shading_texture_wrap_clamp, shading_texture_wrap_clamp, float2(0.0F), map);
 }
 
 template <typename Map = Sample_identity>
@@ -386,9 +386,9 @@ static constexpr auto wrapped_table() -> metal::array<metal::array<metal::sample
 
 constexpr constant auto wrapped_samplers = wrapped_table<metal::s_address::clamp_to_zero, metal::s_address::clamp_to_edge, metal::s_address::repeat, metal::s_address::mirrored_repeat>();
 
-static_assert(metal_wrap_mode_code_black == 0U && metal_wrap_mode_code_clamp == 1U && metal_wrap_mode_code_periodic == 2U && metal_wrap_mode_code_mirror == 3U);
+static_assert(shading_texture_wrap_black == 0U && shading_texture_wrap_clamp == 1U && shading_texture_wrap_periodic == 2U && shading_texture_wrap_mirror == 3U);
 
-static inline auto trilinear(const metal::texture2d<float, metal::access::sample> texture, const float2 point, const float level, const metal_wrap_mode_code across, const metal_wrap_mode_code down)
+static inline auto trilinear(const metal::texture2d<float, metal::access::sample> texture, const float2 point, const float level, const shading_texture_wrap across, const shading_texture_wrap down)
     -> float4 {
     return texture.sample(wrapped_samplers[across & 3U][down & 3U], point / float2(texture_extent(texture)), metal::level(level));
 }
@@ -424,14 +424,14 @@ static inline auto cubic_bspline_level(const float variance, const float halving
 }
 
 template <typename Texture, typename Weights = Cubic_bspline>
-[[gnu::always_inline]] static inline auto texture_slopes(const Texture texture, const float2 point, const metal_wrap_mode_code across, const metal_wrap_mode_code down, const Weights weights = {})
+[[gnu::always_inline]] static inline auto texture_slopes(const Texture texture, const float2 point, const shading_texture_wrap across, const shading_texture_wrap down, const Weights weights = {})
     -> Texture_slopes {
     const int2 size = int2(texture_extent(texture));
     const float2 grid = point - 0.5F;
     const float2 base = metal::floor(grid);
     const metal::float3x4 x = weights(grid.x - base.x);
     const metal::float3x4 y = weights(grid.y - base.y);
-    const auto reached = [](const metal_wrap_mode_code wrap, const float first, const int extent, const metal::float3x4 held) {
+    const auto reached = [](const shading_texture_wrap wrap, const float first, const int extent, const metal::float3x4 held) {
         return metal::select(wrapped_index(wrap, int(first) + int4(-1, 0, 1, 2), extent), int4(-1), held[0] == 0.0F && held[1] == 0.0F);
     };
     const int4 columns = reached(across, base.x, size.x, x);
@@ -456,20 +456,20 @@ static inline auto sampled(const Texture texture, const float2 point, const Text
     };
 
     const int2 size = int2(texture_extent(texture));
-    const float4 stored = chosen<metal_sampling_code_nearest, metal_sampling_code_linear, metal_sampling_code_cubic, metal_sampling_code_lanczos>(filter.sampling, [&](const auto known) {
-        constexpr metal_sampling_code method = decltype(known)::value;
-        constexpr int lanes = method <= metal_sampling_code_linear ? int(method) + 1 : 4;
-        constexpr uint blocks = method == metal_sampling_code_lanczos ? uint(metal_sampling_limit_reach) / 2U : 1U;
-        const int radius = method == metal_sampling_code_lanczos ? metal::clamp(filter.reach, 1, int(metal_sampling_limit_reach)) : int(method);
+    const float4 stored = chosen<shading_texture_filter_nearest, shading_texture_filter_linear, shading_texture_filter_cubic, shading_texture_filter_lanczos>(filter.sampling, [&](const auto known) {
+        constexpr shading_texture_filter method = decltype(known)::value;
+        constexpr int lanes = method <= shading_texture_filter_linear ? int(method) + 1 : 4;
+        constexpr uint blocks = method == shading_texture_filter_lanczos ? uint(shading_sampling_limit_reach) / 2U : 1U;
+        const int radius = method == shading_texture_filter_lanczos ? metal::clamp(filter.reach, 1, int(shading_sampling_limit_reach)) : int(method);
         const auto weights = [&](const float share, const int4 offset) -> float4 {
 #pragma METAL fp math_mode(safe)
             const float4 distance = share - float4(offset);
             const float4 span = metal::abs(distance);
-            if constexpr (method == metal_sampling_code_nearest) {
+            if constexpr (method == shading_texture_filter_nearest) {
                 return float4(offset == 0);
-            } else if constexpr (method == metal_sampling_code_linear) {
+            } else if constexpr (method == shading_texture_filter_linear) {
                 return metal::max(1.0F - span, 0.0F);
-            } else if constexpr (method == metal_sampling_code_cubic) {
+            } else if constexpr (method == shading_texture_filter_cubic) {
                 return cubic_weight(span, filter.bend);
             } else {
                 const float4 window = distance / float(radius);
@@ -477,7 +477,7 @@ static inline auto sampled(const Texture texture, const float2 point, const Text
                 return metal::select(float4(0.0F), lobes * safe_div(metal::precise::sinpi(window), M_PI_F * window, float4(1.0F)), metal::abs(window) < 1.0F);
             }
         };
-        const auto taps = [&](const metal_wrap_mode_code wrap, const float at, const int extent, const uint block) {
+        const auto taps = [&](const shading_texture_wrap wrap, const float at, const int extent, const uint block) {
             const float period = wrap_period(wrap, float(extent));
             const float pad = float(radius) + 1.0F;
             const float place = period > 0.0F ? coordinate_remainder(at, period) : metal::clamp(at, -pad, float(extent) + pad);
@@ -501,11 +501,11 @@ static inline auto sampled(const Texture texture, const float2 point, const Text
         });
         return safe_div(sum[0], sum[1]);
     });
-    return filter.associated && filter.sampling >= metal_sampling_code_cubic ? stored * safe_div(metal::saturate(stored.a), stored.a, 1.0F) : stored;
+    return filter.associated && filter.sampling >= shading_texture_filter_cubic ? stored * safe_div(metal::saturate(stored.a), stored.a, 1.0F) : stored;
 }
 
 static inline auto sampled(const metal::texture2d<float, metal::access::sample> texture, const float2 point, const Texture_filter filter) -> float4 {
-    const bool filtered = filter.sampling == metal_sampling_code_linear && present(point);
+    const bool filtered = filter.sampling == shading_texture_filter_linear && present(point);
     return filtered ? trilinear(texture, point, 0.0F, filter.across, filter.down) : sampled(texture, point, filter, Sample_identity{});
 }
 
@@ -527,7 +527,7 @@ static inline auto footprint_axes(const metal::float2x2 steps) -> float2 {
 
 template <typename Texture, typename Map = Sample_identity>
 [[gnu::always_inline]] static inline auto anisotropic(
-    const Texture texture, const float2 point, const metal::float2x2 steps, const metal_wrap_mode_code across, const metal_wrap_mode_code down, const Map map = {}) -> float4 {
+    const Texture texture, const float2 point, const metal::float2x2 steps, const shading_texture_wrap across, const shading_texture_wrap down, const Map map = {}) -> float4 {
     constexpr uint most_taps = 8U;
     constexpr float rounding = 1.0F - 8.0F * FLT_EPSILON;
     const float2 axes = footprint_axes(steps);
@@ -568,9 +568,9 @@ template <metal::access Access>
 static inline auto area_average(const metal::texture2d<float, Access> image,
     const float2 center,
     const float2 footprint,
-    const metal_wrap_mode_code across = metal_wrap_mode_code_clamp,
-    const metal_wrap_mode_code down = metal_wrap_mode_code_clamp) -> float4 {
-    const bool edged = across == metal_wrap_mode_code_clamp && down == metal_wrap_mode_code_clamp;
+    const shading_texture_wrap across = shading_texture_wrap_clamp,
+    const shading_texture_wrap down = shading_texture_wrap_clamp) -> float4 {
+    const bool edged = across == shading_texture_wrap_clamp && down == shading_texture_wrap_clamp;
     return area_sum(center, footprint, float4(0.0F), [&](const int2 at, const float2 shares) {
         const auto adjacent = [&] {
             const auto [left, right] = clamped_pair<2, 1>(image, at);
@@ -583,5 +583,5 @@ static inline auto area_average(const metal::texture2d<float, Access> image,
 
 // --- [COVERAGE]
 
-static inline auto coverage_read(const metal_table_texture plane, const float2 uv) -> float { return metal::saturate(bilinear(plane, metal::saturate(uv) * float2(texture_extent(plane))).r); }
+static inline auto coverage_read(const shading_texture_table plane, const float2 uv) -> float { return metal::saturate(bilinear(plane, metal::saturate(uv) * float2(texture_extent(plane))).r); }
 #endif

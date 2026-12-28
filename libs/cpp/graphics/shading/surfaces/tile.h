@@ -9,34 +9,34 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum { metal_surface_tile_slope = sizeof(metal_surface_properties) / sizeof(float), metal_surface_tile_lanes = metal_surface_tile_slope + 2 };
+enum { shading_surface_tile_slope = sizeof(shading_surface_properties) / sizeof(float), shading_surface_tile_lanes = shading_surface_tile_slope + 2 };
 
-typedef struct metal_surface_tile {
+typedef struct shading_surface_tile {
     packed_float2 origin MEANING("Place of its first corner on the surface it lies on, right and down");
     packed_float2 extent MEANING("Size of one repeat, in the lengths of that surface");
     uint32_t columns MEANING("Cells from the left edge to the right");
     uint32_t rows MEANING("Cells from the top to the bottom");
     uint32_t lanes
-        MEANING("Lanes that vary. Their numbers follow the record, 32 bits each: the place of a float in metal_surface_properties, then metal_surface_tile_slope for the rise to the right and one "
+        MEANING("Lanes that vary. Their numbers follow the record, 32 bits each: the place of a float in shading_surface_properties, then shading_surface_tile_slope for the rise to the right and one "
                 "more for the rise down. The cells follow them, row by row, a half for each lane");
     float steepest PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Greatest rise in the tile, by which a host knows how far a clear body bends the view before it draws");
-} metal_surface_tile;
+} shading_surface_tile;
 
-static_assert(sizeof(metal_surface_tile) == 32U && alignof(metal_surface_tile) == 4U);
+static_assert(sizeof(shading_surface_tile) == 32U && alignof(shading_surface_tile) == 4U);
 
 #ifdef __METAL_VERSION__
 
 struct Tiled_surface {
-    metal_surface_properties surface;
+    shading_surface_properties surface;
     float2 slope;
 };
 
-static_assert(__builtin_offsetof(Tiled_surface, slope) == metal_surface_tile_slope * sizeof(float));
+static_assert(__builtin_offsetof(Tiled_surface, slope) == shading_surface_tile_slope * sizeof(float));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Surface at a place, every lane the tile leaves out as it was given") [[gnu::always_inline]] static inline auto tiled(
-    const thread metal_surface_properties& surface, const device metal_surface_tile* const tile, const float2 place) -> Tiled_surface {
+    const thread shading_surface_properties& surface, const device shading_surface_tile* const tile, const float2 place) -> Tiled_surface {
     Tiled_surface made{surface, float2(0.0F)};
     thread auto* const values = reinterpret_cast<thread float*>(&made);
     const device auto* const numbers = reinterpret_cast<const device uint*>(tile + 1);
@@ -49,10 +49,10 @@ MEANING("Surface at a place, every lane the tile leaves out as it was given") [[
     const float2 rest = 1.0F - share;
     const uint4 corners = tile->lanes * (uint4(low.yy, high.yy) * grid.x + uint4(low.x, high.x, low.x, high.x));
     const float4 weights = float4(rest.x, share.x, rest.x, share.x) * float4(rest.yy, share.yy);
-    each(Steps<metal_surface_tile_lanes>(tile->lanes), [&](const uint lane) {
+    each(Steps<shading_surface_tile_lanes>(tile->lanes), [&](const uint lane) {
         const uint4 held = corners + lane;
         const half4 samples(cells[held.x], cells[held.y], cells[held.z], cells[held.w]);
-        values[metal::min(numbers[lane], uint(metal_surface_tile_lanes) - 1U)] = metal::dot(weights, float4(samples));
+        values[metal::min(numbers[lane], uint(shading_surface_tile_lanes) - 1U)] = metal::dot(weights, float4(samples));
     });
     return made;
 }

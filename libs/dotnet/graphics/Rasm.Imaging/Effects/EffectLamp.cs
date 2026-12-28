@@ -62,28 +62,28 @@ public closed record EffectLamp {
 
     // --- [RECORD]
 
-    public static EffectLamp Of(metal_light light)
+    public static EffectLamp Of(shading_light light)
         => light.shape switch {
-            metal_light_shape.distant => new Distant(light.center, light.radiance) { Radius = Angle.FromRadians(light.angular_radius) },
-            metal_light_shape.sphere => new Sphere(light.center, UnitsNet.Length.FromMeters(light.across.Length()), light.radiance),
-            metal_light_shape.tube => new Tube(light.center - light.across, light.center + light.across, UnitsNet.Length.FromMeters(light.up.Length()), light.radiance),
+            shading_light_shape.distant => new Distant(light.center, light.radiance) { Radius = Angle.FromRadians(light.angular_radius) },
+            shading_light_shape.sphere => new Sphere(light.center, UnitsNet.Length.FromMeters(light.across.Length()), light.radiance),
+            shading_light_shape.tube => new Tube(light.center - light.across, light.center + light.across, UnitsNet.Length.FromMeters(light.up.Length()), light.radiance),
             _ => new Face(light.center, light.across, light.up, light.radiance) {
-                Round = light.shape is metal_light_shape.ellipse, Focus = light.focus, Edge = light.edge, Fade = light.fade,
+                Round = light.shape is shading_light_shape.ellipse, Focus = light.focus, Edge = light.edge, Fade = light.fade,
                 Beam = light.beam > 0f ? Some(Angle.FromRadians(light.beam)) : None, Blend = light.blend,
             },
         };
 
     [Description("The lamp as every shader of the library reads one")]
-    public metal_light Parameters()
+    public shading_light Parameters()
         => this switch {
-            Distant sun => new() { shape = metal_light_shape.distant, center = Vector3.Normalize(sun.Direction), angular_radius = (float)sun.Radius.Radians, radiance = sun.Radiance },
-            Sphere globe => new() { shape = metal_light_shape.sphere, center = globe.Center, across = (float)globe.Radius.Meters * Vector3.UnitX, radiance = globe.Radiance },
+            Distant sun => new() { shape = shading_light_shape.distant, center = Vector3.Normalize(sun.Direction), angular_radius = (float)sun.Radius.Radians, radiance = sun.Radiance },
+            Sphere globe => new() { shape = shading_light_shape.sphere, center = globe.Center, across = (float)globe.Radius.Meters * Vector3.UnitX, radiance = globe.Radiance },
             Face face => new() {
-                shape = face.Round ? metal_light_shape.ellipse : metal_light_shape.rectangle, center = face.Center, across = face.Across, up = face.Up,
+                shape = face.Round ? shading_light_shape.ellipse : shading_light_shape.rectangle, center = face.Center, across = face.Across, up = face.Up,
                 focus = face.Focus, edge = face.Edge, fade = face.Fade, radiance = face.Radiance, beam = face.Beam.Map(static beam => (float)beam.Radians).IfNone(0f), blend = face.Blend,
             },
             Tube { End: var end, Start: var start } tube => new() {
-                shape = metal_light_shape.tube, center = (start + end) / 2f, across = (end - start) / 2f, radiance = tube.Radiance,
+                shape = shading_light_shape.tube, center = (start + end) / 2f, across = (end - start) / 2f, radiance = tube.Radiance,
                 up = (float)tube.Radius.Meters * Vector3.Normalize(Vector3.Cross(end - start, float.Abs(end.Y - start.Y) < 0.9f * Vector3.Distance(start, end) ? Vector3.UnitY : Vector3.UnitX)),
             },
         };
@@ -112,10 +112,10 @@ public sealed record LampMask(Vector3 Center, [property: Description("Half its w
     public LampMask Placed(Matrix4x4 frame)
         => this with { Center = Vector3.Transform(Center, frame), Across = Vector3.TransformNormal(Across, frame), Up = Vector3.TransformNormal(Up, frame) };
 
-    public static LampMask Of(light_mask mask) => new(mask.center, mask.across, mask.up) { Repeats = mask.repeats is not 0u };
+    public static LampMask Of(shading_light_mask mask) => new(mask.center, mask.across, mask.up) { Repeats = mask.repeats is not 0u };
 
     [Description("The mask as every shader of the library reads one, a dark card until a picture is bound to it")]
-    public light_mask Parameters() => new() { center = Center, across = Across, up = Up, repeats = Repeats ? 1u : 0u };
+    public shading_light_mask Parameters() => new() { center = Center, across = Across, up = Up, repeats = Repeats ? 1u : 0u };
 }
 
 [Description("Where a lamp stands: with the lights of a scene, or where a person puts it")]

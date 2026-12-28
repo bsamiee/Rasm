@@ -52,7 +52,7 @@ auto laid(const Scene& scene, float unit, viewport_paper paper = viewport_paper_
     };
 }
 
-constexpr auto lines(hatch_family family) -> viewport_mark { return {.family = family, .ink = {1, 1, 1, 1}, .material = viewport_every_surface, .cut = viewport_every_surface}; }
+constexpr auto lines(shading_hatch_family family) -> viewport_mark { return {.family = family, .ink = {1, 1, 1, 1}, .material = viewport_every_surface, .cut = viewport_every_surface}; }
 
 auto marked(
     const Scene& scene, viewport_marking marking, const std::vector<viewport_mark>& rows, std::initializer_list<test::metal::Supplied> supplied, const std::vector<viewport_sheet>& sheets = {page})
@@ -104,7 +104,7 @@ TEST_CASE("Lines and dashes stand where a drafting pattern puts them, thousands 
     camera.lens.kind = parallel ? shading_camera_projection_orthographic : shading_camera_projection_rectilinear;
     camera.lens.size = {camera.lens.size.x / (parallel ? 1 : away), camera.lens.size.y / (parallel ? 1 : away)};
     camera.view_to_world.rows[3].z = parallel ? 0 : away;
-    const hatch_family family{.angle = 0.7F, .spacing = 1, .shift = 1, .marks = {.width = 0.5F}, .dashes = 2, .lengths = {1, -1}};
+    const shading_hatch_family family{.angle = 0.7F, .spacing = 1, .shift = 1, .marks = {.width = 0.5F}, .dashes = 2, .lengths = {1, -1}};
     const auto angle = double{family.angle};
     const auto actual = marked(scene,
         {.marks = marks, .scene = {site, -site, 0}, .visible = visible},
@@ -131,7 +131,7 @@ TEST_CASE("A site kilometers out keeps every stray, stroke and width wherever it
         viewport_sheet{.origin = {0.37, 1.9, -3.2}, .across = {1, 0, 0}, .up = {0, 1, 0}});
     const auto [unit, least] = GENERATE(table<float, float>({{0.4F, 0}, {0.1F, 5}}));
     const auto family = GENERATE(
-        hatch_family{
+        shading_hatch_family{
             .angle = 0.3F,
             .spacing = 1,
             .shift = 0.4F,
@@ -139,7 +139,7 @@ TEST_CASE("A site kilometers out keeps every stray, stroke and width wherever it
             .wave = 3,
             .marks = {.length = 3, .width = 0.5F, .jitter = 0.5F, .shortening = 0.4F, .thinning = 0.4F, .unevenness = 0.4F, .pressure = {1, 1}}
         },
-        hatch_family{.angle = 0.3F, .spacing = 1, .shift = 0.4F, .wander = 0.3F, .wave = 3, .marks = {.width = 0.5F}, .dashes = 2, .lengths = {2, -0.7F}});
+        shading_hatch_family{.angle = 0.3F, .spacing = 1, .shift = 0.4F, .wander = 0.3F, .wave = 3, .marks = {.width = 0.5F}, .dashes = 2, .lengths = {2, -0.7F}});
     CAPTURE(sheet.across[0], sheet.up[1], least, family.dashes);
     const Scene scene;
     auto marks = laid(scene, unit, viewport_paper_model);

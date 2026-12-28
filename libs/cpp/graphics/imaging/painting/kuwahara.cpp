@@ -45,7 +45,7 @@ auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request
         const auto full = plan.picture(scheduling_format_rgba16_float);
         const auto steps = labels == Resource::none && numbers == Resource::none ? halvings(kuwahara, request) : 0U;
         const auto content = level_of(full, steps);
-        const auto read = reduced(plan, picture, full, steps, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F});
+        const auto read = reduced(plan, picture, full, steps, {.reduction = imaging_pyramid_reduction_mean, .reading = imaging_pyramid_reading_picture, .restraint = 0.0F});
         const auto given = plan.supplied(imaging_kuwahara_role_form);
         const auto deviation = kuwahara.uniformity * static_cast<float>(std::min(content.extent[0], content.extent[1]));
         const auto along = kuwahara.eccentricity == 0.0F || given != Resource::none ? given : form(plan, {{.picture = read}}, content, deviation);

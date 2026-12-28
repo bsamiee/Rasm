@@ -8,20 +8,20 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel, required_threads_per_threadgroup(lens_opening_group, lens_opening_group, 1)]] void imaging_lens_opening(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel, required_threads_per_threadgroup(imaging_lens_opening_group, imaging_lens_opening_group, 1)]] void imaging_lens_opening(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],
-    constant metal_iris_parameters& blades [[buffer(0)]],
-    constant Lens_glass& glass [[buffer(1)]],
+    constant imaging_iris& blades [[buffer(0)]],
+    constant imaging_lens_glass& glass [[buffer(1)]],
     const uint2 position [[thread_position_in_threadgroup]],
     const uint wave [[simdgroup_index_in_threadgroup]],
     const uint waves [[simdgroups_per_threadgroup]]) {
-    constexpr uint across = uint(lens_opening_side) / uint(lens_opening_group);
+    constexpr uint across = uint(imaging_lens_opening_side) / uint(imaging_lens_opening_group);
     threadgroup metal::float2x4 subtotals[group_waves];
     threadgroup metal::float2x4 whole;
-    const metal_iris_parameters iris = blades;
-    const Lens_glass held = glass;
+    const imaging_iris iris = blades;
+    const imaging_lens_glass held = glass;
     const imaging_iris_boundary boundary = imaging_iris_bounds(iris);
-    const float width = 2.0F * iris.circumradius / float(lens_opening_side);
+    const float width = 2.0F * iris.circumradius / float(imaging_lens_opening_side);
     const auto texel_of = [&](const uint part) { return position * across + uint2(part % across, part / across); };
     const auto passed = [&](const uint part) {
         const float2 point = (float2(texel_of(part)) + 0.5F) * width - iris.circumradius;

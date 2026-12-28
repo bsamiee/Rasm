@@ -28,7 +28,7 @@ internal static class Storms {
     private static unsafe effect_precipitation_scene Falling(ProceduralField.Weather weather, PinnedMemory pins) {
         return new() {
             time = weather.Time, storm = weather.Settings.Storm.Parameters(), look = weather.Settings.Look.Parameters(working: Gamut.StandardRgb),
-            lamps = pins.Of<metal_light>(weather.Settings.Lamps.Map(Atmospheres.Upright).ToArray()), lamp_count = (uint)weather.Settings.Lamps.Count,
+            lamps = pins.Of<shading_light>(weather.Settings.Lamps.Map(Atmospheres.Upright).ToArray()), lamp_count = (uint)weather.Settings.Lamps.Count,
             surroundings = Atmospheres.Around(weather.Surroundings.Map(static around => around.Environment)), travel = Atmospheres.Upright(weather.Settings.Travel), view = Atmospheres.Upright(weather.Camera), whole = Atmospheres.Whole(weather.Camera, weather.Window),
             shelter = weather.Shelter.Map(static above => Atmospheres.Upright(above.Camera)).IfNone(default(shading_camera_view)),
         };

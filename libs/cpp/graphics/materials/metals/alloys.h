@@ -49,7 +49,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_tarnish {
 } material_tarnish;
 
 typedef struct ROLE(substance, 0.2F) material_alloy {
-    metal_conductor metal MEANING("Measured index and extinction by wavelength");
+    shading_conductor metal MEANING("Measured index and extinction by wavelength");
     float hardness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mohs over 10, which decides how deep a scratch goes and how fast an edge wears, 0 keeping that of the surface beneath")
         USUAL(0.15F, 0.9F);
     STAGE
@@ -89,10 +89,10 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
         const float2 local = safe_div(float2(first.value, second.value), float2(metal::sqrt(seen)));
         const Deposit layer{film, age, {0.0F, local.x, local.y}, metal::max(-relief, 0.0F)};
         const Band_spectrum reflected = matter.scattering > 0.0F ? held.metal_bands() : Band_spectrum(1.0F);
-        const metal_surface_properties oxidized = shade_deposit(held.surface, matter.parted(seen), layer, reflected);
+        const shading_surface_properties oxidized = shade_deposit(held.surface, matter.parted(seen), layer, reflected);
         const float phase = 2.0F * math_tau * matter.ior * mean / green;
         const float alike = metal::exp(-0.5F * phase * phase * (grain * grain + safe_div(patched.variance, patched.value * patched.value)));
-        const auto whole = with<&metal_surface_properties::roughness, &metal_surface_properties::film_weight>(
+        const auto whole = with<&shading_surface_properties::roughness, &shading_surface_properties::film_weight>(
             oxidized, metal::min(oxidized.roughness + dulling * metal::max(sheltered, 0.0F), 1.0F), oxidized.film_weight * (held.surface.film_weight > 0.0F ? 1.0F : alike));
         const float gone = held.surroundings.bared(film);
         const auto surface = gone > 0.0F ? phase_mixed(whole, held.surface, gone) : whole;
@@ -106,7 +106,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
 // --- [METAL]
 
 [[gnu::always_inline]] inline auto material_alloy::operator()(const Surface_state held) const -> Surface_state {
-    const auto surface = with<&metal_surface_properties::conductor, &metal_surface_properties::edge>(held.surface, float4(float3(metal.reflectance), 1.0F), metal.edge);
+    const auto surface = with<&shading_surface_properties::conductor, &shading_surface_properties::edge>(held.surface, float4(float3(metal.reflectance), 1.0F), metal.edge);
     const auto reflectance = [&](const Wavelengths at) { return 1.0F - metal.absorptance(at); };
     const auto solid = hardness > 0.0F ? held.with<&Surface_state::hardness, &Surface_state::body_hardness>(Dual<2>(hardness), 0.0F) : held;
     return solid.with<&Surface_state::conductor>(metal.measured() ? Band_spectrum::sampled(reflectance) : Band_spectrum()).replaced(surface, 1.0F, held.constituent);
@@ -120,17 +120,17 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
     const auto surface = held.surface;
     const float hot = heat.kelvin() - chill * (1.0F - surface.conductor.a);
     const auto glowing = [&] {
-        const metal_thermal_emitter emitter{.temperature = hot, .optical_depth = opaque};
-        const float3 black = observed(glowing_light, emitter).light();
+        const shading_spectrum_thermal emitter{.temperature = hot, .optical_depth = opaque};
+        const float3 black = observed(shading_glowing_light, emitter).light();
         const auto exposed = [&] {
-            const float3 mirrored = observed(glowing_light, emitter, held.metal_bands()).light();
+            const float3 mirrored = observed(shading_glowing_light, emitter, held.metal_bands()).light();
             const float3 crusted = black * (1.0F - metal::saturate(surface.base.rgb * surface.base.a));
             return metal::mix(crusted, black - surface.conductor_weight * mirrored, surface.conductor.a);
         };
-        const float3 emitted = surface.conductor.a > 0.0F ? exposed() : black * (1.0F - metal::saturate(surface_color(surface)));
+        const float3 emitted = surface.conductor.a > 0.0F ? exposed() : black * (1.0F - metal::saturate(shading_surface_color(surface)));
         const float3 light = metal::max(emitted, 0.0F) + surface.emission.rgb * surface.emission.a;
         const float level = luminance(light);
-        return held.with<&Surface_state::surface>(with<&metal_surface_properties::emission>(surface, float4(safe_div(light, float3(level), float3(1.0F)), level)));
+        return held.with<&Surface_state::surface>(with<&shading_surface_properties::emission>(surface, float4(safe_div(light, float3(level), float3(1.0F)), level)));
     };
     return hot > dimmest ? glowing() : held;
 }

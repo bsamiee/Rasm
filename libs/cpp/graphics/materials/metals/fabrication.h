@@ -22,7 +22,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(form) material_profile {
     uint32_t seed SEED("Draw of the buckles");
 #ifdef __METAL_VERSION__
     auto sprung(const uint index) const -> field_section_corner;
-    auto spacings() const -> metal::array<Pattern_steps, 1>;
+    auto spacings() const -> metal::array<shading_pattern_steps, 1>;
 #endif
     STAGE
 } material_profile;
@@ -31,7 +31,7 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(pattern) material_mesh {
     material_interlacing strands MEANING("Wires, bars or bonds of the mesh and the order they cross in");
     float coil PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of the wire strands are cut from, 0 for strands of one sheet") USUAL(0.0F, 10.0F);
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 1>;
+    auto spacings() const -> metal::array<shading_pattern_steps, 1>;
 #endif
     STAGE
 } material_mesh;
@@ -64,7 +64,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(joints) material_raised_seam {
 #ifdef __METAL_VERSION__
     auto turns() const -> float { return mismatch != 0.0F ? 2.0F : 1.0F; }
 
-    auto spacings() const -> metal::array<Pattern_steps, 1>;
+    auto spacings() const -> metal::array<shading_pattern_steps, 1>;
 #endif
     STAGE
 } material_raised_seam;
@@ -81,7 +81,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(joints) material_raised_seam {
 
 // --- [PROFILES]
 
-inline auto material_profile::spacings() const -> metal::array<Pattern_steps, 1> { return {{grid_steps(float2(0.0F, pitch), angle + M_PI_2_F)}}; }
+inline auto material_profile::spacings() const -> metal::array<shading_pattern_steps, 1> { return {{grid_steps(float2(0.0F, pitch), angle + M_PI_2_F)}}; }
 
 MEANING("Corner of its section as the bend springs back") inline auto material_profile::sprung(const uint index) const -> field_section_corner {
     constexpr float most = 1.0F / 3.0F;
@@ -157,7 +157,7 @@ MEANING("Corner of its section as the bend springs back") inline auto material_p
 
 // --- [MESHES]
 
-inline auto material_mesh::spacings() const -> metal::array<Pattern_steps, 1> { return {{strands.step()}}; }
+inline auto material_mesh::spacings() const -> metal::array<shading_pattern_steps, 1> { return {{strands.step()}}; }
 
 [[gnu::always_inline]] inline auto material_mesh::operator()(const Surface_state held) const -> Surface_state {
     const auto meshed = [&] {
@@ -169,7 +169,7 @@ inline auto material_mesh::spacings() const -> metal::array<Pattern_steps, 1> { 
             const auto edge = [&](const int side) { return float3(run.tile[side], 0.0F); };
             return Surface_location::of(Dual_vector<3, 2>{{{run.along + cut, run.across, Dual<2>(held.stock.point.z)}}}, held.stock.outward, {{edge(0), edge(1)}});
         };
-        const auto surface = with<&metal_surface_properties::opacity>(held.surface, held.surface.opacity * seen.area.value);
+        const auto surface = with<&shading_surface_properties::opacity>(held.surface, held.surface.opacity * seen.area.value);
         return held.raised(seen.height)
             .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::stock, &Surface_state::element, &Surface_state::part, &Surface_state::contact, &Surface_state::local_visibility>(
                 surface,
@@ -185,7 +185,7 @@ inline auto material_mesh::spacings() const -> metal::array<Pattern_steps, 1> { 
 
 // --- [SEAMS]
 
-inline auto material_raised_seam::spacings() const -> metal::array<Pattern_steps, 1> { return {{grid_steps(float2(0.0F, turns() * spacing), direction)}}; }
+inline auto material_raised_seam::spacings() const -> metal::array<shading_pattern_steps, 1> { return {{grid_steps(float2(0.0F, turns() * spacing), direction)}}; }
 
 [[gnu::always_inline]] inline auto material_raised_seam::operator()(const Surface_state held) const -> Surface_state {
     const auto joined = [&] {
@@ -241,7 +241,7 @@ inline auto material_raised_seam::spacings() const -> metal::array<Pattern_steps
         const Dual<2> filled = shape_coverage(toe);
         const Dual<2> rise = thrown_clear ? drops.rise : added;
         const Dual<2> step = mismatch != 0.0F ? (shape_coverage(-across, width) * (1.0F - 2.0F * odd) + odd) * whole * mismatch : Dual<2>();
-        const auto solid = with<&metal_surface_properties::opacity>(held.surface, metal::max(held.surface.opacity, filled.value));
+        const auto solid = with<&shading_surface_properties::opacity>(held.surface, metal::max(held.surface.opacity, filled.value));
         const Surface_state plate = heated(held.with<&Surface_state::surface>(solid));
         return (metal::any(float3(filler.metal.reflectance) > 0.0F) ? covered(plate, filler(plate), max(filled, drops.pressed)) : plate)
             .raised(rise + step)

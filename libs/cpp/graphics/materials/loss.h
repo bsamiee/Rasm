@@ -12,23 +12,23 @@
 
 enum { material_history_slot = 8, material_readings_limit = 4096, material_evenness = 50, material_mark_depths = 2 };
 
-enum { material_reading_second = 1U << 0U, material_reading_fresh = 1U << 1U };
+enum { material_loss_reading_second = 1U << 0U, material_loss_reading_fresh = 1U << 1U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Material_loss : uint32_t {
+typedef enum material_loss : uint32_t {
     material_loss_none,
     material_loss_worn MEANING("Takes matter off where it stands"),
     material_loss_broken MEANING("Takes matter off and moves what is left")
-} Material_loss;
+} material_loss;
 
-typedef struct Stored_loss {
+typedef struct material_stored_loss {
     packed_float3 depth MEANING("Meters taken, then their change a texel to the right and down");
     packed_float3 slopes MEANING("Covariance of the slope a texel hides, right, down and between the two");
     float variance;
     float struck MEANING("Share of the texel the event touched");
 #ifdef __METAL_VERSION__
-    static auto of(const Dual<2> loss, const float share) -> Stored_loss {
+    static auto of(const Dual<2> loss, const float share) -> material_stored_loss {
         return {packed_float3(loss.value, loss.slope), packed_float3(loss.slope_covariance[0].x, loss.slope_covariance[1].y, loss.slope_covariance[0].y), loss.variance, share > 0.0F ? share : 1.0F};
     }
 
@@ -38,15 +38,15 @@ typedef struct Stored_loss {
 
     MEANING("Meters gone where it struck") auto deep() const -> float { return depth.x / struck; }
 #endif
-} Stored_loss;
+} material_stored_loss;
 
-typedef struct Material_history {
+typedef struct material_history {
 #ifdef __METAL_VERSION__
     device Differential* kept;
     const device Differential* top;
     const device Differential* base;
     const device Differential* worn;
-    const device Stored_loss* taken;
+    const device material_stored_loss* taken;
     const device Surface_state* found;
     const device float* reached;
     device float* risen;
@@ -66,24 +66,24 @@ typedef struct Material_history {
 #endif
     float sunk MEANING("Depth the first forming takes the stage at, where every texel is known to lose about that");
     float spanned MEANING("Meters of relief that surface evens out");
-} Material_history;
+} material_history;
 
-typedef struct Material_reading {
+typedef struct material_loss_reading {
     uint32_t reader MEANING("Reading of the surface made from this one, counted from 1, 0 for the surface the program ends on");
     uint32_t top MEANING("Entry of the height this surface left");
     uint32_t loss MEANING("Entry of the depth its reader takes, counted from 1, 0 where the reader takes none");
-    uint32_t flags MEANING("material_reading_second where its reader lays it on another surface, material_reading_fresh where no forming shows the loss yet");
+    uint32_t flags MEANING("material_loss_reading_second where its reader lays it on another surface, material_loss_reading_fresh where no forming shows the loss yet");
     uint32_t node MEANING("Stage that made this surface, whose depth the first forming may already take");
-} Material_reading;
+} material_loss_reading;
 
-typedef struct Sampled_depth {
+typedef struct material_sampled_depth {
     float least MEANING("Least depth later events took below a surface");
     float risen MEANING("Most its height strayed when it was formed at that depth");
-} Sampled_depth;
+} material_sampled_depth;
 
-static_assert(sizeof(Sampled_depth) == 8U && sizeof(Stored_loss) == 32U && alignof(Stored_loss) == 4U);
-static_assert(sizeof(Material_history) == 88U && alignof(Material_history) == 8U);
-static_assert(sizeof(Material_reading) == 20U && alignof(Material_reading) == 4U);
+static_assert(sizeof(material_sampled_depth) == 8U && sizeof(material_stored_loss) == 32U && alignof(material_stored_loss) == 4U);
+static_assert(sizeof(material_history) == 88U && alignof(material_history) == 8U);
+static_assert(sizeof(material_loss_reading) == 20U && alignof(material_loss_reading) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -132,7 +132,7 @@ static inline auto carried(const Surface_location at, const Surface_location fro
 // --- [HISTORY]
 
 struct Stage_history {
-    constant Material_history& entry;
+    constant material_history& entry;
     uint texel;
 
     auto skipped() const -> bool { return entry.worn != nullptr && entry.reached[texel] <= 0.0F; }

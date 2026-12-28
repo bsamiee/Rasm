@@ -12,7 +12,7 @@ public import SwiftUI
 @DefaultedCodable @MemberwiseInit(.public) public struct Blur: RenderedEffect {
     @TaggedCodable(tag: "kind") public enum Opening: Equatable, Sendable {
         case even(softness: Float = 0.42)
-        case lens(_ pupil: Lens_pupil, highlights: Float = 0)
+        case lens(_ pupil: imaging_lens_pupil, highlights: Float = 0)
         case picture(_ picture: FieldPicture, highlights: Float = 0)
     }
 
@@ -28,11 +28,11 @@ public import SwiftUI
 
     private func record(in frame: EffectFrame, share: Double = 1) -> imaging_blur {
         let radius = SIMD2(frame.points(radius), frame.points(across ?? radius)) * share
-        let (opening, softness, pupil, highlights): (imaging_blur_opening, Float, Lens_pupil, Float) =
+        let (opening, softness, pupil, highlights): (imaging_blur_opening, Float, imaging_lens_pupil, Float) =
             switch opening {
-            case .even(let softness): (.even, softness, Lens_pupil(), 0)
+            case .even(let softness): (.even, softness, imaging_lens_pupil(), 0)
             case .lens(let pupil, let highlights): (.lens, 0.42, pupil.closed(), highlights)
-            case .picture(_, let highlights): (.picture, 0.42, Lens_pupil(), highlights)
+            case .picture(_, let highlights): (.picture, 0.42, imaging_lens_pupil(), highlights)
             }
         return imaging_blur(
             radius: .init(x: Float(radius.x), y: Float(radius.y)), angle: Float(angle.radians), opening: opening, softness: softness, pupil: pupil, highlights: highlights, steadiness: steadiness,
@@ -55,7 +55,7 @@ public import SwiftUI
         let (picture, reach): (FieldPicture?, CGSize) =
             switch opening {
             case .even: (nil, CGSize(width: hypot(wide * along, narrow * across), height: hypot(wide * across, narrow * along)))
-            case .lens: (nil, .square(lens_reach(record.pupil) * Float(max(wide, narrow))))
+            case .lens: (nil, .square(imaging_lens_reach(record.pupil) * Float(max(wide, narrow))))
             case .picture(let picture, _): (picture, CGSize(width: abs(wide * along) + abs(narrow * across), height: abs(wide * across) + abs(narrow * along)))
             }
         return EffectDraw(record, picture: picture, reach: edge.reach(reach, in: frame), spread: edge.spread(reach), dithers: true)

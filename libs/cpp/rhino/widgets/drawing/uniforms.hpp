@@ -70,7 +70,7 @@ struct rhino_widget_stroke_uniforms {
     uint32_t count MEANING("Points bound, with one neighbor at either end");
     rhino_widget_stroke_ends ends;
     rhino_widget_stroke_cap cap;
-    metal_wrap_mode_code across;
+    shading_texture_wrap across;
     vector_paint_kind gradient;
 };
 

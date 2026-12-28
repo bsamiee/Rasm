@@ -69,7 +69,7 @@ public final class MaterialViewport: Sendable {
         let shapes: [MaterialScene.Shape]
         let programs: [MaterialProgram]
         let framing: Framing
-        let focus: Lens_focus
+        let focus: imaging_lens_focus
         let studio: Studio?
         let width: Int
         let height: Int
@@ -94,7 +94,7 @@ public final class MaterialViewport: Sendable {
     // --- [DRAWING]
 
     @concurrent public func draw(
-        _ shapes: @Sendable @autoclosure () async throws(RenderingError) -> [MaterialScene.Shape], _ framing: Framing = .views([.face]), through focus: Lens_focus = Lens_focus(),
+        _ shapes: @Sendable @autoclosure () async throws(RenderingError) -> [MaterialScene.Shape], _ framing: Framing = .views([.face]), through focus: imaging_lens_focus = imaging_lens_focus(),
         by studio: Studio? = nil, width: Int, height: Int, quality: Quality = Quality(), isIdentified: Bool = false, after previous: @Sendable @autoclosure () -> Picture? = nil, show: @Sendable (Picture) async -> Void
     ) async throws(RenderingError) {
         try await turns.withLock { () async throws(RenderingError) in

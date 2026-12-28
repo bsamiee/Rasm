@@ -6,12 +6,12 @@ public import SwiftUI
 
 // --- [OPENING]
 
-extension Lens_pupil {
+extension imaging_lens_pupil {
     public init(
         blades: Int, rotation: Angle = .zero, roundness: Float = 0.35, obstruction: Float = 0, squeeze: Float = 1, skew: Angle = .zero, play: Float = 0, seed: UInt32 = 0, axialColor: Float = 0,
         spherical: Float = 0, coma: Float = 0, astigmatism: Float = 0, barrel: Float = 0, swirl: Angle = .zero
     ) {
-        let iris = metal_iris_parameters(
+        let iris = imaging_iris(
             blades: Int32(clamping: blades), rotation: Float(rotation.radians), roundness: roundness, obstruction: obstruction, squeeze: squeeze, circumradius: 0, skew: Float(skew.radians),
             play: play, seed: seed)
         self.init(iris: iris, axial_color: axialColor, spherical: spherical, coma: coma, astigmatism: astigmatism, barrel: barrel, barrel_radius: 1, swirl: Float(swirl.radians))
@@ -26,7 +26,7 @@ extension Lens_pupil {
 
 // --- [FOCUS]
 
-extension Lens_focus: @retroactive Animatable {
+extension imaging_lens_focus: @retroactive Animatable {
     public var animatableData: AnimatableValues<Float, Float, Float, Float, Float, Float, Float> {
         get { AnimatableValues(log2(focal_length), log2(f_number), sensor_height, 1 / distance, tilt.x, tilt.y, curvature) }
         set {
@@ -36,6 +36,6 @@ extension Lens_focus: @retroactive Animatable {
     }
 }
 
-extension Lens {
-    internal func stopped(over size: CGSize, pixelLength: CGFloat) -> Self { lens_stopped(self, UInt32(max(1, size.width / pixelLength)), UInt32(max(1, size.height / pixelLength))) }
+extension imaging_lens {
+    internal func stopped(over size: CGSize, pixelLength: CGFloat) -> Self { imaging_lens_stopped(self, UInt32(max(1, size.width / pixelLength)), UInt32(max(1, size.height / pixelLength))) }
 }

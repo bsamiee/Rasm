@@ -44,7 +44,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
 [[kernel]] void effect_ribbons_step(device effect_ribbon_station* const history [[buffer(0)]],
     constant uint4& head [[buffer(1)]],
     constant effect_ribbon_flight& flight [[buffer(2)]],
-    constant metal_scatter_parameters& starts [[buffer(3)]],
+    constant shading_scatter_settings& starts [[buffer(3)]],
     const device uchar* const fields [[buffer(4)]],
     constant float2& span [[buffer(5)]],
     const metal::texture3d<float> flow [[texture(0)]],
@@ -147,7 +147,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     const float shade = 1.0F - float(age) / float(length - 1U);
     const float thin = 1.0F - look.taper * (1.0F - shade);
     const float left = look.fading > 0.0F ? metal::powr(metal::saturate(station.left), look.fading) : 1.0F;
-    const auto scaled = [&] { return Value_colors{look.speeds, metal_table_texture{}, {{knots, look.knots, 0U}, look.blend, field_measure_value}}.at(station.speed); };
+    const auto scaled = [&] { return Value_colors{look.speeds, shading_texture_table{}, {{knots, look.knots, 0U}, look.blend, field_measure_value}}.at(station.speed); };
     const float4 along = metal::mix(float4(look.tip), float4(look.root), shade);
     const float4 ink = look.knots != 0U ? scaled() * along : along;
     const half4 color = half4(premultiply(float4(ink.rgb * metal::abs(own.w), ink.a), thin * thin * left));

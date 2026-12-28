@@ -1,1 +1,1 @@
-{ "Gamut_compression_parameters": { "standard": { "title": "ACES reference", "source": "ACES Reference Gamut Compression 1.3, limits 1.147, 1.264 and 1.312 brought to the edge", "threshold": [0.815, 0.803, 0.88], "scale": [0.3273019, 0.28593802, 0.14682145], "power": 1.2 } } }
+{ "imaging_gamut_compression": { "standard": { "title": "ACES reference", "source": "ACES Reference Gamut Compression 1.3, limits 1.147, 1.264 and 1.312 brought to the edge", "threshold": [0.815, 0.803, 0.88], "scale": [0.3273019, 0.28593802, 0.14682145], "power": 1.2 } } }

@@ -22,14 +22,14 @@ namespace graphics::materials {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Plane {
-    Plane(const Library& library, id<MTLTexture> into, std::span<const material_lane> held, std::optional<const Viewing_lamp&> lamp = std::nullopt);
+    Plane(const Library& library, id<MTLTexture> into, std::span<const material_lane> held, std::optional<const shading_viewing_lamp&> lamp = std::nullopt);
 
     static auto of(const Library& library, const material_plane& stated) -> Plane;
 
     id<MTLTexture> texture;
-    Delivery_lanes lanes{};
+    material_delivery_lanes lanes{};
 
-    auto channels() const -> std::span<const Delivery_lane> { return std::span{lanes.each}.first(lanes.count); }
+    auto channels() const -> std::span<const material_delivery_lane> { return std::span{lanes.each}.first(lanes.count); }
 
     auto rows() const -> std::uint64_t;
 

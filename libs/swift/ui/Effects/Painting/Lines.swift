@@ -47,7 +47,7 @@ internal import simd
 
 @DefaultedCodable @MemberwiseInit(.public) public struct RowGuides: Equatable, Sendable {
     public var pictures: [imaging_guide: FieldPicture] = [:]
-    public var motion: motion_field = motion_field()
+    public var motion: shading_motion_field = shading_motion_field()
     public var clock: SimulationClock = SimulationClock(stepsPerSecond: 24)
 
     internal var drivers: EffectDriver { pictures.values.drivers.union(pictures[.motion] == nil ? [] : .clock) }
@@ -82,13 +82,13 @@ internal import simd
         public var area: FieldPicture? = nil
     }
 
-    public var layers: [Hatch_layer]
+    public var layers: [imaging_hatch_layer]
     public var ink: EffectColor = .black
     public var paper: EffectColor = .white
     public var course: imaging_course = .form()
     public var guides: RowGuides = RowGuides()
     public var grounds: [Ground] = []
-    public var relief: Hatch_relief = hatch_relief_height
+    public var relief: imaging_hatch_relief = imaging_hatch_relief_height
     public var map: FieldPicture? = nil
     public var bend: Float = 0
     public var toning: Float = 0
@@ -106,7 +106,7 @@ internal import simd
         return (course.following == 0 || layers.isEmpty) && guides.pictures.isEmpty && grounds.isEmpty && isEven
     }
 
-    private var failure: RenderingError? { layers.count > Int(hatch_most_layers) ? .unmet(.capacity(layers.count, limit: Int(hatch_most_layers))) : isStraight ? nil : .textureInputs }
+    private var failure: RenderingError? { layers.count > Int(imaging_hatch_most_layers) ? .unmet(.capacity(layers.count, limit: Int(imaging_hatch_most_layers))) : isStraight ? nil : .textureInputs }
 
     private func record(scale: Float = 1, ink: SIMD4<Float> = .zero, paper: SIMD4<Float> = .zero, weights: SIMD3<Float> = .zero) -> ImagingLayout.Hatching {
         ImagingLayout.Hatching(
@@ -148,13 +148,13 @@ internal import simd
 
 extension HatchedLines {
     public static func engraving(spacing: Float, ink: EffectColor = .black, paper: EffectColor = .white) -> Self {
-        Self(layers: [Hatch_layer.engraved, .engravedCrossing].map { layer in layer.spaced(spacing) }, ink: ink, paper: paper, course: .form(following: 0))
+        Self(layers: [imaging_hatch_layer.engraved, .engravedCrossing].map { layer in layer.spaced(spacing) }, ink: ink, paper: paper, course: .form(following: 0))
     }
 }
 
 extension imaging_guide: @retroactive CodingKeyRepresentable {}
 
-extension Hatch_layer {
+extension imaging_hatch_layer {
     fileprivate func spaced(_ spacing: Float) -> Self {
         var layer = self
         layer.spacing = spacing

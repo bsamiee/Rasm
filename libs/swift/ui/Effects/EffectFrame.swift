@@ -59,12 +59,12 @@ extension EffectFrame {
 
     public var pixels: SIMD2<Int> { texels(bounds.width, bounds.height) }
 
-    public var part: (origin: metal_grid_origin, whole: metal_grid_origin)? {
+    public var part: (origin: shading_kernel_origin, whole: shading_kernel_origin)? {
         let drawn = canvas ?? bounds
         let (first, shown, whole) = (texels(drawn.minX - bounds.minX, drawn.minY - bounds.minY), texels(drawn.width, drawn.height), pixels)
         let end: SIMD2<Int> = first &+ shown
         let lies = first.min() >= 0 && all(end .<= whole)
-        return lies && shown != whole ? (metal_grid_origin(first), metal_grid_origin(whole)) : nil
+        return lies && shown != whole ? (shading_kernel_origin(first), shading_kernel_origin(whole)) : nil
     }
 
     internal var layer: MTLRegion? {
@@ -120,7 +120,7 @@ extension EffectTextures {
         let light = try source.map { _ throws(RenderingError) in try working(in: encoding, of: frame, into: &graph).picture }
         let picture = try graph.effectTexture(like: destination, format: .rgba16Float, label: label, usage: [.shaderRead, .shaderWrite, .renderTarget])
         try draw(light, picture, &graph)
-        try present(picture, as: metal_pixel_encoding(encoding: encoding, alpha: .premultiplied), in: frame, into: &graph)
+        try present(picture, as: shading_color_pixel(encoding: encoding, alpha: .premultiplied), in: frame, into: &graph)
     }
 }
 
@@ -146,7 +146,7 @@ extension PassGraph {
     }
 
     mutating func transferEffect(_ source: any MTLTexture, into destination: any MTLTexture, context: EffectContext) throws(RenderingError) {
-        let encoding = metal_pixel_encoding(space: context.destination)
+        let encoding = shading_color_pixel(space: context.destination)
         let color = source.pixelFormat == destination.pixelFormat ? nil : ImagePresentation.ColorMapping(from: encoding, to: encoding)
         let overlaps = source !== destination && StorageIdentity.overlaps(source, destination)
         let intermediate = try overlaps ? effectTexture(like: source, label: "Effects.Transfer") : nil

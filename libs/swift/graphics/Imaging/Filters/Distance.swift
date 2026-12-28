@@ -7,14 +7,14 @@ internal import ShadingLayout
 
 extension imaging_distance_transform {
     public init(
-        threshold: Float = 0, first: UInt32, second: UInt32 = 0, complement: Bool = false, antialiased isAntialiased: Bool = false, over domain: Relief_domain = .init(texelSize: SIMD2(1, 1))
+        threshold: Float = 0, first: UInt32, second: UInt32 = 0, complement: Bool = false, antialiased isAntialiased: Bool = false, over domain: imaging_relief_domain = .init(texelSize: SIMD2(1, 1))
     ) {
         self.init(
             threshold: threshold, first: first, second: second, complement: complement ? 1 : 0, across: domain.across, down: domain.down, texel_size: domain.texel_size,
             antialiased: isAntialiased ? 1 : 0, continuations: 0)
     }
 
-    public static func edge(of channel: UInt32, above threshold: Float = 0.5, antialiased isAntialiased: Bool = true, over domain: Relief_domain = .init(texelSize: SIMD2(1, 1))) -> Self {
+    public static func edge(of channel: UInt32, above threshold: Float = 0.5, antialiased isAntialiased: Bool = true, over domain: imaging_relief_domain = .init(texelSize: SIMD2(1, 1))) -> Self {
         Self(threshold: threshold, first: 1 << channel, second: 1 << channel, complement: true, antialiased: isAntialiased, over: domain)
     }
 

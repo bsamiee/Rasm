@@ -19,13 +19,13 @@ namespace {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Page_texel {
-    Material_page page;
+    material_page page;
     uint2 local;
     uint2 stored;
     float2 at;
 
-    static auto under(const device Material_page* const pages, const uint2 pixel) -> Page_texel {
-        const Material_page page = pages[pixel.y / material_page_slot];
+    static auto under(const device material_page* const pages, const uint2 pixel) -> Page_texel {
+        const material_page page = pages[pixel.y / material_page_slot];
         const uint2 local(pixel.x, pixel.y % material_page_slot);
         return {page, local, unpacked_texel(page.corner) + local, (float2(int2(page.x, page.y) + int2(local)) + 0.5F) * float2(page.texel)};
     }
@@ -40,9 +40,9 @@ struct Seen_point {
 
     static auto of(const metal::texture2d<float, metal::access::read> places,
         const metal::texture2d<uint, metal::access::read> slots,
-        const constant Material_batch& batch,
+        const constant material_sampling_batch& batch,
         const device material_sampled_object* const objects,
-        constant Material_pages& table,
+        constant material_pages& table,
         const uint2 pixel) -> Seen_point {
         const float4 place = places.read(pixel);
         const auto named = [&] {
@@ -60,7 +60,7 @@ struct Seen_point {
         return present(place) && place.w > 0.0F ? shown() : Seen_point{float3(0.0F), uint(material_object_absent), 0U};
     }
 
-    auto spread(const metal::texture2d<float, metal::access::read> steps, constant Material_pages& table, const uint2 pixel, const float spacing) const -> Surface_location {
+    auto spread(const metal::texture2d<float, metal::access::read> steps, constant material_pages& table, const uint2 pixel, const float spacing) const -> Surface_location {
         const float4 step = steps.read(pixel);
         const float4 moved = present(step) ? spacing * step : float4(0.0F);
         const metal::float2x2 sides(rotated(back_of(table), float3(moved.xy, 0.0F)).xy, rotated(back_of(table), float3(moved.zw, 0.0F)).xy);
@@ -69,22 +69,22 @@ struct Seen_point {
     }
 
 private:
-    static auto back_of(constant Material_pages& table) -> float4 { return float4(table.turn) * float4(-1.0F, -1.0F, -1.0F, 1.0F); }
+    static auto back_of(constant material_pages& table) -> float4 { return float4(table.turn) * float4(-1.0F, -1.0F, -1.0F, 1.0F); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto page_key(constant Material_pages& table, const uint object, const Surface_location over) -> uint {
+auto page_key(constant material_pages& table, const uint object, const Surface_location over) -> uint {
     const Prepared_pages pages{table, nullptr, nullptr, object};
     const uint level = uint(pages.held_level(pages.level_of(metal::float2x2(over.dx.xy, over.dy.xy))));
-    const Material_level held = table.level[level];
+    const material_level held = table.level[level];
     const float2 page = metal::floor(pages.wrapped(over.point.xy) / (float2(held.texel) * float(material_page_side)));
     const uint2 within = uint2(metal::clamp(page, 0.0F, float2(held.pages.x, held.pages.y) - 1.0F));
     return object * table.count + held.before + within.y * held.pages.x + within.x + 1U;
 }
 
 auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
-    const uint first = mixed_word(key);
+    const uint first = shading_mixed_word(key);
     fold(
         Steps<material_page_probes>(),
         false,
@@ -105,11 +105,11 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
 [[kernel]] void material_points_counted(const metal::texture2d<float, metal::access::read> places [[texture(0)]],
     const metal::texture2d<float, metal::access::read> steps [[texture(1)]],
     const metal::texture2d<uint, metal::access::read> slots [[texture(2)]],
-    constant Material_batch& batch [[buffer(0)]],
+    constant material_sampling_batch& batch [[buffer(0)]],
     const device material_sampled_object* objects [[buffer(1)]],
     device metal::atomic_uint* counts [[buffer(2)]],
     device metal::atomic_uint* keys [[buffer(3)]],
-    constant Material_pages& table [[buffer(material_pages_buffer)]]) {
+    constant material_pages& table [[buffer(material_pages_buffer)]]) {
     const uint2 pixel = grid_position();
     const Seen_point point = Seen_point::of(places, slots, batch, objects, table, pixel);
     const uint key = point.seen() ? page_key(table, point.entry, point.spread(steps, table, pixel, batch.spacing)) : 0U;
@@ -120,11 +120,11 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
 
 [[kernel]] void material_points_gathered(const metal::texture2d<float, metal::access::read> places [[texture(0)]],
     const metal::texture2d<uint, metal::access::read> slots [[texture(2)]],
-    constant Material_batch& batch [[buffer(0)]],
+    constant material_sampling_batch& batch [[buffer(0)]],
     const device material_sampled_object* objects [[buffer(1)]],
     device metal::atomic_uint* starts [[buffer(2)]],
     device uint* targets [[buffer(3)]],
-    constant Material_pages& table [[buffer(material_pages_buffer)]]) {
+    constant material_pages& table [[buffer(material_pages_buffer)]]) {
     const uint2 pixel = grid_position();
     const Seen_point point = Seen_point::of(places, slots, batch, objects, table, pixel);
     const bool seen = point.seen();
@@ -137,12 +137,12 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
 [[kernel]] void material_points_listed(const metal::texture2d<float, metal::access::read> places [[texture(0)]],
     const metal::texture2d<float, metal::access::read> steps [[texture(1)]],
     const metal::texture2d<uint, metal::access::read> slots [[texture(2)]],
-    constant Material_batch& batch [[buffer(0)]],
+    constant material_sampling_batch& batch [[buffer(0)]],
     const device uint* targets [[buffer(1)]],
-    constant Material_region& region [[buffer(2)]],
+    constant material_region& region [[buffer(2)]],
     const device material_sampled_object* objects [[buffer(3)]],
-    device Material_point* points [[buffer(material_points_buffer)]],
-    constant Material_pages& table [[buffer(material_pages_buffer)]]) {
+    device material_point* points [[buffer(material_points_buffer)]],
+    constant material_pages& table [[buffer(material_pages_buffer)]]) {
     const uint index = Bake_pixel{region}.index;
     const uint target = targets[batch.first + index];
     const uint2 pixel = unpacked_texel(target);
@@ -152,11 +152,11 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
 
 // --- [MEAN]
 
-[[kernel]] void material_joined(constant Material_batch& batch [[buffer(0)]],
+[[kernel]] void material_joined(constant material_sampling_batch& batch [[buffer(0)]],
     device material_texel* joined [[buffer(1)]],
     const device Surface_state* state [[buffer(3)]],
     const device material_texel* texels [[buffer(4)]],
-    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]]) {
+    const device material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]]) {
     const uint group = grid_index().x;
     const uint first = group * material_points_together;
     const auto texel_at = [&](const uint at) __attribute__((always_inline)) -> material_texel { return material_has_points() ? texel_of(state[at], points[at].coverage) : texels[at]; };
@@ -169,12 +169,12 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
 
 // --- [HEIGHTS]
 
-[[kernel]] void material_pages_listed(constant Material_batch& batch [[buffer(0)]],
-    const device Material_page* pages [[buffer(1)]],
-    constant Material_region& region [[buffer(2)]],
+[[kernel]] void material_pages_listed(constant material_sampling_batch& batch [[buffer(0)]],
+    const device material_page* pages [[buffer(1)]],
+    constant material_region& region [[buffer(2)]],
     const device material_sampled_object* objects [[buffer(3)]],
-    device Material_point* points [[buffer(material_points_buffer)]],
-    constant Material_pages& table [[buffer(material_pages_buffer)]]) {
+    device material_point* points [[buffer(material_points_buffer)]],
+    constant material_pages& table [[buffer(material_pages_buffer)]]) {
     const uint index = Bake_pixel{region}.index;
     const uint entry = batch.first + index;
     const Page_texel own = Page_texel::under(pages, uint2(entry % material_page_slot, entry / material_page_slot));
@@ -184,9 +184,9 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
 }
 
 [[kernel]] void material_pages_raised(const metal::texture2d<float, metal::access::write> heights [[texture(0)]],
-    constant Material_region& region [[buffer(2)]],
+    constant material_region& region [[buffer(2)]],
     const device Surface_state* state [[buffer(3)]],
-    const device Material_point* points [[buffer(material_points_buffer)]]) {
+    const device material_point* points [[buffer(material_points_buffer)]]) {
     const uint index = Bake_pixel{region}.index;
     const Dual<2> coat = state[index].coat;
     heights.write(float4(coat.value), unpacked_texel(points[index].target));
@@ -196,10 +196,10 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
 
 [[kernel]] void material_pages_opened(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
-    constant Relief_sky_view& settings [[buffer(0)]],
-    const device Material_page* pages [[buffer(1)]],
-    constant Material_pages& table [[buffer(material_pages_buffer)]],
-    const device Material_listed* listed [[buffer(material_listed_buffer)]],
+    constant imaging_relief_sky_view& settings [[buffer(0)]],
+    const device material_page* pages [[buffer(1)]],
+    constant material_pages& table [[buffer(material_pages_buffer)]],
+    const device material_listed* listed [[buffer(material_listed_buffer)]],
     const device uint* slots [[buffer(material_slots_buffer)]]) {
     const Page_texel own = Page_texel::under(pages, grid_position());
     const Prepared_pages prepared{table, listed, slots, own.page.object};
@@ -216,10 +216,10 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
 
 [[kernel]] void material_pages_curved(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> heights [[texture(1)]],
-    constant Relief_curvature& settings [[buffer(0)]],
-    const device Material_page* pages [[buffer(1)]],
-    constant Material_pages& table [[buffer(material_pages_buffer)]],
-    const device Material_listed* listed [[buffer(material_listed_buffer)]],
+    constant imaging_relief_curvature& settings [[buffer(0)]],
+    const device material_page* pages [[buffer(1)]],
+    constant material_pages& table [[buffer(material_pages_buffer)]],
+    const device material_listed* listed [[buffer(material_listed_buffer)]],
     const device uint* slots [[buffer(material_slots_buffer)]]) {
     const Page_texel own = Page_texel::under(pages, grid_position());
     const Prepared_pages prepared{table, listed, slots, own.page.object};

@@ -9,7 +9,7 @@ public struct MotionLayer: Sendable {
     public var picture: any MTLTexture
     public var record: imaging_motion_layer
 
-    public init(_ picture: any MTLTexture, field: motion_field, corner: SIMD2<Float> = .zero, extent: SIMD2<Float> = .one, share: Float = 1, join: imaging_motion_join = .over) {
+    public init(_ picture: any MTLTexture, field: shading_motion_field, corner: SIMD2<Float> = .zero, extent: SIMD2<Float> = .one, share: Float = 1, join: imaging_motion_join = .over) {
         self.picture = picture
         record = imaging_motion_layer(field: field, corner: corner, extent: extent, share: share, join: join)
     }

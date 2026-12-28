@@ -71,14 +71,14 @@ auto read_along(const Resized_axis& axis, std::uint32_t pixels) -> std::array<st
     const auto low = std::floor((static_cast<double>(first) + 0.5) * breadth - reach);
     const auto high = std::floor((static_cast<double>(first) + pixels - 0.5) * breadth + reach) + 1.0;
     const auto most = static_cast<double>(axis.texels);
-    const bool turns_over = (axis.beyond == metal_wrap_mode_code_periodic || axis.beyond == metal_wrap_mode_code_mirror) && (low < 0.0 || high > most);
+    const bool turns_over = (axis.beyond == shading_texture_wrap_periodic || axis.beyond == shading_texture_wrap_mirror) && (low < 0.0 || high > most);
     const auto start = turns_over ? 0.0 : std::clamp(low, 0.0, most - 1.0);
     const auto end = turns_over ? most : std::clamp(high, start + 1.0, most);
     return {axis.first + static_cast<std::int32_t>(start), axis.first + static_cast<std::int32_t>(end)};
 }
 
 auto planned(const imaging_resizing& resizing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    constexpr double longest = pixel_maximum_texture_side;
+    constexpr double longest = imaging_pixel_maximum_texture_side;
     constexpr double farthest = std::numeric_limits<std::int32_t>::max();
     const auto region = region_of(resizing.region, resizing.columns, resizing.rows);
     const auto shaped = [&](const imaging_resampling& shape) {
@@ -136,7 +136,7 @@ auto resized(Plan& plan, Resource picture, const imaging_resizing& resizing, con
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_resizing_source(const imaging_resizing* resizing, std::uint32_t width, std::uint32_t height) noexcept -> Sample_region {
+extern "C" auto imaging_resizing_source(const imaging_resizing* resizing, std::uint32_t width, std::uint32_t height) noexcept -> shading_sample_region {
     const auto part = plane(scheduling_format_any, width, height);
     const auto across = axis_of(*resizing, part, 0U);
     const auto down = axis_of(*resizing, part, 1U);

@@ -36,7 +36,7 @@ constexpr std::array<std::int64_t, 2> partings{0, 1};
 constexpr std::array<std::int64_t, 2> contents{0, 1};
 constexpr std::array<std::int64_t, 2> palettes{8, 32};
 constexpr std::array<std::int64_t, 2> margins{0, 5};
-constexpr Light_weights even_light{.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}};
+constexpr imaging_light_weights even_light{.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ auto folds(std::uint32_t x, std::uint32_t y) -> Texel {
 }
 
 struct Reading {
-    Imaging_measured pixels;
+    imaging_measured pixels;
     imaging_scope_view view;
     imaging_palette palette;
     imaging_tiles tiles;
@@ -57,7 +57,7 @@ struct Reading {
             .pixels = {
                 .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light},
                 .ranged = imaging_measure_light,
-                .alpha = metal_pixel_alpha_straight,
+                .alpha = shading_color_alpha_straight,
                 .light = even_light
             }
         });
@@ -114,10 +114,10 @@ auto measured(const benchmark::State&) -> Work {
         .expected =
             [](std::span<const Texel> texels) static {
                 const auto near = [](_Float16 found, float stated) static { return std::abs(float{found} - stated) < 1.0e-3F; };
-                return near(texels[measured_column_mean].lanes[0], 0.5F) && near(texels[measured_column_deviation].lanes[0], 0.25F) && near(texels[measured_column_least].lanes[0], 0.25F)
-                       && near(texels[measured_column_greatest].lanes[0], 0.75F);
+                return near(texels[imaging_measured_column_mean].lanes[0], 0.5F) && near(texels[imaging_measured_column_deviation].lanes[0], 0.25F) && near(texels[imaging_measured_column_least].lanes[0], 0.25F)
+                       && near(texels[imaging_measured_column_greatest].lanes[0], 0.75F);
             },
-        .size = Extent{.width = measured_columns, .height = 1U}
+        .size = Extent{.width = imaging_measured_columns, .height = 1U}
     };
 }
 
@@ -125,7 +125,7 @@ auto clustered(const benchmark::State& state) -> Work {
     const auto extent = extent_of(state);
     const auto count = static_cast<std::uint32_t>(state.range(2));
     const auto reading = Reading::of();
-    reading->palette = {.count = count, .turns = 16U, .perceived = 0U, .gamut = rec709_gamut};
+    reading->palette = {.count = count, .turns = 16U, .perceived = 0U, .gamut = shading_rec709_gamut};
     reading->asked.palette = &reading->palette;
     return {
         .plan = planned(reading),
@@ -178,7 +178,7 @@ auto between(const benchmark::State& state) -> Work {
     auto flow = imaging_flow_footage;
     flow.halvings = static_cast<std::uint32_t>(state.range(2));
     return {
-        .plan = {imaging_frame_between_plan, Imaging_frame_between{.flow = flow, .forward = {}, .backward = {}, .interval = 1.0F / 24.0F, .moment = 0.4F}},
+        .plan = {imaging_frame_between_plan, imaging_frame_between{.flow = flow, .forward = {}, .backward = {}, .interval = 1.0F / 24.0F, .moment = 0.4F}},
         .given = {{.role = imaging_flow_role_first, .content = folds}, {.role = imaging_flow_role_second, .content = [](std::uint32_t x, std::uint32_t y) static { return folds(x + 9U, y); }}},
         .wanted = imaging_flow_role_picture,
         .expected = varied
@@ -199,7 +199,7 @@ auto followed(const benchmark::State& state) -> Work {
     std::vector<Given> given{{.role = std::uint32_t{imaging_stripes_role_guides} + imaging_guide_form, .content = form}};
     given.resize(1UZ + static_cast<std::size_t>(state.range(2)), {.role = std::uint32_t{imaging_stripes_role_guides} + imaging_guide_outlines, .content = outlines});
     return {
-        .plan = {imaging_stripes_plan, Stripes{.spacing = 4.0F, .pitch = 1.0F, .stagger = 0.5F, .middle = 0.5F, .reach = 4.0F, .ground = 0.5F, .course = {.hand = 0.4F, .following = 1.0F}}},
+        .plan = {imaging_stripes_plan, imaging_stripes{.spacing = 4.0F, .pitch = 1.0F, .stagger = 0.5F, .middle = 0.5F, .reach = 4.0F, .ground = 0.5F, .course = {.hand = 0.4F, .following = 1.0F}}},
         .given = std::move(given),
         .wanted = imaging_stripes_role_stripes,
         .expected = varied

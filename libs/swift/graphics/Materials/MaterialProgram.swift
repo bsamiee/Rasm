@@ -21,8 +21,8 @@ public import VectorLayout
         public var charts: (any MTLTexture)? = nil
         public var slots: (any MTLTexture)? = nil
         public var continuations: [imaging_continuation] = []
-        public var across: metal_wrap_mode_code = .clamp
-        public var down: metal_wrap_mode_code = .clamp
+        public var across: shading_texture_wrap = .clamp
+        public var down: shading_texture_wrap = .clamp
         public var overlap: Float = 0
         public var feather: Float = 0
         public var stretch: Float = 1
@@ -77,7 +77,7 @@ public import VectorLayout
         public enum Source: Equatable, Sendable { case mask(Mask), drawing(Drawing) }
 
         @Init(label: "_") public var source: Source
-        public var stock: Region_stock = Region_stock()
+        public var stock: imaging_region_stock = imaging_region_stock()
 
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_outline {
             var outline = unsafe material_outline()
@@ -101,8 +101,8 @@ public import VectorLayout
     @MemberwiseInit(.public) public struct Environment: @unsafe LibraryRecord, Sendable {
         public var supplies: [Supply] = []
         public var cycles: UInt32? = nil
-        public var exposure: Relief_sky_view? = nil
-        public var weathering: Relief_erosion? = nil
+        public var exposure: imaging_relief_sky_view? = nil
+        public var weathering: imaging_relief_erosion? = nil
         public var wash: material_wash? = nil
         public var grouping: material_grouping? = nil
         public var outline: Outline? = nil

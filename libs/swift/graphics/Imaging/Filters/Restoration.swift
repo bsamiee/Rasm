@@ -10,7 +10,7 @@ public import ShadingLayout
 extension imaging_noise {
     public static let standard = Self(luminance: 1, chroma: 1)
 
-    public init(luminance: Float, chroma: Float, levels: UInt32 = 5, profile: Noise_profile? = nil, smoothShare: Float = 0.1, clipping: Float = 0.95) {
+    public init(luminance: Float, chroma: Float, levels: UInt32 = 5, profile: imaging_noise_profile? = nil, smoothShare: Float = 0.1, clipping: Float = 0.95) {
         self.init(
             reduction: .init(noise: profile ?? .init(), measured: profile == nil ? 1 : 0, luminance: luminance, chroma: chroma), measurement: .init(share: smoothShare, clipping: clipping),
             levels: levels)
@@ -35,7 +35,7 @@ extension imaging_deconvolution {
     public static let standard = Self(noise: 0.003)
 
     public init(
-        noise: Float, smoothness: Float = 10, overshoot: Float = 0.5, clipping: Float = .infinity, rounds: UInt32 = 4, border: metal_wrap_mode_code = .clamp, shake: SIMD2<Float> = .zero, turn: Float = 0,
+        noise: Float, smoothness: Float = 10, overshoot: Float = 0.5, clipping: Float = .infinity, rounds: UInt32 = 4, border: shading_texture_wrap = .clamp, shake: SIMD2<Float> = .zero, turn: Float = 0,
         corners: Float = 0, areas: SIMD2<UInt32> = .zero
     ) {
         self.init(
@@ -67,14 +67,14 @@ extension imaging_guided_filter {
     }
 }
 
-extension Fringe_removal {
+extension imaging_fringe_removal {
     public func plan(of picture: any MTLTexture, into restored: any MTLTexture) -> Pass.Plan {
         Pass.Plan(
             unsafe imaging_fringe_removal_plan, self, reading: [imaging_restoration_role.picture: .texture(picture)], writing: [.restored: .texture(restored)], library: .imaging)
     }
 }
 
-extension Flicker_removal {
+extension imaging_flicker_removal {
     public init(amount: Float, limit: Float = 1) { self.init(amount: amount, limit: limit, origin: .init(), whole: .init()) }
 
     public func plan(of picture: any MTLTexture, levels: any MTLTexture, steady: any MTLTexture, into restored: any MTLTexture) -> Pass.Plan {
@@ -83,7 +83,7 @@ extension Flicker_removal {
     }
 }
 
-extension Antialias {
+extension imaging_antialias {
     public func plan(of picture: any MTLTexture, keeping kept: (any MTLTexture)? = nil, into smooth: any MTLTexture) -> Pass.Plan {
         let reading: [imaging_antialiasing_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .kept: kept.map { .texture($0) }]
         return Pass.Plan(unsafe imaging_antialiasing_plan, self, reading: reading, writing: [.smooth: .texture(smooth)], library: .imaging)

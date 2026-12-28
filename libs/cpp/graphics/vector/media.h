@@ -78,7 +78,7 @@ typedef struct vector_page {
     packed_float3 down PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Distance down the page for a unit along each axis of that space");
     float unit PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Length on the page of a unit of the drawing, which places along a stroke are measured in");
     vector_page_space space MEANING("Where the page lies");
-    paper_tooth tooth MEANING("Height of its face, laid along the first of those ways");
+    shading_paper_tooth tooth MEANING("Height of its face, laid along the first of those ways");
 #ifdef __METAL_VERSION__
     auto at(const float3 point, const float3 right, const float3 below) const -> Page_place {
         const auto measured = [&](const float3 way) { return float2(metal::dot(float3(across), way), metal::dot(float3(down), way)); };
@@ -171,7 +171,7 @@ typedef struct vector_medium {
 } vector_medium;
 
 typedef struct vector_deposit_request {
-    metal_packed_float3x2 frame MEANING("Pixels to units of the drawing");
+    packed_float3x2 frame MEANING("Pixels to units of the drawing");
     packed_float4 color MEANING("Straight color of the pigment. Its opacity multiplies what the medium hides");
     float length PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Length of the stroke, whose end the pen lifts at");
     uint32_t stroke MEANING("Number of the stroke, which sets its grain apart from that of others");
@@ -179,7 +179,7 @@ typedef struct vector_deposit_request {
         MEANING("Rows of vector_pen_sample along the stroke, whose pressure, lean and speed the pen has at each place. Below 2 it keeps the pressure and lean of the coverage picture");
 } vector_deposit_request;
 
-static_assert(sizeof(vector_page) == 44U + sizeof(paper_tooth) && alignof(vector_page) == 4U && __builtin_offsetof(vector_page, unit) == 36U && __builtin_offsetof(vector_page, tooth) == 44U);
+static_assert(sizeof(vector_page) == 44U + sizeof(shading_paper_tooth) && alignof(vector_page) == 4U && __builtin_offsetof(vector_page, unit) == 36U && __builtin_offsetof(vector_page, tooth) == 44U);
 static_assert(sizeof(vector_medium) == 84U && alignof(vector_medium) == 4U);
 static_assert(__builtin_offsetof(vector_medium, grain_size) == 24U && __builtin_offsetof(vector_medium, pooling) == 56U && __builtin_offsetof(vector_medium, seed) == 80U);
 static_assert(sizeof(vector_deposit_request) == 52U && alignof(vector_deposit_request) == 4U);

@@ -11,7 +11,7 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @DefaultedCodable @MemberwiseInit(.public) public struct LayerMaterial: Equatable, Sendable {
-    public var surface: metal_surface_properties
+    public var surface: shading_surface_properties
     public var tile: Data = Data()
     public var color: EffectColor? = nil
     public var colorShare: Float = 1
@@ -21,10 +21,10 @@ internal import simd
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LayerMaterial {
-    public static func library(_ surface: metal_surface_properties, pointsPerMeter: CGFloat) -> Self { Self(surface: effect_layer_material(surface, Float(pointsPerMeter))) }
+    public static func library(_ surface: shading_surface_properties, pointsPerMeter: CGFloat) -> Self { Self(surface: effect_layer_material(surface, Float(pointsPerMeter))) }
 
     public static func glass(
-        _ substance: metal_dielectric = dielectric_n_bk7, roughness: Float = 0, passing color: SIMD3<Float> = .one, over depth: CGFloat = 8, dispersion: Float = 1, cloudiness: SIMD3<Float> = .zero
+        _ substance: shading_dielectric = dielectric_n_bk7, roughness: Float = 0, passing color: SIMD3<Float> = .one, over depth: CGFloat = 8, dispersion: Float = 1, cloudiness: SIMD3<Float> = .zero
     ) -> Self {
         let (index, inverseAbbe) = substance.index.indexAndInverseAbbe
         return dielectric(index: index, roughness: roughness) { surface in
@@ -35,13 +35,13 @@ extension LayerMaterial {
         }
     }
 
-    public static func metal(_ conductor: metal_conductor, roughness: Float = 0.2) -> Self {
+    public static func metal(_ conductor: shading_conductor, roughness: Float = 0.2) -> Self {
         let (head, edge) = (conductor.reflectance, conductor.edge)
         return metal(SIMD3(head.x, head.y, head.z), edge: SIMD3(edge.x, edge.y, edge.z), roughness: roughness)
     }
 
     public static func metal(_ reflectance: SIMD3<Float>, edge: SIMD3<Float> = .one, roughness: Float = 0.2) -> Self {
-        dielectric(index: metal_surface_properties_dielectric.ior, roughness: roughness) { surface in
+        dielectric(index: shading_surface_properties_dielectric.ior, roughness: roughness) { surface in
             surface.conductor = SIMD4(reflectance, 1)
             surface.edge = packed_float3(edge)
         }
@@ -49,8 +49,8 @@ extension LayerMaterial {
 
     public static func opaque(_ color: EffectColor, roughness: Float = 0.5, index: Float = 1.5) -> Self { dielectric(index: index, roughness: roughness).colored(color) }
 
-    private static func dielectric(index: Float, roughness: Float, _ change: (inout metal_surface_properties) -> Void = { _ in }) -> Self {
-        var surface = metal_surface_properties_dielectric
+    private static func dielectric(index: Float, roughness: Float, _ change: (inout shading_surface_properties) -> Void = { _ in }) -> Self {
+        var surface = shading_surface_properties_dielectric
         (surface.ior, surface.roughness) = (index, roughness)
         change(&surface)
         return Self(surface: surface)
@@ -84,11 +84,11 @@ extension LayerMaterial {
     }
 
     public func brushed(_ share: Float, turned angle: Angle = .zero) -> Self {
-        stating(\.anisotropy, surface_anisotropy_stretch(min(max(share, 0), 1)) * Angle(radians: 2 * angle.radians).direction)
+        stating(\.anisotropy, shading_surface_anisotropy_stretch(min(max(share, 0), 1)) * Angle(radians: 2 * angle.radians).direction)
     }
 
-    private func stating<Value>(_ member: WritableKeyPath<metal_surface_properties, Value>, _ value: Value) -> Self {
-        let first = MemoryLayout<metal_surface_properties>.place(of: member)
+    private func stating<Value>(_ member: WritableKeyPath<shading_surface_properties, Value>, _ value: Value) -> Self {
+        let first = MemoryLayout<shading_surface_properties>.place(of: member)
         var stated = self
         stated.surface[keyPath: member] = value
         stated.tile.leave(first..<(first + MemoryLayout<Value>.size))
@@ -101,19 +101,19 @@ extension LayerMaterial {
 }
 
 extension Data {
-    fileprivate var grid: metal_surface_tile? {
-        let size = MemoryLayout<metal_surface_tile>.size
-        let held: metal_surface_tile? = unsafe count < size ? nil : withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: metal_surface_tile.self) }
+    fileprivate var grid: shading_surface_tile? {
+        let size = MemoryLayout<shading_surface_tile>.size
+        let held: shading_surface_tile? = unsafe count < size ? nil : withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_surface_tile.self) }
         return held.flatMap { held in
             let lane = Double(MemoryLayout<UInt32>.size) + Double(MemoryLayout<Float16>.size) * Double(held.columns) * Double(held.rows)
-            let isWhole = min(held.columns, held.rows, held.lanes) > 0 && held.lanes <= metal_surface_tile_lanes && min(held.extent.x, held.extent.y) > 0
+            let isWhole = min(held.columns, held.rows, held.lanes) > 0 && held.lanes <= shading_surface_tile_lanes && min(held.extent.x, held.extent.y) > 0
             return isWhole && Double(size) + Double(held.lanes) * lane == Double(count) ? held : nil
         }
     }
 
     fileprivate mutating func leave(_ member: Range<Int>) {
-        let (size, stride) = (MemoryLayout<metal_surface_tile>.size, MemoryLayout<UInt32>.stride)
-        let unread = UInt32(MemoryLayout<metal_surface_properties>.place(of: \.reserved) / stride)
+        let (size, stride) = (MemoryLayout<shading_surface_tile>.size, MemoryLayout<UInt32>.stride)
+        let unread = UInt32(MemoryLayout<shading_surface_properties>.place(of: \.reserved) / stride)
         let numbers = Swift.stride(from: size, to: size + Int(grid?.lanes ?? 0) * stride, by: stride)
         unsafe withUnsafeMutableBytes { bytes in
             numbers.filter { place in unsafe member.contains(Int(bytes.loadUnaligned(fromByteOffset: place, as: UInt32.self)) * stride) }
@@ -122,7 +122,7 @@ extension Data {
     }
 }
 
-extension metal_refractive_index {
+extension shading_optical_index {
     internal func index(at wavelength: Float) -> Float {
         let squared = wavelength * wavelength
         let strengths = SIMD4(strengths.x, strengths.y, strengths.z, strengths.w)

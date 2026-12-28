@@ -14,7 +14,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_metal_leaf {
-    metal_conductor metal MEANING("Measured index and extinction of the metal by wavelength");
+    shading_conductor metal MEANING("Measured index and extinction of the metal by wavelength");
     material_tarnish tarnish MEANING("Film the metal grows in air");
     float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 10.0F, "Mean thickness of a leaf, 0 for none") USUAL(0.05F, 0.6F);
     material_units leaves MEANING("Part of each leaf the next ones leave bare, its breaks tearing the leaf along its laps");
@@ -73,10 +73,10 @@ inline auto material_metal_leaf::operator()(const Surface_state held) const -> S
         const Surface_state bright = held.with<&Surface_state::surface, &Surface_state::stock>(smooth, stock) >> material_alloy{.metal = metal} >> tarnish;
 
         const auto absorbed = [&](const Wavelengths at) { return metal::exp(-round_trip * thickness * layers.value * metal.extinction(at) / at.length); };
-        const float3 passed = metal::mix(observed(visible_light, illuminant_d65, absorbed).reflectance(), float3(1.0F), metal::powr(pinholes, layers.value));
+        const float3 passed = metal::mix(observed(shading_visible_light, illuminant_d65, absorbed).reflectance(), float3(1.0F), metal::powr(pinholes, layers.value));
         const float clear = metal::max3(passed.r, passed.g, passed.b);
         const float4 tint(safe_div(passed, float3(clear)), 1.0F);
-        const auto shown = with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::specular>(
+        const auto shown = with<&shading_surface_properties::base, &shading_surface_properties::conductor, &shading_surface_properties::specular>(
             held.surface, held.surface.base * tint, held.surface.conductor * tint, held.surface.specular * tint);
 
         const Dual<2> rise = (leaf.height + wrinkles.relief(straight_guide(stock, 0.0F, leaf.period)) + hand.rise + gauge) * kept;

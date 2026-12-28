@@ -51,7 +51,7 @@ inline auto material_acoustic_tile::operator()(const Surface_state held) const -
     const auto covered = [&] {
         const auto cover = fitting.stated() ? fitting.surface() : frame();
         const float3 tint = luminance > 0.0F ? safe_div(cover.base.rgb, float3(::luminance(cover.base.rgb)), float3(1.0F)) : cover.base.rgb;
-        const auto panel = with<&metal_surface_properties::emission>(cover, float4(tint, luminance));
+        const auto panel = with<&shading_surface_properties::emission>(cover, float4(tint, luminance));
         const bool bare = !fitting.stated() && !rail.stated();
         return tile
             .with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::soaked, &Surface_state::constituent>(

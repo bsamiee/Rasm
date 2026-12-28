@@ -144,7 +144,7 @@ public closed partial record Transfer : IConvertible<string> {
                 law = shading_transfer_law.logarithmic, logarithm = new LogCurve(10f, new(slope), Vector3.One, Vector3.One, Vector3.Zero).Parameters(),
             }));
 
-        private static (Func<float, float> Light, Func<float, float> Signal) Logarithmic(Log_curve_parameters curve) {
+        private static (Func<float, float> Light, Func<float, float> Signal) Logarithmic(shading_log_curve curve) {
             (float slope, float offset, float scale, float shift) = (curve.log2_slope.X, curve.log_side_offset.X, curve.linear_side_slope.X, curve.linear_side_offset.X);
             (float joint, float gain) = (curve.linear_side_break.X, curve.linear_slope.X);
             float Light(float signal) => (float.Exp2((signal - offset) / slope) - shift) / scale;
@@ -197,7 +197,7 @@ public closed partial record Transfer : IConvertible<string> {
 
     [Description("The signal as a kernel of the caller's own reads it, HLG over the luminance of these primaries")]
     public shading_transfer Parameters(Gamut working) {
-        Dynamic_range_parameters range = new() { white = (float)Luminance.White, peak = (float)Luminance.Peak };
+        shading_dynamic_range range = new() { white = (float)Luminance.White, peak = (float)Luminance.Peak };
         return this switch {
             Linear => default,
             Gamma gamma => new() { law = shading_transfer_law.power, exponent = new(gamma.Exponent), offset = new(gamma.Offset) },

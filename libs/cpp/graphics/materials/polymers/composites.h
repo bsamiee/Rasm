@@ -93,7 +93,7 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(form) material_composite {
     material_marks pinholes MEANING("Holes air left in that face, crowding at the corners between tows");
     material_packing air MEANING("Bubbles caught in the resin, seen through a clear face and opened by a cut");
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 2>;
+    auto spacings() const -> metal::array<shading_pattern_steps, 2>;
 #endif
     STAGE
 } material_composite;
@@ -181,7 +181,7 @@ struct Tow_lay {
     const float3 axis = safe_normalize(float3(way, metal::dot(way, lean) + standing));
     const float3 dyed = float3(color) * lognormal(shade * resolved, draw.y) * metal::exp(safe_div(sample.texture.tone, cover));
     const Cloth_sample laid = Cloth_sample::lying(fiber, dyed, axis, metal::normalize(float3(-lean, 1.0F)), 0.0F, 0.5F * fiber.roundness * fiber.roundness, sample.element);
-    const auto surface = with<&metal_surface_properties::opacity>(laid.lit(held.surface), 1.0F);
+    const auto surface = with<&shading_surface_properties::opacity>(laid.lit(held.surface), 1.0F);
     return {
         held.raised(rise + hidden(sample.texture.spread) + held.stock.hidden(tilt * tilt * cover, resolved))
             .with<&Surface_state::surface, &Surface_state::element>(surface, cover > 0.5F ? sample.element : held.element),
@@ -236,7 +236,7 @@ struct Tow_lay {
     const float seen = frequency_clamp(at.footprint() / cell);
     const float share = metal::min(2.0F * mean_sheets * wall / cell, 1.0F);
     const Dual<2> hollow = (1.0F - solid) * behind * seen + mean_reach * cell * (1.0F - share) * (1.0F - seen);
-    const auto paper = with<&metal_surface_properties::conductor>(dielectric_surface(float3(color), roughness), float4(float3(color), metalness));
+    const auto paper = with<&shading_surface_properties::conductor>(dielectric_surface(float3(color), roughness), float4(float3(color), metalness));
     const float bead = safe_div(solid.value - foil.value, solid.value) * seen;
     const auto walled = bead > 0.0F ? phase_mixed(paper, adhesive.surface(), bead) : paper;
     return held
@@ -247,11 +247,11 @@ struct Tow_lay {
 
 // --- [PLATE]
 
-inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 2> {
+inline auto material_composite::spacings() const -> metal::array<shading_pattern_steps, 2> {
     const float2 repeat = float2(cloth.ground.repeat()) * float2(cloth.warp.pitch, cloth.weft.pitch);
-    const Pattern_steps weave{float2(repeat.x, 0.0F), float2(0.0F, repeat.y), layup.laid(0U, layup.whole()).turn};
-    const Pattern_steps comb{float2(core.cell, 0.0F), core.cell * bearing(M_PI_F / 3.0F), 0.0F};
-    return {{layup.holds(material_ply_body_sheet) ? weave : Pattern_steps{}, layup.holds(material_ply_body_core) ? comb : Pattern_steps{}}};
+    const shading_pattern_steps weave{float2(repeat.x, 0.0F), float2(0.0F, repeat.y), layup.laid(0U, layup.whole()).turn};
+    const shading_pattern_steps comb{float2(core.cell, 0.0F), core.cell * bearing(M_PI_F / 3.0F), 0.0F};
+    return {{layup.holds(material_ply_body_sheet) ? weave : shading_pattern_steps{}, layup.holds(material_ply_body_core) ? comb : shading_pattern_steps{}}};
 }
 
 [[gnu::always_inline]] inline auto material_composite::operator()(const Surface_state whole) const -> Surface_state {
@@ -278,13 +278,13 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
 
     // --- [FIBERS]
 
-    const auto soaked = [&](const metal_surface_properties dry, const material_fiber fiber, const float load, const float polish) __attribute__((always_inline)) {
+    const auto soaked = [&](const shading_surface_properties dry, const material_fiber fiber, const float load, const float polish) __attribute__((always_inline)) {
         const auto turned = [&](const float outside) {
             const float ratio = fiber.ior / outside;
             return 8.0F * M_1_PI_F * load / fiber.diameter * mean_dielectric_fresnel(metal::max(ratio, 1.0F / ratio));
         };
         const Pigment wet{Pigment::from(Band_spectrum::reflecting(dry.base.rgb, dry.metamerism)).absorption * turned(1.0F), turned(resin.index())};
-        return with<&metal_surface_properties::opacity, &metal_surface_properties::roughness, &metal_surface_properties::thin_wall>(
+        return with<&shading_surface_properties::opacity, &shading_surface_properties::roughness, &shading_surface_properties::thin_wall>(
             beneath(dry, wet.over(Band_spectrum::reflecting(float3(layup.adhesive.solved().color)))), 1.0F, metal::max(dry.roughness, polish), 0.0F);
     };
     const auto reinforce = [&](thread Cloth_layer& laid, const Laid_ply ply) __attribute__((noinline)) {
@@ -320,7 +320,7 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
             const Dual<2> cut = molded ? depth : max(depth, 0.0F);
             const float share = layer.opacity.value;
             const material_fiber fiber = ply.ply.body == material_ply_body_mat ? chopped.fiber : tows.weft_shows(cloth, seat.point.xy) ? cloth.weft.yarn.fiber : cloth.warp.yarn.fiber;
-            const auto bare = with<&metal_surface_properties::opacity, &metal_surface_properties::thin_wall>(layer.state.surface, 1.0F, 0.0F);
+            const auto bare = with<&shading_surface_properties::opacity, &shading_surface_properties::thin_wall>(layer.state.surface, 1.0F, 0.0F);
             const auto wet = soaked(bare, fiber, fiber_volume * ply.ply.depth(), 0.0F);
             const auto drowned = resin.over(phase_mixed(matrix, wet, share), metal::max(depth.value, 0.0F), molded ? roughness : torn);
             const bool fibrous = share > 0.5F;
@@ -346,7 +346,7 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
         const auto poured = [&] {
             const material_constituent matter = substances.first[metal::clamp(ply.ply.substance, 1U, substances.count) - 1U];
             const auto face = matter.surface();
-            return body.with<&Surface_state::surface, &Surface_state::hardness>(with<&metal_surface_properties::roughness>(face, metal::max(face.roughness, torn)), matter.resistance(body.hardness));
+            return body.with<&Surface_state::surface, &Surface_state::hardness>(with<&shading_surface_properties::roughness>(face, metal::max(face.roughness, torn)), matter.resistance(body.hardness));
         };
         const auto pitted = [&](const Surface_state cured) __attribute__((always_inline)) {
             return cured.replaced(matrix, open, uint(material_composite_constituent_bubble))

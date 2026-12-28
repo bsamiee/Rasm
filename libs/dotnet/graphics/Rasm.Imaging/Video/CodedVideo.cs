@@ -68,10 +68,10 @@ public closed record StreamFrame(Picture Picture) : ProceduralField {
 [Description("Picture of a coded stream, given to its encoder in display code values")]
 public sealed record CodedFrame(CodedVideo Settings, Picture Picture) : StreamFrame(Picture) {
     [Description("Motion of the picture, which the encoder codes it by")]
-    public Option<(Picture Vectors, motion_field Field)> Motion { get; init; }
+    public Option<(Picture Vectors, shading_motion_field Field)> Motion { get; init; }
 
     [Description("Motion that carries what was shown in place of the picture's own, with the seconds of its clip that pass in a second")]
-    public Option<(Picture Vectors, motion_field Field, float Pace)> Drag { get; init; }
+    public Option<(Picture Vectors, shading_motion_field Field, float Pace)> Drag { get; init; }
 
     [Description("Pictures that stale blocks fall back to")]
     public Seq<Picture> Older { get; init; }
@@ -145,7 +145,7 @@ public sealed partial record CodedVideo : IEffect<CodedVideo> {
                        Time = Moment(at),
                        Interval = Some(NodaTime.Duration.FromSeconds(1d / rate)),
                        Motion = before.Map(earlier => (
-                           (Picture)new Picture.Generated(size, new Reprojection.Flow(now.Picture, earlier, FlowSettings.Default)), ShadingTypes.motion_field_displacement((float)(-1d / rate)))),
+                           (Picture)new Picture.Generated(size, new Reprojection.Flow(now.Picture, earlier, FlowSettings.Default)), ShadingTypes.shading_motion_field_displacement((float)(-1d / rate)))),
                        Drag = drag.Flatten(),
                        Older = older.Strict(),
                        Seed = now.Context.Seeded(now.State.Damage.Seed, (uint)at),

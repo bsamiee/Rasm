@@ -11,12 +11,12 @@ public enum PyramidReduction: Sendable {
     case maximum
     case range
 
-    fileprivate var code: Pyramid_reduction {
+    fileprivate var code: imaging_pyramid_reduction {
         switch self {
-        case .average: .pyramid_reduction_mean
-        case .minimum: .pyramid_reduction_least
-        case .maximum: .pyramid_reduction_greatest
-        case .range: .pyramid_reduction_range
+        case .average: .imaging_pyramid_reduction_mean
+        case .minimum: .imaging_pyramid_reduction_least
+        case .maximum: .imaging_pyramid_reduction_greatest
+        case .range: .imaging_pyramid_reduction_range
         }
     }
 }
@@ -66,15 +66,15 @@ public struct MipPyramid: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum ImagePyramid: Sendable {
-    package static let slots = Int(pyramid_level_slots)
+    package static let slots = Int(imaging_pyramid_level_slots)
 
     public static func passes(
-        of source: any MTLTexture, region: Sample_region = .init(), into levels: [(any MTLTexture)?], reduction: PyramidReduction, reading: Pyramid_reading = .pyramid_reading_picture,
+        of source: any MTLTexture, region: shading_sample_region = .init(), into levels: [(any MTLTexture)?], reduction: PyramidReduction, reading: imaging_pyramid_reading = .imaging_pyramid_reading_picture,
         restraint: Float = 0
     ) throws(RenderingError) -> [Pass] {
         try RenderingError.require(levels.count <= slots, .capacity(levels.count, limit: slots))
         let holdsHalves = levels.contains { [.r16Float, .rg16Float, .rgba16Float].contains($0?.pixelFormat) }
-        let record = Imaging_pyramid(
+        let record = imaging_pyramid(
             reduction: reduction.code, reading: reading, restraint: restraint, ceiling: holdsHalves ? Float(Float16.greatestFiniteMagnitude) : 0, region: region)
         let written = levels.enumerated().compactMap { level, texture -> (imaging_pyramid_role, Pass.Plan.Resource)? in
             let role = imaging_pyramid_role(rawValue: imaging_pyramid_role.level.rawValue + UInt32(level))

@@ -32,19 +32,19 @@ constexpr std::array<std::int64_t, 3> plate_counts{4, 12, 32};
 
 auto crumpled(const benchmark::State& state) -> Work {
     struct Sheet {
-        std::vector<Sheet_crease> folds;
-        Print_proof proof;
+        std::vector<shading_sheet_crease> folds;
+        imaging_print_proof proof;
     };
 
     const auto [width, height] = extent_of(state);
-    const Sheet_crease crease{.from = {-0.5F, 0.0F}, .to = {0.5F, 0.02F}, .angle = 0.22F, .radius = 1.8e-4F, .wear = 0.55F, .band = 7.0e-4F, .crossing = sheet_crossing_turning};
+    const shading_sheet_crease crease{.from = {-0.5F, 0.0F}, .to = {0.5F, 0.02F}, .angle = 0.22F, .radius = 1.8e-4F, .wear = 0.55F, .band = 7.0e-4F, .crossing = shading_sheet_crossing_turning};
     const auto sheet = std::make_shared<Sheet>(Sheet{.folds = std::vector(static_cast<std::size_t>(state.range(2)), crease), .proof = print_proof_offset});
     sheet->proof.columns = width;
     sheet->proof.rows = height;
     sheet->proof.sheet.folds = {.first = sheet->folds.data(), .count = static_cast<std::uint32_t>(sheet->folds.size())};
     sheet->proof.sheet.paper.crushing = {.size = 0.055F, .ratio = 0.62F, .count = 6U, .slope = 0.085F, .evenness = 0.15F, .patch = 0.1F, .width = 2.0e-4F, .wear = 0.35F, .seed = 5U};
     return {
-        .plan = {imaging_print_plan, std::shared_ptr<const Print_proof>{sheet, &sheet->proof}},
+        .plan = {imaging_print_plan, std::shared_ptr<const imaging_print_proof>{sheet, &sheet->proof}},
         .given = {{.role = imaging_print_role_picture, .content = evenly(Texel::of(0.4F, 0.4F, 0.4F))}},
         .wanted = imaging_print_role_sheet,
         .expected = [](std::span<const Texel> texels) static {
@@ -56,8 +56,8 @@ auto crumpled(const benchmark::State& state) -> Work {
 
 auto separated(const benchmark::State& state) -> Work {
     struct Job {
-        std::vector<Print_plate> plates;
-        Print_proof proof;
+        std::vector<imaging_print_plate> plates;
+        imaging_print_proof proof;
     };
 
     const auto [width, height] = extent_of(state);
@@ -68,7 +68,7 @@ auto separated(const benchmark::State& state) -> Work {
     job->proof.columns = width;
     job->proof.rows = height;
     return {
-        .plan = {imaging_print_plan, std::shared_ptr<const Print_proof>{job, &job->proof}},
+        .plan = {imaging_print_plan, std::shared_ptr<const imaging_print_proof>{job, &job->proof}},
         .given = {{.role = imaging_print_role_picture, .content = shaded}},
         .wanted = imaging_print_role_sheet,
         .expected = [](std::span<const Texel> texels) static { return varied(texels) && mean_of(texels) > 0.02 && mean_of(texels) < 1.0; },

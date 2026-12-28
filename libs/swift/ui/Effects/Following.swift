@@ -19,7 +19,7 @@ internal struct PlacedOutline: Codable, FieldDesign {
         let sides = extent / max(extent.min(), .leastNormalMagnitude)
         let half = isFitted ? half * sides : half
         let rounding = isRound ? 2 : min(corner / max(half.min(), .leastNormalMagnitude), 1)
-        let outline = metal_field_instruction_parameters(operation: isRound ? .ellipse : .box, frame: .identity, first: SIMD4(half.x, half.y, rounding, isRound ? 0 : 1), second: .zero)
+        let outline = field_instruction(operation: isRound ? .ellipse : .box, frame: .identity, first: SIMD4(half.x, half.y, rounding, isRound ? 0 : 1), second: .zero)
         let origin = (center - 0.5) * sides
         return .shape([field_figure(shape: outline, carried: 0)], at: field_placement(basis: .side, origin: .init(x: origin.x, y: origin.y, z: 0), turn: .init()))
     }
@@ -72,9 +72,9 @@ extension Following {
         noise.place.basis = .side
         noise.wavelength = .init(x: wavelength, y: wavelength, z: 0)
         noise.drift = .init(x: Float(drift.dx), y: Float(drift.dy), z: 0)
-        noise.seed = metal_seed_parameters(seed: seed, stream: Self.stream).hashed
+        noise.seed = shading_random_seed(seed: seed, stream: Self.stream).hashed
         noise.basis = .perlin
-        noise.octaves = metal_octaves_parameters(detail: Float(octaves - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
+        noise.octaves = shading_octaves(detail: Float(octaves - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
         return Self(Field(noise), at: .steps(from: -0.57, to: 0.57, \.eased))
     }
 
@@ -96,16 +96,16 @@ extension Following {
         return Self(.picture(.content, sampling: .nearest), at: knots.isEmpty ? [.init(0, 1)] : knots, lane: .luminance)
     }
 
-    public static func picture(_ picture: FieldPicture, fit: picture_fit = .stretched, lane: field_lane? = nil) -> Self {
-        let past: metal_wrap_mode_code = fit == .contained ? .transparentBlack : .clamp
+    public static func picture(_ picture: FieldPicture, fit: shading_picture_fit = .stretched, lane: field_lane? = nil) -> Self {
+        let past: shading_texture_wrap = fit == .contained ? .transparentBlack : .clamp
         return Self(.picture(picture, fit: fit, across: past, down: past), lane: lane ?? picture.covering)
     }
 
-    public static func distances(_ picture: FieldPicture, feather: Float = 1, fit: picture_fit = .stretched, lane: field_lane = .x) -> Self {
+    public static func distances(_ picture: FieldPicture, feather: Float = 1, fit: shading_picture_fit = .stretched, lane: field_lane = .x) -> Self {
         Self(.picture(picture, fit: fit), at: .steps(from: -0.5 * feather, to: 0.5 * feather) { share in 1 - share.eased }, lane: lane)
     }
 
-    public static func image(_ image: Image, fit: picture_fit = .stretched) -> Self { .picture(.made(DrawnPicture(image)), fit: fit) }
+    public static func image(_ image: Image, fit: shading_picture_fit = .stretched) -> Self { .picture(.made(DrawnPicture(image)), fit: fit) }
 
     public static func drawing(id: some Hashable & Sendable, _ content: @escaping @Sendable (inout GraphicsContext, CGSize) -> Void) -> Self { .picture(.made(DrawnPicture(id: id, content))) }
 }

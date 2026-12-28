@@ -48,11 +48,11 @@
     STEP(eetf, straight, eetf_applied) \
     STEP(aces, straight, aces_applied) \
     STEP(transfer, straight, transferred) \
-    STEP(tone_curve_sigmoid, straight, Tone_curve::applied<Tone_curve_sigmoid_parameters>) \
-    STEP(tone_curve_rational, straight, Tone_curve::applied<Tone_curve_rational_parameters>) \
-    STEP(tone_curve_segmented, straight, Tone_curve::applied<Tone_curve_segmented_parameters>) \
-    STEP(tone_curve_logarithmic, straight, Tone_curve::applied<Tone_curve_logarithmic_parameters>) \
-    STEP(tone_curve_neutral, straight, Tone_curve::applied<Tone_curve_parameters>) \
+    STEP(tone_curve_sigmoid, straight, Tone_curve::applied<imaging_tone_curve_sigmoid>) \
+    STEP(tone_curve_rational, straight, Tone_curve::applied<imaging_tone_curve_rational>) \
+    STEP(tone_curve_segmented, straight, Tone_curve::applied<imaging_tone_curve_segmented>) \
+    STEP(tone_curve_logarithmic, straight, Tone_curve::applied<imaging_tone_curve_logarithmic>) \
+    STEP(tone_curve_neutral, straight, Tone_curve::applied<imaging_tone_curve>) \
     STEP(color_fill, premultiplied, color_fill_applied) \
     STEP(screen_key, premultiplied, screen_key_applied) \
     STEP(threshold_matte, premultiplied, threshold_matte_applied) \
@@ -76,7 +76,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) Color_program_limit : uint32_t { color_program_limit_steps = 64U } Color_program_limit;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_color_program_limit : uint32_t { imaging_color_program_limit_steps = 64U } imaging_color_program_limit;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_working_space : uint32_t {
     imaging_working_space_stored MEANING("Numbers as the picture stores them. A program over a texture of light reads that light"),
@@ -100,13 +100,13 @@ typedef struct imaging_color_step {
 } imaging_color_step;
 
 typedef struct imaging_color_part {
-    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one, for a part of it");
-    metal_grid_origin whole SUPPLIED("Pixels of the whole picture, 0 where this one is all of it");
+    shading_kernel_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one, for a part of it");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture, 0 where this one is all of it");
 } imaging_color_part;
 
 static_assert(sizeof(imaging_color_part) == 16U && alignof(imaging_color_part) == 4U);
-static_assert(sizeof(Color_program_limit) == 4U && sizeof(imaging_working_space) == 4U && sizeof(imaging_color_step_code) == 4U);
-static_assert(sizeof(imaging_color_step) == sizeof(metal_step_header) && alignof(imaging_color_step) == alignof(metal_step_header));
+static_assert(sizeof(imaging_color_program_limit) == 4U && sizeof(imaging_working_space) == 4U && sizeof(imaging_color_step_code) == 4U);
+static_assert(sizeof(imaging_color_step) == sizeof(parameter_step) && alignof(imaging_color_step) == alignof(parameter_step));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -117,20 +117,20 @@ MEANING("Name of the stitched function of a step") static inline const char* _No
 #undef IMAGING_COLOR_STEP_NAME
 }
 
-MEANING("Form of the color that function takes and returns") static inline metal_pixel_alpha imaging_color_step_alpha(const imaging_color_step_code code) {
-#define IMAGING_COLOR_STEP_ALPHA(step, alpha, ...) code == imaging_color_step_code_##step ? metal_pixel_alpha_##alpha:
-    return IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_ALPHA) metal_pixel_alpha_straight;
+MEANING("Form of the color that function takes and returns") static inline shading_color_alpha imaging_color_step_alpha(const imaging_color_step_code code) {
+#define IMAGING_COLOR_STEP_ALPHA(step, alpha, ...) code == imaging_color_step_code_##step ? shading_color_alpha_##alpha:
+    return IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_ALPHA) shading_color_alpha_straight;
 #undef IMAGING_COLOR_STEP_ALPHA
 }
 
 #else
-inline auto film_applied(const float3 color, const Film_parameters parameters, const Step_payload payload) -> float3 { return Film_table{payload.texels(parameters.table)}(color); }
+inline auto film_applied(const float3 color, const imaging_film parameters, const Step_payload payload) -> float3 { return Film_table{payload.texels(parameters.table)}(color); }
 
 // --- [STEPS]
 
-template <auto& Applied, metal_pixel_alpha Alpha, metal_pixel_alpha Given = Alpha, typename Answers = Step_numbers>
+template <auto& Applied, shading_color_alpha Alpha, shading_color_alpha Given = Alpha, typename Answers = Step_numbers>
 [[gnu::always_inline]] inline auto color_worked(const float4 given, const Step_site site, const device uchar* const step, const thread Answers& answers = Answers{}, const uint place = 0U) -> float4 {
-    constexpr bool premultiplied = Alpha == metal_pixel_alpha_premultiplied;
+    constexpr bool premultiplied = Alpha == shading_color_alpha_premultiplied;
     const float4 color = Given != Alpha ? associated(given) : given;
     const imaging_color_step held = answers.stated(*reinterpret_cast<const device imaging_color_step*>(step), place);
     const auto mapped = [&](const float4 light, const auto logarithmic, const auto coded) __attribute__((always_inline)) {
@@ -139,7 +139,7 @@ template <auto& Applied, metal_pixel_alpha Alpha, metal_pixel_alpha Given = Alph
         return !maps ? light : premultiplied ? map_unpremultiplied(light, map) : float4(map(light.rgb), light.a);
     };
     const auto worked = [&]() __attribute__((always_inline)) {
-        const Log_curve_parameters curve = shading_working_logarithm;
+        const shading_log_curve curve = shading_working_logarithm;
         const float4 entered =
             mapped(color, [&](const float3 light) { return curve(light, false); }, [](const float3 light) { return metal::select(srgb_encoded(light), 12.92F * light, light < 0.0F); });
         const float4 found = mapped(
@@ -180,7 +180,7 @@ template <typename Answers = Step_numbers>
         switch (code) {
 #define IMAGING_COLOR_STEP_RUN(code, alpha, applied) \
     case imaging_color_step_code_##code: \
-        return color_worked<applied, metal_pixel_alpha_##alpha, metal_pixel_alpha_straight>(light, site, step, answers, place);
+        return color_worked<applied, shading_color_alpha_##alpha, shading_color_alpha_straight>(light, site, step, answers, place);
             IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_RUN)
 #undef IMAGING_COLOR_STEP_RUN
         }
@@ -191,7 +191,7 @@ template <typename Answers = Step_numbers>
         const float3 rgb = held.encoding == read ? held.color.rgb : display_decoded(display_encoded(held.color.rgb, held.encoding), read);
         return Worked{stepped_by(stated.code, float4(rgb, held.color.a), held.step, uint(held.step - steps)), read, next_record(held.step)};
     };
-    const Worked worked = fold(Steps<color_program_limit_steps>(count), Worked{unpremultiply(color), {}, steps}, next);
+    const Worked worked = fold(Steps<imaging_color_program_limit_steps>(count), Worked{unpremultiply(color), {}, steps}, next);
     return associated(float4(display_encoded(worked.color.rgb, worked.encoding), worked.color.a));
 }
 #endif

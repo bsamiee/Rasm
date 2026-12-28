@@ -177,7 +177,7 @@ typedef struct SUBJECT(relief) material_tool_marks {
 
     auto over(const struct Tool_contact met, const struct Tool_path path, const Surface_location at, const float film = 0.0F) const -> struct Worked_face;
 
-    MEANING("Steps its cuts, lanes or spots come round at. A set of cuts alone steps across the lay, in a frame a quarter turn from it") auto steps() const -> Pattern_steps;
+    MEANING("Steps its cuts, lanes or spots come round at. A set of cuts alone steps across the lay, in a frame a quarter turn from it") auto steps() const -> shading_pattern_steps;
 
 private:
     auto yielded(const Dual<2> matter) const -> Dual<2>;
@@ -425,7 +425,7 @@ struct Abraded {
     uint scratcher MEANING("Place in the list of the tool that cut them") = 0U;
     float2 splinter MEANING("Width in meters of the splinters torn at a border, and the share of the borders that lost them") = 0.0F;
 
-    auto finished(const metal_surface_properties surface, const material_tool_marks::Scratches cut = {}, const Surface_location at = {}) const -> metal_surface_properties;
+    auto finished(const shading_surface_properties surface, const material_tool_marks::Scratches cut = {}, const Surface_location at = {}) const -> shading_surface_properties;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -490,20 +490,20 @@ static inline auto loaded(const Dual<2> above, const float reach) -> Dual<2> {
     return at.shifted(-heading * (turns * repeat));
 }
 
-inline auto material_tool_marks::steps() const -> Pattern_steps {
+inline auto material_tool_marks::steps() const -> shading_pattern_steps {
     const float set = cut.feed * float(metal::max(cut.teeth, 1U));
     const float lane = lay.sweep > 0.0F ? lay.pitch : 0.0F;
-    const auto crossed = [&]() -> Pattern_steps {
+    const auto crossed = [&]() -> shading_pattern_steps {
         const float2 half_angle = bearing(0.5F * cut.crossing);
         const float2 side = 0.5F * set / half_angle.yx;
         return {side, float2(-side.x, side.y), lay.direction};
     };
-    const auto single = [&](const float step) -> Pattern_steps { return {float2(step, 0.0F), float2(0.0F), lay.direction + M_PI_2_F}; };
-    const auto stroked = [&]() -> Pattern_steps { return {float2(cut.stroke, 0.0F), float2(0.0F, cut.feed), lay.direction}; };
-    const auto arced = [&]() -> Pattern_steps { return set > 0.0F ? Pattern_steps{float2(set, 0.0F), float2(0.0F, lane), lay.direction} : single(lane); };
-    const auto ruled = [&]() -> Pattern_steps { return set * cut.crossing > 0.0F ? crossed() : set * cut.stroke > 0.0F ? stroked() : single(set); };
+    const auto single = [&](const float step) -> shading_pattern_steps { return {float2(step, 0.0F), float2(0.0F), lay.direction + M_PI_2_F}; };
+    const auto stroked = [&]() -> shading_pattern_steps { return {float2(cut.stroke, 0.0F), float2(0.0F, cut.feed), lay.direction}; };
+    const auto arced = [&]() -> shading_pattern_steps { return set > 0.0F ? shading_pattern_steps{float2(set, 0.0F), float2(0.0F, lane), lay.direction} : single(lane); };
+    const auto ruled = [&]() -> shading_pattern_steps { return set * cut.crossing > 0.0F ? crossed() : set * cut.stroke > 0.0F ? stroked() : single(set); };
     const auto led = [&] { return lay.spot > 0.0F ? grid_steps(float2(lay.pitch)) : lay.sweep > 0.0F ? arced() : ruled(); };
-    return share <= 0.0F ? Pattern_steps{} : lay.path.waypoints.count > 0U ? grid_steps(float2(lay.path.period)) : led();
+    return share <= 0.0F ? shading_pattern_steps{} : lay.path.waypoints.count > 0U ? grid_steps(float2(lay.path.period)) : led();
 }
 
 [[gnu::always_inline]] inline auto material_tool_marks::drawn(const Surface_location at, const float beside) const -> Drawn_stroke {
@@ -606,7 +606,7 @@ material_tool_marks::along(const Drawn_stroke way, const Surface_location at, co
     };
     const auto turned = [&]() -> Tool_path { return {.guide = round_guide(at, lay.center), .key = field}; };
     const auto led = [&]() -> Tool_path {
-        const Pattern_steps stated = steps();
+        const shading_pattern_steps stated = steps();
         const Repeating_lattice frame = repeating(stated, period);
         const int2 count(frame.columns(), frame.rows());
         const metal::float2x2 axes = metal::transpose(frame.stated);
@@ -928,7 +928,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
 
 // --- [FINISH]
 
-[[gnu::always_inline]] inline auto Abraded::finished(const metal_surface_properties surface, const material_tool_marks::Scratches cut, const Surface_location at) const -> metal_surface_properties {
+[[gnu::always_inline]] inline auto Abraded::finished(const shading_surface_properties surface, const material_tool_marks::Scratches cut, const Surface_location at) const -> shading_surface_properties {
     constexpr float mirrorless = 0.99F;
     const auto worked = [&] {
         const Dual<2> tilted = metric_relief(at, cut.relief);
@@ -945,16 +945,16 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
         const bool flashing = surface.haze.a * surface.haze_within > 0.0F;
         const bool dull = flashing || broad > mirrorless;
         const auto scratched = [&](const float4 color) { return float4(metal::mix(color.rgb, reflectance_scaled(color.rgb, float3(1.0F), float3(1.0F + pale)), bare), color.a); };
-        const auto skin = with<&metal_surface_properties::base,
-            &metal_surface_properties::subsurface,
-            &metal_surface_properties::subsurface_radius,
-            &metal_surface_properties::roughness,
-            &metal_surface_properties::anisotropy,
-            &metal_surface_properties::haze,
-            &metal_surface_properties::haze_roughness,
-            &metal_surface_properties::haze_anisotropy,
-            &metal_surface_properties::coat_roughness,
-            &metal_surface_properties::coat_anisotropy>(surface,
+        const auto skin = with<&shading_surface_properties::base,
+            &shading_surface_properties::subsurface,
+            &shading_surface_properties::subsurface_radius,
+            &shading_surface_properties::roughness,
+            &shading_surface_properties::anisotropy,
+            &shading_surface_properties::haze,
+            &shading_surface_properties::haze_roughness,
+            &shading_surface_properties::haze_anisotropy,
+            &shading_surface_properties::coat_roughness,
+            &shading_surface_properties::coat_anisotropy>(surface,
             scratched(surface.base),
             scratched(surface.subsurface),
             surface.subsurface_radius / float4(float3(1.0F + pale * bare), 1.0F),
@@ -969,7 +969,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
             const auto body = widened(skin, tilted.slope_covariance * (1.0F / broad));
             const auto coat = widened(skin, tilted.slope_covariance);
             const auto met = dull ? body : skin;
-            return with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::coat_roughness, &metal_surface_properties::coat_anisotropy>(
+            return with<&shading_surface_properties::roughness, &shading_surface_properties::anisotropy, &shading_surface_properties::coat_roughness, &shading_surface_properties::coat_anisotropy>(
                 body, met.roughness, met.anisotropy, coat.coat_roughness, coat.coat_anisotropy);
         };
         return phase_mixed(surface, unseen * broad > 0.0F ? grooved() : skin, metal::min(renewed, 1.0F));

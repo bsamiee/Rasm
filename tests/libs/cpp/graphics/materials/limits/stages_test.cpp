@@ -222,7 +222,7 @@ auto compiled(const material_design& design) {
 
 auto measured(material_program& program, const Site& site, std::uint32_t side) {
     constexpr scheduling_pace alone{.share = 0.001F};
-    const material_domain domain{.placement = {.origin = site.at, .texel = site.texel}, .width = side, .height = side, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp};
+    const material_domain domain{.placement = {.origin = site.at, .texel = site.texel}, .width = side, .height = side, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp};
     const auto bake = made_by<material_bake, material_bake_destroy>(
         [&](material_bake** made, const material_error** error) { return material_bake_create(&program, nullptr, &domain, nullptr, 0.0F, alone, made, error); });
     material_measure measure{};

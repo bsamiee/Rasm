@@ -65,7 +65,7 @@ extension ChartPicture {
         let (left, right) = (Float(across.lowerBound - frame.across.origin), Float(across.upperBound - frame.across.origin))
         let (low, high) = (Float(up.lowerBound - frame.up.origin), Float(up.upperBound - frame.up.origin))
         return chart_lattice(
-            across: value_scale(from: left, to: right), up: rows == .rising ? value_scale(from: low, to: high) : value_scale(from: high, to: low), columns: UInt32(shown.count),
+            across: shading_value_scale(from: left, to: right), up: rows == .rising ? shading_value_scale(from: low, to: high) : shading_value_scale(from: high, to: low), columns: UInt32(shown.count),
             rows: UInt32(texture.height), first: UInt32(shown.lowerBound), cell: shape, merged: .init(), area: 0)
     }
 

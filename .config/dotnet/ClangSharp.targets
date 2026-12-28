@@ -40,9 +40,9 @@
         <_BindingType Include="System.Runtime.Intrinsics.Vector64&lt;System.Half&gt;" Declaration="simd_half4" />
         <_BindingType Include="System.Runtime.Intrinsics.Vector128&lt;float&gt;" Declaration="simd_float3" />
         <_BindingType Include="System.Runtime.Intrinsics.Vector128&lt;float&gt;" Declaration="simd_float4" />
-        <_BindingType Include="System.Numerics.Quaternion" Declaration="metal_packed_quaternion" />
-        <_BindingType Include="System.Numerics.Matrix3x2" Declaration="metal_packed_float3x2" />
-        <_BindingType Include="System.Numerics.Matrix4x4" Declaration="metal_packed_float4x4" />
+        <_BindingType Include="System.Numerics.Quaternion" Declaration="packed_quaternion" />
+        <_BindingType Include="System.Numerics.Matrix3x2" Declaration="packed_float3x2" />
+        <_BindingType Include="System.Numerics.Matrix4x4" Declaration="packed_float4x4" />
         <_BindingType Include="@(RecordEnumeration)" />
     </ItemGroup>
 
@@ -59,7 +59,7 @@
         <_BindingFunction Include="Round" Declaration="roundevenf" />
         <_BindingFunction Include="ScaleB" Declaration="ldexpf" />
         <_BindingFunction Include="Truncate" Declaration="truncf" />
-        <_BindingBody Include="--generate=funcs-with-body=true;--with-using=%2a=System.Runtime.Intrinsics;--remap=packed_float2.x=X;--remap=packed_float2.y=Y;--remap=packed_float3.x=X;--remap=packed_float3.y=Y;--remap=packed_float3.z=Z;--remap=packed_float4.x=X;--remap=packed_float4.y=Y;--remap=packed_float4.z=Z;--remap=packed_float4.w=W;--remap=simd_float2.x=GetElement(0);--remap=simd_float2.y=GetElement(1);--remap=simd_uint2.x=GetElement(0);--remap=simd_uint2.y=GetElement(1);--remap=simd_float3.x=GetElement(0);--remap=simd_float3.y=GetElement(1);--remap=simd_float3.z=GetElement(2);--remap=simd_float4.x=GetElement(0);--remap=simd_float4.y=GetElement(1);--remap=simd_float4.z=GetElement(2);--remap=simd_float4.w=GetElement(3);--remap=metal_packed_float4x4.rows=GetRow;--remap=__builtin_inff=float.PositiveInfinity;@(_BindingFunction->'--remap=__builtin_%(Declaration)=float.%(Identity)')" />
+        <_BindingBody Include="--generate=funcs-with-body=true;--with-using=%2a=System.Runtime.Intrinsics;--remap=packed_float2.x=X;--remap=packed_float2.y=Y;--remap=packed_float3.x=X;--remap=packed_float3.y=Y;--remap=packed_float3.z=Z;--remap=packed_float4.x=X;--remap=packed_float4.y=Y;--remap=packed_float4.z=Z;--remap=packed_float4.w=W;--remap=simd_float2.x=GetElement(0);--remap=simd_float2.y=GetElement(1);--remap=simd_uint2.x=GetElement(0);--remap=simd_uint2.y=GetElement(1);--remap=simd_float3.x=GetElement(0);--remap=simd_float3.y=GetElement(1);--remap=simd_float3.z=GetElement(2);--remap=simd_float4.x=GetElement(0);--remap=simd_float4.y=GetElement(1);--remap=simd_float4.z=GetElement(2);--remap=simd_float4.w=GetElement(3);--remap=packed_float4x4.rows=GetRow;--remap=__builtin_inff=float.PositiveInfinity;@(_BindingFunction->'--remap=__builtin_%(Declaration)=float.%(Identity)')" />
     </ItemGroup>
 
     <ItemGroup Label="Bundled Libraries" Condition="'@(BindingHeader->HasMetadata('LibraryPath')->WithoutMetadataValue(`LibraryScope`, `System`))' != ''">

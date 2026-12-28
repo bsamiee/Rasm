@@ -194,7 +194,7 @@ private:
 
     auto rows_under(Formed_chain& chain, Placed end) -> std::vector<Exposed> {
         std::vector<Exposed> rows{};
-        const auto read = [&](this const auto& self, Placed at, Material_reading reading, bool fresh) -> std::size_t {
+        const auto read = [&](this const auto& self, Placed at, material_loss_reading reading, bool fresh) -> std::size_t {
             const auto opened = [&] {
                 const auto& stage = stage_at(at);
                 const auto& step = chain.steps[at];
@@ -208,9 +208,9 @@ private:
                 reading.node = static_cast<std::uint32_t>(step.node);
                 plan_.readings.push_back(reading);
                 const auto below = self(ground,
-                    {.reader = reader, .loss = static_cast<std::uint32_t>(step.taken), .flags = fresh && stage.loss != material_loss_none ? std::uint32_t{material_reading_fresh} : 0U},
+                    {.reader = reader, .loss = static_cast<std::uint32_t>(step.taken), .flags = fresh && stage.loss != material_loss_none ? std::uint32_t{material_loss_reading_fresh} : 0U},
                     unseen(ground));
-                const auto other = self(second, {.reader = reader, .flags = material_reading_second}, unseen(second));
+                const auto other = self(second, {.reader = reader, .flags = material_loss_reading_second}, unseen(second));
                 rows[row - 1U] = {.at = at, .before = below, .second = other};
                 return row;
             };

@@ -172,7 +172,7 @@ typedef struct ROLE(substance, 0.5F) material_panel {
             const Dual<2> whole = torn > 0.0F ? shape_coverage(abs(along) - (flake.half_length - torn)) : Dual<2>(1.0F);
             const Dual<2> height = flake.height * (1.0F + flakes.raising * wet) - (deeper ? ply.ply.thickness : 0.0F);
             return covered(below,
-                sliced.with<&Surface_state::surface, &Surface_state::element>(with<&metal_surface_properties::base>(sliced.surface, float4(toned, 1.0F)), flake.element).raised(height),
+                sliced.with<&Surface_state::surface, &Surface_state::element>(with<&shading_surface_properties::base>(sliced.surface, float4(toned, 1.0F)), flake.element).raised(height),
                 saturate(flake.area()) * whole);
         };
         return flake.coverage() > 0.0F ? exposed() : below;
@@ -195,7 +195,7 @@ typedef struct ROLE(substance, 0.5F) material_panel {
     const float endwise = random * (1.0F - upright) * (1.0F - solid.value);
     const float3 sawn = reflectance_scaled(
         float3(fibers.body.solved().color), float3(metal::exp(fibers.contrast * matted.value) * safe_div(density.value, fibers.face_density, 1.0F) * (1.0F + end_absorption * endwise)));
-    const auto surface = with<&metal_surface_properties::diffuse_roughness>(recolored(fibers.body.surface(), sawn), 1.0F);
+    const auto surface = with<&shading_surface_properties::diffuse_roughness>(recolored(fibers.body.surface(), sawn), 1.0F);
     return Wood_sample{solid}.in(start.with<&Surface_state::surface, &Surface_state::constituent>(surface, uint(material_wood_grain))).raised((1.0F - solid) * matted * fibers.fuzz);
 }
 

@@ -23,11 +23,11 @@ public static class Transitions {
     extension(Picture first) {
         [Description("This picture as it changes into a second one. Both are linear light, premultiplied")]
         public Fin<Picture> Into(Picture second, PixelExtent extent, Transition transition, TransitionMoment moment, TransitionReading reading = TransitionReading.Picture) {
-            metal_pixel_encoding light = new() { alpha = metal_pixel_alpha.premultiplied };
+            shading_color_pixel light = new() { alpha = shading_color_alpha.premultiplied };
             float seconds = (float)transition.Scene.Timing.Seconds.TotalSeconds;
             effect_transition stated = transition.Parameters(
                 Gamut.StandardRgb, light, light, light, moment.Frame, moment.Progress, moment.Rate.IfNone(seconds > 0f ? 1f / seconds : 0f), transition.Scene.Camera.Iris.Circumradius,
-                moment.Motion.Map(static held => held.Field).IfNone(default(motion_field)), moment.Returning.Map(static held => held.Field).IfNone(default(motion_field)));
+                moment.Motion.Map(static held => held.Field).IfNone(default(shading_motion_field)), moment.Returning.Map(static held => held.Field).IfNone(default(shading_motion_field)));
             Seq<TransitionGuide> missing = transition.Missing(moment);
             return from timed in Fault.Unless(moment.Progress is >= 0f and <= 1f, ImagingReason.Range, moment.Progress)
                    from guided in Fault.Unless(missing.IsEmpty, ImagingReason.Missing, missing)

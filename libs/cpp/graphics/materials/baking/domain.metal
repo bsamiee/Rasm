@@ -45,15 +45,15 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
     metal::texture2d<uint, metal::access::read> charts [[texture(1)]],
     metal::texture2d<float, metal::access::read> distances [[texture(2)]],
     metal::texture2d<uint, metal::access::read> units [[texture(3)]],
-    constant Material_region& region [[buffer(2)]],
-    constant Region_stock* stock [[buffer(3)]],
+    constant material_region& region [[buffer(2)]],
+    constant imaging_region_stock* stock [[buffer(3)]],
     device Surface_state* after [[buffer(4)]],
     const device material_set_unit* rows [[buffer(5)]],
     const device field_tree* outlines [[buffer(6)]],
     const device Surface_location* places [[buffer(7)]],
-    const device Region* regions [[buffer(8)]],
-    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]],
-    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
+    const device imaging_region* regions [[buffer(8)]],
+    const device material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]],
+    constant material_supply_row* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
     const Bake_pixel texel{region};
     const float2 step(region.domain.texel_size);
     const auto stated = [&] { return surface_steps(positions, charts, texel.pixel); };
@@ -75,7 +75,7 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
     };
     const Pattern_period period = period_of(region);
     const auto owner = [&] {
-        const Material_point own = points[texel.index];
+        const material_point own = points[texel.index];
         return Surface_object{own.object, own.instance, own.face};
     };
     const Surface_state bare = unformed(place, around, period).with<&Surface_state::object>(material_has_points() ? owner() : Surface_object{region.object, region.instance, region.face});
@@ -84,7 +84,7 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
         const bool pictured = outlines == nullptr;
         const uint4 entry = pictured ? units.read(raster) : uint4(0U);
         const bool meshed = entry.x != 0U && regions != nullptr;
-        const Region found = meshed ? regions[entry.x] : Region{};
+        const imaging_region found = meshed ? regions[entry.x] : imaging_region{};
         const auto steps = [&] {
             const Surface_location there = stated();
             return float2(metal::length(there.dx), metal::length(there.dy));
@@ -124,10 +124,10 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
     after[texel.index] = stock == nullptr ? risen : drawn();
 }
 
-[[kernel]] void material_finished(constant Material_region& region [[buffer(2)]],
+[[kernel]] void material_finished(constant material_region& region [[buffer(2)]],
     device Surface_state* state [[buffer(4)]],
-    constant Material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]],
-    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
+    constant material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]],
+    constant material_supply_row* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
     const Bake_pixel texel{region};
     const Surface_state held = state[texel.index];
     const Surface_state given = stated_on(held, Supplies{supplies, raster_place(texel.pixel, held.site, region), region}, true);
@@ -136,9 +136,9 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
     kept ? void(history.kept[texel.index] = Differential(given.coat)) : void();
 }
 
-[[kernel]] void material_region_units(const device Region* found [[buffer(0)]], constant uint& rolled [[buffer(1)]], device material_set_unit* units [[buffer(3)]]) {
+[[kernel]] void material_region_units(const device imaging_region* found [[buffer(0)]], constant uint& rolled [[buffer(1)]], device material_set_unit* units [[buffer(3)]]) {
     const uint entry = grid_index().x;
-    const Region own = found[entry];
+    const imaging_region own = found[entry];
     material_set_unit unit{};
     unit.middle = packed_float2(raster_up(rolled != 0U ? float3(0.0F) : float3(own.centroid)).xy);
     unit.along = packed_float2(raster_up(rolled != 0U ? float3(1.0F, 0.0F, 0.0F) : float3(own.axis)).xy);

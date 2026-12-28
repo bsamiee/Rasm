@@ -8,35 +8,35 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum {
-    display_aperture_capacity = 16,
-    display_subfield_limit = 12,
-    display_reduced_columns = 256,
-    display_reduced_rows = 1024,
-    display_line_limit = 8192,
-    display_field_limit = 16,
-    display_constant_halo_axis = 0,
-    display_constant_scanned = 1
+    imaging_display_aperture_capacity = 16,
+    imaging_display_subfield_limit = 12,
+    imaging_display_reduced_columns = 256,
+    imaging_display_reduced_rows = 1024,
+    imaging_display_line_limit = 8192,
+    imaging_display_field_limit = 16,
+    imaging_display_constant_halo_axis = 0,
+    imaging_display_constant_scanned = 1
 };
 
 // --- [RASTER]
 
 typedef struct SUBJECT(form) imaging_raster_lines {
-    uint32_t count PARAMETER(parameter_unit_one, 0U, display_line_limit, "Lines that hold the picture");
-    uint32_t fields PARAMETER(parameter_unit_one, 0U, display_field_limit, "Passes that draw them in turn, 2 for an interlaced picture, 0 or 1 for a progressive one") USUAL(1.0F, 2.0F);
+    uint32_t count PARAMETER(parameter_unit_one, 0U, imaging_display_line_limit, "Lines that hold the picture");
+    uint32_t fields PARAMETER(parameter_unit_one, 0U, imaging_display_field_limit, "Passes that draw them in turn, 2 for an interlaced picture, 0 or 1 for a progressive one") USUAL(1.0F, 2.0F);
     uint32_t first PARAMETER(parameter_unit_one, 0U, 15U, "Line the first pass starts on, 1 where the lower field of an interlaced picture comes first") USUAL(0.0F, 1.0F);
 } imaging_raster_lines;
 
 // --- [MASK]
 
-typedef struct SUBJECT(light) Display_aperture {
+typedef struct SUBJECT(light) imaging_display_aperture {
     packed_float2 center PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Middle of the opening in pitches from a corner of the tile") LANES("right", "down") USUAL(0.0F, 1.5F);
     packed_float2 half_extent PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Half its width and height in pitches") LANES("width", "height") USUAL(0.0F, 0.5F);
     packed_float3 light COLOR("Share of the red, green and blue drive it passes, 0 for white");
     float corner PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Rounding of its corners in pitches, the smaller half extent making a disc");
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the opening") USUAL(-3.1415927F, 3.1415927F);
-} Display_aperture;
+} imaging_display_aperture;
 
-typedef struct SUBJECT(pattern) Display_layout {
+typedef struct SUBJECT(pattern) imaging_display_layout {
     float aspect PARAMETER(parameter_unit_one, 0.01F, 100.0F, "Height of the tile that repeats over its width");
     float slant PARAMETER(parameter_unit_radian, -1.0F, 1.0F, "Lean of the tile, which slants digits");
     packed_float2 triad PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Step in pitches from each red opening to its green one and on to its blue one, 0 for single openings") LANES("right", "down")
@@ -46,29 +46,29 @@ typedef struct SUBJECT(pattern) Display_layout {
     uint32_t staggered PARAMETER(parameter_unit_one, 0U, 1U, "Whether a second set of the openings sits half a tile across and half a tile down");
     uint32_t indexed PARAMETER(parameter_unit_one, 0U, 1U, "Whether texels of the picture drive the openings of a tile in order, a row of tiles to a row of texels");
     uint32_t count COUNTS("apertures") MEANING("Openings or triads in the tile, 0 for an even surface. A picture bound for the tile takes their place, for a mask of any other shape");
-    Display_aperture apertures[display_aperture_capacity];
-} Display_layout;
+    imaging_display_aperture apertures[imaging_display_aperture_capacity];
+} imaging_display_layout;
 
 // --- [HOUSING]
 
-typedef struct SUBJECT(light) Display_glass {
+typedef struct SUBJECT(light) imaging_display_glass {
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Thickness of the faceplate, whose inner reflections make a halo");
     float index PARAMETER(parameter_unit_one, 1.0F, 2.5F, "Refractive index");
     float coating PARAMETER(parameter_unit_radian, 0.0F, 1.5707964F, "Spread an etched or coated face gives reflections");
     float reflectance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Room light the unlit screen returns behind its face, whose own reflection follows from the index");
-} Display_glass;
+} imaging_display_glass;
 
-typedef struct SUBJECT(form) Display_face {
+typedef struct SUBJECT(form) imaging_display_face {
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Width and height of the picture") LANES("width", "height") USUAL(0.005F, 3.0F);
     packed_float2 curvature PARAMETER(parameter_unit_per_meter, -100.0F, 100.0F, "Inverse radius of the face, 0 flat and less than 0 hollow") LANES("across", "down") USUAL(0.0F, 2.0F);
     float corner PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of the picture corners");
     float bezel PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the frame, which reflects the picture");
     packed_float3 frame COLOR("Color of the frame, linear Rec.709");
     float gloss PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light the frame reflects");
-    Display_glass glass;
-} Display_face;
+    imaging_display_glass glass;
+} imaging_display_face;
 
-typedef struct SUBJECT(pattern) Display_wall {
+typedef struct SUBJECT(pattern) imaging_display_wall {
     uint32_t columns PARAMETER(parameter_unit_one, 0U, 4096U, "Faces side by side, 0 or 1 for one alone");
     uint32_t rows PARAMETER(parameter_unit_one, 0U, 4096U, "Faces above each other");
     packed_float2 gap PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Room between neighboring pictures, which holds their frames. 0 for the cabinets of a seamless wall") LANES("across", "down")
@@ -78,22 +78,22 @@ typedef struct SUBJECT(pattern) Display_wall {
     float tint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of each color between faces") USUAL(0.0F, 0.1F);
     uint32_t repeated PARAMETER(parameter_unit_one, 0U, 1U, "Whether every face shows the whole picture");
     uint32_t seed SEED("Draw of those differences and of bad cells");
-} Display_wall;
+} imaging_display_wall;
 
-typedef struct SUBJECT(light) Display_screen {
-    Display_face face;
-    Display_wall wall;
+typedef struct SUBJECT(light) imaging_display_screen {
+    imaging_display_face face;
+    imaging_display_wall wall;
     float rate PARAMETER(parameter_unit_hertz, 0.0F, 10000.0F, "Whole pictures shown each second, both fields of an interlaced one among them") USUAL(24.0F, 240.0F);
     float leak PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light that passes a mask or a dark cell");
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the tile of openings");
     packed_float3 life PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "White light after which each color gives 1/e of what it did, 0 for one that never fades") LANES("red", "green", "blue")
         USUAL(1.0F, 50.0F);
-    Display_layout layout;
-} Display_screen;
+    imaging_display_layout layout;
+} imaging_display_screen;
 
 // --- [BEAM]
 
-typedef struct SUBJECT(light) Display_phosphor {
+typedef struct SUBJECT(light) imaging_display_phosphor {
     packed_float3 decay PARAMETER(parameter_unit_second, 0.0F, 100.0F, "Time each color glows on until it falls to 1/e, 0 for light that ends with its drive") LANES("red", "green", "blue")
         USUAL(0.0F, 0.1F);
     packed_float3 tail PARAMETER(
@@ -101,48 +101,48 @@ typedef struct SUBJECT(light) Display_phosphor {
         LANES("red", "green", "blue");
     packed_float3 power PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Power of time that share fades by, 0 for an even glow from stroke to stroke") LANES("red", "green", "blue") USUAL(0.5F, 2.0F);
     shading_primaries primaries;
-} Display_phosphor;
+} imaging_display_phosphor;
 
-typedef struct SUBJECT(age) Display_magnet {
+typedef struct SUBJECT(age) imaging_display_magnet {
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of the magnetized part of the mask from the middle of the face") LANES("right", "down") USUAL(-0.3F, 0.3F);
     float radius PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance over which its pull falls to 1/e, 0 for a mask free of it");
     float shift PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Colors the beams land beside their own at its middle, 1 the next one of the mask");
-} Display_magnet;
+} imaging_display_magnet;
 
-typedef struct SUBJECT(form) Display_beam {
+typedef struct SUBJECT(form) imaging_display_beam {
     imaging_raster_lines lines MEANING("Lines the beam draws, none for a display of cells. A signal that reaches the tube decides them and the rate");
     packed_float2 overscan PARAMETER(parameter_unit_one, -1.0F, 10.0F, "Share of the face the beam sweeps past its edges, -1 collapsed to a line or a dot") LANES("across", "down") USUAL(-0.1F, 0.1F);
     packed_float2 spot PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Diameter of the beam at 5% of its peak, for the faintest and for white light") LANES("faintest", "white") USUAL(0.0001F, 0.003F);
     packed_float2 red PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Landing error of the red beam at the middle of the face") LANES("right", "down") USUAL(-0.002F, 0.002F);
     packed_float2 blue PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Landing error of the blue beam at the middle of the face") LANES("right", "down") USUAL(-0.002F, 0.002F);
-    Display_magnet magnet;
+    imaging_display_magnet magnet;
     float misconvergence PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Growth of those errors out to the corners") USUAL(0.0F, 8.0F);
     float backscatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light that returns from the faceplate to the phosphor") USUAL(0.0F, 0.2F);
     float haze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the face scatters in front of the mask") USUAL(0.0F, 0.1F);
     float swelling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Growth of the picture under a white screen, as the supply gives way to the beam") USUAL(0.0F, 0.06F);
     float loosening PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Growth of the spot with it") USUAL(0.0F, 0.8F);
     float supply_time PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time the supply takes to follow the beam, short enough to bend the sides beside a bright bar") USUAL(0.0005F, 0.1F);
-} Display_beam;
+} imaging_display_beam;
 
 // --- [CELLS]
 
-typedef struct SUBJECT(light) Display_backlight {
+typedef struct SUBJECT(light) imaging_display_backlight {
     uint32_t columns PARAMETER(parameter_unit_one, 0U, 4096U, "Zones across that dim apart, 0 for a light that never dims");
     uint32_t rows PARAMETER(parameter_unit_one, 0U, 4096U, "Zones down that dim apart");
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of brightness over the face") USUAL(0.0F, 0.15F);
     float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of the patches it varies by");
     float edge_glow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light that leaks in at the edges of a dark picture against white") USUAL(0.0F, 0.03F);
     float edge_width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance over which that glow falls to 1/e");
-} Display_backlight;
+} imaging_display_backlight;
 
-typedef struct SUBJECT(motion) Display_response {
+typedef struct SUBJECT(motion) imaging_display_response {
     packed_float3 rise PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time each color takes to brighten by 1 - 1/e") LANES("red", "green", "blue") USUAL(0.0F, 0.15F);
     packed_float3 fall PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time each color takes to darken to 1/e") LANES("red", "green", "blue") USUAL(0.0F, 0.15F);
     float overdrive PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Share of a change a cell is driven past its target by, which leaves a bright or dark edge behind a moving one") USUAL(0.0F, 1.0F);
     float residue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the last picture that stays however long the new one stands, as in ink") USUAL(0.0F, 0.1F);
-} Display_response;
+} imaging_display_response;
 
-typedef struct SUBJECT(light) Display_cells {
+typedef struct SUBJECT(light) imaging_display_cells {
     float emission PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Light of its own a lit cell shows, 0 for a panel lit by the room");
     packed_float2 core PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its light a lit cell gives from a bright middle, a die behind its lens, and the size of that middle over the cell")
         LANES("light", "size");
@@ -150,7 +150,7 @@ typedef struct SUBJECT(light) Display_cells {
     float gamma PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Exponent from an even step to light");
     float falloff PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Exponent of the cosine a cell dims by off axis");
     float wash PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Contrast lost at a grazing view");
-    uint32_t subfields PARAMETER(parameter_unit_one, 0U, display_subfield_limit, "Pulses of doubling length a cell gives its light in, as plasma and mirrors do, 0 for steady light");
+    uint32_t subfields PARAMETER(parameter_unit_one, 0U, imaging_display_subfield_limit, "Pulses of doubling length a cell gives its light in, as plasma and mirrors do, 0 for steady light");
     uint32_t sequence PARAMETER(parameter_unit_one, 0U, 64U, "Rounds of red, green and blue in one picture, as through a color wheel, 0 where all three shine together");
     float dither PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a step cells are switched by from picture to picture to reach levels between");
     float stuck PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of cells stuck dark or lit") USUAL(0.0F, 0.0001F);
@@ -162,13 +162,13 @@ typedef struct SUBJECT(light) Display_cells {
     float penumbra PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Radius of the light that casts them");
     float capsule PARAMETER(parameter_unit_meter, 0.0F, 1e-3F, "Diameter of ink capsules, whose outlines the cells take, 0 for sharp cells");
     float speckle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of shade between capsules of a middle gray");
-    Display_backlight backlight;
-    Display_response response MEANING("How fast its cells follow");
-} Display_cells;
+    imaging_display_backlight backlight;
+    imaging_display_response response MEANING("How fast its cells follow");
+} imaging_display_cells;
 
 // --- [PROJECTION]
 
-typedef struct SUBJECT(form) Display_projection {
+typedef struct SUBJECT(form) imaging_display_projection {
     float distance PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance from the lens to the wall, 0 for a face looked at itself");
     packed_float2 aim PARAMETER(parameter_unit_radian, -1.5F, 1.5F, "Turn of the projector away from square to the wall") LANES("upright axis", "level axis") USUAL(-0.6F, 0.6F);
     float falloff PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light lost at the corners of the picture") USUAL(0.0F, 0.4F);
@@ -176,21 +176,21 @@ typedef struct SUBJECT(form) Display_projection {
     float fringe PARAMETER(parameter_unit_one, -0.1F, 0.1F, "Growth of the red picture and shrinkage of the blue one") USUAL(-0.004F, 0.004F);
     packed_float3 wall COLOR("Color of the wall, linear Rec.709");
     float gain PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Light the wall sends back against a matte white one");
-} Display_projection;
+} imaging_display_projection;
 
 // --- [MACHINES]
 
 typedef struct imaging_display {
-    Display_screen screen;
-    Display_phosphor phosphor MEANING("Colors of its light and how long each lasts. Filters and diodes state the colors alone");
-    Display_beam beam MEANING("Beam that draws the picture line by line, as in a tube");
-    Display_cells cells MEANING("Cells that hold the picture in place of a beam, as in a panel, an LED wall, paper or a digital projector");
-    Display_projection projection MEANING("Lens and wall of a projector, for a tube as well as for cells");
+    imaging_display_screen screen;
+    imaging_display_phosphor phosphor MEANING("Colors of its light and how long each lasts. Filters and diodes state the colors alone");
+    imaging_display_beam beam MEANING("Beam that draws the picture line by line, as in a tube");
+    imaging_display_cells cells MEANING("Cells that hold the picture in place of a beam, as in a panel, an LED wall, paper or a digital projector");
+    imaging_display_projection projection MEANING("Lens and wall of a projector, for a tube as well as for cells");
 } imaging_display;
 
 // --- [VIEWING]
 
-typedef struct SUBJECT(form) Display_view {
+typedef struct SUBJECT(form) imaging_display_viewing {
     float distance PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Distance from the eye to the face") USUAL(0.2F, 5.0F);
     float zoom PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Picture height as a share of the view height") USUAL(0.8F, 12.0F);
     packed_float2 center PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Point of the face in the middle of the view, from its center") LANES("right", "down") USUAL(-1.0F, 1.0F);
@@ -209,53 +209,53 @@ typedef struct SUBJECT(form) Display_view {
     float shutter PARAMETER(parameter_unit_second, 0.0F, 1.0F, "Time the shutter stays open, 0 for an eye that sees no flicker");
     float readout PARAMETER(parameter_unit_second, 0.0F, 1.0F, "Delay of a rolling shutter from the top of the view to its bottom");
     uint32_t refresh SUPPLIED("Pictures shown since the start, which dither over frames counts");
-} Display_view;
+} imaging_display_viewing;
 
 static_assert(sizeof(imaging_raster_lines) == 12U && alignof(imaging_raster_lines) == 4U);
-static_assert(sizeof(Display_aperture) == 36U && alignof(Display_aperture) == 4U);
-static_assert(sizeof(Display_layout) == 612U && alignof(Display_layout) == 4U);
-static_assert(sizeof(Display_glass) == 16U && alignof(Display_glass) == 4U);
-static_assert(sizeof(Display_face) == 56U && alignof(Display_face) == 4U);
-static_assert(sizeof(Display_wall) == 36U && alignof(Display_wall) == 4U);
-static_assert(sizeof(Display_screen) == 728U && alignof(Display_screen) == 4U);
-static_assert(sizeof(Display_view) == 88U && alignof(Display_view) == 4U);
-static_assert(sizeof(Display_response) == 32U && alignof(Display_response) == 4U);
-static_assert(sizeof(Display_phosphor) == 68U && alignof(Display_phosphor) == 4U);
-static_assert(sizeof(Display_beam) == 84U && alignof(Display_beam) == 4U);
-static_assert(sizeof(Display_backlight) == 24U && alignof(Display_backlight) == 4U);
-static_assert(sizeof(Display_cells) == 148U && alignof(Display_cells) == 4U);
-static_assert(sizeof(Display_projection) == 40U && alignof(Display_projection) == 4U);
+static_assert(sizeof(imaging_display_aperture) == 36U && alignof(imaging_display_aperture) == 4U);
+static_assert(sizeof(imaging_display_layout) == 612U && alignof(imaging_display_layout) == 4U);
+static_assert(sizeof(imaging_display_glass) == 16U && alignof(imaging_display_glass) == 4U);
+static_assert(sizeof(imaging_display_face) == 56U && alignof(imaging_display_face) == 4U);
+static_assert(sizeof(imaging_display_wall) == 36U && alignof(imaging_display_wall) == 4U);
+static_assert(sizeof(imaging_display_screen) == 728U && alignof(imaging_display_screen) == 4U);
+static_assert(sizeof(imaging_display_viewing) == 88U && alignof(imaging_display_viewing) == 4U);
+static_assert(sizeof(imaging_display_response) == 32U && alignof(imaging_display_response) == 4U);
+static_assert(sizeof(imaging_display_phosphor) == 68U && alignof(imaging_display_phosphor) == 4U);
+static_assert(sizeof(imaging_display_beam) == 84U && alignof(imaging_display_beam) == 4U);
+static_assert(sizeof(imaging_display_backlight) == 24U && alignof(imaging_display_backlight) == 4U);
+static_assert(sizeof(imaging_display_cells) == 148U && alignof(imaging_display_cells) == 4U);
+static_assert(sizeof(imaging_display_projection) == 40U && alignof(imaging_display_projection) == 4U);
 static_assert(sizeof(imaging_display) == 1068U && alignof(imaging_display) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline uint32_t imaging_raster_fields(const imaging_raster_lines lines) { return lines.fields > 1U ? lines.fields : 1U; }
 
-MEANING("Faces of a wall, side by side and above each other") static inline simd_uint2 imaging_display_faces(const Display_wall wall) {
+MEANING("Faces of a wall, side by side and above each other") static inline simd_uint2 imaging_display_faces(const imaging_display_wall wall) {
     const simd_uint2 faces = {wall.columns > 1U ? wall.columns : 1U, wall.rows > 1U ? wall.rows : 1U};
     return faces;
 }
 
-MEANING("Faces a picture is spread over, side by side and above each other") static inline simd_uint2 imaging_display_pictures(const Display_wall wall) {
+MEANING("Faces a picture is spread over, side by side and above each other") static inline simd_uint2 imaging_display_pictures(const imaging_display_wall wall) {
     const simd_uint2 faces = imaging_display_faces(wall);
     const simd_uint2 pictures = {wall.repeated != 0U ? 1U : faces.x, wall.repeated != 0U ? 1U : faces.y};
     return pictures;
 }
 
-MEANING("Meters from a lit point to the light its faceplate turns back, 0 for a face without one") static inline float imaging_display_halo_radius(const Display_glass glass) {
+MEANING("Meters from a lit point to the light its faceplate turns back, 0 for a face without one") static inline float imaging_display_halo_radius(const imaging_display_glass glass) {
     return glass.thickness > 0.0F && glass.index > 1.0F ? 2.0F * glass.thickness / PRECISE(sqrt)(glass.index * glass.index - 1.0F) : 0.0F;
 }
 
 #ifndef __METAL_VERSION__
 
-static inline uint32_t display_pictures_shown(const double pictures) {
+static inline uint32_t imaging_display_pictures_shown(const double pictures) {
     const double counted = pictures + 0x1p-8;
     return counted < 1.0 ? 0U : counted < 4294967295.0 ? STATIC_CAST(uint32_t, counted) : 0xFFFFFFFFU;
 }
 
-static inline Display_view display_view_shown(Display_view view, const float rate, const double seconds) {
+static inline imaging_display_viewing imaging_display_viewing_shown(imaging_display_viewing view, const float rate, const double seconds) {
     const double pictures = (seconds + STATIC_CAST(double, view.opening)) * STATIC_CAST(double, rate);
-    const uint32_t whole = display_pictures_shown(pictures);
+    const uint32_t whole = imaging_display_pictures_shown(pictures);
     view.opening = rate > 0.0F ? STATIC_CAST(float, (pictures - STATIC_CAST(double, whole)) / STATIC_CAST(double, rate)) : view.opening;
     view.refresh += whole;
     return view;
@@ -266,10 +266,10 @@ static inline imaging_display imaging_display_fitted(imaging_display display, co
     return display;
 }
 
-static inline Display_view imaging_display_view(const imaging_display display) {
+static inline imaging_display_viewing imaging_display_view(const imaging_display display) {
     const packed_float3 reflector = display.cells.reflector;
     const float returned = __builtin_fmaxf(reflector.x, __builtin_fmaxf(reflector.y, reflector.z));
-    const Display_view view = {
+    const imaging_display_viewing view = {
         .distance = 2.0F,
         .zoom = 1.0F,
         .photosite = 1.5F,
@@ -315,7 +315,7 @@ static inline auto crossed(const T offset, const T reach, const T width) -> T {
 // --- [MASK]
 
 struct Opening {
-    Display_aperture aperture;
+    imaging_display_aperture aperture;
     uint order;
     float2 home;
     float4 passed;
@@ -372,12 +372,12 @@ struct Mask {
         const auto layout = &screen->layout;
         const float2 triad = layout->triad;
         const bool split = metal::any(triad != 0.0F);
-        const uint3 counts(split ? 3U : 1U, layout->staggered != 0U ? 2U : 1U, Steps<display_aperture_capacity>(layout->count).count);
-        return fold(Steps<6U * display_aperture_capacity>(counts.x * counts.y * counts.z), start, [&](const uint index, const State held) {
+        const uint3 counts(split ? 3U : 1U, layout->staggered != 0U ? 2U : 1U, Steps<imaging_display_aperture_capacity>(layout->count).count);
+        return fold(Steps<6U * imaging_display_aperture_capacity>(counts.x * counts.y * counts.z), start, [&](const uint index, const State held) {
             const uint lane = index % counts.x;
             const uint row = index / counts.x % counts.y;
             const uint order = index / (counts.x * counts.y);
-            const Display_aperture aperture = layout->apertures[order];
+            const imaging_display_aperture aperture = layout->apertures[order];
             const float3 light = aperture.light;
             const float3 passed = split ? float3(lane == 0U, lane == 1U, lane == 2U) : metal::any(light > 0.0F) ? light : float3(1.0F);
             const float2 home = float2(aperture.center) + float(lane) * triad + 0.5F * float(row) * extent();
@@ -436,7 +436,7 @@ static inline auto monochrome(const shading_primaries primaries) -> bool { retur
 static inline auto colored(const shading_primaries primaries, const float3 drive) -> float3 {
     const auto mixed = [&] { return transform(shading_primary_matrix(primaries)) * drive; };
     const float3 light = monochrome(primaries) ? float3(shading_tristimulus(primaries.white)) * luminance(drive) : mixed();
-    const float3 shown = metal::max(transform(rec709_gamut.from_xyz) * light, 0.0F);
+    const float3 shown = metal::max(transform(shading_rec709_gamut.from_xyz) * light, 0.0F);
     return shown * safe_div(light.y, luminance(shown));
 }
 
@@ -455,7 +455,7 @@ struct Sight {
     float down;
     float blur;
 
-    auto footprint(const Display_face face, const Display_view view) const -> Footprint {
+    auto footprint(const imaging_display_face face, const imaging_display_viewing view) const -> Footprint {
         const float2 sharp = step * view.photosite;
         return {point + 0.5F * float2(face.size), metal::sqrt(sharp * sharp + blur * blur)};
     }
@@ -481,7 +481,7 @@ static inline auto aimed(const float2 turns) -> metal::float3x3 {
     return metal::float3x3(right, metal::cross(forward, right), forward);
 }
 
-[[gnu::always_inline]] static inline auto sighted(const Display_face face, const float tall, const Display_view view, const float2 center, const float2 pixel, const float2 output) -> Sight {
+[[gnu::always_inline]] static inline auto sighted(const imaging_display_face face, const float tall, const imaging_display_viewing view, const float2 center, const float2 pixel, const float2 output) -> Sight {
     const metal::float3x3 frame = aimed(float2(view.tilt));
     const float scale = tall / (view.zoom * output.y * view.distance);
     const float2 image = (pixel - 0.5F * output) * scale;
@@ -506,7 +506,7 @@ static inline auto aimed(const float2 turns) -> metal::float3x3 {
 
 // --- [WALLS]
 
-[[gnu::always_inline]] static inline auto wall_face(const Display_face face, const Display_wall wall, const uint2 at) -> Wall_face {
+[[gnu::always_inline]] static inline auto wall_face(const imaging_display_face face, const imaging_display_wall wall, const uint2 at) -> Wall_face {
     const float2 count = float2(imaging_display_faces(wall));
     const float2 size = face.size;
     const float2 pitch = size + float2(wall.gap);
@@ -520,9 +520,9 @@ static inline auto aimed(const float2 turns) -> metal::float3x3 {
 
 // --- [EMISSION]
 
-static inline auto brightest(const Display_view view) -> float { return view.headroom * metal::exp2(-view.exposure); }
+static inline auto brightest(const imaging_display_viewing view) -> float { return view.headroom * metal::exp2(-view.exposure); }
 
-static inline auto shutter(const Display_view view, const float rate, const float down) -> float2 { return rate * float2(view.opening + view.readout * down, view.shutter); }
+static inline auto shutter(const imaging_display_viewing view, const float rate, const float down) -> float2 { return rate * float2(view.opening + view.readout * down, view.shutter); }
 
 struct Afterglow {
     float3 fall;
@@ -542,7 +542,7 @@ struct Afterglow {
     }
 };
 
-static inline auto afterglow(const Display_phosphor phosphor, const float rate) -> Afterglow {
+static inline auto afterglow(const imaging_display_phosphor phosphor, const float rate) -> Afterglow {
     constexpr float least = 0x1p-10F;
     const float3 slowing = 1.0F - float3(phosphor.power);
     return {metal::max(rate * float3(phosphor.decay), FLT_EPSILON), float3(phosphor.tail), metal::select(slowing, float3(least), metal::abs(slowing) < least)};
@@ -562,7 +562,7 @@ static inline auto emitted(const float3 energy, const float3 prior, const Afterg
     return window.y > 0.0F ? (until(start + window.y) - until(start)) / window.y : energy;
 }
 
-static inline auto kept(const float3 even, const float3 cells, const float3 open, const Display_view view) -> float3 {
+static inline auto kept(const float3 even, const float3 cells, const float3 open, const imaging_display_viewing view) -> float3 {
     const float spare = brightest(view) / metal::max(metal::max3(even.r, even.g, even.b), FLT_MIN) - 1.0F;
     const float needed = 1.0F / metal::min3(open.r, open.g, open.b) - 1.0F;
     return metal::mix(even, cells, metal::mix(1.0F, metal::saturate(spare / metal::max(needed, FLT_EPSILON)), view.spill));
@@ -570,9 +570,9 @@ static inline auto kept(const float3 even, const float3 cells, const float3 open
 
 // --- [HOUSING]
 
-static inline auto lamp(const Display_view view) -> float3 { return metal::normalize(float3(view.lamp) * float3(1.0F, -1.0F, 1.0F)); }
+static inline auto lamp(const imaging_display_viewing view) -> float3 { return metal::normalize(float3(view.lamp) * float3(1.0F, -1.0F, 1.0F)); }
 
-static inline auto mirrored(const Display_glass glass, const Display_view view, const Sight sight) -> float {
+static inline auto mirrored(const imaging_display_glass glass, const imaging_display_viewing view, const Sight sight) -> float {
     const float away = metal::precise::acos(metal::clamp(metal::dot(metal::reflect(-sight.toward, sight.normal), lamp(view)), -1.0F, 1.0F));
     const float spread = metal::max(glass.coating, FLT_EPSILON);
     const float past = metal::max(away - view.lamp_radius, 0.0F) / spread;
@@ -626,14 +626,14 @@ struct Raster {
     }
 
     auto strayed(const float3 light, const float2 point) const -> float3 {
-        const Display_magnet magnet = display->beam.magnet;
+        const imaging_display_magnet magnet = display->beam.magnet;
         const float2 away = (point - float2(magnet.center)) / metal::max(magnet.radius, FLT_EPSILON);
         const float share = magnet.shift * metal::exp(-metal::length_squared(away));
         return metal::mix(light, share < 0.0F ? light.gbr : light.brg, metal::min(metal::abs(share), 1.0F));
     }
 
     template <typename Read, typename Older, typename Masked>
-    [[gnu::always_inline]] auto light(const Display_view view, const Sight sight, const Read landed_at, const Older older, const float3 glow, const Masked mask) const -> float3 {
+    [[gnu::always_inline]] auto light(const imaging_display_viewing view, const Sight sight, const Read landed_at, const Older older, const float3 glow, const Masked mask) const -> float3 {
         const auto screen = &display->screen;
         const float2 size = screen->face.size;
         const Footprint seen = sight.footprint(screen->face, view);
@@ -676,7 +676,7 @@ static inline auto quantized(const float3 light, const float levels, const float
 
 static inline auto pulsed(const float3 now, const float3 prior, const Afterglow glow, const uint subfields, const float2 window) -> float3 {
     constexpr float lit_share = 0.6F;
-    const Steps<display_subfield_limit> pulses(subfields);
+    const Steps<imaging_display_subfield_limit> pulses(subfields);
     const float whole = float((1U << pulses.count) - 1U);
     const uint3 lit = uint3(metal::rint(metal::saturate(now) * whole));
     const uint3 before = uint3(metal::rint(metal::saturate(prior) * whole));
@@ -689,7 +689,7 @@ static inline auto pulsed(const float3 now, const float3 prior, const Afterglow 
 }
 
 template <typename Display, typename Masked, typename Read, typename Zones>
-[[gnu::always_inline]] static inline auto cell_light(const Display display, const Display_view view, const Sight sight, const Wall_face face, const Masked mask, const Read read, const Zones zones)
+[[gnu::always_inline]] static inline auto cell_light(const Display display, const imaging_display_viewing view, const Sight sight, const Wall_face face, const Masked mask, const Read read, const Zones zones)
     -> float3 {
     const auto screen = &display->screen;
     const auto cells = &display->cells;
@@ -699,7 +699,7 @@ template <typename Display, typename Masked, typename Read, typename Zones>
     const Footprint seen = sight.footprint(screen->face, view);
     const float upright = sight.upright();
     const float washed = cells->wash * (1.0F - upright * upright);
-    const Display_backlight backlight = cells->backlight;
+    const imaging_display_backlight backlight = cells->backlight;
     const float zone = cells->emission > 0.0F ? zones(face.place(seen.center)) : 1.0F;
     const auto working = [&](const float3 drive, const Footprint cell) {
         const float4 draws = unit_draws(int4(int2(metal::floor(cell.center / tile)), int2(face.index)), branch(screen->wall.seed, 1U));
@@ -771,7 +771,7 @@ template <typename Display, typename Masked, typename Read, typename Zones>
 
 // --- [PROJECTION]
 
-[[gnu::always_inline]] static inline auto projected(const Display_projection projection, const Display_face face, const float pitch, const Sight seen) {
+[[gnu::always_inline]] static inline auto projected(const imaging_display_projection projection, const imaging_display_face face, const float pitch, const Sight seen) {
     struct Beamed {
         Sight sight;
         float light;
@@ -794,13 +794,13 @@ template <typename Display, typename Masked, typename Read, typename Zones>
 // --- [VIEWS]
 
 template <typename Display, typename Light, typename Glow, typename Surface>
-[[gnu::always_inline]] static inline auto seen(const Display display, const Display_view view, const float2 pixel, const float2 output, const Light light, const Glow glow, const Surface surface)
+[[gnu::always_inline]] static inline auto seen(const Display display, const imaging_display_viewing view, const float2 pixel, const float2 output, const Light light, const Glow glow, const Surface surface)
     -> float4 {
-    const Display_face face = display->screen.face;
-    const Display_wall wall = display->screen.wall;
-    const Display_projection projection = display->projection;
+    const imaging_display_face face = display->screen.face;
+    const imaging_display_wall wall = display->screen.wall;
+    const imaging_display_projection projection = display->projection;
     const float2 center = view.center;
-    const Display_face flat = with<&Display_face::curvature>(face, packed_float2(0.0F));
+    const imaging_display_face flat = with<&imaging_display_face::curvature>(face, packed_float2(0.0F));
     const auto direct = [&] {
         const float2 count = float2(imaging_display_faces(wall));
         const float tall = count.y * (face.size[1] + wall.gap[1]) - wall.gap[1];

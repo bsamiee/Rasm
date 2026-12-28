@@ -59,7 +59,7 @@ typedef struct SUBJECT(color) material_corrosion_product {
 } material_corrosion_product;
 
 typedef struct SUBJECT(age) material_pitting {
-    nucleation_sites sites MEANING("Places where the film breaks and attack goes inward");
+    material_nucleation_sites sites MEANING("Places where the film breaks and attack goes inward");
     float depth PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Depth of a pit over its radius, 0 for none") USUAL(0.05F, 0.6F);
     float rim PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Height of the raised rim over the depth of the pit") USUAL(0.0F, 0.4F);
     float width PARAMETER(parameter_unit_one, 0.001F, 1.0F, "Width of the rim over the radius of the pit");
@@ -345,12 +345,12 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
         const Deposit film = with<&Deposit::mound>(made.inner.worn(max(worn - crusted.depth, 0.0F)), burial);
         const float4 places(grown.places, crust.place(held.site, attack.seed, 3U).value * safe_div(1.0F, metal::sqrt(grown.seen)));
         const material_deposit shown = crust_matter(*this, spent.shares, places, grown.seen, top);
-        const metal_surface_properties ground = shade_deposit(held.surface, inner.matter.parted(grown.seen), film, held.metal_bands());
+        const shading_surface_properties ground = shade_deposit(held.surface, inner.matter.parted(grown.seen), film, held.metal_bands());
         const float reach = crust.crystal * crust.crumble;
         const float open = metal::min(reach, top.depth.value) > 0.0F ? shown.porosity * metal::exp(-top.depth.value / reach) : 0.0F;
         const auto solid = with<&Deposit::depth>(top, top.depth * safe_div(1.0F, 1.0F - open));
-        const metal_surface_properties face = shade_deposit(ground, shown, solid);
-        const metal_surface_properties surface = open > FLT_EPSILON ? phase_mixed(face, ground, open) : face;
+        const shading_surface_properties face = shade_deposit(ground, shown, solid);
+        const shading_surface_properties surface = open > FLT_EPSILON ? phase_mixed(face, ground, open) : face;
         const float hidden = share * (1.0F - open) * solid.hiding(shown);
         const float veiled = hidden + (share - hidden) * film.hiding(inner.matter);
         const Dual<2> pores = held.pores * (1.0F - veiled) + (veiled - hidden) * inner.matter.porosity + hidden * shown.porosity;

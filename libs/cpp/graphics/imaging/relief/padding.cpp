@@ -51,7 +51,7 @@ auto laid_out(const imaging_padding& asked, const scheduling_request& request) -
 }
 
 auto accepted(const imaging_padding& asked, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    constexpr double longest = relief_side - 1U;
+    constexpr double longest = imaging_relief_side - 1U;
     const auto whole = laid_out(asked, request);
     const auto scaled = [](const imaging_carried_lane& lane, std::uint32_t row) static {
         return within("lanes.scale", lane.turn < imaging_turn_vector_down ? 1.0 : std::abs(double{lane.scale}), least_normal, greatest_finite, row);
@@ -71,7 +71,7 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
     const auto whole = laid_out(asked, request);
     constexpr std::array nearest{"chart_padding", "chart_padding_integer", "chart_padding_counts"};
     constexpr std::array continued{"imaging_chart_continuation", "imaging_chart_continuation_integer", "imaging_chart_continuation_counts"};
-    const auto each_plane = [](auto held) static { return std::views::indices(std::uint32_t{relief_planes}) | std::views::transform(held) | std::ranges::to<std::vector>(); };
+    const auto each_plane = [](auto held) static { return std::views::indices(std::uint32_t{imaging_relief_planes}) | std::views::transform(held) | std::ranges::to<std::vector>(); };
     const auto wanted = [&](std::uint32_t index) { return plan.wants(imaging_padding_role_padded + index); };
     const auto covered = texels_above(asked.channel, asked.threshold);
     const auto side = [&](Resource mask, imaging_padding_role first) {
@@ -86,10 +86,10 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
         const auto bound = [](std::uint32_t first, const std::vector<Resource>& planes, scheduling_access use) static {
             return std::views::zip_transform([=](std::uint32_t slot, Resource held) { return texture(slot, held, use); }, std::views::iota(first), planes);
         };
-        std::vector arguments{texture(2U * relief_planes, mask), storage(0U, here.sites), storage(2U, rows), storage(3U, there.sites)};
+        std::vector arguments{texture(2U * imaging_relief_planes, mask), storage(0U, here.sites), storage(2U, rows), storage(3U, there.sites)};
         arguments.append_range(bound(0U, outputs, access));
-        arguments.append_range(bound(relief_planes, here.planes, scheduling_access_read));
-        arguments.append_range(bound(2U * relief_planes + 1U, there.planes, scheduling_access_read));
+        arguments.append_range(bound(imaging_relief_planes, here.planes, scheduling_access_read));
+        arguments.append_range(bound(2U * imaging_relief_planes + 1U, there.planes, scheduling_access_read));
         plan.add({.function = function, .grid = {grid[0], grid[1], grid[2]}, .cut = scheduling_axis_flags_all}, std::move(arguments), {.records = {Record{settings}}});
     };
     pass(nearest.at(asked.numbers), {request.width, request.height, 1U}, scheduling_access_written, {}, asked, Resource::none);

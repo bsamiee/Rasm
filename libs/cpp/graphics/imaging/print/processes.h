@@ -20,23 +20,23 @@
 
 // --- [PRESS]
 
-typedef struct SUBJECT(pattern) Ink_wash {
+typedef struct SUBJECT(pattern) imaging_ink_wash {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet one wash of thin ink reaches, 0 for a full film");
     float size PARAMETER(parameter_unit_meter, 1.0e-4F, 1.0F, "Width of a pool");
     uint32_t layers PARAMETER(parameter_unit_one, 1.0F, 6.0F, "Washes laid one over another");
     float pooling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the film inside a pool");
     float tide PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Film pigment leaves where a pool dries, as a share of its thickness");
     float tide_width PARAMETER(parameter_unit_meter, 1.0e-5F, 0.05F, "Width of that line");
-} Ink_wash;
+} imaging_ink_wash;
 
-typedef struct SUBJECT(age) Feed_roller {
+typedef struct SUBJECT(age) imaging_feed_roller {
     float lift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the wet film of earlier plates the roller lifts at each later pass and lays down one turn on, 0 for none");
     float place PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Middle of its track across the sheet");
     float width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of its track");
     float circumference PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of sheet one turn covers");
-} Feed_roller;
+} imaging_feed_roller;
 
-typedef struct SUBJECT(variation) Print_press {
+typedef struct SUBJECT(variation) imaging_print_press {
     float film PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Thickness of the dry film of a solid, 0 for a die that carries no ink") USUAL(5.0e-7F, 3.0e-5F);
     float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a tone the depth of the film carries in place of its area, 0 for dots of one film and near 1 for photogravure");
     float land PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of every tone the plate keeps bare, as the resin dust of an aquatint or a photogravure does");
@@ -64,12 +64,12 @@ typedef struct SUBJECT(variation) Print_press {
     packed_float2 slur PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Smear of every mark where sheet and plate slip, across and down") LANES("right", "down") USUAL(-0.0002F, 0.0002F);
     float ghost PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Film a second, faint image leaves, from set-off or a roller's last turn");
     packed_float2 ghost_offset PARAMETER(parameter_unit_meter, -0.5F, 0.5F, "Place of the ghost from the picture") LANES("right", "down") USUAL(-0.02F, 0.02F);
-    Feed_roller feed MEANING("Rubber roller that pulls the sheet through and tracks ink that never dried, as on a stencil duplicator");
-    Film_variation mottle MEANING("Clouds in a solid");
-    Film_variation streaks MEANING("Lines from rollers, squeegees or the grain of a block");
-    Film_variation chatter MEANING("Ridges a gouge leaves standing in cleared ground");
-    Ink_wash wash MEANING("Pools of thin ink in place of an even film");
-    Scattered_marks splatter MEANING("Drops thrown beside the picture");
+    imaging_feed_roller feed MEANING("Rubber roller that pulls the sheet through and tracks ink that never dried, as on a stencil duplicator");
+    imaging_film_variation mottle MEANING("Clouds in a solid");
+    imaging_film_variation streaks MEANING("Lines from rollers, squeegees or the grain of a block");
+    imaging_film_variation chatter MEANING("Ridges a gouge leaves standing in cleared ground");
+    imaging_ink_wash wash MEANING("Pools of thin ink in place of an even film");
+    imaging_scattered_marks splatter MEANING("Drops thrown beside the picture");
 
 #ifdef __METAL_VERSION__
     auto area(float tone) const -> float;
@@ -78,41 +78,41 @@ typedef struct SUBJECT(variation) Print_press {
     auto starved(float2 uv) const -> float;
     auto reach() const -> float;
 #endif
-} Print_press;
+} imaging_print_press;
 
 // --- [PLATES]
 
-typedef enum __attribute__((enum_extensibility(closed))) Plate_source : uint32_t {
-    plate_source_color MEANING("Solved from the colors of the picture"),
-    plate_source_inks MEANING("Wherever a plate solved from color prints, for an underbase or a varnish over the inks"),
-    plate_source_artwork MEANING("Its channel of the artwork, for a spot varnish, a foil or a die"),
-    plate_source_sheet MEANING("The whole sheet, for a flood coat")
-} Plate_source;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_plate_source : uint32_t {
+    imaging_plate_source_color MEANING("Solved from the colors of the picture"),
+    imaging_plate_source_inks MEANING("Wherever a plate solved from color prints, for an underbase or a varnish over the inks"),
+    imaging_plate_source_artwork MEANING("Its channel of the artwork, for a spot varnish, a foil or a die"),
+    imaging_plate_source_sheet MEANING("The whole sheet, for a flood coat")
+} imaging_plate_source;
 
-typedef enum __attribute__((enum_extensibility(closed))) Plate_exposure : uint32_t {
-    plate_exposure_own MEANING("The plate where it landed"),
-    plate_exposure_ghost MEANING("Its ghost"),
-    plate_exposure_track MEANING("What the feed roller carried on by one turn")
-} Plate_exposure;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_plate_exposure : uint32_t {
+    imaging_plate_exposure_own MEANING("The plate where it landed"),
+    imaging_plate_exposure_ghost MEANING("Its ghost"),
+    imaging_plate_exposure_track MEANING("What the feed roller carried on by one turn")
+} imaging_plate_exposure;
 
-enum { plate_constant_exposure = 0 };
+enum { imaging_plate_constant_exposure = 0 };
 
-typedef struct SUBJECT(tone) Plate_curve {
+typedef struct SUBJECT(tone) imaging_plate_curve {
     float onset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Tone the plate begins to print at");
     float full PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Tone it prints solid at, 0 to leave the tones as they are");
     float lift PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Halvings of the exponent between them, above 0 for darker middle tones");
-} Plate_curve;
+} imaging_plate_curve;
 
-typedef struct SUBJECT(tone) Print_plate {
-    Print_ink ink;
-    Print_screen screen;
-    Print_press press MEANING("Unit this plate prints on, its film and its faults");
+typedef struct SUBJECT(tone) imaging_print_plate {
+    imaging_ink ink;
+    imaging_print_screen screen;
+    imaging_print_press press MEANING("Unit this plate prints on, its film and its faults");
     uint32_t run PARAMETER(parameter_unit_one, 0.0F, 31.0F, "Trip of the sheet through the press in which the plate prints. Inks of one trip meet wet, and dry before the next");
-    Plate_source tones MEANING("Where the tones of the plate come from");
+    imaging_plate_source tones MEANING("Where the tones of the plate come from");
     uint32_t channel PARAMETER(parameter_unit_one, 0.0F, 31.0F, "Channel of the artwork the plate prints, four to a plane");
     uint32_t shared PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Plates solved from color that hold one number here print one separation, as a double hit does. 0 for a separation of its own");
     float neutral PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a neutral mixture this plate prints in place of the colors, 0 for a color ink");
-    Plate_curve curve;
+    imaging_plate_curve curve;
     packed_float3 tints PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "Flat tints the plate is laid in beside bare paper and solid ink, 0 for none. Every tone takes the nearest of them, as a colorist's do on a comic")
         LANES("first", "second", "third");
@@ -124,87 +124,87 @@ typedef struct SUBJECT(tone) Print_plate {
 #ifdef __METAL_VERSION__
     auto tinted(float tone) const -> float;
 #endif
-} Print_plate;
+} imaging_print_plate;
 
 // --- [SETTER]
 
-typedef enum __attribute__((flag_enum)) Setter_flags : uint32_t {
-    setter_flags_none = 0U,
-    setter_flags_mirrored MEANING("Wrong reading, for film exposed emulsion down") = 1U << 0U,
-    setter_flags_reversed MEANING("Clear where ink prints, for a negative") = 1U << 1U
-} Setter_flags;
+typedef enum __attribute__((flag_enum)) imaging_setter_flags : uint32_t {
+    imaging_setter_flags_none = 0U,
+    imaging_setter_flags_mirrored MEANING("Wrong reading, for film exposed emulsion down") = 1U << 0U,
+    imaging_setter_flags_reversed MEANING("Clear where ink prints, for a negative") = 1U << 1U
+} imaging_setter_flags;
 
-typedef struct SUBJECT(age) Plate_marks {
+typedef struct SUBJECT(age) imaging_plate_marks {
     float distance PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance of the marks from the trimmed edge, which keeps them out of the bleed") USUAL(0.002F, 0.006F);
     float length PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Length of a crop mark, 0 for none") USUAL(0.003F, 0.01F);
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the line of a mark") USUAL(5.0e-5F, 2.0e-4F);
     float target PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Radius of the register target in the middle of each side, 0 for none") USUAL(0.002F, 0.005F);
     float wedge PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Side of one patch of the tone wedge below the sheet, 0 for none") USUAL(0.004F, 0.008F);
     float label PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height of the plate's name above the sheet, 0 for none") USUAL(0.003F, 0.008F);
-} Plate_marks;
+} imaging_plate_marks;
 
-typedef struct SUBJECT(tone) Plate_setter {
+typedef struct SUBJECT(tone) imaging_plate_setter {
     float resolution PARAMETER(parameter_unit_one, 1.0F, 25400.0F, "Dots the setter exposes along an inch") USUAL(1200.0F, 4000.0F);
     packed_float2 trim PARAMETER(parameter_unit_meter, 0.0F, 20.0F, "Width and height the sheet is cut to, in the middle of the plate. The plan takes those of the sheet where they are 0")
         LANES("width", "height") USUAL(0.05F, 1.2F);
     float margin PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Width of plate around the trimmed sheet, which holds the bleed and the marks") USUAL(0.005F, 0.02F);
     uint32_t first_column SUPPLIED("Dot of the whole plate at the left of this image, in eights");
     uint32_t first_row SUPPLIED("Row of dots at its top");
-    Setter_flags flags;
-    Plate_marks marks;
-} Plate_setter;
+    imaging_setter_flags flags;
+    imaging_plate_marks marks;
+} imaging_plate_setter;
 
-typedef struct Plate_extent {
+typedef struct imaging_plate_extent {
     uint32_t columns MEANING("Dots across the plate. An image of it holds eight to a byte, the first in the highest bit");
     uint32_t rows;
-} Plate_extent;
+} imaging_plate_extent;
 
 // --- [PROCESS]
 
-typedef struct SUBJECT(tone) Print_separation {
+typedef struct SUBJECT(tone) imaging_print_separation {
     float ink_limit PARAMETER(parameter_unit_one, 0.5F, 32.0F, "Most ink on one spot, in full films. Black takes over from the colors where it binds") USUAL(1.8F, 3.4F);
     float gain_compensation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of each unit's dot gain the plates allow for. 0 prints dark, as copy shops and fanzines do");
     float absolute PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 moves white to the paper and black to the darkest ink, 1 matches colors in absolute light");
     float trap PARAMETER(parameter_unit_meter, 0.0F, 0.002F, "Reach of a lighter ink under a darker neighbor");
     float economy PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight of saving ink against matching color. Higher values print with fewer inks") USUAL(1.0e-5F, 0.01F);
-} Print_separation;
+} imaging_print_separation;
 
-typedef struct SUBJECT(tone) Print_process {
+typedef struct SUBJECT(tone) imaging_print_process {
     uint32_t count SUPPLIED("Plates in print order, first ink lowest. Their rows follow this record in the same buffer");
     float texel_size SUPPLIED("Meters of sheet one pixel shows");
     packed_float2 center SUPPLIED("Place on the sheet the middle of this image shows, meters right and down, for a print drawn in windows") LANES("right", "down");
     packed_float2 place SUPPLIED("Middle of the picture handed in, meters right and down from the middle of the sheet. It can be one part of the print") LANES("right", "down");
     packed_float2 size SUPPLIED("Width and height that picture covers, meters") LANES("width", "height");
-    metal_seed_parameters paper SUPPLIED(
+    shading_random_seed paper SUPPLIED(
         "Draw of the sheet, which a plan takes from the record of the sheet. Its numbers add to the seed of the tooth, so a drawing on a tooth with that seed finds the same hollows");
-    metal_seed_parameters registration MEANING("Draw of where every plate lands");
-    metal_seed_parameters screen MEANING("Draw of chance in the screens and of where a plate wears, which stay on it through a run");
-    metal_seed_parameters press MEANING("Draw of clouds, streaks, starvation, washes and drops");
-    Print_separation separation;
-    Paper_stock stock;
+    shading_random_seed registration MEANING("Draw of where every plate lands");
+    shading_random_seed screen MEANING("Draw of chance in the screens and of where a plate wears, which stay on it through a run");
+    shading_random_seed press MEANING("Draw of clouds, streaks, starvation, washes and drops");
+    imaging_print_separation separation;
+    imaging_paper_stock stock;
     uint32_t reserved[2];
-} Print_process;
+} imaging_print_process;
 
-typedef enum __attribute__((enum_extensibility(closed))) Separation_table {
-    separation_table_coarsest MEANING("Colors along a side of the first table. Each next one doubles its steps and starts from the last") = 3U,
-    separation_table_side = 33U
-} Separation_table;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_separation_table {
+    imaging_separation_table_coarsest MEANING("Colors along a side of the first table. Each next one doubles its steps and starts from the last") = 3U,
+    imaging_separation_table_side = 33U
+} imaging_separation_table;
 
-typedef struct SUBJECT(tone) Halftone {
-    metal_table_texture films MEANING("Tones of the plates over every color, 33 rows for each four plates, as `imaging_separation_table` solves them");
-    metal_table_texture inks MEANING("Solved inks, as `imaging_ink_table` writes them");
-    metal_table_texture thresholds MEANING("Screens of all plates one below another, as `imaging_screen_thresholds` writes them");
+typedef struct SUBJECT(tone) imaging_halftone {
+    shading_texture_table films MEANING("Tones of the plates over every color, 33 rows for each four plates, as `imaging_separation_table` solves them");
+    shading_texture_table inks MEANING("Solved inks, as `imaging_ink_table` writes them");
+    shading_texture_table thresholds MEANING("Screens of all plates one below another, as `imaging_screen_thresholds` writes them");
     packed_float2 corner PARAMETER(parameter_unit_meter, -20.0F, 20.0F, "Place on the sheet of the picture's first corner") LANES("right", "down");
-    Print_process process MEANING("The plates follow it");
-} Halftone;
+    imaging_print_process process MEANING("The plates follow it");
+} imaging_halftone;
 
-static_assert(sizeof(Ink_wash) == 24U && sizeof(Feed_roller) == 16U);
-static_assert(sizeof(Print_press) == 248U && alignof(Print_press) == 4U && __builtin_offsetof(Print_press, mottle) == 116U && __builtin_offsetof(Print_press, wash) == 164U);
-static_assert(sizeof(Print_plate) == sizeof(Print_ink) + sizeof(Print_screen) + sizeof(Print_press) + 64U && alignof(Print_plate) == 4U);
-static_assert(sizeof(Plate_curve) == 12U && sizeof(Plate_marks) == 24U && sizeof(Plate_setter) == 52U && __builtin_offsetof(Plate_setter, marks) == 28U);
-static_assert(sizeof(Print_separation) == 20U && alignof(Print_separation) == 4U);
-static_assert(sizeof(Print_process) % 16U == 0U && sizeof(Print_process) == 60U + 4U * sizeof(metal_seed_parameters) + sizeof(Paper_stock));
-static_assert(sizeof(Halftone) == 32U + sizeof(Print_process) && alignof(Halftone) == 8U && sizeof(Halftone) % 16U == 0U && __builtin_offsetof(Halftone, process) == 32U);
+static_assert(sizeof(imaging_ink_wash) == 24U && sizeof(imaging_feed_roller) == 16U);
+static_assert(sizeof(imaging_print_press) == 248U && alignof(imaging_print_press) == 4U && __builtin_offsetof(imaging_print_press, mottle) == 116U && __builtin_offsetof(imaging_print_press, wash) == 164U);
+static_assert(sizeof(imaging_print_plate) == sizeof(imaging_ink) + sizeof(imaging_print_screen) + sizeof(imaging_print_press) + 64U && alignof(imaging_print_plate) == 4U);
+static_assert(sizeof(imaging_plate_curve) == 12U && sizeof(imaging_plate_marks) == 24U && sizeof(imaging_plate_setter) == 52U && __builtin_offsetof(imaging_plate_setter, marks) == 28U);
+static_assert(sizeof(imaging_print_separation) == 20U && alignof(imaging_print_separation) == 4U);
+static_assert(sizeof(imaging_print_process) % 16U == 0U && sizeof(imaging_print_process) == 60U + 4U * sizeof(shading_random_seed) + sizeof(imaging_paper_stock));
+static_assert(sizeof(imaging_halftone) == 32U + sizeof(imaging_print_process) && alignof(imaging_halftone) == 8U && sizeof(imaging_halftone) % 16U == 0U && __builtin_offsetof(imaging_halftone, process) == 32U);
 
 #ifdef __METAL_VERSION__
 
@@ -238,7 +238,7 @@ struct Wet_ink {
     Wet_share<float4> shorter{};
     Wet_share<float4> longer{};
 
-    auto beneath(const device Print_plate& plate) const -> Wet_ink { return plate.run == run ? *this : Wet_ink{plate.run}; }
+    auto beneath(const device imaging_print_plate& plate) const -> Wet_ink { return plate.run == run ? *this : Wet_ink{plate.run}; }
 };
 
 struct Laid_ink {
@@ -286,11 +286,11 @@ struct Print_face {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline Plate_extent plate_extent(const Plate_setter setter) {
+static inline imaging_plate_extent imaging_plate_setter_extent(const imaging_plate_setter setter) {
     const float dots = setter.resolution / 0.0254F;
     const float columns = __builtin_ceilf((setter.trim.x + 2.0F * setter.margin) * dots);
     const float rows = __builtin_ceilf((setter.trim.y + 2.0F * setter.margin) * dots);
-    const Plate_extent extent = {.columns = STATIC_CAST(uint32_t, columns), .rows = STATIC_CAST(uint32_t, rows)};
+    const imaging_plate_extent extent = {.columns = STATIC_CAST(uint32_t, columns), .rows = STATIC_CAST(uint32_t, rows)};
     return extent;
 }
 
@@ -298,29 +298,29 @@ static inline Plate_extent plate_extent(const Plate_setter setter) {
 
 // --- [JOB]
 
-static inline auto print_plates(const device Print_process& process) -> const device Print_plate* { return reinterpret_cast<const device Print_plate*>(&process + 1); }
+static inline auto print_plates(const device imaging_print_process& process) -> const device imaging_print_plate* { return reinterpret_cast<const device imaging_print_plate*>(&process + 1); }
 
-static inline auto print_groups(const device Print_process& process) -> uint { return (process.count + 3U) / 4U; }
+static inline auto print_groups(const device imaging_print_process& process) -> uint { return (process.count + 3U) / 4U; }
 
 template <typename Value>
-[[gnu::always_inline]] static inline auto plate_lanes(const device Print_process& process, const uint group, const float absent, const Value value) -> float4 {
+[[gnu::always_inline]] static inline auto plate_lanes(const device imaging_print_process& process, const uint group, const float absent, const Value value) -> float4 {
     const auto lane = [&](const uint at) { return 4U * group + at < process.count ? value(4U * group + at, at) : absent; };
     return float4(lane(0U), lane(1U), lane(2U), lane(3U));
 }
 
 template <typename State, typename Look, typename Step>
-[[gnu::always_inline]] static inline auto fold_plates(const device Print_process& process, const State start, const Look look, const Step step) -> State {
-    return fold(Steps<(plate_limit_count + 3U) / 4U>(print_groups(process)), start, [&](const uint group, const State held) {
+[[gnu::always_inline]] static inline auto fold_plates(const device imaging_print_process& process, const State start, const Look look, const Step step) -> State {
+    return fold(Steps<(imaging_plate_limit_count + 3U) / 4U>(print_groups(process)), start, [&](const uint group, const State held) {
         const auto seen = look(group);
         return fold(Steps<4U>(metal::subsat(process.count, 4U * group)), held, [&](const uint lane, const State under) { return step(4U * group + lane, lane, seen, under); });
     });
 }
 
-static inline auto picture_place(const device Print_process& process, const float2 point) -> float2 { return (point - float2(process.place)) / float2(process.size) + 0.5F; }
+static inline auto picture_place(const device imaging_print_process& process, const float2 point) -> float2 { return (point - float2(process.place)) / float2(process.size) + 0.5F; }
 
-static inline auto sheet_window(const device Print_process& process, const uint2 extent) -> Sheet_window { return {float2(process.center), float2(extent) * process.texel_size}; }
+static inline auto sheet_window(const device imaging_print_process& process, const uint2 extent) -> Sheet_window { return {float2(process.center), float2(extent) * process.texel_size}; }
 
-static inline auto printed_place(const device Print_process& process, const metal::texture2d<float, metal::access::read> places, const uint2 position, const uint2 extent) -> float2 {
+static inline auto printed_place(const device imaging_print_process& process, const metal::texture2d<float, metal::access::read> places, const uint2 position, const uint2 extent) -> float2 {
     const float2 pixel = sheet_window(process, extent).place(position, process.texel_size);
     const auto moved = [&] {
         const float4 place = places.read(position);
@@ -334,9 +334,9 @@ static inline auto sheet_bands(const Stock& stock) -> Band_spectrum {
     return Band_spectrum::sampled(stock.reflectance) * Band_spectrum::reflecting(metal::exp10(-float3(stock.dye)));
 }
 
-static inline auto sheet_tooth(const device Print_process& process, const metal::texture2d<float> heights, const float2 point) -> Paper_relief {
+static inline auto sheet_tooth(const device imaging_print_process& process, const metal::texture2d<float> heights, const float2 point) -> Paper_relief {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const Paper_stock stock = process.stock;
+    const imaging_paper_stock stock = process.stock;
     const float texel = process.texel_size;
     const auto measured = [&] {
         const auto height = [&](const float2 at) { return heights.sample(smooth, sheet_window(process, texture_extent(heights))(at)).r; };
@@ -349,14 +349,14 @@ static inline auto sheet_tooth(const device Print_process& process, const metal:
 
 // --- [TONES]
 
-inline auto Print_press::area(const float tone) const -> float {
+inline auto imaging_print_press::area(const float tone) const -> float {
     const auto shallower = [&] { return tone > 0.0F ? metal::powr(metal::saturate(tone), 1.0F - depth) : 0.0F; };
     return (1.0F - land) * (depth > 0.0F ? shallower() : tone);
 }
 
-inline auto Print_press::deepened(const float tone) const -> float { return depth > 0.0F ? metal::powr(metal::saturate(tone), depth) : 1.0F; }
+inline auto imaging_print_press::deepened(const float tone) const -> float { return depth > 0.0F ? metal::powr(metal::saturate(tone), depth) : 1.0F; }
 
-inline auto Print_press::laid(const float inside, const float texel, const float variation) const -> float {
+inline auto imaging_print_press::laid(const float inside, const float texel, const float variation) const -> float {
     constexpr float breadth = 1.0F / 3.0F;
     const float inset = safe_div(inside, rim);
     const float squeezed = inset > 0.0F ? rim_gain * inset * metal::exp(1.0F - inset) : 0.0F;
@@ -368,20 +368,20 @@ inline auto Print_press::laid(const float inside, const float texel, const float
     return risen * (2.0F - risen) * metal::max(1.0F + squeezed - (gap > 0.0F && gap_loss > 0.0F ? pale() : 0.0F) + variation, 0.0F);
 }
 
-inline auto Print_press::starved(const float2 uv) const -> float {
+inline auto imaging_print_press::starved(const float2 uv) const -> float {
     const float2 side(lean);
     return starvation + metal::dot(metal::abs(side), metal::select(1.0F - uv, uv, side > 0.0F));
 }
 
-inline auto Print_press::reach() const -> float { return metal::max3(rim_gain != 0.0F ? 5.0F * rim : 0.0F, gap_loss > 0.0F ? 2.2F * gap : 0.0F, rounding); }
+inline auto imaging_print_press::reach() const -> float { return metal::max3(rim_gain != 0.0F ? 5.0F * rim : 0.0F, gap_loss > 0.0F ? 2.2F * gap : 0.0F, rounding); }
 
-inline auto Print_plate::tinted(const float tone) const -> float {
+inline auto imaging_print_plate::tinted(const float tone) const -> float {
     const float3 flat(tints);
     const auto nearer = [&](const float held, const float tint) { return metal::abs(tint - tone) < metal::abs(held - tone) ? tint : held; };
     return metal::any(flat > 0.0F) ? nearer(nearer(nearer(float(tone > 0.5F), flat.x), flat.y), flat.z) : tone;
 }
 
-static inline auto washed(const Ink_wash wash, const float2 point, const float texel, const uint field) -> float2 {
+static inline auto washed(const imaging_ink_wash wash, const float2 point, const float texel, const uint field) -> float2 {
     constexpr uint most_layers = 6U;
     const float least = normal_quantile(1.0F - wash.share);
     const auto pooled = [&](const uint layer, const float2 held) {
@@ -394,17 +394,17 @@ static inline auto washed(const Ink_wash wash, const float2 point, const float t
     return wash.share > 0.0F ? fold(Steps<most_layers>(wash.layers), float2(0.0F), pooled) : float2(1.0F);
 }
 
-static inline auto curved(const Plate_curve curve, const float tone) -> float {
+static inline auto curved(const imaging_plate_curve curve, const float tone) -> float {
     return curve.full > curve.onset ? metal::powr(linearstep(curve.onset, curve.full, tone), metal::exp2(-curve.lift)) : tone;
 }
 
-static inline auto spread_tone(const Print_screen screen, const float tone, const float spread) -> float {
+static inline auto spread_tone(const imaging_print_screen screen, const float tone, const float spread) -> float {
     return metal::saturate(tone + spread * screen.ruling / meters_per_inch * dot_perimeter(tone));
 }
 
 // --- [LAYERS]
 
-[[gnu::always_inline]] static inline auto laid_ink(const device Print_plate& plate, const Ink_layer ink, const Wet_ink before, const float share, const float depth) -> Laid_ink {
+[[gnu::always_inline]] static inline auto laid_ink(const device imaging_print_plate& plate, const Ink_layer ink, const Wet_ink before, const float share, const float depth) -> Laid_ink {
     const Wet_ink wet = before.beneath(plate);
     const float refusal = plate.ink.refusal * metal::saturate(depth);
     const auto deep = [&](const float4 passed, const float4 refused) { return metal::powr(metal::max(passed, FLT_MIN), depth * (1.0F - refused)); };
@@ -435,8 +435,8 @@ static inline auto printed_reflectance(const Band_spectrum paper, const Printed_
 
 // --- [REGISTER]
 
-static inline auto plate_place(const device Print_process& process, const uint index, const float2 point) -> float2 {
-    const device Print_plate& plate = print_plates(process)[index];
+static inline auto plate_place(const device imaging_print_process& process, const uint index, const float2 point) -> float2 {
+    const device imaging_print_plate& plate = print_plates(process)[index];
     const bool strays = plate.press.misregistration > 0.0F || plate.press.skew > 0.0F;
     const float4 drawn = strays ? normal_draws(int4(0), branch(seeded(process.registration), index)) : float4(0.0F);
     const float2 shift = float2(plate.offset) + plate.press.misregistration * drawn.xy;
@@ -459,11 +459,11 @@ static inline auto screen_bend(const metal::texture2d<float, metal::access::samp
 
 template <typename Fields>
 static inline auto followed_bend(
-    const Print_screen screen, const Screen_bend bend, const Fields stripes, const Fields waves, const Fields swells, const Fields swell_waves, const float2 size, const float2 point) -> Screen_bend {
-    const uint field = metal::min(screen.field, uint(screen_tile_fields) - 1U);
+    const imaging_print_screen screen, const Screen_bend bend, const Fields stripes, const Fields waves, const Fields swells, const Fields swell_waves, const float2 size, const float2 point) -> Screen_bend {
+    const uint field = metal::min(screen.field, uint(imaging_screen_tile_fields) - 1U);
     const float2 uv = point / size + 0.5F;
     const float2 pixel = 1.0F / size;
-    const bool follows = screen.layout == screen_layout_form && !metal::is_null_texture(stripes[field]);
+    const bool follows = screen.layout == imaging_screen_layout_form && !metal::is_null_texture(stripes[field]);
     const bool swings = follows && screen.wave.amplitude > 0.0F && !metal::is_null_texture(swells[field]);
     const Solved_rows rows = follows ? solved_rows(stripes[field], waves[field], uv, pixel, screen.lattice.stagger) : Solved_rows{};
     const Ruled_place swell = swings ? solved_rows(swells[field], swell_waves[field], uv, pixel, 0.0F).place : Ruled_place{};
@@ -471,7 +471,7 @@ static inline auto followed_bend(
 }
 
 template <typename Table, typename Tone>
-static inline auto exposed_edge(const device Print_plate& plate,
+static inline auto exposed_edge(const device imaging_print_plate& plate,
     const Table thresholds,
     const metal::texture2d<float, metal::access::read> mark,
     const uint index,
@@ -481,9 +481,9 @@ static inline auto exposed_edge(const device Print_plate& plate,
     const uint field,
     const Screen_bend bend,
     const float compensation) -> float {
-    const Print_screen screen = plate.screen;
+    const imaging_print_screen screen = plate.screen;
     const auto cut = [&](const float2 at) {
-        const Screen_mesh mesh = screen.mesh;
+        const imaging_screen_mesh mesh = screen.mesh;
         const auto stepped = [&] {
             const float2 direction = bearing(mesh.angle);
             const float along = metal::dot(at, direction) / mesh.pitch;
@@ -515,7 +515,7 @@ static inline auto exposed_edge(const device Print_plate& plate,
     };
     const auto spattered = [&] {
         constexpr float solid = 0.995F;
-        const Screen_drops drops = screen.drops;
+        const imaging_screen_drops drops = screen.drops;
         const float resolved = screen_resolved(screen.ruling / meters_per_inch * texel);
         const auto nearest = [&] {
             const uint own = branch(field, drops.seed);
@@ -542,15 +542,15 @@ static inline auto separated(const float3 color, const Table films, const uint s
     return tetrahedral(at - float3(low), [&](const uint3 step) { return films.read(uint2(low.x + step.x + side * (low.y + step.y), side * group + low.z + step.z)); });
 }
 
-static inline auto halftone_applied(const float4 color, const float2 point, const device Halftone& halftone) -> float4 {
-    const device Print_process& process = halftone.process;
-    const device Print_plate* const plates = print_plates(process);
+static inline auto halftone_applied(const float4 color, const float2 point, const device imaging_halftone& halftone) -> float4 {
+    const device imaging_print_process& process = halftone.process;
+    const device imaging_print_plate* const plates = print_plates(process);
     const float texel = process.texel_size;
     const float2 place = point * texel + float2(halftone.corner);
     const uint chance = seeded(process.screen);
     const auto struck = [&](const uint index, const float tone, const Laid_inks held) {
-        const device Print_plate& plate = plates[index];
-        const Print_screen screen = plate.screen;
+        const device imaging_print_plate& plate = plates[index];
+        const imaging_print_screen screen = plate.screen;
         const float spread = plate.press.spread;
         const float2 at = plate_place(process, index, place);
         const float edge = exposed_edge(
@@ -575,7 +575,7 @@ static inline auto halftone_applied(const float4 color, const float2 point, cons
         };
         return share > 0.0F || around > 0.0F ? over() : held;
     };
-    const auto toned = [&](const uint group) { return separated(color.rgb, halftone.films, separation_table_side, group); };
+    const auto toned = [&](const uint group) { return separated(color.rgb, halftone.films, imaging_separation_table_side, group); };
     const Printed_light light = fold_plates(process, Laid_inks{}, toned, [&](const uint index, const uint lane, const float4 tones, const Laid_inks under) {
         return struck(index, plates[index].tinted(tones[lane]), under);
     }).light;
@@ -594,20 +594,20 @@ static inline auto plate_films(const metal::texture2d_array<float, metal::access
 }
 
 template <typename Table, typename Look>
-static inline auto print_face(const device Print_process& process, const Table inks, const Look look) -> Print_face {
-    const device Print_plate* const plates = print_plates(process);
+static inline auto print_face(const device imaging_print_process& process, const Table inks, const Look look) -> Print_face {
+    const device imaging_print_plate* const plates = print_plates(process);
     const float texel = process.texel_size;
     const float spread = process.stock.spread;
     const auto inked = [&](const uint index, const uint, const Print_place place, const Print_face held) {
-        const device Print_plate& plate = plates[index];
+        const device imaging_print_plate& plate = plates[index];
         const float2 near = place.near[index % 4U];
         const float2 wide = place.wide[index % 4U];
         const auto covered = [&] {
             const Ink_layer ink = solved_ink(inks, index);
             const float contrast = plate.screen.unresolved_contrast(spread, texel);
             const float own = near.x * plate.ink.metal.cover;
-            const float4 facing = inks.read(uint2(ink_table_facing, index));
-            const float4 edge = inks.read(uint2(ink_table_edge, index));
+            const float4 facing = inks.read(uint2(imaging_ink_table_facing, index));
+            const float4 edge = inks.read(uint2(imaging_ink_table_edge, index));
             const auto laid = [&](const float2 film, const Wet_ink before) {
                 return laid_ink(plate, ink, before, metal::saturate(film.x), safe_div(film.y, film.x * before.beneath(plate).area.taken()));
             };

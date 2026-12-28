@@ -15,7 +15,7 @@ namespace graphics::materials {
 struct Stage_inputs {
     std::size_t before{};
     std::size_t second{};
-    Material_loss loss{};
+    material_loss loss{};
     bool meets{true};
     float spanned{};
     std::vector<std::size_t> named{};
@@ -55,7 +55,7 @@ struct Forming_step {
 
 struct Forming_plan {
     std::vector<Forming_step> steps{};
-    std::vector<Material_reading> readings{};
+    std::vector<material_loss_reading> readings{};
     std::vector<std::size_t> last{};
     std::vector<std::size_t> slots{};
     std::size_t states{};

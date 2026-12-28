@@ -42,7 +42,7 @@ typedef struct SUBJECT(light) effect_sky_matter {
     float thickness PARAMETER(parameter_unit_meter, 0.1F, INFINITY, "Rise over which it thins") USUAL(5.0F, 15000.0F);
     effect_sky_profile profile;
     effect_sky_datum datum MEANING("Where that height is measured from");
-    metal_phase_parameters phase MEANING("Directions it scatters into");
+    shading_medium_phase phase MEANING("Directions it scatters into");
 } effect_sky_matter;
 
 typedef struct SUBJECT(light) effect_sky_air {
@@ -80,7 +80,7 @@ typedef struct effect_sky_coefficients {
     float height MEANING("Meters above the ground of the site, as every height below");
     float thickness;
     effect_sky_profile profile;
-    metal_phase_parameters phase;
+    shading_medium_phase phase;
 } effect_sky_coefficients;
 
 typedef struct effect_sky_medium {
@@ -270,7 +270,7 @@ struct Air_phases {
 
     static auto along(const float3 ray, const constant effect_sky_medium& medium, const constant effect_sky_sight& sight) -> Air_phases {
         return fold(Steps<effect_sky_most_matter>(medium.count), Air_phases{}, [&](const uint index, Air_phases held) {
-            const metal_phase_parameters phase = medium.matter[index].phase;
+            const shading_medium_phase phase = medium.matter[index].phase;
             held.share[index] = fold(Steps<effect_sky_most_bodies>(sight.count), float4(0.0F), [&](const uint body, float4 toward) {
                 toward[body] = phase(metal::dot(ray, float3(sight.bodies[body].direction)));
                 return toward;

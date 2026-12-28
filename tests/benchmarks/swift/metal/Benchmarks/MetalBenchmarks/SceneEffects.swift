@@ -20,9 +20,9 @@ private func sky(_ clouds: Clouds? = nil) -> Sky {
     return Sky(bodies: [Sky.Body(sun)], clouds: clouds)
 }
 
-private func sunlight() -> metal_light {
-    var sun = metal_light()
-    (sun.shape, sun.angular_radius) = (metal_light_shape_distant, 0.00465)
+private func sunlight() -> shading_light {
+    var sun = shading_light()
+    (sun.shape, sun.angular_radius) = (shading_light_shape_distant, 0.00465)
     (sun.center, sun.radiance) = (packed_float3(x: 0.4, y: 0.35, z: 0.85), packed_float3(x: 44_000, y: 42_000, z: 39_000))
     return sun
 }

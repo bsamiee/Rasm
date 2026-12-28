@@ -43,10 +43,10 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
 
 inline auto glow(const float2 point, const float2 center, const float sharpness) -> float { return metal::fast::exp(-sharpness * metal::distance_squared(point, center)); }
 
-inline auto dappled(const float2 point, const light_dapples dapples) -> float {
-    const uint key = mixed_word(dapples.seed);
-    return fold(Steps<uint(light_most_dapples)>(dapples.count), 0.0F, [&](const uint index, const float held) {
-        const float4 drawn = 0x1p-24F * float4(mixed_word(key + 4U * index + uint4(0U, 1U, 2U, 3U)) >> 8U);
+inline auto dappled(const float2 point, const shading_light_dapples dapples) -> float {
+    const uint key = shading_mixed_word(dapples.seed);
+    return fold(Steps<uint(shading_light_most_dapples)>(dapples.count), 0.0F, [&](const uint index, const float held) {
+        const float4 drawn = 0x1p-24F * float4(shading_mixed_word(key + 4U * index + uint4(0U, 1U, 2U, 3U)) >> 8U);
         return held + (dapples.intensity + dapples.intensity_spread * drawn.w) * glow(point, 2.0F * drawn.xy - 1.0F, dapples.sharpness + dapples.sharpness_spread * drawn.z);
     });
 }
@@ -57,11 +57,11 @@ inline auto dappled(const float2 point, const light_dapples dapples) -> float {
 
 // --- [PRESENT_LIGHT]
 
-[[kernel]] void imaging_present_light(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_present_light")]] [[kernel]] void present_light(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     metal::texture2d<float> depth [[texture(2)]],
-    const constant Relighting& record [[buffer(0)]],
-    const constant Present_light& settings [[buffer(1)]],
+    const constant imaging_relighting& record [[buffer(0)]],
+    const constant imaging_present_light& settings [[buffer(1)]],
     const constant uint& spacing [[buffer(2)]]) {
     const uint2 id = grid_position();
     const uint2 extent = texture_extent(input);
@@ -74,7 +74,7 @@ inline auto dappled(const float2 point, const light_dapples dapples) -> float {
         const float3 mine = measured(own);
         const float reach = settings.reach * float(metal::min(extent.x, extent.y));
         const auto turn = rotation(math_tau * unit_draws(int2(id), 0U).x);
-        const Steps<uint(relighting_most_taps)> taps(settings.taps);
+        const Steps<uint(imaging_relighting_most_taps)> taps(settings.taps);
         const float2 sum = fold(taps, float2(metal::powr(mine.x, 12.0F), 1.0F), [&](const uint tap, const float2 held) {
             const float4 color = input.read(beside(turn * (reach * fibonacci_point(tap, taps.count).disc())));
             const float3 other = measured(color);
@@ -115,8 +115,8 @@ inline auto dappled(const float2 point, const light_dapples dapples) -> float {
     metal::texture2d<float, metal::access::read> hidden [[texture(6)]],
     metal::texture2d<float, metal::access::read> open [[texture(7)]],
     metal::texture2d<float, metal::access::read> bounced [[texture(8)]],
-    const constant Relighting& record [[buffer(0)]],
-    const constant Relighting_lamp* const lamps [[buffer(1)]]) {
+    const constant imaging_relighting& record [[buffer(0)]],
+    const constant imaging_relighting_lamp* const lamps [[buffer(1)]]) {
     const uint2 id = grid_position();
     const float2 at = shading::sample_position(id);
     const uint2 size = texture_extent(output);
@@ -152,7 +152,7 @@ inline auto dappled(const float2 point, const light_dapples dapples) -> float {
             const float roughness = metal::max(record.roughness, derived ? 0.14F : 0.05F);
             const auto reflectance = shading::viewed(shading::Base{dielectric_surface(color, roughness), shading::basis(normal)}, {facing});
             const float grazing = 1.0F - metal::saturate(metal::dot(normal, facing));
-            const metal_contact_parameters contact{
+            const shading_visibility_contact contact{
                 .bias = metal::max(record.shadow_bias, 0.0025F * center), .thickness = limit, .growth = 2.0F, .soft = float2(0.0F), .clearance = 1.5F, .fade = 0.0F, .steps = shadow_steps
             };
             const auto blocker = [&](const uint2 texel) {
@@ -162,7 +162,7 @@ inline auto dappled(const float2 point, const light_dapples dapples) -> float {
             const auto unhidden = [&](const float3 travel, const float start) {
                 return float(shading::contact_occlusion<shadow_steps>(view, size, id, contact, start, point, travel, blocker) <= 0.0F);
             };
-            const auto lamp_light = [&](const constant Relighting_lamp& lamp) {
+            const auto lamp_light = [&](const constant imaging_relighting_lamp& lamp) {
                 const shading::Light source{lamp.light};
                 const shading::Face face = source.seen_from(point);
                 const float distance = metal::length(face.middle);
@@ -170,7 +170,7 @@ inline auto dappled(const float2 point, const light_dapples dapples) -> float {
                 const float faded = source.distant() ? 0.0F : safe_div(distance, lamp.range);
                 const float window = metal::saturate(1.0F - faded * faded);
                 const auto shone = [&] {
-                    const Steps<uint(relighting_most_rays)> rays(metal::max(record.rays, 1U));
+                    const Steps<uint(imaging_relighting_most_rays)> rays(metal::max(record.rays, 1U));
                     const auto sequence = sample_sequence(id, 0U, 0U, rays.count);
                     const auto spread = [&] {
                         const float2 sum = fold(rays, float2(0.0F), [&](const uint ray, const float2 held) {
@@ -189,7 +189,7 @@ inline auto dappled(const float2 point, const light_dapples dapples) -> float {
                 const float3 lobe = window > 0.0F ? reflectance.evaluate(way, breadth).value : float3(0.0F);
                 return metal::any(lobe > 0.0F) ? lobe * shone() : float3(0.0F);
             };
-            const float3 added = fold(Steps<uint(metal_most_lamps)>(record.lamps), float3(0.0F), [&](const uint index, const float3 sum) {
+            const float3 added = fold(Steps<uint(shading_most_lamps)>(record.lamps), float3(0.0F), [&](const uint index, const float3 sum) {
                 return metal::any(float3(lamps[index].light.radiance) > 0.0F) ? sum + lamp_light(lamps[index]) : sum;
             });
             return (1.0F - metal::smoothstep(0.65F * limit, limit, gap)) * added;
@@ -202,15 +202,15 @@ inline auto dappled(const float2 point, const light_dapples dapples) -> float {
 
 // --- [PICTURES]
 
-[[kernel]] void imaging_rig_picture(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], const constant light_rig& rig [[buffer(0)]], const constant Rig_glow* const glows [[buffer(1)]]) {
+[[host_name("imaging_rig_picture")]] [[kernel]] void rig_picture(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], const constant shading_light_rig& rig [[buffer(0)]], const constant imaging_rig_glow* const glows [[buffer(1)]]) {
     const uint2 position = grid_position();
     const float2 point = shading::clip_to_ndc(shading::sample_position(position), float2(texture_extent(output)));
     const float squared = metal::length_squared(point);
     const float slope = 0.5F * metal::max(metal::dot(point + 1.0F, float2(rig.gradient)), 0.0F);
     const float even = rig.sky.level * metal::mix(rig.sky.ground, 1.0F, 0.5F * point.y + 0.5F) + slope + dappled(point, rig.dapples);
     const float3 light = fold(Steps<most_glows>(rig.lamps.count), even * float3(rig.sky.gel.color), [&](const uint index, const float3 held) {
-        const Rig_glow lamp = glows[index];
+        const imaging_rig_glow lamp = glows[index];
         return held + glow(point, float2(lamp.center), lamp.sharpness) * float3(lamp.light);
     });
     const float phase = metal::fract(0.5F * point.y * rig.blinds.slats);

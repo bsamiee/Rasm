@@ -62,8 +62,8 @@ typedef struct SUBJECT(age) material_deposit {
         return with<&material_deposit::separation>(*this, separation * metal::sqrt(seen / (1.0F + separation * separation * (1.0F - seen))));
     }
 
-    [[gnu::always_inline]] auto face(const material_tone shown) const -> metal_surface_properties {
-        return with<&metal_surface_properties::diffuse_roughness, &metal_surface_properties::ior, &metal_surface_properties::fuzz>(
+    [[gnu::always_inline]] auto face(const material_tone shown) const -> shading_surface_properties {
+        return with<&shading_surface_properties::diffuse_roughness, &shading_surface_properties::ior, &shading_surface_properties::fuzz>(
             dielectric_surface(float3(shown.color), shown.roughness), 1.0F, metal::mix(ior, 1.0F, porosity), float4(float3(shown.color), fuzz));
     }
 #endif
@@ -176,8 +176,8 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     return fresh.turned(aged, turned).turned(dried, dry).turned(sealed, closed);
 }
 
-[[gnu::always_inline]] static inline auto shade_deposit(const metal_surface_properties host, const material_deposit matter, const Deposit layer, const Band_spectrum reflected = 1.0F)
-    -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto shade_deposit(const shading_surface_properties host, const material_deposit matter, const Deposit layer, const Band_spectrum reflected = 1.0F)
+    -> shading_surface_properties {
     constexpr float micrometers = 1.0e+6F;
     const float depth = layer.depth.value;
     const float solid = (1.0F - host.conductor.a) * (1.0F - host.transmission.a);
@@ -193,13 +193,13 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
         const Pigment crossed{film.absorption * 2.0F, film.scattering};
         const Band_spectrum seen = film.over(Band_spectrum::reflecting(ground, host.metamerism)) + crossed.over(mirror) - crossed.over(0.0F) - mirror * straight;
         const float3 color = metal::min(safe_div(seen.color(), float3(1.0F - (1.0F - solid) * shown)), 1.0F);
-        const auto hiding = with<&metal_surface_properties::metamerism, &metal_surface_properties::opacity, &metal_surface_properties::thickness, &metal_surface_properties::thin_wall>(
+        const auto hiding = with<&shading_surface_properties::metamerism, &shading_surface_properties::opacity, &shading_surface_properties::thickness, &shading_surface_properties::thin_wall>(
             matter.face({color, tone.roughness}), seen.metamerism(), host.opacity, host.thickness, host.thin_wall);
         const auto cover = shading::lying_on(host, hiding, shading::grain_light(float3(tone.color), shading::grains_behind(layer.hiding(matter))));
         const auto filmed = host.film_weight > 0.0F ? host
-                                                    : with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
+                                                    : with<&shading_surface_properties::film_weight, &shading_surface_properties::film_thickness, &shading_surface_properties::film_ior>(
                                                           host, 1.0F - matter.porosity, micrometers * depth, matter.ior);
-        const auto veiled = with<&metal_surface_properties::base, &metal_surface_properties::metamerism, &metal_surface_properties::conductor>(
+        const auto veiled = with<&shading_surface_properties::base, &shading_surface_properties::metamerism, &shading_surface_properties::conductor>(
             shading::stained_through(filmed, passed.rgb), hiding.base, hiding.metamerism, host.conductor * passed);
         return phase_mixed(veiled, cover, metal::saturate(1.0F - shown));
     };
@@ -208,7 +208,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
 
 [[gnu::always_inline]] inline auto Deposit::laid(const Surface_state held, const material_deposit matter, const Dual<2> area, const uint kind) const -> Surface_state {
     const material_tone shown = matter.tone(*this);
-    const metal_surface_properties cover = shade_deposit(held.surface, matter, *this);
+    const shading_surface_properties cover = shade_deposit(held.surface, matter, *this);
     const Dual<2> lying = depth * area;
     const Surface_state holding = held.replaced(cover, area, kind, held.pores).raised(lying * (1.0F - matter.loose));
     const Surface_state stood = matter.loose > 0.0F ? holding.strewn(lying * matter.loose, matter.face(shown)) : holding;
@@ -272,7 +272,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     const float lying_there = left * metal::saturate(fallen + safe_div(hairs.texture.tone, hairs.coverage()));
     const float hidden = 1.0F - metal::exp(-shadow * (1.0F - specks)) * bare * (1.0F - hairs.coverage() * lying_there);
     const material_tone shown = matter.tone(layer);
-    const metal_surface_properties grains = matter.face(shown);
+    const shading_surface_properties grains = matter.face(shown);
     const auto lying = [&](const float depth)
                            __attribute__((always_inline)) { return shading::lying_on(held.surface, grains, shading::grain_light(float3(shown.color), shading::grains_behind(-expm1(-depth)))); };
     const auto backlit = [&] { return phase_mixed(lying(shadow * (1.0F - specks)), lying(0.5F * grain * matter.scattering), safe_div(1.0F - bare, hidden)); };
@@ -335,7 +335,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
         touched,
         [&](const float over, const float drawn, const Boolean_level sieve) { return metal::max(over, drawn * sieve.seen + 0.5F * (1.0F - unevenness) * sieve.covered().value); });
     const float left = pressed * (1.0F - held.surroundings.bared(thickness));
-    const auto dulled = with<&metal_surface_properties::roughness>(held.surface, metal::max(matter.fresh.roughness, held.surface.roughness));
+    const auto dulled = with<&shading_surface_properties::roughness>(held.surface, metal::max(matter.fresh.roughness, held.surface.roughness));
     return Deposit{thickness * left}.laid(held.replaced(dulled, left, held.constituent, held.pores, held.color_ior), matter, 1.0F, held.constituent);
 }
 

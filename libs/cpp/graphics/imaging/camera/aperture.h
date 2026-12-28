@@ -7,12 +7,12 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { iris_most_blades = 256, imaging_iris_stop_limit = 12 };
+enum { imaging_iris_most_blades = 256, imaging_iris_stop_limit = 12 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct SUBJECT(form) metal_iris_parameters {
-    int32_t blades PARAMETER(parameter_unit_one, 3, iris_most_blades, "Blades of the lens, each of them an edge of the opening") USUAL(5, 15);
+typedef struct SUBJECT(form) imaging_iris {
+    int32_t blades PARAMETER(parameter_unit_one, 3, imaging_iris_most_blades, "Blades of the lens, each of them an edge of the opening") USUAL(5, 15);
     float rotation PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the whole opening") USUAL(-3.1415927F, 3.1415927F);
     float roundness PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bend of each edge, 1 for a round opening, 0 for straight blades and below 0 for blades that curve inward");
     float obstruction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius a mirror hides in the middle");
@@ -21,7 +21,7 @@ typedef struct SUBJECT(form) metal_iris_parameters {
     float skew PARAMETER(parameter_unit_radian, 0.0F, 0.2F, "Most an edge is turned from its even place, which turns its spikes and parts those of two opposite edges") USUAL(0.0F, 0.03F);
     float play PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Most an edge stands in or out as a share of the opening, which makes one spike brighter than the next") USUAL(0.0F, 0.08F);
     uint32_t seed SEED("Which edges stray and how far. It stays with the lens, so every lamp shows the same uneven star");
-} metal_iris_parameters;
+} imaging_iris;
 
 typedef struct SUBJECT(form) imaging_iris_stop {
     float f_number PARAMETER(parameter_unit_one, 0.0F, 128.0F, "Stop the opening was seen at") USUAL(1.2F, 22.0F);
@@ -34,7 +34,7 @@ typedef struct imaging_iris_closing {
     uint32_t count COUNTS("stops");
 } imaging_iris_closing;
 
-static_assert(sizeof(metal_iris_parameters) == 36U && alignof(metal_iris_parameters) == 4U && __builtin_offsetof(metal_iris_parameters, skew) == 24U);
+static_assert(sizeof(imaging_iris) == 36U && alignof(imaging_iris) == 4U && __builtin_offsetof(imaging_iris, skew) == 24U);
 static_assert(sizeof(imaging_iris_stop) == 12U && sizeof(imaging_iris_closing) == 148U && alignof(imaging_iris_closing) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -52,8 +52,8 @@ MEANING("Distance from the middle to a corner of an opening as large as a circle
     return __builtin_sqrtf(half_turn / (half_chord * (__builtin_cosf(half_turn) + half_chord * segment)));
 }
 
-MEANING("The opening of a lens closed to this f-number. Its shape and turn pass evenly from stop to stop, and hold beyond the first and the last") static inline metal_iris_parameters
-imaging_iris_closed(metal_iris_parameters iris, const imaging_iris_closing closing, const float f_number) {
+MEANING("The opening of a lens closed to this f-number. Its shape and turn pass evenly from stop to stop, and hold beyond the first and the last") static inline imaging_iris
+imaging_iris_closed(imaging_iris iris, const imaging_iris_closing closing, const float f_number) {
     imaging_iris_stop from = closing.stops[0];
     imaging_iris_stop to = closing.stops[0];
     for (uint32_t at = 1U; at < closing.count; at++) {
@@ -75,7 +75,7 @@ imaging_iris_closed(metal_iris_parameters iris, const imaging_iris_closing closi
 // --- [BOUNDARIES]
 
 typedef struct imaging_iris_boundary {
-    metal_iris_parameters iris;
+    imaging_iris iris;
     float sector MEANING("Turn from one blade to the next, 0 for a round opening");
     float phase MEANING("Angle of the first corner");
     float curvature;
@@ -90,12 +90,12 @@ typedef struct imaging_iris_boundary {
 #endif
 } imaging_iris_boundary;
 
-static inline int32_t imaging_iris_blades(const metal_iris_parameters iris) { return iris.blades > 3 ? iris.blades : 3; }
+static inline int32_t imaging_iris_blades(const imaging_iris iris) { return iris.blades > 3 ? iris.blades : 3; }
 
 MEANING("Turn of a blade away from its even place, and the share of the opening it stands out by") static inline packed_float2 imaging_iris_strayed(
-    const metal_iris_parameters iris, const int32_t blade) {
+    const imaging_iris iris, const int32_t blade) {
     const int32_t count = imaging_iris_blades(iris);
-    const uint32_t word = mixed_word(iris.seed ^ mixed_word(STATIC_CAST(uint32_t, (blade % count + count) % count) + 1U));
+    const uint32_t word = shading_mixed_word(iris.seed ^ shading_mixed_word(STATIC_CAST(uint32_t, (blade % count + count) % count) + 1U));
     const packed_float2 strayed = {iris.skew * (STATIC_CAST(float, word & 0xFFFFU) / 32767.5F - 1.0F), iris.play * (STATIC_CAST(float, word >> 16U) / 32767.5F - 1.0F)};
     return strayed;
 }
@@ -140,11 +140,11 @@ MEANING("Angle at which one blade takes the rim over from the one before it") st
 MEANING("Straight parts that follow the rim closely enough for waves that turn so many radians on their way across it, the same number for each blade") static inline uint32_t imaging_iris_parts(
     const imaging_iris_boundary boundary, const float turned) {
     const uint32_t stated = STATIC_CAST(uint32_t, imaging_iris_blades(boundary.iris));
-    const uint32_t blades = stated < STATIC_CAST(uint32_t, iris_most_blades) ? stated : STATIC_CAST(uint32_t, iris_most_blades);
-    const uint32_t most = STATIC_CAST(uint32_t, iris_most_blades) / blades;
+    const uint32_t blades = stated < STATIC_CAST(uint32_t, imaging_iris_most_blades) ? stated : STATIC_CAST(uint32_t, imaging_iris_most_blades);
+    const uint32_t most = STATIC_CAST(uint32_t, imaging_iris_most_blades) / blades;
     const float needed = SCALAR(ceil)(3.14159265F * SCALAR(sqrt)(turned) / STATIC_CAST(float, blades));
     const uint32_t curved = needed < STATIC_CAST(float, most) ? STATIC_CAST(uint32_t, needed > 1.0F ? needed : 1.0F) : most;
-    return boundary.sector == 0.0F ? STATIC_CAST(uint32_t, iris_most_blades) : blades * (boundary.iris.roundness != 0.0F ? curved : 1U);
+    return boundary.sector == 0.0F ? STATIC_CAST(uint32_t, imaging_iris_most_blades) : blades * (boundary.iris.roundness != 0.0F ? curved : 1U);
 }
 
 MEANING("Corner of the rim as so many straight parts follow it, counted around from the first blade") static inline packed_float2 imaging_iris_corner(
@@ -161,7 +161,7 @@ MEANING("Corner of the rim as so many straight parts follow it, counted around f
 }
 
 MEANING("Blades on each side of a direction whose edges can still lie nearer than its own once they stray") static inline int32_t imaging_iris_nearby(
-    const metal_iris_parameters iris, const float curvature, const float sector) {
+    const imaging_iris iris, const float curvature, const float sector) {
     const float play = iris.play < 0.5F ? iris.play : 0.5F;
     const float nearest = (1.0F - play) * (1.0F + curvature) / (1.0F + play);
     const float cosine = (nearest * nearest + curvature * curvature - 1.0F) / (2.0F * nearest * curvature);
@@ -171,7 +171,7 @@ MEANING("Blades on each side of a direction whose edges can still lie nearer tha
     return wanted < opposite ? wanted : opposite;
 }
 
-MEANING("The rim of an opening, ready to be measured in any direction") static inline imaging_iris_boundary imaging_iris_bounds(const metal_iris_parameters iris) {
+MEANING("The rim of an opening, ready to be measured in any direction") static inline imaging_iris_boundary imaging_iris_bounds(const imaging_iris iris) {
     const float half_turn = 3.14159265F / STATIC_CAST(float, imaging_iris_blades(iris));
     const bool round = iris.roundness >= 1.0F;
     const bool uneven = !round && (iris.skew > 0.0F || iris.play > 0.0F);
@@ -204,16 +204,16 @@ inline auto imaging_iris_boundary::outline(const float2 point) const -> float2 {
     return float2(safe_div(metal::length(point), rim), rim);
 }
 
-static inline auto iris_circular(const metal_iris_parameters iris) -> bool { return iris.roundness >= 1.0F; }
+static inline auto iris_circular(const imaging_iris iris) -> bool { return iris.roundness >= 1.0F; }
 
 // --- [AREAS]
 
 MEANING("Area of the opening over the square of its radius. Even blades hold as much as a circle, as their circumradius is worked out for that") static inline auto iris_area(
-    const metal_iris_parameters iris) -> float {
+    const imaging_iris iris) -> float {
     const imaging_iris_boundary boundary = imaging_iris_bounds(iris);
     const auto uneven = [&] {
         const float half_sector = 0.5F * boundary.sector;
-        const float squared = fold(Steps<2U * uint(iris_most_blades)>(2U * uint(metal::max(3, iris.blades))), 0.0F, [&](const uint part, const float held) {
+        const float squared = fold(Steps<2U * uint(imaging_iris_most_blades)>(2U * uint(metal::max(3, iris.blades))), 0.0F, [&](const uint part, const float held) {
             const float2 angles = boundary.phase + half_sector * (float(part) + 0.5F + 0.5F * metal::rsqrt(3.0F) * float2(-1.0F, 1.0F));
             return held + metal::length_squared(float2(boundary(angles.x), boundary(angles.y)));
         });
@@ -223,8 +223,8 @@ MEANING("Area of the opening over the square of its radius. Even blades hold as 
     return (boundary.nearby > 0 ? uneven() : M_PI_F) * ((1.0F - obstruction) * (1.0F + obstruction)) / iris.squeeze;
 }
 
-static inline auto iris_point(const metal_iris_parameters iris, const float2 square) -> float2 {
-    const imaging_iris_boundary boundary = imaging_iris_bounds(with<&metal_iris_parameters::circumradius>(iris, 1.0F));
+static inline auto iris_point(const imaging_iris iris, const float2 square) -> float2 {
+    const imaging_iris_boundary boundary = imaging_iris_bounds(with<&imaging_iris::circumradius>(iris, 1.0F));
     const float obstruction = metal::saturate(iris.obstruction);
     const float reach = iris.circumradius * metal::sqrt(metal::mix(obstruction * obstruction, 1.0F, square.y));
     const auto blade = [&] {
@@ -253,7 +253,7 @@ static inline auto iris_point(const metal_iris_parameters iris, const float2 squ
     return (boundary.nearby > 0 ? uneven() : even) * reach * float2(1.0F / iris.squeeze, 1.0F);
 }
 
-[[gnu::always_inline]] static inline auto iris_outline(const metal_iris_parameters iris) {
+[[gnu::always_inline]] static inline auto iris_outline(const imaging_iris iris) {
     return [axes = float2(iris.squeeze, 1.0F), boundary = imaging_iris_bounds(iris)](const float2 point) __attribute__((always_inline)) { return boundary.outline(point * axes); };
 }
 
@@ -263,7 +263,7 @@ static inline auto iris_radii(const float radius, const float fringe) -> float3 
     return radius * float3(1.0F - metal::max(fringe, 0.0F), 1.0F - metal::abs(fringe) / 2.0F, 1.0F + metal::min(fringe, 0.0F));
 }
 
-[[gnu::always_inline]] static inline auto iris_cat_eye(const metal_iris_parameters iris, const float2 radial, const float around) {
+[[gnu::always_inline]] static inline auto iris_cat_eye(const imaging_iris iris, const float2 radial, const float around) {
     const float2 axes = float2(iris.squeeze, 1.0F);
     const float2 direction = safe_normalize(radial * axes);
     const float clipping = metal::length(radial);
@@ -280,7 +280,7 @@ static inline auto iris_radii(const float radius, const float fringe) -> float3 
 
 static inline auto iris_channels(const float3 rgb) -> float4 { return float4(rgb, (rgb.x + rgb.y + rgb.z) * (1.0F / 3.0F)); }
 
-[[gnu::always_inline]] static inline auto iris_weights(const metal_iris_parameters iris, const float fringe) {
+[[gnu::always_inline]] static inline auto iris_weights(const imaging_iris iris, const float fringe) {
     return [obstruction = metal::saturate(iris.obstruction), spread = iris_radii(1.0F, fringe)](const float2 outline, const auto radius, const float ramp) __attribute__((always_inline)) {
         const float3 outer = (radius * outline.y) * spread;
         const float distance = outline.x * outline.y;

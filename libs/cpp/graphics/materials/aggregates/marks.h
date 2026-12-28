@@ -364,7 +364,7 @@ template <typename Rich>
         const Dual<2> deep = marks.rise * -share;
         const float scatter = (marks.rise.variance + marks.rise.value * marks.rise.value) * share - deep.value * deep.value + metal::length_squared(deep.slope) / 12.0F;
         const float gone = marks.pressed.value * normal_survival((thickness - deep.value) * metal::rsqrt(metal::max(scatter, FLT_MIN)));
-        return held.with<&Surface_state::surface, &Surface_state::edge>(with<&metal_surface_properties::opacity>(held.surface, held.surface.opacity * (1.0F - gone)), max(held.edge, -marks.wall));
+        return held.with<&Surface_state::surface, &Surface_state::edge>(with<&shading_surface_properties::opacity>(held.surface, held.surface.opacity * (1.0F - gone)), max(held.edge, -marks.wall));
     };
     return thickness > 0.0F ? opened() : held;
 }
@@ -411,7 +411,7 @@ MEANING("Opened to liquids over a share of the solid face, by pits as deep as th
         const Dual<2> rise = found.rise * retained * amplitude;
         const float hidden = area.value * opacity;
         const float3 tint = metal::mix(float3(dark), float3(color), safe_div(found.tone, found.pressed.value));
-        const auto spot = with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(
+        const auto spot = with<&shading_surface_properties::base, &shading_surface_properties::conductor, &shading_surface_properties::edge, &shading_surface_properties::roughness>(
             held.surface, float4(tint, 1.0F), float4(tint, metalness), float3(1.0F), roughness);
         return hollowed(held, area * opening, max(-rise, 0.0F) * opening)
             .with<&Surface_state::surface, &Surface_state::recess>(hidden > 0.0F ? phase_mixed(held.surface, spot, hidden) : held.surface, held.recess - min(rise, 0.0F))

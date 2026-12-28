@@ -38,7 +38,7 @@ typedef struct SUBJECT(pattern) imaging_mosaic_cuts {
     float scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its cell in which the site of a piece lies away from the middle, 0 for a regular grid");
     float exponent PARAMETER(parameter_unit_one, 0.25F, INFINITY, "Exponent of the distance that divides the ground between two sites, 2 for straight cuts") USUAL(1.0F, 4.0F);
     float wander PARAMETER(parameter_unit_one, 0.0F, 4.0F, "How far a cut strays from its course, in pieces") USUAL(0.0F, 0.3F);
-    metal_seed_parameters seed;
+    shading_random_seed seed;
 } imaging_mosaic_cuts;
 
 typedef struct SUBJECT(pattern) imaging_mosaic_fitting {
@@ -81,8 +81,8 @@ typedef struct SUBJECT(variation) imaging_mosaic_setting {
     packed_float3 hung LANES("right", "down", "near") PARAMETER(parameter_unit_one, -1000.0F, 1000.0F, "Where the lamp hung when the faces were set, from the middle of the picture, in shorter sides")
         USUAL(-4.0F, 4.0F);
     float distance PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Distance of the lamp from the middle of the picture in shorter sides, 0 for light as even as that of the sun") USUAL(0.0F, 4.0F);
-    metal_seed_parameters seed MEANING("Draw of the slopes, the light and the mingled glasses");
-    Sheet_light lamp MEANING("Lamp over the mosaic, all ambient for its colors alone");
+    shading_random_seed seed MEANING("Draw of the slopes, the light and the mingled glasses");
+    imaging_sheet_light lamp MEANING("Lamp over the mosaic, all ambient for its colors alone");
 } imaging_mosaic_setting;
 
 // --- [WORK]
@@ -101,12 +101,12 @@ typedef struct SUBJECT(pattern) imaging_mosaic {
     uint32_t rounds PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Rounds in which tesserae settle") USUAL(0.0F, 3.0F);
     imaging_mosaic_fitting fitting;
     imaging_mosaic_leading leading MEANING("Read for a drawing");
-    metal_grid_origin texels SUPPLIED(
+    shading_kernel_origin texels SUPPLIED(
         "Texels across and down the picture of points, that of tesserae laid before, or a drawing of another size than the whole picture. For a lattice its pieces across and down, "
         "which the plan counts where this is 0. A part states those of the whole, the colors less twice imaging_mosaic_margin");
     uint32_t numbers SUPPLIED("Greatest number in a drawing or in pieces of the caller's own");
-    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
-    metal_grid_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it. A part takes the colors, and any tesserae, contours and drawing, that the "
+    shading_kernel_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it. A part takes the colors, and any tesserae, contours and drawing, that the "
                                      "whole was laid with at any size");
     imaging_mosaic_setting setting;
 } imaging_mosaic;
@@ -138,7 +138,7 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_mosaic_role : uin
 } imaging_mosaic_role;
 
 static_assert(sizeof(imaging_mosaic_cuts) == 24U && sizeof(imaging_mosaic_fitting) == 20U && sizeof(imaging_mosaic_leading) == 12U);
-static_assert(sizeof(imaging_mosaic_face) == 20U && sizeof(imaging_mosaic_setting) == 120U + sizeof(Sheet_light) && alignof(imaging_mosaic_setting) == 4U);
+static_assert(sizeof(imaging_mosaic_face) == 20U && sizeof(imaging_mosaic_setting) == 120U + sizeof(imaging_sheet_light) && alignof(imaging_mosaic_setting) == 4U);
 static_assert(__builtin_offsetof(imaging_mosaic_setting, stone) == 52U && __builtin_offsetof(imaging_mosaic_setting, lamp) == 120U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -218,10 +218,10 @@ struct Set_piece {
     auto light() const -> float3 {
         constexpr float binder = 1.5F;
         const bool hangs = setting.distance > 0.0F;
-        const Sheet_light stated = setting.lamp;
+        const imaging_sheet_light stated = setting.lamp;
         const float3 way = hangs ? setting.distance * stated.direction() - float3(place, 0.0F) : float3(stated.toward);
         const float strength = hangs ? metal::mix(metal::powr(setting.distance / metal::length(way), 3.0F), 1.0F, stated.ambient) : 1.0F;
-        const Sheet_light lamp = with<&Sheet_light::toward, &Sheet_light::ambient>(stated, packed_float3(way), safe_div(stated.ambient, strength));
+        const imaging_sheet_light lamp = with<&imaging_sheet_light::toward, &imaging_sheet_light::ambient>(stated, packed_float3(way), safe_div(stated.ambient, strength));
         const auto lit = [&](const float3 own, const float2 slope, const float rough, const float metallic) {
             const auto mirror = [&](const float cosine) { return metal::mix(float3(dielectric_fresnel(cosine, binder)), fresnel_schlick(cosine, own), metallic); };
             return strength * (lamp.shade(slope, 1.0F - metallic) * own + lamp.highlight(slope, rough, mirror));

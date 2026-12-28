@@ -67,11 +67,11 @@ public sealed record MaterialX : MaterialFormat {
 
     private readonly record struct Folding(bool Split, bool Merged, bool Joined, Option<float> White) {
         internal material_texel Folded(material_texel texel) {
-            metal_surface_properties own = texel.surface;
+            shading_surface_properties own = texel.surface;
             material_texel folded = material_open_pbr(Merged ? texel with {
                 surface = own with { conductor = (own.conductor * own.conductor_weight).WithElement(3, own.conductor[3]), conductor_weight = 1f },
             } : texel, Split);
-            metal_surface_properties surface = folded.surface;
+            shading_surface_properties surface = folded.surface;
             material_highlight one = surface.Highlight;
             return folded with {
                 surface = surface with {

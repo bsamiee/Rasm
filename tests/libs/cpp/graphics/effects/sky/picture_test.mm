@@ -53,7 +53,7 @@ auto clear_day(std::uint32_t across, std::uint32_t down) -> effect_sky_scene {
 auto luminance(const auto& color) -> double { return (0.2126390 * double{color[0]}) + (0.7151687 * double{color[1]}) + (0.0721923 * double{color[2]}); }
 
 auto sunlight(const effect_sky_scene& scene) -> std::array<double, 3> {
-    std::array<metal_light, effect_sky_most_bodies> lamps{};
+    std::array<shading_light, effect_sky_most_bodies> lamps{};
     REQUIRE(effect_sky_lights_read(&scene, lamps.data()) == 1U);
     const auto& lamp = lamps.front();
     const auto spread = std::numbers::pi * std::pow(std::sin(double{lamp.angular_radius}), 2.0);

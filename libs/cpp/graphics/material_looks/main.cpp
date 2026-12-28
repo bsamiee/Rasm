@@ -203,12 +203,12 @@ auto numbers(std::ranges::input_range auto lanes) -> glz::generic {
     return std::move(lanes) | std::views::transform([](float lane) static { return glz::generic(static_cast<double>(lane)); }) | std::ranges::to<glz::generic::array_t>();
 }
 
-auto measured(const Appearance_measurement& seen) -> glz::generic {
+auto measured(const imaging_appearance_measurement& seen) -> glz::generic {
     auto colors = std::span{seen.colors}.first(seen.color_count)
-                  | std::views::transform([](const Appearance_color& held) static { return std::bit_cast<std::array<float, sizeof(held) / sizeof(float)>>(held); })
+                  | std::views::transform([](const imaging_appearance_color& held) static { return std::bit_cast<std::array<float, sizeof(held) / sizeof(float)>>(held); })
                   | std::views::join;
     auto octaves = std::span{seen.octaves}.first(seen.octave_count)
-                   | std::views::transform([](const Appearance_octave& held) static { return std::bit_cast<std::array<float, sizeof(held) / sizeof(float)>>(held); })
+                   | std::views::transform([](const imaging_appearance_octave& held) static { return std::bit_cast<std::array<float, sizeof(held) / sizeof(float)>>(held); })
                    | std::views::join;
     glz::generic::object_t made{};
     made["colors"] = numbers(std::move(colors));
@@ -222,7 +222,7 @@ auto look_of(const material_library& library, const Shown& shown, const std::str
     const auto formed = [&](const auto& program, const material_domain& domain) {
         const auto rows = domain.height;
         std::vector<packed_float4> texels(std::size_t{columns} * rows);
-        texture_memory memory{.first = texels.data(), .width = columns, .height = rows, .lanes = 4U, .scalar = texture_scalar_float32};
+        shading_texture_memory memory{.first = texels.data(), .width = columns, .height = rows, .lanes = 4U, .scalar = shading_texture_scalar_float32};
         const auto color = [](std::uint32_t lane) static { return material_lane{.property = material_property_color, .lane = lane}; };
         const material_plane plane{.texture = &memory, .lanes = {color(0U), color(1U), color(2U), {.property = material_property_coverage}}, .lane_count = 4U};
         const material_window window{.planes = &plane, .plane_count = 1U};
@@ -231,7 +231,7 @@ auto look_of(const material_library& library, const Shown& shown, const std::str
             .and_then([&] {
                 const auto name = std::format("{}.webp", shown.key());
                 const auto width = domain.placement.texel * static_cast<float>(columns);
-                Appearance_measurement seen{};
+                imaging_appearance_measurement seen{};
                 return done_by([&](const material_error** error) {
                     return material_appearance_measure(texels.data(), columns, rows, width, &seen, error);
                 }).and_then([&] {

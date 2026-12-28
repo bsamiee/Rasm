@@ -9,13 +9,13 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct metal_seed_parameters {
+typedef struct shading_random_seed {
     int32_t seed;
     uint32_t draw MEANING("Number of the draw. Held for a clip it keeps every place, and another number draws them again");
     uint32_t stream MEANING("Use the draw serves, apart from every other use of one seed");
-} metal_seed_parameters;
+} shading_random_seed;
 
-static_assert(sizeof(metal_seed_parameters) == 12U && alignof(metal_seed_parameters) == 4U);
+static_assert(sizeof(shading_random_seed) == 12U && alignof(shading_random_seed) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -39,7 +39,7 @@ struct Cell_window {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline uint32_t mixed_word(const uint32_t word) {
+static inline uint32_t shading_mixed_word(const uint32_t word) {
     const uint32_t first = STATIC_CAST(uint32_t, STATIC_CAST(uint64_t, word ^ (word >> 16U)) * 0x21F0AAADU & 0xFFFFFFFFU);
     const uint32_t second = STATIC_CAST(uint32_t, STATIC_CAST(uint64_t, first ^ (first >> 15U)) * 0x735A2D97U & 0xFFFFFFFFU);
     return second ^ (second >> 15U);
@@ -51,22 +51,22 @@ static inline uint32_t mixed_word(const uint32_t word) {
 
 // --- [SEEDS]
 
-static inline uint32_t metal_seed_taken(const uint32_t held, const uint32_t word, const uint32_t factor, const uint32_t turn, const uint32_t after) {
+static inline uint32_t shading_seed_taken(const uint32_t held, const uint32_t word, const uint32_t factor, const uint32_t turn, const uint32_t after) {
     const uint32_t sum = STATIC_CAST(uint32_t, held + STATIC_CAST(uint64_t, word) * factor & 0xFFFFFFFFU);
     return STATIC_CAST(uint32_t, STATIC_CAST(uint64_t, sum << turn | sum >> (32U - turn)) * after & 0xFFFFFFFFU);
 }
 
-static inline uint32_t metal_seed_mixed(const uint32_t held) {
+static inline uint32_t shading_seed_mixed(const uint32_t held) {
     const uint32_t first = STATIC_CAST(uint32_t, STATIC_CAST(uint64_t, held ^ held >> 15U) * 2246822519U & 0xFFFFFFFFU);
     const uint32_t second = STATIC_CAST(uint32_t, STATIC_CAST(uint64_t, first ^ first >> 13U) * 3266489917U & 0xFFFFFFFFU);
     return second ^ second >> 16U;
 }
 
-static inline uint32_t metal_seed_word(const uint8_t* const bytes) {
+static inline uint32_t shading_seed_word(const uint8_t* const bytes) {
     return STATIC_CAST(uint32_t, bytes[0]) | STATIC_CAST(uint32_t, bytes[1]) << 8U | STATIC_CAST(uint32_t, bytes[2]) << 16U | STATIC_CAST(uint32_t, bytes[3]) << 24U;
 }
 
-MEANING("Stream named by a key in UTF-8, by XXH32") static inline uint32_t metal_seed_stream(const char* const name) {
+MEANING("Stream named by a key in UTF-8, by XXH32") static inline uint32_t shading_seed_stream(const char* const name) {
     const uint8_t* const bytes = STATIC_CAST(const uint8_t*, STATIC_CAST(const void*, name));
     const uint32_t count = STATIC_CAST(uint32_t, __builtin_strlen(name));
     const uint32_t turns[4] = {1U, 7U, 12U, 18U};
@@ -74,7 +74,7 @@ MEANING("Stream named by a key in UTF-8, by XXH32") static inline uint32_t metal
     uint32_t at = 0U;
     for (; at + 16U <= count; at += 16U) {
         for (uint32_t lane = 0U; lane < 4U; lane++) {
-            lanes[lane] = metal_seed_taken(lanes[lane], metal_seed_word(bytes + at + sizeof(uint32_t) * lane), 2246822519U, 13U, 2654435761U);
+            lanes[lane] = shading_seed_taken(lanes[lane], shading_seed_word(bytes + at + sizeof(uint32_t) * lane), 2246822519U, 13U, 2654435761U);
         }
     }
     uint32_t held = count >= 16U ? 0U : 374761393U;
@@ -83,23 +83,23 @@ MEANING("Stream named by a key in UTF-8, by XXH32") static inline uint32_t metal
     }
     held = STATIC_CAST(uint32_t, STATIC_CAST(uint64_t, held) + count & 0xFFFFFFFFU);
     for (; at + 4U <= count; at += 4U) {
-        held = metal_seed_taken(held, metal_seed_word(bytes + at), 3266489917U, 17U, 668265263U);
+        held = shading_seed_taken(held, shading_seed_word(bytes + at), 3266489917U, 17U, 668265263U);
     }
     for (; at < count; at++) {
-        held = metal_seed_taken(held, bytes[at], 374761393U, 11U, 2654435761U);
+        held = shading_seed_taken(held, bytes[at], 374761393U, 11U, 2654435761U);
     }
-    return metal_seed_mixed(held);
+    return shading_seed_mixed(held);
 }
 
-MEANING("Stream of one use of another, by its number") static inline uint32_t metal_seed_use(const uint32_t stream, const uint32_t use) {
-    const uint32_t held = metal_seed_taken(374761393U + 8U, stream, 3266489917U, 17U, 668265263U);
-    return metal_seed_mixed(metal_seed_taken(held, use, 3266489917U, 17U, 668265263U));
+MEANING("Stream of one use of another, by its number") static inline uint32_t shading_seed_use(const uint32_t stream, const uint32_t use) {
+    const uint32_t held = shading_seed_taken(374761393U + 8U, stream, 3266489917U, 17U, 668265263U);
+    return shading_seed_mixed(shading_seed_taken(held, use, 3266489917U, 17U, 668265263U));
 }
 
-MEANING("One word of a whole seed, for a field that takes no more") static inline uint32_t metal_seed_hashed(const metal_seed_parameters seed) {
-    const uint32_t numbered = metal_seed_taken(374761393U + 12U, STATIC_CAST(uint32_t, seed.seed), 3266489917U, 17U, 668265263U);
-    const uint32_t drawn = metal_seed_taken(numbered, seed.draw, 3266489917U, 17U, 668265263U);
-    return metal_seed_mixed(metal_seed_taken(drawn, seed.stream, 3266489917U, 17U, 668265263U));
+MEANING("One word of a whole seed, for a field that takes no more") static inline uint32_t shading_seed_hashed(const shading_random_seed seed) {
+    const uint32_t numbered = shading_seed_taken(374761393U + 12U, STATIC_CAST(uint32_t, seed.seed), 3266489917U, 17U, 668265263U);
+    const uint32_t drawn = shading_seed_taken(numbered, seed.draw, 3266489917U, 17U, 668265263U);
+    return shading_seed_mixed(shading_seed_taken(drawn, seed.stream, 3266489917U, 17U, 668265263U));
 }
 
 #pragma clang unsafe_buffer_usage end
@@ -153,7 +153,7 @@ static inline auto nested_scramble(const Words reversed, const Words seed) -> Wo
     return folded ^ (folded * 0x53A22864U);
 }
 
-static inline auto seeded(const metal_seed_parameters seed) -> uint { return pcg(uint3(as_type<uint>(seed.seed), seed.draw, seed.stream)).x; }
+static inline auto seeded(const shading_random_seed seed) -> uint { return pcg(uint3(as_type<uint>(seed.seed), seed.draw, seed.stream)).x; }
 
 static inline auto branch(const uint field, const uint index) -> uint { return pcg(uint3(field, index, 0U)).x; }
 
@@ -167,14 +167,14 @@ static inline auto wrap_hash_cell(const Coordinate whole) -> Words {
 }
 
 template <int Lanes>
-static inline auto mixed_word(const metal::vec<uint, Lanes> words) -> metal::vec<uint, Lanes> {
-    return lanes_of<Lanes, uint>([&](const int lane) { return mixed_word(words[lane]); });
+static inline auto shading_mixed_word(const metal::vec<uint, Lanes> words) -> metal::vec<uint, Lanes> {
+    return lanes_of<Lanes, uint>([&](const int lane) { return shading_mixed_word(words[lane]); });
 }
 
 template <int Axis = 0, int L>
 [[gnu::always_inline]] static inline auto mixed_cell(const uint held, const metal::vec<uint, L> cell) -> uint {
     if constexpr (Axis < L) {
-        return mixed_cell<Axis + 1>(mixed_word(held + cell[Axis]), cell);
+        return mixed_cell<Axis + 1>(shading_mixed_word(held + cell[Axis]), cell);
     } else {
         return held;
     }
@@ -271,12 +271,12 @@ struct Lattice {
         };
         const auto prefix = [&] {
             if constexpr (Tiled && Rank == 2) {
-                return mixed_word(cell_root(field) + wrapped(int4(base[0]) - slant * whole_turns(along, int4(period[1])), 0));
+                return shading_mixed_word(cell_root(field) + wrapped(int4(base[0]) - slant * whole_turns(along, int4(period[1])), 0));
             } else {
-                return unrolled<0, last>(cell_root(field), [&](const int axis, const uint held) { return mixed_word(held + first[axis]); });
+                return unrolled<0, last>(cell_root(field), [&](const int axis, const uint held) { return shading_mixed_word(held + first[axis]); });
             }
         };
-        return unrolled<Rank, lanes>(mixed_word(prefix() + wrapped(along, last)), [&](const int axis, const uint4 held) { return mixed_word(held + first[axis]); });
+        return unrolled<Rank, lanes>(shading_mixed_word(prefix() + wrapped(along, last)), [&](const int axis, const uint4 held) { return shading_mixed_word(held + first[axis]); });
     }
 };
 

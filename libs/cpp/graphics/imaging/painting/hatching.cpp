@@ -35,21 +35,21 @@ using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto carried(const imaging_hatching_work& work, std::span<const Hatch_layer> layers, bool moves) -> std::expected<void, scheduling_refusal> {
+auto carried(const imaging_hatching_work& work, std::span<const imaging_hatch_layer> layers, bool moves) -> std::expected<void, scheduling_refusal> {
     const auto& course = work.hatching.course;
-    return every(within("layer_count", work.layer_count, 0.0, hatch_most_layers),
+    return every(within("layer_count", work.layer_count, 0.0, imaging_hatch_most_layers),
         within_limits(work, course.smoothing, course.faint),
         within("hatching.course.motion.span", moves ? std::abs(double{course.motion.span}) : 1.0, least_normal, greatest_finite))
         .and_then([&] {
-            return each_row(layers, [](const Hatch_layer& layer, std::uint32_t row) static {
+            return each_row(layers, [](const imaging_hatch_layer& layer, std::uint32_t row) static {
                 return entry_within_limits<&imaging_hatching_work::layers>(layer, row, layer.spacing, layer.pitch, layer.patch, layer.turning, layer.wander);
             });
         });
 }
 
-auto ruled(const Hatching& hatching, const Hatch_layer& layer) -> Stripes {
+auto ruled(const imaging_hatching& hatching, const imaging_hatch_layer& layer) -> imaging_stripes {
     const auto& light = hatching.luminance;
-    const float ground = layer.tool == hatch_tool_knife ? 0.0F : 1.0F;
+    const float ground = layer.tool == imaging_hatch_tool_knife ? 0.0F : 1.0F;
     const float toward = 1.0F - (2.0F * ground);
     return {
         .spacing = layer.spacing,
@@ -70,7 +70,7 @@ auto planned(const imaging_hatching_work& work, const scheduling_request& reques
     Plan plan{request, imaging_hatching_role_drawing};
     return carried(work, layers, plan.holds(std::uint32_t{imaging_hatching_role_guides} + imaging_guide_motion)).transform([&] {
         const auto picture = plan.required(imaging_hatching_role_picture, plan.picture(scheduling_format_any));
-        const auto rows = layers | std::views::transform([&](const Hatch_layer& layer) { return ruled(work.hatching, layer); }) | std::ranges::to<std::vector>();
+        const auto rows = layers | std::views::transform([&](const imaging_hatch_layer& layer) { return ruled(work.hatching, layer); }) | std::ranges::to<std::vector>();
         const auto shared = rows.empty() ? Rows_lead{} : led(plan, rows.front(), imaging_hatching_role_guides, picture, request.width, request.height);
         const auto ground = [&](std::uint32_t index, std::uint32_t place) { return plan.supplied(imaging_hatching_role_grounds + (2U * index) + place); };
         const auto solved = [&](std::uint32_t index) {
@@ -86,14 +86,14 @@ auto planned(const imaging_hatching_work& work, const scheduling_request& reques
                                        : Solved_stripes{};
         };
         const auto fields = std::views::indices(work.layer_count) | std::views::transform(solved) | std::ranges::to<std::vector>();
-        std::vector<Resource> bound(3U + (3U * hatch_most_layers), Resource::none);
+        std::vector<Resource> bound(3U + (3U * imaging_hatch_most_layers), Resource::none);
         bound[0] = picture;
         bound[1] = plan.supplied(imaging_hatching_role_relief);
-        bound[2U + (2U * hatch_most_layers)] = shared.outlines;
+        bound[2U + (2U * imaging_hatch_most_layers)] = shared.outlines;
         std::ranges::for_each(std::views::indices(work.layer_count), [&](std::uint32_t index) {
             bound[2U + index] = fields[index].stripes;
-            bound[2U + hatch_most_layers + index] = fields[index].waves;
-            bound[3U + (2U * hatch_most_layers) + index] = ground(index, 1U);
+            bound[2U + imaging_hatch_most_layers + index] = fields[index].waves;
+            bound[3U + (2U * imaging_hatch_most_layers) + index] = ground(index, 1U);
         });
         auto record = work.hatching;
         record.layers = work.layer_count;

@@ -35,11 +35,11 @@ namespace {
 constexpr effect_placement everywhere{
     .mix = 1.0F,
     .reads = effect_most_reads,
-    .blending = {.mode = blending_mode_code_normal, .space = blending_space_code_display, .white = 1.0F},
+    .blending = {.mode = shading_blend_mode_normal, .space = shading_blend_space_display, .white = 1.0F},
     .pixel = 1.0F,
     .encoding = {.transfer = shading_color_transfer_linear},
-    .across = metal_wrap_mode_code_clamp,
-    .down = metal_wrap_mode_code_clamp
+    .across = shading_texture_wrap_clamp,
+    .down = shading_texture_wrap_clamp
 };
 
 auto drawn(const Image& image, std::string_view effect, const auto& record, id<MTLTexture> picture, const effect_placement& placement, id<MTLBuffer> colors) -> std::vector<std::array<float, 4>> {
@@ -78,7 +78,7 @@ TEST_CASE("Half of a multiplied light is the same light on every screen", "[gpu]
         shown.encoding = encoding;
         auto placement = shown;
         placement.mix = 0.5F;
-        placement.blending.mode = blending_mode_code_multiply;
+        placement.blending.mode = shading_blend_mode_multiply;
         const auto backdrop = drawn(image, "Client_flood", light(under), image.solid({0.0F, 0.0F, 0.0F, 1.0F}, 2, 2), shown);
         const auto multiplied = drawn(image, "Client_flood", light(over), image.plane(backdrop, 2), placement);
         const auto read = drawn(image, "Client_reading", Client_reading{.exposure = 1.0F}, image.plane(multiplied, 2), shown);

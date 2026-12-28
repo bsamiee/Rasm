@@ -6,24 +6,24 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct SUBJECT(color) Gamut_compression_parameters {
+typedef struct SUBJECT(color) imaging_gamut_compression {
     packed_float3 threshold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Distance of each channel below the greatest, as a share of it, from which it is compressed");
     packed_float3 scale PARAMETER(parameter_unit_one, 1e-6F, 16.0F, "Reach of the bend past that distance, which brings the farthest color of the camera to the edge");
     float power PARAMETER(parameter_unit_one, 1.0F, 16.0F, "Sharpness of the bend") USUAL(1.0F, 2.0F);
     uint32_t inverted MEANING("1 returns the color the compression took");
-} Gamut_compression_parameters;
+} imaging_gamut_compression;
 
-typedef struct SUBJECT(color) Imaging_gamut_fit {
-    metal_working_gamut source MEANING("Primaries of the picture");
-    metal_working_gamut target MEANING("Primaries it is converted to");
+typedef struct SUBJECT(color) imaging_gamut_fit {
+    shading_color_gamut source MEANING("Primaries of the picture");
+    shading_color_gamut target MEANING("Primaries it is converted to");
     float onset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way from gray to the edge of the target that keeps its chroma. Beyond it, the edge of the source lands on that of the target")
         USUAL(0.6F, 0.95F);
     float peak MEANING("Brightest light a channel of the target holds");
     uint32_t inverted;
-} Imaging_gamut_fit;
+} imaging_gamut_fit;
 
-static_assert(sizeof(Gamut_compression_parameters) == 32U && alignof(Gamut_compression_parameters) == 4U);
-static_assert(sizeof(Imaging_gamut_fit) == 156U && alignof(Imaging_gamut_fit) == 4U);
+static_assert(sizeof(imaging_gamut_compression) == 32U && alignof(imaging_gamut_compression) == 4U);
+static_assert(sizeof(imaging_gamut_fit) == 156U && alignof(imaging_gamut_fit) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ inline auto gamut_check_applied(const float3 color) -> float3 {
     return least < 0.0F ? float3(peak, 0.0F, peak) : color;
 }
 
-inline auto gamut_compression_applied(const float3 color, const Gamut_compression_parameters parameters) -> float3 {
+inline auto gamut_compression_applied(const float3 color, const imaging_gamut_compression parameters) -> float3 {
     const float achromatic = metal::max3(color.r, color.g, color.b);
     const float reach = metal::abs(achromatic);
     const auto mapped = [&] {
@@ -56,14 +56,14 @@ inline auto gamut_compression_applied(const float3 color, const Gamut_compressio
     return reach > 0.0F ? mapped() : float3(0.0F);
 }
 
-inline auto gamut_fit_applied(const float3 color, const Imaging_gamut_fit fit) -> float3 {
+inline auto gamut_fit_applied(const float3 color, const imaging_gamut_fit fit) -> float3 {
     constexpr float most_chroma = 0.6F;
     const bool inverse = fit.inverted != 0U;
     const float3 lab = rgb_to_oklab(color, inverse ? fit.target : fit.source);
     const float lightness = inverse ? lab.x : metal::clamp(lab.x, 0.0F, metal::precise::powr(fit.peak, 1.0F / 3.0F));
     const float chroma = metal::length(lab.yz);
     const float2 hue = lab.yz / metal::max(chroma, FLT_MIN);
-    const auto edge = [&](const metal_working_gamut gamut) { return most_chroma * gamut_share(float3(lightness, most_chroma * hue), gamut, fit.peak); };
+    const auto edge = [&](const shading_color_gamut gamut) { return most_chroma * gamut_share(float3(lightness, most_chroma * hue), gamut, fit.peak); };
     const auto fitted = [&] {
         const float inner = edge(fit.target);
         const float outer = metal::max(edge(fit.source), inner);

@@ -86,7 +86,7 @@ auto planned(const imaging_row_sort& sort, const scheduling_request& request) ->
 }
 
 auto sorted_rows(Plan& plan, Resource table, Resource keys, const imaging_row_sort& sort, const scheduling_resource& content) -> Resource {
-    return (content.extent[0] <= std::uint32_t{sort_row_texels} ? sorted_within_groups : sorted_across_groups)(plan, table, keys, sort, content);
+    return (content.extent[0] <= std::uint32_t{imaging_sort_row_texels} ? sorted_within_groups : sorted_across_groups)(plan, table, keys, sort, content);
 }
 
 extern "C" auto imaging_row_sort_plan(const imaging_row_sort* sort, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {

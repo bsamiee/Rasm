@@ -21,7 +21,7 @@ public struct MaterialSpacing: Identifiable, Sendable {
 
     public let id: ID
     public let node: Int
-    public let steps: Pattern_steps
+    public let steps: shading_pattern_steps
     public let controls: [Control]
     private let library: MaterialLibrary
 
@@ -65,11 +65,11 @@ extension MaterialProgram.Domain {
 }
 
 extension MaterialLibrary {
-    public func widths(closing patterns: [Pattern_steps], near tile: material_tile) -> material_tile_sizes {
+    public func widths(closing patterns: [shading_pattern_steps], near tile: material_tile) -> material_tile_sizes {
         withExtendedLifetime(self) { unsafe runtime.spacings_across_read(patterns, patterns.count, tile) }
     }
 
-    public func heights(closing patterns: [Pattern_steps], near tile: material_tile) -> material_tile_sizes {
+    public func heights(closing patterns: [shading_pattern_steps], near tile: material_tile) -> material_tile_sizes {
         withExtendedLifetime(self) { unsafe runtime.spacings_down_read(patterns, patterns.count, tile) }
     }
 }

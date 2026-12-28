@@ -154,7 +154,7 @@ public closed record ImageFilter {
         [Description("Power of the distance from the center by which zoom and spin grow, 1 for a turning or approaching picture")] public float Order { get; init; } = 1f;
         [Description("Shape of the rim through the corners, 1 a circle and 0 an ellipse with the sides of the picture")] public float Roundness { get; init; } = 1f;
         [Description("Exposure along the path, and in seconds over the picture of motion")] public Shutter Shutter { get; init; } = Shutter.Instant;
-        [Description("Motion the light follows around its curves, and how its vectors read")] public Option<(Picture Vectors, motion_field Field)> Motion { get; init; }
+        [Description("Motion the light follows around its curves, and how its vectors read")] public Option<(Picture Vectors, shading_motion_field Field)> Motion { get; init; }
         [Description("Most pixels the motion carries light over the whole exposure")] public float Reach { get; init; } = float.PositiveInfinity;
         [Description("Share of the path at each place, from 0 to 1 in red")] public Option<Picture> Share { get; init; }
         [Description("Standard deviation of the light along the path as a share of its half, 16 for an even one")] public float Softness { get; init; } = 16f;
@@ -401,7 +401,7 @@ public sealed record NoisePower([property: Range(0f, float.MaxValue)] float Ligh
 public sealed record RepairDonor(Picture Picture, [property: Description("The same thing at another moment, in place of something else that looks alike")] bool Recorded) {
     [Description("Pixels right and down from a hole to what fills it")] public Vector2 Offset { get; init; }
     [Description("Vectors from each pixel to its place in the picture, how they read, and the seconds along them")]
-    public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
+    public Option<(Picture Vectors, shading_motion_field Field, float Seconds)> Motion { get; init; }
 }
 
 [Description("Patches a hole is filled with, looked for from coarse to fine by how well their surroundings fit")]

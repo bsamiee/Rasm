@@ -10,7 +10,7 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void effect_lightning(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("effect_lightning")]] [[kernel]] void lightning(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> scene [[texture(1)]],
     metal::texture2d<float, metal::access::read> depth [[texture(2)]],
     const device uchar* const block [[buffer(0)]]) {

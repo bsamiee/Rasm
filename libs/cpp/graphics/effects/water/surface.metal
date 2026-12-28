@@ -46,9 +46,9 @@ struct Water_room {
     float footprint;
 
     auto radiance(const float3 heading, const float slope) const -> float3 {
-        const metal_environment around = water->surroundings;
+        const shading_light_environment around = water->surroundings;
         const float seen = M_PI_F * slope * slope;
-        return metal::is_null_texture(around.radiance) ? Studio{metal_studio_photographic}.radiance(heading.xzy, seen) : Environment{around}.radiance(heading, seen);
+        return metal::is_null_texture(around.radiance) ? Studio{shading_light_studio_photographic}.radiance(heading.xzy, seen) : Environment{around}.radiance(heading, seen);
     }
 
     auto arriving(const Mirror_lobe lobe) const -> float3 {
@@ -59,14 +59,14 @@ struct Water_room {
 };
 
 struct Dimmed_lamps {
-    constant metal_light* rows;
+    constant shading_light* rows;
     float share;
 
-    operator constant metal_light*() const { return rows; }
+    operator constant shading_light*() const { return rows; }
 
-    auto operator[](const uint index) const -> metal_light {
-        const metal_light lamp = rows[index];
-        return lamp.shape == metal_light_shape_distant ? with<&metal_light::radiance>(lamp, packed_float3(share * float3(lamp.radiance))) : lamp;
+    auto operator[](const uint index) const -> shading_light {
+        const shading_light lamp = rows[index];
+        return lamp.shape == shading_light_shape_distant ? with<&shading_light::radiance>(lamp, packed_float3(share * float3(lamp.radiance))) : lamp;
     }
 };
 
@@ -89,8 +89,8 @@ struct Water_depths {
         const auto entered = [&](const float cosine) { return 1.0F - dielectric_fresnel(cosine, ior); };
         const auto bent = [&](const uint index) {
             const auto shining = [&] {
-                const metal_light lamp = lamps.held[index];
-                const float3 toward = safe_normalize(float3(lamp.center) - float(lamp.shape != metal_light_shape_distant) * point);
+                const shading_light lamp = lamps.held[index];
+                const float3 toward = safe_normalize(float3(lamp.center) - float(lamp.shape != shading_light_shape_distant) * point);
                 const float3 inside = metal::refract(-toward, upward, 1.0F / ior);
                 return Sunken{metal::any(inside != 0.0F) ? -inside : upward, toward.y > 0.0F ? entered(toward.y) * Light{lamp}.irradiance(point, upward) : float3(0.0F)};
             };
@@ -105,7 +105,7 @@ struct Water_depths {
         constexpr float grazing = 0.1F;
         return fold(Steps<effect_water_most_lamps>(water->lamp_count), lost(skylight, under), [&](const uint index, const float3 held) {
             const Sunken lamp = sunken[index];
-            const float lean = 4.0F * M_PI_F * metal_phase_lobe{water->look.asymmetry, 0.0F}(metal::dot(heading, lamp.toward));
+            const float lean = 4.0F * M_PI_F * shading_medium_phase_lobe{water->look.asymmetry, 0.0F}(metal::dot(heading, lamp.toward));
             return held + lean * lost(lamp.light, under / metal::max(lamp.toward.y, grazing));
         });
     }
@@ -120,7 +120,7 @@ struct Water_depths {
             const float under = metal::max(water->level + surface.raised(point.xz - aside, segment.width).y - point.y, 0.0F);
             return body.absorption * (M_2_PI_F * float3(water->look.color)) * arriving(under, heading) * segment.attenuated();
         };
-        return transported(Ray_path{{0.0F, reach}}, metal_march_parameters{water->samples, 0U, 2.0F, 0.0F}, float2(0.5F), [&](const float, const float) { return body; }, scattered);
+        return transported(Ray_path{{0.0F, reach}}, shading_medium_march{water->samples, 0U, 2.0F, 0.0F}, float2(0.5F), [&](const float, const float) { return body; }, scattered);
     }
 
     auto floored(const float under) const -> float3 {
@@ -177,7 +177,7 @@ static inline auto water_met(const thread Water_surface& surface, const constant
     metal::texture3d<float> ripples [[texture(7)]],
     metal::texture2d<float> sunlight [[texture(8)]],
     constant effect_water_scene& water [[buffer(0)]],
-    constant metal_light* const lamps [[buffer(1)]]) {
+    constant shading_light* const lamps [[buffer(1)]]) {
     constexpr float grazing = 0.01F;
     const uint2 position = grid_position();
     const float2 at = sample_position(position);
@@ -222,8 +222,8 @@ static inline auto water_met(const thread Water_surface& surface, const constant
             const float3 hidden = surface.hidden(footprint);
             const float3 normal = relief.normal();
             const Slope_moments moments{-normal.xz / metal::max(normal.y, grazing), hidden.x + hidden.y, float2(hidden.x - hidden.y, 2.0F * hidden.z)};
-            const auto clear = with<&metal_surface_properties::transmission, &metal_surface_properties::ior, &metal_surface_properties::roughness>(
-                metal_surface_properties(metal_surface_properties_dielectric), float4(1.0F), look.ior, look.roughness);
+            const auto clear = with<&shading_surface_properties::transmission, &shading_surface_properties::ior, &shading_surface_properties::roughness>(
+                shading_surface_properties(shading_surface_properties_dielectric), float4(1.0F), look.ior, look.roughness);
             const auto facing = Lit_surface::facing(clear, {.base = moments, .coat = moments}, Tangent_plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, 0.0F, 1.0F), upward}, -sight.direction);
             const auto around = backed(Surroundings{room, shining, point}, upward, [&](const Mirror_lobe lobe) { return below(lobe.axis); });
             const float3 bare = facing.lit(around, -sight.direction, 1.0F, 1.0F).radiance;

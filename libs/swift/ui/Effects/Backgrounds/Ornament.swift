@@ -70,7 +70,7 @@ internal import simd
         var strap = pattern.strap
         strap.phase += Float(frame.context.cycle(beadsPerSecond))
         let record = effect_background_ornament(
-            strap: strap, frame: metal_packed_float3x2(rows: (SIMD2(Float(laid.a), Float(laid.b)), SIMD2(Float(laid.c), Float(laid.d)), near)), repeats: repeats, behind: behind, kinds: kinds,
+            strap: strap, frame: packed_float3x2(rows: (SIMD2(Float(laid.a), Float(laid.b)), SIMD2(Float(laid.c), Float(laid.d)), near)), repeats: repeats, behind: behind, kinds: kinds,
             spread: spread, edge: Float(frame.points(softness)), lip: lip, lip_light: lipLight, resting: resting)
         let lit = drivers.contains(.hover) || !pulses.isEmpty ? Varying(1, follows: rings(in: frame, sized: Float(side))) : Varying(1)
         return EffectDraw(

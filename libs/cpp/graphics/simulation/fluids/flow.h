@@ -257,7 +257,7 @@ simulation_fluid_field_place(const simulation_fluid_step* step, simulation_quant
 
 [[gnu::nothrow]] MEANING("Gives the motion of a flow one cell deep as a picture, its first row at the top of the box, and how a reader takes it. The frame keeps the texture") scheduling_status
 simulation_fluid_motion_read(
-    const simulation_fluid* fluid, const simulation_frame* frame, motion_field* motion, METAL_OBJECT(MTLTexture) _Nullable* _Nonnull picture, void* _Nullable* _Nullable error);
+    const simulation_fluid* fluid, const simulation_frame* frame, shading_motion_field* motion, METAL_OBJECT(MTLTexture) _Nullable* _Nonnull picture, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void simulation_fluid_destroy(simulation_fluid* _Nullable fluid);
 

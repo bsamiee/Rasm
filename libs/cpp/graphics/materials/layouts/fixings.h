@@ -40,7 +40,7 @@ typedef struct SUBJECT(pattern) material_fixings {
         return float2(change.x, fold(Steps<material_fixings_cycle>(), 1.0F, [](const uint, const float rows) { return rows + 1.0F; }, apart));
     }
 
-    auto steps(const float2 change = 1.0F) const -> Pattern_steps {
+    auto steps(const float2 change = 1.0F) const -> shading_pattern_steps {
         const float2 repeat = cycled(change) * float2(spacing);
         return {float2(repeat.x, 0.0F), float2(0.0F, repeat.y), angle};
     }

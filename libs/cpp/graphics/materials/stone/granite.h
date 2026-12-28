@@ -80,7 +80,7 @@ struct Parting {
 };
 
 struct Crystal_section {
-    metal_surface_properties surface;
+    shading_surface_properties surface;
     Dual<2> cleavage;
     float2 hardness MEANING("Mohs over 10, and its square");
     shading::Flakes flakes = {};
@@ -107,7 +107,7 @@ static inline auto sample_parting(const material_crystal_planes planes, const Cr
 
 // --- [CRYSTAL_SECTIONS]
 
-static inline auto sample_crystal_section(const material_granite_phase phase, const Crystallite crystal, const Surface_location at, const metal_surface_properties blank) -> Crystal_section {
+static inline auto sample_crystal_section(const material_granite_phase phase, const Crystallite crystal, const Surface_location at, const shading_surface_properties blank) -> Crystal_section {
     constexpr uint tone_octaves = 4U;
     const auto mineral = phase.mineral;
     const float pixel = at.footprint();

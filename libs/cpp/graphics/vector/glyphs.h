@@ -53,7 +53,7 @@ typedef struct vector_glyph_band {
 // --- [LETTERS]
 
 typedef struct vector_glyph {
-    metal_packed_float4x4 transform MEANING("Space of the letter to clip space");
+    packed_float4x4 transform MEANING("Space of the letter to clip space");
     packed_float4 color MEANING("Straight color. A picture takes its opacity alone");
     uint32_t outline MEANING("Outline of the set, vector_none for a letter that is a picture");
     uint32_t picture MEANING("Picture it shows, read where outline is vector_none");
@@ -266,7 +266,7 @@ struct Glyph_picture {
         const float4 bounds(picture.bounds);
         const float2 uv = (local - bounds.xy) / bounds.zw;
         const bool inside = metal::all(uv >= 0.0F && uv <= 1.0F);
-        return inside ? bilinear(*this, float2(uv.x, 1.0F - uv.y) * float2(picture.width, picture.height), metal_wrap_mode_code_black, metal_wrap_mode_code_black) : float4(0.0F);
+        return inside ? bilinear(*this, float2(uv.x, 1.0F - uv.y) * float2(picture.width, picture.height), shading_texture_wrap_black, shading_texture_wrap_black) : float4(0.0F);
     }
 };
 

@@ -28,7 +28,7 @@ static inline auto swiftui_pixel_width(const float2 position) -> float {
 }
 
 static inline auto swiftui_display_encoding(const half4 gray, const half4 red) -> shading_color_encoding {
-    const float midpoint = 0.5F * (gamut_conversion(rec709_gamut, display_p3_gamut)[0].r + gamut_conversion(rec709_gamut, rec2020_gamut)[0].r);
+    const float midpoint = 0.5F * (gamut_conversion(shading_rec709_gamut, shading_display_p3_gamut)[0].r + gamut_conversion(shading_rec709_gamut, shading_rec2020_gamut)[0].r);
     const auto transfer = gray.r > 0.4H ? shading_color_transfer_srgb : shading_color_transfer_linear;
     const bool widest = transfer == shading_color_transfer_linear && float(red.r) < midpoint;
     return {widest ? shading_color_primaries_rec2020 : red.g > 0.01H ? shading_color_primaries_display_p3 : shading_color_primaries_rec709, transfer};

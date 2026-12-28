@@ -133,22 +133,22 @@ public sealed class FramePresenter {
         => from color in Converted(picture.Color, picture.Texture.PixelFormat, pass.Colors.Head.IfNone(MTLPixelFormat.Invalid))
            let view = picture.Place.Match(Left: static _ => Option<PictureView>.None, Right: static held => Some(held))
            let sections = view.Map(static held => held.Sections).IfNone(ReadOnlyMemory<Vector4>.Empty)
-           let uniforms = new Present_uniforms {
+           let uniforms = new imaging_present_uniforms {
                opacity = picture.Opacity,
                flipped = picture.BottomUp.Flag,
                software_linear = (!_textures.Device.Supports32BitFloatFiltering
                    && picture.Texture.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.RG32Float or MTLPixelFormat.RGBA32Float).Flag,
                sections = (uint)sections.Length,
-               half_plane = picture.Edge.Map(static edge => new Present_half_plane { start = edge.From.Vector, end = edge.To.Vector }).IfNone(default(Present_half_plane)),
+               half_plane = picture.Edge.Map(static edge => new imaging_present_half_plane { start = edge.From.Vector, end = edge.To.Vector }).IfNone(default(imaging_present_half_plane)),
                clip = picture.Crop.Map(static area => new Vector4(area.Low.Vector, (float)area.High.X, (float)area.High.Y)).IfNone(new Vector4(0f, 0f, 1f, 1f)),
-               color = color.Map(mapping => mapping with { frame = picture.Frame }).IfNone(default(Present_color)),
+               color = color.Map(mapping => mapping with { frame = picture.Frame }).IfNone(default(imaging_present_color)),
            }
            from placed in picture.Place.Match(
                Left: static corners => Fin.Succ((Vertex: KernelRecord.Kernel(ShaderFunction.ImagingPresentPlacedVertex).Entry, Vertices: (nuint)6, Depth: Option<IMTLTexture>.None,
                    Record: Record.Of(MTLRenderStages.Vertex, 1, new Vector4(corners.First, corners.Last.X, corners.Last.Y)))),
                Right: held => Projected(held, uniforms, picture.Texture))
            let textures = placed.Depth.ToSeq().Map(static depth => (Stage: MTLRenderStages.Vertex, Texture: depth)).Add((MTLRenderStages.Fragment, picture.Texture)).Strict()
-           from bounded in Fault.Unless(sections.Length <= InternalMetalTypes.present_most_sections, ImagingReason.Range, sections.Length)
+           from bounded in Fault.Unless(sections.Length <= InternalMetalTypes.imaging_present_most_sections, ImagingReason.Range, sections.Length)
            from readable in Fault.Unless(device.Handle == _textures.Device.Handle && textures.ForAll(row => row.Texture.Supports(_textures.Device, MTLTextureUsage.ShaderRead)),
                ImagingReason.Unsupported, (picture.Texture.PixelFormat, picture.Texture.Usage))
            let tested = view.Filter(_ => pass.Depth is not MTLPixelFormat.Invalid)
@@ -156,21 +156,21 @@ public sealed class FramePresenter {
            let alpha = color.Map(static mapping => mapping.destination.alpha)
            from pipeline in _pipelines.Drawing(new RenderKey(pass, placed.Vertex,
                new ProgramKey(KernelRecord.Shaders, KernelRecord.Kernel(sections.IsEmpty ? ShaderFunction.ImagingPresentFragment : ShaderFunction.ImagingPresentSectionedFragment).Entry,
-                   alpha.ToSeq().Map(static stated => (InternalMetalTypes.present_constant_alpha, (uint)stated)).Strict()),
-               picture.Blends ? Some(alpha == Some(metal_pixel_alpha.straight) ? MTLBlendFactor.SourceAlpha : MTLBlendFactor.One) : None))
+                   alpha.ToSeq().Map(static stated => (InternalMetalTypes.imaging_present_constant_alpha, (uint)stated)).Strict()),
+               picture.Blends ? Some(alpha == Some(shading_color_alpha.straight) ? MTLBlendFactor.SourceAlpha : MTLBlendFactor.One) : None))
                .MapFail(error => fun(depth.Dispose)().Return(error))
            select new Drawing(placed.Vertices, [
                placed.Record, Record.Of(MTLRenderStages.Fragment, 0, uniforms),
                .. view.Filter(_ => !sections.IsEmpty).Map(static held => Record.Of(MTLRenderStages.Fragment, 1, held.Sections.Span)).ToSeq(),
            ], textures, pipeline, depth);
 
-    private static Fin<(string Vertex, nuint Vertices, Option<IMTLTexture> Depth, Record Record)> Projected(PictureView view, Present_uniforms uniforms, IMTLTexture picture)
+    private static Fin<(string Vertex, nuint Vertices, Option<IMTLTexture> Depth, Record Record)> Projected(PictureView view, imaging_present_uniforms uniforms, IMTLTexture picture)
         => view.Surface.Match(
             Left: distance => Fault.Unless((float)distance.Meters is > 0f and < float.PositiveInfinity, ImagingReason.Range, distance)
-                .Map(_ => (Depth: picture, Grid: new Present_projected_uniforms { columns = 1, rows = 1, sheet_depth = (float)distance.Meters })),
+                .Map(_ => (Depth: picture, Grid: new imaging_present_projected_uniforms { columns = 1, rows = 1, sheet_depth = (float)distance.Meters })),
             Right: static scene => Fault.Unless(scene.Columns > 0 && scene.Rows > 0 && (long)scene.Columns * scene.Rows <= uint.MaxValue / 6 && (float)scene.Jump.Meters >= 0f,
                     ImagingReason.Range, (scene.Columns, scene.Rows, scene.Jump))
-                .Map(_ => (scene.Depth, Grid: new Present_projected_uniforms {
+                .Map(_ => (scene.Depth, Grid: new imaging_present_projected_uniforms {
                     columns = (uint)scene.Columns, rows = (uint)scene.Rows, silhouette_threshold = (float)scene.Jump.Meters, worn = true.Flag,
                 })))
             .Map(placed => (KernelRecord.Kernel(ShaderFunction.ImagingPresentProjectedVertex).Entry, 6 * (nuint)placed.Grid.columns * placed.Grid.rows, Some(placed.Depth), Record.Of(MTLRenderStages.Vertex, 0, placed.Grid with {
@@ -181,29 +181,29 @@ public sealed class FramePresenter {
 
     // --- [COLORS]
 
-    private static Option<metal_pixel_encoding> Encoding(PixelContent content, MTLPixelFormat format) {
+    private static Option<shading_color_pixel> Encoding(PixelContent content, MTLPixelFormat format) {
         ColorEncoding color = content.Encoding.IfNone(ColorEncoding.LinearSrgb);
         bool hardware = format is MTLPixelFormat.BGRA8Unorm_sRGB or MTLPixelFormat.RGBA8Unorm_sRGB or MTLPixelFormat.RG8Unorm_sRGB
             or MTLPixelFormat.R8Unorm_sRGB or MTLPixelFormat.BGR10_XR_sRGB or MTLPixelFormat.BGRA10_XR_sRGB;
         bool stored = (color.Transfer is Transfer.Linear || color.Transfer == Transfer.Gamma.Srgb)
             && (color.Gamut == Gamut.StandardRgb || color.Gamut == Gamut.DisplayP3 || color.Gamut == Gamut.Rec2020);
         return content is PixelContent.Colors && stored
-            ? Some(new metal_pixel_encoding { encoding = hardware ? color.Stored with { transfer = shading_color_transfer.linear } : color.Stored, alpha = content.Code() })
+            ? Some(new shading_color_pixel { encoding = hardware ? color.Stored with { transfer = shading_color_transfer.linear } : color.Stored, alpha = content.Code() })
             : None;
     }
 
     private static float Headroom(PixelContent content) => content is PixelContent.Colors colors ? colors.Headroom : 1f;
 
-    internal static Fin<Option<Present_color>> Converted(Option<(PixelContent Source, PixelContent Destination)> color, MTLPixelFormat source, MTLPixelFormat destination)
+    internal static Fin<Option<imaging_present_color>> Converted(Option<(PixelContent Source, PixelContent Destination)> color, MTLPixelFormat source, MTLPixelFormat destination)
         => color.Filter(static pair => pair.Source is PixelContent.Colors || pair.Destination is PixelContent.Colors).Match(
             Some: mapping => (from input in Encoding(mapping.Source, source)
                               from output in Encoding(mapping.Destination, destination)
                               let peaks = (Source: Headroom(mapping.Source), Destination: Headroom(mapping.Destination))
                               let compress = peaks.Source > peaks.Destination
                               select !compress && input.encoding.Equals(output.encoding) && input.encoding.transfer is shading_color_transfer.linear
-                                  && input.alpha is metal_pixel_alpha.premultiplied && output.alpha is metal_pixel_alpha.premultiplied
-                                  ? Option<Present_color>.None
-                                  : Some(new Present_color {
+                                  && input.alpha is shading_color_alpha.premultiplied && output.alpha is shading_color_alpha.premultiplied
+                                  ? Option<imaging_present_color>.None
+                                  : Some(new imaging_present_color {
                                       source = input, destination = output,
                                       source_peak = peaks.Source, destination_peak = compress ? peaks.Destination : 0f,
                                       levels = destination switch {
@@ -212,7 +212,7 @@ public sealed class FramePresenter {
                                           _ => 0f,
                                       },
                                   })).ToFin(Fault.Of(ImagingReason.Unsupported, mapping)),
-            None: static () => Option<Present_color>.None);
+            None: static () => Option<imaging_present_color>.None);
 
     // --- [METAL_4]
 

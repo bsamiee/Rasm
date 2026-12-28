@@ -27,7 +27,7 @@ using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto fitted(const Glitch& glitch, std::uint32_t width, std::uint32_t height) -> std::expected<void, scheduling_refusal> {
+auto fitted(const imaging_glitch_settings& glitch, std::uint32_t width, std::uint32_t height) -> std::expected<void, scheduling_refusal> {
     const auto& blocks = glitch.blocks;
     const auto pixel = 1.0F / (std::min(glitch.aspect, 1.0F) * static_cast<float>(std::min(width, height)));
     const auto walked = [&] {
@@ -69,7 +69,7 @@ extern "C" auto imaging_glitch_plan(const imaging_glitch* glitch, const scheduli
     return scheduling::stated([&] { return planned(*glitch, *request); }, storage, size, refusal);
 }
 
-extern "C" auto imaging_glitch_fits(const Glitch* glitch, std::uint32_t width, std::uint32_t height, scheduling_refusal* refusal) noexcept -> bool {
+extern "C" auto imaging_glitch_fits(const imaging_glitch_settings* glitch, std::uint32_t width, std::uint32_t height, scheduling_refusal* refusal) noexcept -> bool {
     return scheduling::answered(scheduling::sized({.width = width, .height = height}).and_then([&] { return fitted(*glitch, width, height); }), refusal);
 }
 

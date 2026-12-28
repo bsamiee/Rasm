@@ -201,7 +201,7 @@ auto checked(const vector_node& node, const Drawing_rows& rows) -> std::expected
         return every(below("nodes.item", node.item, counts[node.kind]),
             within("nodes.count", node.count, 0.0, node.kind == vector_node_kind_shape ? 0.0 : static_cast<double>(rows.nodes.size())),
             entry_within_limits<&vector_drawing::nodes>(node, 0U, node.opacity),
-            within("nodes.blend_mode", node.blend_mode, blending_mode_code_normal, blending_mode_code_hard_mix),
+            within("nodes.blend_mode", node.blend_mode, shading_blend_mode_normal, shading_blend_mode_hard_mix),
             finite("nodes.transform", std::array{across.x, across.y, down.x, down.y, origin.x, origin.y}, 1U));
     });
 }
@@ -342,7 +342,7 @@ public:
             inks_.push_back(look_of(paint, mixed));
         });
         std::ranges::for_each(rows_.nodes,
-            [this](const vector_node& node) { mixing_.push_back(mixing_.back() + (node.blend_mode != blending_mode_code_normal && node.blend_mode != blending_mode_code_dissolve ? 1U : 0U)); });
+            [this](const vector_node& node) { mixing_.push_back(mixing_.back() + (node.blend_mode != shading_blend_mode_normal && node.blend_mode != shading_blend_mode_dissolve ? 1U : 0U)); });
     }
 
     auto run() -> std::expected<void, scheduling_refusal> {
@@ -425,7 +425,7 @@ private:
                 return grouped(row, rows_.groups[node.item], inside);
             case vector_node_kind_instances: {
                 const vector_group plain{.clip = vector_none, .knockout = vector_knockout_inherited};
-                return node.opacity == 1.0F && node.blend_mode == blending_mode_code_normal ? repeated(row, inside) : grouped(row, plain, inside);
+                return node.opacity == 1.0F && node.blend_mode == shading_blend_mode_normal ? repeated(row, inside) : grouped(row, plain, inside);
             }
             }
             return std::expected<void, scheduling_refusal>{};
@@ -484,7 +484,7 @@ private:
         const bool masked = group.mask_count > 0U;
         const bool mixes = first <= end && mixing_[end] != mixing_[first];
         const bool knocks = group.knockout == vector_knockout_on || (group.knockout == vector_knockout_inherited && around.knocks);
-        const bool covering = node.opacity == 1.0F && node.blend_mode == blending_mode_code_normal && !masked && !knocks && !around.knocks;
+        const bool covering = node.opacity == 1.0F && node.blend_mode == shading_blend_mode_normal && !masked && !knocks && !around.knocks;
         const bool plain = covering && (group.isolated == 0U || !mixes);
         const bool levelled = clip || !plain;
         const auto parent = around.level != vector_none ? levels_[around.level] : vector_level{.flags = static_cast<vector_level_flags>(vector_level_flags_opaque | vector_level_flags_linear)};
@@ -542,7 +542,7 @@ private:
             .outside = 1.0F,
             .backdrop = {.x = group.mask_backdrop.x, .y = group.mask_backdrop.y, .z = group.mask_backdrop.z},
             .weights = group.mask_weights,
-            .blend_mode = blending_mode_code_normal,
+            .blend_mode = shading_blend_mode_normal,
             .flags = static_cast<vector_level_flags>(flags),
         };
         around.look = look_of(level, around.look, content(run_of(rows_.levels, group.first_level, group.level_count)));

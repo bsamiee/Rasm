@@ -40,29 +40,29 @@ using test::metal::Supplied;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr packed_float3 rec709{.x = 0.2126F, .y = 0.7152F, .z = 0.0722F};
-constexpr Blending_parameters signal{.space = blending_space_code_signal, .white = 1, .luminance = rec709};
-constexpr Blending_parameters scene_light{.space = blending_space_code_scene_linear, .white = 1, .grey = 0.18F, .luminance = rec709};
+constexpr shading_blend_settings signal{.space = shading_blend_space_signal, .white = 1, .luminance = rec709};
+constexpr shading_blend_settings scene_light{.space = shading_blend_space_scene_linear, .white = 1, .grey = 0.18F, .luminance = rec709};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Layering {
-    Blending_mode_code mode{blending_mode_code_normal};
-    Blending_parameters space{signal};
+    shading_blend_mode mode{shading_blend_mode_normal};
+    shading_blend_settings space{signal};
     float opacity{1};
-    Pixel_alpha_composition_mode_code alpha{pixel_alpha_composition_mode_code_src_over};
+    shading_blend_operator alpha{shading_blend_operator_src_over};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto flat = [](std::array<float, 4> color) static { return [color](std::uint32_t, std::uint32_t) { return color; }; };
 
-constexpr auto laid(const Layering& by = {}) -> Layer_parameters {
+constexpr auto laid(const Layering& by = {}) -> imaging_layer {
     auto blending = by.space;
     blending.mode = by.mode;
     return {.picture = {.handle = 1U}, .blending = blending, .opacity = by.opacity, .alpha = by.alpha, .seed = 7U};
 }
 
-constexpr auto framed(float across, float down) -> Layer_parameters {
+constexpr auto framed(float across, float down) -> imaging_layer {
     auto layer = laid();
     layer.placed = 1U;
     layer.frame = {.rows = {{1, 0}, {0, 1}, {across, down}}};
@@ -71,7 +71,7 @@ constexpr auto framed(float across, float down) -> Layer_parameters {
     return layer;
 }
 
-auto stacked(const Operation_stage& stage, std::span<const Layer_parameters> layers, std::initializer_list<Supplied> supplied, std::span<const void* const> fields = {})
+auto stacked(const Operation_stage& stage, std::span<const imaging_layer> layers, std::initializer_list<Supplied> supplied, std::span<const void* const> fields = {})
     -> std::vector<std::array<float, 4>> {
     const imaging_layers stack{.layers = layers.data(), .layer_count = layers.size(), .fields = fields.data(), .field_count = fields.size()};
     return stage.picture(imaging_layers_plan, stack, imaging_layers_role_picture, supplied);
@@ -120,30 +120,30 @@ TEST_CASE("Separable blends follow the channel laws the W3C and Photoshop publis
     static constexpr auto overlay = [](double under, double over) static { return under + (2 * over - 1) * std::min(under, 1 - under); };
     static constexpr auto dodge = [](double under, double over) static { return under <= 0 ? 0.0 : under + over >= 1 ? 1.0 : under / (1 - over); };
     static constexpr auto burn = [](double under, double over) static { return 1 - dodge(1 - under, 1 - over); };
-    constexpr auto laws = std::to_array<std::pair<Blending_mode_code, double (*)(double, double)>>(
-        {{blending_mode_code_multiply, [](double under, double over) { return under * over; }},
-            {blending_mode_code_screen, [](double under, double over) { return 1 - (1 - under) * (1 - over); }},
-            {blending_mode_code_overlay, overlay},
-            {blending_mode_code_hard_light, [](double under, double over) { return overlay(over, under); }},
-            {blending_mode_code_soft_light,
+    constexpr auto laws = std::to_array<std::pair<shading_blend_mode, double (*)(double, double)>>(
+        {{shading_blend_mode_multiply, [](double under, double over) { return under * over; }},
+            {shading_blend_mode_screen, [](double under, double over) { return 1 - (1 - under) * (1 - over); }},
+            {shading_blend_mode_overlay, overlay},
+            {shading_blend_mode_hard_light, [](double under, double over) { return overlay(over, under); }},
+            {shading_blend_mode_soft_light,
                 [](double under, double over) {
                     const double lifted = under <= 0.25 ? ((16 * under - 12) * under + 4) * under : std::sqrt(under);
                     return under + (2 * over - 1) * (over <= 0.5 ? under * (1 - under) : lifted - under);
                 }},
-            {blending_mode_code_darken, [](double under, double over) { return std::min(under, over); }},
-            {blending_mode_code_lighten, [](double under, double over) { return std::max(under, over); }},
-            {blending_mode_code_color_dodge, dodge},
-            {blending_mode_code_color_burn, burn},
-            {blending_mode_code_difference, [](double under, double over) { return std::abs(over - under); }},
-            {blending_mode_code_exclusion, [](double under, double over) { return std::lerp(under, 1 - under, over); }},
-            {blending_mode_code_add, [](double under, double over) { return under + over; }},
-            {blending_mode_code_subtract, [](double under, double over) { return under - over; }},
-            {blending_mode_code_divide, [](double under, double over) { return over > 0 ? under / over : under; }},
-            {blending_mode_code_linear_light, [](double under, double over) { return under + 2 * (over - 0.5); }},
-            {blending_mode_code_linear_burn, [](double under, double over) { return under - (1 - over); }},
-            {blending_mode_code_vivid_light, [](double under, double over) { return over < 0.5 ? burn(under, 2 * over) : dodge(under, 2 * over - 1); }},
-            {blending_mode_code_pin_light, [](double under, double over) { return std::clamp(under, 2 * over - 1, 2 * over); }},
-            {blending_mode_code_hard_mix, [](double under, double over) { return under >= 1 - over ? 1.0 : 0.0; }}});
+            {shading_blend_mode_darken, [](double under, double over) { return std::min(under, over); }},
+            {shading_blend_mode_lighten, [](double under, double over) { return std::max(under, over); }},
+            {shading_blend_mode_color_dodge, dodge},
+            {shading_blend_mode_color_burn, burn},
+            {shading_blend_mode_difference, [](double under, double over) { return std::abs(over - under); }},
+            {shading_blend_mode_exclusion, [](double under, double over) { return std::lerp(under, 1 - under, over); }},
+            {shading_blend_mode_add, [](double under, double over) { return under + over; }},
+            {shading_blend_mode_subtract, [](double under, double over) { return under - over; }},
+            {shading_blend_mode_divide, [](double under, double over) { return over > 0 ? under / over : under; }},
+            {shading_blend_mode_linear_light, [](double under, double over) { return under + 2 * (over - 0.5); }},
+            {shading_blend_mode_linear_burn, [](double under, double over) { return under - (1 - over); }},
+            {shading_blend_mode_vivid_light, [](double under, double over) { return over < 0.5 ? burn(under, 2 * over) : dodge(under, 2 * over - 1); }},
+            {shading_blend_mode_pin_light, [](double under, double over) { return std::clamp(under, 2 * over - 1, 2 * over); }},
+            {shading_blend_mode_hard_mix, [](double under, double over) { return under >= 1 - over ? 1.0 : 0.0; }}});
     @autoreleasepool {
         const Pairs pairs{ramp(), ramp()};
         std::ranges::for_each(laws, [&](const auto& row) {
@@ -165,13 +165,13 @@ TEST_CASE("Component blends set hue, saturation and luminosity and clip toward g
         const double high = simd_reduce_max(moved);
         return low < 0 ? level + (moved - level) * level / (level - low) : high > 1 ? level + (moved - level) * (1 - level) / (high - level) : moved;
     };
-    constexpr auto laws = std::to_array<std::pair<Blending_mode_code, simd_double3 (*)(simd_double3, simd_double3)>>(
-        {{blending_mode_code_hue, [](simd_double3 under, simd_double3 over) { return lit(saturated(over, saturation(under)), luminosity(under)); }},
-            {blending_mode_code_saturation, [](simd_double3 under, simd_double3 over) { return lit(saturated(under, saturation(over)), luminosity(under)); }},
-            {blending_mode_code_color, [](simd_double3 under, simd_double3 over) { return lit(over, luminosity(under)); }},
-            {blending_mode_code_luminosity, [](simd_double3 under, simd_double3 over) { return lit(under, luminosity(over)); }},
-            {blending_mode_code_darker_color, [](simd_double3 under, simd_double3 over) { return simd_reduce_add(over) < simd_reduce_add(under) ? over : under; }},
-            {blending_mode_code_lighter_color, [](simd_double3 under, simd_double3 over) { return simd_reduce_add(over) > simd_reduce_add(under) ? over : under; }}});
+    constexpr auto laws = std::to_array<std::pair<shading_blend_mode, simd_double3 (*)(simd_double3, simd_double3)>>(
+        {{shading_blend_mode_hue, [](simd_double3 under, simd_double3 over) { return lit(saturated(over, saturation(under)), luminosity(under)); }},
+            {shading_blend_mode_saturation, [](simd_double3 under, simd_double3 over) { return lit(saturated(under, saturation(over)), luminosity(under)); }},
+            {shading_blend_mode_color, [](simd_double3 under, simd_double3 over) { return lit(over, luminosity(under)); }},
+            {shading_blend_mode_luminosity, [](simd_double3 under, simd_double3 over) { return lit(under, luminosity(over)); }},
+            {shading_blend_mode_darker_color, [](simd_double3 under, simd_double3 over) { return simd_reduce_add(over) < simd_reduce_add(under) ? over : under; }},
+            {shading_blend_mode_lighter_color, [](simd_double3 under, simd_double3 over) { return simd_reduce_add(over) > simd_reduce_add(under) ? over : under; }}});
     @autoreleasepool {
         const Pairs pairs{ramp(), ramp()};
         std::ranges::for_each(laws, [&](const auto& row) {
@@ -185,21 +185,21 @@ TEST_CASE("Component blends set hue, saturation and luminosity and clip toward g
 }
 
 TEST_CASE("Porter-Duff operators weigh each layer by the coverage of the other, after the blend and the opacity of the source", "[gpu][color]") {
-    constexpr auto operators = std::to_array<std::tuple<Pixel_alpha_composition_mode_code, double, double, double, double>>(
-        {{pixel_alpha_composition_mode_code_src_over, 1, 1, 1, 0},
-            {pixel_alpha_composition_mode_code_src, 1, 1, 0, 0},
-            {pixel_alpha_composition_mode_code_src_atop, 0, 1, 1, 0},
-            {pixel_alpha_composition_mode_code_src_in, 0, 1, 0, 0},
-            {pixel_alpha_composition_mode_code_src_out, 1, 0, 0, 0},
-            {pixel_alpha_composition_mode_code_dest, 0, 0, 1, 1},
-            {pixel_alpha_composition_mode_code_dest_atop, 1, 0, 0, 1},
-            {pixel_alpha_composition_mode_code_dest_over, 1, 0, 1, 1},
-            {pixel_alpha_composition_mode_code_dest_in, 0, 0, 0, 1},
-            {pixel_alpha_composition_mode_code_dest_out, 0, 0, 1, 0},
-            {pixel_alpha_composition_mode_code_clear, 0, 0, 0, 0},
-            {pixel_alpha_composition_mode_code_xor, 1, 0, 1, 0},
-            {pixel_alpha_composition_mode_code_plus, 1, 1, 1, 1}});
-    const auto [mode, opacity] = GENERATE(table<Blending_mode_code, float>({{blending_mode_code_normal, 1}, {blending_mode_code_multiply, 0.625F}}));
+    constexpr auto operators = std::to_array<std::tuple<shading_blend_operator, double, double, double, double>>(
+        {{shading_blend_operator_src_over, 1, 1, 1, 0},
+            {shading_blend_operator_src, 1, 1, 0, 0},
+            {shading_blend_operator_src_atop, 0, 1, 1, 0},
+            {shading_blend_operator_src_in, 0, 1, 0, 0},
+            {shading_blend_operator_src_out, 1, 0, 0, 0},
+            {shading_blend_operator_dest, 0, 0, 1, 1},
+            {shading_blend_operator_dest_atop, 1, 0, 0, 1},
+            {shading_blend_operator_dest_over, 1, 0, 1, 1},
+            {shading_blend_operator_dest_in, 0, 0, 0, 1},
+            {shading_blend_operator_dest_out, 0, 0, 1, 0},
+            {shading_blend_operator_clear, 0, 0, 0, 0},
+            {shading_blend_operator_xor, 1, 0, 1, 0},
+            {shading_blend_operator_plus, 1, 1, 1, 1}});
+    const auto [mode, opacity] = GENERATE(table<shading_blend_mode, float>({{shading_blend_mode_normal, 1}, {shading_blend_mode_multiply, 0.625F}}));
     constexpr std::array source{0.75, 0.125, 0.5};
     constexpr std::array backdrop{0.25, 0.875, 0.375};
     const auto covering = [](const std::array<double, 3>& color, double alpha) static { return std::array{float(color[0] * alpha), float(color[1] * alpha), float(color[2] * alpha), float(alpha)}; };
@@ -213,7 +213,7 @@ TEST_CASE("Porter-Duff operators weigh each layer by the coverage of the other, 
                 const double kept = covers * std::lerp(source_alone, source_shared, covered);
                 const double left = covered * std::lerp(backdrop_alone, backdrop_shared, covers);
                 const auto channel = [&](std::size_t at) {
-                    const double blended = mode == blending_mode_code_multiply ? backdrop[at] * source[at] : source[at];
+                    const double blended = mode == shading_blend_mode_multiply ? backdrop[at] * source[at] : source[at];
                     return kept * std::lerp(source[at], blended, covered) + left * backdrop[at];
                 };
                 CHECK_THAT(pixel, Catch::Matchers::RangeEquals(std::array{channel(0), channel(1), channel(2), std::min(1.0, kept + left)}, test::Tolerance{2e-6}));
@@ -225,12 +225,12 @@ TEST_CASE("Porter-Duff operators weigh each layer by the coverage of the other, 
 // --- [LIGHT]
 
 TEST_CASE("Light without coverage and a layer laid as light add to any backdrop by their opacity and leave its coverage", "[gpu][color]") {
-    const auto [mode, alpha, coverage] = GENERATE(table<Blending_mode_code, Pixel_alpha_composition_mode_code, float>(
-        {{blending_mode_code_normal, pixel_alpha_composition_mode_code_src_over, 0},
-            {blending_mode_code_multiply, pixel_alpha_composition_mode_code_src_over, 0},
-            {blending_mode_code_screen, pixel_alpha_composition_mode_code_src_over, 0},
-            {blending_mode_code_normal, pixel_alpha_composition_mode_code_light, 1},
-            {blending_mode_code_add, pixel_alpha_composition_mode_code_light, 0.5F}}));
+    const auto [mode, alpha, coverage] = GENERATE(table<shading_blend_mode, shading_blend_operator, float>(
+        {{shading_blend_mode_normal, shading_blend_operator_src_over, 0},
+            {shading_blend_mode_multiply, shading_blend_operator_src_over, 0},
+            {shading_blend_mode_screen, shading_blend_operator_src_over, 0},
+            {shading_blend_mode_normal, shading_blend_operator_light, 1},
+            {shading_blend_mode_add, shading_blend_operator_light, 0.5F}}));
     @autoreleasepool {
         const Pairs pairs{{{0.5F, 0.25F, 0.125F, 0}, {0.5F, 0.25F, 0.125F, 0.5F}, {0.5F, 0.25F, 0.125F, 1}}, {{0.25F, 4, 0.75F, coverage}}};
         std::ranges::for_each(std::array{0.0F, 0.25F, 1.0F}, [&](float opacity) {
@@ -242,11 +242,11 @@ TEST_CASE("Light without coverage and a layer laid as light add to any backdrop 
 }
 
 TEST_CASE("Infinite light leaves every blend a number and vanishes at zero opacity", "[gpu][color]") {
-    const auto alpha = GENERATE(pixel_alpha_composition_mode_code_src_over, pixel_alpha_composition_mode_code_light);
+    const auto alpha = GENERATE(shading_blend_operator_src_over, shading_blend_operator_light);
     const std::vector<std::array<float, 4>> levels{{0, 0, 0, 1}, {0.18F, 0.18F, 0.18F, 1}, {INFINITY, INFINITY, INFINITY, 1}};
     @autoreleasepool {
         const Pairs pairs{levels, levels};
-        std::ranges::for_each(magic_enum::enum_values<Blending_mode_code>(), [&](Blending_mode_code mode) {
+        std::ranges::for_each(magic_enum::enum_values<shading_blend_mode>(), [&](shading_blend_mode mode) {
             pairs.each({.mode = mode, .space = scene_light, .alpha = alpha}, [](const auto&, const auto&, const auto& pixel) static { CHECK_FALSE(std::isnan(pixel[0])); });
             pairs.each({.mode = mode, .space = scene_light, .opacity = 0, .alpha = alpha}, [](const auto& under, const auto&, const auto& pixel) static { CHECK(pixel == under); });
         });
@@ -254,13 +254,13 @@ TEST_CASE("Infinite light leaves every blend a number and vanishes at zero opaci
 }
 
 TEST_CASE("Blends of unbounded light rise with both layers and without a step across twenty stops", "[gpu][color]") {
-    const auto mode = GENERATE(blending_mode_code_screen,
-        blending_mode_code_overlay,
-        blending_mode_code_hard_light,
-        blending_mode_code_soft_light,
-        blending_mode_code_color_dodge,
-        blending_mode_code_color_burn,
-        blending_mode_code_vivid_light);
+    const auto mode = GENERATE(shading_blend_mode_screen,
+        shading_blend_mode_overlay,
+        shading_blend_mode_hard_light,
+        shading_blend_mode_soft_light,
+        shading_blend_mode_color_dodge,
+        shading_blend_mode_color_burn,
+        shading_blend_mode_vivid_light);
     CAPTURE(mode);
     constexpr std::size_t steps = 321;
     constexpr double per_stop = 16;
@@ -287,9 +287,9 @@ TEST_CASE("Component blends of light take luminance from the working primaries a
     };
     @autoreleasepool {
         const Pairs pairs{{{0.0025F, 0.005F, 0.00375F, 1}, {0.25F, 0.5F, 0.375F, 1}, {50, 100, 75, 1}}, {{6, 0.375F, 0.75F, 1}}};
-        std::ranges::for_each(std::array{blending_mode_code_hue, blending_mode_code_saturation, blending_mode_code_color, blending_mode_code_luminosity}, [&](Blending_mode_code mode) {
+        std::ranges::for_each(std::array{shading_blend_mode_hue, shading_blend_mode_saturation, shading_blend_mode_color, shading_blend_mode_luminosity}, [&](shading_blend_mode mode) {
             pairs.each({.mode = mode, .space = scene_light}, [mode](const auto& under, const auto& over, const auto& pixel) {
-                CHECK_THAT(level(pixel), Catch::Matchers::WithinRel(level(mode == blending_mode_code_luminosity ? over : under), 1e-5));
+                CHECK_THAT(level(pixel), Catch::Matchers::WithinRel(level(mode == shading_blend_mode_luminosity ? over : under), 1e-5));
                 CHECK(double(std::ranges::min(pixel)) >= -1e-6 * level(pixel));
             });
         });
@@ -305,7 +305,7 @@ TEST_CASE("A dissolve shows whole colors, those of the layer in every small squa
     CAPTURE(opacity, coverage);
     @autoreleasepool {
         const Pairs pairs{std::vector(side, page), std::vector(side, std::array{ink[0] * coverage, ink[1] * coverage, ink[2] * coverage, coverage})};
-        const auto drawn = pairs.joined({.mode = blending_mode_code_dissolve, .opacity = opacity});
+        const auto drawn = pairs.joined({.mode = shading_blend_mode_dissolve, .opacity = opacity});
         CHECK(std::ranges::all_of(drawn, [&](const auto& pixel) { return pixel == page || pixel == ink; }));
         std::ranges::for_each(std::views::indices(side * side / (block * block)), [&](std::size_t at) {
             const auto corner = at / (side / block) * block * side + at % (side / block) * block;
@@ -317,9 +317,9 @@ TEST_CASE("A dissolve shows whole colors, those of the layer in every small squa
 }
 
 TEST_CASE("Screened light stays between its brighter input and the sum, excluded light between the soft difference and the sum", "[gpu][color]") {
-    const auto [mode, least] = GENERATE(table<Blending_mode_code, double (*)(double, double)>(
-        {{blending_mode_code_screen, [](double under, double over) { return std::max(under, over); }},
-            {blending_mode_code_exclusion, [](double under, double over) { return under + over > 0 ? (under - over) * (under - over) / (under + over) : 0.0; }}}));
+    const auto [mode, least] = GENERATE(table<shading_blend_mode, double (*)(double, double)>(
+        {{shading_blend_mode_screen, [](double under, double over) { return std::max(under, over); }},
+            {shading_blend_mode_exclusion, [](double under, double over) { return under + over > 0 ? (under - over) * (under - over) / (under + over) : 0.0; }}}));
     const std::vector<std::array<float, 4>> levels{{0, 0.05F, 0.18F, 1}, {1, 2, 400, 1}, {5000, 0.5F, 30, 1}};
     @autoreleasepool {
         Pairs{levels, levels}.each({.mode = mode, .space = scene_light}, [least](const auto& under, const auto& over, const auto& pixel) {
@@ -335,25 +335,25 @@ TEST_CASE("Screened light stays between its brighter input and the sum, excluded
 }
 
 TEST_CASE("Every blending space returns a layer it leaves unchanged and scales with its reference white", "[gpu][color]") {
-    const auto space = GENERATE(blending_space_code_scene_linear, blending_space_code_logarithmic, blending_space_code_display);
-    const auto mode = GENERATE(blending_mode_code_lighten, blending_mode_code_screen, blending_mode_code_overlay);
+    const auto space = GENERATE(shading_blend_space_scene_linear, shading_blend_space_logarithmic, shading_blend_space_display);
+    const auto mode = GENERATE(shading_blend_mode_lighten, shading_blend_mode_screen, shading_blend_mode_overlay);
     CAPTURE(space, mode);
     constexpr std::array under{0.02F, 0.18F, 0.75F, 1.0F};
     constexpr std::array over{0.01F, 0.4F, 0.3F, 1.0F};
     constexpr float nits = 203;
     @autoreleasepool {
-        const auto shown = [&](float white, const std::array<float, 4>& source, Blending_mode_code applied) {
+        const auto shown = [&](float white, const std::array<float, 4>& source, shading_blend_mode applied) {
             const auto [red, green, blue, alpha] =
                 joined(scaled(under, white), scaled(source, white), {.mode = applied, .space = {.space = space, .white = white, .grey = 0.18F, .latitude = 10, .luminance = rec709}});
             return std::array{red / white, green / white, blue / white, alpha};
         };
         CHECK_THAT(shown(nits, over, mode), Catch::Matchers::RangeEquals(shown(1, over, mode), test::Tolerance{1e-6, 2e-5}));
-        CHECK_THAT(shown(1, {0, 0, 0, 1}, blending_mode_code_screen), Catch::Matchers::RangeEquals(under, test::Tolerance{1e-6, 2e-5}));
+        CHECK_THAT(shown(1, {0, 0, 0, 1}, shading_blend_mode_screen), Catch::Matchers::RangeEquals(under, test::Tolerance{1e-6, 2e-5}));
     }
 }
 
 TEST_CASE("Modes pivoting on grey keep their result when grey and both lights share an exposure", "[gpu][color]") {
-    const auto mode = GENERATE(blending_mode_code_overlay, blending_mode_code_hard_light, blending_mode_code_exclusion, blending_mode_code_linear_light, blending_mode_code_pin_light);
+    const auto mode = GENERATE(shading_blend_mode_overlay, shading_blend_mode_hard_light, shading_blend_mode_exclusion, shading_blend_mode_linear_light, shading_blend_mode_pin_light);
     const auto exposure = GENERATE(0.0625F, 64.0F);
     const auto over = GENERATE(std::array{0.02F, 0.1F, 0.17F, 1.0F}, std::array{0.2F, 3.0F, 40.0F, 1.0F});
     CAPTURE(mode, exposure, over);
@@ -373,7 +373,7 @@ TEST_CASE("Modes pivoting on grey keep their result when grey and both lights sh
 
 TEST_CASE("Layers drawn at once match the same layers written to a texture between draws", "[gpu][color]") {
     constexpr std::array ground{std::array{0.5F, 2.0F, 0.25F, 1.0F}, std::array{0.125F, 0.25F, 0.0625F, 0.5F}};
-    const auto faint = [](Blending_mode_code mode, std::uint32_t picture) static {
+    const auto faint = [](shading_blend_mode mode, std::uint32_t picture) static {
         auto layer = laid({.mode = mode, .space = scene_light, .opacity = 0.75F});
         layer.picture.handle = picture;
         return layer;
@@ -383,12 +383,12 @@ TEST_CASE("Layers drawn at once match the same layers written to a texture betwe
         const auto page = stage.plane([&](std::uint32_t x, std::uint32_t) { return ground[x]; });
         const auto stain = stage.plane(flat({0.125F, 0.25F, 0.375F, 0.5F}));
         const auto glow = stage.plane(flat({4.0F, 0.5F, 0.25F, 0.0F}));
-        const auto between = stacked(stage, std::array{faint(blending_mode_code_multiply, 1U)}, {{imaging_layers_role_ground, page}, {imaging_layers_role_laid, stain}});
+        const auto between = stacked(stage, std::array{faint(shading_blend_mode_multiply, 1U)}, {{imaging_layers_role_ground, page}, {imaging_layers_role_laid, stain}});
         const auto apart = stacked(stage,
-            std::array{faint(blending_mode_code_normal, 1U)},
+            std::array{faint(shading_blend_mode_normal, 1U)},
             {{imaging_layers_role_ground, stage.plane([&](std::uint32_t x, std::uint32_t) { return between[x]; })}, {imaging_layers_role_laid, glow}});
         CHECK(stacked(stage,
-                  std::array{faint(blending_mode_code_multiply, 1U), faint(blending_mode_code_normal, 2U)},
+                  std::array{faint(shading_blend_mode_multiply, 1U), faint(shading_blend_mode_normal, 2U)},
                   {{imaging_layers_role_ground, page}, {imaging_layers_role_laid, stain}, {imaging_layers_role_laid + 1U, glow}})
               == apart);
     }
@@ -396,7 +396,7 @@ TEST_CASE("Layers drawn at once match the same layers written to a texture betwe
 
 TEST_CASE("Stacks of light, of filters and of screens join in any grouping", "[gpu][color]") {
     const auto [mode, alpha] =
-        GENERATE(table<Blending_mode_code, float>({{blending_mode_code_normal, 0.5F}, {blending_mode_code_add, 1}, {blending_mode_code_multiply, 1}, {blending_mode_code_screen, 1}}));
+        GENERATE(table<shading_blend_mode, float>({{shading_blend_mode_normal, 0.5F}, {shading_blend_mode_add, 1}, {shading_blend_mode_multiply, 1}, {shading_blend_mode_screen, 1}}));
     CAPTURE(mode);
     const std::array first{0.25F * alpha, 6.0F * alpha, 0.125F * alpha, alpha};
     const std::array second{40.0F * alpha, 0.5F * alpha, 0.75F * alpha, alpha};
@@ -444,7 +444,7 @@ TEST_CASE("A key on the canvas sees what the layers below laid, and a ramp on a 
     constexpr std::array shown{lamp, lamp, lamp, ink, dark, dark, dark, ink};
     const auto lit = chained(picture_field(nil), window_key(1U, imaging_measure_light, 0.5F, INFINITY));
     const auto right = chained(field_ramp{.shape = field_ramp_shape_linear, .past = field_repeat_continued, .basis = field_basis_piece, .start = {}, .end = {.x = 1, .y = 0, .z = 0}},
-        window_key(1U, imaging_measure_red, 0, INFINITY, 0, metal_pixel_alpha_opaque));
+        window_key(1U, imaging_measure_red, 0, INFINITY, 0, shading_color_alpha_opaque));
     const auto title = [](float across, std::uint32_t chain) static {
         auto layer = framed(across, -0.5F);
         layer.picture.handle = 2U;

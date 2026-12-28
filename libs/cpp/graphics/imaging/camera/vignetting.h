@@ -9,9 +9,9 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(tone) imaging_vignette {
-    metal_table_texture color MEANING("Color the darkening goes toward, in one texel. A texture where a shape is given");
-    metal_field_program_parameters shape MEANING("Shape that keeps its light while all around it darkens, none for the whole picture");
-    Lens lens MEANING("Lens that lets less light through toward its edge. One whose projection has no width covers any picture, through the window beside it");
+    shading_texture_table color MEANING("Color the darkening goes toward, in one texel. A texture where a shape is given");
+    field_program shape MEANING("Shape that keeps its light while all around it darkens, none for the whole picture");
+    imaging_lens lens MEANING("Lens that lets less light through toward its edge. One whose projection has no width covers any picture, through the window beside it");
     float falloff PARAMETER(parameter_unit_pixel, 0.0F, __FLT_MAX__, "Pixels over which the edge of the shape fades");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the color the darkening reaches");
     float strength PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the squared slope of a ray through the lens, 1 as in nature") USUAL(0.0F, 4.0F);
@@ -34,7 +34,7 @@ static_assert(sizeof(imaging_vignette) == 448U && alignof(imaging_vignette) == 8
     const auto fitted = [&] {
         const float2 stated = vignette.window;
         const float2 window = metal::select(float2(1.0F), stated, stated > 0.0F) * site.extent / (0.5F * metal::length(site.extent));
-        Lens held = vignette.lens;
+        imaging_lens held = vignette.lens;
         held.projection.width = uint(site.extent.x);
         held.projection.height = uint(site.extent.y);
         held.projection.size = window;

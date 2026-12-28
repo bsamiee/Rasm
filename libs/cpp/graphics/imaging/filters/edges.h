@@ -25,9 +25,9 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { edge_constant_down MEANING("1 to follow the columns of what the rows gave") };
+enum { imaging_edge_constant_down MEANING("1 to follow the columns of what the rows gave") };
 
-enum { line_profile_taps = 64, line_trace_taps = 32, edge_trace_tile = 16, edge_trace_reach = 192 };
+enum { imaging_line_profile_taps = 64, imaging_line_trace_taps = 32, imaging_edge_trace_tile = 16, imaging_edge_trace_reach = 192 };
 
 PRESET float imaging_line_deviation = 0.7F;
 PRESET float imaging_line_surround_deviation = 1.12F;
@@ -39,7 +39,7 @@ PRESET float imaging_line_surround_reach = 2.8F;
 
 typedef struct imaging_edge_source {
     imaging_measure measure MEANING("Quantity whose changes count as edges. A hue is a point on a circle as wide as the color is strong, so a gray lies in its middle and red stays beside magenta");
-    Light_weights light MEANING("Shares of the channels in light, for the measures that read it");
+    imaging_light_weights light MEANING("Shares of the channels in light, for the measures that read it");
 } imaging_edge_source;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_edge_trace_role : uint32_t {
@@ -92,8 +92,8 @@ typedef struct SUBJECT(pattern) imaging_contour_sheet {
         16384.0F,
         "Most width and most stray a line takes from the fields it follows, by which a large picture is drawn in parts. 0 for any, so that all of the "
         "picture decides each part") USUAL(8.0F, 64.0F);
-    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
-    metal_grid_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it. The lens, the fields and their pictures are those of the whole");
+    shading_kernel_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it. The lens, the fields and their pictures are those of the whole");
 } imaging_contour_sheet;
 
 typedef struct imaging_contour_search {
@@ -109,35 +109,35 @@ typedef struct imaging_contour_search {
 typedef struct SUBJECT(pattern) imaging_coherent_lines {
     packed_float4 ink;
     packed_float4 paper;
-    Light_weights light MEANING("Shares of the channels in the light a line stands out by");
+    imaging_light_weights light MEANING("Shares of the channels in the light a line stands out by");
     float width PARAMETER(parameter_unit_pixel, 0x1p-126F, __FLT_MAX__, "Width of a line in texels") USUAL(0.5F, 16.0F);
     float threshold PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Least difference in light between a line of that width and its surroundings, as a share of white") USUAL(0.0F, 0.1F);
     float softness PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Rise in that difference from paper to full ink") USUAL(0.0F, 0.1F);
     float coherence PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Reach of the smoothing each way along a line in line widths, 0 to keep every break") USUAL(0.0F, 2.0F);
     float fill PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light below which the paper fills with ink, 0 for lines alone") USUAL(0.0F, 0.5F);
     imaging_structure structure MEANING("How the directions along which lines join are gathered, where no form is supplied");
-    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
-    metal_grid_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it. A part takes the form of the whole, gathered from a copy of any size");
+    shading_kernel_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it. A part takes the form of the whole, gathered from a copy of any size");
 } imaging_coherent_lines;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_edge_matte_role : uint32_t { imaging_edge_matte_role_picture, imaging_edge_matte_role_matte } imaging_edge_matte_role;
 
-typedef struct Edge_matte {
-    Threshold_matte matte MEANING("Slope of light at which a texel counts as an edge, where 1 is black to white within the reach, and its two colors");
+typedef struct imaging_edge_matte {
+    imaging_threshold_matte matte MEANING("Slope of light at which a texel counts as an edge, where 1 is black to white within the reach, and its two colors");
     float reach PARAMETER(parameter_unit_pixel, 0.0F, __FLT_MAX__, "Width each way over which the slope is measured, 0 for none") USUAL(0.0F, 8.0F);
-} Edge_matte;
+} imaging_edge_matte;
 
 // --- [SHARPNESS]
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_sharpening_role : uint32_t { imaging_sharpening_role_picture, imaging_sharpening_role_sharp } imaging_sharpening_role;
 
-typedef struct Adaptive_sharpen_parameters {
-    Light_weights light MEANING("Shares of the channels in the light whose contrast sets the gain");
+typedef struct imaging_adaptive_sharpen {
+    imaging_light_weights light MEANING("Shares of the channels in the light whose contrast sets the gain");
     float amount PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Contrast added where the neighbors differ little, 0 for none") USUAL(0.0F, 2.0F);
     float radius PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Pixels to the neighbors compared") USUAL(0.5F, 3.0F);
     float onset PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Contrast at which the gain starts to fall") USUAL(0.0F, 1.0F);
     float ceiling PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Contrast that stays as it is") USUAL(0.0F, 1.0F);
-} Adaptive_sharpen_parameters;
+} imaging_adaptive_sharpen;
 
 static_assert(sizeof(imaging_edge_source) == 16U && alignof(imaging_edge_source) == 4U);
 static_assert(sizeof(imaging_edge_trace) == 32U && alignof(imaging_edge_trace) == 4U);
@@ -145,8 +145,8 @@ static_assert(sizeof(imaging_contour_line) == 44U && alignof(imaging_contour_lin
 static_assert(sizeof(imaging_contour_sheet) == 128U && alignof(imaging_contour_sheet) == 4U && __builtin_offsetof(imaging_contour_sheet, canvas) == 72U);
 static_assert(__builtin_offsetof(imaging_contour_sheet, paper) == 88U && sizeof(imaging_contour_search) == 20U && alignof(imaging_contour_search) == 4U);
 static_assert(sizeof(imaging_coherent_lines) == 88U && alignof(imaging_coherent_lines) == 4U && __builtin_offsetof(imaging_coherent_lines, structure) == 64U);
-static_assert(sizeof(Edge_matte) == 56U && alignof(Edge_matte) == 4U);
-static_assert(sizeof(Adaptive_sharpen_parameters) == 28U && alignof(Adaptive_sharpen_parameters) == 4U);
+static_assert(sizeof(imaging_edge_matte) == 56U && alignof(imaging_edge_matte) == 4U);
+static_assert(sizeof(imaging_adaptive_sharpen) == 28U && alignof(imaging_adaptive_sharpen) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -188,10 +188,10 @@ typedef struct imaging_contours {
     imaging_contours_plan(const imaging_contours* _Nonnull contours, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Pass that marks where the light of a picture changes fast") size_t imaging_edge_matte_plan(
-    const Edge_matte* _Nonnull edge, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const imaging_edge_matte* _Nonnull edge, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Pass that raises the contrast of fine detail, least where it is strong already") size_t imaging_sharpening_plan(
-    const Adaptive_sharpen_parameters* _Nonnull sharpening, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const imaging_adaptive_sharpen* _Nonnull sharpening, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }
@@ -203,7 +203,7 @@ typedef struct imaging_contours {
 // --- [MATTES]
 
 template <typename Read>
-[[gnu::always_inline]] inline auto edge_matted(const Read read, const float2 at, const Edge_matte edge) -> float4 {
+[[gnu::always_inline]] inline auto edge_matted(const Read read, const float2 at, const imaging_edge_matte edge) -> float4 {
     const auto slope = [&]() __attribute__((always_inline)) {
         const auto level = [&](const float2 point) __attribute__((always_inline)) { return luminance(read(point), float3(edge.matte.luminance)); };
         const auto across = [&](const float2 axis) __attribute__((always_inline)) { return level(at + edge.reach * axis) - level(at - edge.reach * axis); };
@@ -217,7 +217,7 @@ template <typename Read>
 // --- [SHARPNESS]
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto sharpened_detail(const float4 center, const Adaptive_sharpen_parameters settings, const Read read) -> float4 {
+[[gnu::always_inline]] static inline auto sharpened_detail(const float4 center, const imaging_adaptive_sharpen settings, const Read read) -> float4 {
     struct Ring {
         float3 low;
         float3 high;

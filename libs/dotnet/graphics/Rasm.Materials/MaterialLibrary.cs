@@ -151,7 +151,7 @@ public unsafe class MaterialLibrary : IDisposable {
     // --- [TEXTURES]
 
     [Description("Longest side of a texture")]
-    internal virtual int LargestSide => MaterialTypes.pixel_maximum_texture_side;
+    internal virtual int LargestSide => MaterialTypes.imaging_pixel_maximum_texture_side;
 
     [Description("Texture its programs read or fill, and the CPU writes in place. It holds whatever was there before. Three lanes lie in four")]
     public IO<SurfaceTexture> Texture(PixelExtent extent, int lanes = 4, TextureScalar scalar = TextureScalar.Float32) => IO.lift(() => Allocated(extent, lanes, scalar, mapped: true));
@@ -177,14 +177,14 @@ public unsafe class MaterialLibrary : IDisposable {
 
     [Description("Texture a native call of this library made, to be kept after what made it is gone")]
     internal virtual Fin<SurfaceTexture> Taken(void* texture)
-        => from made in MemoryTexture.Lent(*(texture_memory*)texture)
+        => from made in MemoryTexture.Lent(*(shading_texture_memory*)texture)
            from kept in MemoryTexture.Of(made.Extent, (int)made.Memory.lanes, made.Memory.scalar)
            let copied = fun(() => made.Texels<byte>().CopyTo(kept.Texels<byte>()))()
            select (SurfaceTexture)kept;
 
     [Description("What a native call of this library takes for a texture")]
     internal virtual void* Address(SurfaceTexture texture, PinnedMemory pins)
-        => texture is MemoryTexture held ? pins.Of<texture_memory>(new[] { held.Memory }) : throw Foreign(texture);
+        => texture is MemoryTexture held ? pins.Of<shading_texture_memory>(new[] { held.Memory }) : throw Foreign(texture);
 
     internal void* Address(Option<SurfaceTexture> texture, PinnedMemory pins) => (void*)texture.Map(held => (nint)Address(held, pins)).IfNone(0);
 

@@ -327,7 +327,7 @@ TEST_CASE("Overlapping shapes give the formulas of ISO 32000 in each kind of gro
                 std::ranges::for_each(elements, [&](const Element& element) {
                     const auto [box, tone, opacity] = element;
                     const auto color = simd_float(tone);
-                    drawing.draw(drawing.path(Outline::rectangle(box.x, box.y, box.z, box.w)), drawing.solid(color.x, color.y, color.z, static_cast<float>(opacity)), blending_mode_code_multiply);
+                    drawing.draw(drawing.path(Outline::rectangle(box.x, box.y, box.z, box.w)), drawing.solid(color.x, color.y, color.z, static_cast<float>(opacity)), shading_blend_mode_multiply);
                 });
             })
         .opacity = static_cast<float>(group_opacity);
@@ -454,7 +454,7 @@ TEST_CASE("Painter order holds past the shapes of one group, the steps of one di
 
 TEST_CASE("Dissolve shows whole ink or the untouched page, at the rate of its opacity", "[gpu][vector]") {
     Drawing drawing{64U, 64U, simd_float4{0, 0, 1, 1}};
-    drawing.draw(drawing.path(Outline::rectangle(0, 0, 64, 64)), drawing.solid(1, 0, 0, 0.25F), blending_mode_code_dissolve);
+    drawing.draw(drawing.path(Outline::rectangle(0, 0, 64, 64)), drawing.solid(1, 0, 0, 0.25F), shading_blend_mode_dissolve);
     const auto pixels = rendered(drawing);
     const auto marked = std::ranges::count(pixels, std::array<float, 4>{1, 0, 0, 1});
     CHECK(marked + std::ranges::count(pixels, std::array<float, 4>{0, 0, 1, 1}) == std::ssize(pixels));
@@ -475,7 +475,7 @@ TEST_CASE("Radial gradients take the larger circle through each point, focus ins
             .focal_point = {static_cast<float>(focus.x), static_cast<float>(focus.y)},
             .focal_radius = static_cast<float>(least),
             .count = 2U,
-            .across = metal_wrap_mode_code_clamp,
+            .across = shading_texture_wrap_clamp,
             .kind = vector_paint_kind_radial});
     drawing.stops = {{.color = {0, 0, 0, 1}, .position = 0}, {.color = {1, 1, 1, 1}, .position = 1}};
     const auto pixels = rendered(drawing);
@@ -500,7 +500,7 @@ TEST_CASE("Radial gradients take the larger circle through each point, focus ins
 TEST_CASE("Gradients average a hard stop and the seam of a turn over the pixels they cross", "[gpu][vector]") {
     struct Edged {
         std::vector<vector_stop> stops;
-        metal_packed_float3x2 frame;
+        packed_float3x2 frame;
         std::array<float, 3> levels;
         vector_paint_kind kind;
     };
@@ -510,7 +510,7 @@ TEST_CASE("Gradients average a hard stop and the seam of a turn over the pixels 
         {{{grey(0, 0), grey(0, 0.5F), grey(1, 0.5F), grey(1, 1)}, {.rows = {{0, 0}, {1 / 16.5F, 0}, {0, 0}}}, {0, 0.75F, 1}, vector_paint_kind_linear},
             {{grey(0, 0), grey(1, 1)}, {.rows = {{1, 0}, {0, 1}, {0, -8.25F}}}, {1, 0.25F, 0}, vector_paint_kind_conic}}));
     CAPTURE(kind);
-    auto drawing = painted(64U, 16U, {.frame = frame, .sweep = 1, .count = static_cast<std::uint32_t>(stops.size()), .across = metal_wrap_mode_code_clamp, .kind = kind});
+    auto drawing = painted(64U, 16U, {.frame = frame, .sweep = 1, .count = static_cast<std::uint32_t>(stops.size()), .across = shading_texture_wrap_clamp, .kind = kind});
     drawing.stops = stops;
     const auto column = rendered(drawing) | std::views::drop(7 * 64 + 63) | std::views::stride(64) | std::views::take(3) | std::views::transform([](const auto& pixel) static {
         return pixel[0];
@@ -533,7 +533,7 @@ TEST_CASE("Mesh gradients return the color of the patch point under each pixel",
             .color = {static_cast<float>(index & 1U), static_cast<float>(index >> 1U), 0, 1}
         };
     };
-    auto drawing = painted(32U, 32U, {.frame = unmoved, .count = 4U, .columns = 2U, .across = metal_wrap_mode_code_clamp, .kind = vector_paint_kind_mesh});
+    auto drawing = painted(32U, 32U, {.frame = unmoved, .count = 4U, .columns = 2U, .across = shading_texture_wrap_clamp, .kind = vector_paint_kind_mesh});
     drawing.mesh = {point(0), point(1), point(2), point(3)};
     const auto pixels = rendered(drawing);
     const auto& mesh = drawing.mesh;

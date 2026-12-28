@@ -1,5 +1,5 @@
 {
-    "Print_screen": {
+    "imaging_print_screen": {
         "newsprint": { "source": "Rulings of daily papers run from 65 to 100", "ruling": 85, "least_dot": 0.04, "lattice": "square", "mark": "euclidean" },
         "offset": { "source": "Usual for coated sheets", "ruling": 175, "least_dot": 0.02, "lattice": "square", "mark": "chain" },
         "stochastic": { "source": "Ruling gives dots of 20 um", "base": "offset", "ruling": 1270.0, "lattice": { "columns": 160, "aspect": 1.0 }, "grain": "stochastic" },
@@ -24,8 +24,8 @@
         "engraved_along_form": { "source": "Goltzius and Mellan hold their spacing and let the width carry the tone", "base": "engraving", "angle": 0.0, "relief": 0.0, "layout": "form", "mark": "crossed_lines" },
         "dots_sliding_along_form": { "source": "Chosen for round dots of fixed size that draw closer as the tone darkens", "base": "dots_along_form", "mark": "round", "crowding": [0.0, 1.0] }
     },
-    "Screen_lattice": { "square": { "columns": 8, "aspect": 1.0 }, "hexagonal": { "columns": 8, "aspect": 0.8660254, "stagger": 0.5 }, "matrix": { "columns": 16, "aspect": 1.0 } },
-    "Screen_mark": {
+    "imaging_screen_lattice": { "square": { "columns": 8, "aspect": 1.0 }, "hexagonal": { "columns": 8, "aspect": 0.8660254, "stagger": 0.5 }, "matrix": { "columns": 16, "aspect": 1.0 } },
+    "imaging_screen_mark": {
         "round": { "outline": "ellipse", "size": [1.0, 1.0], "growth": [1.0, 1.0] },
         "dots_into_lines": { "source": "Dots end just past a tint of 25 %", "base": "round", "lined_from": 0.57 },
         "euclidean": { "outline": "ellipse", "size": [1.0, 1.0], "growth": [1.0, 1.0], "joining": 1.0 },
@@ -40,7 +40,7 @@
         "crossed_lines": { "outline": "box", "size": [4.0, 1.0], "growth": [0.0, 1.0], "crossing": 0.6 },
         "dash": { "outline": "box", "size": [1.0, 0.16], "growth": [1.0, 0.0], "roundness": 1.0 }
     },
-    "Screen_grain": {
+    "imaging_screen_grain": {
         "stochastic": { "source": "Chosen by eye", "dot": 1.6, "spacing": 1.8, "elongation": 1.0, "rounds": 6, "seed": 1 },
         "reticulation": { "source": "Chosen by eye", "dot": 8.0, "spacing": 1.3, "elongation": 1.0, "rounds": 6, "seed": 4 },
         "fibers": { "source": "Chosen by eye", "dot": 2.0, "spacing": 1.8, "elongation": 8.0, "rounds": 6, "seed": 5 },
@@ -56,9 +56,9 @@
         },
         "resin_dust": { "source": "Fitted to the spectra of five patches of Cleveland Museum of Art 1989.405 and 2025.17: grains of 22 to 27 um, at the limit of scans of 21 um a pixel", "dot": 1.6, "spacing": 2.7, "elongation": 1.0, "rounds": 1, "seed": 7 }
     },
-    "Screen_drops": { "flicked_brush": { "title": "Flicked from a brush", "source": "Counted on 527 mm2 of Cleveland Museum of Art 2023.145 against our own drops, drawn and counted alike. Outlines estimated", "size": 3e-5, "size_spread": 0.94, "roughness": 0.2, "clear": 0.08, "burst": 0.006 } },
-    "Screen_mesh": { "thin_stencil": { "title": "Thin stencil", "source": "Teeth 0.6 mm apart on one side of a leaning line, the other side and the upright lines clean, on a silkscreen of the Library of Congress, 38345, no known restrictions", "synonyms": ["sawtooth"], "pitch": 6e-4, "angle": 1.5707964 } },
-    "Print_raster": {
+    "imaging_screen_drops": { "flicked_brush": { "title": "Flicked from a brush", "source": "Counted on 527 mm2 of Cleveland Museum of Art 2023.145 against our own drops, drawn and counted alike. Outlines estimated", "size": 3e-5, "size_spread": 0.94, "roughness": 0.2, "clear": 0.08, "burst": 0.006 } },
+    "imaging_screen_mesh": { "thin_stencil": { "title": "Thin stencil", "source": "Teeth 0.6 mm apart on one side of a leaning line, the other side and the upright lines clean, on a silkscreen of the Library of Congress, 38345, no known restrictions", "synonyms": ["sawtooth"], "pitch": 6e-4, "angle": 1.5707964 } },
+    "imaging_print_raster": {
         "risograph": { "source": "300 dots an inch, the resolution of the older duplicators. Dot and spread estimated", "resolution": [300.0, 300.0], "dot": 0.0001, "roundness": 1.0, "coalescence": 2e-5, "seed": 3 },
         "thermal": { "source": "Heads of 8 dots a millimeter. Dot, edges and dead elements estimated", "resolution": [203.0, 203.0], "dot": 0.000125, "roundness": 0.35, "coalescence": 1e-5, "dropout": 0.004, "seed": 4 },
         "facsimile": { "source": "ITU-T T.4, standard resolution. Dot and dead elements estimated", "resolution": [204.0, 98.0], "dot": 0.00024, "roundness": 0.2, "dropout": 0.002, "seed": 5 },

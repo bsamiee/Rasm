@@ -66,7 +66,7 @@ struct Rectilinear_axes {
 };
 
 struct Stripe_pass {
-    Stripes rows;
+    imaging_stripes rows;
     Rectilinear_axes axes;
     uint32_t level MEANING("Halvings of the grid this pass solves");
 };
@@ -92,7 +92,7 @@ struct Stripe_grid {
     }
 
     MEANING("The grid with finer texels through a part of it, no finer than leaves a picture its longest side") auto refined(float wanted, const packed_float4& part) const -> Stripe_grid {
-        const auto closest = [](float span, float whole, std::uint32_t taken) static { return span * whole / std::max(std::max(whole, float{stripes_most_texels}) - static_cast<float>(taken), 1.0F); };
+        const auto closest = [](float span, float whole, std::uint32_t taken) static { return span * whole / std::max(std::max(whole, float{imaging_stripes_most_texels}) - static_cast<float>(taken), 1.0F); };
         const auto least = std::max({wanted, closest(part.z - part.x, axes.whole.x, width), closest(part.w - part.y, axes.whole.y, height)});
         const auto texel = std::min({least, axes.coarse.x, axes.coarse.y});
         const auto side = [texel](float whole, float coarse, float first, float last) {
@@ -109,7 +109,7 @@ struct Stripe_grid {
         };
     }
 
-    static auto over(std::uint32_t width, std::uint32_t height, const Stripes& rows) -> Stripe_grid { return over(width, height, rows.spacing, imaging_stripes_crowded(rows)); }
+    static auto over(std::uint32_t width, std::uint32_t height, const imaging_stripes& rows) -> Stripe_grid { return over(width, height, rows.spacing, imaging_stripes_crowded(rows)); }
 };
 
 struct Rows_lead {
@@ -136,15 +136,15 @@ inline auto traced(scheduling::Plan& plan,
     scheduling::Resource outlines,
     std::uint32_t width,
     std::uint32_t height,
-    metal_wrap_mode_code across = metal_wrap_mode_code_clamp,
-    metal_wrap_mode_code down = metal_wrap_mode_code_clamp) -> scheduling::Resource {
+    shading_texture_wrap across = shading_texture_wrap_clamp,
+    shading_texture_wrap down = shading_texture_wrap_clamp) -> scheduling::Resource {
     const auto nearest = Nearest_sites::of(plan, {.threshold = 0.5F, .first = 1U, .second = 2U, .complement = 0U, .across = across, .down = down, .texel_size = {1.0F, 1.0F}}, outlines, width, height);
     return plan.run({.function = "imaging_stripe_contours"},
         scheduling::standing_whole(scheduling::plane(scheduling_format_rgba32_float, width, height)),
         {.resources = {outlines, nearest.storage}, .records = {scheduling::Record{nearest.transform}}});
 }
 
-inline auto led(scheduling::Plan& plan, const Stripes& rows, std::uint32_t guides, scheduling::Resource picture, std::uint32_t width, std::uint32_t height) -> Rows_lead {
+inline auto led(scheduling::Plan& plan, const imaging_stripes& rows, std::uint32_t guides, scheduling::Resource picture, std::uint32_t width, std::uint32_t height) -> Rows_lead {
     const auto& course = rows.course;
     const auto content = scheduling::plane(scheduling_format_rgba16_float, width, height);
     const imaging_structure structure{.deviation = course.smoothing * static_cast<float>(std::min(width, height)), .faint = course.faint};
@@ -174,7 +174,7 @@ inline auto led(scheduling::Plan& plan, const Stripes& rows, std::uint32_t guide
 }
 
 inline auto stripes(scheduling::Plan& plan,
-    const Stripes& stated,
+    const imaging_stripes& stated,
     const Stripe_grid& grid,
     const Rows_lead& lead,
     scheduling::Resource tone = scheduling::Resource::none,

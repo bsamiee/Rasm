@@ -28,7 +28,7 @@ typedef struct SUBJECT(pattern) material_terrazzo_mix {
     uint32_t lot WORD("Lot of panels it fills, every lot where none is stated. A figure is of this lot");
     float age PARAMETER(parameter_unit_year, 0.0F, 100000.0F, "Years since it was poured, 0 where it is as old as the floor. Later wear spares a repair for the years before it") USUAL(0.0F, 100.0F);
     material_matrix matrix MEANING("Cement or resin with its fines, before any pigment. Without one each panel is a slab of one of the rocks below, and the next mix that has one fills the joints");
-    metal_colorant_rows pigments MEANING("Pigments stirred into it, each by its share of the volume");
+    shading_pigment_share_rows pigments MEANING("Pigments stirred into it, each by its share of the volume");
     material_aggregate chips MEANING("Marble, glass, shell or metal in it, by size, shape and share, and how much more was rolled in at the face");
     material_packing air MEANING("Bubbles left in it, open where a face cuts them");
     material_exposure exposure MEANING("How deep in a block its face was sawn, what was washed from between the chips and which fell out. Abrasion cuts a floor ground in place");

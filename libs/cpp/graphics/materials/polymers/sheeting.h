@@ -79,7 +79,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_sheeting {
     uint32_t behind PARAMETER(parameter_unit_one, 0, 16, "Films lying behind a loose one with air between, as the second skin of a bag, 0 for a single one");
     uint32_t seed SEED("Draw of the sheet");
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{strip.width > 0.0F ? Pattern_steps{} : scrim.step()}}; }
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{strip.width > 0.0F ? shading_pattern_steps{} : scrim.step()}}; }
 #endif
     STAGE
 } material_sheeting;
@@ -154,7 +154,7 @@ struct Lapped_sheet {
 // --- [SHEETING]
 
 static inline auto stacked_index(const float ior, const float sheets) -> float {
-    const float face = surface_index_reflect(ior);
+    const float face = shading_surface_index_reflect(ior);
     const float returned = metal::sqrt(sheets * face / (1.0F + (sheets - 1.0F) * face));
     return (1.0F + returned) / (1.0F - returned);
 }
@@ -182,7 +182,7 @@ static inline auto stacked_index(const float ior, const float sheets) -> float {
         const Dual<2> made =
             pulls.relief(straight_guide(own, 0.0F, tile)) + woven * mix(print_through, 1.0F, border.pulled) + left * wound.layers + wound.ridge + (stuck ? positive_part(pulled.rise) : pulled.rise);
         const Dual<2> ironed = held.height * (1.0F - flattening);
-        const auto bare = with<&metal_surface_properties::thin_wall, &metal_surface_properties::thickness>(held.surface, stuck ? held.surface.thin_wall : 1.0F, stuck ? held.surface.thickness : mass);
+        const auto bare = with<&shading_surface_properties::thin_wall, &shading_surface_properties::thickness>(held.surface, stuck ? held.surface.thin_wall : 1.0F, stuck ? held.surface.thickness : mass);
         const Folded_sheet creases = folding.laid(held.with<&Surface_state::surface, &Surface_state::height>(bare, stuck ? ironed : made));
         const Sheet_rest rest = contact.met(held, own, seed, pulled.rise + creases.tented(), stuck);
         const float between =
@@ -191,16 +191,16 @@ static inline auto stacked_index(const float ior, const float sheets) -> float {
 
         // --- [BODY]
 
-        const auto dusted = [&](const metal_surface_properties faced, const float share) __attribute__((always_inline)) { return phase_mixed(faced, dielectric_surface(float3(dirt), 1.0F), share); };
+        const auto dusted = [&](const shading_surface_properties faced, const float share) __attribute__((always_inline)) { return phase_mixed(faced, dielectric_surface(float3(dirt), 1.0F), share); };
         const auto freed = [&] {
             const auto sheet = sheeted(film.filling(dielectric_surface(float3(1.0F), roughness), mass));
-            return dusted(with<&metal_surface_properties::ior>(sheet, stacked_index(film.index(), 1.0F + gaps + float(behind))), rest.speck);
+            return dusted(with<&shading_surface_properties::ior>(sheet, stacked_index(film.index(), 1.0F + gaps + float(behind))), rest.speck);
         };
         const auto adhered = [&] {
             const auto ground = dusted(held.surface, rest.speck);
             const auto fronted = [&](const float faces) { return faces > 0.0F ? film.index() * stacked_index(film.index(), faces) : ground.ior; };
-            const auto lying = with<&metal_surface_properties::ior>(ground, fronted(2.0F * gaps));
-            const auto parted = with<&metal_surface_properties::ior>(ground, fronted(2.0F * gaps + 2.0F));
+            const auto lying = with<&shading_surface_properties::ior>(ground, fronted(2.0F * gaps));
+            const auto parted = with<&shading_surface_properties::ior>(ground, fronted(2.0F * gaps + 2.0F));
             return film.over(phase_mixed(lying, parted, rest.parted.value), mass, metal::mix(roughness, 1.0F, matting * held.pores.value));
         };
         const auto clear = stuck ? adhered() : freed();
@@ -215,7 +215,7 @@ static inline auto stacked_index(const float ior, const float sheets) -> float {
         const Surface_state flat =
             folding.over(held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge>(drawn, bed, face, max(held.edge, edge)), creases);
         const auto covered = phase_mixed(held.surface, flat.surface, cover.value);
-        const auto seen = with<&metal_surface_properties::opacity>(stuck ? covered : flat.surface, stuck ? covered.opacity : held.surface.opacity * cover.value);
+        const auto seen = with<&shading_surface_properties::opacity>(stuck ? covered : flat.surface, stuck ? covered.opacity : held.surface.opacity * cover.value);
         const auto caught = [&] { return soiling * metal::exp(-min(abs(edge), wound.edge).value / soiled) * metal::saturate(1.0F + undulation(at, float3(soiled), branch(seed, 5U)).value); };
         return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::wear, &Surface_state::constituent>(
             soiling * soiled > 0.0F ? dusted(seen, caught()) : seen,

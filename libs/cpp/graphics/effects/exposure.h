@@ -11,7 +11,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(light) effect_bokeh {
-    metal_iris_parameters iris MEANING("Opening the light of what is out of focus spreads over. A circumradius of 0 leaves a plain disc");
+    imaging_iris iris MEANING("Opening the light of what is out of focus spreads over. A circumradius of 0 leaves a plain disc");
     float fringe PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Difference in radius between red and blue") USUAL(-0.1F, 0.1F);
     float clipping PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the opening the barrel hides at the edge of the frame") USUAL(0.0F, 0.6F);
     float rim PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light a bright rim adds") USUAL(0.0F, 1.0F);

@@ -40,7 +40,7 @@ public sealed record SpacingFit(
 [Description("Regular pattern a stage lays, as the courses of a wall or the threads of a cloth")]
 public sealed unsafe class MaterialSpacing {
     private readonly MaterialSpacings _all;
-    private readonly Pattern_steps _steps;
+    private readonly shading_pattern_steps _steps;
 
     public MaterialStep Step { get; }
 
@@ -64,7 +64,7 @@ public sealed unsafe class MaterialSpacing {
     public SpacingFit Fit(MaterialDomain.Tile tile) {
         material_spacing_fit fit = _all.Library.Table->spacing_fit_read(_steps, _all.Sides(tile));
         return new((fit.spacing.X, fit.spacing.Y), (Angle.FromRadians(fit.lean.X), Angle.FromRadians(fit.lean.Y)), fit.change,
-            (fit.cuts.HasFlag(pattern_side_flags.across), fit.cuts.HasFlag(pattern_side_flags.down)));
+            (fit.cuts.HasFlag(shading_pattern_side_flags.across), fit.cuts.HasFlag(shading_pattern_side_flags.down)));
     }
 
     [Description("For each control, the value nearest its own that leaves this pattern the least to change")]
@@ -78,7 +78,7 @@ public sealed unsafe class MaterialSpacing {
 [Description("Every regular pattern a design lays, and the tiles that close them. They are measured once, so it answers as often as a slider moves")]
 public sealed unsafe class MaterialSpacings {
     private readonly material_domain _usual;
-    private readonly Pattern_steps[] _steps;
+    private readonly shading_pattern_steps[] _steps;
 
     internal MaterialLibrary Library { get; }
 
@@ -101,13 +101,13 @@ public sealed unsafe class MaterialSpacings {
 
     [Description("Widths nearest that of the tile at which every pattern closes. With a stretch of 0 none of them changes")]
     public (Option<UnitsNet.Length> Shorter, Option<UnitsNet.Length> Longer) Widths(MaterialDomain.Tile tile) {
-        fixed (Pattern_steps* first = _steps)
+        fixed (shading_pattern_steps* first = _steps)
             return Sizes(Library.Table->spacings_across_read(first, (nuint)_steps.Length, Sides(tile)));
     }
 
     [Description("Heights, as the widths")]
     public (Option<UnitsNet.Length> Shorter, Option<UnitsNet.Length> Longer) Heights(MaterialDomain.Tile tile) {
-        fixed (Pattern_steps* first = _steps)
+        fixed (shading_pattern_steps* first = _steps)
             return Sizes(Library.Table->spacings_down_read(first, (nuint)_steps.Length, Sides(tile)));
     }
 

@@ -16,15 +16,15 @@ namespace {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Lamp {
-    lamp_emitter emitter;
+    shading_lamp emitter;
     packed_float3 radiance;
     float glow;
     float tolerance;
 };
 
 struct Shown {
-    std::array<float, metal_spectral_bands> chip;
-    lamp_emitter lamp;
+    std::array<float, shading_spectral_bands> chip;
+    shading_lamp lamp;
     std::array<float, 4> color;
 };
 
@@ -47,14 +47,14 @@ TEST_CASE_METHOD(shading::Probes, "A chip of a chart takes under each lamp the c
     constexpr std::array orange_yellow{0.0643F, 0.0667F, 0.087F, 0.1969F, 0.4179F, 0.5463F, 0.6352F, 0.6447F};
     constexpr std::array cyan{0.289F, 0.3938F, 0.4354F, 0.3432F, 0.1996F, 0.1079F, 0.0784F, 0.0736F};
     const std::array rows{
-        Shown{.chip = cyan, .lamp = lamp_incandescent, .color = {0.0904F, 0.1836F, 0.0986F, 1.0F}},
-        Shown{.chip = cyan, .lamp = lamp_led_warm, .color = {0.1073F, 0.1675F, 0.1069F, 1.0F}},
-        Shown{.chip = cyan, .lamp = lamp_fluorescent_neutral, .color = {0.0647F, 0.1969F, 0.2094F, 1.0F}},
-        Shown{.chip = cyan, .lamp = lamp_sodium_high_pressure, .color = {0.2107F, 0.0842F, 0.0335F, 1.0F}},
-        Shown{.chip = orange_yellow, .lamp = lamp_incandescent, .color = {1.312F, 0.2981F, -0.038F, 1.0F}},
-        Shown{.chip = orange_yellow, .lamp = lamp_led_warm, .color = {1.2692F, 0.3248F, -0.0397F, 1.0F}},
-        Shown{.chip = purplish_blue, .lamp = lamp_sodium_low_pressure, .color = {0.2399F, 0.0472F, -0.0107F, 1.0F}},
-        Shown{.chip = blue_sky, .lamp = lamp_sodium_low_pressure, .color = {0.4141F, 0.0815F, -0.0184F, 1.0F}}
+        Shown{.chip = cyan, .lamp = shading_lamp_incandescent, .color = {0.0904F, 0.1836F, 0.0986F, 1.0F}},
+        Shown{.chip = cyan, .lamp = shading_lamp_led_warm, .color = {0.1073F, 0.1675F, 0.1069F, 1.0F}},
+        Shown{.chip = cyan, .lamp = shading_lamp_fluorescent_neutral, .color = {0.0647F, 0.1969F, 0.2094F, 1.0F}},
+        Shown{.chip = cyan, .lamp = shading_lamp_sodium_high_pressure, .color = {0.2107F, 0.0842F, 0.0335F, 1.0F}},
+        Shown{.chip = orange_yellow, .lamp = shading_lamp_incandescent, .color = {1.312F, 0.2981F, -0.038F, 1.0F}},
+        Shown{.chip = orange_yellow, .lamp = shading_lamp_led_warm, .color = {1.2692F, 0.3248F, -0.0397F, 1.0F}},
+        Shown{.chip = purplish_blue, .lamp = shading_lamp_sodium_low_pressure, .color = {0.2399F, 0.0472F, -0.0107F, 1.0F}},
+        Shown{.chip = blue_sky, .lamp = shading_lamp_sodium_low_pressure, .color = {0.4141F, 0.0815F, -0.0184F, 1.0F}}
     };
     const auto inputs = rows | std::views::transform([](const Shown& row) static {
         shading_shown_input input{.light = shading_lamp_rendering(row.lamp), .bands = {}};
@@ -70,12 +70,12 @@ TEST_CASE_METHOD(shading::Probes, "A chip of a chart takes under each lamp the c
 }
 
 TEST_CASE_METHOD(shading::Probes, "A brightened sheet glows by the ultraviolet of its lamp, not by its brightness", "[gpu][shading][spectra]") {
-    constexpr fluorescence brightener{.color = {0.0F, 0.1F, 1.0F}, .yield = 1.0F, .center = 0.375F, .width = 0.02F};
+    constexpr shading_fluorescence brightener{.color = {0.0F, 0.1F, 1.0F}, .yield = 1.0F, .center = 0.375F, .width = 0.02F};
     constexpr packed_float3 white{1.0F, 1.0F, 1.0F};
     const std::array lamps{
-        Lamp{.emitter = {.spectrum = lamp_spectrum_daylight, .temperature = 6504.0F, .sampled = {}}, .radiance = white, .glow = 1.0F, .tolerance = 0.0F},
-        Lamp{.emitter = {.spectrum = lamp_spectrum_color, .temperature = 0.0F, .sampled = {}}, .radiance = {1.0F, 0.0F, 0.0F}, .glow = 0.05F, .tolerance = 0.05F},
-        Lamp{.emitter = {.spectrum = lamp_spectrum_thermal, .temperature = 2856.0F, .sampled = {}}, .radiance = white, .glow = 0.168F, .tolerance = 0.025F}
+        Lamp{.emitter = {.spectrum = shading_lamp_spectrum_daylight, .temperature = 6504.0F, .sampled = {}}, .radiance = white, .glow = 1.0F, .tolerance = 0.0F},
+        Lamp{.emitter = {.spectrum = shading_lamp_spectrum_color, .temperature = 0.0F, .sampled = {}}, .radiance = {1.0F, 0.0F, 0.0F}, .glow = 0.05F, .tolerance = 0.05F},
+        Lamp{.emitter = {.spectrum = shading_lamp_spectrum_thermal, .temperature = 2856.0F, .sampled = {}}, .radiance = white, .glow = 0.168F, .tolerance = 0.025F}
     };
     const auto inputs =
         lamps | std::views::transform([](const Lamp& lamp) static { return shading_lamp_input{.lamp = lamp.emitter, .body = brightener, .radiance = lamp.radiance}; }) | std::ranges::to<std::vector>();

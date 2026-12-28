@@ -113,7 +113,7 @@ internal static class Tilings {
     private static imaging_mosaic Parameters(Tiling.Laid laid)
         => laid.Mosaic.Parameters(working: laid.Working, cuts_seed: laid.Cuts.Parameters(), setting_seed: laid.Faces.Parameters(),
             course_interval: laid.Lead.Moved.Seconds, course_motion: laid.Lead.Moved.Field, texels: (laid.Drawing.Map(static held => held.Extent) || laid.Points.Map(static held => held.Extent))
-                .Map(static extent => new Point(extent.Width, extent.Height).Parameters()).IfNone(default(metal_grid_origin)),
+                .Map(static extent => new Point(extent.Width, extent.Height).Parameters()).IfNone(default(shading_kernel_origin)),
             numbers: laid.Drawing.Map(static held => held.Greatest).IfNone(0u), origin: default, whole: default);
 
     private static PlannedOperation Stated(Tiling.Laid laid, Seq<imaging_mosaic_role> written)

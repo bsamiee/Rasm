@@ -78,7 +78,7 @@ struct Wipe: CustomTestStringConvertible, Sendable {
             (screen.geometry.count, screen.scene.camera.perspective, screen.scene.stock.thickness, screen.scene.light.ambient) = (1, 0, 0, 0)
             screen.light = LayerLamp(placement: .sun(toward: SIMD3(1, 0, 1)), intensity: 3, color: .light(isRed ? SIMD4(1, 0, 0, 1) : SIMD4(0, 0, 1, 1)))
         }
-        let pixels = metal_pixel_encoding(space: .extendedLinearSRGB)
+        let pixels = shading_color_pixel(space: .extendedLinearSRGB)
         let drawn = try await screen.drawn(from: source, at: 0.5, as: .rgba32, pixels: (pixels, nil, pixels))
         #expect(isRed ? drawn[4, 4].x > drawn[4, 4].z : drawn[4, 4].z > drawn[4, 4].x)
         expectNoDifference(SIMD2(drawn[4, 4].w, drawn[0, 4].w).snapped(to: SIMD2(1, 0), within: 1e-5), SIMD2(1, 0))

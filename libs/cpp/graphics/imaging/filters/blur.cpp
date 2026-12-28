@@ -63,7 +63,7 @@ struct Pictures {
 
 struct Moving {
     Resource picture{};
-    motion_field field{};
+    shading_motion_field field{};
     float farthest{};
 };
 
@@ -193,7 +193,7 @@ auto softened(Plan& plan, Resource levels, float octave, Resource share, const E
 
 auto opened(Plan& plan, const Pictures& held, const imaging_blur& blur, float pixel) -> void {
     const auto opening = blur.opening == imaging_blur_opening_picture ? plan.supplied(imaging_blur_role_opening, held.finished) : Resource::none;
-    const auto spread = blur.opening == imaging_blur_opening_lens ? lens_reach(blur.pupil) : blur.opening == imaging_blur_opening_picture ? std::numbers::sqrt2_v<float> : 1.0F;
+    const auto spread = blur.opening == imaging_blur_opening_lens ? imaging_lens_reach(blur.pupil) : blur.opening == imaging_blur_opening_picture ? std::numbers::sqrt2_v<float> : 1.0F;
     const auto covered = 1.2F * spread * spread * std::abs(blur.radius.x * blur.radius.y) / (pixel * pixel);
     const auto window = spread_of(double{spread * blur.radius.x / pixel}, double{spread * blur.radius.y / pixel}, double{blur.angle});
     const bool placed = blur.opening == imaging_blur_opening_lens && std::abs(blur.pupil.barrel) + std::abs(blur.pupil.swirl) + std::abs(blur.pupil.coma) + std::abs(blur.pupil.astigmatism) > 0.0F;

@@ -61,7 +61,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_sawing {
         return metal::select(float2(0.0F), float2(safe_div(math_tau, arc)), metal::abs(bearing(direction)).yx > 1.0F - 0x1p-20F);
     }
 
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{grid_steps(leafed() ? row() * leaf : girth())}}; }
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{grid_steps(leafed() ? row() * leaf : girth())}}; }
 
     auto cut(const Surface_state held, const Dual<2> level = {}, const Dual_vector<3, 2> motion = {}) const -> struct Wood_cut;
 #endif
@@ -124,7 +124,7 @@ struct Wood_cut {
     // --- [PLACE_IN_THE_LOG]
 
     const int panel = as_type<int>(held.element);
-    const uint yard = branch(seed, held.object.object ^ mixed_word(held.object.instance));
+    const uint yard = branch(seed, held.object.object ^ shading_mixed_word(held.object.instance));
     const uint lot = scattered && !leafed() ? held.element : hashed(int4(int2(piece.block), leafed() ? panel : 0, int(!scattered)), yard).x;
     const uint log = shared != 0U ? branch(seed, 0U) : lot;
     const float4 place =
@@ -177,7 +177,7 @@ struct Wood_cut {
     const Wood_cut sawn = cut(held);
     const Surface_state flat = held.with<&Surface_state::stock, &Surface_state::element>(sawn.location(), sawn.log);
     const auto rounded = [&] {
-        const auto parted = with<&metal_surface_properties::opacity>(held.surface, held.surface.opacity * shape_coverage(sawn.beyond).value);
+        const auto parted = with<&shading_surface_properties::opacity>(held.surface, held.surface.opacity * shape_coverage(sawn.beyond).value);
         return flat.with<&Surface_state::surface, &Surface_state::edge, &Surface_state::contact>(parted, max(held.edge, sawn.beyond), metal::max(held.gap.value - sawn.beyond.value, 0.0F))
             .raised(sawn.rise);
     };

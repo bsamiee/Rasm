@@ -80,7 +80,7 @@ struct Offset {
 };
 
 struct Closing {
-    Pattern_turned lines;
+    shading_pattern_turned lines;
     std::optional<double> straight;
     double finest;
 };
@@ -94,13 +94,13 @@ struct Solved {
 
 // --- [LINES]
 
-auto turned(const Pattern_steps& steps) -> Pattern_turned { return pattern_turned(steps, std::cos(steps.angle), std::sin(steps.angle)); }
+auto turned(const shading_pattern_steps& steps) -> shading_pattern_turned { return shading_pattern_steps_turned(steps, std::cos(steps.angle), std::sin(steps.angle)); }
 
-auto fitted(const Pattern_steps& steps, const material_tile& tile, float stretch) -> Pattern_fit { return pattern_fitted(turned(steps), tile.width, tile.height, stretch); }
+auto fitted(const shading_pattern_steps& steps, const material_tile& tile, float stretch) -> shading_pattern_fit { return shading_pattern_fitted(turned(steps), tile.width, tile.height, stretch); }
 
 auto offset(const packed_float2& step, Side side) -> Offset { return side == Side::across ? Offset{.ahead = step.x, .aside = step.y} : Offset{.ahead = step.y, .aside = step.x}; }
 
-auto straight_distance(const Pattern_turned& lines, Side side) -> std::optional<double> {
+auto straight_distance(const shading_pattern_turned& lines, Side side) -> std::optional<double> {
     constexpr auto rows = 64UZ;
     constexpr double plumb = 0x1p-16;
     const auto [ahead, aside] = offset(lines.along, side);
@@ -116,7 +116,7 @@ auto straight_distance(const Pattern_turned& lines, Side side) -> std::optional<
         auto found = std::views::indices(rows) | std::views::transform(row) | std::views::join;
         return level(aside, ahead) ? std::optional{std::abs(ahead)} : std::optional<double>{data::outcomes::borrowed(found.begin(), found.end())};
     };
-    return pattern_is_crossed(lines) ? crossed() : std::optional{level(ahead, aside) ? 0.0 : (ahead * ahead + aside * aside) / std::abs(ahead)};
+    return shading_pattern_is_crossed(lines) ? crossed() : std::optional{level(ahead, aside) ? 0.0 : (ahead * ahead + aside * aside) / std::abs(ahead)};
 }
 
 // --- [SIZES]
@@ -137,7 +137,7 @@ auto closed_from(const Closing& pattern, Side side, double from, float stretch, 
     const auto closes = [&](double length) {
         const auto extent = static_cast<float>(length);
         return length > 0.0 && (longer ? length >= from : length <= from)
-               && pattern_fitted(pattern.lines, side == Side::across ? extent : 0.0F, side == Side::down ? extent : 0.0F, stretch).closes != 0U;
+               && shading_pattern_fitted(pattern.lines, side == Side::across ? extent : 0.0F, side == Side::down ? extent : 0.0F, stretch).closes != 0U;
     };
     const auto first = [&](auto lengths) -> std::optional<double> { return data::outcomes::find(lengths, closes); };
     const auto counted = [&](double distance) {
@@ -153,13 +153,13 @@ auto closed_from(const Closing& pattern, Side side, double from, float stretch, 
     return pattern.straight ? *pattern.straight > 0.0 ? counted(*pattern.straight) : std::optional{from} : scanned();
 }
 
-auto sizes_near(std::span<const Pattern_steps> stated, Side side, float from, float stretch) -> material_tile_sizes {
+auto sizes_near(std::span<const shading_pattern_steps> stated, Side side, float from, float stretch) -> material_tile_sizes {
     constexpr auto turns = 4096UZ;
     constexpr double farthest = 64.0;
-    const auto closing = [&](const Pattern_steps& steps) {
+    const auto closing = [&](const shading_pattern_steps& steps) {
         const auto lines = turned(steps);
         const auto along = std::hypot(double{lines.along.x}, double{lines.along.y});
-        const auto up = pattern_is_crossed(lines) ? std::hypot(double{lines.up.x}, double{lines.up.y}) : along;
+        const auto up = shading_pattern_is_crossed(lines) ? std::hypot(double{lines.up.x}, double{lines.up.y}) : along;
         return Closing{.lines = lines, .straight = straight_distance(lines, side), .finest = 0.125 * std::min(along, up)};
     };
     const auto patterns = stated | std::views::transform(closing) | std::ranges::to<std::vector>();
@@ -176,25 +176,25 @@ auto sizes_near(std::span<const Pattern_steps> stated, Side side, float from, fl
 
 // --- [CONTROLS]
 
-auto moved(const Pattern_steps& steps, const Pattern_steps& rate, double by) -> Pattern_steps {
+auto moved(const shading_pattern_steps& steps, const shading_pattern_steps& rate, double by) -> shading_pattern_steps {
     const auto at = [by](float held, float change) { return static_cast<float>(std::fma(double{change}, by, double{held})); };
     return {.along = {at(steps.along.x, rate.along.x), at(steps.along.y, rate.along.y)}, .up = {at(steps.up.x, rate.up.x), at(steps.up.y, rate.up.y)}, .angle = at(steps.angle, rate.angle)};
 }
 
-auto missed(const Pattern_steps& steps, const Pattern_fit& fit, const material_tile& tile) -> std::array<double, 4U> {
+auto missed(const shading_pattern_steps& steps, const shading_pattern_fit& fit, const material_tile& tile) -> std::array<double, 4U> {
     const auto lines = turned(steps);
-    const auto across = pattern_reached(lines, tile.width, 0.0F, fit.across.along, fit.across.up);
-    const auto down = pattern_reached(lines, 0.0F, tile.height, fit.down.along, fit.down.up);
-    const auto left = [&](pattern_side_flags side, double length, double reached) { return (fit.closes & side) != 0U ? length * reached : 0.0; };
+    const auto across = shading_pattern_reached(lines, tile.width, 0.0F, fit.across.along, fit.across.up);
+    const auto down = shading_pattern_reached(lines, 0.0F, tile.height, fit.down.along, fit.down.up);
+    const auto left = [&](shading_pattern_side_flags side, double length, double reached) { return (fit.closes & side) != 0U ? length * reached : 0.0; };
     return {
-        left(pattern_side_flags_across, tile.width, across.x - 1.0),
-        left(pattern_side_flags_across, tile.width, across.y),
-        left(pattern_side_flags_down, tile.height, down.x),
-        left(pattern_side_flags_down, tile.height, down.y - 1.0)
+        left(shading_pattern_side_flags_across, tile.width, across.x - 1.0),
+        left(shading_pattern_side_flags_across, tile.width, across.y),
+        left(shading_pattern_side_flags_down, tile.height, down.x),
+        left(shading_pattern_side_flags_down, tile.height, down.y - 1.0)
     };
 }
 
-auto solved(const Pattern_steps& steps, const material_spacing_number& number, const material_tile& tile) -> Solved {
+auto solved(const shading_pattern_steps& steps, const material_spacing_number& number, const material_tile& tile) -> Solved {
     constexpr auto rounds = 8UZ;
     const double stated = number.value;
     const auto change_at = [&](double value) { return fitted(moved(steps, number.rate, value - stated), tile, 1.0F).change; };
@@ -227,7 +227,7 @@ auto solved(const Pattern_steps& steps, const material_spacing_number& number, c
         const auto value = std::rint(exact.value * scale) / scale;
         return Solved{.value = value, .change = change_at(value)};
     };
-    const auto serves = [&](const Solved& held) { return held.value >= number.least && held.value <= number.most && held.change <= std::max(exact.change, pattern_most_change(0.0F)); };
+    const auto serves = [&](const Solved& held) { return held.value >= number.least && held.value <= number.most && held.change <= std::max(exact.change, shading_pattern_most_change(0.0F)); };
     const auto plain = std::views::iota(2, std::numeric_limits<float>::max_digits10 + 1) | std::views::transform(rounded);
     const auto found = std::ranges::find_if(plain, serves);
     return found != plain.end() ? *found : exact;
@@ -263,7 +263,7 @@ auto numbers_of(const Part& part, const Record_bytes& record) -> std::vector<Nud
     return numbers;
 }
 
-auto rate_of(const Pattern_steps& stated, const Pattern_steps& moved, double by) -> Pattern_steps {
+auto rate_of(const shading_pattern_steps& stated, const shading_pattern_steps& moved, double by) -> shading_pattern_steps {
     const auto at = [by](float from, float to) { return static_cast<float>((double{to} - double{from}) / by); };
     return {.along = {at(stated.along.x, moved.along.x), at(stated.along.y, moved.along.y)}, .up = {at(stated.up.x, moved.up.x), at(stated.up.y, moved.up.y)}, .angle = at(stated.angle, moved.angle)};
 }
@@ -291,7 +291,7 @@ auto pattern_records(const Graph& graph, const Catalog& catalog, const std::func
     return records;
 }
 
-auto spacing_rows(std::vector<Pattern_record> records, std::span<const std::span<const Pattern_steps>> measured) -> Spacing_rows {
+auto spacing_rows(std::vector<Pattern_record> records, std::span<const std::span<const shading_pattern_steps>> measured) -> Spacing_rows {
     constexpr std::size_t stride = material_stated_steps_limit;
     Spacing_rows made{.records = std::move(records)};
     std::ranges::for_each(std::views::zip(made.records, measured), [&](const auto& pair) {
@@ -332,15 +332,15 @@ auto measured(const Program& program) -> std::expected<Spacing_rows, Failure> {
         });
     };
     const auto read = [&](id<MTLBuffer> _Nullable found) {
-        auto left = data::outcomes::borrowed(static_cast<const Pattern_steps*>(found.contents), questions.size() * material_stated_steps_limit);
-        std::vector<std::span<const Pattern_steps>> steps{};
+        auto left = data::outcomes::borrowed(static_cast<const shading_pattern_steps*>(found.contents), questions.size() * material_stated_steps_limit);
+        std::vector<std::span<const shading_pattern_steps>> steps{};
         std::ranges::for_each(records, [&](const Pattern_record& record) {
             const auto own = steps.emplace_back(left.first(record.variants() * material_stated_steps_limit));
             left = left.subspan(own.size());
         });
         return spacing_rows(std::move(records), steps);
     };
-    return each(records, vary).and_then([&] { return asked(library, questions, material_stated_steps_limit * sizeof(Pattern_steps)); }).transform(read);
+    return each(records, vary).and_then([&] { return asked(library, questions, material_stated_steps_limit * sizeof(shading_pattern_steps)); }).transform(read);
 }
 
 }
@@ -355,7 +355,7 @@ using graphics::materials::turned;
 
 // --- [INTERFACE]
 
-auto material_spacing_fit_read(Pattern_steps steps, material_tile tile) noexcept -> material_spacing_fit {
+auto material_spacing_fit_read(shading_pattern_steps steps, material_tile tile) noexcept -> material_spacing_fit {
     const auto lines = turned(steps);
     const auto needed = fitted(steps, tile, 1.0F);
 
@@ -370,25 +370,25 @@ auto material_spacing_fit_read(Pattern_steps steps, material_tile tile) noexcept
         return Line{.spacing = 1.0F / std::hypot(right, down) - 1.0F, .lean = std::atan2(x * down - y * right, x * right + y * down)};
     };
     const auto apart = line(lines.cosine, lines.sine);
-    const auto over = pattern_is_crossed(lines) ? line(-lines.sine, lines.cosine) : Line{};
-    const auto asked = (tile.width > 0.0F ? pattern_side_flags_across : 0U) | (tile.height > 0.0F ? pattern_side_flags_down : 0U);
+    const auto over = shading_pattern_is_crossed(lines) ? line(-lines.sine, lines.cosine) : Line{};
+    const auto asked = (tile.width > 0.0F ? shading_pattern_side_flags_across : 0U) | (tile.height > 0.0F ? shading_pattern_side_flags_down : 0U);
     return {
         .spacing = {apart.spacing, over.spacing},
         .lean = {apart.lean, over.lean},
         .change = needed.change,
-        .cuts = static_cast<pattern_side_flags>(asked & ~fitted(steps, tile, tile.stretch).closes),
+        .cuts = static_cast<shading_pattern_side_flags>(asked & ~fitted(steps, tile, tile.stretch).closes),
     };
 }
 
-auto material_spacings_across_read(const Pattern_steps* _Nullable patterns, size_t count, material_tile tile) noexcept -> material_tile_sizes {
+auto material_spacings_across_read(const shading_pattern_steps* _Nullable patterns, size_t count, material_tile tile) noexcept -> material_tile_sizes {
     return sizes_near(data::outcomes::borrowed(patterns, count), Side::across, tile.width, tile.stretch);
 }
 
-auto material_spacings_down_read(const Pattern_steps* _Nullable patterns, size_t count, material_tile tile) noexcept -> material_tile_sizes {
+auto material_spacings_down_read(const shading_pattern_steps* _Nullable patterns, size_t count, material_tile tile) noexcept -> material_tile_sizes {
     return sizes_near(data::outcomes::borrowed(patterns, count), Side::down, tile.height, tile.stretch);
 }
 
-auto material_spacing_value_read(Pattern_steps steps, material_spacing_number number, material_tile tile) noexcept -> material_spacing_value {
+auto material_spacing_value_read(shading_pattern_steps steps, material_spacing_number number, material_tile tile) noexcept -> material_spacing_value {
     const auto found = solved(steps, number, tile);
     return {.value = found.value, .change = found.change};
 }

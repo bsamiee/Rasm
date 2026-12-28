@@ -12,7 +12,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constant bool objects_stated [[function_constant(frame_motion_constant_objects)]];
+constant bool objects_stated [[function_constant(reconstruction_frame_motion_constant_objects)]];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void frame_motion(metal::texture2d<float, metal::access::write> motion [[texture(0)]],
+[[host_name("reconstruction_frame_motion")]] [[kernel]] void frame_motion(metal::texture2d<float, metal::access::write> motion [[texture(0)]],
     metal::texture2d<float, metal::access::read> depth [[texture(1)]],
     metal::texture2d<uint, metal::access::read> identifiers [[texture(2), function_constant(objects_stated)]],
     metal::texture2d<float, metal::access::write> reactive [[texture(3)]],
@@ -43,8 +43,8 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
     metal::texture2d<float, metal::access::read> changes [[texture(7)]],
     metal::texture2d<float, metal::access::read> diffuse [[texture(8)]],
     metal::texture2d<float, metal::access::read> specular [[texture(9)]],
-    const constant Frame_motion& record [[buffer(0)]],
-    const device Object_motion* const objects [[buffer(1), function_constant(objects_stated)]]) {
+    const constant reconstruction_frame_motion& record [[buffer(0)]],
+    const device reconstruction_object_motion* const objects [[buffer(1), function_constant(objects_stated)]]) {
     const uint2 id = grid_position();
     const shading_camera_pose camera = record.current.camera;
     const shading_camera_pose earlier = record.previous;
@@ -115,12 +115,12 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
     metal::texture2d<float, metal::access::read> diffuse [[texture(10)]],
     metal::texture2d<float, metal::access::read> specular [[texture(11)]],
     metal::texture2d<float, metal::access::read> reflected [[texture(12)]],
-    constant Frame_history& stated [[buffer(0)]]) {
+    constant reconstruction_frame_history& stated [[buffer(0)]]) {
     const uint2 id = grid_position();
     const float2 extent = float2(texture_extent(current));
-    const metal_accumulation settings = stated.accumulation;
+    const reconstruction_accumulation settings = stated.accumulation;
     const shading_camera_depth meters = stated.view.current.depth;
-    const motion_field field = stated.motion;
+    const shading_motion_field field = stated.motion;
 
     // --- [LIGHT]
 
@@ -168,7 +168,7 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
     metal::texture2d<float, metal::access::read> mean [[texture(2)]],
     metal::texture2d<float, metal::access::read> state [[texture(3)]],
     metal::texture2d<uint, metal::access::read> surface [[texture(4)]],
-    constant Frame_history& settings [[buffer(0)]],
+    constant reconstruction_frame_history& settings [[buffer(0)]],
     constant uint& stride [[buffer(1)]]) {
     struct Neighbor {
         float4 level = float4(0.0F);
@@ -179,7 +179,7 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
 
     const uint2 id = grid_position();
     const uint2 extent = texture_extent(mean);
-    const metal_accumulation accumulation = settings.accumulation;
+    const reconstruction_accumulation accumulation = settings.accumulation;
     const shading::History held = shading::History::from(mean.read(id), state.read(id).xyz);
     const shading::Surface here = shading::Surface::from(surface.read(id).xy);
     const auto distance = [&](const int2 offset) { return shading::Surface::from(clamped(surface, int2(id), offset).xy).distance; };
@@ -275,13 +275,13 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
     metal::texture3d<float, metal::access::read> current [[texture(2)]],
     metal::texture3d<float> mean [[texture(3)]],
     metal::texture3d<float> state [[texture(4)]],
-    constant Froxel_history& settings [[buffer(0)]]) {
+    constant reconstruction_froxel_history& settings [[buffer(0)]]) {
     const uint3 id = grid_index();
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const auto extent = [](const auto volume) { return uint3(texture_extent(volume), volume.get_depth()); };
     const float3 size = float3(extent(current));
-    const Froxel_grid now = settings.current;
-    const Froxel_grid before = settings.previous;
+    const reconstruction_froxel_grid now = settings.current;
+    const reconstruction_froxel_grid before = settings.previous;
     const Ray sight = world_ray(now.camera, shading::sample_position(id.xy) * extent_of(now.camera.lens) / size.xy);
     const float3 world = sight.origin + sight.direction * (now.reach * shading::step_edge(float(id.z + 1U) / size.z, now.growth));
     const Projected seen = camera_pixel(before.camera, float4(world, 1.0F));

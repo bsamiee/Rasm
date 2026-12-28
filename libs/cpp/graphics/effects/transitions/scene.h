@@ -68,10 +68,10 @@ typedef struct SUBJECT(motion) effect_transition_frame {
     packed_float4 window PARAMETER(
         parameter_unit_one, -INFINITY, INFINITY, "Rectangle of the output the pictures fill, as origin and size in shares of it, beside which the output stays clear. Empty for the whole output")
         USUAL(0.0F, 1.0F);
-    metal_pixel_encoding source SUPPLIED("Form of the first picture. One with mip levels is linear and premultiplied");
-    metal_pixel_encoding destination SUPPLIED("Form of the second picture");
-    metal_pixel_encoding output SUPPLIED("Form of the finished one");
-    picture_fit fit MEANING("How a picture of another shape meets the frame");
+    shading_color_pixel source SUPPLIED("Form of the first picture. One with mip levels is linear and premultiplied");
+    shading_color_pixel destination SUPPLIED("Form of the second picture");
+    shading_color_pixel output SUPPLIED("Form of the finished one");
+    shading_picture_fit fit MEANING("How a picture of another shape meets the frame");
     float side PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Length of the short side, which every other length is measured against. 0 for one meter") USUAL(0.02F, 10.0F);
     float highlights PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Weight brighter light gains in a blur, per unit of luminance") USUAL(0.0F, 4.0F);
     uint32_t taps PARAMETER(parameter_unit_one, 1U, effect_transition_limit_taps, "Moments and lens points one pixel averages") USUAL(1U, 32U);
@@ -106,7 +106,7 @@ typedef struct SUBJECT(motion) effect_transition_camera {
     packed_float2 travel PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Path of the camera across the transition, in frames. 1 lays the pictures side by side");
     packed_float2 parallax PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Shift of the nearest point across the transition, right and down, where the pictures have depth") USUAL(-0.2F, 0.2F);
     effect_transition_dissolve dissolve;
-    metal_iris_parameters iris;
+    imaging_iris iris;
     float perspective PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Short side of the frame over the distance of the eye");
     float zoom PARAMETER(parameter_unit_stop, -8.0F, 8.0F, "Doublings of size across the transition");
     float roll PARAMETER(parameter_unit_radian, -64.0F, 64.0F, "Turn of the camera across the transition");
@@ -213,8 +213,8 @@ typedef struct SUBJECT(motion) effect_transition_scene {
     effect_transition_front fronts MEANING("What passes over a place in turn, on whatever sheet bears the first picture: chars, glows, wets, freezes, opens. The last one opens what lies behind it")
     [effect_transition_limit_fronts];
     effect_transition_flow flow MEANING("Where a place moves while a front changes it");
-    motion_field motion SUPPLIED("What the vectors of the picture of motion mean. The whole transition is one second of their clip. A span of 0 for no motion");
-    motion_field returning SUPPLIED("The same for the motion the second picture reads");
+    shading_motion_field motion SUPPLIED("What the vectors of the picture of motion mean. The whole transition is one second of their clip. A span of 0 for no motion");
+    shading_motion_field returning SUPPLIED("The same for the motion the second picture reads");
     effect_transition_stock stock MEANING("What the first picture is printed on, whatever moves it");
     effect_transition_light light;
     COSTS(1U, 64U)

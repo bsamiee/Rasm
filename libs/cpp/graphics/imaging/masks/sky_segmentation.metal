@@ -122,14 +122,14 @@ struct Sky_mode {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel, required_threads_per_threadgroup(sky_profile_threads, 1, 1)]] void imaging_sky_profile(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel, required_threads_per_threadgroup(imaging_sky_profile_threads, 1, 1)]] void imaging_sky_profile(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> frame [[texture(1)]],
     metal::texture2d<float> matte [[texture(2)]],
     constant imaging_sky& settings [[buffer(0)]],
     const uint index [[thread_index_in_threadgroup]],
     const uint wave [[simdgroup_index_in_threadgroup]],
     const uint waves [[simdgroups_per_threadgroup]]) {
-    constexpr uint threads = sky_profile_threads;
+    constexpr uint threads = imaging_sky_profile_threads;
     constexpr float3 axes(1.0F, 2.0F, 2.0F);
     threadgroup metal::atomic_uint histogram[profile_bins];
     threadgroup ushort2 cumulative[profile_bins];
@@ -230,7 +230,7 @@ struct Sky_mode {
 }
 
 [[kernel]] void imaging_sky_coarse(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> key [[texture(1)]]) {
-    constexpr int stride = sky_coarse_stride;
+    constexpr int stride = imaging_sky_coarse_stride;
     constexpr uint widest = uint(stride) + 2U;
     const uint2 position = grid_position();
     const int2 corner = int2(position) * stride;
@@ -254,7 +254,7 @@ struct Sky_mode {
     const uint axis = heading / 2U;
     const uint length = extent[axis];
     const float adjacent = metal::powr(sky.retention, 1.0F / float(metal::max(length - 1U, 1U)));
-    static_cast<void>(fold(Steps<grid_longest_side>(position[axis] == 0U ? length : 0U), 0.0F, [&](const uint step, const float carry) {
+    static_cast<void>(fold(Steps<shading_grid_longest_side>(position[axis] == 0U ? length : 0U), 0.0F, [&](const uint step, const float carry) {
         const uint place = (heading & 1U) != 0U ? length - 1U - step : step;
         const uint2 cell = axis == 0U ? uint2(place, position.y) : uint2(position.x, place);
         const auto [open, seeded] = mask.read(cell).rg;
@@ -270,8 +270,8 @@ struct Sky_mode {
     constexpr uint side = 5U;
     const uint2 position = grid_position();
     const float4 own = key.read(position);
-    const float2 at = shading::sample_position(position) / float(sky_coarse_stride);
-    const float2 extent = float2(texture_extent(key)) / float(sky_coarse_stride);
+    const float2 at = shading::sample_position(position) / float(imaging_sky_coarse_stride);
+    const float2 extent = float2(texture_extent(key)) / float(imaging_sky_coarse_stride);
     const float near =
         fold(Steps<side * side>(), 0.0F, [&](const uint tap, const float held) { return metal::max(held, reached.sample(edge_texels, at + float2(tap % side, tap / side) - float(side / 2U)).r); });
     const float above =

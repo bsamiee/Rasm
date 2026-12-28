@@ -12,7 +12,7 @@ internal import ShadingLayout
 @DefaultedCodable @MemberwiseInit(.public) public struct Diffraction: RenderedEffect {
     @TaggedCodable(tag: "kind") public enum Size: Equatable, Sendable {
         case ring(_ size: EffectLength)
-        case lens(_ lens: Lens)
+        case lens(_ lens: imaging_lens)
     }
 
     public var size: Size = .ring(.share(2.0 / 1080))
@@ -52,7 +52,7 @@ internal import ShadingLayout
         (view.taps, view.threshold) = (UInt32(min(Double(frame.reads(passes: Int(view.rays))), steps)), threshold)
         return EffectDraw(
             view, payload: RecordRows(star.rows(for: view, within: Float(reach), share: spreading)), reach: CGSize(width: across, height: reach), dithers: true,
-            refusal: lens_glass_clear(star.glass) ? nil : .textureInputs, refusals: stated.refusals)
+            refusal: imaging_lens_glass_clear(star.glass) ? nil : .textureInputs, refusals: stated.refusals)
     }
 
     // --- [TEXTURES]
@@ -66,7 +66,7 @@ internal import ShadingLayout
         let spread = try textures.session.prepared(of: Self.self, for: (version, side), into: &graph) { allocator throws(RenderingError) in
             try allocator.texture(width: side, height: side, pixelFormat: .rgba32Float, label: "Diffraction.Star")
         } filling: { [star] spread, _ throws(RenderingError) in [.plan(star.plan(into: spread))] }
-        let convolution = imaging_convolution(width: UInt32(side), height: UInt32(side), across: .clamp, down: .clamp, threshold: threshold, share: spreading, lanes: convolution_lanes_light).held
+        let convolution = imaging_convolution(width: UInt32(side), height: UInt32(side), across: .clamp, down: .clamp, threshold: threshold, share: spreading, lanes: imaging_convolution_lanes_light).held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in [.plan(convolution.plan(of: input, spread: spread, version: version, into: output))]
         }

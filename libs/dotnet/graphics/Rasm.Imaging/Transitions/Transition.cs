@@ -31,10 +31,10 @@ public sealed record TransitionMoment([property: Description("Share of the trans
     public Option<float> Rate { get; init; }
 
     [Description("Way each place of the first picture takes into the second. The whole transition is one second of its clip")]
-    public Option<(Picture Vectors, motion_field Field)> Motion { get; init; }
+    public Option<(Picture Vectors, shading_motion_field Field)> Motion { get; init; }
 
     [Description("The same from the second picture back to the first, where it has one of its own")]
-    public Option<(Picture Vectors, motion_field Field)> Returning { get; init; }
+    public Option<(Picture Vectors, shading_motion_field Field)> Returning { get; init; }
 
     [Description("Depths of the two pictures in red, from 0 at the nearest point to 1")]
     public Option<(Picture First, Picture Second)> Depths { get; init; }

@@ -18,7 +18,7 @@ public import SimulationLayout
         public static let periodic = Self(lower: .periodic, upper: .periodic)
         public static let floor = Self(lower: .open, upper: .closed)
 
-        fileprivate var wrap: metal_wrap_mode_code { self == .periodic ? .periodic : .clamp }
+        fileprivate var wrap: shading_texture_wrap { self == .periodic ? .periodic : .clamp }
     }
 
     internal struct Grid: Sendable {

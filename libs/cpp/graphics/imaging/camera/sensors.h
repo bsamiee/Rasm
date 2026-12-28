@@ -91,10 +91,10 @@ typedef struct SUBJECT(tone) imaging_sensor_capture {
     float temperature PARAMETER(parameter_unit_kelvin, 77.0F, 400.0F, "Warmth of the sensor") USUAL(253.0F, 323.0F);
     uint32_t rows PARAMETER(
         parameter_unit_one, 0, 16384, "Rows of the whole raw picture, 0 for those of the sensor or of the picture, whichever are fewer. Fewer than the sensor holds are read together");
-    metal_seed_parameters seed MEANING("The sensor by its seed, whose flaws stay, and the frame by its draw");
-    metal_grid_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it");
-    metal_grid_origin whole SUPPLIED("Pixels of the whole picture, 0 where the picture is all of it");
-    metal_working_gamut working SUPPLIED("Primaries of the picture");
+    shading_random_seed seed MEANING("The sensor by its seed, whose flaws stay, and the frame by its draw");
+    shading_kernel_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture, 0 where the picture is all of it");
+    shading_color_gamut working SUPPLIED("Primaries of the picture");
 } imaging_sensor_capture;
 
 static_assert(sizeof(imaging_sensor) == 140U && alignof(imaging_sensor) == 4U);

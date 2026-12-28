@@ -32,8 +32,8 @@ auto plane_kernel(std::string name, MTLPixelFormat format) -> std::string {
     return type == MTLDataTypeUInt ? name + "_counts" : type == MTLDataTypeInt ? name + "_integer" : name;
 }
 
-auto unmeasured() -> Texel_range {
-    Texel_range range{};
+auto unmeasured() -> material_texel_range {
+    material_texel_range range{};
     std::ranges::fill(range.least, std::numeric_limits<std::uint32_t>::max());
     return range;
 }
@@ -49,16 +49,16 @@ auto states_lanes(const Library& library, const material_plane& plane) -> bool {
            && std::ranges::all_of(lanes_of(plane.lanes, plane.lane_count, 1U), [&](const material_lane& lane) { return states_lane(library, lane); });
 }
 
-Plane::Plane(const Library& library, id<MTLTexture> into, std::span<const material_lane> held, std::optional<const Viewing_lamp&> lamp)
+Plane::Plane(const Library& library, id<MTLTexture> into, std::span<const material_lane> held, std::optional<const shading_viewing_lamp&> lamp)
     : texture{into} {
     lanes.count = static_cast<std::uint32_t>(held.size());
     std::ranges::transform(held, std::span{lanes.each}.begin(), [](const material_lane& lane) static {
         const bool ranged = std::is_neq(lane.least <=> lane.most);
         const float scale = ranged ? 1.0F / (lane.most - lane.least) : 1.0F;
-        return Delivery_lane{.property = lane.property, .lane = lane.lane, .scale = scale, .bias = ranged ? -lane.least * scale : 0.0F};
+        return material_delivery_lane{.property = lane.property, .lane = lane.lane, .scale = scale, .bias = ranged ? -lane.least * scale : 0.0F};
     });
-    const bool lit = lamp && lamp->emitter.spectrum != lamp_spectrum_color;
-    lanes.light = lit ? shading_lamp_viewed(*lamp) : lamp_rendering{};
+    const bool lit = lamp && lamp->emitter.spectrum != shading_lamp_spectrum_color;
+    lanes.light = lit ? shading_lamp_viewed(*lamp) : shading_lamp_colors{};
     lanes.lit = std::ranges::fold_left(std::views::enumerate(channels()), 0U, [&](std::uint32_t bits, const auto& entry) {
         const auto& [channel, lane] = entry;
         const bool reflects = lane.property != material_property_emission && lane.property != material_property_fluorescence
@@ -77,7 +77,7 @@ auto Plane::of(const Library& library, const material_plane& stated) -> Plane {
 auto Plane::rows() const -> std::uint64_t {
     const auto beside = (lanes.missing != 0U ? material_property_rows(material_property_coverage) : 0U) | (lanes.lit != 0U ? material_property_rows(material_property_metamerism) : 0U);
     return std::ranges::fold_left(
-        channels(), beside, [](std::uint64_t held, const Delivery_lane& lane) static { return held | material_property_rows(static_cast<material_property>(lane.property)); });
+        channels(), beside, [](std::uint64_t held, const material_delivery_lane& lane) static { return held | material_property_rows(static_cast<material_property>(lane.property)); });
 }
 
 auto Plane::kept() const -> std::uint32_t {
@@ -180,7 +180,7 @@ auto Delivery::write(const Output& output, id<MTLBuffer> state, const Tile& tile
 auto Delivery::measured() const -> material_measure {
     constexpr auto sign = 1U << 31U;
     constexpr std::size_t row = sizeof(simd_float4) / sizeof(float);
-    const auto found = range != nil ? *static_cast<const Texel_range*>(range.contents) : unmeasured();
+    const auto found = range != nil ? *static_cast<const material_texel_range*>(range.contents) : unmeasured();
     const auto valued = [](std::span<const std::uint32_t, material_texel_lanes> ranks) static {
         std::array<float, material_texel_lanes> values{};
         std::ranges::transform(ranks, values.begin(), [](std::uint32_t rank) static { return std::bit_cast<float>((rank & sign) != 0U ? rank ^ sign : ~rank); });
@@ -251,7 +251,7 @@ auto Delivery::pad(const Output& output, const Padded_output& padded) -> void {
         const auto type = pixel_type(plane.texture.pixelFormat);
         return type == MTLDataTypeUInt ? imaging_padding_numbers_unsigned : type == MTLDataTypeInt ? imaging_padding_numbers_signed : imaging_padding_numbers_real;
     };
-    const auto alike = [&](std::size_t one, std::size_t other) { return one / relief_planes == other / relief_planes && numbers_of(output.planes[one]) == numbers_of(output.planes[other]); };
+    const auto alike = [&](std::size_t one, std::size_t other) { return one / imaging_relief_planes == other / imaging_relief_planes && numbers_of(output.planes[one]) == numbers_of(output.planes[other]); };
     std::ranges::for_each(std::views::indices(output.planes.size()) | std::views::chunk_by(alike), [&](const auto& run) {
         imaging_padding asked{
             .reach = stages.domain.bounds.padding,

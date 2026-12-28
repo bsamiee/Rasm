@@ -11,10 +11,10 @@ extension FieldTypes { fileprivate static let coded = unsafe Self(count: 1) { un
 
 // --- [JPEG]
 
-extension Jpeg_color_code { public var minimumCodedUnit: SIMD2<Int> { SIMD2(8 << Int(rawValue >> 8 & 3), 8 << Int(rawValue >> 12 & 3)) } }
+extension imaging_jpeg_color { public var minimumCodedUnit: SIMD2<Int> { SIMD2(8 << Int(rawValue >> 8 & 3), 8 << Int(rawValue >> 12 & 3)) } }
 
 extension imaging_jpeg_copy {
-    public init(quality: Int32, color: Jpeg_color_code = .yCbCr420, size: SIMD2<UInt32> = .zero, cut: SIMD2<UInt32> = .zero) {
+    public init(quality: Int32, color: imaging_jpeg_color = .yCbCr420, size: SIMD2<UInt32> = .zero, cut: SIMD2<UInt32> = .zero) {
         self.init()
         (coding.quality, coding.color) = (quality, color)
         (left, top, width, height) = (cut.x, cut.y, size.x, size.y)
@@ -22,7 +22,7 @@ extension imaging_jpeg_copy {
 }
 
 extension [imaging_jpeg_copy] {
-    public func plan(of picture: any MTLTexture, holding pixels: metal_pixel_encoding, into saved: any MTLTexture) -> Pass.Plan {
+    public func plan(of picture: any MTLTexture, holding pixels: shading_color_pixel, into saved: any MTLTexture) -> Pass.Plan {
         Pass.Plan(reading: [imaging_jpeg_role.picture: .texture(picture)], writing: [.saved: .texture(saved)], library: .imaging) { request, storage, size, refusal in
             withUnsafeBufferPointer { copies in
                 unsafe withUnsafePointer(to: imaging_jpeg_history(copies: copies.baseAddress, copy_count: copies.count, pixels: pixels)) { history in unsafe imaging_jpeg_plan(history, request, storage, size, refusal) }
@@ -39,7 +39,7 @@ extension Field { public static func coded(_ quantity: imaging_codec_quantity) -
 
 extension imaging_codec_stream {
     public func plan(
-        of picture: any MTLTexture, holding pixels: metal_pixel_encoding, reading given: [imaging_codec_role: any MTLTexture] = [:], following members: [FieldMember<Self>] = [], on stream: Pass.Plan.Stream, step: Int? = nil,
+        of picture: any MTLTexture, holding pixels: shading_color_pixel, reading given: [imaging_codec_role: any MTLTexture] = [:], following members: [FieldMember<Self>] = [], on stream: Pass.Plan.Stream, step: Int? = nil,
         made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
     ) throws(RenderingError) -> Pass.Plan {
         let canvas = imaging_canvas(extent: .zero, time: time, shutter: 0)

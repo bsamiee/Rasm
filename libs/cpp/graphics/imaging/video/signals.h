@@ -7,71 +7,71 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum {
-    video_lanes = 128,
-    video_reach_limit = 128,
-    video_tap_limit = 3 * video_reach_limit + 1,
-    video_window_limit = video_lanes + video_tap_limit - 1,
-    video_sample_limit = 4096,
-    video_line_limit = 2048,
-    video_link_limit = 8,
-    video_copy_limit = 64
+    imaging_video_lanes = 128,
+    imaging_video_reach_limit = 128,
+    imaging_video_tap_limit = 3 * imaging_video_reach_limit + 1,
+    imaging_video_window_limit = imaging_video_lanes + imaging_video_tap_limit - 1,
+    imaging_video_sample_limit = 4096,
+    imaging_video_line_limit = 2048,
+    imaging_video_link_limit = 8,
+    imaging_video_copy_limit = 64
 };
 
-PRESET float video_pull_in = 0.85F;
-PRESET float video_settling = 4.15888308F;
+PRESET float imaging_video_pull_in = 0.85F;
+PRESET float imaging_video_settling = 4.15888308F;
 
-typedef enum __attribute__((enum_extensibility(closed))) Video_color_system : uint32_t { video_color_system_ntsc, video_color_system_pal, video_color_system_secam } Video_color_system;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_video_color_system : uint32_t { imaging_video_color_system_ntsc, imaging_video_color_system_pal, imaging_video_color_system_secam } imaging_video_color_system;
 
-typedef enum __attribute__((enum_extensibility(closed))) Video_wiring : uint32_t {
-    video_wiring_composite MEANING("One wire for luma, sync and the color carrier"),
-    video_wiring_separate MEANING("One for luma and sync, one for the color carrier"),
-    video_wiring_component MEANING("One for luma and sync, one for each color difference")
-} Video_wiring;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_video_wiring : uint32_t {
+    imaging_video_wiring_composite MEANING("One wire for luma, sync and the color carrier"),
+    imaging_video_wiring_separate MEANING("One for luma and sync, one for the color carrier"),
+    imaging_video_wiring_component MEANING("One for luma and sync, one for each color difference")
+} imaging_video_wiring;
 
 // --- [STANDARD]
 
-typedef struct SUBJECT(tone) Video_raster {
+typedef struct SUBJECT(tone) imaging_video_raster {
     float line PARAMETER(parameter_unit_second, 1e-6F, 1e-3F, "Time from one line to the next, the width of every signal texture");
     float picture PARAMETER(parameter_unit_second, 1e-6F, 1e-3F, "Part of a line that holds picture");
     float lead PARAMETER(parameter_unit_second, 0.0F, 1e-3F, "Time from the sync edge, where a line starts, to the picture");
     float sync PARAMETER(parameter_unit_second, 0.0F, 1e-3F, "Length of the sync pulse");
-    uint32_t lines PARAMETER(parameter_unit_one, 0U, video_line_limit, "Lines of a frame, blanked ones among them, the height of every signal texture");
+    uint32_t lines PARAMETER(parameter_unit_one, 0U, imaging_video_line_limit, "Lines of a frame, blanked ones among them, the height of every signal texture");
     imaging_raster_lines active MEANING("Lines of a frame that hold picture, the last ones of each field");
     uint32_t field_sync PARAMETER(parameter_unit_one, 0U, 64U, "Lines of long sync pulses that open a field");
-} Video_raster;
+} imaging_video_raster;
 
-typedef struct Video_carrier {
-    Video_color_system system MEANING("How color rides on the carrier");
+typedef struct imaging_video_carrier {
+    imaging_video_color_system system MEANING("How color rides on the carrier");
     uint32_t cycles PARAMETER(parameter_unit_one, 0U, 0x7FFFFFFFU, "Whole carrier cycles in a run of lines");
     uint32_t run PARAMETER(parameter_unit_one, 0U, 0x7FFFFFFFU, "Lines in that run");
-} Video_carrier;
+} imaging_video_carrier;
 
-typedef struct SUBJECT(tone) Video_band {
+typedef struct SUBJECT(tone) imaging_video_band {
     float luma PARAMETER(parameter_unit_hertz, 0.0F, 1e9F, "Luma bandwidth at half amplitude, 0 without limit");
     packed_float2 chroma PARAMETER(parameter_unit_hertz, 0.0F, 1e9F, "Bandwidth of the wide and the narrow color axis at half amplitude, 0 without limit") LANES("wide", "narrow") USUAL(3e5F, 1.5e6F);
     float axis PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the wide color axis from V, 33 degrees for I and Q") USUAL(-3.1415927F, 3.1415927F);
     float lobes PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Half cycles of ringing kept on each side of an edge, up to 1 none and more a sharper cutoff");
     float delay PARAMETER(parameter_unit_second, -1e-5F, 1e-5F, "Time color lags behind luma") USUAL(0.0F, 6e-7F);
-} Video_band;
+} imaging_video_band;
 
-typedef struct SUBJECT(tone) Video_standard {
-    Video_raster raster;
-    Video_carrier carrier;
-    Video_band band MEANING("Bandwidth of the signal the camera sends");
+typedef struct SUBJECT(tone) imaging_video_standard {
+    imaging_video_raster raster;
+    imaging_video_carrier carrier;
+    imaging_video_band band MEANING("Bandwidth of the signal the camera sends");
     float gamma PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Exponent from signal to light the camera assumes");
-} Video_standard;
+} imaging_video_standard;
 
-typedef struct Video_signal {
-    Video_standard standard;
-    Video_wiring wiring MEANING("Wires the signal is on here");
+typedef struct imaging_video_signal {
+    imaging_video_standard standard;
+    imaging_video_wiring wiring MEANING("Wires the signal is on here");
     uint32_t frame MEANING("Frames since the start");
     uint32_t place MEANING("Stages passed before this one, which keeps the draws of like stages apart");
     uint32_t seed MEANING("Draw of noise and dropouts");
-} Video_signal;
+} imaging_video_signal;
 
 // --- [CAMERA]
 
-typedef struct SUBJECT(tone) Video_camera {
+typedef struct SUBJECT(tone) imaging_video_camera {
     float exposure PARAMETER(parameter_unit_one, -20.0F, 20.0F, "Stops the scene is exposed by") USUAL(-4.0F, 4.0F);
     float clip PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Signal level highlights are cut at, picture white at 1 and 0 without limit") USUAL(0.8F, 1.2F);
     float setup PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Level of black over blanking, 0.075 in North America");
@@ -81,11 +81,11 @@ typedef struct SUBJECT(tone) Video_camera {
     float noise PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Noise of the camera over picture white") USUAL(0.0F, 0.05F);
     packed_float2 red PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of the red tube against the green one in picture heights") LANES("right", "down") USUAL(-0.01F, 0.01F);
     packed_float2 blue PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of the blue tube against the green one in picture heights") LANES("right", "down") USUAL(-0.01F, 0.01F);
-} Video_camera;
+} imaging_video_camera;
 
 // --- [PATCH]
 
-typedef struct SUBJECT(tone) Video_patch {
+typedef struct SUBJECT(tone) imaging_video_patch {
     float gain PARAMETER(parameter_unit_one, -9.0F, 7.0F, "Gain of the signal and its sync less 1, -1 silencing it and -2 turning it upside down") USUAL(-2.0F, 2.0F);
     float bias PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Level added, picture white at 1 and the tip of sync at -0.4") USUAL(-0.5F, 0.5F);
     float fold PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Level the waveform turns back from on both sides of black, 0 for none") USUAL(0.2F, 1.0F);
@@ -100,12 +100,12 @@ typedef struct SUBJECT(tone) Video_patch {
     float key_width PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Range of levels the change takes, 0 without a key") USUAL(0.0F, 0.2F);
     float pull PARAMETER(parameter_unit_second, -1e-3F, 1e-3F, "Time a line is moved by where the driving signal is white") USUAL(-1e-5F, 1e-5F);
     uint32_t kept_sync PARAMETER(parameter_unit_one, 0U, 1U, "Whether sync and burst pass untouched, as through a mixer that puts them back");
-} Video_patch;
+} imaging_video_patch;
 
 // --- [CHANNEL]
 
-typedef struct SUBJECT(tone) Video_channel {
-    Video_wiring wiring MEANING("Wires between two devices, which decide what color and luma share");
+typedef struct SUBJECT(tone) imaging_video_channel {
+    imaging_video_wiring wiring MEANING("Wires between two devices, which decide what color and luma share");
     float loss PARAMETER(parameter_unit_one, -8.0F, 20.0F, "Halvings of the signal on the way") USUAL(0.0F, 2.0F);
     float carrier_noise PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Receiver noise over the carrier, more than 1 an empty channel") USUAL(0.0F, 0.3F);
     float noise PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Noise added on the cable over picture white") USUAL(0.0F, 0.1F);
@@ -117,22 +117,22 @@ typedef struct SUBJECT(tone) Video_channel {
     float beat_frequency PARAMETER(parameter_unit_hertz, 0.0F, 1e8F, "Distance of the other carrier from the picture carrier");
     float hum PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mains voltage left on the signal");
     float mains PARAMETER(parameter_unit_hertz, 0.0F, 400.0F, "Mains frequency");
-} Video_channel;
+} imaging_video_channel;
 
 // --- [DECODER]
 
-typedef struct SUBJECT(tone) Video_decoder {
-    Video_band band;
+typedef struct SUBJECT(tone) imaging_video_decoder {
+    imaging_video_band band;
     float comb PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of color averaged with neighboring lines");
     float comb_luma PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the carrier the comb takes from luma, a trap taking the rest");
     float comb_caution PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Weight the comb gives up for each step of luma between lines, 0 combing always");
-    uint32_t comb_lines PARAMETER(parameter_unit_one, 0U, video_line_limit, "Lines of a field between taps of the comb, 0 or 1 for the next line and 2 for PAL");
+    uint32_t comb_lines PARAMETER(parameter_unit_one, 0U, imaging_video_line_limit, "Lines of a field between taps of the comb, 0 or 1 for the next line and 2 for PAL");
     float peaking PARAMETER(parameter_unit_one, -1.0F, 8.0F, "Boost of fine luma, the sharpness control");
-} Video_decoder;
+} imaging_video_decoder;
 
 // --- [TAPE]
 
-typedef struct SUBJECT(motion) Video_transport {
+typedef struct SUBJECT(motion) imaging_video_transport {
     float head_step PARAMETER(parameter_unit_second, -3e-5F, 3e-5F, "Time a line jumps by where one head takes over from the other, which stretched tape gives back over the field");
     float head_lines PARAMETER(parameter_unit_one, 0.0F, 2048.0F, "Lines above the end of the picture where one head takes over from the other, at any height of it") USUAL(0.0F, 20.0F);
     float head_bow PARAMETER(parameter_unit_second, -3e-5F, 3e-5F, "Time lines lean the other way in the middle of a pass, as where the guide that presses tape to the heads stands wrong")
@@ -155,12 +155,12 @@ typedef struct SUBJECT(motion) Video_transport {
     float correction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the timing error a time base corrector takes out");
     float driven_time PARAMETER(parameter_unit_second, -1e-4F, 1e-4F, "Time a line is moved by where the driving picture is white along it") USUAL(-1e-5F, 1e-5F);
     float driven_tracking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Signal lost where the driving picture is white");
-} Video_transport;
+} imaging_video_transport;
 
-typedef struct SUBJECT(age) Video_tape {
-    Video_decoder input MEANING("How the deck tells color from luma on composite or separate wires");
-    Video_band band;
-    Video_transport transport;
+typedef struct SUBJECT(age) imaging_video_tape {
+    imaging_video_decoder input MEANING("How the deck tells color from luma on composite or separate wires");
+    imaging_video_band band;
+    imaging_video_transport transport;
     float deviation PARAMETER(parameter_unit_hertz, 0.0F, 1e8F, "Swing of the luma carrier from black to white, 0 for no tape") USUAL(5e5F, 5e6F);
     float emphasis PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Boost of fine luma before recording, less 1");
     float emphasis_time PARAMETER(parameter_unit_second, 1e-8F, 1e-4F, "Time constant of that boost");
@@ -177,12 +177,12 @@ typedef struct SUBJECT(age) Video_tape {
     float driven_dropouts PARAMETER(parameter_unit_hertz, 0.0F, 1e5F, "Flakes added each second where the driving picture is white") USUAL(0.0F, 6000.0F);
     float dropout_length PARAMETER(parameter_unit_second, 0.0F, 1e-3F, "Mean time a dropout hides the signal");
     float compensation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of dropouts the player fills with the line above");
-} Video_tape;
+} imaging_video_tape;
 
 // --- [RECEIVER]
 
-typedef struct SUBJECT(tone) Video_receiver {
-    Video_decoder decoder;
+typedef struct SUBJECT(tone) imaging_video_receiver {
+    imaging_video_decoder decoder;
     float leveling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a wrong level the set takes out, which it reads from the depth of sync");
     float color_gain PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Most gain given to weak color to bring its burst back, 0 without color control") USUAL(1.0F, 8.0F);
     float killer PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the full burst below which color shuts off, 0 never");
@@ -198,44 +198,44 @@ typedef struct SUBJECT(tone) Video_receiver {
         USUAL(0.0F, 20.0F);
     float vertical_slip PARAMETER(parameter_unit_one, -200.0F, 200.0F, "Lines a free field lasts past a true one, less than 0 out of reach of a pulse that ends the sweep itself") USUAL(0.0F, 30.0F);
     float vertical_roll PARAMETER(parameter_unit_one, -1000.0F, 1000.0F, "Fields the picture stands away from its place");
-} Video_receiver;
+} imaging_video_receiver;
 
 // --- [PATH]
 
-typedef enum __attribute__((enum_extensibility(closed))) Video_drive : uint32_t {
-    video_drive_none,
-    video_drive_first,
-    video_drive_second,
-    video_drive_third,
-    video_drive_fourth,
-    video_drive_shown MEANING("The picture the set drew a frame before")
-} Video_drive;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_video_drive : uint32_t {
+    imaging_video_drive_none,
+    imaging_video_drive_first,
+    imaging_video_drive_second,
+    imaging_video_drive_third,
+    imaging_video_drive_fourth,
+    imaging_video_drive_shown MEANING("The picture the set drew a frame before")
+} imaging_video_drive;
 
-typedef struct SUBJECT(tone) Video_link {
-    Video_patch patch MEANING("Bend of the signal before it leaves");
-    Video_channel channel MEANING("Wires or air it crosses");
-    Video_tape tape MEANING("Tape it is copied to at their end, played into the wires of the next link, or of this one where it is the last");
-    Video_drive drive MEANING("Picture that drives the patch and the tape");
-    uint32_t copies PARAMETER(parameter_unit_one, 0U, video_copy_limit, "Times the signal goes through the link, each on the result of the one before. 0 leaves the link out");
-} Video_link;
+typedef struct SUBJECT(tone) imaging_video_link {
+    imaging_video_patch patch MEANING("Bend of the signal before it leaves");
+    imaging_video_channel channel MEANING("Wires or air it crosses");
+    imaging_video_tape tape MEANING("Tape it is copied to at their end, played into the wires of the next link, or of this one where it is the last");
+    imaging_video_drive drive MEANING("Picture that drives the patch and the tape");
+    uint32_t copies PARAMETER(parameter_unit_one, 0U, imaging_video_copy_limit, "Times the signal goes through the link, each on the result of the one before. 0 leaves the link out");
+} imaging_video_link;
 
-typedef struct SUBJECT(tone) Video_path {
-    Video_standard standard;
-    Video_camera camera;
-    Video_link links[video_link_limit];
-    Video_receiver receiver;
+typedef struct SUBJECT(tone) imaging_video_path {
+    imaging_video_standard standard;
+    imaging_video_camera camera;
+    imaging_video_link links[imaging_video_link_limit];
+    imaging_video_receiver receiver;
     float samples PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Samples in one cycle of the color carrier, 0 for 4") USUAL(3.0F, 8.0F);
     uint32_t seed MEANING("Draw of noise and dropouts");
-} Video_path;
+} imaging_video_path;
 
-static_assert(sizeof(Video_standard) == 76U && alignof(Video_standard) == 4U);
-static_assert(sizeof(Video_signal) == 92U && alignof(Video_signal) == 4U);
-static_assert(sizeof(Video_camera) == 44U && alignof(Video_camera) == 4U);
-static_assert(sizeof(Video_patch) == 56U && alignof(Video_patch) == 4U);
-static_assert(sizeof(Video_channel) == 48U && alignof(Video_channel) == 4U);
-static_assert(sizeof(Video_decoder) == 44U && alignof(Video_decoder) == 4U);
-static_assert(sizeof(Video_receiver) == 96U && alignof(Video_receiver) == 4U);
-static_assert(sizeof(Video_transport) == 84U && alignof(Video_transport) == 4U);
-static_assert(sizeof(Video_tape) == 204U && alignof(Video_tape) == 4U);
-static_assert(sizeof(Video_link) == 316U && alignof(Video_link) == 4U);
-static_assert(sizeof(Video_path) == 2752U && alignof(Video_path) == 4U);
+static_assert(sizeof(imaging_video_standard) == 76U && alignof(imaging_video_standard) == 4U);
+static_assert(sizeof(imaging_video_signal) == 92U && alignof(imaging_video_signal) == 4U);
+static_assert(sizeof(imaging_video_camera) == 44U && alignof(imaging_video_camera) == 4U);
+static_assert(sizeof(imaging_video_patch) == 56U && alignof(imaging_video_patch) == 4U);
+static_assert(sizeof(imaging_video_channel) == 48U && alignof(imaging_video_channel) == 4U);
+static_assert(sizeof(imaging_video_decoder) == 44U && alignof(imaging_video_decoder) == 4U);
+static_assert(sizeof(imaging_video_receiver) == 96U && alignof(imaging_video_receiver) == 4U);
+static_assert(sizeof(imaging_video_transport) == 84U && alignof(imaging_video_transport) == 4U);
+static_assert(sizeof(imaging_video_tape) == 204U && alignof(imaging_video_tape) == 4U);
+static_assert(sizeof(imaging_video_link) == 316U && alignof(imaging_video_link) == 4U);
+static_assert(sizeof(imaging_video_path) == 2752U && alignof(imaging_video_path) == 4U);

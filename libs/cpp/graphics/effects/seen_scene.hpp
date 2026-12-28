@@ -50,7 +50,7 @@ inline auto seen_light(scheduling::Plan& plan, scheduling::Resource picture, std
             picture,
             plan.picture(scheduling_format_rgba16_float),
             std::numeric_limits<std::uint32_t>::max(),
-            {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F});
+            {.reduction = imaging_pyramid_reduction_mean, .reading = imaging_pyramid_reading_picture, .restraint = 0.0F});
     };
     return wide ? given_whole(plan, whole) : picture != scheduling::Resource::none ? softened() : picture;
 }

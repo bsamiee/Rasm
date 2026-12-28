@@ -106,7 +106,7 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
         const float3 bare = speckle * pitch > 0.0F ? tinted(host, float3(speckled())) : host;
         const bool turned = covered.value > 0.0F && metal::any(float3(skin.tint) > 0.0F);
         const float3 shown = turned ? metal::mix(bare, tinted(bare, metal::max(float3(skin.tint), FLT_MIN)), covered.value) : bare;
-        const auto dry = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
+        const auto dry = with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(
             recolored(even, shown), mixed_roughness(body.roughness, body.roughness * (1.0F - skin.burnish), covered.value), body.roughness);
 
         const Dual<2> amplitude = face.standing * (relief * (1.0F - covered * skin.leveling));

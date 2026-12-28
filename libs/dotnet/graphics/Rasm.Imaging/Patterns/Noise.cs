@@ -70,7 +70,7 @@ public sealed record NoiseSource(
     [Range(0f, float.MaxValue), Usual(0d, 1d)] public float Distortion { get; init; }
 
     [Description("Times that pull is bent by itself. 0 and 1 bend it once")]
-    [Range(0, (int)metal_noise_limit.stages)] public int Stages { get; init; }
+    [Range(0, (int)shading_noise_limit.stages)] public int Stages { get; init; }
 
     [Description("Short sides it travels to the right each second"), Usual(-1d, 1d)] public float DriftX { get; init; }
     [Description("Short sides it travels up each second"), Usual(-1d, 1d)] public float DriftY { get; init; }
@@ -83,7 +83,7 @@ public sealed record NoiseSource(
     [Description("How far from one half a level of one standard deviation lies in a share, 0 for a kind that answers from 0 to 1 itself")]
     public float Swing {
         get {
-            float detail = float.Min(Octaves.Roughness is 0f ? 0f : Octaves.Detail, (float)(Basis is Shard ? metal_octaves_limit.cells : metal_octaves_limit.count) - 1f);
+            float detail = float.Min(Octaves.Roughness is 0f ? 0f : Octaves.Detail, (float)(Basis is Shard ? shading_octaves_limit.cells : shading_octaves_limit.count) - 1f);
             float[] heights = [.. toSeq(Range(0, (int)float.Ceiling(detail) + 1)).Map(octave => float.Pow(Octaves.Roughness, octave) * float.Min(1f, detail - octave + 1f))];
             return 0.14f * Basis switch {
                 Perlin or Shard => TensorPrimitives.Norm(heights) / TensorPrimitives.Sum(heights),
@@ -108,17 +108,17 @@ public sealed record NoiseSource(
     public static NoiseSource Of(field_noise stated)
         => new(
             stated.basis switch {
-                metal_noise_basis_code.voronoi => new Voronoi {
+                shading_noise_basis.voronoi => new Voronoi {
                     Feature = (VoronoiFeature)stated.voronoi.feature, Exponent = stated.voronoi.exponent, Randomness = stated.voronoi.randomness, Smoothness = stated.voronoi.smoothness,
                     Sizes = stated.voronoi.sizes, Wall = stated.voronoi.wall, WallSpread = stated.voronoi.wall_spread, Corner = stated.voronoi.corner,
                 },
-                metal_noise_basis_code.gabor => new Gabor { Frequency = stated.gabor.frequency, Anisotropy = stated.gabor.anisotropy, Orientation = Angle.FromRadians(stated.gabor.orientation) },
-                metal_noise_basis_code.magic => new Magic { Depth = (int)stated.magic.depth },
-                metal_noise_basis_code.wave => new WaveNoise {
+                shading_noise_basis.gabor => new Gabor { Frequency = stated.gabor.frequency, Anisotropy = stated.gabor.anisotropy, Orientation = Angle.FromRadians(stated.gabor.orientation) },
+                shading_noise_basis.magic => new Magic { Depth = (int)stated.magic.depth },
+                shading_noise_basis.wave => new WaveNoise {
                     Type = (WaveType)stated.wave.type, Profile = (WaveProfile)stated.wave.profile, Phase = Angle.FromRadians(stated.wave.phase), DetailScale = stated.wave.detail_scale,
                 },
-                metal_noise_basis_code.shard => new Shard { Sharpness = stated.shard.sharpness, Count = (int)stated.shard.count },
-                metal_noise_basis_code.white => White.Default,
+                shading_noise_basis.shard => new Shard { Sharpness = stated.shard.sharpness, Count = (int)stated.shard.count },
+                shading_noise_basis.white => White.Default,
                 _ => new Perlin { Fractal = (Fractal)stated.perlin.fractal, Offset = stated.perlin.offset, Gain = stated.perlin.gain },
             },
             ShortSideLength.Create(stated.wavelength.X), ShortSideLength.Create(stated.wavelength.Y)) {
@@ -134,33 +134,33 @@ public sealed record NoiseSource(
     public field_noise Parameters() {
         field_noise shared = new() {
             wavelength = new Vector3(ScaleX, ScaleY, ScaleZ), drift = new Vector3(DriftX, DriftY, 0f), evolution = Evolution, seed = unchecked((uint)Seed), distortion = Distortion, stages = (uint)Stages, impulses = 8u,
-            octaves = new metal_octaves_parameters {
+            octaves = new shading_octaves {
                 detail = Octaves.Detail, roughness = Octaves.Roughness, lacunarity = Octaves.Lacunarity, damping = Octaves.Damping, advection = Octaves.Advection, turn = (float)Octaves.Turn.Radians,
             },
         };
         return Basis switch {
             Perlin held => shared with {
-                basis = metal_noise_basis_code.perlin,
-                perlin = new metal_perlin_parameters { fractal = (metal_fractal_code)held.Fractal, offset = held.Offset, gain = held.Gain },
+                basis = shading_noise_basis.perlin,
+                perlin = new shading_perlin { fractal = (shading_fractal)held.Fractal, offset = held.Offset, gain = held.Gain },
             },
             Voronoi held => shared with {
-                basis = metal_noise_basis_code.voronoi,
-                voronoi = new metal_voronoi_parameters {
-                    feature = (metal_voronoi_feature_code)held.Feature, exponent = held.Exponent, randomness = held.Randomness, smoothness = held.Smoothness,
+                basis = shading_noise_basis.voronoi,
+                voronoi = new shading_voronoi {
+                    feature = (shading_voronoi_feature)held.Feature, exponent = held.Exponent, randomness = held.Randomness, smoothness = held.Smoothness,
                     sizes = held.Sizes, wall = held.Wall, wall_spread = held.WallSpread, corner = held.Corner,
                 },
             },
             Gabor held => shared with {
-                basis = metal_noise_basis_code.gabor,
-                gabor = new metal_gabor_parameters { frequency = held.Frequency, anisotropy = held.Anisotropy, orientation = (float)held.Orientation.Radians },
+                basis = shading_noise_basis.gabor,
+                gabor = new shading_gabor { frequency = held.Frequency, anisotropy = held.Anisotropy, orientation = (float)held.Orientation.Radians },
             },
-            Magic held => shared with { basis = metal_noise_basis_code.magic, magic = new metal_magic_parameters { depth = (uint)held.Depth } },
+            Magic held => shared with { basis = shading_noise_basis.magic, magic = new shading_magic { depth = (uint)held.Depth } },
             WaveNoise held => shared with {
-                basis = metal_noise_basis_code.wave,
-                wave = new metal_wave_noise_parameters { type = (metal_wave_type_code)held.Type, profile = (metal_wave_profile_code)held.Profile, phase = (float)held.Phase.Radians, detail_scale = held.DetailScale },
+                basis = shading_noise_basis.wave,
+                wave = new shading_wave_noise { type = (shading_wave_type)held.Type, profile = (shading_wave_profile)held.Profile, phase = (float)held.Phase.Radians, detail_scale = held.DetailScale },
             },
-            Shard held => shared with { basis = metal_noise_basis_code.shard, shard = new metal_shard_parameters { sharpness = held.Sharpness, count = (uint)held.Count } },
-            White => shared with { basis = metal_noise_basis_code.white },
+            Shard held => shared with { basis = shading_noise_basis.shard, shard = new shading_shard { sharpness = held.Sharpness, count = (uint)held.Count } },
+            White => shared with { basis = shading_noise_basis.white },
         };
     }
 
@@ -216,9 +216,9 @@ public sealed record Patches(
 
         Field Raised(float lift) {
             Field noise = Field.Of(new field_noise {
-                wavelength = new Vector3(Reach * float.Max(Stretch, 1f), Reach, 0f), basis = metal_noise_basis_code.perlin, seed = seed.Hashed,
-                octaves = new metal_octaves_parameters {
-                    detail = float.Clamp(float.Log2(Reach / Finest), 0f, (float)metal_octaves_limit.count - 1f), roughness = float.Exp2(1f - Exponent / 2f), lacunarity = 2f,
+                wavelength = new Vector3(Reach * float.Max(Stretch, 1f), Reach, 0f), basis = shading_noise_basis.perlin, seed = seed.Hashed,
+                octaves = new shading_octaves {
+                    detail = float.Clamp(float.Log2(Reach / Finest), 0f, (float)shading_octaves_limit.count - 1f), roughness = float.Exp2(1f - Exponent / 2f), lacunarity = 2f,
                 },
             });
             Field even = Field.Above(noise.Y, 1f - Share);

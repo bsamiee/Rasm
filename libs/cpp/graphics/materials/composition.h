@@ -110,7 +110,7 @@ struct Sample_meeting {
 };
 
 struct Surface_rows {
-    metal::array<float4, sizeof(metal_surface_properties) / sizeof(float4)> held;
+    metal::array<float4, sizeof(shading_surface_properties) / sizeof(float4)> held;
 };
 
 struct Departure {
@@ -203,7 +203,7 @@ inline auto material_contribution::lanes() const -> bool4 {
         Surface_rows rows = rows_of(second);
         rows.held[row] = metal::select(rows.held[row], material_property_lanes(named) > 2U ? metal::select(other, toned, level > 0.0F) : shifted, lanes());
         return second.with<&Surface_state::surface, &Surface_state::conductor>(
-            *reinterpret_cast<const thread metal_surface_properties*>(&rows), named == uint(material_property_conductor) ? Band_spectrum() : second.conductor);
+            *reinterpret_cast<const thread shading_surface_properties*>(&rows), named == uint(material_property_conductor) ? Band_spectrum() : second.conductor);
     };
     const auto stated = [&] {
         const Surface_state taken = relief ? second.with<&Surface_state::recess, &Surface_state::recess_extent>(held.recess, held.recess_extent) : second;
@@ -234,7 +234,7 @@ inline auto material_contribution::lanes() const -> bool4 {
         const bool measured = replaces && held.conductor.total() + second.conductor.total() > 0.0F;
         const auto alloyed = [&] { return measured ? mix(held.metal_bands(), second.metal_bands(), share.value) : Band_spectrum(); };
         return held.with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::color_ior>(
-            phase_mixed(held.surface, *reinterpret_cast<const thread metal_surface_properties*>(&rows), share.value),
+            phase_mixed(held.surface, *reinterpret_cast<const thread shading_surface_properties*>(&rows), share.value),
             named == uint(material_property_conductor) ? alloyed() : held.conductor,
             replaces && named == uint(material_property_base) ? held.color_ior_beside(second.color_ior, second.pores.value, share.value) : held.color_ior);
     };
@@ -343,7 +343,7 @@ template <typename Join, typename = decltype(Join::gives)>
         &Surface_state::constituent,
         &Surface_state::lot,
         &Surface_state::coat,
-        &Surface_state::flakes MATERIAL_PROPERTIES(HELD_POINTER, NOTHING, NOTHING)>(*reinterpret_cast<const thread metal_surface_properties*>(&rows),
+        &Surface_state::flakes MATERIAL_PROPERTIES(HELD_POINTER, NOTHING, NOTHING)>(*reinterpret_cast<const thread shading_surface_properties*>(&rows),
         surroundings,
         Band_spectrum(),
         Dual<2>(),
@@ -452,7 +452,7 @@ inline auto material_layer::operator()(const Surface_state held, const Surface_s
     const float carried = 1.0F - leveling;
     const Dual<2> lift = held.coat * carried + thickness - held.surroundings.worn;
     const Dual<2> covering = area * (1.0F - held.surroundings.pierced(second.coat + thickness - held.coat * leveling, blend)) * second.surface.opacity;
-    const Surface_state whole = second.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(second.surface, 1.0F));
+    const Surface_state whole = second.with<&Surface_state::surface>(with<&shading_surface_properties::opacity>(second.surface, 1.0F));
     const auto lying = [&] {
         const auto around = with<&Surface_surroundings::loose, &Surface_surroundings::matter>(second.surroundings, held.surroundings.loose, held.surroundings.matter);
         return whole.with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden>(

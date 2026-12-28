@@ -89,7 +89,7 @@ public class Field {
     public static Field Of(Option<Picture> picture, Option<Sampling> sampling = default, float scale = 1f, float offset = 0f, Option<UnitRect> area = default)
         => Pictured(new field_picture {
             place = new field_placement { basis = area.IsSome ? field_basis.frame : field_basis.site, origin = new Vector3(area.Map(static part => part.Low.Vector).IfNone(Vector2.Zero), 0f) },
-            extent = new Vector3(area.Map(static part => part.High.Vector - part.Low.Vector).IfNone(Vector2.Zero), 0f), fit = picture_fit.stretched, scale = scale, offset = offset,
+            extent = new Vector3(area.Map(static part => part.High.Vector - part.Low.Vector).IfNone(Vector2.Zero), 0f), fit = shading_picture_fit.stretched, scale = scale, offset = offset,
         }, WrapMode.Clamp, picture, sampling);
 
     [Description("Copies of a picture side by side, each so large, one with its first corner at a place. Lengths count from the corner of what the field is drawn on, in its short sides")]

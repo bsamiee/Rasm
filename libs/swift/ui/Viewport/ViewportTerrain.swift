@@ -49,7 +49,7 @@ extension ViewportSurfaces {
         let lit: Float = 1 - min(max(ambient, 0), 1)
         let depth: Float = min(max(strength, 0), 1) * lit
         let level: Float = whole > 0 ? 1 - depth + depth * flat / whole : 1
-        let lamps = shone.map { light in metal_light.distant(toward: light.toward, irradiance: SIMD3(repeating: light.weight / whole)) }
+        let lamps = shone.map { light in shading_light.distant(toward: light.toward, irradiance: SIMD3(repeating: light.weight / whole)) }
         let shade = viewport_measure.standard.with { measure in (measure.reading, measure.ambient, measure.aspect) = (.light, 1e-6, aspect) }
         let light = try Self.plane(.rg32Float, SIMD2(picture.width, picture.height), label: "Viewport.Shade", graph: &graph)
         return [.plan(try measured(shade, under: lamps, into: light))]

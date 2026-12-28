@@ -31,9 +31,9 @@ using test::metal::Picture_size;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-constexpr Light_weights even_light{.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}};
+constexpr imaging_light_weights even_light{.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}};
 
-auto asked(const Imaging_measured& pixels, imaging_measurement measurement) -> imaging_measurement {
+auto asked(const imaging_measured& pixels, imaging_measurement measurement) -> imaging_measurement {
     measurement.rows = &pixels;
     measurement.row_count = 1;
     return measurement;
@@ -51,7 +51,7 @@ auto texels_within(double tolerance) {
 
 TEST_CASE("Each reading and weight comes from straight light, and leaves out a pixel that lacks what it takes or holds endless light", "[gpu][analysis]") {
     struct Row {
-        Imaging_measured settings;
+        imaging_measured settings;
         std::array<std::array<float, 4>, 6> expected;
     };
 
@@ -67,12 +67,12 @@ TEST_CASE("Each reading and weight comes from straight light, and leaves out a p
                 .expected = {{{1, 1, 0, 1}, {0, 0, 0, 1}, {}, {}, {1, 1, 1, 1}, {0, 0, 0, 1}}}},
             {.settings = {.reading = imaging_reading_slope}, .expected = {{{-0.03515625F, 0, 0.03515625F, 1}, {}, {}, {}, {}, {-0.140625F, 0, 0.140625F, 1}}}},
             {.settings = {.ranged = imaging_measure_hue}, .expected = {{{0.5F, 0.75F, 0.25F, 1}}}},
-            {.settings = {.band = measured_band_limits, .low = 1, .high = 0.125F}, .expected = {{{}, {0.125F, 0.125F, 0.125F, 1}, {}, {}, {1, 1, 1, 1}, {}}}},
-            {.settings = {.band = measured_band_limits, .low = 0.125F, .high = 0.5F, .excess = 1}, .expected = {{{0.5F, 0.75F, 0.25F, 0.375F}, {}, {}, {}, {}, {0.25F, 0.25F, 0.25F, 0.125F}}}},
+            {.settings = {.band = imaging_measured_band_limits, .low = 1, .high = 0.125F}, .expected = {{{}, {0.125F, 0.125F, 0.125F, 1}, {}, {}, {1, 1, 1, 1}, {}}}},
+            {.settings = {.band = imaging_measured_band_limits, .low = 0.125F, .high = 0.5F, .excess = 1}, .expected = {{{0.5F, 0.75F, 0.25F, 0.375F}, {}, {}, {}, {}, {0.25F, 0.25F, 0.25F, 0.125F}}}},
             {.settings = {.gain = 4, .ranged_power = 2, .chroma_power = 1, .offset = -0.25F}, .expected = {{{0.5F, 0.75F, 0.25F, 0.25F}}}}}));
     CAPTURE(settings.reading, settings.ranged, settings.band, settings.gain);
     settings.measures = {.x = imaging_measure_light, .y = imaging_measure_peak, .z = imaging_measure_least, .w = imaging_measure_spread};
-    settings.alpha = metal_pixel_alpha_premultiplied;
+    settings.alpha = shading_color_alpha_premultiplied;
     settings.light = even_light;
     @autoreleasepool {
         const Operation_stage stage{first.size(), 1U};
@@ -100,7 +100,7 @@ TEST_CASE("Tallies keep odd whole numbers past what a float holds", "[gpu][analy
         .levels = {.stops = 1, .start = 1, .bins = 1, .toe = 0},
         .pixels = {
             .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light},
-            .alpha = metal_pixel_alpha_straight,
+            .alpha = shading_color_alpha_straight,
             .light = even_light,
             .region = {.left = 0, .top = 0, .right = source.size(), .bottom = 1}
         }
@@ -129,7 +129,7 @@ TEST_CASE("Tones of uneven tiles are their exact ends or a rank to a 63rd of dis
     const auto level = [](std::uint32_t x, std::uint32_t y) static { return (static_cast<float>(x + 2U * y) - 8.0F) / 256.0F; };
     const auto covered = [](std::uint32_t x, std::uint32_t y) static { return x < 35U || y >= 59U; };
     const imaging_tiles tiles{.columns = 3U, .rows = 2U, .low = low, .high = high};
-    const Imaging_measured pixels{.ranged = imaging_measure_light, .alpha = metal_pixel_alpha_straight, .light = even_light};
+    const imaging_measured pixels{.ranged = imaging_measure_light, .alpha = shading_color_alpha_straight, .light = even_light};
     @autoreleasepool {
         const Operation_stage stage{size.width, size.height};
         const auto picture = stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{level(x, y), level(x, y), level(x, y), covered(x, y) ? 1.0F : 0.0F}; });

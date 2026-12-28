@@ -218,8 +218,8 @@ public sealed unsafe class SimulationFrame : IDisposable {
     // --- [PICTURES]
 
     [Description("Motion of a flow one cell deep that tracks it, as a picture seen from the end of its thin axis, to carry another picture along")]
-    public IO<(Picture Vectors, motion_field Field)> Motion(Solver<FluidScene> flow)
-        => Of<FluidScene, (motion_field Field, nint Vectors), (Picture Vectors, motion_field Field)>(flow, FluidQuantity.Motion,
+    public IO<(Picture Vectors, shading_motion_field Field)> Motion(Solver<FluidScene> flow)
+        => Of<FluidScene, (shading_motion_field Field, nint Vectors), (Picture Vectors, shading_motion_field Field)>(flow, FluidQuantity.Motion,
             static (solver, frame, found, error) => NativeMethods.simulation_fluid_motion_read((simulation_fluid*)solver, frame, &found->Field, (void**)&found->Vectors, error),
             static held => Held<IMTLTexture>(held.Vectors, FluidQuantity.Motion).Map(texture => (Vectors: Picture.Of(TextureLease.Lent(texture), new PixelContent.Values()), held.Field)));
 

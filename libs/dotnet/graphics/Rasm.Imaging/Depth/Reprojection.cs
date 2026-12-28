@@ -13,7 +13,7 @@ namespace Rasm.Imaging.Depth;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("Motion of a part of a frame, as a clip, a fluid or a drawn stroke gives it, and how its vectors read")]
-public sealed record MotionLayer(Picture Vectors, motion_field Field) {
+public sealed record MotionLayer(Picture Vectors, shading_motion_field Field) {
     [Description("Place of its picture on the frame. Nothing outside moves")]
     public UnitRect Place { get; init; } = UnitRect.Unit;
 
@@ -67,9 +67,9 @@ public closed record Reprojection : ProceduralField {
         public float Interval { get; init; } = 1f;
 
         [Description("Motion of the first picture, as a renderer, a fluid or a drawn stroke gives it, its moment counted from that picture. Held alone it moves both, and without either the settings find it")]
-        public Option<(Picture Vectors, motion_field Field)> Forward { get; init; }
+        public Option<(Picture Vectors, shading_motion_field Field)> Forward { get; init; }
 
         [Description("Motion of the second picture, its moment counted from that picture")]
-        public Option<(Picture Vectors, motion_field Field)> Backward { get; init; }
+        public Option<(Picture Vectors, shading_motion_field Field)> Backward { get; init; }
     }
 }

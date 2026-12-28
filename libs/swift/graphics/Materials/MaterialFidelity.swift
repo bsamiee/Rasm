@@ -178,7 +178,7 @@ extension material_texel {
         func normal(_ slope: packed_float2) -> SIMD4<Float> { SIMD4(SIMD3(material_slope_normal(slope)), 0) }
         switch property {
         case .color:
-            let color = surface_color(surface.base, surface.conductor, surface.conductor_weight, surface.haze, surface.haze_within)
+            let color = shading_surface_color(surface.base, surface.conductor, surface.conductor_weight, surface.haze, surface.haze_within)
             return SIMD4(SIMD3(color), surface.opacity)
         case .geometry_normal: return normal(slope)
         case .geometry_coat_normal: return normal(coat_slope)

@@ -43,21 +43,21 @@ typedef struct imaging_resampling {
     imaging_resampling_filter filter;
     float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "B of a cubic. 1 with no overshoot is the B-spline, which passes beside the texels it joins");
     float overshoot PARAMETER(parameter_unit_one, 0.0F, 1.0F, "C of a cubic, by which it runs past an edge and looks sharper. 0.5 with no softness is the curve of Catmull and Rom");
-    uint32_t lobes PARAMETER(parameter_unit_one, 1, metal_sampling_limit_reach, "Lobes of a Lanczos filter to each side. More hold finer detail and ring farther from an edge") USUAL(2, 4);
+    uint32_t lobes PARAMETER(parameter_unit_one, 1, shading_sampling_limit_reach, "Lobes of a Lanczos filter to each side. More hold finer detail and ring farther from an edge") USUAL(2, 4);
 } imaging_resampling;
 
 typedef struct SUBJECT(quality) imaging_resizing {
     uint32_t columns MEANING("Texels across the picture given");
     uint32_t rows;
-    Sample_region region MEANING("Texels the whole result shows, all 0 for every one. Where the picture given is a part of a larger one, the region is that one and reaches past the texels at hand. "
+    shading_sample_region region MEANING("Texels the whole result shows, all 0 for every one. Where the picture given is a part of a larger one, the region is that one and reaches past the texels at hand. "
                                  "Nothing lies there where the sides are black, so a picture can stand within a wider frame, and its own edge goes on there otherwise");
-    metal_grid_origin origin SUPPLIED("First pixel of the result in the whole one, for a part of it");
-    metal_grid_origin whole SUPPLIED("Pixels of the whole result, 0 where the result is all of it");
+    shading_kernel_origin origin SUPPLIED("First pixel of the result in the whole one, for a part of it");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole result, 0 where the result is all of it");
     imaging_resampling shrinking MEANING("Along an axis with more texels than pixels. The filter widens with them, so that each texel counts");
     imaging_resampling growing MEANING("Along an axis with fewer texels than pixels");
-    metal_wrap_mode_code across MEANING("What lies beyond the sides of the region");
-    metal_wrap_mode_code down;
-    metal_pixel_encoding pixels MEANING("How both pictures hold color. It is averaged as light, and a texel without coverage adds none");
+    shading_texture_wrap across MEANING("What lies beyond the sides of the region");
+    shading_texture_wrap down;
+    shading_color_pixel pixels MEANING("How both pictures hold color. It is averaged as light, and a texel without coverage adds none");
     uint32_t numbers MEANING("1 where the four lanes are numbers of their own, as in a table, a field or a light that covers nothing, so that no encoding or coverage counts");
     imaging_orientation orientation MEANING("Where the first row and column of the picture given lie in the result, by the eight cases of Exif, which count from 1");
 } imaging_resizing;
@@ -75,15 +75,15 @@ size_t imaging_resizing_plan(const imaging_resizing* _Nonnull resizing, const sc
 
 [[gnu::nothrow]] MEANING("Texels of the picture given that a part of the result reads, by the origin and the whole of the record and the pixels of the part. It lies elsewhere than the part where the "
                          "result is turned or "
-                         "mirrored. imaging_resizing_over then draws the part from those texels alone") Sample_region
+                         "mirrored. imaging_resizing_over then draws the part from those texels alone") shading_sample_region
 imaging_resizing_source(const imaging_resizing* _Nonnull resizing, uint32_t width, uint32_t height);
 
-static inline imaging_resizing imaging_resizing_over(const imaging_resizing resizing, const Sample_region source) {
-    const Sample_region stated = resizing.region;
+static inline imaging_resizing imaging_resizing_over(const imaging_resizing resizing, const shading_sample_region source) {
+    const shading_sample_region stated = resizing.region;
     const bool everything = stated.left == 0 && stated.top == 0 && stated.right == 0 && stated.bottom == 0;
     const int32_t right = everything ? STATIC_CAST(int32_t, resizing.columns) : stated.right;
     const int32_t bottom = everything ? STATIC_CAST(int32_t, resizing.rows) : stated.bottom;
-    const Sample_region region = {.left = stated.left - source.left, .top = stated.top - source.top, .right = right - source.left, .bottom = bottom - source.top};
+    const shading_sample_region region = {.left = stated.left - source.left, .top = stated.top - source.top, .right = right - source.left, .bottom = bottom - source.top};
     imaging_resizing over = resizing;
     over.columns = STATIC_CAST(uint32_t, source.right - source.left);
     over.rows = STATIC_CAST(uint32_t, source.bottom - source.top);

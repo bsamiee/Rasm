@@ -20,7 +20,7 @@ internal static class PixelKernels {
         => operation switch {
             PositionalOperation.Difference { Gain: var gain } when !(gain.Low <= gain.High && gain.Floor is >= 0f and < float.PositiveInfinity) => Fault.Of(ImagingReason.Range, gain),
             PositionalOperation.Difference { Gain: var gain } difference => KernelRecord.Of(bind => {
-                Difference_parameters parameters = new() {
+                imaging_difference_settings parameters = new() {
                     reference = bind(difference.From.Reference), midpoint = difference.Midpoint, gain = gain.Low,
                     alpha_base = difference.Alpha.Base, alpha_limit = difference.Alpha.Limit, alpha_slope = difference.Alpha.Slope,
                 };
@@ -67,7 +67,7 @@ internal static class PixelKernels {
                         color = bind(ColorKernels.Lit(pull.Color)), shape = program, opacity = pull.Color.Linear.W, falloff = coverage.Band, highlights = pull.Highlights,
                     })),
             },
-            PositionalOperation.Matte matte => KernelRecord.Of(bind => new Matte_parameters { table = bind(matte.Table) }),
+            PositionalOperation.Matte matte => KernelRecord.Of(bind => new imaging_matte { table = bind(matte.Table) }),
             PositionalOperation.ChromaKey key => Fault.Unless(
                     (key.Plate.IsSome || !key.Backings.IsEmpty) && key.Backings.Count <= (int)imaging_screen_key_limit.backings
                     && key.Balance is >= 0f and <= 1f && key.Spill is >= 0f and <= 1f && key.Bounds.Low >= 0f && key.Bounds.Low <= key.Bounds.High && key.Bounds.High <= 1f,
@@ -79,15 +79,15 @@ internal static class PixelKernels {
                         balance = key.Balance, subject = key.Bounds.Low, backing = key.Bounds.High, spill = key.Spill,
                     };
 
-                    metal_table_texture Held(Option<Picture> picture) => picture.Map(held => bind(held)).IfNone(default(metal_table_texture));
+                    shading_texture_table Held(Option<Picture> picture) => picture.Map(held => bind(held)).IfNone(default(shading_texture_table));
                 })),
-            PositionalOperation.ThresholdMatte matte => KernelRecord.Of(new Threshold_matte {
+            PositionalOperation.ThresholdMatte matte => KernelRecord.Of(new imaging_threshold_matte {
                 foreground = matte.Foreground, background = matte.Background, threshold = matte.Threshold, softness = matte.Softness, luminance = matte.Working.Luminance,
             }),
-            PositionalOperation.ColorFill fill => KernelRecord.Of(new Color_fill { color = fill.Color, blending = fill.Space.Parameters(fill.Mode), seed = fill.Seed }),
-            PositionalOperation.WorldPosition world => KernelRecord.Of(new World_position_parameters { camera = world.Camera.Parameters(), axes = world.Axes }),
+            PositionalOperation.ColorFill fill => KernelRecord.Of(new imaging_color_fill { color = fill.Color, blending = fill.Space.Parameters(fill.Mode), seed = fill.Seed }),
+            PositionalOperation.WorldPosition world => KernelRecord.Of(new imaging_world_position { camera = world.Camera.Parameters(), axes = world.Axes }),
             PositionalOperation.PictureGrain grain => Films.Grained(grain),
-            PositionalOperation.Channels channels => KernelRecord.Of(bind => new Channels_parameters {
+            PositionalOperation.Channels channels => KernelRecord.Of(bind => new imaging_channels {
                 source = bind(channels.Source), red = channels.Red.Code(), green = channels.Green.Code(), blue = channels.Blue.Code(), alpha = channels.Alpha.Code(),
             }),
             PositionalOperation.Alpha { Convention: var held } => held.Map(straight: Unpremultiply, associated: Premultiply, opaque: new KernelRecord(ShaderFunction.ImagingOpaque)),

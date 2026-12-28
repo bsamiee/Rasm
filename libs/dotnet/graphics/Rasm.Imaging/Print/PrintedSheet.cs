@@ -145,7 +145,7 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
     public Option<Picture> Outlines { get; init; }
 
     [Description("Vectors that carry the rows of the frame before as far as the slack of the print lets them, how they read, and the seconds since that frame. Without them every frame is laid anew")]
-    public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
+    public Option<(Picture Vectors, shading_motion_field Field, float Seconds)> Motion { get; init; }
 
     [Description("Rows of each field the screens follow, then their waves, over the whole picture. Parts of one sheet and sheets of one run share them")]
     public Seq<(int Field, Picture Laid)> Rows {
@@ -209,7 +209,7 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
         return from stated in Domain.Admitted(cut)
                from named in Fault.Unless(names.Distinct().Count == names.Count, ImagingReason.Repeated, names)
                from labeled in Fault.Unless(labels.IsEmpty || labels.Count == names.Count, ImagingReason.Range, labels.Count)
-               let dots = PlateTypes.plate_extent(new Plate_setter {
+               let dots = PlateTypes.imaging_plate_setter_extent(new imaging_plate_setter {
                    resolution = stated.Resolution, trim = new Vector2((float)stated.TrimWidth.Meters, (float)stated.TrimHeight.Meters), margin = (float)stated.Margin.Meters,
                })
                from extent in PixelExtent.Validated(int.CreateSaturating(dots.columns), int.CreateSaturating(dots.rows))

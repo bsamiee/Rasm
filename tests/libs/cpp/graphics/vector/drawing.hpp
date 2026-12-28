@@ -33,7 +33,7 @@ namespace test::vector {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-inline constexpr metal_packed_float3x2 unmoved{.rows = {{1, 0}, {0, 1}, {0, 0}}};
+inline constexpr packed_float3x2 unmoved{.rows = {{1, 0}, {0, 1}, {0, 0}}};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -128,11 +128,11 @@ struct Drawing {
 
     auto node(vector_node_kind kind, std::size_t item) -> vector_node& {
         return nodes.emplace_back(vector_node{
-            .transform = unmoved, .opacity = 1, .kind = kind, .blend_mode = blending_mode_code_normal, .item = static_cast<std::uint32_t>(item), .id = static_cast<std::uint32_t>(nodes.size() + 1U)
+            .transform = unmoved, .opacity = 1, .kind = kind, .blend_mode = shading_blend_mode_normal, .item = static_cast<std::uint32_t>(item), .id = static_cast<std::uint32_t>(nodes.size() + 1U)
         });
     }
 
-    auto draw(std::uint32_t outline, std::uint32_t ink, Blending_mode_code mode = blending_mode_code_normal) -> vector_shape& {
+    auto draw(std::uint32_t outline, std::uint32_t ink, shading_blend_mode mode = shading_blend_mode_normal) -> vector_shape& {
         node(vector_node_kind_shape, shapes.size()).blend_mode = mode;
         return shapes.emplace_back(vector_shape{.path = outline, .stroke = vector_none, .paint = ink, .fill_rule = vector_fill_rule_nonzero});
     }

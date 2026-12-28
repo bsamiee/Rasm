@@ -17,7 +17,7 @@ internal import simd
 @DefaultedCodable @MemberwiseInit(.public) public struct PixelSort: RenderedEffect, WarpStep {
     @TaggedCodable(tag: "kind") public enum Path: Equatable, Sendable {
         case line(_ angle: Angle)
-        case motion(_ vectors: Warp.Motion.Vectors, field: motion_field)
+        case motion(_ vectors: Warp.Motion.Vectors, field: shading_motion_field)
 
         fileprivate var angle: Angle? {
             switch self {
@@ -36,7 +36,7 @@ internal import simd
         fileprivate var step: Int {
             switch self {
             case .line: 1
-            case .motion: Int(sort_heading_cell)
+            case .motion: Int(imaging_sort_heading_cell)
             }
         }
 
@@ -73,19 +73,19 @@ internal import simd
 
     private var window: PictureWindows.Reach { margin > 0 || hold > 0 ? .whole : PictureWindows.Reach(margin: .zero, step: path.step) }
 
-    private func record(in frame: EffectFrame, share: Double, encoding: shading_color_encoding) -> Spans_parameters? {
+    private func record(in frame: EffectFrame, share: Double, encoding: shading_color_encoding) -> imaging_spans? {
         let pixels = length.flatMap { length in UInt32(exactly: (frame.points(length) / Double(frame.context.pixelLength)).rounded(.up)) }
         return path.angle.map { angle in
-            Spans_parameters(
-                measure: measure, encoding: encoding, light: Light_weights(Gamut.sRGB.luminanceWeights), stops: isInStops ? 1 : 0, low: low, high: high, margin: margin,
+            imaging_spans(
+                measure: measure, encoding: encoding, light: imaging_light_weights(Gamut.sRGB.luminanceWeights), stops: isInStops ? 1 : 0, low: low, high: high, margin: margin,
                 descending: isDescending ? 1 : 0, jitter: jitter, length: pixels ?? 0, raggedness: raggedness, angle: Float(angle.radians), share: Float(share),
-                seed: metal_seed_parameters(seed: seed, stream: "pixel-sort"))
+                seed: shading_random_seed(seed: seed, stream: "pixel-sort"))
         }
     }
 
     // --- [VIEWS]
 
-    private func farthest(_ record: Spans_parameters, in frame: EffectFrame) -> (pixels: SIMD2<Float>, run: Float) {
+    private func farthest(_ record: imaging_spans, in frame: EffectFrame) -> (pixels: SIMD2<Float>, run: Float) {
         switch path {
         case .line:
             let reach: SIMD2<Float> = imaging_sort_reach(record, 0)
@@ -109,7 +109,7 @@ internal import simd
             return EffectDraw(
                 effect_sort(spans: record, headings: plane), members: share.members(at: \.spans.share), payload: RecordRows(headings.rows),
                 reach: CGSize(simd_min(pixels * Float(frame.context.pixelLength), frame.bounds.size.extent)),
-                refusal: isHeld ? .textureInputs : headings.refusal ?? (run > Float(Spans_parameters.viewRun) ? .samplingExtent : nil), refusals: unsafe imaging_sort.refusals(of: hold, at: \.hold))
+                refusal: isHeld ? .textureInputs : headings.refusal ?? (run > Float(imaging_spans.viewRun) ? .samplingExtent : nil), refusals: unsafe imaging_sort.refusals(of: hold, at: \.hold))
         } ?? .unchanged
     }
 
@@ -140,7 +140,7 @@ internal import simd
 
     // --- [TEXTURES]
 
-    private func motion(over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, field: motion_field)? {
+    private func motion(over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, field: shading_motion_field)? {
         switch path {
         case .line: nil
         case .motion(.picture(let picture), let field): try graph.motion(laying: picture, by: field, over: textures, in: frame)
@@ -156,7 +156,7 @@ internal import simd
     }
 
     private func plan(
-        _ record: Spans_parameters, of scene: any MTLTexture, share: (any MTLTexture)? = nil, into picture: (any MTLTexture)? = nil, moves: (any MTLTexture)? = nil, over textures: EffectTextures,
+        _ record: imaging_spans, of scene: any MTLTexture, share: (any MTLTexture)? = nil, into picture: (any MTLTexture)? = nil, moves: (any MTLTexture)? = nil, over textures: EffectTextures,
         in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> Pass.Plan {
         let origin = frame.part?.origin ?? .init()

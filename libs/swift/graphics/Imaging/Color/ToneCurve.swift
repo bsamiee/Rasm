@@ -27,18 +27,18 @@ extension ColorStep {
     public static func tone(
         _ curve: ToneCurve, peak: Float = 1, middleGray: Float = 0.18, preserveHue: Float = 0, keepsNegatives: Bool = true, inverted: Bool = false, in space: imaging_working_space = .light
     ) -> Self {
-        let display = Tone_curve_parameters(preserve_hue: preserveHue, peak: peak, middle_gray: middleGray, mirrored: keepsNegatives && !curve.lifts ? 1 : 0, inverted: inverted ? 1 : 0)
+        let display = imaging_tone_curve(preserve_hue: preserveHue, peak: peak, middle_gray: middleGray, mirrored: keepsNegatives && !curve.lifts ? 1 : 0, inverted: inverted ? 1 : 0)
         switch curve {
-        case .aces: return Self(Tone_curve_rational_parameters.acesFitted.with { fitted in fitted.tone_curve = display }, in: space)
+        case .aces: return Self(imaging_tone_curve_rational.acesFitted.with { fitted in fitted.tone_curve = display }, in: space)
         case .neutral: return Self(display, in: space)
-        case .reinhard(let white): return Self(Tone_curve_rational_parameters.reinhard.with { reinhard in (reinhard.tone_curve, reinhard.white) = (display, white) }, in: space)
+        case .reinhard(let white): return Self(imaging_tone_curve_rational.reinhard.with { reinhard in (reinhard.tone_curve, reinhard.white) = (display, white) }, in: space)
         case .filmic(let white, let shoulder, let linear, let angle, let toe, let numerator, let denominator):
-            let record = tone_curve_hable(display, shoulder, linear, angle, max(toe, .ulpOfOne), numerator, max(denominator, .ulpOfOne), white)
+            let record = imaging_tone_curve_hable(display, shoulder, linear, angle, max(toe, .ulpOfOne), numerator, max(denominator, .ulpOfOne), white)
             return Self(record, in: space)
-        case .sigmoid(let contrast, let skew, let black): return Self(tone_curve_sigmoid(display.held, contrast, skew, black), in: space)
+        case .sigmoid(let contrast, let skew, let black): return Self(imaging_tone_curve_sigmoid_of(display.held, contrast, skew, black), in: space)
         case .segmented(let strength, let toe, let stops, let shoulder, let angle, let gamma):
-            return Self(tone_curve_segmented(display, strength, toe, stops, shoulder, angle, gamma), in: space)
-        case .logarithmic(let white, let bias): return Self(Tone_curve_logarithmic_parameters(statistic: .init(), tone_curve: display, white: white, bias: bias), in: space)
+            return Self(imaging_tone_curve_segmented_of(display, strength, toe, stops, shoulder, angle, gamma), in: space)
+        case .logarithmic(let white, let bias): return Self(imaging_tone_curve_logarithmic(statistic: .init(), tone_curve: display, white: white, bias: bias), in: space)
         }
     }
 }

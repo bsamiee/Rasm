@@ -59,8 +59,8 @@ internal import SwiftUI
     public var opacity: Float = 1
     public var legibility: Float = 0
     public var contrast: ClosedRange<Float> = 0.06...0.44
-    public var across: metal_wrap_mode_code = .clamp
-    public var down: metal_wrap_mode_code = .clamp
+    public var across: shading_texture_wrap = .clamp
+    public var down: shading_texture_wrap = .clamp
 
     fileprivate func record(in frame: EffectFrame) -> effect_layer_backing {
         effect_layer_backing(

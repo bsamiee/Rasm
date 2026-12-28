@@ -21,8 +21,8 @@ CONSTANT uint32_t resizing_constant_writes_color = 2U;
 
 struct Resized_axis {
     imaging_resampling shape;
-    metal_pixel_encoding pixels;
-    metal_wrap_mode_code beyond;
+    shading_color_pixel pixels;
+    shading_texture_wrap beyond;
     uint32_t upright MEANING("1 to go down the columns, 0 along the rows");
     uint32_t origin MEANING("First pixel drawn in the whole result");
     uint32_t whole MEANING("Pixels of the whole result");
@@ -60,7 +60,7 @@ namespace graphics::imaging {
 auto resized(scheduling::Plan& plan, scheduling::Resource picture, const imaging_resizing& resizing, const scheduling_resource& output) -> scheduling::Resource;
 
 inline auto resized(
-    scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& content, const scheduling_resource& output, metal_grid_origin origin = {}, metal_grid_origin whole = {})
+    scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& content, const scheduling_resource& output, shading_kernel_origin origin = {}, shading_kernel_origin whole = {})
     -> scheduling::Resource {
     return resized(plan,
         picture,
@@ -70,8 +70,8 @@ inline auto resized(
             .origin = origin,
             .whole = whole,
             .growing = {.filter = imaging_resampling_filter_cubic, .softness = 1.0F},
-            .across = metal_wrap_mode_code_clamp,
-            .down = metal_wrap_mode_code_clamp
+            .across = shading_texture_wrap_clamp,
+            .down = shading_texture_wrap_clamp
         },
         output);
 }

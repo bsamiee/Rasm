@@ -26,6 +26,6 @@ public sealed class PopulationsTests {
                 .Bind(graph => TestHost.Renderer.Rendered(graph.Root, extent)).RunSafe();
 
         Assert.True(Drawn(400f).IsSucc);
-        Assert.Contains($"{nameof(metal_population_parameters.clusters)}.{nameof(metal_scatter_parameters.gain)}", Expect.FailedReason(Drawn(2_000_000f), MetalReason.Invalid).Message, StringComparison.Ordinal);
+        Assert.Contains($"{nameof(effect_population_scatter.clusters)}.{nameof(shading_scatter_settings.gain)}", Expect.FailedReason(Drawn(2_000_000f), MetalReason.Invalid).Message, StringComparison.Ordinal);
     }
 }

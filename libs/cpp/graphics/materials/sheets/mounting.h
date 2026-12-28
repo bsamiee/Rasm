@@ -102,7 +102,7 @@ inline auto material_sheet_contact::kind(const uint index, const uint seed) cons
     };
     const Dual<2> rim = shaped && roll * laid > 0.0F ? turned() : Dual<2>();
     const shading::Sheet behind = shading::sheet_light(held.surface);
-    const auto mounted = with<&metal_surface_properties::thin_wall, &metal_surface_properties::thickness, &metal_surface_properties::opacity>(
+    const auto mounted = with<&shading_surface_properties::thin_wall, &shading_surface_properties::thickness, &shading_surface_properties::opacity>(
         shading::lit_through(second.surface, laid_over(shading::sheet_light(second.surface), shading::Sheet{behind.reflected * returning, behind.transmitted})),
         held.surface.thin_wall,
         held.surface.thickness > 0.0F ? held.surface.thickness + second.surface.thickness : 0.0F,

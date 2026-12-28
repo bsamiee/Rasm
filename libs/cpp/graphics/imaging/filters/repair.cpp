@@ -40,7 +40,7 @@ using scheduling::within_limits;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Donors {
-    Imaging_repair repair;
+    imaging_repair repair;
     std::vector<Resource> images;
     std::vector<Reach> reach;
 };
@@ -59,9 +59,9 @@ struct Found {
 
 // --- [REFUSALS]
 
-auto carried(const Picture_repair& settings, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
+auto carried(const imaging_picture_repair& settings, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& search = settings.search;
-    const auto stated = static_cast<double>(repair_most_donors - settings.searches);
+    const auto stated = static_cast<double>(imaging_repair_most_donors - settings.searches);
     return sized(request).and_then([&] { return every(supplies(request, imaging_repair_role_picture, "picture"), supplies(request, imaging_repair_role_holes, "holes")); }).and_then([&] {
         return every(within_limits(settings, settings.repair.black, settings.widest, settings.rounds, search.radius, settings.grain),
             within("repair.donors", settings.repair.donors, 0.0, stated),
@@ -95,14 +95,14 @@ auto spread_out(Plan& plan, const Donors& donors, Resource picture, Resource hol
 
 // --- [PATCHES]
 
-auto sought(const Patch_search& search, std::size_t level, float texel) -> Reach {
+auto sought(const imaging_patch_search& search, std::size_t level, float texel) -> Reach {
     const auto away = [&](float along, float aside) {
         return texels((std::abs(along) * search.reach + std::abs(aside) * search.aside + std::ldexp(static_cast<float>(search.radius + 1U), static_cast<int>(level))) / texel);
     };
     return {.across = away(search.along.x, search.along.y), .down = away(search.along.y, search.along.x)};
 }
 
-auto found_places(Plan& plan, const Picture_repair& settings, const Spread& spread, const scheduling_resource& content) -> Found {
+auto found_places(Plan& plan, const imaging_picture_repair& settings, const Spread& spread, const scheduling_resource& content) -> Found {
     constexpr Reach in_hole{};
     const auto& search = settings.search;
     const auto levels = halvings(content);
@@ -125,7 +125,7 @@ auto found_places(Plan& plan, const Picture_repair& settings, const Spread& spre
         };
         const auto pass = [&](std::uint32_t step) {
             return Record{
-                Patch_pass{.search = search, .origin = {.x = settings.origin.x >> level, .y = settings.origin.y >> level}, .level = static_cast<std::uint32_t>(level), .step = step, .draw = draw++}
+                imaging_patch_pass{.search = search, .origin = {.x = settings.origin.x >> level, .y = settings.origin.y >> level}, .level = static_cast<std::uint32_t>(level), .step = step, .draw = draw++}
             };
         };
         const auto joined = [&](Resource filled) {
@@ -153,20 +153,20 @@ auto found_places(Plan& plan, const Picture_repair& settings, const Spread& spre
 
 // --- [GRAIN]
 
-auto grain_sizes(Plan& plan, const Repair_grain& grain, Resource picture) -> Resource {
+auto grain_sizes(Plan& plan, const imaging_repair_grain& grain, Resource picture) -> Resource {
     const auto measured = [&] {
-        const auto stated = grain.sizes != 0U ? grain.sizes : std::uint32_t{noise_most_sizes};
+        const auto stated = grain.sizes != 0U ? grain.sizes : std::uint32_t{imaging_noise_most_sizes};
         const auto sizes = std::min(stated, most_levels(plan.picture(scheduling_format_any)));
         return noise_seen(plan, {.reduction = {.measured = 1U}, .measurement = grain.measurement, .levels = sizes}, picture, imaging_repair_role_noise).profile;
     };
     const auto row = plan.holds(imaging_repair_role_noise) ? plan.supplied(imaging_repair_role_noise, standing_whole(plane(scheduling_format_any, 0U, 0U))) : measured();
     return plan.run(
-        {.function = "imaging_grain_sizes", .grid = {1U, 1U, 1U}, .group = {1U, 1U, 1U}}, standing_whole(plane(scheduling_format_rgba32_float, 1U + noise_most_sizes, 1U)), {.resources = {row}});
+        {.function = "imaging_grain_sizes", .grid = {1U, 1U, 1U}, .group = {1U, 1U, 1U}}, standing_whole(plane(scheduling_format_rgba32_float, 1U + imaging_noise_most_sizes, 1U)), {.resources = {row}});
 }
 
 // --- [PICTURE]
 
-auto planned(const Picture_repair& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+auto planned(const imaging_picture_repair& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return carried(settings, request).transform([&] {
         Plan plan{request, imaging_repair_role_repaired};
         const auto differences = plan.picture(scheduling_format_rgba32_float);
@@ -176,11 +176,11 @@ auto planned(const Picture_repair& settings, const scheduling_request& request) 
         smooth.donors = 0U;
         const Donors alone{.repair = smooth, .images = {}, .reach = {}};
         const auto grain = settings.grain.amount > 0.0F || plan.wants(imaging_repair_role_noise) ? grain_sizes(plan, settings.grain, picture) : Resource::none;
-        const Repair_grain_pass laid{.amount = settings.grain.amount, .seed = settings.search.seed, .origin = settings.origin};
+        const imaging_repair_grain_pass laid{.amount = settings.grain.amount, .seed = settings.search.seed, .origin = settings.origin};
         const auto repaired = [&](const Donors& donors, Resource source, Resource marks, Resource before, bool last) {
             const auto spread = spread_out(plan, donors, source, marks, differences, settings.widest);
             auto reads = compared(donors, source, marks);
-            reads.resources.resize(2U + 2U * std::size_t{repair_most_donors});
+            reads.resources.resize(2U + 2U * std::size_t{imaging_repair_most_donors});
             reads.resources.append_range(std::vector{spread.joined.front(), before, last && settings.grain.amount > 0.0F ? grain : Resource::none});
             reads.records.emplace_back(laid);
             const auto evidence = as_role(imaging_repair_role_evidence, plan.picture(scheduling_format_rgba16_float));
@@ -188,7 +188,7 @@ auto planned(const Picture_repair& settings, const scheduling_request& request) 
             const std::vector outputs = last ? finished : std::vector{plan.picture(scheduling_format_rgba32_float), plan.picture(scheduling_format_rgba16_float)};
             return plan.run({.function = "imaging_repaired"}, outputs, reads);
         };
-        const auto offered = [&](std::uint32_t motion, const Repair_donor& donor) {
+        const auto offered = [&](std::uint32_t motion, const imaging_repair_donor& donor) {
             constexpr float widest_filter = 3.0F;
             return plan.holds(motion) ? everywhere : Reach{.across = texels(std::abs(donor.offset.x) + widest_filter), .down = texels(std::abs(donor.offset.y) + widest_filter)};
         };
@@ -198,7 +198,7 @@ auto planned(const Picture_repair& settings, const scheduling_request& request) 
             plan.supplied(imaging_repair_role_first), plan.supplied(imaging_repair_role_second), plan.supplied(imaging_repair_role_first_motion), plan.supplied(imaging_repair_role_second_motion)
         };
         const auto searched = [&] {
-            const Repair_donor beside{.motion = motion_field_displacement(1.0F), .seconds = 1.0F, .offset = {0.0F, 0.0F}, .evidence = repair_evidence_copied};
+            const imaging_repair_donor beside{.motion = shading_motion_field_displacement(1.0F), .seconds = 1.0F, .offset = {0.0F, 0.0F}, .evidence = imaging_repair_evidence_copied};
             const auto [places, across_hole] = plan.holds(imaging_repair_role_places)
                                                    ? Found{.places = plan.supplied(imaging_repair_role_places), .reach = around(1U)}
                                                    : found_places(plan, settings, spread_out(plan, alone, picture, holes, differences, settings.widest), differences);
@@ -222,7 +222,7 @@ auto planned(const Picture_repair& settings, const scheduling_request& request) 
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_repair_plan(const Picture_repair* repair, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+extern "C" auto imaging_repair_plan(const imaging_picture_repair* repair, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return planned(*repair, *request); }, storage, size, refusal);
 }
 

@@ -27,8 +27,8 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_field_role : uint
 typedef struct imaging_field_picture {
     imaging_canvas canvas MEANING("Size of the whole picture and the time its fields are read at. A site counts from its top left corner, right and down");
     packed_float4 window PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Part of the whole that is drawn, as shares of it. A width or height of 0 draws all of it") LANES("left", "top", "width", "height");
-    metal_wrap_mode_code across MEANING("Periodic where the right side of the whole meets its left, so that a pattern closes there");
-    metal_wrap_mode_code down MEANING("Periodic where its bottom meets its top");
+    shading_texture_wrap across MEANING("Periodic where the right side of the whole meets its left, so that a pattern closes there");
+    shading_texture_wrap down MEANING("Periodic where its bottom meets its top");
     field_texel holds;
     field_lane lane MEANING("Lane whose moments it holds");
     uint32_t levels PARAMETER(parameter_unit_one, 0, 15, "Mip levels, each averaged by the fields themselves over the texels it spans, 0 or 1 for a full-size picture alone");

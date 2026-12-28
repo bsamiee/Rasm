@@ -20,16 +20,16 @@ internal import SwiftUI
         case poisson(mean: Float, within: ClosedRange<Float> = 0...16)
         case rain(millimetersPerHour: Float, unitsPerMeter: Float, within: ClosedRange<Float>)
 
-        fileprivate var record: metal_distribution_parameters {
+        fileprivate var record: shading_random_distribution {
             switch self {
             case .fixed: .fixed
-            case .uniform(let range): metal_distribution_parameters(law: .uniform, within: range)
-            case .normal(let mean, let deviation, let range): metal_distribution_parameters(law: .normal, location: mean, spread: deviation, within: range)
-            case .logNormal(let median, let deviation, let range): metal_distribution_parameters(law: .log_normal, location: median, spread: deviation, within: range)
-            case .power(let exponent, let range): metal_distribution_parameters(law: .power, spread: exponent, within: range)
-            case .gamma(let shape, let scale, let range): metal_distribution_parameters(law: .gamma, location: scale, spread: shape, within: range)
-            case .poisson(let mean, let range): metal_distribution_parameters(law: .poisson, location: mean, within: range)
-            case .rain(let rate, let units, let range): metal_distribution_parameters(law: .marshall_palmer, location: rate, spread: units, within: range)
+            case .uniform(let range): shading_random_distribution(law: .uniform, within: range)
+            case .normal(let mean, let deviation, let range): shading_random_distribution(law: .normal, location: mean, spread: deviation, within: range)
+            case .logNormal(let median, let deviation, let range): shading_random_distribution(law: .log_normal, location: median, spread: deviation, within: range)
+            case .power(let exponent, let range): shading_random_distribution(law: .power, spread: exponent, within: range)
+            case .gamma(let shape, let scale, let range): shading_random_distribution(law: .gamma, location: scale, spread: shape, within: range)
+            case .poisson(let mean, let range): shading_random_distribution(law: .poisson, location: mean, within: range)
+            case .rain(let rate, let units, let range): shading_random_distribution(law: .marshall_palmer, location: rate, spread: units, within: range)
             }
         }
     }
@@ -39,7 +39,7 @@ internal import SwiftUI
         public var spread: SIMD3<Float> = .zero
         public var rate: SIMD3<Float> = .zero
 
-        fileprivate var record: metal_attitude_parameters { metal_attitude_parameters(turn: .init(turn), spread: .init(spread), rate: .init(rate)) }
+        fileprivate var record: shading_scatter_attitude { shading_scatter_attitude(turn: .init(turn), spread: .init(spread), rate: .init(rate)) }
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Motion: Equatable, Sendable {
@@ -81,7 +81,7 @@ internal import SwiftUI
 
     public var drivers: EffectDriver { EffectDriver(followed.map(\.drivers)).union(life > 0 || motion.wander > 0 || attitude.rate != .zero ? .clock : []) }
 
-    var effectiveLevels: Int { min(max(levels, 1), Int(metal_scatter_levels)) }
+    var effectiveLevels: Int { min(max(levels, 1), Int(shading_scatter_levels)) }
     var effectiveSpacing: Double { Double(max(Float(spacing), .ulpOfOne)) }
 
     private var numbers: (density: Varying, size: Varying, gain: Varying) {
@@ -90,9 +90,9 @@ internal import SwiftUI
         return (density: density, size: Varying(min(size.value, largest), follows: size.follows), gain: Varying(exp2(brightness.value), follows: brightness.follows))
     }
 
-    internal func members<Record: BitwiseCopyable>(at path: KeyPath<Record, metal_scatter_parameters>) -> [FieldMember<Record>] {
+    internal func members<Record: BitwiseCopyable>(at path: KeyPath<Record, shading_scatter_settings>) -> [FieldMember<Record>] {
         let (density, size, gain) = numbers
-        let followers: [(number: Varying, place: KeyPath<metal_scatter_parameters, Float>)] = [(density, \.density), (size, \.size), (gain, \.gain), (Varying(1, follows: attractor), \.attractor)]
+        let followers: [(number: Varying, place: KeyPath<shading_scatter_settings, Float>)] = [(density, \.density), (size, \.size), (gain, \.gain), (Varying(1, follows: attractor), \.attractor)]
         return followers.flatMap { number, place in number.members(at: path.appending(path: place), reach: .element) }
     }
 
@@ -100,13 +100,13 @@ internal import SwiftUI
         Field(AuthoredRecord(field_scatter(elements: record(at: 0, stream: stream), place: place, clock: 0, drift: .zero, softness: softness, reading: .covered), members(at: \.elements)))
     }
 
-    internal func record(at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: String, use: UInt32 = 1) -> metal_scatter_parameters {
+    internal func record(at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: String, use: UInt32 = 1) -> shading_scatter_settings {
         let (levels, cell, numbers) = (effectiveLevels, effectiveSpacing, numbers)
-        func graded(_ stops: Float) -> metal_distribution_parameters {
+        func graded(_ stops: Float) -> shading_random_distribution {
             let span = exp2(stops * Float(levels))
-            return stops == 0 ? .fixed : metal_distribution_parameters(law: .power, spread: 2 / stops, least: min(1, span), most: max(1, span))
+            return stops == 0 ? .fixed : shading_random_distribution(law: .power, spread: 2 / stops, least: min(1, span), most: max(1, span))
         }
-        var elements = metal_scatter_parameters()
+        var elements = shading_scatter_settings()
         (elements.density, elements.size, elements.gain, elements.attractor) = (Float(numbers.density.value), Float(numbers.size.value), Float(numbers.gain.value), 1)
         (elements.spacing, elements.levels) = (Float(cell), UInt32(levels))
         elements.size_spread = sizes?.record ?? graded(Float(growth))
@@ -114,7 +114,7 @@ internal import SwiftUI
         elements.ranks = SIMD4(growth < 0 ? -1 : 1, rise < 0 ? -1 : 1, 0, 0)
         elements.variation = variation
         elements.attitude = attitude.record
-        elements.seed = metal_seed_parameters(seed: seed, stream: stream).use(use)
+        elements.seed = shading_random_seed(seed: seed, stream: stream).use(use)
         elements.travel = travel
         elements.fall = motion.fall
         (elements.evenness, elements.separation) = (Float(evenness), Float(min(max(separation ?? evenness, 0), 1) * cell))
@@ -133,7 +133,7 @@ extension Scatter? {
         at time: Double, over extent: SIMD2<Float>, reading content: FieldPicture? = nil, stream: String, on device: any MTLDevice,
         made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
     ) throws(RenderingError) -> [Pass.Argument] {
-        let stated = AuthoredRecord(map { starts in starts.record(at: time, stream: stream) } ?? metal_scatter_parameters(), map { starts in starts.members(at: \.self) } ?? [])
+        let stated = AuthoredRecord(map { starts in starts.record(at: time, stream: stream) } ?? shading_scatter_settings(), map { starts in starts.members(at: \.self) } ?? [])
         let conditions = FieldConditions(extent: extent, time: time, content: content)
         let lowered = try stated.lowered(under: conditions)
         try RenderingError.require(!lowered.readsContent, .requiredInput)
@@ -144,14 +144,14 @@ extension Scatter? {
     }
 }
 
-extension metal_distribution_parameters {
+extension shading_random_distribution {
     internal static let fixed = Self(law: .fixed, least: 0, most: 1)
 
-    internal init(law: metal_distribution_code, location: Float = 0, spread: Float = 0, least: Float, most: Float) {
+    internal init(law: shading_random_law, location: Float = 0, spread: Float = 0, least: Float, most: Float) {
         self.init(table: .init(), law: law, location: location, spread: spread, least: least, most: most, reserved: 0)
     }
 
-    fileprivate init(law: metal_distribution_code, location: Float = 0, spread: Float = 0, within range: ClosedRange<Float>) {
+    fileprivate init(law: shading_random_law, location: Float = 0, spread: Float = 0, within range: ClosedRange<Float>) {
         self.init(law: law, location: location, spread: spread, least: range.lowerBound, most: range.upperBound)
     }
 }

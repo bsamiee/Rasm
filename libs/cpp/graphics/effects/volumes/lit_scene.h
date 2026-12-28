@@ -120,7 +120,7 @@ typedef struct SUBJECT(light) effect_volume {
         SUBJECT(quality);
     effect_billows billows
         MEANING("Billows on what is too dense to see through, down to a pixel where a grid ends at its cells. They ride on the drift, and thin matter stays as it is given. A size of 0 for none");
-    metal_medium_parameters medium SUBJECT(light);
+    shading_medium_settings medium SUBJECT(light);
     packed_float3 tint COLOR("Color of the smoke or dye") SUBJECT(color);
     float dyeing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which that color stains the light that passes. 0 for smoke, which is seen by the light it returns, 1 for ink in water")
         SUBJECT(color);
@@ -143,10 +143,10 @@ typedef struct SUBJECT(light) effect_volume_shade {
 
 typedef struct SUBJECT(light) effect_volume_view {
     shading_camera_view camera SUPPLIED("Its lens states the pixels of the finished picture");
-    metal_march_parameters march MEANING("Steps are shared among the volumes a ray crosses, and the air between them takes none");
-    metal_dome_light sky MEANING("Mean light from above and below");
+    shading_medium_march march MEANING("Steps are shared among the volumes a ray crosses, and the air between them takes none");
+    shading_dome_light sky MEANING("Mean light from above and below");
     packed_float3 up PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit direction away from the ground");
-    metal_contact_parameters contact MEANING("How surfaces in the picture itself cut shafts. Equal bias and thickness cut none");
+    shading_visibility_contact contact MEANING("How surfaces in the picture itself cut shafts. Equal bias and thickness cut none");
     float contact_reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance over which such a surface throws its shaft, 0 for none");
     effect_froxels froxels MEANING("Distance drawn, 0 for the far side of the volumes, and how its slices are cut");
     uint32_t slices PARAMETER(parameter_unit_one, 1, effect_volume_most_slices, "Slices of the froxels") USUAL(48, 128);
@@ -161,7 +161,7 @@ typedef struct SUBJECT(light) effect_volume_view {
         USUAL(2, 8) SUBJECT(quality);
     float refractivity PARAMETER(parameter_unit_one, 0.0F, 0.01F, "Refractive index of the air above 1, which bends light where air is hot. 0 leaves it straight") USUAL(0.0F, 0.0003F);
     float backdrop PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance from the volumes to what a parallel view shows behind them, over which a bent ray strays") USUAL(0.0F, 20.0F);
-    metal_seed_parameters seed;
+    shading_random_seed seed;
     uint32_t frame SUPPLIED("Number that moves every sample, so frames average");
 } effect_volume_view;
 
@@ -199,18 +199,18 @@ typedef struct SUBJECT(light) effect_volume_scene {
     uint32_t volume_count PARAMETER(
         parameter_unit_one, 0, effect_volume_most, "Volumes in the scene, which may overlap. Up to 8 hold matter and the rest are flames of up to 8 kinds, as candles of one kind are measured once");
     const effect_volume* _Nullable volumes;
-    const metal_light* _Nullable lamps MEANING("Lamps, screens, softboxes and the sun, as they light a surface. The handles of a picture and a profile hold their numbers among the pictures the "
+    const shading_light* _Nullable lamps MEANING("Lamps, screens, softboxes and the sun, as they light a surface. The handles of a picture and a profile hold their numbers among the pictures the "
                                                "caller gives, counted from 1, 0 for none. "
                                                "Their own masks stay empty, as those below stand before them all");
-    const light_mask* _Nullable masks MEANING("Windows, blinds, leaves and dark cards that cut shafts, as a light rig holds them. Each hides every lamp behind it. The handle of a picture holds its "
+    const shading_light_mask* _Nullable masks MEANING("Windows, blinds, leaves and dark cards that cut shafts, as a light rig holds them. Each hides every lamp behind it. The handle of a picture holds its "
                                               "number as that of a lamp does, 0 for a card");
     const effect_volume_shade* _Nullable shades MEANING("Depths of the scene drawn from lamps, which cut shafts into their light, one role for each");
     uint32_t lamp_count PARAMETER(parameter_unit_one, 0, effect_volume_most_lamps, "Lamps, the sun among them");
-    uint32_t mask_count PARAMETER(parameter_unit_one, 0, light_most_masks, "Masks");
+    uint32_t mask_count PARAMETER(parameter_unit_one, 0, shading_light_most_masks, "Masks");
     uint32_t shade_count PARAMETER(parameter_unit_one, 0, effect_volume_most_shades, "Depths drawn from lamps");
     uint32_t sprite_capacity SUPPLIED("Most sprites the buffer of sprites holds");
-    metal_accumulation accumulation MEANING("How froxels average over the frames of a stream. A half life of 0 draws each frame alone");
-    Froxel_grid previous MEANING("Camera of the frame before, and the reach and growth effect_volume_froxels gave for it");
+    reconstruction_accumulation accumulation MEANING("How froxels average over the frames of a stream. A half life of 0 draws each frame alone");
+    reconstruction_froxel_grid previous MEANING("Camera of the frame before, and the reach and growth effect_volume_froxels gave for it");
 } effect_volume_scene;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

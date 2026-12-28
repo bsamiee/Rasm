@@ -26,7 +26,7 @@ constexpr constant float facing_lobe = 60.0F;
         bool covered;
     };
 
-    const Light_weights light = settings.light;
+    const imaging_light_weights light = settings.light;
     const auto beside = [&](const int2 offset) {
         const float4 color = clamped(lit, int2(position), offset);
         return Place{substance(unpremultiply(color).rgb), light.stops(color), color.a > 0.0F};

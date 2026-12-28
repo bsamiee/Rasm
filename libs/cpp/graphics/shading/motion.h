@@ -13,7 +13,7 @@
 extern "C" {
 #endif
 
-typedef struct motion_field {
+typedef struct shading_motion_field {
     packed_float2 across PARAMETER(parameter_unit_pixel, -INFINITY, INFINITY, "Texels of its own picture, right and down, that a unit of the first lane moves a point");
     packed_float2 down PARAMETER(parameter_unit_pixel, -INFINITY, INFINITY, "Texels of its own picture, right and down, that a unit of the second lane moves a point");
     float span PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Seconds of its clip a stored value covers, 1 for a velocity a second. Below 0 where it leads back in time");
@@ -22,11 +22,11 @@ typedef struct motion_field {
     uint32_t confident MEANING("1 where the third lane holds confidence from 0 to 1, below 0 all over where the two pictures its vectors join are two shots, and the fourth the meters a surface moves "
                                "away. 0 to trust "
                                "every finite vector");
-    picture_fit fit MEANING("How it lies on a picture of another shape. Nothing outside it moves");
-} motion_field;
+    shading_picture_fit fit MEANING("How it lies on a picture of another shape. Nothing outside it moves");
+} shading_motion_field;
 
-static_assert(sizeof(motion_field) == 32U && alignof(motion_field) == 4U);
-static_assert(__builtin_offsetof(motion_field, span) == 16U && __builtin_offsetof(motion_field, fit) == 28U);
+static_assert(sizeof(shading_motion_field) == 32U && alignof(shading_motion_field) == 4U);
+static_assert(__builtin_offsetof(shading_motion_field, span) == 16U && __builtin_offsetof(shading_motion_field, fit) == 28U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
@@ -37,21 +37,21 @@ static_assert(__builtin_offsetof(motion_field, span) == 16U && __builtin_offseto
 // --- [SOURCES]
 
 MEANING("Displacements in pixels with their confidence, as optical flow and a renderer write them, to the place each point has some seconds away. Below 0 they lead to an earlier "
-        "picture") static inline motion_field
-motion_field_displacement(const float seconds) {
-    const motion_field field = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = seconds, .moment = 0.0F, .confident = 1U, .fit = picture_fit_stretched};
+        "picture") static inline shading_motion_field
+shading_motion_field_displacement(const float seconds) {
+    const shading_motion_field field = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = seconds, .moment = 0.0F, .confident = 1U, .fit = shading_picture_fit_stretched};
     return field;
 }
 
-MEANING("Velocities in meters a second, right and up, on texels that lie so many meters apart across and down, as a fluid writes them") static inline motion_field motion_field_velocity(
+MEANING("Velocities in meters a second, right and up, on texels that lie so many meters apart across and down, as a fluid writes them") static inline shading_motion_field shading_motion_field_velocity(
     const packed_float2 spacing) {
-    const motion_field field = {.across = {1.0F / spacing.x, 0.0F}, .down = {0.0F, -1.0F / spacing.y}, .span = 1.0F, .moment = 0.0F, .confident = 0U, .fit = picture_fit_stretched};
+    const shading_motion_field field = {.across = {1.0F / spacing.x, 0.0F}, .down = {0.0F, -1.0F / spacing.y}, .span = 1.0F, .moment = 0.0F, .confident = 0U, .fit = shading_picture_fit_stretched};
     return field;
 }
 
-MEANING("Displacements in clip space, right and up over a picture of so many texels, as an engine writes them") static inline motion_field motion_field_clip_space(
+MEANING("Displacements in clip space, right and up over a picture of so many texels, as an engine writes them") static inline shading_motion_field shading_motion_field_clip_space(
     const packed_float2 texels, const float seconds) {
-    const motion_field field = {.across = {0.5F * texels.x, 0.0F}, .down = {0.0F, -0.5F * texels.y}, .span = seconds, .moment = 0.0F, .confident = 0U, .fit = picture_fit_stretched};
+    const shading_motion_field field = {.across = {0.5F * texels.x, 0.0F}, .down = {0.0F, -0.5F * texels.y}, .span = seconds, .moment = 0.0F, .confident = 0U, .fit = shading_picture_fit_stretched};
     return field;
 }
 
@@ -68,17 +68,17 @@ struct Motion {
 
 struct Motion_reader {
     metal::texture2d<float> picture;
-    motion_field field;
+    shading_motion_field field;
     float2 scale;
     float2 origin;
 
     MEANING("Reader of a picture of so many texels, which can stand apart from it as numbers") static auto over(
-        const metal::texture2d<float> picture, const motion_field field, const float2 extent, const float2 size) -> Motion_reader {
-        const float2 scale = float2(picture_fitted_scale(field.fit, packed_float2(extent), packed_float2(size))) * size / extent;
+        const metal::texture2d<float> picture, const shading_motion_field field, const float2 extent, const float2 size) -> Motion_reader {
+        const float2 scale = float2(shading_picture_fitted_scale(field.fit, packed_float2(extent), packed_float2(size))) * size / extent;
         return {picture, field, scale, 0.5F * (size - scale * extent)};
     }
 
-    static auto over(const metal::texture2d<float> picture, const motion_field field, const float2 extent) -> Motion_reader {
+    static auto over(const metal::texture2d<float> picture, const shading_motion_field field, const float2 extent) -> Motion_reader {
         return over(picture, field, extent, metal::is_null_texture(picture) ? extent : float2(texture_extent(picture)));
     }
 

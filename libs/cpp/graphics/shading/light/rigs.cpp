@@ -28,7 +28,7 @@ struct Stand {
     simd_float3 back;
     simd_float3 middle;
 
-    explicit Stand(const metal_packed_float4x4& rows)
+    explicit Stand(const packed_float4x4& rows)
         : right{direction(rows.rows[0])}, up{direction(rows.rows[1])}, back{direction(rows.rows[2])}, middle{direction(rows.rows[3])} {}
 
     auto operator()(simd_float3 local) const -> simd_float3 { return local.x * right + local.y * up + local.z * back; }
@@ -54,16 +54,16 @@ auto stored(simd_float3 value) -> packed_float3 { return {.x = value.x, .y = val
 
 auto loaded(packed_float3 value) -> simd_float3 { return {value.x, value.y, value.z}; }
 
-auto placed(const light_rig_lamp& lamp, const Stand& stand, std::uint32_t spectrum) -> metal_light {
+auto placed(const shading_light_rig_lamp& lamp, const Stand& stand, std::uint32_t spectrum) -> shading_light {
     constexpr auto turn = 2.0F * std::numbers::pi_v<float>;
     const Facing facing{lamp.azimuth, lamp.elevation};
     const bool coned = lamp.beam < 0.9999F * turn;
-    const bool distant = lamp.shape == metal_light_shape_distant;
-    const bool ball = lamp.shape == metal_light_shape_sphere && !coned;
-    const bool round = distant || lamp.shape == metal_light_shape_sphere || lamp.shape == metal_light_shape_ellipse;
+    const bool distant = lamp.shape == shading_light_shape_distant;
+    const bool ball = lamp.shape == shading_light_shape_sphere && !coned;
+    const bool round = distant || lamp.shape == shading_light_shape_sphere || lamp.shape == shading_light_shape_ellipse;
     const auto half = 0.5F * std::clamp(lamp.size, 0.0092502F, 3.1F);
     const auto wide = std::tan(half);
-    const auto tall = distant || lamp.shape == metal_light_shape_sphere ? wide : wide / lamp.aspect;
+    const auto tall = distant || lamp.shape == shading_light_shape_sphere ? wide : wide / lamp.aspect;
     const auto slant = [](float side) static { return std::sqrt(1.0F + side * side); };
     const auto turned = [&](float first, float second) { return first / slant(first) * std::atan(second / slant(first)); };
     const auto covered = round ? wide * tall / (slant(wide) * slant(tall)) : 2.0F * std::numbers::inv_pi_v<float> * (turned(wide, tall) + turned(tall, wide));
@@ -72,7 +72,7 @@ auto placed(const light_rig_lamp& lamp, const Stand& stand, std::uint32_t spectr
     const simd_float3 rise = lamp.distance * tall * facing.rise;
     const auto fade = (lamp.fade - 1.0F) / (lamp.fade + 1.0F);
     return {
-        .shape = lamp.shape == metal_light_shape_sphere && coned ? metal_light_shape_ellipse : lamp.shape,
+        .shape = lamp.shape == shading_light_shape_sphere && coned ? shading_light_shape_ellipse : lamp.shape,
         .focus = std::max(lamp.focus, 0.0F),
         .center = stored(distant ? stand(facing.toward) : simd_float3{stand.middle + lamp.distance * stand(facing.toward)}),
         .angular_radius = distant ? half : 0.0F,
@@ -87,19 +87,19 @@ auto placed(const light_rig_lamp& lamp, const Stand& stand, std::uint32_t spectr
     };
 }
 
-auto carded(const light_rig_card& card, const Stand& stand, bool mirrored) -> light_mask {
+auto carded(const shading_light_rig_card& card, const Stand& stand, bool mirrored) -> shading_light_mask {
     const Facing facing{mirrored ? -card.azimuth : card.azimuth, card.elevation};
     const auto wide = card.distance * std::tan(0.5F * std::min(card.size, 3.1F));
     return {.center = stored(stand.middle + card.distance * stand(facing.toward)), .across = stored(wide * stand(facing.side)), .up = stored(wide / card.aspect * stand(facing.rise))};
 }
 
-auto surrounded(const light_rig& rig, const light_rig_exposure& exposure) -> metal_studio {
+auto surrounded(const shading_light_rig& rig, const shading_light_rig_exposure& exposure) -> shading_light_studio {
     const auto sky = rig.sky;
     const simd_float3 color = loaded(shading_gel_color(sky.temperature, sky.gel));
     const auto graded = [&] {
         constexpr auto steepest = 0.717202F;
         const auto whole = std::lerp(steepest, 1.0F, sky.horizon);
-        return metal_studio{.sky = stored(sky.level / whole * color), .ground = sky.ground * whole, .gradation = sky.horizon};
+        return shading_light_studio{.sky = stored(sky.level / whole * color), .ground = sky.ground * whole, .gradation = sky.horizon};
     };
     const auto clear = [&] {
         constexpr auto open = 0.9437F;
@@ -108,18 +108,18 @@ auto surrounded(const light_rig& rig, const light_rig_exposure& exposure) -> met
         const auto height = std::max(std::sin(sky.elevation), 0.0F);
         const simd_float3 above = loaded(exposure.day.sky) * color;
         const simd_float3 below = returned * sky.ground * (above + height * loaded(exposure.day.sun));
-        return metal_studio{.sky = stored(simd_max(above - leaked * below, simd_float3{}) / open), .horizon = stored(below), .horizon_height = -1.0F, .horizon_width = 0.8F};
+        return shading_light_studio{.sky = stored(simd_max(above - leaked * below, simd_float3{}) / open), .horizon = stored(below), .horizon_height = -1.0F, .horizon_width = 0.8F};
     };
-    return sky.level <= 0.0F ? rig.room : sky.kind == light_sky_kind_clear ? clear() : graded();
+    return sky.level <= 0.0F ? rig.room : sky.kind == shading_light_sky_kind_clear ? clear() : graded();
 }
 
 }
 
 // --- [INTERFACE]
 
-auto shading_gel_color(float temperature, light_gel gel) noexcept -> packed_float3 {
+auto shading_gel_color(float temperature, shading_light_gel gel) noexcept -> packed_float3 {
     const auto glowing = [&] {
-        const auto [red, green, blue] = shading_lamp_rendering({.spectrum = lamp_spectrum_thermal, .temperature = temperature}).color;
+        const auto [red, green, blue] = shading_lamp_rendering({.spectrum = shading_lamp_spectrum_thermal, .temperature = temperature}).color;
         return simd_float3{loaded(red) + loaded(green) + loaded(blue)};
     };
     const simd_float3 light = temperature > 0.0F ? loaded(gel.color) * glowing() : loaded(gel.color);
@@ -127,25 +127,25 @@ auto shading_gel_color(float temperature, light_gel gel) noexcept -> packed_floa
     return stored(level > 0.0F ? light / level : simd_float3{});
 }
 
-auto shading_rig_place(const light_rig* rig, const light_daylight* days, metal_packed_float4x4 stand, metal_light* lamps, lamp_emitter* emitters, light_mask* _Nullable cards) noexcept
-    -> light_rig_placed {
+auto shading_rig_place(const shading_light_rig* rig, const shading_light_daylight* days, packed_float4x4 stand, shading_light* lamps, shading_lamp* emitters, shading_light_mask* _Nullable cards) noexcept
+    -> shading_light_rig_placed {
     const Stand frame{stand};
-    const auto exposure = light_rig_exposed(rig, days);
-    const auto standing = std::views::indices(rig->lamps.count + light_rig_added_lamps)
-                          | std::views::transform([&](std::uint32_t index) { return light_rig_lamp_at(rig, days, index); })
-                          | std::views::filter([](const light_rig_lamp& lamp) static { return std::isfinite(lamp.stops); })
+    const auto exposure = shading_light_rig_exposed(rig, days);
+    const auto standing = std::views::indices(rig->lamps.count + shading_light_rig_added_lamps)
+                          | std::views::transform([&](std::uint32_t index) { return shading_light_rig_lamp_at(rig, days, index); })
+                          | std::views::filter([](const shading_light_rig_lamp& lamp) static { return std::isfinite(lamp.stops); })
                           | std::ranges::to<std::vector>();
-    const auto spectral = [](const light_rig_lamp& lamp) static {
+    const auto spectral = [](const shading_light_rig_lamp& lamp) static {
         const auto [least, most] = std::minmax({lamp.gel.color.x, lamp.gel.color.y, lamp.gel.color.z});
         return lamp.temperature > 0.0F && !(least < most);
     };
     std::ranges::for_each(std::views::zip(std::views::iota(1U), standing, borrowed(lamps, standing.size()), borrowed(emitters, standing.size())), [&](auto entry) {
         auto& [place, lamp, light, emitter] = entry;
-        emitter = {.spectrum = spectral(lamp) ? lamp_spectrum_thermal : lamp_spectrum_color, .temperature = lamp.temperature};
+        emitter = {.spectrum = spectral(lamp) ? shading_lamp_spectrum_thermal : shading_lamp_spectrum_color, .temperature = lamp.temperature};
         light = placed(lamp, frame, spectral(lamp) ? place : 0U);
     });
     std::ranges::transform(
-        borrowed(rig->cards.first, rig->cards.count), borrowed(cards, rig->cards.count).begin(), [&](const light_rig_card& card) { return carded(card, frame, rig->mirrored != 0U); });
+        borrowed(rig->cards.first, rig->cards.count), borrowed(cards, rig->cards.count).begin(), [&](const shading_light_rig_card& card) { return carded(card, frame, rig->mirrored != 0U); });
     return {.surroundings = surrounded(*rig, exposure), .illuminance = exposure.illuminance, .lamps = static_cast<std::uint32_t>(standing.size()), .cards = rig->cards.count};
 }
 

@@ -14,16 +14,16 @@ internal final class StrokePlanes: Sendable {
             let strokes: Range<Int>
         }
 
-        private(set) var settled: [Warp_stroke] = []
-        private(set) var shown: [Warp_stroke] = []
+        private(set) var settled: [imaging_warp_stroke] = []
+        private(set) var shown: [imaging_warp_stroke] = []
         private(set) var place = 0
 
-        private func held(beneath strokes: [Warp_stroke]) -> (plane: Int, count: Int)? {
-            let laid: [(plane: Int, strokes: [Warp_stroke])] = [(place, shown), (1 - place, settled)]
+        private func held(beneath strokes: [imaging_warp_stroke]) -> (plane: Int, count: Int)? {
+            let laid: [(plane: Int, strokes: [imaging_warp_stroke])] = [(place, shown), (1 - place, settled)]
             return laid.first { _, held in !held.isEmpty && strokes.starts(with: held, by: identical) }.map { plane, held in (plane, held.count) }
         }
 
-        func laying(_ strokes: [Warp_stroke]) -> (layout: Self, stages: [Stage]) {
+        func laying(_ strokes: [imaging_warp_stroke]) -> (layout: Self, stages: [Stage]) {
             let held = held(beneath: strokes)
             let (count, target) = (held?.count ?? 0, 1 - (held?.plane ?? 1))
             let last = strokes.count - 1
@@ -52,7 +52,7 @@ internal final class StrokePlanes: Sendable {
         }
     }
 
-    internal func laid(_ strokes: [Warp_stroke], over picture: SIMD2<Int>, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+    internal func laid(_ strokes: [imaging_warp_stroke], over picture: SIMD2<Int>, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
         let isRecorded = graph.isPrepared(self)
         let (layout, stages) = layouts.withLock { layouts in isRecorded ? layouts.recorded : layouts.submitted }.laying(strokes)
         try graph.encode(

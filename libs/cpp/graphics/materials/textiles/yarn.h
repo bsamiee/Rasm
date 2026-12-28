@@ -82,7 +82,7 @@ typedef struct SUBJECT(color) material_dyeing {
     auto length() const -> float;
 
     MEANING("Pattern the stretches draw on yarns laid side by side, x along them or y where they run down") auto steps(const float pitch, const bool down = false, const float angle = 0.0F) const
-        -> Pattern_steps {
+        -> shading_pattern_steps {
         const float2 along(length(), 0.0F);
         const float2 beside(-step, pitch * float(metal::max(bundle, 1U)));
         return {down ? along.yx : along, down ? beside.yx : beside, angle};

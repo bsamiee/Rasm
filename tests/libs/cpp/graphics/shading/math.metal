@@ -53,8 +53,8 @@ typedef struct shading_figure_input {
 
 typedef struct shading_sample_input {
     packed_float2 point;
-    metal_sampling_code sampling;
-    metal_wrap_mode_code wrap;
+    shading_texture_filter sampling;
+    shading_texture_wrap wrap;
     int32_t reach;
 } shading_sample_input;
 
@@ -84,14 +84,14 @@ typedef struct shading_slab_input {
 } shading_slab_input;
 
 typedef struct shading_lamp_input {
-    lamp_emitter lamp;
-    fluorescence body;
+    shading_lamp lamp;
+    shading_fluorescence body;
     packed_float3 radiance;
 } shading_lamp_input;
 
 typedef struct shading_shown_input {
-    lamp_rendering light;
-    float bands[metal_spectral_bands];
+    shading_lamp_colors light;
+    float bands[shading_spectral_bands];
 } shading_shown_input;
 
 static_assert(sizeof(shading_figure_input) == 12 && alignof(shading_figure_input) == 4);
@@ -108,7 +108,7 @@ static_assert(sizeof(shading_lamp_input) == 116 && sizeof(shading_shown_input) =
 // --- [FIELDS]
 
 [[kernel]] void primitive_probe(device packed_float2* output [[buffer(0)]],
-    const device metal_field_instruction_parameters* instructions [[buffer(1)]],
+    const device field_instruction* instructions [[buffer(1)]],
     const device packed_float2* points [[buffer(2)]],
     uint index [[thread_position_in_grid]]) {
     const Shape_sample<float> drawn = shape_composed(instructions[index], points[index].x, points[index].y, {}, {});
@@ -118,15 +118,15 @@ static_assert(sizeof(shading_lamp_input) == 116 && sizeof(shading_shown_input) =
 [[kernel]] void csg_probe(
     device packed_float2* output [[buffer(0)]], const device packed_float4* fields [[buffer(1)]], const device float* amount [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const float4 field(fields[index]);
-    const bool alone = probe_case == metal_distance_field_code_inverted;
-    const metal_field_instruction_parameters step{.operation = metal_distance_field_code(probe_case), .first = packed_float4(amount[index], 0.0F, 0.0F, 0.0F)};
+    const bool alone = probe_case == shading_distance_field_inverted;
+    const field_instruction step{.operation = shading_distance_field(probe_case), .first = packed_float4(amount[index], 0.0F, 0.0F, 0.0F)};
     const Shape_sample<float> made = shape_composed(step, 0.0F, 0.0F, {alone ? field.x : field.z, alone ? field.y : field.w}, {field.x, field.y});
     output[index] = packed_float2(made.distance, made.width);
 }
 
 [[kernel]] void field_vm_probe(device packed_float3* output [[buffer(0)]],
     const device uchar* records [[buffer(1)]],
-    constant metal_field_program_parameters& program [[buffer(2)]],
+    constant field_program& program [[buffer(2)]],
     const device packed_float2* points [[buffer(3)]],
     uint index [[thread_position_in_grid]]) {
     const Shape_sample<float> drawn = Shape_program{records, program}(points[index].x, points[index].y);
@@ -152,7 +152,7 @@ struct Limb_picture {
 };
 
 [[kernel]] void traced_probe(device packed_float2* output [[buffer(0)]],
-    const device metal_field_instruction_parameters* steps [[buffer(1)]],
+    const device field_instruction* steps [[buffer(1)]],
     const device packed_float2* rows [[buffer(2)]],
     constant float& width [[buffer(3)]],
     uint index [[thread_position_in_grid]]) {
@@ -160,7 +160,7 @@ struct Limb_picture {
     const float2 row = float2(rows[index]) / float(limb.side);
     const Dual<2> x(row.x, float2(row.y, 0.0F));
     const Dual<2> y(0.0F, float2(0.0F, row.y));
-    const auto pictures = [&](const metal_field_instruction_parameters step, const Dual<2>& across, const Dual<2>& up) { return picture_distance(limb, step, across, up); };
+    const auto pictures = [&](const field_instruction step, const Dual<2>& across, const Dual<2>& up) { return picture_distance(limb, step, across, up); };
     const auto drawn = [&](const uint first, const uint last) {
         const auto held = fold(Steps<3U>(last - first), Shape_stack<Dual<2>, metal::make_integer_sequence<ushort, 2>>{}, [&](const uint step, const auto stack) {
             return stack.after(steps[first + step], x, y, pictures);
@@ -260,7 +260,7 @@ struct Limb_picture {
 }
 
 [[kernel]] void rotate_probe(
-    device packed_float4* output [[buffer(0)]], constant metal_packed_quaternion& turn [[buffer(1)]], const device packed_float4* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    device packed_float4* output [[buffer(0)]], constant packed_quaternion& turn [[buffer(1)]], const device packed_float4* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     output[index] = packed_float4(rotated(float4(turn), float4(points[index]).xyz), 0.0F);
 }
 
@@ -368,11 +368,11 @@ struct Limb_picture {
 // --- [MEDIA]
 
 [[kernel]] void phase_probe(device packed_float4* output [[buffer(0)]],
-    const device metal_medium_parameters* media [[buffer(1)]],
+    const device shading_medium_settings* media [[buffer(1)]],
     constant uint& samples [[buffer(2)]],
     constant float& depth [[buffer(3)]],
     uint index [[thread_position_in_grid]]) {
-    const metal_medium_parameters medium = media[index / samples];
+    const shading_medium_settings medium = media[index / samples];
     const auto phase = shading::phase_of(medium);
     const auto diffusion = shading::diffusion_of(shading::medium_of(medium), phase.asymmetry());
     const float cosine = metal::cospi((float(index % samples) + 0.5F) / float(samples));
@@ -404,14 +404,14 @@ struct Limb_picture {
 }
 
 [[kernel]] void lamp_scattering_probe(device float* output [[buffer(0)]],
-    constant metal_light& light [[buffer(1)]],
+    constant shading_light& light [[buffer(1)]],
     constant shading_segment_input& input [[buffer(2)]],
     constant uint& draws [[buffer(3)]],
     uint index [[thread_position_in_grid]]) {
     const shading::Medium medium{float3(0.0F), float3(input.extinction), float3(0.0F)};
     const auto open = [](const float3, const float3, const float) { return shading::Optical_depths{float3(0.0F), float3(0.0F), 1.0F, 1.0F}; };
     const Ray sight{float3(0.0F), float3(0.0F, 0.0F, 1.0F)};
-    const auto source = shading::in_scattering(shading::Light{light}, metal_phase_parameters{{0.0F, 0.0F}, {0.0F, 0.0F}, 0.0F}, 0U, sight, fibonacci_point(index, draws).square, open);
+    const auto source = shading::in_scattering(shading::Light{light}, shading_medium_phase{{0.0F, 0.0F}, {0.0F, 0.0F}, 0.0F}, 0U, sight, fibonacci_point(index, draws).square, open);
     const auto media = [&](const float, const float) { return medium; };
     const float2 draw(0.5F, (float(index) + 0.5F) / float(draws));
     output[index] = shading::transported({{0.0F, input.length}, {0.0F, 0.0F}}, {input.samples, 0U, 1.0F, 0.0F}, draw, media, source).radiance.x;
@@ -419,8 +419,8 @@ struct Limb_picture {
 
 // --- [OPTICS]
 
-[[kernel]] void spectral_probe(device packed_float4* output [[buffer(0)]], const device metal_refractive_index* curves [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const metal_refractive_index curve = curves[index];
+[[kernel]] void spectral_probe(device packed_float4* output [[buffer(0)]], const device shading_optical_index* curves [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const shading_optical_index curve = curves[index];
     const float middle = curve({float4(fraunhofer_wavelengths.y), 0.0F}).x;
     const auto ramp = [&](const float length) { return metal::saturate(0.75F + 5.0F * (middle - curve({float4(length), 0.0F}).x)); };
     output[index] = packed_float4([&]() -> float4 {
@@ -428,9 +428,9 @@ struct Limb_picture {
         case shading_spectral_case_indices:
             return curve({fraunhofer_wavelengths.zyxx, 0.0F});
         case shading_spectral_case_colored:
-            return dispersed(visible_light.count, [&](const float length) { return float4(0.25F, 0.5F, 0.75F, 1.0F) * ramp(length); });
+            return dispersed(shading_visible_light.count, [&](const float length) { return float4(0.25F, 0.5F, 0.75F, 1.0F) * ramp(length); });
         case shading_spectral_case_neutral:
-            return dispersed(visible_light.count, [&](const float length) { return float4(float3(ramp(length)), 1.0F); });
+            return dispersed(shading_visible_light.count, [&](const float length) { return float4(float3(ramp(length)), 1.0F); });
         }
     }());
 }
@@ -441,7 +441,7 @@ struct Limb_picture {
 }
 
 [[kernel]] void color_spectrum_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* colors [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    output[index] = packed_float4(observed(visible_light, illuminant_d65, Band_spectrum::reflecting(float4(colors[index]).xyz)).reflectance(), 1.0F);
+    output[index] = packed_float4(observed(shading_visible_light, illuminant_d65, Band_spectrum::reflecting(float4(colors[index]).xyz)).reflectance(), 1.0F);
 }
 
 [[kernel]] void pigment_mix_probe(device packed_float4* output [[buffer(0)]], const device shading_mix_input* mixes [[buffer(1)]], uint index [[thread_position_in_grid]]) {

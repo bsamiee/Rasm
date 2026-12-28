@@ -32,7 +32,7 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto dried_film = 1.0e-4F;
-constexpr Imaging_pyramid averages{.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture};
+constexpr imaging_pyramid averages{.reduction = imaging_pyramid_reduction_mean, .reading = imaging_pyramid_reading_picture};
 
 using data::outcomes::borrowed;
 using scheduling::any_size;
@@ -102,7 +102,7 @@ auto planes(scheduling_format format, std::uint32_t width, std::uint32_t height,
 auto drying_time(const imaging_paint_water& water, float depth) -> float { return water.drying * depth / dried_film; }
 
 auto scales(const Studio& studio, float depth, float seconds) -> std::uint32_t {
-    constexpr auto weight = 1000.0F * standard_gravity;
+    constexpr auto weight = 1000.0F * shading_standard_gravity;
     const auto& water = studio.medium.water;
     const auto time = std::min(seconds, drying_time(water, depth));
     const auto speed = weight * depth * depth / (3.0F * water.viscosity);
@@ -166,7 +166,7 @@ auto run(Plan& plan, const Studio& studio, const imaging_paint_water& water, con
 }
 
 auto hanging_film(const imaging_paint_water& water) -> float {
-    const auto pull = 1000.0F * standard_gravity * std::sin(water.tilt);
+    const auto pull = 1000.0F * shading_standard_gravity * std::sin(water.tilt);
     return pull > 0.0F && water.running > 0.0F ? std::cbrt(3.0F * water.viscosity * dried_film / water.drying * water.running / pull) : 0.0F;
 }
 
@@ -184,7 +184,7 @@ auto running(Plan& plan, const Studio& studio, const imaging_paint_water& water,
     const auto lane = std::max({water.running, 2.0F * pixel, breadth / most});
     const auto stride = std::max({lane / rows_across, pixel, length / most});
     const auto thick = std::max(water.run_depth, 1.0F) * hanging;
-    const auto speed = 1000.0F * standard_gravity * std::sin(water.tilt) * thick * thick / (3.0F * water.viscosity);
+    const auto speed = 1000.0F * shading_standard_gravity * std::sin(water.tilt) * thick * thick / (3.0F * water.viscosity);
     const imaging_paint_lanes lanes{
         .first = {std::min(along * width, 0.0F) + std::min(down * height, 0.0F), std::min(-down * width, 0.0F) + std::min(along * height, 0.0F)},
         .lane = lane,

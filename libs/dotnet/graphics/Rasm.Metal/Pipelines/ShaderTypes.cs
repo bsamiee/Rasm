@@ -55,47 +55,47 @@ public static partial class ShaderTypes {
     }
 
     extension(Gamut gamut) {
-        [Description("What its light is weighed by")] internal Light_weights Weights => new() { rgb = gamut.Luminance };
+        [Description("What its light is weighed by")] internal imaging_light_weights Weights => new() { rgb = gamut.Luminance };
     }
 
-    internal static Blending_mode_code Code(this BlendingMode item)
+    internal static shading_blend_mode Code(this BlendingMode item)
         => item.Map(
-            normal: Blending_mode_code.normal, multiply: Blending_mode_code.multiply, screen: Blending_mode_code.screen, overlay: Blending_mode_code.overlay,
-            darken: Blending_mode_code.darken, lighten: Blending_mode_code.lighten, colorDodge: Blending_mode_code.color_dodge, colorBurn: Blending_mode_code.color_burn,
-            hardLight: Blending_mode_code.hard_light, softLight: Blending_mode_code.soft_light, difference: Blending_mode_code.difference, exclusion: Blending_mode_code.exclusion,
-            hue: Blending_mode_code.hue, saturation: Blending_mode_code.saturation, color: Blending_mode_code.color, luminosity: Blending_mode_code.luminosity,
-            add: Blending_mode_code.add, subtract: Blending_mode_code.subtract, divide: Blending_mode_code.divide, linearLight: Blending_mode_code.linear_light,
-            dissolve: Blending_mode_code.dissolve, linearBurn: Blending_mode_code.linear_burn, darkerColor: Blending_mode_code.darker_color, lighterColor: Blending_mode_code.lighter_color,
-            vividLight: Blending_mode_code.vivid_light, pinLight: Blending_mode_code.pin_light, hardMix: Blending_mode_code.hard_mix);
+            normal: shading_blend_mode.normal, multiply: shading_blend_mode.multiply, screen: shading_blend_mode.screen, overlay: shading_blend_mode.overlay,
+            darken: shading_blend_mode.darken, lighten: shading_blend_mode.lighten, colorDodge: shading_blend_mode.color_dodge, colorBurn: shading_blend_mode.color_burn,
+            hardLight: shading_blend_mode.hard_light, softLight: shading_blend_mode.soft_light, difference: shading_blend_mode.difference, exclusion: shading_blend_mode.exclusion,
+            hue: shading_blend_mode.hue, saturation: shading_blend_mode.saturation, color: shading_blend_mode.color, luminosity: shading_blend_mode.luminosity,
+            add: shading_blend_mode.add, subtract: shading_blend_mode.subtract, divide: shading_blend_mode.divide, linearLight: shading_blend_mode.linear_light,
+            dissolve: shading_blend_mode.dissolve, linearBurn: shading_blend_mode.linear_burn, darkerColor: shading_blend_mode.darker_color, lighterColor: shading_blend_mode.lighter_color,
+            vividLight: shading_blend_mode.vivid_light, pinLight: shading_blend_mode.pin_light, hardMix: shading_blend_mode.hard_mix);
 
-    internal static Blending_parameters Parameters(this BlendingSpace space, BlendingMode mode)
+    internal static shading_blend_settings Parameters(this BlendingSpace space, BlendingMode mode)
         => space switch {
-            BlendingSpace.SceneLinear scene => new Blending_parameters { space = Blending_space_code.scene_linear, grey = scene.Grey },
-            BlendingSpace.Logarithmic log => new Blending_parameters { space = Blending_space_code.logarithmic, grey = log.Grey, latitude = log.Latitude },
-            BlendingSpace.Display => new Blending_parameters { space = Blending_space_code.display },
-            BlendingSpace.Signal => new Blending_parameters { space = Blending_space_code.signal },
+            BlendingSpace.SceneLinear scene => new shading_blend_settings { space = shading_blend_space.scene_linear, grey = scene.Grey },
+            BlendingSpace.Logarithmic log => new shading_blend_settings { space = shading_blend_space.logarithmic, grey = log.Grey, latitude = log.Latitude },
+            BlendingSpace.Display => new shading_blend_settings { space = shading_blend_space.display },
+            BlendingSpace.Signal => new shading_blend_settings { space = shading_blend_space.signal },
         } with { mode = mode.Code(), white = space.White, luminance = space.Working.Luminance };
 
-    internal static Channel_source_code Code(this ChannelSource item) => (Channel_source_code)item.Key;
+    internal static imaging_channel_source Code(this ChannelSource item) => (imaging_channel_source)item.Key;
 
-    internal static Hue_curve_kind_code Code(this HueCurveKind item)
-        => item.Map(hueHue: Hue_curve_kind_code.hue_hue, hueSat: Hue_curve_kind_code.hue_sat, hueLum: Hue_curve_kind_code.hue_lum,
-            lumSat: Hue_curve_kind_code.lum_sat, satSat: Hue_curve_kind_code.sat_sat, lumLum: Hue_curve_kind_code.lum_lum,
-            satLum: Hue_curve_kind_code.sat_lum, hueFx: Hue_curve_kind_code.hue_fx);
+    internal static imaging_hue_curve_kind Code(this HueCurveKind item)
+        => item.Map(hueHue: imaging_hue_curve_kind.hue_hue, hueSat: imaging_hue_curve_kind.hue_sat, hueLum: imaging_hue_curve_kind.hue_lum,
+            lumSat: imaging_hue_curve_kind.lum_sat, satSat: imaging_hue_curve_kind.sat_sat, lumLum: imaging_hue_curve_kind.lum_lum,
+            satLum: imaging_hue_curve_kind.sat_lum, hueFx: imaging_hue_curve_kind.hue_fx);
 
-    internal static metal_pixel_alpha Code(this PixelContent content)
+    internal static shading_color_alpha Code(this PixelContent content)
         => content switch {
-            PixelContent.Colors colors => colors.Alpha.Map(straight: metal_pixel_alpha.straight, associated: metal_pixel_alpha.premultiplied, opaque: metal_pixel_alpha.opaque),
-            PixelContent.Values => metal_pixel_alpha.opaque,
+            PixelContent.Colors colors => colors.Alpha.Map(straight: shading_color_alpha.straight, associated: shading_color_alpha.premultiplied, opaque: shading_color_alpha.opaque),
+            PixelContent.Values => shading_color_alpha.opaque,
         };
 
     // --- [RECORDS]
 
-    public static metal_iris_parameters Parameters(this Iris iris) => iris.Parameters(iris.Circumradius);
+    public static imaging_iris Parameters(this Iris iris) => iris.Parameters(iris.Circumradius);
 
-    public static Lens_pupil Parameters(this LensPupil pupil) => pupil.Parameters(pupil.Iris.Circumradius);
+    public static imaging_lens_pupil Parameters(this LensPupil pupil) => pupil.Parameters(pupil.Iris.Circumradius);
 
-    public static Lens_glass Parameters(this LensGlass glass) => glass.Parameters(new HashSeed(glass.Seed, 0u, 0u).Parameters());
+    public static imaging_lens_glass Parameters(this LensGlass glass) => glass.Parameters(new HashSeed(glass.Seed, 0u, 0u).Parameters());
 
     public static imaging_diffraction Parameters(this Diffraction star, PixelExtent frame, Gamut working) {
         imaging_diffraction stated = star.Parameters(star.Iris.Circumradius, new HashSeed(star.Glass.Seed, 0u, 0u).Parameters(), frame.ShortSide, working);
@@ -150,72 +150,72 @@ public static partial class ShaderTypes {
     // --- [MAPPINGS]
 
     [MapEnum(EnumMappingStrategy.ByValueCheckDefined)]
-    internal static partial Pixel_alpha_composition_mode_code Code(this AlphaComposition value);
+    internal static partial shading_blend_operator Code(this AlphaComposition value);
 
     [MapEnum(EnumMappingStrategy.ByName, IgnoreCase = true)]
-    internal static partial Lut_interpolation_code Code(this LutInterpolation value);
+    internal static partial imaging_lut_interpolation Code(this LutInterpolation value);
 
     [MapEnum(EnumMappingStrategy.ByName, IgnoreCase = true)]
     internal static partial viewport_tone Code(this SurfaceTone value);
 
-    public static partial metal_seed_parameters Parameters(this HashSeed source);
+    public static partial shading_random_seed Parameters(this HashSeed source);
 
     private static shading_camera_distortion Parameters(this LensDistortion lens)
         => new() { k1 = (float)lens.K1, k2 = (float)lens.K2, p1 = (float)lens.P1, p2 = (float)lens.P2, k3 = (float)lens.K3 };
 
-    internal static partial Affine_parameters Parameters(this ColorTransform.Affine source);
+    internal static partial imaging_affine Parameters(this ColorTransform.Affine source);
 
-    internal static Range_parameters Parameters(this ColorTransform.Range range) {
+    internal static imaging_range Parameters(this ColorTransform.Range range) {
         (float input, float output) = (range.Minimum || range.Maximum).IfNone(default((float, float)));
         float gain = (from bottom in range.Minimum
                       from top in range.Maximum
                       select top.In == bottom.In ? 0f : (top.Out - bottom.Out) / (top.In - bottom.In)).IfNone(1f);
         float low = range.Minimum.Map(static bound => bound.Out).IfNone(float.NegativeInfinity);
         float high = range.Maximum.Map(static bound => bound.Out).IfNone(float.PositiveInfinity);
-        return new Range_parameters {
+        return new imaging_range {
             gain = gain, offset = output - input * gain, low = range.Clamps ? float.MinNumber(low, high) : float.NegativeInfinity,
             high = range.Clamps ? float.MaxNumber(low, high) : float.PositiveInfinity,
         };
     }
 
-    internal static partial Primary_parameters Parameters(this ColorTransform.Primary source, Vector3 luminance);
+    internal static partial imaging_primary Parameters(this ColorTransform.Primary source, Vector3 luminance);
 
-    internal static partial Tone_curve_segmented_parameters Parameters(this ToneCurveShape.Segmented source, Tone_curve_parameters tone_curve);
+    internal static partial imaging_tone_curve_segmented Parameters(this ToneCurveShape.Segmented source, imaging_tone_curve tone_curve);
 
-    internal static partial Haze Parameters(this HazeRemoval source, Vector3 air);
+    internal static partial imaging_haze Parameters(this HazeRemoval source, Vector3 air);
 
-    internal static partial Tone_equalization Parameters(this ToneEqualization source, float darkest, float range);
+    internal static partial imaging_tone_equalization Parameters(this ToneEqualization source, float darkest, float range);
 
-    internal static partial Adaptive_sharpen_parameters Parameters(this ImageFilter.AdaptiveSharpen source, Light_weights light);
+    internal static partial imaging_adaptive_sharpen Parameters(this ImageFilter.AdaptiveSharpen source, imaging_light_weights light);
 
-    internal static partial Defect_search Parameters(this ImageFilter.Defects source, Light_weights light);
+    internal static partial imaging_defect_search Parameters(this ImageFilter.Defects source, imaging_light_weights light);
 
-    [MapProperty(nameof(ImageFilter.FringeRemoval.HueWidth), nameof(Fringe_removal.width))]
-    internal static partial Fringe_removal Parameters(this ImageFilter.FringeRemoval source, Light_weights light);
+    [MapProperty(nameof(ImageFilter.FringeRemoval.HueWidth), nameof(imaging_fringe_removal.width))]
+    internal static partial imaging_fringe_removal Parameters(this ImageFilter.FringeRemoval source, imaging_light_weights light);
 
-    internal static metal_distribution_parameters Parameters(this Distribution source, Func<Picture, metal_table_texture> bind)
+    internal static shading_random_distribution Parameters(this Distribution source, Func<Picture, shading_texture_table> bind)
         => source switch {
-            Distribution.Fixed => new metal_distribution_parameters { law = metal_distribution_code.@fixed },
-            Distribution.Uniform => new metal_distribution_parameters { law = metal_distribution_code.uniform },
-            Distribution.Normal(var mean, var deviation) => new metal_distribution_parameters { law = metal_distribution_code.normal, location = mean, spread = deviation },
-            Distribution.LogNormal(var median, var width) => new metal_distribution_parameters { law = metal_distribution_code.log_normal, location = median, spread = width },
-            Distribution.Power { Exponent: var exponent } => new metal_distribution_parameters { law = metal_distribution_code.power, spread = exponent },
-            Distribution.Gamma(var shape, var scale) => new metal_distribution_parameters { law = metal_distribution_code.gamma, location = scale, spread = shape },
-            Distribution.Poisson { Mean: var mean } => new metal_distribution_parameters { law = metal_distribution_code.poisson, location = mean },
-            Distribution.MarshallPalmer(var rainfall, var unit) => new metal_distribution_parameters { law = metal_distribution_code.marshall_palmer, location = rainfall, spread = unit },
-            Distribution.Tabulated { Shares: var rows } => new metal_distribution_parameters {
-                law = metal_distribution_code.tabulated, table = bind(Picture.Table([.. rows.Map(static row => new Vector4(row, 0f, 0f))]).ThrowIfFail()),
+            Distribution.Fixed => new shading_random_distribution { law = shading_random_law.@fixed },
+            Distribution.Uniform => new shading_random_distribution { law = shading_random_law.uniform },
+            Distribution.Normal(var mean, var deviation) => new shading_random_distribution { law = shading_random_law.normal, location = mean, spread = deviation },
+            Distribution.LogNormal(var median, var width) => new shading_random_distribution { law = shading_random_law.log_normal, location = median, spread = width },
+            Distribution.Power { Exponent: var exponent } => new shading_random_distribution { law = shading_random_law.power, spread = exponent },
+            Distribution.Gamma(var shape, var scale) => new shading_random_distribution { law = shading_random_law.gamma, location = scale, spread = shape },
+            Distribution.Poisson { Mean: var mean } => new shading_random_distribution { law = shading_random_law.poisson, location = mean },
+            Distribution.MarshallPalmer(var rainfall, var unit) => new shading_random_distribution { law = shading_random_law.marshall_palmer, location = rainfall, spread = unit },
+            Distribution.Tabulated { Shares: var rows } => new shading_random_distribution {
+                law = shading_random_law.tabulated, table = bind(Picture.Table([.. rows.Map(static row => new Vector4(row, 0f, 0f))]).ThrowIfFail()),
             },
         } with { least = source.Least, most = (float)source.End };
 
-    private static partial metal_attitude_parameters Parameters(this Attitude source);
+    private static partial shading_scatter_attitude Parameters(this Attitude source);
 
-    internal static metal_scatter_parameters Parameters(this PointScatter source, Func<Picture, metal_table_texture> bind) {
+    internal static shading_scatter_settings Parameters(this PointScatter source, Func<Picture, shading_texture_table> bind) {
         Scatter places = source.Places;
         return new() {
             density = source.Density.Magnitude, size = source.Size.Magnitude, gain = source.Gain.Magnitude, attractor = source.Attractor.Magnitude,
             size_spread = places.Sizes.Parameters(bind), gain_spread = places.Lights.Parameters(bind),
-            sites = source.Sites.Map(bind).IfNone(default(metal_table_texture)), stream = source.Stream.Map(bind).IfNone(default(metal_table_texture)),
+            sites = source.Sites.Map(bind).IfNone(default(shading_texture_table)), stream = source.Stream.Map(bind).IfNone(default(shading_texture_table)),
             attitude = places.Attitude.Parameters(), ranks = new Vector4(places.SizeByRank, places.LightByRank, places.TintByRank, places.PhaseByRank),
             seed = source.Seed.Parameters(), variation = new Vector2(places.SizeVariation, places.BrightnessVariation), travel = source.Travel, fall = places.Fall,
             spacing = places.Spacing, separation = places.Separation.Map(static length => (float)length).IfNone(places.Evenness * places.Spacing), evenness = places.Evenness,
@@ -226,33 +226,33 @@ public static partial class ShaderTypes {
         };
     }
 
-    internal static metal_population_parameters Parameters(this PointPopulation source, Func<Picture, metal_table_texture> bind)
-        => source.Clusters.Fold(new metal_population_parameters { elements = source.Elements.Parameters(bind) },
+    internal static effect_population_scatter Parameters(this PointPopulation source, Func<Picture, shading_texture_table> bind)
+        => source.Clusters.Fold(new effect_population_scatter { elements = source.Elements.Parameters(bind) },
             (held, clusters) => held with { clusters = clusters.Places.Parameters(bind), cluster = clusters.Shape.Parameters() });
 
     [Description("A glitch with the fields its blocks follow, each read at the middle of a block in pixels")]
     internal static Fin<FieldChain> Followed(this ProceduralField.DamagedSignal source, PixelExtent extent) {
         ReadOnlyMemory<byte> record = MemoryMarshal.AsBytes<imaging_glitch>([new() { glitch = source.Parameters() }]).ToArray();
         return Populations.Followed(new FieldGraph { Extent = new Vector2(extent.Width, extent.Height), Time = (float)source.Blocks.Time }, source.Blocks,
-            Field.Offset(static (ref Glitch held) => ref held.blocks)).Lowered(record);
+            Field.Offset(static (ref imaging_glitch_settings held) => ref held.blocks)).Lowered(record);
     }
 
-    private static Glitch Parameters(this ProceduralField.DamagedSignal source)
+    private static imaging_glitch_settings Parameters(this ProceduralField.DamagedSignal source)
         => source.Settings switch {
             var stated => new() {
                 blocks = source.Blocks.Parameters(static _ => default), shift = new Vector2(stated.BlockShift.Share, stated.BlockLift.Share), freeze = stated.Freeze,
                 heading = Turned(Vector2.UnitX, stated.Heading), split = Turned(new Vector2(-(float)stated.Split, 0f), -stated.SplitDirection), lean = new Vector3(stated.RedSplit, 0f, -stated.BlueSplit), follow = Vector3.One,
-                light = new Light_weights { rgb = stated.Matrix.Luminance }, aspect = (float)stated.Aspect, snap = stated.Snap.Share, band = (float)stated.TearPeriod, tear = stated.Tear.Share, drift = stated.Drift.Share,
+                light = new imaging_light_weights { rgb = stated.Matrix.Luminance }, aspect = (float)stated.Aspect, snap = stated.Snap.Share, band = (float)stated.TearPeriod, tear = stated.Tear.Share, drift = stated.Drift.Share,
                 torn = stated.Torn, ragged = (float)stated.Ragged, strip = (float)stated.Strip, evenness = stated.Evenness, joint = stated.Joint.Share, jitter = stated.SplitJitter, smear = stated.Slide,
                 luma = stated.LumaCorruption, chroma = stated.ChromaCorruption, stops = stated.CorruptionStops, wraps = stated.Wraps, fall = stated.Fall, grain = stated.Grain,
                 layout = stated.Divided.IsSome ? imaging_glitch_layout.nested : imaging_glitch_layout.scattered, divided = stated.Divided.IfNone(0f), speeds = new Vector2(0.1f, 1f) * stated.Waking.Share,
-                motion = source.Motion.Map(static motion => motion.Field).IfNone(default(motion_field)), carried = (float)stated.Carried.TotalSeconds * source.Motion.Map(static motion => motion.Pace).IfNone(0f), wrap = stated.Wrap,
+                motion = source.Motion.Map(static motion => motion.Field).IfNone(default(shading_motion_field)), carried = (float)stated.Carried.TotalSeconds * source.Motion.Map(static motion => motion.Pace).IfNone(0f), wrap = stated.Wrap,
             },
         };
 
     private static Vector2 Turned(Vector2 way, Angle turn) => Vector2.TransformNormal(way, Matrix3x2.CreateRotation((float)turn.Radians));
 
-    internal static population_style Parameters(this ShapeStyle source, HashSeed seed, float band)
+    internal static effect_population_style Parameters(this ShapeStyle source, HashSeed seed, float band)
         => new() {
             edge = source.EdgeNoise.At(0d, seed), band = band, outline_offset = source.OutlineOffset.Share, outline_width = source.OutlineWidth.Share,
             roughness = source.Roughness.Share, inverted = source.Inverted.Flag,
@@ -266,10 +266,10 @@ public static partial class ShaderTypes {
 
     // --- [FILM]
 
-    internal static metal_working_gamut Parameters(this Gamut gamut)
+    internal static shading_color_gamut Parameters(this Gamut gamut)
         => new() { to_xyz = gamut.ToXyz.Packed(), from_xyz = Matrix4x4.Invert(gamut.ToXyz, out Matrix4x4 back) ? back.Packed() : default };
 
-    internal static metal_grid_origin Parameters(this Point origin) => new() { x = uint.CreateSaturating(origin.X), y = uint.CreateSaturating(origin.Y) };
+    internal static shading_kernel_origin Parameters(this Point origin) => new() { x = uint.CreateSaturating(origin.X), y = uint.CreateSaturating(origin.Y) };
 
     [UserMapping]
     private static float Micrometers(UnitsNet.Length value) => (float)value.Micrometers;

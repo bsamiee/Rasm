@@ -43,8 +43,8 @@ TEST_CASE("Distances reach a disc's edge through the nearest tile seam, inside a
             .first = 0b0010U,
             .second = 0b0010U,
             .complement = 1U,
-            .across = metal_wrap_mode_code_periodic,
-            .down = metal_wrap_mode_code_periodic,
+            .across = shading_texture_wrap_periodic,
+            .down = shading_texture_wrap_periodic,
             .texel_size = {static_cast<float>(across), static_cast<float>(pitch)},
             .antialiased = 1U
         },

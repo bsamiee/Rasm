@@ -73,7 +73,7 @@ struct Particle_flight {
 };
 
 struct Particle_company {
-    neighbor_grid grid;
+    simulation_neighbor_grid grid;
     const device uint* starts;
     const device uint2* placed;
     const device simulation_particle* particles;
@@ -225,7 +225,7 @@ typedef struct SUBJECT(motion) simulation_particle_collision {
     packed_float3 center PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Middle of a body in their way at the end of the step, beside the sides of the box and what stands in the fluid");
     packed_float3 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Half the size of that body. All zeros for none");
     float radius PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Rounding of it. Half the extent on every axis gives a ball, and on two a pillar");
-    metal_packed_quaternion turn PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rotation of it about its middle. All zeros leave it upright");
+    packed_quaternion turn PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rotation of it about its middle. All zeros leave it upright");
     packed_float3 velocity PARAMETER(parameter_unit_meter_per_second, -INFINITY, INFINITY, "Travel of it");
     FORCE
 #ifdef __METAL_VERSION__

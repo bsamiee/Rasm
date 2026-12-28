@@ -54,7 +54,7 @@ constexpr auto unreached = std::numeric_limits<float>::infinity();
 // --- [DRAWS]
 
 auto keyed(std::same_as<std::uint32_t> auto... words) -> std::uint32_t {
-    return std::ranges::fold_left(std::array{words...}, 0x9E3779B9U, [](std::uint32_t held, std::uint32_t word) static { return mixed_word(held ^ word); });
+    return std::ranges::fold_left(std::array{words...}, 0x9E3779B9U, [](std::uint32_t held, std::uint32_t word) static { return shading_mixed_word(held ^ word); });
 }
 
 auto drawn(std::same_as<std::uint32_t> auto... words) -> float { return std::ldexp(static_cast<float>(keyed(words...) >> 8U), -24); }
@@ -252,7 +252,7 @@ public:
           tips_(std::from_range, data::outcomes::borrowed(scene.tips, scene.tip_count)),
           targets_{data::outcomes::borrowed(scene.targets, scene.target_count)},
           asked_{asked},
-          field_{metal_seed_hashed(asked.seed)},
+          field_{shading_seed_hashed(asked.seed)},
           kept_{asked.persistence > 0.0F ? std::exp(-asked.step / asked.persistence) : 0.0F} {
         std::ranges::stable_sort(tips_, {}, &simulation_growth_tip::time);
     }
@@ -578,7 +578,7 @@ class Leader {
 
 public:
     Leader(const simulation_growth_scene& scene, const simulation_discharge_parameters& asked)
-        : ground_{scene, asked.step}, asked_{asked}, field_{metal_seed_hashed(asked.seed)} {
+        : ground_{scene, asked.step}, asked_{asked}, field_{shading_seed_hashed(asked.seed)} {
         targets_.assign_range(data::outcomes::borrowed(scene.targets, scene.target_count) | std::views::transform([&](packed_float3 target) { return ground_.within(target); }));
         passage_ = Passage{ground_, targets_};
         wanted_ = std::min<std::size_t>(asked_.strikes, targets_.size());

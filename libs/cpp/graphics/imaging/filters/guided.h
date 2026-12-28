@@ -27,8 +27,8 @@ enum : uint32_t {
     imaging_guided_constant_fitted MEANING("Turns the averages into lines over the guide")
 };
 
-typedef struct Guide_measure {
-    Light_weights light;
+typedef struct imaging_guide_measure {
+    imaging_light_weights light;
     float color PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Weight of a step in color beside a step in light, 0 for light alone. Two colors of equal light part above it") USUAL(0.0F, 2.0F);
     float black PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light added before the guide is read in stops, so one tolerance serves shadow and light. 0 reads light as it is") USUAL(0.0F, 0.1F);
 
@@ -42,13 +42,13 @@ typedef struct Guide_measure {
         return present(seen) ? seen : float3(0.0F);
     }
 #endif
-} Guide_measure;
+} imaging_guide_measure;
 
-typedef struct Imaging_guided {
-    Guide_measure guide;
+typedef struct imaging_guided {
+    imaging_guide_measure guide;
     float tolerance PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Variance of the guide below which it counts as flat") USUAL(4.0e-4F, 0.09F);
     float radius PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Half width of the window, in whole texels of the reduced picture, or for a view in the units of its place") USUAL(1.0F, 32.0F);
-} Imaging_guided;
+} imaging_guided;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_guided_role : uint32_t {
     imaging_guided_role_picture,
@@ -58,20 +58,20 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_guided_role : u
 } imaging_guided_role;
 
 typedef struct SUBJECT(quality) imaging_guided_filter {
-    Guide_measure guide;
+    imaging_guide_measure guide;
     float tolerance PARAMETER(parameter_unit_one, 0x1p-63F, 0x1p63F, "Step of the guide that counts as an edge") USUAL(0.02F, 0.3F);
     uint32_t radius PARAMETER(parameter_unit_pixel, 1U, 16384U, "Half width of the window") USUAL(4U, 64U);
     uint32_t reduction PARAMETER(parameter_unit_pixel, 0U, 16384U, "Pixels along a side of one texel of the averages, 0 to follow the radius") USUAL(0U, 8U);
     uint32_t scalar MEANING("1 to average the red channel alone");
 } imaging_guided_filter;
 
-static_assert(sizeof(Guide_measure) == 20U && alignof(Guide_measure) == 4U);
-static_assert(sizeof(Imaging_guided) == 28U && alignof(Imaging_guided) == 4U);
+static_assert(sizeof(imaging_guide_measure) == 20U && alignof(imaging_guide_measure) == 4U);
+static_assert(sizeof(imaging_guided) == 28U && alignof(imaging_guided) == 4U);
 static_assert(sizeof(imaging_guided_filter) == 36U && alignof(imaging_guided_filter) == 4U);
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET Guide_measure imaging_light_and_color = {.light = {.rgb = {0.212639006F, 0.715168679F, 0.0721923154F}}, .color = 1.0F, .black = 0.0F};
+PRESET imaging_guide_measure imaging_light_and_color = {.light = {.rgb = {0.212639006F, 0.715168679F, 0.0721923154F}}, .color = 1.0F, .black = 0.0F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -130,7 +130,7 @@ static inline auto color_at(const metal::float4x4 line, const float3 guide) -> f
 }
 
 template <typename Tap>
-[[gnu::always_inline]] static inline auto viewed(const float4 center, const Imaging_guided record, const Tap tap) -> float4 {
+[[gnu::always_inline]] static inline auto viewed(const float4 center, const imaging_guided record, const Tap tap) -> float4 {
     constexpr uint taps = 8U;
     const float3 guide = record.guide(center);
     const Moments sum = fold(Steps<taps>(), Moments::of(center, guide, 1.0F), [&](const uint index, const Moments held) {

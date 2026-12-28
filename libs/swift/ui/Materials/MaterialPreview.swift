@@ -63,7 +63,7 @@ public struct MaterialPreview: View {
         let lighting: UInt64?
         let form: Form
         let framing: MaterialViewport.Framing
-        let focus: Lens_focus
+        let focus: imaging_lens_focus
         let meters: Float?
         let width: Int
         let height: Int
@@ -82,22 +82,22 @@ public struct MaterialPreview: View {
     private let form: Form
     private let views: [material_view]
     private let meters: Float?
-    private let focus: Lens_focus
+    private let focus: imaging_lens_focus
     private let studio: Studio?
     private let quality: MaterialViewport.Quality
 
     public init(
-        _ program: MaterialProgram, as form: Form = .tile, spanning meters: Float? = nil, seen views: [material_view] = [.face], through focus: Lens_focus = Lens_focus(),
+        _ program: MaterialProgram, as form: Form = .tile, spanning meters: Float? = nil, seen views: [material_view] = [.face], through focus: imaging_lens_focus = imaging_lens_focus(),
         by studio: Studio? = nil, quality: MaterialViewport.Quality = MaterialViewport.Quality()
     ) { self.init(.program(program), as: form, spanning: meters, seen: views, through: focus, by: studio, quality: quality) }
 
     public init(
-        _ design: MaterialDesign, as form: Form = .tile, spanning meters: Float? = nil, seen views: [material_view] = [.face], through focus: Lens_focus = Lens_focus(),
+        _ design: MaterialDesign, as form: Form = .tile, spanning meters: Float? = nil, seen views: [material_view] = [.face], through focus: imaging_lens_focus = imaging_lens_focus(),
         by studio: Studio? = nil, quality: MaterialViewport.Quality = MaterialViewport.Quality()
     ) { self.init(.design(design), as: form, spanning: meters, seen: views, through: focus, by: studio, quality: quality) }
 
     private init(
-        _ subject: Subject, as form: Form, spanning meters: Float?, seen views: [material_view], through focus: Lens_focus, by studio: Studio?, quality: MaterialViewport.Quality
+        _ subject: Subject, as form: Form, spanning meters: Float?, seen views: [material_view], through focus: imaging_lens_focus, by studio: Studio?, quality: MaterialViewport.Quality
     ) {
         (self.subject, self.form, self.views, self.meters, self.focus, self.studio, self.quality) = (subject, form, views, meters, focus, studio, quality)
     }
@@ -181,7 +181,7 @@ public struct MaterialPreview: View {
 
     private func surface(_ picture: MaterialViewport.Picture) -> some View {
         let program: MetalSurfaceProgram<MaterialViewport.Picture> = .passes(on: .sharedRunLoop()) { frame, drawing throws(RenderingError) in
-            let color = ImagePresentation.ColorMapping(from: metal_pixel_encoding(space: .extendedLinearSRGB), to: metal_pixel_encoding(space: drawing.frame.context.destination))
+            let color = ImagePresentation.ColorMapping(from: shading_color_pixel(space: .extendedLinearSRGB), to: shading_color_pixel(space: drawing.frame.context.destination))
             return try ImagePresentation(blend: .disabled).passes(drawing.state.texture, into: frame.target, color: color)
         }
         return MetalSurface(MetalSurfaceContent(state: picture, program: program, cadence: .demand, device: picture.texture.device)).fallback { status in

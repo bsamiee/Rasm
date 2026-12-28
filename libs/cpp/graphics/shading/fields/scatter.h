@@ -19,22 +19,22 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum {
-    metal_scatter_levels = 16,
-    metal_scatter_layers = 16,
-    metal_scatter_strata = (metal_scatter_levels + 1) * metal_scatter_layers,
-    metal_scatter_cells = 64,
-    metal_scatter_visits = 256,
-    metal_scatter_crowd = 8
+    shading_scatter_levels = 16,
+    shading_scatter_layers = 16,
+    shading_scatter_strata = (shading_scatter_levels + 1) * shading_scatter_layers,
+    shading_scatter_cells = 64,
+    shading_scatter_visits = 256,
+    shading_scatter_crowd = 8
 };
 
-typedef struct SUBJECT(pattern) metal_attitude_parameters {
+typedef struct SUBJECT(pattern) shading_scatter_attitude {
     packed_float3 turn PARAMETER(parameter_unit_radian, -__FLT_MAX__, __FLT_MAX__, "Heading in the plane, tilt out of it and spin about the element's own axis") USUAL(-3.1415927F, 3.1415927F)
         LANES("heading", "tilt", "spin");
     packed_float3 spread PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Farthest an element departs from each angle to either side") LANES("heading", "tilt", "spin");
     packed_float3 rate PARAMETER(parameter_unit_radian_per_second, 0.0F, __FLT_MAX__, "Fastest tumble about each axis") LANES("heading", "tilt", "spin");
-} metal_attitude_parameters;
+} shading_scatter_attitude;
 
-typedef struct SUBJECT(pattern) metal_scatter_parameters {
+typedef struct SUBJECT(pattern) shading_scatter_settings {
     float density PARAMETER(parameter_unit_one,
         0.0F,
         1.0F,
@@ -42,13 +42,13 @@ typedef struct SUBJECT(pattern) metal_scatter_parameters {
     float size PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Radius a draw of 1 takes");
     float gain PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light or weight a draw of 1 takes") USUAL(0.0F, 4.0F);
     float attractor PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Follows the field from 0 to 1 that pulls elements up its slope, 0 for none");
-    metal_distribution_parameters size_spread MEANING("Law of radii");
-    metal_distribution_parameters gain_spread MEANING("Law of light or weight");
-    metal_table_texture sites MEANING("Periodic tile of relaxed offsets and ranks in place of hashed ones");
-    metal_table_texture stream MEANING("Directions elements align to, over the frame");
-    metal_attitude_parameters attitude;
+    shading_random_distribution size_spread MEANING("Law of radii");
+    shading_random_distribution gain_spread MEANING("Law of light or weight");
+    shading_texture_table sites MEANING("Periodic tile of relaxed offsets and ranks in place of hashed ones");
+    shading_texture_table stream MEANING("Directions elements align to, over the frame");
+    shading_scatter_attitude attitude;
     packed_float4 ranks PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Correlation of size, gain, tint and phase with rank. Wider cells hold the rarer ranks") LANES("size", "gain", "tint", "phase");
-    metal_seed_parameters seed;
+    shading_random_seed seed;
     packed_float2 variation PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Farthest an element departs in radius and in gain, whatever its rank") USUAL(0.0F, 4.0F) LANES("size", "gain");
     packed_float2 travel PARAMETER(parameter_unit_drawing, -__FLT_MAX__, __FLT_MAX__, "Distance the field has moved");
     packed_float2 fall PARAMETER(parameter_unit_drawing, -__FLT_MAX__, __FLT_MAX__, "Distance a constant acceleration carries an element over its life");
@@ -68,10 +68,10 @@ typedef struct SUBJECT(pattern) metal_scatter_parameters {
     float zoom PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Levels the view has flown past");
     float parallax PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Doublings of travel from one level to the next");
     float recession PARAMETER(parameter_unit_one, 1.0F, __FLT_MAX__, "Distance of each layer over the one before it");
-    uint32_t levels PARAMETER(parameter_unit_one, 0, metal_scatter_levels, "Levels of cells, each twice as wide as the level before it and holding a quarter of its elements");
-    uint32_t layers PARAMETER(parameter_unit_one, 0, metal_scatter_layers, "Copies of the field in depth, each farther, smaller and slower");
+    uint32_t levels PARAMETER(parameter_unit_one, 0, shading_scatter_levels, "Levels of cells, each twice as wide as the level before it and holding a quarter of its elements");
+    uint32_t layers PARAMETER(parameter_unit_one, 0, shading_scatter_layers, "Copies of the field in depth, each farther, smaller and slower");
     uint32_t flying MEANING("Levels wrap as the view flies past them");
-} metal_scatter_parameters;
+} shading_scatter_settings;
 
 typedef enum __attribute__((enum_extensibility(closed))) field_scatter_reading : uint32_t {
     field_scatter_reading_covered MEANING("Share of the pixel elements cover, each as far as its gain, then the gain, draw and age of the one on top"),
@@ -79,7 +79,7 @@ typedef enum __attribute__((enum_extensibility(closed))) field_scatter_reading :
 } field_scatter_reading;
 
 typedef struct SUBJECT(pattern) field_scatter {
-    metal_scatter_parameters elements MEANING("Elements over the plane of its place, in the lengths of its basis. Its time is added to that of the field");
+    shading_scatter_settings elements MEANING("Elements over the plane of its place, in the lengths of its basis. Its time is added to that of the field");
     field_placement place SUBJECT(pattern);
     uint32_t clock FIELD("Field whose seconds the elements live by, counted from 1, 0 for the time of the picture");
     packed_float2 drift PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Length the elements travel a second") LANES("across", "up") SUBJECT(motion);
@@ -91,8 +91,8 @@ typedef struct SUBJECT(pattern) field_scatter {
 #endif
 } field_scatter;
 
-static_assert(sizeof(metal_attitude_parameters) == 36U && alignof(metal_attitude_parameters) == 4U);
-static_assert(sizeof(metal_scatter_parameters) == 256U && alignof(metal_scatter_parameters) == 8U);
+static_assert(sizeof(shading_scatter_attitude) == 36U && alignof(shading_scatter_attitude) == 4U);
+static_assert(sizeof(shading_scatter_settings) == 256U && alignof(shading_scatter_settings) == 8U);
 static_assert(sizeof(field_scatter) == 304U && alignof(field_scatter) == 8U && __builtin_offsetof(field_scatter, clock) == 284U);
 
 #ifdef __METAL_VERSION__
@@ -134,9 +134,9 @@ struct Scatter_numbers {
 };
 
 struct Scatter_plain {
-    auto operator()(const metal_scatter_parameters& scatter, const float2) const -> Scatter_numbers { return {scatter.density, scatter.size, scatter.gain, scatter.attractor}; }
+    auto operator()(const shading_scatter_settings& scatter, const float2) const -> Scatter_numbers { return {scatter.density, scatter.size, scatter.gain, scatter.attractor}; }
 
-    auto operator()(const metal_table_texture, const float2) const -> float2 { return float2(0.0F); }
+    auto operator()(const shading_texture_table, const float2) const -> float2 { return float2(0.0F); }
 };
 
 struct Facing {
@@ -186,7 +186,7 @@ struct Scatter {
         uint count;
 
         auto cell(const uint index) const -> int2 {
-            const int2 step = cell_at(index, uint2(width, metal_scatter_cells));
+            const int2 step = cell_at(index, uint2(width, shading_scatter_cells));
             const int column = window.low.x + step.y;
             const float low = metal::ceil(metal::nextafter(metal::fma(float(column) - target.x, slope, target.y) - across, -INFINITY));
             const int2 found(column, metal::max(window.low.y, int(metal::max(low, float(window.low.y)))) + step.x);
@@ -194,7 +194,7 @@ struct Scatter {
         }
     };
 
-    metal_scatter_parameters settings;
+    shading_scatter_settings settings;
     Distribution size;
     Distribution gain;
     float jitter;
@@ -202,7 +202,7 @@ struct Scatter {
     Cohort cohort;
     int2 period MEANING("Cells of the finest level after which its places repeat, 0 for never") = int2(0);
 
-    [[gnu::always_inline]] Scatter(const metal_scatter_parameters given)
+    [[gnu::always_inline]] Scatter(const shading_scatter_settings given)
         : settings(given),
           size(given.size_spread),
           gain(given.gain_spread),
@@ -220,9 +220,9 @@ struct Scatter {
 
     // --- [LATTICES]
 
-    auto levels() const -> uint { return metal::min(settings.levels, uint(metal_scatter_levels)); }
+    auto levels() const -> uint { return metal::min(settings.levels, uint(shading_scatter_levels)); }
 
-    auto layers() const -> int { return int(metal::min(metal::max(settings.layers, 1U), uint(metal_scatter_layers))); }
+    auto layers() const -> int { return int(metal::min(metal::max(settings.layers, 1U), uint(shading_scatter_layers))); }
 
     auto phase() const -> float { return settings.flying != 0U ? metal::fract(settings.zoom) : 0.0F; }
 
@@ -264,7 +264,7 @@ struct Scatter {
         const float age = turn - cycle;
         const uint4 words = hashed(int4(key, as_type<int>(cohort.index + uint(int(cycle)))), field);
         const float4 draws = unit_draws(words);
-        const auto stored = [&] { return texel(settings.sites, key.xy, metal_wrap_mode_code_periodic, metal_wrap_mode_code_periodic).xyz; };
+        const auto stored = [&] { return texel(settings.sites, key.xy, shading_texture_wrap_periodic, shading_texture_wrap_periodic).xyz; };
         const auto hashed_site = [&] { return float3(jitter * (draws.xy - 0.5F), even_rank(draws.z, key, field, settings.evenness)); };
         const float3 offset = metal::is_null_texture(settings.sites) ? hashed_site() : stored();
         const float2 raw = metal::fma(float2(level.cell), float2(cell) + 0.5F + offset.xy, level.origin);
@@ -311,7 +311,7 @@ struct Scatter {
 
     template <typename Read>
     [[gnu::always_inline]] auto attitude(const Scatter_element element, const Read read) const -> float4 {
-        const metal_attitude_parameters held = settings.attitude;
+        const shading_scatter_attitude held = settings.attitude;
         const float3 draw = unit_draws(element.key, 0U, 1U).xyz;
         const float3 pace = unit_draws(element.key, 0U, 2U).xyz;
         const float2 still = float3(held.turn).yz + (2.0F * draw.yz - 1.0F) * float3(held.spread).yz;
@@ -378,8 +378,8 @@ struct Scatter {
         const bool major_x = !swept || metal::abs(axis.x) > metal::abs(axis.y);
         const float2 major = major_x ? axis : axis.yx;
         const float across = swept ? (width / level.cell + margin * (metal::abs(axis.x) + metal::abs(axis.y))) / metal::abs(major.x) : INFINITY;
-        const auto cells = Cell_window<2>::between(major_x ? first : first.yx, major_x ? last : last.yx, metal_scatter_cells);
-        const uint wide = metal::min(cells.extent.y, Steps<metal_scatter_cells>(2.0F * across + 2.0F).count);
+        const auto cells = Cell_window<2>::between(major_x ? first : first.yx, major_x ? last : last.yx, shading_scatter_cells);
+        const uint wide = metal::min(cells.extent.y, Steps<shading_scatter_cells>(2.0F * across + 2.0F).count);
         return {level, cells, major_x ? point : point.yx, swept ? major.y / major.x : 0.0F, across, major_x, wide, level.share > 0.0F ? cells.extent.x * wide : 0U};
     }
 
@@ -396,7 +396,7 @@ struct Scatter {
         return found.share > 0.0F ? paint(held, found, at - found.site, plan.lattice) : held;
     }
 
-    template <uint Most = metal_scatter_visits, typename T, typename Reach, typename Read, typename Paint>
+    template <uint Most = shading_scatter_visits, typename T, typename Reach, typename Read, typename Paint>
     [[gnu::always_inline]] auto fold(const float2 at, const Reach reach, const float finest, const Read read, const T initial, const Paint paint, const float area = 0.0F) const -> T {
         const auto opened = [&](const uint stratum) __attribute__((always_inline)) {
             const Scatter_lattice whole = lattice(start() + int(stratum));
@@ -410,7 +410,7 @@ struct Scatter {
     template <typename T, typename Average>
     [[gnu::always_inline]] auto averaged(const float area, const T initial, const Average average) const -> T {
         const float finest = metal::ldexp(settings.spacing, start()) * recession(layers() - 1);
-        return ::fold(Steps<metal_scatter_strata>(area > float(metal_scatter_crowd) * finest * finest ? strata() : 0U), initial, [&](const uint stratum, const T held) __attribute__((always_inline)) {
+        return ::fold(Steps<shading_scatter_strata>(area > float(shading_scatter_crowd) * finest * finest ? strata() : 0U), initial, [&](const uint stratum, const T held) __attribute__((always_inline)) {
             const Scatter_lattice level = lattice(start() + int(stratum));
             const float unseen = level.share * (1.0F - resolved(level, area));
             return unseen > 0.0F ? average(held, level, unseen * present(settings.density) / (level.cell * level.cell)) : held;
@@ -444,7 +444,7 @@ private:
         return metal::abs(correlation) >= 1.0F ? value(correlated(tail, tail, correlation)) : tail_mean(float2(0.0F, 1.0F), [&](const float own) { return value(correlated(tail, own, correlation)); });
     }
 
-    auto resolved(const Scatter_lattice level, const float area) const -> float { return metal::saturate(2.0F - area / (float(metal_scatter_crowd) * level.cell * level.cell)); }
+    auto resolved(const Scatter_lattice level, const float area) const -> float { return metal::saturate(2.0F - area / (float(shading_scatter_crowd) * level.cell * level.cell)); }
 
     auto tails(const float depth) const -> float2 {
         const float rarest = metal::exp2(-2.0F * float(metal::max(settings.levels, 1U)));
@@ -488,14 +488,14 @@ template <typename Read>
     };
 
     const Field_site laid = place(read.placed(read.timed(at, clock), place.basis));
-    const float widest = elements.spacing * metal::exp2(float(metal::max(metal::min(elements.levels, uint(metal_scatter_levels)), 1U) - 1U));
+    const float widest = elements.spacing * metal::exp2(float(metal::max(metal::min(elements.levels, uint(shading_scatter_levels)), 1U) - 1U));
     const Lattice_repeat repeat = Lattice_repeat::fitted(laid.period().xy, float2(widest));
     const float2 stretch = widest / repeat.pitch;
     const metal::float2x2 steps(laid.dx.xy * stretch, laid.dy.xy * stretch);
     const float2 here = laid.point.xy * stretch;
     const float pixel = metal::max(metal::length(steps[0]), metal::length(steps[1]));
-    const metal_scatter_parameters moved =
-        with<&metal_scatter_parameters::time, &metal_scatter_parameters::travel>(elements, elements.time + laid.time, packed_float2(float2(elements.travel) + laid.time * float2(drift) * stretch));
+    const shading_scatter_settings moved =
+        with<&shading_scatter_settings::time, &shading_scatter_settings::travel>(elements, elements.time + laid.time, packed_float2(float2(elements.travel) + laid.time * float2(drift) * stretch));
     const Scatter drawn = with<&Scatter::period>(Scatter(moved), int2(repeat.count * (widest / elements.spacing)));
     const auto reach = [=](const float size, const float, const Scatter_lattice) { return size + M_SQRT1_2_F * pixel; };
     const auto rimmed = [&](const Scatter_element element, const float2 offset) {
@@ -514,7 +514,7 @@ template <typename Read>
     };
     const float area = reading == field_scatter_reading_covered ? pixel * pixel : 0.0F;
     const Topmost beneath = drawn.averaged(area, Topmost{Scatter_element{}, Dual<2>(1.0F)}, averaged);
-    const Topmost found = drawn.fold<3U * metal_scatter_visits>(
+    const Topmost found = drawn.fold<3U * shading_scatter_visits>(
         here,
         reach,
         0.0F,

@@ -1,5 +1,5 @@
 {
-    "Print_proof": {
+    "imaging_print_proof": {
         "offset": {
             "source": "Usual angles, black at 45 degrees and the strong inks 30 apart. Ink limit estimated",
             "process": { "separation": { "base": "uncorrected", "ink_limit": 3.2, "gain_compensation": 1.0, "trap": 5e-5 }, "stock": "coated" },
@@ -193,7 +193,7 @@
             "head": { "marks": "inkjet", "errors": "droplets", "sizes": 3 }
         }
     },
-    "Print_press": {
+    "imaging_print_press": {
         "offset": {
             "source": "Misregistration puts two colors 0.05 mm apart in the mean and 4 % of sheets past 0.10 mm, the aim and the limit of a printer working to ISO 12647-2, typos.cz QM-005-2019. The rest estimated",
             "film": 1e-6,
@@ -403,8 +403,8 @@
             "splatter": { "shape": "spot", "spacing": 0.000169, "clear": 0.08, "burst": 0.006, "size": 3e-5, "size_spread": 0.94, "roughness": 0.2 }
         }
     },
-    "Print_separation": { "uncorrected": { "source": "Estimated", "ink_limit": 1.0, "economy": 0.0001 } },
-    "Plate_setter": {
+    "imaging_print_separation": { "uncorrected": { "source": "Estimated", "ink_limit": 1.0, "economy": 0.0001 } },
+    "imaging_plate_setter": {
         "sheetfed": { "title": "Sheet-fed", "source": "2400 dots an inch as commonly stated, marks drawn in lines of a quarter point. The rest chosen", "resolution": 2400.0, "margin": 0.015, "marks": { "distance": 0.003, "length": 0.005, "width": 8.8e-5, "target": 0.003, "wedge": 0.005, "label": 0.004 } }
     }
 }

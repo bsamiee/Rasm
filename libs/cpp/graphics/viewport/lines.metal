@@ -316,7 +316,7 @@ static inline auto junction_of(const uint key, const uint last, const Held held_
         const uint held = held_in(at.row);
         return Probe{held == key || held == 0U ? at.row : (at.row + 1U) & last, held == key};
     };
-    const Probe met = fold(Steps<most_probes>(), Probe{mixed_word(key) & last, false}, probed, [](const Probe at) { return !at.found; });
+    const Probe met = fold(Steps<most_probes>(), Probe{shading_mixed_word(key) & last, false}, probed, [](const Probe at) { return !at.found; });
     return met.found ? met.row : uint(viewport_none);
 }
 

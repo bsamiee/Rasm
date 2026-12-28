@@ -68,7 +68,7 @@ auto rounded(const benchmark::State& state, bool diffuses) -> Work {
     constexpr auto level = 0.3125F;
     const auto colors = static_cast<std::uint32_t>(state.range(2));
     imaging_dither dither{
-        .rounding = {.max_code = 15.0F, .amount = 1.0F, .dither = {.frames = 1U, .doublings = 3U, .source = threshold_code_dispersed, .cell = 1.0F}},
+        .rounding = {.max_code = 15.0F, .amount = 1.0F, .dither = {.frames = 1U, .doublings = 3U, .source = imaging_threshold_dispersed, .cell = 1.0F}},
     };
     dither.errors = diffuses ? imaging_error_diffusion_floyd_steinberg : dither.errors;
     std::vector<Given> given{{.role = imaging_dither_role_scene, .content = evenly(Texel::of(level, level, level))}};

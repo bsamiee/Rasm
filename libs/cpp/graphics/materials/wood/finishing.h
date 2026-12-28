@@ -164,7 +164,7 @@ struct Weathered_wood {
     const Tooled_wood own = worked(held, taken);
     const Surface_state cut = own.marks.left(held);
     const float whole = metal::min(1.0F - fuzz, 1.0F - own.split.share.value);
-    const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::haze>(
+    const auto face = with<&shading_surface_properties::roughness, &shading_surface_properties::anisotropy, &shading_surface_properties::haze>(
         cut.surface, mixed_roughness(cut.surface.roughness, 1.0F, 1.0F - whole * (1.0F - dust)), cut.surface.anisotropy * whole, float4(cut.surface.haze.rgb, cut.surface.haze.a * whole));
     const Surface_state left = cut.with<&Surface_state::surface, &Surface_state::leveled>(face, held.leveled.field() - own.marks.crest);
     return own.split.share.value > 0.0F ? own.wood.split(own.split).in(left) : left;
@@ -241,7 +241,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
         const float brown = heated * heated * heated * heated;
         const Band_spectrum black = Pigment::from(float3(color)).absorption;
         const Surface_state toned = redyed(held, [&](const Band_spectrum own) { return mix(own * (1.0F + browning * brown), black, coal); });
-        const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::haze>(
+        const auto face = with<&shading_surface_properties::roughness, &shading_surface_properties::haze>(
             toned.surface, mixed_roughness(held.surface.roughness, roughness, coal), float4(held.surface.haze.rgb, held.surface.haze.a * (1.0F - coal)));
         const auto weakened = [&](const float share) { return max(held.hardness * (1.0F - weakening * share), wood_hardness.x); };
         const Dual<2> firm = saturate((weakened(coal) - wood_hardness.x) * (1.0F / wood_hardness.y));
@@ -307,7 +307,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
     const Band_spectrum sheltered = Pigment::from(float3(browned)).absorption;
     const Band_spectrum silver = mix(Pigment::from(float3(color)), Pigment::from(float3(mildew)), metal::saturate(aged.mildewed + open)).absorption;
     const Surface_state toned = redyed(held, [&](const Band_spectrum own) { return mix(mix(own, sheltered, brown), silver, metal::max(gray, open)); });
-    const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::haze>(
+    const auto face = with<&shading_surface_properties::roughness, &shading_surface_properties::haze>(
         toned.surface, mixed_roughness(held.surface.roughness, roughness, gray), float4(held.surface.haze.rgb, held.surface.haze.a * (1.0F - gray)));
     return aged.wood.split({aged.split.share, aged.split.slot.depth}).in(toned.with<&Surface_state::surface, &Surface_state::local_visibility>(face, held.local_visibility * aged.split.slot.light));
 }

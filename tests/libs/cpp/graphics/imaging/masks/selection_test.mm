@@ -71,7 +71,7 @@ TEST_CASE("A hue, a depth and a painted holdout, each a picture of its own size,
         const auto chain = chained(picture_field(light),
             window_key(1U, imaging_measure_hue, 0.17F, 0.3F),
             picture_field(meters),
-            window_key(3U, imaging_measure_distance, 1.0F, 2.0F, 0.0F, metal_pixel_alpha_opaque),
+            window_key(3U, imaging_measure_distance, 1.0F, 2.0F, 0.0F, shading_color_alpha_opaque),
             field_combination{.operation = field_operation_product, .first = 2U, .second = 4U, .share = 1.0F},
             picture_field(holdout),
             field_combination{.operation = field_operation_over, .first = 5U, .second = 0U, .mask = 6U, .share = 1.0F});
@@ -85,10 +85,10 @@ TEST_CASE("A key answers for the light a pixel holds, however much of it is cove
     constexpr auto value = imaging_key_answer_value;
     constexpr auto window = imaging_key_answer_window;
     constexpr auto outside = imaging_key_answer_outside;
-    constexpr auto color = metal_pixel_alpha_premultiplied;
-    constexpr auto numbers = metal_pixel_alpha_opaque;
+    constexpr auto color = shading_color_alpha_premultiplied;
+    constexpr auto numbers = shading_color_alpha_opaque;
     const auto [measure, answer, alpha, stops, low, high, stored, kept] =
-        GENERATE_COPY(table<imaging_measure, imaging_key_answer, metal_pixel_alpha, std::uint32_t, float, float, std::array<float, 4>, float>(
+        GENERATE_COPY(table<imaging_measure, imaging_key_answer, shading_color_alpha, std::uint32_t, float, float, std::array<float, 4>, float>(
             {{imaging_measure_light, value, numbers, 0U, 0, 0, {0.5F, 0.25F, 0.125F, 0.5F}, 0.25F},
                 {imaging_measure_light, window, color, 0U, 0.375F, 0.625F, {0.25F, 0.25F, 0.25F, 0.5F}, 1},
                 {imaging_measure_light, window, color, 0U, 0, 1, {0.5F, 0.5F, 0.5F, 0}, 0},

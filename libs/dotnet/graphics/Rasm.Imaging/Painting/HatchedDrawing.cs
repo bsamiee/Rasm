@@ -81,7 +81,7 @@ public sealed record HatchedDrawing(
         Seq<HatchLayer> laid = Layers.Map(layer => layer with { Spacing = float.Max(1f, scale * layer.Spacing) }).Strict();
         float closest = laid.Fold(float.PositiveInfinity, static (held, layer) => float.Min(held, layer.Spacing));
         return from valid in Fault.Unless(
-                   Layers.Count is >= 1 and <= hatch_most_layers && float.IsNormal(scale) && scale > 0f && float.IsFinite(closest) && float.IsFinite(Bend), ImagingReason.Range,
+                   Layers.Count is >= 1 and <= imaging_hatch_most_layers && float.IsNormal(scale) && scale > 0f && float.IsFinite(closest) && float.IsFinite(Bend), ImagingReason.Range,
                    (Layers.Count, Spacing, Bend))
                from map in Map.Traverse(context.Image).As()
                from lead in Form.Traverse(guides => guides.Led(seen, light, 0.5f * closest, context)).As()

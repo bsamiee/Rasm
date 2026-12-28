@@ -23,7 +23,7 @@ enum : uint32_t { material_object_absent = 0xFFFFFFFFU };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Material_point {
+typedef struct material_point {
     packed_float3 at MEANING("Place on the domain in meters, from its first corner");
     packed_float3 steps MEANING("Width of the step to the right, then the step down, in meters on the domain");
     uint32_t target MEANING("Texel the result goes to, across in the low 16 bits");
@@ -32,7 +32,7 @@ typedef struct Material_point {
     uint32_t instance;
     uint32_t face;
     float coverage;
-} Material_point;
+} material_point;
 
 typedef struct material_sampled_object {
     uint32_t slot MEANING("Number of the surface in slots");
@@ -41,14 +41,14 @@ typedef struct material_sampled_object {
     uint32_t face;
 } material_sampled_object;
 
-typedef struct Material_batch {
+typedef struct material_sampling_batch {
     uint32_t first MEANING("First point, texel or result of the batch");
     uint32_t count MEANING("Points the batch joins");
     uint32_t objects;
     float spacing;
-} Material_batch;
+} material_sampling_batch;
 
-typedef struct Material_page {
+typedef struct material_page {
     packed_float2 texel MEANING("Width and height of its texels in meters");
     int32_t x MEANING("First texel of its slot, in the texels of the level and with the border");
     int32_t y;
@@ -56,40 +56,40 @@ typedef struct Material_page {
     uint32_t object;
     uint32_t corner MEANING("Texel of the prepared maps that slot starts at, across in the low 16 bits");
     uint32_t reserved;
-} Material_page;
+} material_page;
 
-typedef struct Material_listed {
-    metal_grid_origin first MEANING("First page listed, across and down");
-    metal_grid_origin pages MEANING("Pages listed across and down");
+typedef struct material_listed {
+    shading_kernel_origin first MEANING("First page listed, across and down");
+    shading_kernel_origin pages MEANING("Pages listed across and down");
     uint32_t entry MEANING("Place of the first among the slots, which count from 1 and hold 0 for a page nobody prepared");
     uint32_t reserved;
-} Material_listed;
+} material_listed;
 
-typedef struct Material_level {
+typedef struct material_level {
     packed_float2 texel MEANING("Width and height of a texel in meters");
-    metal_grid_origin pages MEANING("Pages of the whole domain across and down");
+    shading_kernel_origin pages MEANING("Pages of the whole domain across and down");
     uint32_t before MEANING("Pages of every finer level together");
     uint32_t reserved;
-} Material_level;
+} material_level;
 
-typedef struct Material_pages {
-    metal_packed_quaternion turn MEANING("Rotation from the domain into the material");
+typedef struct material_pages {
+    packed_quaternion turn MEANING("Rotation from the domain into the material");
     packed_float3 origin MEANING("Point of the material in meters under the first corner of the domain");
     float texel MEANING("Side of a texel of the finest level in meters");
     packed_float2 size MEANING("Width and height of the domain in meters");
-    metal_wrap_mode_code across;
-    metal_wrap_mode_code down;
+    shading_texture_wrap across;
+    shading_texture_wrap down;
     uint32_t levels;
     uint32_t columns MEANING("Slots side by side in a prepared map");
     uint32_t count MEANING("Pages of one object at every level together");
     float bias MEANING("Levels the relief is read coarser than the points it is seen at");
     packed_float2 closing MEANING("Meters past the left and the top edge over which a repeating tile may be cut, 0 for none");
-    Material_level level[material_page_levels];
-} Material_pages;
+    material_level level[material_page_levels];
+} material_pages;
 
-static_assert(sizeof(Material_point) == 48U && sizeof(material_sampled_object) == 16U && sizeof(Material_batch) == 16U);
-static_assert(sizeof(Material_page) == 32U && sizeof(Material_listed) == 24U && sizeof(Material_level) == 24U);
-static_assert(sizeof(Material_pages) == 552U && __builtin_offsetof(Material_pages, level) == 72U);
+static_assert(sizeof(material_point) == 48U && sizeof(material_sampled_object) == 16U && sizeof(material_sampling_batch) == 16U);
+static_assert(sizeof(material_page) == 32U && sizeof(material_listed) == 24U && sizeof(material_level) == 24U);
+static_assert(sizeof(material_pages) == 552U && __builtin_offsetof(material_pages, level) == 72U);
 
 #ifdef __METAL_VERSION__
 
@@ -108,14 +108,14 @@ struct Page_place {
     bool held;
 };
 
-static inline auto repeated(constant Material_pages& table, const float2 at) -> float2 {
+static inline auto repeated(constant material_pages& table, const float2 at) -> float2 {
     const float2 size(table.size);
-    return metal::select(at, at - size * metal::floor(at / size), bool2(table.across == metal_wrap_mode_code_periodic, table.down == metal_wrap_mode_code_periodic));
+    return metal::select(at, at - size * metal::floor(at / size), bool2(table.across == shading_texture_wrap_periodic, table.down == shading_texture_wrap_periodic));
 }
 
 struct Prepared_pages {
-    constant Material_pages& table;
-    const device Material_listed* listed;
+    constant material_pages& table;
+    const device material_listed* listed;
     const device uint* slots;
     uint object;
 
@@ -124,7 +124,7 @@ struct Prepared_pages {
     auto wrapped(const float2 at) const -> float2 { return metal::clamp(repeated(table, at), 0.0F, float2(table.size)); }
 
     auto place(const uint level, const float2 at) const -> Page_place {
-        const Material_listed held = listed[object * table.levels + level];
+        const material_listed held = listed[object * table.levels + level];
         const float2 texel(table.level[level].texel);
         const float2 point = at / texel;
         const float2 page = metal::floor(point / float(material_page_side));
@@ -169,7 +169,7 @@ struct Prepared_pages {
         const float share = wanted - float(below);
         const auto read = [&](const uint from) __attribute__((always_inline)) {
             const Page_place found = prepared(from, point);
-            const auto lanes = image_duals(map, Relief_domain{packed_float2(1.0F), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp}, found.at);
+            const auto lanes = image_duals(map, imaging_relief_domain{packed_float2(1.0F), shading_texture_wrap_clamp, shading_texture_wrap_clamp}, found.at);
             const metal::float2x2 density(float2(1.0F / found.texel.x, 0.0F), float2(0.0F, 1.0F / found.texel.y));
             return collected<4>([&](const uint lane) { return lanes[lane].pulled_back(density); });
         };
@@ -211,11 +211,11 @@ static inline auto footprint_along(const metal::float2x2 steps, const float fine
     return metal::float2x2(float2(metal::max(metal::abs(metal::determinant(steps)) / height, least), 0.0F), float2(metal::dot(right, down) / height, height));
 }
 
-static inline auto listed_point(const Surface_location at, const uint target, const uint entry, const material_sampled_object own, const float coverage) -> Material_point {
+static inline auto listed_point(const Surface_location at, const uint target, const uint entry, const material_sampled_object own, const float coverage) -> material_point {
     return {packed_float3(at.point), packed_float3(float3(at.dx.x, at.dy.xy)), target, entry, own.object, own.instance, own.face, coverage};
 }
 
-static inline auto place_of(const Material_point point) -> Surface_location {
+static inline auto place_of(const material_point point) -> Surface_location {
     const float3 steps(point.steps);
     return {float3(point.at), float3(steps.x, 0.0F, 0.0F), float3(steps.yz, 0.0F)};
 }

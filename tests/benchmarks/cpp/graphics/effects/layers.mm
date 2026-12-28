@@ -37,7 +37,7 @@ struct Look {
 
 struct Page {
     std::vector<effect_layer_region> panels;
-    std::array<metal_light, 2> lamps;
+    std::array<shading_light, 2> lamps;
     effect_layer_drawing drawing;
 };
 
@@ -56,8 +56,8 @@ auto page_of(Extent extent, std::uint32_t across, const Look& look) -> std::shar
         return region;
     };
     const auto lamp = [&](float place, float level) {
-        metal_light held{};
-        held.shape = metal_light_shape_sphere;
+        shading_light held{};
+        held.shape = shading_light_shape_sphere;
         held.center = {.x = place * size.x, .y = -0.4F * size.y, .z = 300};
         held.across = {.x = 60, .y = 0, .z = 0};
         held.up = {.x = 0, .y = 60, .z = 0};
@@ -68,17 +68,17 @@ auto page_of(Extent extent, std::uint32_t across, const Look& look) -> std::shar
         Page{.panels = std::views::indices(across * across) | std::views::transform(panel) | std::ranges::to<std::vector>(), .lamps = {lamp(0.3F, 12), lamp(0.8F, 4)}, .drawing = {}});
     page->drawing.pixel = pixel;
     page->drawing.reads = 24;
-    page->drawing.across = metal_wrap_mode_code_clamp;
-    page->drawing.down = metal_wrap_mode_code_clamp;
+    page->drawing.across = shading_texture_wrap_clamp;
+    page->drawing.down = shading_texture_wrap_clamp;
     page->drawing.layer.regions = page->panels.data();
     page->drawing.layer.lamps = page->lamps.data();
     auto& body = page->drawing.layer.body;
-    body.material = metal_surface_properties_dielectric;
+    body.material = shading_surface_properties_dielectric;
     body.material.roughness = 0.05F;
     body.material.transmission = {0.9F, 0.97F, 0.94F, 1};
     body.material.transmission_depth = 24;
     body.backing = {.thickness = 10, .distance = 24, .roughness = look.rough, .saturation = 1, .brightness = 1, .opacity = 1, .legibility = 0, .contrast = {}};
-    body.light.room = metal_studio_photographic;
+    body.light.room = shading_light_studio_photographic;
     body.light.white = 100;
     body.light.lamps = static_cast<std::uint32_t>(page->lamps.size());
     body.outline.source = effect_layer_outline_source_regions;

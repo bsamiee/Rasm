@@ -23,7 +23,7 @@ internal import Testing
 
     @Test func theLimitsTheACESReferenceGamutCompressorPublishesLandOnTheGamutBoundary() async throws {
         try await graded(
-            [SIMD3(-0.147, 1, 1), SIMD3(1, -0.264, 1), SIMD3(1, 1, -0.312), SIMD3(0.5, 1, 0.75)], by: [ColorStep(Gamut_compression_parameters.standard)],
+            [SIMD3(-0.147, 1, 1), SIMD3(1, -0.264, 1), SIMD3(1, 1, -0.312), SIMD3(0.5, 1, 0.75)], by: [ColorStep(imaging_gamut_compression.standard)],
             showing: [SIMD3(0, 1, 1), SIMD3(1, 0, 1), SIMD3(1, 1, 0), SIMD3(0.5, 1, 0.75)])
     }
 
@@ -41,7 +41,7 @@ internal import Testing
     }
 
     @Test func codesOfSRGBGoStraightOnBelowZeroAsOtherHostsReadThem() async throws {
-        let doubled = ColorStep(Range_parameters(gain: 2, offset: 0, low: -.infinity, high: .infinity), in: .display)
+        let doubled = ColorStep(imaging_range(gain: 2, offset: 0, low: -.infinity, high: .infinity), in: .display)
         try await graded([SIMD3(-0.02, 0.001, 0.214_041_1)], by: [doubled], showing: [SIMD3(-0.04, 0.002, 1)])
     }
 

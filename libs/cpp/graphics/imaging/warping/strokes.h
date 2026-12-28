@@ -12,9 +12,9 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { warp_most_strokes = 65536, warp_most_dabs = 64 };
+enum { imaging_warp_most_strokes = 65536, imaging_warp_most_dabs = 64 };
 
-enum { warp_constant_freezing = 8 };
+enum { imaging_warp_constant_freezing = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ struct Warp_brushed {
 };
 #endif
 
-typedef struct SUBJECT(form) Warp_stroke {
+typedef struct SUBJECT(form) imaging_warp_stroke {
     packed_float2 center MEANING("Middle of the way the brush went, as shares of the width and height");
     packed_float2 travel MEANING("Way the brush went while it pressed, in short sides");
     float radius PARAMETER(parameter_unit_short_side, 0.0F, 100.0F, "Radius of the brush in short sides") USUAL(0.01F, 0.5F);
@@ -45,37 +45,37 @@ typedef struct SUBJECT(form) Warp_stroke {
     auto undone(Warp_brushed held, float2 shape, float bare) const -> Warp_brushed;
     auto stilled(float held, float2 place, float2 shape) const -> float;
 #endif
-} Warp_stroke;
+} imaging_warp_stroke;
 
-typedef struct SUBJECT(form) Warp_brushwork {
+typedef struct SUBJECT(form) imaging_warp_brushwork {
     uint32_t width MEANING("Pixels of the picture the plane lies over, 0 for those of the plane");
     uint32_t height;
-    uint32_t count PARAMETER(parameter_unit_one, 0, warp_most_strokes, "Strokes laid over the plane, the oldest first");
+    uint32_t count PARAMETER(parameter_unit_one, 0, imaging_warp_most_strokes, "Strokes laid over the plane, the oldest first");
     float kept PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the earlier plane that stays under the strokes, 0 to begin again");
-} Warp_brushwork;
+} imaging_warp_brushwork;
 
-static_assert(sizeof(Warp_stroke) == 48U && alignof(Warp_stroke) == 4U && __builtin_offsetof(Warp_stroke, frozen) == 36U);
-static_assert(sizeof(Warp_brushwork) == 16U && alignof(Warp_brushwork) == 4U);
+static_assert(sizeof(imaging_warp_stroke) == 48U && alignof(imaging_warp_stroke) == 4U && __builtin_offsetof(imaging_warp_stroke, frozen) == 36U);
+static_assert(sizeof(imaging_warp_brushwork) == 16U && alignof(imaging_warp_brushwork) == 4U);
 
 #ifndef __METAL_VERSION__
 
-typedef enum __attribute__((enum_extensibility(closed))) warp_strokes_role : uint32_t {
-    warp_strokes_role_earlier MEANING("Offsets the strokes are laid over"),
-    warp_strokes_role_shield MEANING("Picture of what stands still from the start, 1 where nothing moves it"),
-    warp_strokes_role_offsets MEANING("Ways to move in short sides, right and down, as a picture map reads them"),
-    warp_strokes_role_frozen MEANING("What stands still after the last stroke, the shield of the strokes to come")
-} warp_strokes_role;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_warp_strokes_role : uint32_t {
+    imaging_warp_strokes_role_earlier MEANING("Offsets the strokes are laid over"),
+    imaging_warp_strokes_role_shield MEANING("Picture of what stands still from the start, 1 where nothing moves it"),
+    imaging_warp_strokes_role_offsets MEANING("Ways to move in short sides, right and down, as a picture map reads them"),
+    imaging_warp_strokes_role_frozen MEANING("What stands still after the last stroke, the shield of the strokes to come")
+} imaging_warp_strokes_role;
 
-typedef struct Warp_brushing {
-    Warp_brushwork work;
-    const Warp_stroke* _Nullable strokes;
-} Warp_brushing;
+typedef struct imaging_warp_brushing {
+    imaging_warp_brushwork work;
+    const imaging_warp_stroke* _Nullable strokes;
+} imaging_warp_brushing;
 
 #endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline packed_float2 warp_stroke_farthest(const Warp_stroke stroke) {
+static inline packed_float2 imaging_warp_stroke_farthest(const imaging_warp_stroke stroke) {
     const float bent = __builtin_fabsf(stroke.pressure) + __builtin_fabsf(stroke.turn);
     const float around = stroke.radius * (bent < 2.5F ? bent : 2.5F);
     const float carried = 1.0F - stroke.resting;
@@ -89,12 +89,12 @@ static inline packed_float2 warp_stroke_farthest(const Warp_stroke stroke) {
 extern "C" {
 #endif
 
-[[gnu::nothrow]] MEANING("Passes that lay strokes over a plane of offsets, whose size the request states. A stroke that freezes holds against every stroke after it") RECORD(warp_strokes_role) size_t
-    imaging_warp_strokes_plan(const Warp_brushing* _Nonnull brushing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that lay strokes over a plane of offsets, whose size the request states. A stroke that freezes holds against every stroke after it") RECORD(imaging_warp_strokes_role) size_t
+    imaging_warp_strokes_plan(const imaging_warp_brushing* _Nonnull brushing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Texels along a short side by which a plane holds the finest brush, at most as many as the picture has. A print and its preview then read one "
                          "plane") float
-imaging_warp_strokes_detail(const Warp_brushing* _Nonnull brushing);
+imaging_warp_strokes_detail(const imaging_warp_brushing* _Nonnull brushing);
 
 #ifdef __cplusplus
 }
@@ -104,21 +104,21 @@ imaging_warp_strokes_detail(const Warp_brushing* _Nonnull brushing);
 
 // --- [BRUSHES]
 
-inline auto Warp_stroke::weight(const float2 offset) const -> float {
+inline auto imaging_warp_stroke::weight(const float2 offset) const -> float {
     const float inside = 1.0F - safe_div(metal::length_squared(offset), radius * radius, 1.0F);
     return inside > 0.0F ? metal::powr(inside, falloff) : 0.0F;
 }
 
-inline auto Warp_stroke::covered(const float2 place, const float2 shape) const -> float {
+inline auto imaging_warp_stroke::covered(const float2 place, const float2 shape) const -> float {
     const float2 half_way = 0.5F * float2(travel);
     return weight(segment_offset(place - float2(center) * shape, -half_way, half_way));
 }
 
-inline auto Warp_stroke::moved(const float2 place, const float2 shape, const float bare) const -> float2 {
+inline auto imaging_warp_stroke::moved(const float2 place, const float2 shape, const float bare) const -> float2 {
     const float2 start = place - float2(center) * shape;
     const float2 way = float2(travel);
     const float steepest = 4.0F * metal::sqrt(metal::max(falloff, 1.0F)) * safe_div(metal::length(way), radius);
-    const Steps<uint(warp_most_dabs)> steps(metal::ceil(metal::max3(steepest, 2.0F * metal::abs(pressure), 1.0F)));
+    const Steps<uint(imaging_warp_most_dabs)> steps(metal::ceil(metal::max3(steepest, 2.0F * metal::abs(pressure), 1.0F)));
     const float2 ended = fold(steps, start, [&](const uint index, const float2 held) {
         const float2 middle = way * (0.5F - (float(index) + 0.5F) / float(steps.count));
         const float2 radial = held - middle;
@@ -131,13 +131,13 @@ inline auto Warp_stroke::moved(const float2 place, const float2 shape, const flo
 
 // --- [HISTORY]
 
-inline auto Warp_stroke::undone(const Warp_brushed held, const float2 shape, const float bare) const -> Warp_brushed {
+inline auto imaging_warp_stroke::undone(const Warp_brushed held, const float2 shape, const float bare) const -> Warp_brushed {
     const float touched = bare * covered(held.at, shape);
     const float2 step = touched > 0.0F ? moved(held.at, shape, bare) : float2(0.0F);
     return {held.at + step, held.way + held.kept * step, held.kept * (1.0F - touched * metal::saturate(restored))};
 }
 
-inline auto Warp_stroke::stilled(const float held, const float2 place, const float2 shape) const -> float {
+inline auto imaging_warp_stroke::stilled(const float held, const float2 place, const float2 shape) const -> float {
     return frozen != 0.0F ? metal::mix(held, float(frozen > 0.0F), metal::min(metal::abs(frozen), 1.0F) * covered(place, shape)) : held;
 }
 

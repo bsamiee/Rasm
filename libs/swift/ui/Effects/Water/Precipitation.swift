@@ -13,7 +13,7 @@ public import ShadingLayout
     @Init(label: "in") public var scene: EffectScene = EffectScene()
     public var amount: Varying = 1
     public var travel: SIMD3<Float> = .zero
-    public var lamps: [metal_light] = []
+    public var lamps: [shading_light] = []
 
     public var drivers: EffectDriver { [.clock, amount.drivers, scene.drivers, storm.drivers] }
 

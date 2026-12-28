@@ -60,22 +60,22 @@ typedef struct SUBJECT(relief) imaging_erosion_ground {
 #endif
 } imaging_erosion_ground;
 
-typedef struct Relief_erosion {
+typedef struct imaging_relief_erosion {
     imaging_erosion_storm storm;
     imaging_erosion_ground ground;
-} Relief_erosion;
+} imaging_relief_erosion;
 
 typedef struct imaging_erosion {
-    Relief_domain domain;
-    Relief_erosion process;
+    imaging_relief_domain domain;
+    imaging_relief_erosion process;
     uint32_t continuations MEANING("Rows of continuations, 0 for none");
 } imaging_erosion;
 
-typedef struct Relief_crossing {
+typedef struct imaging_relief_crossing {
     packed_float4 matter MEANING("Color of the grains water and slides bring to a texel, weighed by their depth");
     packed_float3 depths MEANING("Loose matter, water and what the water carries");
     packed_float2 dissolved;
-} Relief_crossing;
+} imaging_relief_crossing;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_erosion_role : uint32_t {
     imaging_erosion_role_levels MEANING("Heights of the surface in meters at every mip level, loose matter included, as imaging_relief_plan gives them"),
@@ -99,7 +99,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_erosion_role : 
     imaging_erosion_role_crust MEANING("Depth in meters of each of the two substances where water dried or soaked in, in red and green")
 } imaging_erosion_role;
 
-static_assert(sizeof(Relief_crossing) == 36U && alignof(Relief_crossing) == 4U);
+static_assert(sizeof(imaging_relief_crossing) == 36U && alignof(imaging_relief_crossing) == 4U);
 static_assert(sizeof(imaging_erosion_storm) == 68U && sizeof(imaging_erosion_ground) == 84U && sizeof(imaging_erosion) == 172U && alignof(imaging_erosion) == 4U);
 static_assert(__builtin_offsetof(imaging_erosion_storm, scatter) == 28U && __builtin_offsetof(imaging_erosion_storm, dust) == 48U && __builtin_offsetof(imaging_erosion_ground, dissolving) == 56U);
 

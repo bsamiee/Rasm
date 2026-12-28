@@ -31,8 +31,8 @@ extern "C" {
 
 struct Cloud_row {
     effect_cloud_deck deck;
-    metal_table_texture_3d grid;
-    metal_table_texture places MEANING("Coverage, base, depth and water over the ground, then refinement beside them. None where the deck follows no field");
+    shading_texture_volume grid;
+    shading_texture_table places MEANING("Coverage, base, depth and water over the ground, then refinement beside them. None where the deck follows no field");
     packed_float2 heights MEANING("Least and greatest height any of its matter reaches");
     packed_float2 travel MEANING("Meters from the ground under the eye to the origin of the deck");
     packed_float2 carried MEANING("Meters the wind has carried that origin over the ground of the scene");
@@ -113,7 +113,7 @@ struct Cloud_place {
         const float extent = row.deck.extent;
         const float held = extent > 0.0F ? metal::exp(-metal::length_squared((place - float2(row.deck.center)) / extent)) : 1.0F;
         const float share = held > faintest ? held : 0.0F;
-        const metal_table_texture places = row.places;
+        const shading_texture_table places = row.places;
         const auto stated = [&] { return Cloud_place{row.deck.coverage, row.deck.base_height, row.deck.depth, row.deck.matter.water, row.deck.edge.refinement, share}; };
         const auto followed = [&] {
             const float cells = float(places.get_height());
@@ -404,7 +404,7 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
             nearest.index
         };
     };
-    const metal_table_texture places = row.places;
+    const shading_texture_table places = row.places;
     const bool whole = !walls && body.gap <= 0.0F && body.swelling <= 0.0F && here.coverage >= 1.0F && here.share >= 1.0F && metal::is_null_texture(places);
     const Layer layer = whole ? Layer{-body.cell, INFINITY, 1.0F, int2(0)} : celled();
     const Cloud_age age = cloud_age(row, layer.cell);
@@ -500,7 +500,7 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
     const float3 size(body.size[0], here.depth, body.size[1]);
     const float3 local(across.x, point.y - here.base - 0.5F * here.depth, across.y);
     const float3 share = local / size;
-    const metal_table_texture_3d grid = row.grid;
+    const shading_texture_volume grid = row.grid;
     const float held = (body.scale > 0.0F ? body.scale : 1.0F) * grid.sample(bounded, 0.5F + (body.z_up != 0U ? float3(share.x, -share.z, share.y) : share), metal::level(0.0F))[body.lane];
     const float inside = body.kind == effect_cloud_grid_distance ? held : body.softness * (1.0F - held / body.threshold);
     const float outside = metal::length(metal::max(metal::abs(local) - 0.5F * size, 0.0F));
@@ -557,7 +557,7 @@ template <uint Octaves>
     };
 
     const auto stirred = [&](const uint index, const Octave held) {
-        const float air = lobes(place * held.frequency, seed + uint(Cloud_stream::shreds) + index).height - billow_datum;
+        const float air = lobes(place * held.frequency, seed + uint(Cloud_stream::shreds) + index).height - effect_billow_datum;
         return Octave{2.0F * held.frequency, 0.62F * held.height, held.level + frequency_clamp(finest * held.frequency / size) * held.height * air};
     };
     return fold(Steps<Octaves - 1U>(), Octave{1.0F, 1.24F, 0.0F}, stirred, [&](const Octave held) { return finest * held.frequency < size; }).level;
@@ -665,16 +665,16 @@ MEANING("Rain under a deck in millimeters an hour, less the lower it has fallen 
 [[gnu::always_inline]] static inline auto cloud_medium(const effect_cloud_matter matter, const float ice) -> shading::Medium<> {
     constexpr float undiffracted = 0.5F;
     const shading::Medium<> drops = shading::medium_of(
-        {.code = metal_medium_code_droplets,
+        {.code = shading_medium_form_droplets,
             .droplets = {.diameter = matter.diameter, .content = 1.0F, .liquid_density = 1000.0F, .liquid_ior = 1.333F, .liquid_absorption = {0.264F, 0.0565F, 0.0101F}}});
     const shading::Medium<> crystals = shading::medium_of(
-        {.code = metal_medium_code_droplets, .droplets = {.diameter = matter.crystal, .content = 1.0F, .liquid_density = 917.0F, .liquid_ior = 1.31F, .liquid_absorption = {0.2F, 0.06F, 0.015F}}});
+        {.code = shading_medium_form_droplets, .droplets = {.diameter = matter.crystal, .content = 1.0F, .liquid_density = 917.0F, .liquid_ior = 1.31F, .liquid_absorption = {0.2F, 0.06F, 0.015F}}});
     return {metal::mix(drops.absorption, crystals.absorption, ice), metal::mix(drops.scattering, undiffracted * crystals.scattering, ice), float3(0.0F)};
 }
 
 struct Cloud_phase {
-    metal_table_texture droplets;
-    metal_table_texture rainbow;
+    shading_texture_table droplets;
+    shading_texture_table rainbow;
     float diameter;
     float3 shares MEANING("Of ice, of rain and of dust, each over what comes before it");
     float3 halo MEANING("What traced crystals send toward the eye, below 0 for a smooth glow");
@@ -682,10 +682,10 @@ struct Cloud_phase {
     template <typename Value>
     auto mixed(const float3 traced, const Value value) const -> float3 {
         constexpr float raindrop = 1.5e-3F;
-        const auto drops = [&](const metal_table_texture table, const float width) {
+        const auto drops = [&](const shading_texture_table table, const float width) {
             return metal::is_null_texture(table) ? float3(value(shading::droplet_phase(width))) : float3(value(shading::Tabulated_phase{table}));
         };
-        const auto lobes = [&](const float lean, const float even) { return float3(value(metal_phase_parameters{{lean, 0.0F}, {0.0F, 0.0F}, even})); };
+        const auto lobes = [&](const float lean, const float even) { return float3(value(shading_medium_phase{{lean, 0.0F}, {0.0F, 0.0F}, even})); };
         const float3 cloudy = metal::mix(drops(droplets, diameter), metal::any(traced >= 0.0F) ? traced : lobes(0.88F, 0.13F), shares.x);
         const float3 rained = shares.y > 0.0F ? metal::mix(cloudy, drops(rainbow, raindrop), shares.y) : cloudy;
         return shares.z > 0.0F ? metal::mix(rained, lobes(0.7F, 0.0F), shares.z) : rained;

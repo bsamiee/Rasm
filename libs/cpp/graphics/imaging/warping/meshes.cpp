@@ -36,9 +36,9 @@ struct Patch {
 
     std::array<simd_float2, side * side> controls;
 
-    static auto nodes_of(const Warp_mesh& mesh) -> std::span<const simd_float4> { return data::outcomes::borrowed(mesh.nodes, std::size_t{mesh.columns} * mesh.rows); }
+    static auto nodes_of(const imaging_warp_mesh& mesh) -> std::span<const simd_float4> { return data::outcomes::borrowed(mesh.nodes, std::size_t{mesh.columns} * mesh.rows); }
 
-    static auto of(const Warp_mesh& mesh, std::size_t column, std::size_t row) -> Patch {
+    static auto of(const imaging_warp_mesh& mesh, std::size_t column, std::size_t row) -> Patch {
         const auto landing = [nodes = nodes_of(mesh), columns = std::size_t{mesh.columns}](std::size_t across, std::size_t down) { return simd_make_float2(nodes[down * columns + across]); };
         const auto corner = [&](std::size_t right, std::size_t low) {
             const auto at = column + right;
@@ -94,7 +94,7 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extern "C" auto imaging_warp_mesh_plane(const Warp_mesh* mesh, simd_float4* plane) noexcept -> packed_float2 {
+extern "C" auto imaging_warp_mesh_plane(const imaging_warp_mesh* mesh, simd_float4* plane) noexcept -> packed_float2 {
     const auto columns = std::size_t{mesh->columns};
     const auto rows = std::size_t{mesh->rows};
     const auto last = simd_make_float2(static_cast<float>(columns - 1UZ), static_cast<float>(rows - 1UZ));

@@ -7,12 +7,12 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Light_leak_limit : uint32_t { light_leak_limit_leaks = 16U, light_leak_limit_openings = 255U } Light_leak_limit;
+typedef enum imaging_light_leak_limit : uint32_t { imaging_light_leak_limit_leaks = 16U, imaging_light_leak_limit_openings = 255U } imaging_light_leak_limit;
 
-typedef struct SUBJECT(light) Light_leak {
-    Film_frame frame SUPPLIED("Film the light falls on, and where the frame lies on it");
-    film_place_code place MEANING("Whether the gaps stay with the camera, or the strip took the light before it ran");
-    Film_span span MEANING("Frames the light falls on");
+typedef struct SUBJECT(light) imaging_light_leak {
+    imaging_film_frame frame SUPPLIED("Film the light falls on, and where the frame lies on it");
+    imaging_film_place place MEANING("Whether the gaps stay with the camera, or the strip took the light before it ran");
+    imaging_film_span span MEANING("Frames the light falls on");
     packed_float3 color TINT("Color of the light outside, linear, 1 in each lane for white");
     float exposure PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Exposure right at a gap, 1 for the metered middle gray") USUAL(0.0F, 128.0F);
     uint32_t back PARAMETER(parameter_unit_one, 0, 1, "Whether the light comes through the base, which red takes first, then green, then blue. Light on the emulsion goes the other way");
@@ -28,15 +28,15 @@ typedef struct SUBJECT(light) Light_leak {
     float pace PARAMETER(parameter_unit_hertz, 0.0F, 1000.0F, "Changes of that place and of the light each second") USUAL(0.0F, 12.0F);
     float flicker PARAMETER(parameter_unit_stop, 0.0F, 8.0F, "Deviation of the light from frame to frame") USUAL(0.0F, 1.0F);
     float interval PARAMETER(parameter_unit_one, 0.0F, 1.0e+5F, "Frames in one turn of the roll, after which fog on the strip comes back. 0 for fog that falls once") USUAL(0.0F, 48.0F);
-    uint32_t openings PARAMETER(parameter_unit_one, 0, light_leak_limit_openings, "Gaps") USUAL(1, 8);
+    uint32_t openings PARAMETER(parameter_unit_one, 0, imaging_light_leak_limit_openings, "Gaps") USUAL(1, 8);
     uint32_t seed SEED("Draw of these gaps alone");
 
 #ifdef __METAL_VERSION__
     auto operator()(float2 point) const -> float4;
 #endif
-} Light_leak;
+} imaging_light_leak;
 
-static_assert(sizeof(Light_leak) == 148U && alignof(Light_leak) == 4U);
+static_assert(sizeof(imaging_light_leak) == 148U && alignof(imaging_light_leak) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -45,8 +45,8 @@ static_assert(sizeof(Light_leak) == 148U && alignof(Light_leak) == 4U);
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 
-inline auto Light_leak::operator()(const float2 point) const -> float4 {
-    const bool strip = place == film_place_code_strip;
+inline auto imaging_light_leak::operator()(const float2 point) const -> float4 {
+    const bool strip = place == imaging_film_place_strip;
     const metal::float2x2 axes = rotation(frame.gauge.travel);
     const float2 half_picture = 0.5F * float2(frame.gauge.picture);
     const float2 half_frame = strip ? metal::float2x2(metal::abs(axes[0]), metal::abs(axes[1])) * half_picture : half_picture;
@@ -71,7 +71,7 @@ inline auto Light_leak::operator()(const float2 point) const -> float4 {
     };
     const auto exposed = [&] {
         const float swing = strip ? 0.0F : flicker * frame.drift(~field, pace);
-        const float light = exposure * level * metal::exp2(swing) * metal::exp(-inside / reach) * fold(Steps<light_leak_limit_openings>(openings), 0.0F, gap);
+        const float light = exposure * level * metal::exp2(swing) * metal::exp(-inside / reach) * fold(Steps<imaging_light_leak_limit_openings>(openings), 0.0F, gap);
         const float3 passed(1.0F, transmission, transmission * transmission);
         const float3 layers = float3(color) * light * (back != 0U ? passed : passed.zyx);
         return float4(layers, 0.5F * (layers.g + layers.b));

@@ -19,7 +19,7 @@ extension SurfaceEffect where Self == LayerBody {
         return .styles(rim, outline: .figures([.rounded(.even(.share(0.045)), inset: .share(0.15)), .drops(disc)], flow: .share(0.027)))
     }
 
-    public static var rimLight: Self { .styles(.rim(width: 4, facing: .degrees(-45), opacity: 0.85, mode: .blending_mode_code_add)) }
+    public static var rimLight: Self { .styles(.rim(width: 4, facing: .degrees(-45), opacity: 0.85, mode: .shading_blend_mode_add)) }
 
     public static var backlitIconTile: Self {
         Self(
@@ -124,9 +124,9 @@ extension Following {
         let place = field_placement(basis: .side, origin: .init(), turn: .init())
         let (thinnest, thickest, steps) = (Float(max(micrometers.lowerBound, 0.001)), Float(max(micrometers.upperBound, 0.001)), (1...5).map { count in 0.013 * Float(count) })
         var eddies = field_noise()
-        (eddies.place, eddies.basis, eddies.seed) = (place, .perlin, metal_seed_parameters(seed: seed, stream: "film eddies").hashed)
+        (eddies.place, eddies.basis, eddies.seed) = (place, .perlin, shading_random_seed(seed: seed, stream: "film eddies").hashed)
         (eddies.wavelength, eddies.distortion, eddies.stages, eddies.evolution) = (.init(x: 0.5, y: 0.35, z: 0), 0.9, 2, Float(changesPerSecond))
-        eddies.octaves = metal_octaves_parameters(detail: 2, roughness: 0.45, lacunarity: 2, damping: 0, advection: 0, turn: 0)
+        eddies.octaves = shading_octaves(detail: 2, roughness: 0.45, lacunarity: 2, damping: 0, advection: 0, turn: 0)
         let discs = Scatter(spacing: 0.06, size: 0.008, density: Varying(holes), seed: seed, sizes: .logNormal(deviation: 0.7, within: 0.25...6), gains: .uniform(0.3...0.8))
         let drops = Scatter(spacing: 0.03, size: 0.004, density: Varying(beads), seed: seed, sizes: .logNormal(deviation: 0.4, within: 0.4...3))
         let drained = Self(Self.linear(start: .top, end: .bottom).field, at: .steps(from: 0, to: 1) { share in thinnest * pow(thickest / thinnest, share) }, lane: .y)

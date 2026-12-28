@@ -41,8 +41,8 @@ internal import SwiftUI
 
     public var drivers: EffectDriver { [haze?.depth?.distances, haze?.depth?.refinement?.guide].compactMap(\.self).drivers }
 
-    private func tone(luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights) -> Local_tone {
-        Local_tone(
+    private func tone(luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights) -> imaging_local_tone {
+        imaging_local_tone(
             contrast: contrast, lift: lift, detail: 1 - SIMD2(shadows, highlights), edge: edge, noise: noise, range: range,
             haze: haze.map { haze in .init(removing: haze.strength, air: haze.air ?? .one, minimumTransmission: haze.minimumTransmission) } ?? .init(), luminance: luminance)
     }
@@ -51,7 +51,7 @@ internal import SwiftUI
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let surround = details.map { detail in frame.points(detail.width) }.max() ?? 0
-        let record = Nearby_tone(tone: tone(), radius: Float(surround), gain: details.first?.gain ?? 0)
+        let record = imaging_nearby_tone(tone: tone(), radius: Float(surround), gain: details.first?.gain ?? 0)
         return EffectDraw(record, reach: .square(record.held.radius), spread: .zero, dithers: true, refusal: haze == nil ? nil : .textureInputs)
     }
 
@@ -61,13 +61,13 @@ internal import SwiftUI
         let source = try textures.content()
         let side = Double(min(source.width, source.height)) * Double(frame.context.pixelLength)
         let share = { (length: EffectLength) in Float(frame.points(length) / side) }
-        let gains = details.map { detail in Detail_gain(width: share(detail.width), gain: detail.gain).held }
+        let gains = details.map { detail in imaging_detail_gain(width: share(detail.width), gain: detail.gain).held }
         let tone = tone(luminance: frame.context.luminance(of: source)).held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, graph throws(RenderingError) in
             let distances = try graph.texture(laying: haze?.depth?.distances.holding(.data), over: textures, in: frame)
             let veil = try distances.flatMap { distances throws(RenderingError) in try haze?.depth?.veil(from: distances, over: input, of: textures, in: frame, into: &graph) }
-            let measures = [local_tone_role.depth: veil == nil ? distances : nil, .veil: veil?.texture].compactMapValues(\.self)
+            let measures = [imaging_local_tone_role.depth: veil == nil ? distances : nil, .veil: veil?.texture].compactMapValues(\.self)
             return (veil?.passes ?? []) + [
                 .plan(tone.plan(of: input, gains: gains, area: min(max(share(area), 0), 1), density: haze?.depth?.density ?? 0, measuresAir: haze?.air == nil, reading: measures, into: output))
             ]
@@ -90,7 +90,7 @@ extension LocalTone.Haze.Depth {
             let refined = try graph.effectTexture(like: distances, format: .r16Float, label: "Effects.Veil.Refined")
             let smoothing = refinement.filter(in: frame, averagesRedAlone: true, luminance: frame.context.luminance(of: scene)).held
             let guide = try graph.texture(laying: refinement.guide, atAnySize: true, over: textures, in: frame) ?? scene
-            return ([.plan(Depth_veil(density: density).held.plan(of: distances, into: stated)), .plan(smoothing.plan(of: stated, guide: guide, into: refined))], refined)
+            return ([.plan(imaging_depth_veil(density: density).held.plan(of: distances, into: stated)), .plan(smoothing.plan(of: stated, guide: guide, into: refined))], refined)
         }
     }
 }

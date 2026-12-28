@@ -153,8 +153,8 @@ struct Lit_scene {
     std::vector<std::uint32_t> fires;
     std::uint32_t filled;
     std::uint32_t sprites;
-    std::span<const metal_light> lamps;
-    std::span<const light_mask> masks;
+    std::span<const shading_light> lamps;
+    std::span<const shading_light_mask> masks;
     std::span<const effect_volume_shade> shades;
     Volume_frame frame;
 
@@ -163,7 +163,7 @@ struct Lit_scene {
           filled{0U},
           sprites{scene.sprite_capacity},
           lamps{borrowed(scene.lamps, std::min<std::size_t>(scene.lamp_count, effect_volume_most_lamps))},
-          masks{borrowed(scene.masks, std::min<std::size_t>(scene.mask_count, light_most_masks))},
+          masks{borrowed(scene.masks, std::min<std::size_t>(scene.mask_count, shading_light_most_masks))},
           shades{borrowed(scene.shades, std::min<std::size_t>(scene.shade_count, effect_volume_most_shades))},
           frame{
               .view = scene.view,
@@ -189,7 +189,7 @@ struct Lit_scene {
             fires.resize(kinds.size(), index);
             places.push_back({.cells = index < filled ? index + 1U : 0U, .fire = burning ? static_cast<std::uint32_t>(met) + 1U : 0U});
         });
-        const auto sun = std::ranges::find(lamps, metal_light_shape_distant, &metal_light::shape);
+        const auto sun = std::ranges::find(lamps, shading_light_shape_distant, &shading_light::shape);
         frame.volumes = static_cast<std::uint32_t>(volumes.size());
         frame.burning = fires.empty() ? 0U : 1U;
         frame.distant = sun == lamps.end() ? 0U : static_cast<std::uint32_t>(std::ranges::distance(lamps.begin(), sun)) + 1U;
@@ -219,7 +219,7 @@ auto accepted(const effect_volume_scene& scene, const scheduling_request& reques
         const bool held = number == 0U || (number <= most && includes(request.held, first + static_cast<std::uint32_t>(number) - 1U));
         return within(control, number, 0.0, held ? number : 0U, row);
     };
-    const auto shown = [&](scheduling::Control_name control, const metal_filtered_texture& picture, std::uint32_t row) {
+    const auto shown = [&](scheduling::Control_name control, const shading_texture_picture& picture, std::uint32_t row) {
         return given(control, effect_volume_role_lamp, effect_volume_most_pictures, picture.handle, row);
     };
     const auto whole = [&](const effect_volume& volume, std::uint32_t row) {
@@ -242,7 +242,7 @@ auto accepted(const effect_volume_scene& scene, const scheduling_request& reques
             stands("volumes.burning", volume.burning),
             stands("volumes.color", volume.color));
     };
-    const auto shines = [&](const metal_light& lamp, std::uint32_t row) {
+    const auto shines = [&](const shading_light& lamp, std::uint32_t row) {
         return every(shown("lamps.picture", lamp.picture, row), shown("lamps.profile", lamp.profile, row), within("lamps.mask_count", lamp.mask_count, 0.0, 0.0, row));
     };
     return every(within_limits(scene, scene.volume_count, scene.lamp_count, scene.mask_count, scene.shade_count, view.slices, view.pixels, view.cells),
@@ -250,12 +250,12 @@ auto accepted(const effect_volume_scene& scene, const scheduling_request& reques
         within("volumes.form", lit.filled, 0.0, effect_volume_most_filled),
         within("volumes.fire", lit.fires.size(), 0.0, effect_volume_most_fires),
         within("sprite_capacity", lit.sprites, std::ranges::contains(lit.volumes, effect_volume_form_sprites, &effect_volume::form) ? 1U : 0U, std::numeric_limits<std::uint32_t>::max()),
-        within("view.camera.lens.width", request.width, 1.0, grid_longest_side),
-        within("view.camera.lens.height", request.height, 1.0, grid_longest_side),
+        within("view.camera.lens.width", request.width, 1.0, shading_grid_longest_side),
+        within("view.camera.lens.height", request.height, 1.0, shading_grid_longest_side),
         within("view.up", std::hypot(view.up.x, view.up.y, view.up.z), 0.999, 1.001))
         .and_then([&] { return each_row(stated_volumes(scene), whole); })
         .and_then([&] { return each_row(lit.lamps, shines); })
-        .and_then([&] { return each_row(lit.masks, [&](const light_mask& mask, std::uint32_t row) { return shown("masks.picture", mask.picture, row); }); })
+        .and_then([&] { return each_row(lit.masks, [&](const shading_light_mask& mask, std::uint32_t row) { return shown("masks.picture", mask.picture, row); }); })
         .and_then([&] {
             return each_row(lit.shades, [&](const effect_volume_shade& shade, std::uint32_t row) {
                 return within("shades.lamp", shade.lamp + 1U, 1.0, lit.lamps.size(), row).and_then([&] { return given("shades", effect_volume_role_shade, effect_volume_most_shades, row, row); });
@@ -275,16 +275,16 @@ auto lit_by(const Lit_scene& lit, std::span<const Resource> pictures) -> schedul
     std::vector lamps(std::from_range, lit.lamps);
     std::vector masks(std::from_range, lit.masks);
     std::vector<Handle> handles{};
-    const auto named = [&](metal_filtered_texture& picture, std::size_t record, std::size_t offset) {
-        const auto number = std::exchange(picture, metal_filtered_texture{}).handle;
+    const auto named = [&](shading_texture_picture& picture, std::size_t record, std::size_t offset) {
+        const auto number = std::exchange(picture, shading_texture_picture{}).handle;
         handles.resize(handles.size() + (number != 0U ? 1U : 0U), {.record = record, .offset = offset, .texture = number != 0U ? pictures[number - 1U] : Resource::none});
     };
     std::ranges::for_each(std::views::indices(lamps.size()), [&](std::size_t index) {
-        named(lamps[index].picture, 1UZ, index * sizeof(metal_light) + offsetof(metal_light, picture));
-        named(lamps[index].profile, 1UZ, index * sizeof(metal_light) + offsetof(metal_light, profile));
+        named(lamps[index].picture, 1UZ, index * sizeof(shading_light) + offsetof(shading_light, picture));
+        named(lamps[index].profile, 1UZ, index * sizeof(shading_light) + offsetof(shading_light, profile));
     });
-    std::ranges::for_each(std::views::indices(masks.size()), [&](std::size_t index) { named(masks[index].picture, 3UZ, index * sizeof(light_mask) + offsetof(light_mask, picture)); });
-    return {.records = {Record{lit.frame}, listed(lamps, metal_light{}), listed(lit.shades, effect_volume_shade{}), listed(masks, light_mask{})}, .handles = std::move(handles)};
+    std::ranges::for_each(std::views::indices(masks.size()), [&](std::size_t index) { named(masks[index].picture, 3UZ, index * sizeof(shading_light_mask) + offsetof(shading_light_mask, picture)); });
+    return {.records = {Record{lit.frame}, listed(lamps, shading_light{}), listed(lit.shades, effect_volume_shade{}), listed(masks, shading_light_mask{})}, .handles = std::move(handles)};
 }
 
 auto joined(std::initializer_list<std::span<const Resource>> lists) -> std::vector<Resource> {
@@ -408,7 +408,7 @@ auto averaged(Plan& plan, const effect_volume_scene& scene, const effect_froxels
     const auto& [roles, content] = slices;
     const auto& settings = scene.accumulation;
     const auto left = std::exp2(-double{settings.interval} / double{std::max(settings.half_life, settings.response)});
-    const Froxel_history history{.accumulation = settings, .current = {.camera = scene.view.camera.camera, .reach = froxels.reach, .growth = froxels.growth}, .previous = scene.previous};
+    const reconstruction_froxel_history history{.accumulation = settings, .current = {.camera = scene.view.camera.camera, .reach = froxels.reach, .growth = froxels.growth}, .previous = scene.previous};
     const auto kept = [&](std::uint32_t role, scheduling_format format) {
         constexpr auto half_digits = 11.0;
         constexpr auto averaging = std::numbers::log2e;

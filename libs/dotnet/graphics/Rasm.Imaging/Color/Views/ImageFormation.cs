@@ -101,7 +101,7 @@ public closed record ToneMapping {
         public static Sigmoid Default { get; } = new(1.5f, 0f, 0.000152f, new CurveControls());
 
         internal ToneCurveShape Shape(float headroom) {
-            Tone_curve_sigmoid_parameters film = ToneTypes.tone_curve_sigmoid(new() { peak = headroom, middle_gray = Metering.MiddleGray }, Contrast, Skew, Black);
+            imaging_tone_curve_sigmoid film = ToneTypes.imaging_tone_curve_sigmoid_of(new() { peak = headroom, middle_gray = Metering.MiddleGray }, Contrast, Skew, Black);
             return new ToneCurveShape.Sigmoid(headroom, film.offset, film.exponent, film.skew);
         }
     }
@@ -126,7 +126,7 @@ public closed record ToneMapping {
         public static HablePiecewise Default { get; } = new(0.5f, 0.5f, 1f, 1f, 2f, 0.5f, new CurveControls());
 
         internal ToneCurveShape Shape() {
-            Tone_curve_segmented_parameters curve = ToneTypes.tone_curve_segmented(new(), ToeStrength, ToeLength, ShoulderStrength, ShoulderLength, ShoulderAngle, Gamma);
+            imaging_tone_curve_segmented curve = ToneTypes.imaging_tone_curve_segmented_of(new(), ToeStrength, ToeLength, ShoulderStrength, ShoulderLength, ShoulderAngle, Gamma);
             return new ToneCurveShape.Segmented(curve.toe, curve.shoulder, curve.end, curve.top, curve.gamma, curve.white);
         }
     }

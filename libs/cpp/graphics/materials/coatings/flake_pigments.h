@@ -77,13 +77,13 @@ inline auto material_flakes::over(const Surface_state held, const Surface_locati
         const float unresolved = opacity * carrier.value * (1.0F - seen) * cover;
         const float shown = resolved.value * sample.cover + unresolved;
         const float thickness = shell * sample.gauge;
-        const auto flake = with<&metal_surface_properties::conductor,
-            &metal_surface_properties::edge,
-            &metal_surface_properties::conductor_weight,
-            &metal_surface_properties::roughness,
-            &metal_surface_properties::film_weight,
-            &metal_surface_properties::film_thickness,
-            &metal_surface_properties::film_ior>(
+        const auto flake = with<&shading_surface_properties::conductor,
+            &shading_surface_properties::edge,
+            &shading_surface_properties::conductor_weight,
+            &shading_surface_properties::roughness,
+            &shading_surface_properties::film_weight,
+            &shading_surface_properties::film_thickness,
+            &shading_surface_properties::film_ior>(
             held.surface, float4(color, 1.0F), edge, 1.0F, roughness, float(shell > 0.0F), thickness, metal::select(held.surface.film_ior, shell_ior, shell > 0.0F));
         const Dual<2> facing = sample.plane * resolved + hidden(sample.plane, resolved.value * (1.0F - resolved.value)) + at.hidden(2.0F * unresolved * tilt * tilt);
         const auto flashing = held.flakes.mixed(shading::Flakes::of(safe_div(unresolved, shown * size * size), roughness), shown);

@@ -30,7 +30,7 @@ internal static class QuantizationKernels {
                 cell = uniform.Cell,
                 thresholds = uniform.Amount is 0f ? default : uniform.Pattern switch {
                     DitherPattern.Ordered ordered => bind(Screen(ordered).ThrowIfFail()),
-                    DitherPattern.Noise { Values: var values } => values.Map(mask => bind(new Picture.Retained(mask))).IfNone(default(metal_table_texture)),
+                    DitherPattern.Noise { Values: var values } => values.Map(mask => bind(new Picture.Retained(mask))).IfNone(default(shading_texture_table)),
                     DitherPattern.Diffusion => default,
                 },
             },
@@ -43,7 +43,7 @@ internal static class QuantizationKernels {
         => (from size in IO.lift(input.Dimensions)
             from entries in scheme is QuantizationScheme.Palettized { Colors: var colors }
                 ? colors.Match(Left: count => Reduced(scope, input, size, count), Right: scope.Image).Map(Some) : IO.pure(Option<MPSImage>.None)
-            from held in IO.lift(Fault.Unless(entries.ForAll(static colors => (long)colors.Width * (long)colors.Height <= (long)Palette_limit.entries), ImagingReason.Range, scheme))
+            from held in IO.lift(Fault.Unless(entries.ForAll(static colors => (long)colors.Width * (long)colors.Height <= (long)imaging_dither_palette_limit.entries), ImagingReason.Range, scheme))
             from operation in IO.lift(Stated(scheme, input, entries.Map(static colors => colors.Texture)))
             from rounded in scope.Record(operation, size, destination)
             select unit).Bracket();
@@ -70,7 +70,7 @@ internal static class QuantizationKernels {
             QuantizationScheme.Jpeg => Fault.Of(ImagingReason.Unsupported, scheme.GetType()),
         };
 
-        Fin<PlannedOperation> Passed(Quantized rounding, DitherPattern pattern)
+        Fin<PlannedOperation> Passed(imaging_quantized rounding, DitherPattern pattern)
             => (pattern switch {
                 DitherPattern.Ordered ordered => Screen(ordered).Map(Some),
                 DitherPattern.Noise { Values: var values } => values,
@@ -84,20 +84,20 @@ internal static class QuantizationKernels {
 
     // --- [RECORDS]
 
-    private static Quantized Rounding(QuantizationScheme.Uniform uniform)
+    private static imaging_quantized Rounding(QuantizationScheme.Uniform uniform)
         => new() {
             max_code = uniform.Levels.MaxCode, amount = uniform.Amount, evenness = uniform.Evenness, kept_hue = uniform.PreserveHue, curve = uniform.Encoding.Parameters(Gamut.Rec2020),
             dither = Thresholds(uniform.Pattern, uniform.Period, uniform.First),
         };
 
-    private static Quantized Rounding(QuantizationScheme.Palettized palette, DitherPattern pattern)
+    private static imaging_quantized Rounding(QuantizationScheme.Palettized palette, DitherPattern pattern)
         => new() { max_code = 1f, amount = palette.Strength, dither = Thresholds(pattern, palette.Period, palette.First) };
 
-    private static Dither_parameters Thresholds(DitherPattern pattern, uint period, Point first)
+    private static imaging_dither_thresholds Thresholds(DitherPattern pattern, uint period, Point first)
         => (pattern switch {
-            DitherPattern.Ordered => new Dither_parameters { source = Threshold_code.screen },
-            DitherPattern.Noise { Tile: var tile } => tile.Map(static held => new Dither_parameters { source = Threshold_code.masks, frames = (uint)held.Mask.Frames })
-                .IfNone(new Dither_parameters { source = Threshold_code.white }),
+            DitherPattern.Ordered => new imaging_dither_thresholds { source = imaging_threshold.screen },
+            DitherPattern.Noise { Tile: var tile } => tile.Map(static held => new imaging_dither_thresholds { source = imaging_threshold.masks, frames = (uint)held.Mask.Frames })
+                .IfNone(new imaging_dither_thresholds { source = imaging_threshold.white }),
             DitherPattern.Diffusion => default,
         }) with { period = period, cell = 1f, origin = first.Parameters() };
 

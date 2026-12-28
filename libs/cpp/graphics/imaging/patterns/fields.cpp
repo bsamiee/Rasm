@@ -47,7 +47,7 @@ auto side(float length, float from, float share, std::uint32_t pixels, std::uint
 auto grid_of(const imaging_field_picture& picture, const scheduling_request& request, std::uint32_t level) -> field_grid {
     const auto across = side(picture.canvas.extent.x, picture.window.x, picture.window.z, request.width, level);
     const auto down = side(picture.canvas.extent.y, picture.window.y, picture.window.w, request.height, level);
-    const auto repeat = [](metal_wrap_mode_code wrap, float whole) static { return wrap == metal_wrap_mode_code_periodic ? whole : 0.0F; };
+    const auto repeat = [](shading_texture_wrap wrap, float whole) static { return wrap == shading_texture_wrap_periodic ? whole : 0.0F; };
     return {
         .origin = {across.start, down.start, 0.0F},
         .across = {across.step, 0.0F, 0.0F},

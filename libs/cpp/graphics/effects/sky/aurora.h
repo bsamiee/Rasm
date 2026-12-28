@@ -57,7 +57,7 @@ typedef struct effect_aurora_drawing {
     packed_float2 lean MEANING("Meters the lines of the magnetic field move along x and z for each meter they rise");
     float radius;
     uint32_t samples;
-    metal_seed_parameters seed;
+    shading_random_seed seed;
     shading_color_encoding source;
     shading_color_encoding destination;
 } effect_aurora_drawing;
@@ -77,7 +77,7 @@ typedef struct SUBJECT(light) effect_aurora {
     packed_float3 red TINT("Factor on the red light of oxygen, above 200 km");
     packed_float3 nitrogen TINT("Factor on the violet and pink light of nitrogen");
     double seconds MEANING("Time of the picture");
-    metal_seed_parameters seed;
+    shading_random_seed seed;
     packed_float3 axis PARAMETER(
         parameter_unit_one, -INFINITY, INFINITY, "Direction up along the lines of the magnetic field, which the rays follow. All 0 for straight up. 12° off it where aurora is common")
         USUAL(-1.0F, 1.0F);

@@ -14,7 +14,7 @@ public import SwiftUI
 @DefaultedCodable @MemberwiseInit(.public) public struct MotionBlur: RenderedEffect {
     @DefaultedCodable @MemberwiseInit(.public) public struct Motion: Equatable, Sendable {
         @Init(label: "_") public var picture: FieldPicture
-        public var field: motion_field
+        public var field: shading_motion_field
         public var seconds: Float
         public var reach: EffectLength? = nil
         public var readout: SIMD2<Float> = .zero
@@ -70,7 +70,7 @@ public import SwiftUI
         let source = try textures.content()
         let share = try textures.share(in: frame, into: &graph)
         let moved = try motion.map { motion throws(RenderingError) in try graph.motion(laying: motion.picture, by: motion.field, over: textures, in: frame) }
-        let work = imaging_path_blur_work(blur: record(in: frame, share: share.value), motion: moved?.field ?? motion_field(), frame: imaging_blur_frame(frame, of: source)).held
+        let work = imaging_path_blur_work(blur: record(in: frame, share: share.value), motion: moved?.field ?? shading_motion_field(), frame: imaging_blur_frame(frame, of: source)).held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, share: share.picture, motion: moved?.picture, into: output))]
         }
@@ -80,7 +80,7 @@ public import SwiftUI
 @DefaultedCodable @MemberwiseInit(.public) public struct CameraMotionBlur: ComputeEffect {
     @DefaultedCodable @MemberwiseInit(.public) public struct Moved: Sendable {
         public var identifiers: FieldPicture
-        public var objects: [Object_motion]
+        public var objects: [reconstruction_object_motion]
     }
 
     public var depth: FieldPicture
@@ -99,15 +99,15 @@ public import SwiftUI
 
     private func record(behind lens: shading_camera_depth = .init(), over size: CGSize, in frame: EffectFrame) -> imaging_motion_blur {
         imaging_motion_blur(
-            through: shutter, following: motion_field_displacement(-Float(interval)), depth: lens, discontinuity: discontinuity,
-            reach: Float(frame.points(reach) / Double(min(size.width, size.height))), taps: taps, seed: metal_seed_parameters(seed: 0, draw: draw, stream: "camera-motion-blur"))
+            through: shutter, following: shading_motion_field_displacement(-Float(interval)), depth: lens, discontinuity: discontinuity,
+            reach: Float(frame.points(reach) / Double(min(size.width, size.height))), taps: taps, seed: shading_random_seed(seed: 0, draw: draw, stream: "camera-motion-blur"))
     }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { record(over: frame.bounds.size, in: frame).refusals }
 
-    private func traveled(over size: SIMD2<Int>) throws(RenderingError) -> (traveled: Frame_motion, poses: [metal_packed_float4x4]) {
+    private func traveled(over size: SIMD2<Int>) throws(RenderingError) -> (traveled: reconstruction_frame_motion, poses: [packed_float4x4]) {
         try RenderingError.require(interval.isFinite && interval > 0, .parameters)
-        return try Frame_motion(camera, after: previous, over: size).parted(over: shutter.held, after: Float(interval))
+        return try reconstruction_frame_motion(camera, after: previous, over: size).parted(over: shutter.held, after: Float(interval))
     }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
@@ -131,7 +131,7 @@ public import SwiftUI
             let exposure = record.plan(
                 turning: poses, reading: read.mapValues { texture in .texture(texture) }, from: part?.origin ?? .init(), in: part?.whole ?? .init(), writing: [.picture: .texture(output)])
             return [
-                .plan(Frame_history.live.plan(seeing: shown, reading: [.depth: seen[.depth], .identifiers: identifiers], moved: moved?.objects ?? [], writing: [.motion: motion])), .plan(exposure)
+                .plan(reconstruction_frame_history.live.plan(seeing: shown, reading: [.depth: seen[.depth], .identifiers: identifiers], moved: moved?.objects ?? [], writing: [.motion: motion])), .plan(exposure)
             ]
         }
     }

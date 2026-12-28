@@ -1,5 +1,5 @@
 {
-    "Display_view": {
+    "imaging_display_viewing": {
         "straight": { "title": "Straight on", "source": "Chosen, the view imaging_display_view gives a display with light of its own", "distance": 2.0, "zoom": 1.0, "photosite": 1.5, "lamp": [-0.4, 0.6, 0.7], "lamp_radius": 0.1, "headroom": 1.0, "spill": 1.0 },
         "filmed": {
             "title": "Filmed at an angle",
@@ -18,7 +18,7 @@
             "readout": 0.012
         }
     },
-    "Display_layout": {
+    "imaging_display_layout": {
         "aperture_grille": { "source": "Proportions estimated", "aspect": 1.0, "triad": [0.33333334, 0.0], "apertures": [{ "center": [0.16666667, 0.5], "half_extent": [0.125, 0.5] }] },
         "slot_mask": { "source": "Proportions estimated", "aspect": 0.5, "triad": [0.16666667, 0.0], "staggered": 1, "apertures": [{ "center": [0.083333336, 0.25], "half_extent": [0.0645, 0.215], "corner": 0.03 }] },
         "dot_mask": { "source": "Hexagonal dots. Size of the holes estimated", "aspect": 1.7320508, "triad": [-0.5, -0.28867513], "staggered": 1, "apertures": [{ "center": [0.5, 0.28867513], "half_extent": [0.24, 0.24], "corner": 0.24 }] },
@@ -80,7 +80,7 @@
             ]
         }
     },
-    "Display_phosphor": {
+    "imaging_display_phosphor": {
         "smpte_c": { "title": "SMPTE C", "source": "Colors of SMPTE RP 145 as commonly stated. Decay of P22", "decay": [0.00043, 5.5e-6, 5e-6], "tail": [0.0, 0.984, 0.927], "power": [0.0, 1.1, 1.11], "primaries": { "red": [0.63, 0.34], "green": [0.31, 0.595], "blue": [0.155, 0.07], "white": [0.3127, 0.329] } },
         "ebu": { "title": "EBU", "source": "Colors of EBU Tech 3213 as commonly stated. Decay of P22", "decay": [0.00043, 5.5e-6, 5e-6], "tail": [0.0, 0.984, 0.927], "power": [0.0, 1.1, 1.11], "primaries": { "red": [0.64, 0.33], "green": [0.29, 0.6], "blue": [0.15, 0.06], "white": [0.3127, 0.329] } },
         "p22": {
@@ -96,7 +96,7 @@
         "p4": { "title": "P4, white", "source": "Color as commonly stated. Decay estimated", "decay": [8e-5, 8e-5, 8e-5], "primaries": { "white": [0.265, 0.285] } },
         "p39": { "title": "P39, slow green", "source": "Color as commonly stated, and 150 ms to a tenth", "decay": [0.065, 0.065, 0.065], "primaries": { "white": [0.223, 0.698] } }
     },
-    "Display_glass": {
+    "imaging_display_glass": {
         "tinted": { "source": "Estimated", "thickness": 0.012, "index": 1.54, "reflectance": 0.03 },
         "clear": { "source": "Estimated", "thickness": 0.012, "index": 1.54, "reflectance": 0.07 },
         "etched": { "source": "Estimated", "thickness": 0.009, "index": 1.54, "coating": 0.035, "reflectance": 0.05 },

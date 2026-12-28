@@ -7,11 +7,11 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { nucleation_generations = 8 };
+enum { material_nucleation_generations = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct SUBJECT(pattern) nucleation_sites {
+typedef struct SUBJECT(pattern) material_nucleation_sites {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between the starting sites of the largest colonies, one standing in each square of it, 0 for none");
     float delay PARAMETER(parameter_unit_one, 0.0F, 1000000.0F, "Mean wait of a site before it starts, in the unit of the dose");
     float speed PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance a front covers in one unit of dose, 0 for none");
@@ -24,7 +24,7 @@ typedef struct SUBJECT(pattern) nucleation_sites {
         return safe_div(metal::sinh(span), span, 1.0F);
     }
 #endif
-} nucleation_sites;
+} material_nucleation_sites;
 
 typedef struct SUBJECT(age) material_preference {
     packed_float3 facing PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Direction a face must look to take most, out of the wall in the third axis, its length the logarithm of the rate gained")
@@ -60,7 +60,7 @@ typedef struct SUBJECT(age) material_line_source {
 
 typedef struct SUBJECT(age) material_fronts {
     material_preference preference MEANING("Where growth starts first and runs fastest");
-    nucleation_sites sites MEANING("Where it starts and how it spreads from there");
+    material_nucleation_sites sites MEANING("Where it starts and how it spreads from there");
     simd_float2 drift PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Distance gravity or wind carries a front in one unit of dose. Beyond the speed, fronts trail as wedges");
     float grain PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Longest wavelength of the outline, 0 for the spacing. A front from a line alone needs it, as it has no spacing");
     float wander PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance the ground bends paths and borders aside over one grain") USUAL(0.0F, 0.02F);
@@ -72,7 +72,7 @@ typedef struct SUBJECT(age) material_fronts {
     auto active() const -> bool { return line.stated() || metal::min(sites.spacing, sites.speed) > 0.0F; }
 
     auto operator()(const Surface_state held, const Dual<2> dose, const float edge_delay = 0.0F, const Dual<2> vigor = 1.0F) const -> struct Front;
-    auto within(const nucleation_sites others, const uint index) const -> material_fronts;
+    auto within(const material_nucleation_sites others, const uint index) const -> material_fronts;
     auto drawn(const Surface_state held, const Dual<2> vigor = 1.0F) const -> struct Front_ground;
 #endif
 } material_fronts;
@@ -94,7 +94,7 @@ typedef struct SUBJECT(form) material_round_body {
 } material_round_body;
 
 static_assert(sizeof(material_round_body) == 16U);
-static_assert(sizeof(nucleation_sites) == 24U && alignof(nucleation_sites) == 4U);
+static_assert(sizeof(material_nucleation_sites) == 24U && alignof(material_nucleation_sites) == 4U);
 static_assert(sizeof(material_preference) == 56U && sizeof(material_line_source) == 144U && sizeof(material_fronts) == 320U && alignof(material_fronts) == 8U);
 
 #ifdef __METAL_VERSION__
@@ -185,7 +185,7 @@ struct Colony {
 };
 
 struct Front_ground {
-    nucleation_sites sites;
+    material_nucleation_sites sites;
     uint seed;
     material_guide starts;
     Surface_location at;
@@ -391,7 +391,7 @@ MEANING("Share of the rain a stage states for the face as it stands that arrives
         return {.age = behind / rate, .depth = depth, .seam = depth, .radius = entry.path, .covered = covered, .parent = entry.name, .since = dose.value - entry.wait / rate.value};
     };
     const auto spread = [&]() -> Front {
-        const Steps<nucleation_generations> sizes(metal::max(sites.generations, 1U));
+        const Steps<material_nucleation_generations> sizes(metal::max(sites.generations, 1U));
         const Dual<2> pixel = footprint();
         const auto resolved = [&](const int generation) { return frequency_clamp(pixel * metal::ldexp(1.0F, generation)); };
 
@@ -503,7 +503,7 @@ MEANING("Share of the rain a stage states for the face as it stands that arrives
     return metal::min(sites.spacing, sites.speed) > 0.0F ? spread() : entry.open ? entered() : Front{};
 }
 
-inline auto material_fronts::within(const nucleation_sites others, const uint index) const -> material_fronts {
+inline auto material_fronts::within(const material_nucleation_sites others, const uint index) const -> material_fronts {
     return {.sites = others, .grain = grain, .wander = wander, .seed = branch(seed, index)};
 }
 

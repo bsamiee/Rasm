@@ -86,8 +86,8 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_oiling {
         const auto filled = shading::imbibed(held.surface, full, ior);
         const float polished = filled.roughness * (1.0F - burnish * (1.0F - open.value));
         const auto toned =
-            with<&metal_surface_properties::base, &metal_surface_properties::roughness>(filled, float4(filled.base.rgb * metal::powr(float3(tint), 2.0F * full), filled.base.a), polished);
-        const auto rubbed = hazed(with<&metal_surface_properties::roughness>(toned, roughness > 0.0F ? roughness : polished), haze, haze_spread);
+            with<&shading_surface_properties::base, &shading_surface_properties::roughness>(filled, float4(filled.base.rgb * metal::powr(float3(tint), 2.0F * full), filled.base.a), polished);
+        const auto rubbed = hazed(with<&shading_surface_properties::roughness>(toned, roughness > 0.0F ? roughness : polished), haze, haze_spread);
         const Dual<2> cells = held.cells.field() * (ior > 1.0F ? 1.0F - left : 1.0F);
         return held.with<&Surface_state::surface, &Surface_state::pores, &Surface_state::cells>(
             phase_mixed(toned, rubbed, left * (1.0F - open.value) * metal::exp(-worn / skin)), mix(cells, 1.0F, open), cells);

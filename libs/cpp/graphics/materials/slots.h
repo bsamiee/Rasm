@@ -20,7 +20,7 @@ typedef struct material_field_map {
 #else
     void* _Nullable texture MEANING("Value of the field and the variance a texel hides, with every mip level");
 #endif
-    Relief_domain domain;
+    imaging_relief_domain domain;
     packed_float2 origin MEANING("Point of the material plane in meters under the first corner of the map");
 #ifdef __METAL_VERSION__
     auto operator()(Surface_location at) const -> Dual<2>;

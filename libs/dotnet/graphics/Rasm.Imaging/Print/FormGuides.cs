@@ -23,7 +23,7 @@ public sealed record FormLead {
     public Option<Picture> Outlines { get; init; }
 
     [Description("Vectors that carry what the frame before held, how they read, and the seconds since that frame. Without them every frame is laid anew")]
-    public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
+    public Option<(Picture Vectors, shading_motion_field Field, float Seconds)> Motion { get; init; }
 }
 
 [Description("What rows, strokes and dots follow. Drawn strokes lead, then the surface, then the normal map, and the picture itself leads everywhere else")]
@@ -69,11 +69,11 @@ public sealed record FormGuides : IDomains<FormGuides> {
             Form = Strokes.IsEmpty && !Surface && Normals.IsNone ? None : Some(context.Field(read.Form)), Outlines = read.Form.Outlines, Motion = read.Motion,
         });
 
-    private Fin<(Printing.Form Form, Option<(Picture Vectors, motion_field Field, float Seconds)> Motion)> Read(Picture seen, ColorEncoding encoding, float smoothing, EffectContext context)
+    private Fin<(Printing.Form Form, Option<(Picture Vectors, shading_motion_field Field, float Seconds)> Motion)> Read(Picture seen, ColorEncoding encoding, float smoothing, EffectContext context)
         => from normals in Normals.Traverse(context.Image).As()
            from surface in Surface ? context.Surface.Map(static held => Some(held.Positions)) : Fin.Succ(Option<Picture>.None)
            from outlines in Outlines ? Parted(context).Map(Some) : Fin.Succ(Option<Picture>.None)
-           from motion in Carried ? context.Since(seen, encoding) : Option<(Picture Vectors, motion_field Field, float Seconds)>.None
+           from motion in Carried ? context.Since(seen, encoding) : Option<(Picture Vectors, shading_motion_field Field, float Seconds)>.None
            select (new Printing.Form(seen, smoothing) {
                Strokes = Strokes.Map(stroke => Within(stroke, context)).Strict(), Positions = surface, Normals = normals.Map(frame => Laid(frame, context)), Outlines = outlines,
            }, motion);

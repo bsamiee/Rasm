@@ -247,7 +247,7 @@ static inline auto streaked(const constant effect_precipitation_frame& frame, co
 }
 
 template <typename Scattering>
-static inline auto lamplight(const constant metal_light* const lamps, const uint count, const float3 point, const Scattering scattering) -> float3 {
+static inline auto lamplight(const constant shading_light* const lamps, const uint count, const float3 point, const Scattering scattering) -> float3 {
     return fold(Steps<effect_precipitation_most_lamps>(count), float3(0.0F), [&](const uint index, const float3 held) {
         const shading::Light_sample seen = shading::Light{lamps[index]}.sample(point, float2(0.5F));
         return held + safe_div(seen.radiance, float3(seen.density)) * scattering(seen.direction);
@@ -326,7 +326,7 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
     metal::texture3d<float> gusts [[texture(8)]],
     constant effect_precipitation_frame& frame [[buffer(0)]],
     constant effect_precipitation_population* const populations [[buffer(1)]],
-    constant metal_light* const lamps [[buffer(2)]]) {
+    constant shading_light* const lamps [[buffer(2)]]) {
     constexpr float seam = 0.8F;
     const uint2 position = grid_position();
     const float2 at = shading::sample_position(position);

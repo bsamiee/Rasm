@@ -88,7 +88,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Option<RegionMap> Regions { get; init; }
 
     [Description("Light around the scene past the edges of the picture, which water, rain and wet ground mirror: the map a rendered scene is lit by, with the turn that leads from the world to it. A photographic studio without it")]
-    public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }
+    public Option<(KernelVolume Radiance, shading_light_environment Environment)> Surroundings { get; init; }
 
     [Description("Depths of the scene in meters from beside its camera, as a host drew them for EffectChain.Sights, each with the camera that saw it. One among the things of a scene takes in every side at once")]
     public HashMap<SceneSight, (Camera Camera, Picture Depth)> Sights { get; init; }
@@ -202,11 +202,11 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     internal Picture Motion(Picture light, Picture other) => Field(new Reprojection.Flow(light, other, FlowSettings.Default));
 
     [Description("Motion of a picture since the frame before, how its vectors read, and the seconds between both. None for a still")]
-    internal Fin<Option<(Picture Vectors, motion_field Field, float Seconds)>> Since(Picture seen, ColorEncoding encoding)
+    internal Fin<Option<(Picture Vectors, shading_motion_field Field, float Seconds)>> Since(Picture seen, ColorEncoding encoding)
         => Shot.Filter(_ => Time.IsSome).Traverse(shot => Neighbor(Number - 1).Map(found => {
             Picture before = found.Map(held => held.Input.Converted(held.Context.Encoding, encoding)).IfNone(seen);
             float seconds = (float)(1d / shot.Rate);
-            return (Motion(seen, before), ShadingTypes.motion_field_displacement(-seconds), seconds);
+            return (Motion(seen, before), ShadingTypes.shading_motion_field_displacement(-seconds), seconds);
         })).As();
 
     [Description("Share of the light of its sun that the clouds of a sky let through to each surface of the scene, and to open water or ground at a height")]
@@ -275,7 +275,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("Light of all of the picture beside a window and the depth of its scene, for what mirrors them. They are made of its own pixels at half its size, or at the first smaller one a window can hold, so a mirrored front stays sharp. Where nothing is drawn ahead they come from the overview. None where the picture is not drawn in windows")]
     internal Fin<(Option<Picture> Light, Option<Picture> Depth)> Mirrored(ColorEncoding light) {
         int times = 1 << Enumerable.Range(1, 31).First(halvings => (long)(Canvas.Width >> halvings) * (Canvas.Height >> halvings) <= WindowedPicture.DrawnPixels
-            && int.Max(Canvas.Width, Canvas.Height) >> halvings <= (int)ShadingTypes.grid_longest_side);
+            && int.Max(Canvas.Width, Canvas.Height) >> halvings <= (int)ShadingTypes.shading_grid_longest_side);
         return Window.Bind(_ => Gathered(new EffectSweep(times, Guide(PlaneRole.Depth).IsSome ? 2 : 1, new EffectReach(2 * times, times), Reduced))).Match(
             Some: static drawn => Fin.Succ((drawn.Head, drawn.At(1))),
             None: () => Surveyed().Map(whole => (whole.Map(held => held.Input.Converted(held.Context.Encoding, light)), whole.Bind(static held => held.Context.Guide(PlaneRole.Depth)))));
@@ -335,7 +335,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     [Description("Colors of a field over this picture, softened over a width in pixels. The softer they are, the smaller they are drawn before they are laid back")]
     internal Picture Painted(Field colors, double seconds = 0d, double softness = 0d) {
-        const int Longest = (int)ShadingTypes.grid_longest_side;
+        const int Longest = (int)ShadingTypes.shading_grid_longest_side;
         (PixelExtent canvas, UnitRect part) = Whole;
         return new Picture.Pattern(Extent, softness > 1d ? Softened() : colors) { Whole = Some((canvas, part)), Seconds = seconds }.Converted(ColorEncoding.LinearSrgb, Encoding);
 

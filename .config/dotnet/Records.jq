@@ -56,9 +56,9 @@ def quantity: (.code // "1") as $code | if $code == "1" or ($code | startswith("
 
 # --- [SHAPES]
 
-def seeded: .part == "metal_seed_parameters";
+def seeded: .part == "shading_random_seed";
 
-def gamut: .type == "metal_working_gamut";
+def gamut: .type == "shading_color_gamut";
 
 def given: .supplied or gamut or (.kind | IN("picture", "guide", "response", "field"));
 
@@ -200,7 +200,7 @@ def enumeration: ([described, (if .flags then "Flags" else null end)] | attribut
 # --- [FILLING]
 
 def supplied_type: if .type | test("^(packed|simd)_[a-z]+[234]$") then "System.Numerics.Vector\(.lanes)"
-    elif .type | IN("metal_packed_float3x2", "metal_packed_float4x4") then "System.Numerics.Matrix\(.type[-3:])" elif .scalar != null and .kind != "choice" then ({float32: "float", float16: "System.Half"} + integers)[.scalar] else $types[.enumeration // ""] // .type end;
+    elif .type | IN("packed_float3x2", "packed_float4x4") then "System.Numerics.Matrix\(.type[-3:])" elif .scalar != null and .kind != "choice" then ({float32: "float", float16: "System.Half"} + integers)[.scalar] else $types[.enumeration // ""] // .type end;
 
 def argued: if . == "source" then "given_source" else . end;
 

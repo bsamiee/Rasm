@@ -16,11 +16,11 @@ static MTLPixelFormat transfer_format(MTLPixelFormat format, MTLBlitOption optio
 }
 
 #define TEXEL(Component, Scalar, Channels, Sampled, ...) \
-    return (pixel_layout) { \
+    return (imaging_pixel_layout) { \
         .block = {sizeof(Scalar) * (Channels), 1, 1}, .component = MTLDataType##Component, .sampled = MTLDataType##Sampled, .channels = (Channels)__VA_OPT__(, .srgb = __VA_ARGS__) \
     }
 #define BLOCK(Bytes, Width, Height, Sampled, ...) \
-    return (pixel_layout) { .block = {(Bytes), (Width), (Height)}, .component = MTLDataTypeNone, .sampled = MTLDataType##Sampled __VA_OPT__(, .srgb = __VA_ARGS__) }
+    return (imaging_pixel_layout) { .block = {(Bytes), (Width), (Height)}, .component = MTLDataTypeNone, .sampled = MTLDataType##Sampled __VA_OPT__(, .srgb = __VA_ARGS__) }
 #define NORMAL(Format, Bits, Unsigned, Signed, Channels) \
     case MTLPixelFormat##Format##Bits##Unorm: \
         TEXEL(Unsigned, uint##Bits##_t, Channels, Float); \
@@ -53,7 +53,7 @@ static MTLPixelFormat transfer_format(MTLPixelFormat format, MTLBlitOption optio
     case MTLPixelFormatASTC_##Width##x##Height##_HDR: \
         BLOCK(16, Width, Height, Float)
 
-pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
+imaging_pixel_layout imaging_pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
     const NSUInteger plane = transfer_format(format, options);
     switch (plane) {
         CHANNELS(R, 1);
@@ -128,7 +128,7 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
         ASTC(12, 10);
         ASTC(12, 12);
     default:
-        return (pixel_layout){};
+        return (imaging_pixel_layout){};
     }
 }
 
@@ -141,12 +141,12 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
 
 // --- [FOOTPRINT]
 
-size_t pixel_transfer_row_blocks(pixel_block block, size_t width) { return width != 0U && block.width != 0U ? 1U + (width - 1U) / block.width : 0U; }
+size_t imaging_pixel_transfer_row_blocks(imaging_pixel_block block, size_t width) { return width != 0U && block.width != 0U ? 1U + (width - 1U) / block.width : 0U; }
 
-pixel_transfer pixel_transfer_footprint(pixel_block block, MTLSize extent, size_t row_stride, pixel_image_stride image_stride) {
-    const size_t columns = pixel_transfer_row_blocks(block, extent.width);
+imaging_pixel_transfer imaging_pixel_transfer_footprint(imaging_pixel_block block, MTLSize extent, size_t row_stride, imaging_pixel_image_stride image_stride) {
+    const size_t columns = imaging_pixel_transfer_row_blocks(block, extent.width);
     const bool valid_shape = columns != 0U && block.bytes != 0U && block.height != 0U && extent.height != 0U && extent.depth != 0U;
-    const bool supplied = image_stride.packing == pixel_plane_packing_supplied;
+    const bool supplied = image_stride.packing == imaging_pixel_plane_packing_supplied;
     const bool aligned = valid_shape && supplied == (image_stride.bytes != 0U) && row_stride % block.bytes == 0U && image_stride.bytes % block.bytes == 0U;
 
     size_t row_bytes = 0U;
@@ -157,26 +157,26 @@ pixel_transfer pixel_transfer_footprint(pixel_block block, MTLSize extent, size_
     const bool image_fits = row_fits && !ckd_mul(&preceding_rows, (extent.height - 1U) / block.height, pitch) && !ckd_add(&image_bytes, preceding_rows, row_bytes);
 
     size_t stride = supplied ? image_stride.bytes : image_bytes;
-    const bool stride_fits = image_fits && (image_stride.packing != pixel_plane_packing_pitched || !ckd_add(&stride, preceding_rows, pitch)) && stride >= image_bytes;
+    const bool stride_fits = image_fits && (image_stride.packing != imaging_pixel_plane_packing_pitched || !ckd_add(&stride, preceding_rows, pitch)) && stride >= image_bytes;
     size_t preceding_images = 0U;
     size_t required = 0U;
     return stride_fits && !ckd_mul(&preceding_images, extent.depth - 1U, stride) && !ckd_add(&required, preceding_images, image_bytes)
-               ? (pixel_transfer){.row_stride = pitch, .image_stride = stride, .image_bytes = image_bytes, .required_bytes = required}
-               : (pixel_transfer){};
+               ? (imaging_pixel_transfer){.row_stride = pitch, .image_stride = stride, .image_bytes = image_bytes, .required_bytes = required}
+               : (imaging_pixel_transfer){};
 }
 
 // --- [LIMITS]
 
-size_t pixel_texture_maximum_width(id<MTLDevice> _Nonnull device, MTLTextureType type) {
+size_t imaging_pixel_texture_maximum_width(id<MTLDevice> _Nonnull device, MTLTextureType type) {
     const bool apple2 = type != MTLTextureType3D && [device supportsFamily:MTLGPUFamilyApple2] && ![device supportsFamily:MTLGPUFamilyApple3];
     return type == MTLTextureType3D                      ? 2048U
            : type == MTLTextureTypeTextureBuffer         ? (size_t)1U << (apple2 ? 26U : 28U)
-           : [device supportsFamily:MTLGPUFamilyApple10] ? pixel_maximum_texture_side
+           : [device supportsFamily:MTLGPUFamilyApple10] ? imaging_pixel_maximum_texture_side
            : apple2                                      ? 8192U
                                                          : 16384U;
 }
 
-size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType type, pixel_block block) {
-    const size_t columns = pixel_transfer_row_blocks(block, pixel_texture_maximum_width(device, type));
+size_t imaging_pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType type, imaging_pixel_block block) {
+    const size_t columns = imaging_pixel_transfer_row_blocks(block, imaging_pixel_texture_maximum_width(device, type));
     return columns != 0U && block.bytes != 0U ? MIN(columns, device.maxBufferLength / block.bytes) : 0U;
 }

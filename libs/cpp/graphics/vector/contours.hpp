@@ -9,7 +9,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Field_view {
-    metal_packed_float3x2 frame;
+    packed_float3x2 frame;
     packed_float4 channels;
     float period;
     float smoothness;

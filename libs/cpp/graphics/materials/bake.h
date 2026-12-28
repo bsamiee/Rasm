@@ -43,8 +43,8 @@ typedef struct material_difference {
     float greatest MEANING("Greatest difference, in steps a person just sees");
     uint32_t marked MEANING("Texels that differ by such a step or more");
     uint32_t covered MEANING("Texels the surface covers");
-    metal_grid_origin low MEANING("First column and row of the marked texels");
-    metal_grid_origin high MEANING("Column and row past the last of them, 0 where none is marked");
+    shading_kernel_origin low MEANING("First column and row of the marked texels");
+    shading_kernel_origin high MEANING("Column and row past the last of them, 0 where none is marked");
 } material_difference;
 
 static_assert(sizeof(material_threshold) == 20U && sizeof(material_difference) == 28U);
@@ -66,7 +66,7 @@ typedef struct material_bake material_bake;
 typedef struct material_placement {
     packed_float3 origin MEANING("Point of the material in meters under the first corner of the domain");
     float texel PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width of a texel, 0 where positions state it");
-    metal_packed_quaternion turn MEANING("Rotation from the domain into the material, all 0 for none");
+    packed_quaternion turn MEANING("Rotation from the domain into the material, all 0 for none");
 } material_placement;
 
 typedef struct material_domain {
@@ -86,8 +86,8 @@ typedef struct material_domain {
     size_t continuation_count;
     uint32_t width;
     uint32_t height;
-    metal_wrap_mode_code across MEANING("What lies past the left and right edges, periodic for a tile");
-    metal_wrap_mode_code down MEANING("What lies past the top and bottom edges, periodic for a tile");
+    shading_texture_wrap across MEANING("What lies past the left and right edges, periodic for a tile");
+    shading_texture_wrap down MEANING("What lies past the top and bottom edges, periodic for a tile");
     float overlap MEANING("Meters over which a tile may cut from one end of the surface to the other, 0 where every stage repeats by itself");
     float feather MEANING("Meters the surfaces blend over along that cut");
     float stretch PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Most a regular spacing may change by to close a repeating tile. A pattern past it keeps its spacing and the tile is cut there")
@@ -120,14 +120,14 @@ typedef struct material_outline {
     float level PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Coverage at the edge, 0 for one half");
     uint32_t diagonal MEANING("1 to join texels that touch at a corner");
     uint32_t capacity MEANING("Most units, 0 for one in every 16 texels");
-    Region_stock stock MEANING("Where in the raw block each unit is cut from, and how it is laid");
+    imaging_region_stock stock MEANING("Where in the raw block each unit is cut from, and how it is laid");
 } material_outline;
 
 typedef struct material_wash {
     material_property property MEANING("What water carries off, as oxide or deposit, taken from the surface the relief passes read");
     uint32_t lane PARAMETER(parameter_unit_one, 0, 3, "Lane of that property");
-    Relief_downslope slope;
-    Relief_transport path;
+    imaging_relief_downslope slope;
+    imaging_relief_transport path;
 } material_wash;
 
 typedef struct material_lane {
@@ -161,9 +161,9 @@ typedef struct material_supply {
 
 typedef struct material_passes {
     const uint32_t* _Nullable cycles MEANING("Cycles that settle heights found from normals, null for 2 and 0 for what the slopes add up to");
-    const Relief_sky_view* _Nullable exposure MEANING("Search for the sky. A radius of 0 is a sixteenth of the width the program shows itself at, counts of 0 are 8. Null searches with those values "
+    const imaging_relief_sky_view* _Nullable exposure MEANING("Search for the sky. A radius of 0 is a sixteenth of the width the program shows itself at, counts of 0 are 8. Null searches with those values "
                                                       "where a plane or row reads the sky and nowhere else");
-    const Relief_erosion* _Nullable weathering MEANING("Erosion and deposition, null for a sheltered surface");
+    const imaging_relief_erosion* _Nullable weathering MEANING("Erosion and deposition, null for a sheltered surface");
     const material_wash* _Nullable wash MEANING("Matter water carries down the relief, read as the property washed");
     const material_grouping* _Nullable grouping MEANING("Areas that become regions, null for none");
     const material_outline* _Nullable outline MEANING("Drawn units every stage finds as units of its own, null for none");
@@ -190,7 +190,7 @@ typedef struct material_plane {
     material_lane lanes MEANING("What each channel holds. Channels past them hold 0, and 1 in alpha")[4];
     uint32_t lane_count MEANING("Channels stated, 0 for every lane of the property the first one names, in its range");
     uint32_t reserved;
-    const Viewing_lamp* _Nullable light MEANING("Lamp its colors are seen under, null for daylight. Light the surface gives off keeps its color");
+    const shading_viewing_lamp* _Nullable light MEANING("Lamp its colors are seen under, null for daylight. Light the surface gives off keeps its color");
 } material_plane;
 
 typedef struct material_window {
@@ -198,7 +198,7 @@ typedef struct material_window {
     size_t plane_count;
     void* _Nullable rows MEANING("Array texture receiving rows of material_texel, one slice for each bit set in row_mask");
     uint64_t row_mask;
-    metal_grid_origin first MEANING("First source texel of the window. The rows and every plane have the same output width and height");
+    shading_kernel_origin first MEANING("First source texel of the window. The rows and every plane have the same output width and height");
     uint32_t reduction MEANING("Source texels per side of each output texel, 0 or 1 for native size. Each square must fit inside the domain and the working memory");
     uint32_t reserved;
 } material_window;

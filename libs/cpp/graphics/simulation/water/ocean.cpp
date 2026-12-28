@@ -71,11 +71,11 @@ auto heading_of(float angle) -> packed_float2 { return {std::cos(angle), std::si
 auto wind_sea(const simulation_ocean_sea& sea) -> simulation_ocean_system {
     constexpr auto grown = 18'000.0F;
     const auto speed = std::hypot(sea.wind.velocity.x, sea.wind.velocity.z);
-    const auto fetch = std::min(standard_gravity * sea.fetch / (speed * speed), grown);
+    const auto fetch = std::min(shading_standard_gravity * sea.fetch / (speed * speed), grown);
     const auto young = std::min(std::log10(grown / fetch), 1.0F);
     return {
         .heading = {sea.wind.velocity.x / speed, sea.wind.velocity.z / speed},
-        .peak = 22.0F * standard_gravity / (speed * std::cbrt(fetch)),
+        .peak = 22.0F * shading_standard_gravity / (speed * std::cbrt(fetch)),
         .level = 0.076F * std::pow(fetch, -0.22F),
         .gathering = std::pow(sea.peak_enhancement, young),
         .deviation = 0.0F,
@@ -116,8 +116,8 @@ auto gain_at(const simulation_ocean_sea& sea, float wavelength) -> float {
 // --- [BANDS]
 
 auto wave_of(float omega, float depth) -> float {
-    const auto deep = omega * omega / standard_gravity;
-    return deep * std::pow(-std::expm1(-std::pow(omega * std::sqrt(depth / standard_gravity), 2.5F)), -0.4F);
+    const auto deep = omega * omega / shading_standard_gravity;
+    return deep * std::pow(-std::expm1(-std::pow(omega * std::sqrt(depth / shading_standard_gravity), 2.5F)), -0.4F);
 }
 
 auto laddered(std::span<const simulation_ocean_system> systems, const simulation_ocean_sea& sea, std::uint32_t side) -> effect_water_bands {

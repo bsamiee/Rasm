@@ -198,9 +198,9 @@ struct Cloth_sample {
         return with<&Cloth_sample::normal, &Cloth_sample::power>(*this, turned.normal * cover, turned.power * cover);
     }
 
-    [[gnu::always_inline]] auto lit(const metal_surface_properties beneath) const -> metal_surface_properties { return lit(beneath, lean()); }
+    [[gnu::always_inline]] auto lit(const shading_surface_properties beneath) const -> shading_surface_properties { return lit(beneath, lean()); }
 
-    [[gnu::always_inline]] auto lit(const metal_surface_properties beneath, const float2 shared) const -> metal_surface_properties {
+    [[gnu::always_inline]] auto lit(const shading_surface_properties beneath, const float2 shared) const -> shading_surface_properties {
         const Cloth_sample mean = resolved();
         const float2 own = lean();
         const float upright = safe_div(1.0F, mean.normal.z);
@@ -214,23 +214,23 @@ struct Cloth_sample {
             const float2 combed = total > rounding ? spread / metal::max(metal::length(spread), 1.0F) : float2(0.0F);
             const float width = metal::sqrt(metal::sqrt(metal::saturate(total)));
             const float3 body = metal::saturate(mean.color * share);
-            return with<&metal_surface_properties::base,
-                &metal_surface_properties::diffuse_roughness,
-                &metal_surface_properties::roughness,
-                &metal_surface_properties::anisotropy,
-                &metal_surface_properties::ior,
-                &metal_surface_properties::opacity,
-                &metal_surface_properties::thin_wall,
-                &metal_surface_properties::subsurface,
-                &metal_surface_properties::haze,
-                &metal_surface_properties::haze_roughness,
-                &metal_surface_properties::haze_anisotropy,
-                &metal_surface_properties::haze_within>(dielectric_surface(),
+            return with<&shading_surface_properties::base,
+                &shading_surface_properties::diffuse_roughness,
+                &shading_surface_properties::roughness,
+                &shading_surface_properties::anisotropy,
+                &shading_surface_properties::ior,
+                &shading_surface_properties::opacity,
+                &shading_surface_properties::thin_wall,
+                &shading_surface_properties::subsurface,
+                &shading_surface_properties::haze,
+                &shading_surface_properties::haze_roughness,
+                &shading_surface_properties::haze_anisotropy,
+                &shading_surface_properties::haze_within>(dielectric_surface(),
                 float4(body, 1.0F),
                 1.0F,
                 width,
                 combed,
-                cover > 0.0F ? mean.ior * share : metal_surface_properties_dielectric.ior,
+                cover > 0.0F ? mean.ior * share : shading_surface_properties_dielectric.ior,
                 metal::saturate(cover),
                 float(mean.passing > 0.0F),
                 float4(body, mean.passing * share),
@@ -240,7 +240,7 @@ struct Cloth_sample {
                 float(mean.flash > 0.0F));
         };
         const auto drawn = [&] {
-            return with<&metal_surface_properties::opacity>(widened(beneath, metal::float2x2(hidden.x, hidden.z, hidden.z, hidden.y)), beneath.opacity * metal::saturate(cover));
+            return with<&shading_surface_properties::opacity>(widened(beneath, metal::float2x2(hidden.x, hidden.z, hidden.z, hidden.y)), beneath.opacity * metal::saturate(cover));
         };
         return mean.solid <= 0.0F ? fibered() : mean.solid >= 1.0F ? drawn() : phase_mixed(fibered(), drawn(), mean.solid);
     }
@@ -249,12 +249,12 @@ struct Cloth_sample {
 
     MEANING("Lays the cloth down with its back at a depth below the plane its heights are taken from. Its caliper is one number everywhere, so a hole, a fold and a moth find the same sheet")
     [[gnu::always_inline]] auto
-    over(const Surface_state held, const float depth, const float caliper, const metal_surface_properties surface) const -> Surface_state {
+    over(const Surface_state held, const float depth, const float caliper, const shading_surface_properties surface) const -> Surface_state {
         const Cloth_sample layer = cover > 1.0F ? resolved() : *this;
         const float open_share = 1.0F - layer.cover;
         const Dual<2> rise = layer.raised(layer.height - depth * open_share, depth * depth * open_share, held.stock.differential(float3(layer.grade + depth * layer.edge, 0.0F)));
         const float visible = held.local_visibility * metal::saturate(safe_div(open, cover, 1.0F));
-        const auto sheet = with<&metal_surface_properties::thickness>(surface, metal::max(surface.thickness, caliper));
+        const auto sheet = with<&shading_surface_properties::thickness>(surface, metal::max(surface.thickness, caliper));
         return held.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::bed, &Surface_state::displacement>(
             sheet, element, visible, held.height, held.displacement + layer.hung * raster_plane(held.stock));
     }
@@ -269,18 +269,18 @@ struct Crossed_sample {
     Cloth_sample second;
 
     MEANING("The flash of one system as the color of its shine, as a surface holds two highlights in all and crossed systems take one each") [[gnu::always_inline]] static auto shining(
-        const metal_surface_properties surface) -> metal_surface_properties {
+        const shading_surface_properties surface) -> shading_surface_properties {
         const float3 flash = surface.base.rgb * (surface.base.a * surface.haze.a);
-        const float3 shine = surface.specular.rgb * (surface.specular.a * surface_index_reflect(surface.ior)) + flash;
+        const float3 shine = surface.specular.rgb * (surface.specular.a * shading_surface_index_reflect(surface.ior)) + flash;
         const float most = metal::max3(shine.x, shine.y, shine.z);
         const float amplitude = metal::sqrt(metal::min(most, 0.9F));
-        return with<&metal_surface_properties::base, &metal_surface_properties::specular, &metal_surface_properties::ior, &metal_surface_properties::roughness, &metal_surface_properties::haze>(
+        return with<&shading_surface_properties::base, &shading_surface_properties::specular, &shading_surface_properties::ior, &shading_surface_properties::roughness, &shading_surface_properties::haze>(
             surface,
             float4(surface.base.rgb * (1.0F - surface.haze.a), surface.base.a),
             float4(safe_div(shine, float3(most)), 1.0F),
             (1.0F + amplitude) / (1.0F - amplitude),
             mixed_roughness(surface.roughness, surface.haze_roughness, safe_div(metal::max3(flash.x, flash.y, flash.z), most)),
-            metal_surface_properties_dielectric.haze);
+            shading_surface_properties_dielectric.haze);
     }
 
     [[gnu::always_inline]] friend auto operator+(const Crossed_sample a, const Crossed_sample b) -> Crossed_sample { return {a.first + b.first, a.second + b.second}; }
@@ -298,10 +298,10 @@ struct Crossed_sample {
         const auto crossed = [&] {
             const bool flashing = caliper > 0.0F && metal::min(first.flash, second.flash) > 0.0F;
             const auto one = [&](const Cloth_sample system) {
-                const auto own = with<&metal_surface_properties::opacity>(system.warped(plane).lit(held.surface, seen.lean()), 1.0F);
+                const auto own = with<&shading_surface_properties::opacity>(system.warped(plane).lit(held.surface, seen.lean()), 1.0F);
                 return flashing ? shining(own) : own;
             };
-            return with<&metal_surface_properties::opacity>(phase_mixed(one(first), one(second), second.cover / whole.cover), optics.opacity);
+            return with<&shading_surface_properties::opacity>(phase_mixed(one(first), one(second), second.cover / whole.cover), optics.opacity);
         };
         return (caliper > 0.0F ? whole : whole.resolved()).over(held, depth, caliper, metal::min(first.cover, second.cover) > 0.0F ? crossed() : optics);
     }
@@ -443,7 +443,7 @@ static inline auto fiber_edge_radius(const Dual<2> width) -> Dual<2> { return sq
 [[gnu::always_inline]] inline auto Cloth_sample::bedded(const Surface_state ground) const -> Surface_state {
     const float share = metal::saturate(cover);
     const Cloth_sample layer = cover > 1.0F ? resolved() : *this;
-    const auto surface = phase_mixed(ground.surface, with<&metal_surface_properties::opacity>(warped(raster_plane(ground.stock)).lit(ground.surface), 1.0F), share);
+    const auto surface = phase_mixed(ground.surface, with<&shading_surface_properties::opacity>(warped(raster_plane(ground.stock)).lit(ground.surface), 1.0F), share);
     const Dual<2> rise = layer.raised(layer.height, 0.0F, ground.stock.differential(float3(layer.grade, 0.0F)));
     return ground.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::displacement>(
         surface, share > 0.5F ? element : ground.element, ground.local_visibility * metal::saturate(1.0F - share + layer.open), ground.displacement + layer.hung * raster_plane(ground.stock));

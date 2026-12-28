@@ -30,7 +30,7 @@ using test::metal::Operation_stage;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 auto evaluated(const imaging_neural_pass& pass, std::span<const float> weights, std::vector<float> features) -> std::vector<float> {
-    const auto columns = std::size_t{neural_columns(pass)};
+    const auto columns = std::size_t{imaging_neural_columns(pass)};
     const auto width = std::size_t{pass.layer.width};
     return std::ranges::fold_left(std::views::indices(pass.layer.hidden + 1UZ), std::move(features), [&](const std::vector<float>& held, std::size_t product) {
         const auto first = product == 0U ? 0U : pass.inputs + (product - 1U) * width;
@@ -61,10 +61,10 @@ TEST_CASE("A layer equals the network evaluated on the host at every pixel, edge
     constexpr std::int32_t down = 7;
     constexpr std::array steps{0.0F, 0.5F, -0.5F, 1.0F, -1.0F, 1.5F, -1.5F, 2.0F, -2.0F, 3.0F, -3.0F, 4.0F, -4.0F};
     const imaging_neural_layer layer{.guides = 1U, .targets = 1U, .weighs = weighs, .width = width, .hidden = hidden, .side = 3U, .slope = 0.25F, .spacing = 2.0F};
-    const auto pass = neural_pass_after(0U, layer);
+    const auto pass = imaging_neural_pass_after(0U, layer);
     REQUIRE(pass.inputs == 64U);
-    const auto weights = std::views::indices(std::size_t{neural_weight_count(pass)}) | std::views::transform([&](std::size_t at) {
-        return std::ldexp(steps[(at * 7919U + at / neural_columns(pass)) % steps.size()], -2 - static_cast<int>(at / neural_rows % 7U));
+    const auto weights = std::views::indices(std::size_t{imaging_neural_weight_count(pass)}) | std::views::transform([&](std::size_t at) {
+        return std::ldexp(steps[(at * 7919U + at / imaging_neural_columns(pass)) % steps.size()], -2 - static_cast<int>(at / imaging_neural_rows % 7U));
     }) | std::ranges::to<std::vector>();
     const auto color = [](std::int32_t x, std::int32_t y) static {
         return std::array{static_cast<float>((x * 5 + y * 3) % 8) / 8.0F, static_cast<float>(x % 3) / 4.0F, static_cast<float>(y % 5) / 8.0F, 1.0F};
@@ -101,7 +101,7 @@ TEST_CASE("A weighed neighborhood averages the finite texels alone when every we
     CAPTURE(broken);
     constexpr std::array even{0.25F, 0.5F, 0.75F, 1.0F};
     constexpr imaging_neural_layer layer{.guides = 1U, .targets = 1U, .weighs = 1U, .width = 32U, .hidden = 1U, .side = 3U, .spacing = 1.0F, .kept = 0.5F};
-    const std::vector weights(neural_weight_count(neural_pass_after(0U, layer)), 0.0F);
+    const std::vector weights(imaging_neural_weight_count(imaging_neural_pass_after(0U, layer)), 0.0F);
     @autoreleasepool {
         const Operation_stage stage{8U, 8U};
         const auto source = stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{x == 3U && y == 4U ? broken : even[0], even[1], even[2], even[3]}; });

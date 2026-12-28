@@ -75,7 +75,7 @@ private func page(repeating tooth: Float = 0) -> vector_page {
 private func portrait(in medium: vector_medium) throws(RenderingError) -> HandDrawing {
     let shades: [(angle: Float, onset: Float, full: Float)] = [(0.6, 0.15, 0.9), (-0.5, 0.5, 1)]
     let layers = shades.map { layer in
-        var rows = Stripes()
+        var rows = imaging_stripes()
         (rows.spacing, rows.pitch, rows.angle, rows.middle, rows.reach, rows.course) = (7, 8, layer.angle, 0.5, 4, .form(smoothing: 0.02))
         return HandDrawing.Layer(rows: rows, onset: layer.onset, full: layer.full)
     }

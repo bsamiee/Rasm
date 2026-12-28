@@ -97,7 +97,7 @@ TEST_CASE_METHOD(Pond, "Ripples too small to draw spread the sun as Cox and Munk
         auto scene = black_water();
         scene.bands.finer = {.x = static_cast<float>(variance), .y = static_cast<float>(variance), .z = 0.0F};
         const auto radiance = static_cast<float>(1.0 / (std::numbers::pi * std::pow(std::sin(double{radius}), 2.0)));
-        const metal_light sun{.shape = metal_light_shape_distant, .center = {.x = 0.0F, .y = 1.0F, .z = 0.0F}, .angular_radius = radius, .radiance = {.x = radiance, .y = radiance, .z = radiance}};
+        const shading_light sun{.shape = shading_light_shape_distant, .center = {.x = 0.0F, .y = 1.0F, .z = 0.0F}, .angular_radius = radius, .radiance = {.x = radiance, .y = radiance, .z = radiance}};
         scene.lamps = &sun;
         scene.lamp_count = 1U;
         CHECK_THAT(light(scene, {{effect_water_role_surroundings, even(0.0F)}}), WithinRel(facing / (8.0 * std::numbers::pi * variance), 0.1));

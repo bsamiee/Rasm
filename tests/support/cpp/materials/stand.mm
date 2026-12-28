@@ -200,7 +200,7 @@ auto compiled(const Stand& stand, const std::string& name, NSDictionary* row) ->
 
 // --- [STAND]
 
-auto turned(float angle, simd_float3 axis) -> metal_packed_quaternion {
+auto turned(float angle, simd_float3 axis) -> packed_quaternion {
     const auto turn = simd_quaternion(angle, axis).vector;
     return {turn.x, turn.y, turn.z, turn.w};
 }
@@ -225,7 +225,7 @@ auto neutral(NSDictionary* scene, NSString* name) -> material_texel {
 
 auto objects(NSDictionary* scene, const Shown_design& design) -> std::vector<Named_shape> {
     const auto side = design.side;
-    const auto even = [&](NSString* name, material_form form, packed_float2 size, simd_float3 center, metal_packed_quaternion turn) {
+    const auto even = [&](NSString* name, material_form form, packed_float2 size, simd_float3 center, packed_quaternion turn) {
         return Named_shape{.name = text(name), .surface = {.texel = neutral(scene, name)}, .shape = {.form = form, .size = size, .center = stored(side * center), .turn = turn}};
     };
     const auto ball = [&](NSString* name) {
@@ -302,7 +302,7 @@ auto lit(const Stand& stand, NSDictionary* light) -> std::expected<std::shared_p
     NSDictionary* const lamp = light[@"distant_lamp"];
     const auto facing = number(lamp, @"irradiance_facing_it");
     const auto toward = stored(direction(number(lamp, @"elevation"), number(lamp, @"azimuth")));
-    const auto distant = metal_light_facing(metal_light_shape_distant, toward, 0.5F * degree * number(lamp, @"width"), {facing, facing, facing});
+    const auto distant = shading_light_facing(shading_light_shape_distant, toward, 0.5F * degree * number(lamp, @"width"), {facing, facing, facing});
     return panorama(stand.device, stand.folder / "block" / text(light[@"panorama"])).and_then([&](id<MTLTexture> surroundings) {
         const material_light_sources rig{
             .lights = {.first = &distant, .count = lamp != nil ? 1U : 0U}, .panorama = (__bridge void*)surroundings, .gain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .size = 1.0F, .side = surrounding_side

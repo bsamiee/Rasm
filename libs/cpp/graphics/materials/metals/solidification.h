@@ -106,9 +106,9 @@ struct Meniscus_shape {
 
 // --- [CRYSTALS]
 
-[[gnu::always_inline]] static inline auto toned(const metal_surface_properties surface, const float3 kept, const float roughness = 0.0F) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto toned(const shading_surface_properties surface, const float3 kept, const float roughness = 0.0F) -> shading_surface_properties {
     const float3 color = surface.conductor.rgb;
-    return with<&metal_surface_properties::conductor, &metal_surface_properties::roughness>(
+    return with<&shading_surface_properties::conductor, &shading_surface_properties::roughness>(
         surface, float4(metal::min(color * kept, metal::max(color, 1.0F)), surface.conductor.a), metal::max(surface.roughness, roughness));
 }
 
@@ -197,7 +197,7 @@ struct Meniscus_shape {
         const material_crystal_phase phase{.habit = habit, .population = {.share = 1.0F, .affinity = 1.0F}};
         const Crystal_face face = grown<2, 1U>(growth, [&](const uint) { return phase; }, at, growth.setting(), Crystal_face{.key = held.element}, met);
         const float2 ridging = slope_moment(anisotropy, 0.0F).x * (1.0F - metal::length(held.surface.anisotropy)) * face.ridges;
-        const auto bright = with<&metal_surface_properties::anisotropy>(toned(held.surface, face.tone), held.surface.anisotropy + ridging);
+        const auto bright = with<&shading_surface_properties::anisotropy>(toned(held.surface, face.tone), held.surface.anisotropy + ridging);
         const auto flat = phase_mixed(bright, toned(held.surface, float3(dull_tint), dull_roughness), face.dull);
         const Dual<2> sunk = with<&Dual<2>::slope_covariance>(face.groove, metal::float2x2(0.0F));
         const auto cut = [&] {
@@ -222,7 +222,7 @@ inline auto material_pool::waved(const Dual_vector<2, 2> place) const -> Dual<2>
         const float4 draw = unit_draws(index, seed);
         const float number = math_tau / wavelength * metal::powr(shortening, float(index) + draw.y);
         const float bound = number * capillary;
-        const float rate = metal::sqrt(standard_gravity * number * (1.0F + bound * bound) * metal::precise::tanh(number * depth));
+        const float rate = metal::sqrt(shading_standard_gravity * number * (1.0F + bound * bound) * metal::precise::tanh(number * depth));
         const float passed = rate > 0.0F ? coordinate_remainder(time, math_tau / rate) * rate : 0.0F;
         const Dual<2> phase = dot(place, bearing(direction + turning * (2.0F * draw.x - 1.0F))) * number - passed;
         return sum + rippled(phase / math_tau + draw.z, slope / number);
@@ -247,10 +247,10 @@ inline auto material_pool::waved(const Dual_vector<2, 2> place) const -> Dual<2>
     const Dual<2> level = powr(max(1.0F - min(max(way, 0.0F), set), last_to_set), shrinkage);
 
     const auto liquid =
-        with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::haze, &metal_surface_properties::film_weight, &metal_surface_properties::opacity>(
+        with<&shading_surface_properties::roughness, &shading_surface_properties::anisotropy, &shading_surface_properties::haze, &shading_surface_properties::film_weight, &shading_surface_properties::opacity>(
             held.surface, roughness, float2(0.0F), float4(held.surface.haze.rgb, 0.0F), 0.0F, held.surface.opacity * (rimmed ? shape_coverage(-inward).value : 1.0F));
     const Surface_state cast = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::recess, &Surface_state::recess_extent>(
-        with<&metal_surface_properties::roughness>(liquid, set_roughness), Dual<2>(), Dual<2>(), Dual<2>(), float2(0.0F));
+        with<&shading_surface_properties::roughness>(liquid, set_roughness), Dual<2>(), Dual<2>(), Dual<2>(), float2(0.0F));
     const Surface_state frozen = solid.value > 0.0F ? crystals(cast) : cast;
 
     const auto crested = [&](const float height, const float pitch, const Stream stream) {

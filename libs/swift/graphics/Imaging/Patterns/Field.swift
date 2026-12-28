@@ -24,7 +24,7 @@ extension imaging_density_picture {
 
 extension imaging_canvas {
     public func plan(
-        drawing field: Field, holding texel: field_texel = .lanes, lane: field_lane = .x, window: SIMD4<Float> = .zero, across: metal_wrap_mode_code = .clamp, down: metal_wrap_mode_code = .clamp,
+        drawing field: Field, holding texel: field_texel = .lanes, lane: field_lane = .x, window: SIMD4<Float> = .zero, across: shading_texture_wrap = .clamp, down: shading_texture_wrap = .clamp,
         into picture: any MTLTexture, made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
     ) throws(RenderingError) -> Pass.Plan {
         let (record, pictures) = try field.chain(on: self, over: picture, made: made)

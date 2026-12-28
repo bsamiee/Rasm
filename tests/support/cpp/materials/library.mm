@@ -113,7 +113,7 @@ auto target_for(Region region) -> std::expected<id<MTLTexture>, Compute_error> {
 }
 
 auto bake(material_program& program, Region region, id<MTLTexture> output, const material_environment& environment) -> std::expected<void, Compute_error> {
-    const auto wrap = region.tiles ? metal_wrap_mode_code_periodic : metal_wrap_mode_code_clamp;
+    const auto wrap = region.tiles ? shading_texture_wrap_periodic : shading_texture_wrap_clamp;
     const material_domain domain{
         .placement = {.origin = {.x = region.origin[0], .y = region.origin[1], .z = 0.0F}, .texel = region.texel / static_cast<float>(region.reduction)},
         .width = region.source_width == 0U ? region.width * region.reduction : region.source_width,

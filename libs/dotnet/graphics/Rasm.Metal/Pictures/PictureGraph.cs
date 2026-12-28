@@ -334,7 +334,7 @@ internal sealed class PictureGraph {
 
         Option<Work> Merged(Work outer)
             => (inner.Work, outer) switch {
-                (Work.FusedChain before, Work.FusedChain after) when before.Steps.Count + after.Steps.Count <= (int)Color_program_limit.steps && before.Window == after.Window
+                (Work.FusedChain before, Work.FusedChain after) when before.Steps.Count + after.Steps.Count <= (int)imaging_color_program_limit.steps && before.Window == after.Window
                     && Reads(after.Source) && !after.Steps.Exists(Binds) && Told(before.Steps, after.Steps)
                     => before with { Steps = Joined(before.Steps, after.Steps) },
                 (Work.Layers below, Work.Layers above) when Reads(above.Backdrop) && !Named(above.Laid).Exists(Reads) && Named(below.Laid + above.Laid).Count <= Passes.Layers.Most
@@ -358,7 +358,7 @@ internal sealed class PictureGraph {
     // --- [LOWERING]
 
     private static Seq<KernelRecord> Straight(Picture input, Seq<KernelRecord> steps)
-        => !steps.IsEmpty && input.Content.Code() is metal_pixel_alpha.premultiplied
+        => !steps.IsEmpty && input.Content.Code() is shading_color_alpha.premultiplied
             ? PixelKernels.Unpremultiply.Cons(steps).Add(PixelKernels.Premultiply)
             : steps;
 
@@ -401,7 +401,7 @@ internal sealed class PictureGraph {
                 guide, _supplied.Bind(held => held.Guides.Find(guide.Role)).Map<Work>(static pixels => new Work.Data(new PixelSource.Frame(pixels))).IfNone(() =>
                     new Work.Supplied(Some(guide.Role)))),
             Picture.Image image => Lower(image, new Work.Data(image.Source)),
-            Picture.Point { Transform: ColorTransform.Sequence sequence } point when !sequence.Statistics.IsEmpty || ColorSteps(sequence, point.Input).Count > (int)Color_program_limit.steps
+            Picture.Point { Transform: ColorTransform.Sequence sequence } point when !sequence.Statistics.IsEmpty || ColorSteps(sequence, point.Input).Count > (int)imaging_color_program_limit.steps
                 => Walked(sequence.Steps.Fold(point.Input, static (pass, step) => new Picture.Point(pass, step))),
             Picture.Point point => ColorSteps(point.Transform, point.Input) switch {
                 [] => Walked(point.Input),

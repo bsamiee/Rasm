@@ -37,7 +37,7 @@ internal import simd
     }
 
     @MemberwiseInit(.public) public struct Paper: Equatable, Sendable {
-        public var tooth: paper_tooth = .copy
+        public var tooth: shading_paper_tooth = .copy
         public var heights: (any MTLTexture)? = nil
         public var point: Float = 0.0254 / 72
 

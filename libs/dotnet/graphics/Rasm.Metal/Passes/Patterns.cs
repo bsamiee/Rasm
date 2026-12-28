@@ -43,8 +43,8 @@ internal static class Patterns {
 
     internal static unsafe Work Encode(ProceduralField.ReferencePicture reference, PixelExtent extent)
         => Work.Operation(reference.Lighting, extent, static (setup, _, _) => PlannedOperation.Of(nameof(Planners.imaging_rig_picture_plan), pins => new imaging_rig_picture {
-            rig = pins.Of<light_rig>(new[] { setup.Parameters(Gamut.StandardRgb, pins) }), daylight = pins.Of<light_daylight>(new[] { LightDaylight.Measured.Parameters() }),
-        }, relighting_role.picture));
+            rig = pins.Of<shading_light_rig>(new[] { setup.Parameters(Gamut.StandardRgb, pins) }), daylight = pins.Of<shading_light_daylight>(new[] { LightDaylight.Measured.Parameters() }),
+        }, imaging_relighting_role.picture));
 
     internal static Work Encode(ProceduralField.DensityLayer layer, PixelExtent extent) {
         NoiseTexture look = layer.Settings;

@@ -27,7 +27,7 @@ internal import SwiftUI
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let filter = filter(in: frame)
-        let record = Imaging_guided(guide: filter.guide, tolerance: filter.tolerance * filter.tolerance, radius: Float(frame.points(radius)))
+        let record = imaging_guided(guide: filter.guide, tolerance: filter.tolerance * filter.tolerance, radius: Float(frame.points(radius)))
         return EffectDraw(record, reach: .square(record.held.radius), spread: .zero, dithers: true, refusal: guide == nil ? nil : .textureInputs)
     }
 

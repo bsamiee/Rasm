@@ -377,9 +377,9 @@ auto uniforms_of(const Trace& trace, const Resolved_style& resolved, const ON_2d
         .count = 0U,
         .ends = rhino_widget_stroke_ends_joined,
         .cap = cycle > 0.0F ? rhino_widget_stroke_cap_flat : rhino_widget_stroke_cap_round,
-        .across = repeat > 1.0    ? metal_wrap_mode_code_mirror
-                  : repeat < -1.0 ? metal_wrap_mode_code_periodic
-                                  : metal_wrap_mode_code_clamp,
+        .across = repeat > 1.0    ? shading_texture_wrap_mirror
+                  : repeat < -1.0 ? shading_texture_wrap_periodic
+                                  : shading_texture_wrap_clamp,
         .gradient = trace.gradient && trace.gradient->type == ON_GradientType::Radial ? vector_paint_kind_radial : vector_paint_kind_linear
     };
 }

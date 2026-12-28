@@ -126,7 +126,7 @@ auto planned(const effect_ground_weather_scene& scene, const scheduling_request&
                 .records = {Record{frame_of(scene, spells, seen)}, Record{settled}},
                 .handles =
                     {{.record = 0U,
-                        .offset = offsetof(effect_ground_weather_scene, surroundings) + offsetof(metal_environment, radiance),
+                        .offset = offsetof(effect_ground_weather_scene, surroundings) + offsetof(shading_light_environment, radiance),
                         .texture = given_whole(plan, effect_ground_weather_role_surroundings)}},
                 .reach = {Reach{}, around(normals == Resource::none ? 1U : 0U), Reach{}, Reach{}, Reach{}, Reach{}, Reach{}, everywhere, everywhere}});
         return plan;

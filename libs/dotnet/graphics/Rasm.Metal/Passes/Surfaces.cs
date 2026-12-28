@@ -26,7 +26,7 @@ internal static class Surfaces {
             SurfaceReading.Openness open => Occluded(open.Search, viewport_occlusion_role.open),
             SurfaceReading.Bounce bounce => Occluded(bounce.Search, viewport_occlusion_role.bounced, (viewport_occlusion_role.light, bounce.Light)),
             SurfaceReading.Shade shade => PlannedOperation.Of(nameof(Planners.imaging_relight_plan), pins => Relit(view, shade.Compared with { Lamps = [] }, pins),
-                relighting_role.light, [(relighting_role.scene, shade.Scene), (relighting_role.depth, view.Points)]),
+                imaging_relighting_role.light, [(imaging_relighting_role.scene, shade.Scene), (imaging_relighting_role.depth, view.Points)]),
             SurfaceReading.Fitted fit => PlannedOperation.Of(nameof(Planners.viewport_normal_plan),
                 new viewport_normal_fit { camera = view.Camera.Metric(), reach = (float)fit.Reach.Meters, samples = (uint)fit.Samples }, viewport_normal_role.picture, Seen<viewport_normal_role>(view)),
             SurfaceReading.Exposure exposure => textures(exposure.Ground.Heights).Map(cells => PlannedOperation.Of(nameof(Planners.viewport_terrain_plan), pins => Models.Exposed(view, exposure, cells, pins),
@@ -57,11 +57,11 @@ internal static class Surfaces {
             TriplanarTexture texture => textures(texture.Picture).Map(texels => PlannedOperation.Of(nameof(Planners.viewport_texture_plan), Textured(view, texture, (uint)texels.Width, (uint)texels.Height),
                 viewport_texture_role.result, [.. Seen<viewport_texture_role>(view), (viewport_texture_role.picture, texture.Picture), (viewport_texture_role.under, drawn.Scene)])),
             DepthRelight relight => relight.Lamps.Traverse(lamp => lamp.Place.From(view.Camera).ToFin(Fault.Of(ImagingReason.Missing, lamp.Place))).As()
-                .Map(_ => PlannedOperation.Of(nameof(Planners.imaging_relight_plan), pins => Relit(view, relight, pins), relighting_role.picture, [
-                    (relighting_role.scene, drawn.Scene), (relighting_role.depth, view.Points), (relighting_role.normals, view.Normals), (relighting_role.albedo, view.Albedo),
-                    (relighting_role.light, view.Light), (relighting_role.hidden, view.Hidden), (relighting_role.open, view.Open), (relighting_role.bounced, view.Bounced),
+                .Map(_ => PlannedOperation.Of(nameof(Planners.imaging_relight_plan), pins => Relit(view, relight, pins), imaging_relighting_role.picture, [
+                    (imaging_relighting_role.scene, drawn.Scene), (imaging_relighting_role.depth, view.Points), (imaging_relighting_role.normals, view.Normals), (imaging_relighting_role.albedo, view.Albedo),
+                    (imaging_relighting_role.light, view.Light), (imaging_relighting_role.hidden, view.Hidden), (imaging_relighting_role.open, view.Open), (imaging_relighting_role.bounced, view.Bounced),
                 ])),
-            SurfacePrint print => Fault.Unless(!print.Marks.IsEmpty && print.Marks.ForAll(static mark => mark.Family.Lengths.Count <= (int)ShadingTypes.hatch_most_dashes), ImagingReason.Miscounted, print.Marks)
+            SurfacePrint print => Fault.Unless(!print.Marks.IsEmpty && print.Marks.ForAll(static mark => mark.Family.Lengths.Count <= (int)ShadingTypes.shading_hatch_most_dashes), ImagingReason.Miscounted, print.Marks)
                 .Map(_ => PlannedOperation.Of(nameof(Planners.viewport_mark_plan), pins => Laid(view, print, pins), viewport_mark_role.picture,
                     [.. Seen<viewport_mark_role>(view), (viewport_mark_role.tone, drawn.Scene)])),
             SurfaceLight light => PlannedOperation.Of(nameof(Planners.viewport_lit_plan), new viewport_lighting {
@@ -89,11 +89,11 @@ internal static class Surfaces {
     private static viewport_occlusion Searched(ViewSurface view, AmbientOcclusion search)
         => new() {
             camera = view.Camera.Metric(),
-            occlusion = new metal_occlusion_parameters {
+            occlusion = new shading_visibility_occlusion {
                 radius = (float)search.Radius.Meters, thickness = (float)search.Thickness.Meters, power = search.Strength,
                 slices = (uint)search.Slices, steps = (uint)search.Steps, seed = unchecked((uint)search.Seed), frame = view.Frame,
             },
-            filter = new metal_occlusion_filter {
+            filter = new shading_visibility_filter {
                 smoothing = (float)search.Smoothing.Meters, normal_power = search.NormalPower,
                 stride = (float)search.FilterStride.Pixels(PixelExtent.Reference), pixel = (float)PixelExtent.Reference.ShortSide / Canvas(view).ShortSide,
             },
@@ -102,7 +102,7 @@ internal static class Surfaces {
     private static viewport_shadow Cast(ViewSurface view, SunShadow shadow, Vector3 sun)
         => new() {
             camera = view.Camera.Metric(),
-            contact = new metal_contact_parameters {
+            contact = new shading_visibility_contact {
                 bias = (float)shadow.Bias.Meters, thickness = (float)shadow.Thickness.Meters, growth = shadow.Growth, soft = new Vector2(shadow.Softness.Near, shadow.Softness.Far),
                 clearance = shadow.Clearance, fade = shadow.Fade, steps = (uint)shadow.Steps,
             },
@@ -121,22 +121,22 @@ internal static class Surfaces {
             reflectance = mirror.Reflectance, roughness = mirror.Roughness, edge_fade = mirror.EdgeFade, distance_fade = mirror.DistanceFade,
         };
 
-    private static unsafe Relit_scene Relit(ViewSurface view, DepthRelight relight, PinnedMemory pins) {
-        Relighting_lamp[] lamps = [.. relight.Lamps.Choose(lamp => Shining(view, lamp).Map(light => new Relighting_lamp {
+    private static unsafe imaging_relit_scene Relit(ViewSurface view, DepthRelight relight, PinnedMemory pins) {
+        imaging_relighting_lamp[] lamps = [.. relight.Lamps.Choose(lamp => Shining(view, lamp).Map(light => new imaging_relighting_lamp {
             light = light, range = (float)lamp.Range.Meters, shadow_distance = (float)lamp.ShadowDistance.Meters, rim = lamp.Rim,
         }))];
         return new() {
-            relighting = new Relighting {
+            relighting = new imaging_relighting {
                 view = view.Camera.Metric(), level = relight.Level(view.Working), retained = relight.Retained, bounce = relight.Bounce,
                 ambient = view.Working.Linear(relight.AmbientColor).AsVector3() * relight.Ambient, sky = relight.Sky / float.Max(1f, relight.Sky.Length()),
                 discontinuity = (float)relight.Discontinuity.Meters, shadow_bias = (float)relight.ShadowBias.Meters, roughness = relight.Roughness, lamps = (uint)lamps.Length, rays = (uint)relight.ShadowRays,
             },
-            present = new Present_light { reach = relight.Compared, likeness = relight.Likeness, taps = (uint)relight.Comparisons },
-            lamps = pins.Of<Relighting_lamp>(lamps),
+            present = new imaging_present_light { reach = relight.Compared, likeness = relight.Likeness, taps = (uint)relight.Comparisons },
+            lamps = pins.Of<imaging_relighting_lamp>(lamps),
         };
     }
 
-    private static Option<metal_light> Shining(ViewSurface view, RelightLamp lamp) {
+    private static Option<shading_light> Shining(ViewSurface view, RelightLamp lamp) {
         Vector3 light = view.Working.Linear(lamp.Color).AsVector3() * lamp.Intensity;
         return lamp.Place is LampPlace.Shaped { Lamp: var shaped }
             ? Some(shaped.Parameters()).Map(stated => stated with { radiance = Vector3.Transform(stated.radiance, Gamut.StandardRgb.MatrixTo(view.Working)) * light })
@@ -199,7 +199,7 @@ internal static class Surfaces {
                     aspect = lit.Aspect,
                     lamps = (uint)lit.Lamps.Count,
                 },
-                lamps = pins.Of<metal_light>(lit.Lamps.Map(static lamp => lamp.Parameters()).ToArray()),
+                lamps = pins.Of<shading_light>(lit.Lamps.Map(static lamp => lamp.Parameters()).ToArray()),
             },
             SurfaceReading.Openness or SurfaceReading.Bounce or SurfaceReading.Shade or SurfaceReading.Fitted or SurfaceReading.Exposure => Alone(measure),
         };
@@ -281,16 +281,16 @@ internal static class Surfaces {
         Isolines settings = lines.Settings;
         PixelExtent canvas = lines.Canvas.IfNone(page);
         field_knot[] knots = [.. ramp.Samples.Select((color, index) => new field_knot { at = index / float.Max(1f, ramp.Samples.Length - 1f), value = color })];
-        (value_scale across, value_scale up) = (ShadingTypes.value_scale_between(0f, cells.Columns), ShadingTypes.value_scale_between(0f, cells.Rows));
+        (shading_value_scale across, shading_value_scale up) = (ShadingTypes.shading_value_scale_between(0f, cells.Columns), ShadingTypes.shading_value_scale_between(0f, cells.Rows));
         return new() {
             scaled = new chart_scaled {
                 frame = new chart_frame { across = across, up = up, extent = new Vector2(page.Width, page.Height), sweep = 1f },
                 lattice = new chart_lattice { across = across, up = up, columns = cells.Columns, rows = cells.Rows },
-                scale = ShadingTypes.value_scale_between(settings.Range.Low, settings.Range.High) with {
+                scale = ShadingTypes.shading_value_scale_between(settings.Range.Low, settings.Range.High) with {
                     origin = settings.Origin,
                     interval = settings.Interval,
                     banding = settings.BandFill,
-                    transfer = settings.Logarithmic ? value_transfer.logarithmic : value_transfer.linear,
+                    transfer = settings.Logarithmic ? shading_value_transfer.logarithmic : shading_value_transfer.linear,
                 },
                 lines = new chart_isolines {
                     origin = settings.Origin, interval = settings.Interval, every = settings.IndexEvery, ink = lines.Working.Linear(settings.Ink),

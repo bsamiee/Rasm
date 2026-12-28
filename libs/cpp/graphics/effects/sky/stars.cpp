@@ -42,7 +42,7 @@ auto drawable(const effect_star_field& field, std::uint32_t width, std::uint32_t
     constexpr Population_controls controls{.elements = "stars.spacing", .clusters = "clusters.spacing", .members = "clusters.gain"};
     return field.colors == 0U
                ? std::expected<void, scheduling_refusal>{}
-               : within_visits({.elements = stars, .clusters = field.clusters, .cluster = field.cluster}, float{effect_star_most_visits}, controls, [&](const metal_population_parameters& asked) {
+               : within_visits({.elements = stars, .clusters = field.clusters, .cluster = field.cluster}, float{effect_star_most_visits}, controls, [&](const effect_population_scatter& asked) {
                      return visited(asked, ends, reach, crowd);
                  });
 }

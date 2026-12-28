@@ -69,7 +69,7 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
     const uint glyph = grid_position().x;
     const Glyph_parts parts(page);
     const float own = parts.ink(shapes, glyph);
-    const uint rank = fold(Steps<grid_longest_side>(page.count), 0U, [&](const uint other, const uint held) {
+    const uint rank = fold(Steps<shading_grid_longest_side>(page.count), 0U, [&](const uint other, const uint held) {
         const float beside = parts.ink(shapes, other);
         return held + uint(beside < own || (beside == own && other < glyph));
     });
@@ -108,7 +108,7 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
     const auto kept = [&](const Laid_site site, const uint2 texel) {
         constexpr int reach = 2;
         constexpr uint side = 2U * uint(reach) + 1U;
-        const motion_field field = page.course.motion;
+        const shading_motion_field field = page.course.motion;
         const float seconds = field.span < 0.0F ? field.span : -page.course.interval;
         const float2 moved = shading::Motion_reader::over(motion, field, table.whole)(site.middle, seconds).offset;
         const int2 home = int2(texel) + int2(metal::rint(moved * float2(table.texels) / table.whole));
@@ -231,7 +231,7 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
     });
     const float3 mean = unpremultiply(sum).rgb;
     const float beneath = metal::mix(0.5F, metal::dot(luminance, float3(page.paper)), page.covering);
-    const bool darkens = page.coloring == glyph_coloring_code_text && metal::dot(luminance, text) < beneath;
+    const bool darkens = page.coloring == imaging_glyph_coloring_text && metal::dot(luminance, text) < beneath;
     const auto toned = [&](const float level) { return darkens ? 1.0F - metal::saturate(level) : metal::saturate(level); };
     const float tone = toned(metal::dot(luminance, mean));
     const float level = metal::saturate(tone + page.jitter * (gray.x - 0.5F));
@@ -259,7 +259,7 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
         const uint glyph = letter + index * characters;
         return reads ? float2(parts.ink(shapes, glyph), float(glyph)) : tones.read(uint2(index, 0U)).xy;
     };
-    const Match best = fold(Steps<grid_longest_side>(!stands ? 0U
+    const Match best = fold(Steps<shading_grid_longest_side>(!stands ? 0U
                                                      : reads ? page.count / characters
                                                              : page.count),
         Match{INFINITY, 0U},
@@ -276,11 +276,11 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
 
     const auto colored = [&]() -> float3 {
         switch (page.coloring) {
-        case glyph_coloring_code_input:
+        case imaging_glyph_coloring_input:
             return mean;
-        case glyph_coloring_code_text:
+        case imaging_glyph_coloring_text:
             return text;
-        case glyph_coloring_code_per_cell:
+        case imaging_glyph_coloring_per_cell:
             return metal::mix(float3(gray.y), unit_draws(key, branch(field, 1U)).xyz, page.saturation);
         }
     };

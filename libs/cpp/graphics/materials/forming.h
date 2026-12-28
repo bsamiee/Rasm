@@ -107,7 +107,7 @@ struct Surface_places {
 
     MEANING("Where a surface is read: at its texel, or in the middle of the piece there or of the whole, by steps as wide as either. The whole of an object is read at its origin")
     [[gnu::always_inline]] static auto
-    of(const thread Surface_state& held, const field_reach reach, const constant Material_region& region) -> Surface_places {
+    of(const thread Surface_state& held, const field_reach reach, const constant material_region& region) -> Surface_places {
         const Surface_location within = held.unit.within;
         const float2 half_extent = float3(held.unit.half_extent).xy;
         const auto piece = [&]() __attribute__((always_inline)) -> Surface_places {
@@ -145,11 +145,11 @@ template <typename Pages>
 struct Material_host {
     const thread Surface_state& held;
     const device material_held_surface* surfaces;
-    constant Material_region& region;
+    constant material_region& region;
     Field_textures textures;
     Bake_pixel texel;
     Pages pages;
-    constant Material_supply* supplies;
+    constant material_supply_row* supplies;
     field_reach reach MEANING("field_reach_piece or field_reach_surface where a field is read once for either");
 
     auto once() const -> bool { return reach == field_reach_piece || reach == field_reach_surface; }
@@ -185,7 +185,7 @@ struct Material_host {
 
     MEANING("A property its relief was measured for within a radius, with what is known of the object there. The sky holds the share open in its fourth lane. Once for a piece it is the mean over it")
     [[gnu::always_inline]] auto
-    measured(const metal_table_texture map, const metal_table_texture pieces, const uint property, const float radius) const -> Field_sample {
+    measured(const shading_texture_table map, const shading_texture_table pieces, const uint property, const float radius) const -> Field_sample {
         const bool opens = property == uint(material_property_sky);
         const bool counted = once() && !metal::is_null_texture(pieces);
         const Supplied whole = counted ? Piece_means{pieces}.of(reach == field_reach_piece && present(float3(held.unit.half_extent).xy) ? held.element : 0U) : Supplied{{}, 0.0F};
@@ -215,7 +215,7 @@ struct Material_host {
 };
 
 template <typename Pages>
-Material_host(const thread Surface_state&, const device material_held_surface*, constant Material_region&, Field_textures, Bake_pixel, Pages, constant Material_supply*, field_reach)
+Material_host(const thread Surface_state&, const device material_held_surface*, constant material_region&, Field_textures, Bake_pixel, Pages, constant material_supply_row*, field_reach)
     -> Material_host<Pages>;
 
 struct Carried_relief {
@@ -307,10 +307,10 @@ template <auto... Part, typename Stage>
 template <bool Loses, typename Stage, auto... Part>
 [[kernel]] void material_formed(const device Stage& record [[buffer(0)]],
     constant material_following& following [[buffer(1), function_constant(material_is_varied)]],
-    constant Material_region& region [[buffer(2)]],
+    constant material_region& region [[buffer(2)]],
     device Surface_state* state [[buffer(4)]],
     const device Surface_state* second [[buffer(5)]],
-    constant Material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]]) {
+    constant material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]]) {
     const uint index = Bake_pixel{region}.index;
     const auto past = [&] { return Stage_history{history, index}; };
     const auto run = [&]() __attribute__((always_inline)) {
@@ -343,31 +343,31 @@ template <bool Loses, typename Stage, auto... Part>
 template <typename Stage, auto... Part>
 [[kernel]] void material_lost(const device Stage& record [[buffer(0)]],
     constant material_following& following [[buffer(1), function_constant(material_is_varied)]],
-    constant Material_region& region [[buffer(2)]],
+    constant material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
-    device Stored_loss* losses [[buffer(4)]],
+    device material_stored_loss* losses [[buffer(4)]],
     device Surface_location* places [[buffer(5)]]) {
     const uint index = Bake_pixel{region}.index;
     const Surface_state held = before[index];
     const auto controls = [&] { return Stage_controls<Stage>{record, following, index}; };
     const Surface_loss loss = material_is_varied ? stated<Part...>(controls().at(~0U, 0.0F)).lost(held) : stated<Part...>(Stage(record)).lost(held);
-    losses[index] = Stored_loss::of(material_is_varied ? depth_following<Part...>(controls(), held, loss.depth) : loss.depth, loss.struck);
+    losses[index] = material_stored_loss::of(material_is_varied ? depth_following<Part...>(controls(), held, loss.depth) : loss.depth, loss.struck);
     Stage::moves ? void(places[index] = loss.site) : void();
 }
 
 template <typename... Type>
 [[kernel]] void material_fields(const device uchar* chain [[buffer(0)]],
     constant field_reach& reach [[buffer(1)]],
-    constant Material_region& region [[buffer(2)]],
+    constant material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
     device Field_sample* after [[buffer(4)]],
     const device material_held_surface* surfaces [[buffer(5)]],
-    constant Material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]],
-    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]],
-    constant Material_pages& table [[buffer(material_pages_buffer), function_constant(material_points_stated)]],
-    const device Material_listed* listed [[buffer(material_listed_buffer), function_constant(material_points_stated)]],
+    constant material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]],
+    const device material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]],
+    constant material_pages& table [[buffer(material_pages_buffer), function_constant(material_points_stated)]],
+    const device material_listed* listed [[buffer(material_listed_buffer), function_constant(material_points_stated)]],
     const device uint* slots [[buffer(material_slots_buffer), function_constant(material_points_stated)]],
-    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
+    constant material_supply_row* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
     const Bake_pixel texel{region};
     const auto pages = [&] { return Prepared_pages{table, listed, slots, points[texel.index].entry}; };
     const auto past = [&] { return Stage_history{history, texel.index}; };
@@ -384,11 +384,11 @@ template <typename... Type>
 }
 
 template <typename Record>
-[[kernel]] void material_stated_steps(const device Record& record [[buffer(0)]], device Pattern_steps* steps [[buffer(1)]]) {
+[[kernel]] void material_stated_steps(const device Record& record [[buffer(0)]], device shading_pattern_steps* steps [[buffer(1)]]) {
     const Record own = record;
     const auto stated = own.spacings();
-    static_assert(sizeof(stated) <= material_stated_steps_limit * sizeof(Pattern_steps));
-    each(Steps<material_stated_steps_limit>(), [&](const uint index) { steps[index] = index < uint(stated.size()) ? stated[index] : Pattern_steps{}; });
+    static_assert(sizeof(stated) <= material_stated_steps_limit * sizeof(shading_pattern_steps));
+    each(Steps<material_stated_steps_limit>(), [&](const uint index) { steps[index] = index < uint(stated.size()) ? stated[index] : shading_pattern_steps{}; });
 }
 
 #define MATERIAL_SPACINGS(record) INSTANTIATE(#record "_spacings", kernel, material_stated_steps, record)
@@ -406,7 +406,7 @@ template <typename Record>
 
 #if __has_include(<metal_kernels>)
 template <typename Stage>
-[[kernel]] void material_loss_kind(device Material_loss& kind [[buffer(0)]]) {
+[[kernel]] void material_loss_kind(device material_loss& kind [[buffer(0)]]) {
     kind = Stage::moves ? material_loss_broken : material_loss_worn;
 }
 

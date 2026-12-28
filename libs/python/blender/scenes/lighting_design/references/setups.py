@@ -326,10 +326,10 @@ def _shared(shared: NDArray[numpy.float64], held: NDArray[numpy.float64], /) -> 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_RIM: Final = next(iter(named_looks("light_rim", lambda look: msgspec.convert(look, Rim)).values()))
+_RIM: Final = next(iter(named_looks("shading_light_rim", lambda look: msgspec.convert(look, Rim)).values()))
 
-GELS: Final[Mapping[str, Gel]] = MappingProxyType(named_looks("light_gel", lambda look: msgspec.convert(look, Gel)))
-DISTRIBUTIONS: Final[Mapping[str, ReferenceDistribution]] = MappingProxyType(named_looks("light_rig_distribution", lambda look: msgspec.convert(look, ReferenceDistribution)))
+GELS: Final[Mapping[str, Gel]] = MappingProxyType(named_looks("shading_light_gel", lambda look: msgspec.convert(look, Gel)))
+DISTRIBUTIONS: Final[Mapping[str, ReferenceDistribution]] = MappingProxyType(named_looks("shading_light_rig_distribution", lambda look: msgspec.convert(look, ReferenceDistribution)))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

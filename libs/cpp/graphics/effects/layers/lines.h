@@ -25,11 +25,11 @@ enum { effect_layer_most_tube_breaks = 256 };
 
 // --- [LINES]
 
-typedef struct SUBJECT(form) periodic_pulse {
+typedef struct SUBJECT(form) effect_periodic_pulse {
     float rise PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a period over which it rises");
     float hold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a period it stays at its height, whose middle lies at a whole turn");
     float fall PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a period over which it falls");
-} periodic_pulse;
+} effect_periodic_pulse;
 
 typedef struct SUBJECT(form) effect_layer_wave {
     packed_float4 turns PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Waves in a turn around the middle, along the outline, in one sweep across the rectangle and through the width of the line")
@@ -39,7 +39,7 @@ typedef struct SUBJECT(form) effect_layer_wave {
         USUAL(0.0F, 16.0F);
     float drift PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns the wave moves in one cycle, or laps of the outline where a period counts the waves") USUAL(-1.0F, 1.0F);
     float offset PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns from the middle of the top to the middle of a crest") USUAL(0.0F, 1.0F);
-    periodic_pulse pulse MEANING("Level over one wave");
+    effect_periodic_pulse pulse MEANING("Level over one wave");
     float trough PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Level between two crests");
     float bend PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns noise carries a wave off its place") USUAL(0.0F, 0.5F);
     float grain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Features of that noise along the short side") USUAL(1.0F, 8.0F);
@@ -120,7 +120,7 @@ typedef struct SUBJECT(form) effect_layer_bleed {
     uint32_t reserved[3];
 } effect_layer_bleed;
 
-static_assert(sizeof(periodic_pulse) == 12U && alignof(periodic_pulse) == 4U);
+static_assert(sizeof(effect_periodic_pulse) == 12U && alignof(effect_periodic_pulse) == 4U);
 static_assert(sizeof(effect_layer_wave) == 64U && alignof(effect_layer_wave) == 4U);
 static_assert(sizeof(effect_layer_line) == 176U && alignof(effect_layer_line) == 4U);
 static_assert(sizeof(effect_layer_tube_break) == 12U && alignof(effect_layer_tube_break) == 4U);
@@ -129,7 +129,7 @@ static_assert(sizeof(effect_layer_bleed) == 96U && alignof(effect_layer_bleed) =
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline float pulse_level(const periodic_pulse pulse, const float turns) {
+static inline float effect_pulse_level(const effect_periodic_pulse pulse, const float turns) {
     const float from = turns + pulse.rise + 0.5F * pulse.hold;
     const float passed = from - __builtin_floorf(from);
     const float beyond = passed - pulse.rise - pulse.hold;
@@ -153,7 +153,7 @@ MEANING("Share of its light a tube sheds at a distance in points, for a radius i
 #ifndef __METAL_VERSION__
 
 MEANING("Level of a line at a turn of its wave, from its trough to 1 at a crest") static inline float effect_layer_wave_level(const effect_layer_wave wave, const float turns) {
-    return wave.trough + (1.0F - wave.trough) * pulse_level(wave.pulse, turns);
+    return wave.trough + (1.0F - wave.trough) * effect_pulse_level(wave.pulse, turns);
 }
 
 MEANING("Straight color of a line a share of the way from the first of its own premultiplied colors to the last, or clear with no colors") [[gnu::nothrow]] simd_float4 effect_layer_line_tone(
@@ -213,7 +213,7 @@ struct Outlined_line {
     }
 
     auto crest(const float3 turns, const float span) const -> float3 {
-        const periodic_pulse pulse = line.wave.pulse;
+        const effect_periodic_pulse pulse = line.wave.pulse;
         const float first = pulse.rise + 0.5F * pulse.hold;
         const auto grown = [](const float3 share) { return share * share * share * (1.0F - 0.5F * share); };
         const auto passed = [&](const float3 share) {
@@ -221,7 +221,7 @@ struct Outlined_line {
             const float3 down = metal::saturate((share - pulse.rise - pulse.hold) / metal::max(pulse.fall, FLT_MIN));
             return pulse.rise * grown(up) + metal::clamp(share - pulse.rise, float3(0.0F), float3(pulse.hold)) + pulse.fall * (down - grown(down));
         };
-        const auto level = [&](const float3 share) { return lanes_of<3, float>([&](const int color) { return pulse_level(pulse, share[color] - first); }); };
+        const auto level = [&](const float3 share) { return lanes_of<3, float>([&](const int color) { return effect_pulse_level(pulse, share[color] - first); }); };
         const float3 split = turns.x + line.wave.split * float3(-1.0F, 0.0F, 1.0F);
         return periodic_mean(split + first, span * (metal::abs(turns.y) + metal::abs(turns.z)), float3(pulse.hold + 0.5F * (pulse.rise + pulse.fall)), passed, level);
     }

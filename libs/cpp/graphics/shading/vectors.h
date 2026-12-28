@@ -337,25 +337,25 @@ typedef struct packed_float3 {
 
 // --- [PACKED]
 
-typedef packed_float4 metal_packed_quaternion;
+typedef packed_float4 packed_quaternion;
 
-typedef struct metal_packed_float3x2 {
+typedef struct packed_float3x2 {
     packed_float2 rows[3];
-} metal_packed_float3x2;
+} packed_float3x2;
 
-typedef struct metal_packed_float3x3 {
+typedef struct packed_float3x3 {
     packed_float3 c0;
     packed_float3 c1;
     packed_float3 c2;
-} metal_packed_float3x3;
+} packed_float3x3;
 
-typedef struct metal_packed_float4x4 {
+typedef struct packed_float4x4 {
     packed_float4 rows[4];
-} metal_packed_float4x4;
+} packed_float4x4;
 
 static_assert(sizeof(packed_float2) == 8U && alignof(packed_float2) == 4U);
 static_assert(sizeof(packed_float3) == 12U && alignof(packed_float3) == 4U);
 static_assert(sizeof(packed_float4) == 16U && alignof(packed_float4) == 4U);
-static_assert(sizeof(metal_packed_float3x2) == 24U && alignof(metal_packed_float3x2) == 4U);
-static_assert(sizeof(metal_packed_float3x3) == 36U && alignof(metal_packed_float3x3) == 4U);
-static_assert(sizeof(metal_packed_float4x4) == 64U && alignof(metal_packed_float4x4) == 4U);
+static_assert(sizeof(packed_float3x2) == 24U && alignof(packed_float3x2) == 4U);
+static_assert(sizeof(packed_float3x3) == 36U && alignof(packed_float3x3) == 4U);
+static_assert(sizeof(packed_float4x4) == 64U && alignof(packed_float4x4) == 4U);

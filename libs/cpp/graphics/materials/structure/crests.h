@@ -55,7 +55,7 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(relief) material_crests {
 
     auto active() const -> bool { return height() > 0.0F; }
 
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{way.field != 0U ? Pattern_steps{} : grid_steps(float2(wavelength, 0.0F), direction)}}; }
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{way.field != 0U ? shading_pattern_steps{} : grid_steps(float2(wavelength, 0.0F), direction)}}; }
 
     auto operator()(const Surface_location at, const Pattern_period period = {}) const -> Dual<2>;
 
@@ -231,7 +231,7 @@ inline auto material_crests::reached(const float supply) const -> float {
         const Dual<2> top = under + laid;
         const float covered = left.value > 0.0F ? 1.0F : crest.covered.value;
         const bool shown = hiding > 0.0F;
-        const auto grains = shown ? with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(around.matter), 1.0F), 1.0F) : held.surface;
+        const auto grains = shown ? with<&shading_surface_properties::diffuse_roughness>(dielectric_surface(float3(around.matter), 1.0F), 1.0F) : held.surface;
         const float hidden = shown ? -expm1(-safe_div((left + laid).value, covered) * hiding) : 1.0F;
         return held.replaced(recolored(grains, grains.base.rgb * metal::exp(sorting * crest.level.value)), covered * hidden, held.constituent + uint(shown), held.pores, shown ? 1.0F : held.color_ior)
             .with<&Surface_state::surroundings, &Surface_state::height, &Surface_state::coat>(

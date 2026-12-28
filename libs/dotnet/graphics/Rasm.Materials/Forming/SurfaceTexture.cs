@@ -38,7 +38,7 @@ public sealed unsafe class MemoryTexture : SurfaceTexture {
     private readonly System.Array? _own;
 
     [Description("Where the texels lie, for native code of the caller")]
-    public texture_memory Memory { get; }
+    public shading_texture_memory Memory { get; }
 
     private static int Bytes(TextureScalar scalar) => scalar switch {
         TextureScalar.Float32 or TextureScalar.Uint32 or TextureScalar.Int32 => sizeof(float),
@@ -46,13 +46,13 @@ public sealed unsafe class MemoryTexture : SurfaceTexture {
         TextureScalar.Uint8 or TextureScalar.Int8 or TextureScalar.Unorm8 => sizeof(byte),
     };
 
-    private MemoryTexture(PixelExtent extent, texture_memory memory, System.Array? own) : base(extent) => (Memory, _own) = (memory, own);
+    private MemoryTexture(PixelExtent extent, shading_texture_memory memory, System.Array? own) : base(extent) => (Memory, _own) = (memory, own);
 
     // --- [CREATION]
 
     [Description("Texels a caller holds, who keeps them in place for as long as a program, a raster or a sampler uses them")]
-    public static Fin<MemoryTexture> Lent(texture_memory texels)
-        => from placed in Fault.Unless(texels.first is not null && texels.lanes is >= 1u and <= 4u, MaterialReason.Invalid, nameof(texture_memory))
+    public static Fin<MemoryTexture> Lent(shading_texture_memory texels)
+        => from placed in Fault.Unless(texels.first is not null && texels.lanes is >= 1u and <= 4u, MaterialReason.Invalid, nameof(shading_texture_memory))
            from extent in PixelExtent.Validated(checked((int)texels.width), checked((int)texels.height))
            select new MemoryTexture(extent, texels with { row = texels.row > 0 ? texels.row : (ulong)texels.width * texels.lanes * (ulong)Bytes(texels.scalar) }, own: null);
 
@@ -60,7 +60,7 @@ public sealed unsafe class MemoryTexture : SurfaceTexture {
         long across = ((long)extent.Width * lanes * Bytes(scalar) + sizeof(Vector4) - 1) / sizeof(Vector4);
         return Fault.Unless(across * extent.Height <= System.Array.MaxLength, MaterialReason.OutOfMemory, (extent, lanes, scalar)).Map(_ => {
             Vector4[] own = GC.AllocateUninitializedArray<Vector4>((int)across * extent.Height, pinned: true);
-            return new MemoryTexture(extent, new texture_memory {
+            return new MemoryTexture(extent, new shading_texture_memory {
                 first = Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(own)), row = (ulong)across * (ulong)sizeof(Vector4),
                 width = (uint)extent.Width, height = (uint)extent.Height, lanes = (uint)lanes, scalar = scalar,
             }, own);

@@ -22,7 +22,7 @@ typedef struct SUBJECT(pattern) material_forging {
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction bars and rows of tiles run in");
     uint32_t seed SEED("Draw of the places pieces were cut from");
 #ifdef __METAL_VERSION__
-    auto steps() const -> Pattern_steps { return grid_steps(2.0F * float2(pieces), direction); }
+    auto steps() const -> shading_pattern_steps { return grid_steps(2.0F * float2(pieces), direction); }
 
     auto undone(const struct Surface_location at, const Pattern_period period, const bool beyond) const -> struct Billet_place;
 #endif
@@ -36,7 +36,7 @@ typedef struct ROLE(finish, 0.08F) SUBJECT(pattern) material_pattern_weld {
     float undercut PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Width over which the step between the steels rounds off") USUAL(0.000005F, 0.0001F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness the acid leaves") USUAL(0.25F, 0.6F);
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{forging.steps()}}; }
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{forging.steps()}}; }
 #endif
     STAGE
 } material_pattern_weld;
@@ -112,7 +112,7 @@ struct Etched_steel {
         const Etched_steel next = etched(index == 0U ? own.at : forging.undone(face, held.period, true).at);
         return index == 0U ? next : Etched_steel{mix(next.share, here.share, shape_coverage(-own.weld)), here.key};
     });
-    const auto dark = with<&metal_surface_properties::conductor, &metal_surface_properties::roughness>(
+    const auto dark = with<&shading_surface_properties::conductor, &shading_surface_properties::roughness>(
         held.surface, float4(held.metal_bands().color() * float3(darkened), held.surface.conductor.a), metal::max(roughness, held.surface.roughness));
     const Dual<2> sunk = seen.share * -etch;
     return Worked_relief::sunk(held, sunk, etch, laminated ? billet.laminae.thickness : billet.beds.thickness)

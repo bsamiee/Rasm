@@ -13,7 +13,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { metal_occlusion_most_slices = 32, metal_occlusion_most_steps = 256, metal_shadow_most_steps = 512 };
+enum { shading_occlusion_most_slices = 32, shading_occlusion_most_steps = 256, shading_shadow_most_steps = 512 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,37 +21,37 @@ enum { metal_occlusion_most_slices = 32, metal_occlusion_most_steps = 256, metal
 extern "C" {
 #endif
 
-typedef struct SUBJECT(light) metal_occlusion_parameters {
+typedef struct SUBJECT(light) shading_visibility_occlusion {
     float radius PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Farthest surface that hides light") USUAL(0.1F, 3.0F);
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Depth given to a surface seen from one side") USUAL(0.05F, 1.0F);
     float power PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Exponent on the light that arrives. 1 is physical") USUAL(1.0F, 3.0F);
-    uint32_t slices PARAMETER(parameter_unit_one, 1, metal_occlusion_most_slices, "Directions searched across the screen") USUAL(1, 8);
-    uint32_t steps PARAMETER(parameter_unit_one, 1, metal_occlusion_most_steps, "Samples to each side of a direction") USUAL(4, 32);
+    uint32_t slices PARAMETER(parameter_unit_one, 1, shading_occlusion_most_slices, "Directions searched across the screen") USUAL(1, 8);
+    uint32_t steps PARAMETER(parameter_unit_one, 1, shading_occlusion_most_steps, "Samples to each side of a direction") USUAL(4, 32);
     uint32_t seed SEED("Moves every sample. A frame index lets frames average");
     uint32_t frame;
-} metal_occlusion_parameters;
+} shading_visibility_occlusion;
 
-typedef struct SUBJECT(light) metal_occlusion_filter {
+typedef struct SUBJECT(light) shading_visibility_filter {
     float smoothing PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance over which neighbors share light. 0 ignores distance");
     float normal_power PARAMETER(parameter_unit_one, 0.0F, 1024.0F, "Sharpness of the limit at a change of direction") USUAL(2.0F, 64.0F);
     float stride PARAMETER(parameter_unit_drawing, 0.0F, 64.0F, "Points between samples, at least a pixel. 0 passes the input through") USUAL(1.0F, 4.0F);
     float pixel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across a pixel of the picture, so a finer picture is smoothed alike") USUAL(0.25F, 1.0F);
-} metal_occlusion_filter;
+} shading_visibility_filter;
 
-typedef struct SUBJECT(light) metal_contact_parameters {
+typedef struct SUBJECT(light) shading_visibility_contact {
     float bias PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Depth behind a surface where its shadow starts");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Depth behind a surface where its shadow ends");
     float growth PARAMETER(parameter_unit_one, 0.125F, 8.0F, "Exponent of distance over the steps. 1 keeps them even") USUAL(1.0F, 3.0F);
     packed_float2 soft LANES("in", "out") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shares of that depth over which a shadow grows in and dies out. 0 gives a sharp edge");
     float clearance PARAMETER(parameter_unit_pixel, 0.0F, 64.0F, "Pixels around the surface where nothing casts a shadow on it") USUAL(0.0F, 2.0F);
     float fade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ray over which its shadow fades out at the far end");
-    uint32_t steps PARAMETER(parameter_unit_one, 1, metal_shadow_most_steps, "Samples along the ray") USUAL(8, 64);
-} metal_contact_parameters;
+    uint32_t steps PARAMETER(parameter_unit_one, 1, shading_shadow_most_steps, "Samples along the ray") USUAL(8, 64);
+} shading_visibility_contact;
 
-static_assert(sizeof(metal_occlusion_parameters) == 28U && alignof(metal_occlusion_parameters) == 4U);
-static_assert(__builtin_offsetof(metal_occlusion_parameters, radius) == 0U && __builtin_offsetof(metal_occlusion_parameters, slices) == 12U);
-static_assert(sizeof(metal_occlusion_filter) == 16U && alignof(metal_occlusion_filter) == 4U);
-static_assert(sizeof(metal_contact_parameters) == 32U && alignof(metal_contact_parameters) == 4U);
+static_assert(sizeof(shading_visibility_occlusion) == 28U && alignof(shading_visibility_occlusion) == 4U);
+static_assert(__builtin_offsetof(shading_visibility_occlusion, radius) == 0U && __builtin_offsetof(shading_visibility_occlusion, slices) == 12U);
+static_assert(sizeof(shading_visibility_filter) == 16U && alignof(shading_visibility_filter) == 4U);
+static_assert(sizeof(shading_visibility_contact) == 32U && alignof(shading_visibility_contact) == 4U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
@@ -157,7 +157,7 @@ static inline auto covered(const float4 position) -> bool { return position.w > 
 
 template <typename Place, typename View, typename Radiance>
 static inline auto sky_view(
-    const Place place, const uint2 extent, const uint2 position, const float3 normal, const float3 facing, const metal_occlusion_parameters parameters, const View view, const Radiance radiance)
+    const Place place, const uint2 extent, const uint2 position, const float3 normal, const float3 facing, const shading_visibility_occlusion parameters, const View view, const Radiance radiance)
     -> Sky_view {
     struct Searched {
         uint hidden;
@@ -189,7 +189,7 @@ static inline auto sky_view(
             const auto march = [&, dither = dither, offset = offset](const float side, const Searched initial) {
                 const float projected = metal::length(camera_pixel(view, float4(center.xyz + side * parameters.radius * across, 1.0F)).point - pixel);
                 const float reach = metal::isfinite(projected) ? metal::clamp(projected, 1.0F, diagonal) : diagonal;
-                const Steps<metal_occlusion_most_steps> steps(metal::ceil(metal::min(reach, float(parameters.steps))));
+                const Steps<shading_occlusion_most_steps> steps(metal::ceil(metal::min(reach, float(parameters.steps))));
                 const auto blocked = [&](const uint at, const Searched found, const float, const float distance, const float) {
                     const int2 texel = int2(metal::floor(pixel + side * distance * axis));
                     const float4 hit = place(texel);
@@ -214,7 +214,7 @@ static inline auto sky_view(
             const float4 flux = Sky_slice{found.hidden}.flux(leaning);
             return Gathered{held.flux + flux.xy, held.open + flux.z * across + flux.w * facing, held.light + found.light};
         };
-        const Gathered seen = fold(Steps<metal_occlusion_most_slices>(parameters.slices), Gathered{float2(0.0F), float3(0.0F), float3(0.0F)}, slice);
+        const Gathered seen = fold(Steps<shading_occlusion_most_slices>(parameters.slices), Gathered{float2(0.0F), float3(0.0F), float3(0.0F)}, slice);
         const float open = metal::powr(metal::saturate(1.0F - safe_div(seen.flux.x, seen.flux.y)), parameters.power);
         return Sky_view{1.0F - open, safe_normalize(seen.open), seen.light * safe_div(1.0F, seen.flux.y)};
     };
@@ -222,7 +222,7 @@ static inline auto sky_view(
 }
 
 template <typename Place, typename Read>
-static inline auto filtered_occlusion(const Place place, const uint2 position, const metal_occlusion_filter filter, const Read read) -> float {
+static inline auto filtered_occlusion(const Place place, const uint2 position, const shading_visibility_filter filter, const Read read) -> float {
     const float4 center = place(int2(position));
     const Occlusion_texel original = read(position);
     const auto filtered = [&] {
@@ -260,9 +260,9 @@ static inline auto position_blocker(const Place place, const View view) {
     };
 }
 
-template <uint Most = metal_shadow_most_steps, typename View, typename Read>
+template <uint Most = shading_shadow_most_steps, typename View, typename Read>
 static inline auto contact_occlusion(
-    const View view, const uint2 extent, const uint2 origin, const metal_contact_parameters contact, const float offset, const float3 start, const float3 travel, const Read read) -> float {
+    const View view, const uint2 extent, const uint2 origin, const shading_visibility_contact contact, const float offset, const float3 start, const float3 travel, const Read read) -> float {
     struct Hit {
         uint2 texel;
         Blocker blocker;

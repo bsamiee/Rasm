@@ -17,14 +17,14 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { convolution_tap_limit = 1U << 14U, convolution_tile_bytes = 1U << 14U };
+enum { imaging_convolution_tap_limit = 1U << 14U, imaging_convolution_tile_bytes = 1U << 14U };
 
-enum { convolution_direct_taps = 1U << 6U, convolution_block_limit = 1U << 12U, convolution_line_samples = 1U << 9U, convolution_lane_samples = 1U << 4U };
+enum { imaging_convolution_direct_taps = 1U << 6U, imaging_convolution_block_limit = 1U << 12U, imaging_convolution_line_samples = 1U << 9U, imaging_convolution_lane_samples = 1U << 4U };
 
 enum {
-    convolution_constant_side MEANING("Samples along a line of a tile, 256 or 512"),
-    convolution_constant_joining,
-    residual_constant_denoised MEANING("1 to weigh the detail against its neighbors before it is put back")
+    imaging_convolution_constant_side MEANING("Samples along a line of a tile, 256 or 512"),
+    imaging_convolution_constant_joining,
+    imaging_residual_constant_denoised MEANING("1 to weigh the detail against its neighbors before it is put back")
 };
 
 enum : uint32_t { imaging_deconvolution_most_taps = 255U, imaging_deconvolution_most_rounds = 16U, imaging_deconvolution_most_areas = 64U };
@@ -38,19 +38,19 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_convolution_rol
     imaging_convolution_role_picture
 } imaging_convolution_role;
 
-typedef enum convolution_lanes : uint32_t {
-    convolution_lanes_light MEANING("Light alone, never below 0. Coverage stays that of the picture"),
-    convolution_lanes_all MEANING("All four, of either sign. Coverage spreads by the mean of the three lanes of the spread")
-} convolution_lanes;
+typedef enum imaging_convolution_lanes : uint32_t {
+    imaging_convolution_lanes_light MEANING("Light alone, never below 0. Coverage stays that of the picture"),
+    imaging_convolution_lanes_all MEANING("All four, of either sign. Coverage spreads by the mean of the three lanes of the spread")
+} imaging_convolution_lanes;
 
 typedef struct SUBJECT(quality) imaging_convolution {
-    uint32_t width PARAMETER(parameter_unit_pixel, 1, grid_longest_side, "Columns of the spread. The pixel itself stands on column width / 2");
-    uint32_t height PARAMETER(parameter_unit_pixel, 1, grid_longest_side, "Rows of the spread. The pixel itself stands on row height / 2");
-    metal_wrap_mode_code across MEANING("What lies beyond the sides of the picture");
-    metal_wrap_mode_code down;
+    uint32_t width PARAMETER(parameter_unit_pixel, 1, shading_grid_longest_side, "Columns of the spread. The pixel itself stands on column width / 2");
+    uint32_t height PARAMETER(parameter_unit_pixel, 1, shading_grid_longest_side, "Rows of the spread. The pixel itself stands on row height / 2");
+    shading_texture_wrap across MEANING("What lies beyond the sides of the picture");
+    shading_texture_wrap down;
     float threshold PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light at which a highlight starts to spread, 0 for all of it. Counts for light alone") USUAL(0.0F, 4.0F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that light that leaves its pixel");
-    convolution_lanes lanes;
+    imaging_convolution_lanes lanes;
 } imaging_convolution;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_deconvolution_role : uint32_t {
@@ -81,8 +81,8 @@ typedef struct SUBJECT(quality) imaging_deconvolution {
         parameter_unit_one, 0x1p-126F, INFINITY, "Light at which a channel stopped recording, infinite where none did. From there up a pixel states only the least it may have been") USUAL(0.9F, 1.0F);
     uint32_t rounds PARAMETER(parameter_unit_one, 1, imaging_deconvolution_most_rounds, "Rounds in which clipped light is estimated from what it spread over its surroundings. 1 takes it as recorded")
         USUAL(3, 5);
-    metal_wrap_mode_code across MEANING("What lies beyond the sides of the picture");
-    metal_wrap_mode_code down;
+    shading_texture_wrap across MEANING("What lies beyond the sides of the picture");
+    shading_texture_wrap down;
     packed_float2 shake PARAMETER(parameter_unit_pixel, -254.0F, 254.0F, "Way the picture moved while it was exposed, at an even pace. It draws the spread and gives its size where nobody holds one")
         USUAL(-32.0F, 32.0F) LANES("across", "down");
     float turn PARAMETER(parameter_unit_radian, -0.5F, 0.5F, "Angle the picture turned clockwise about its middle in that time, beside the shake. The path of each place is then its own")
@@ -98,8 +98,8 @@ typedef struct SUBJECT(quality) imaging_deconvolution {
         "Areas across the whole picture that the spreads held stand for, each as wide as the others. Between "
         "their middles the blur passes from one to the next. 0 for one spread everywhere") USUAL(3, 9);
     uint32_t rows PARAMETER(parameter_unit_one, 0U, imaging_deconvolution_most_areas, "Areas down the whole picture") USUAL(3, 9);
-    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
-    metal_grid_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it");
+    shading_kernel_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it");
 } imaging_deconvolution;
 
 typedef struct imaging_area_step {
@@ -130,8 +130,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_correlation_joi
 } imaging_correlation_joining;
 
 typedef struct imaging_correlation_filter {
-    uint32_t width PARAMETER(parameter_unit_pixel, 1, convolution_tap_limit, "Taps along a row");
-    uint32_t height PARAMETER(parameter_unit_pixel, 1, convolution_tap_limit, "Rows of taps");
+    uint32_t width PARAMETER(parameter_unit_pixel, 1, imaging_convolution_tap_limit, "Taps along a row");
+    uint32_t height PARAMETER(parameter_unit_pixel, 1, imaging_convolution_tap_limit, "Rows of taps");
     int32_t left PARAMETER(parameter_unit_pixel, -32767, 32767, "Column of the first tap from the pixel it answers for");
     int32_t top PARAMETER(parameter_unit_pixel, -32767, 32767, "Row of the first tap from the pixel it answers for");
 } imaging_correlation_filter;
@@ -140,8 +140,8 @@ typedef struct imaging_correlation_window {
     imaging_correlation_filter filter MEANING("Window all the filters share. A smaller one lies in it with taps of 0 around its own");
     uint32_t count;
     float gain;
-    metal_wrap_mode_code across;
-    metal_wrap_mode_code down;
+    shading_texture_wrap across;
+    shading_texture_wrap down;
 } imaging_correlation_window;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_detail_role : uint32_t {
@@ -153,8 +153,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_detail_role : u
 
 typedef struct SUBJECT(quality) imaging_detail {
     uint32_t denoised MEANING("1 to weigh the detail against its neighbors before it is put back");
-    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
-    metal_grid_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it");
+    shading_kernel_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it");
 } imaging_detail;
 
 static_assert(sizeof(imaging_detail) == 20U && alignof(imaging_detail) == 4U);
@@ -179,13 +179,13 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_correlation_rol
 
 typedef struct imaging_correlation {
     const imaging_correlation_filter* _Nonnull filters;
-    size_t filter_count PARAMETER(parameter_unit_one, 1, convolution_tap_limit, "Filters in the list");
+    size_t filter_count PARAMETER(parameter_unit_one, 1, imaging_convolution_tap_limit, "Filters in the list");
     const float* _Nonnull weights MEANING("Taps row by row, filter after filter");
     size_t weight_count;
     imaging_correlation_joining joining;
     float gain PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Factor on the answer") USUAL(0.0F, 1.0F);
-    metal_wrap_mode_code across MEANING("What lies beyond the sides of the picture");
-    metal_wrap_mode_code down;
+    shading_texture_wrap across MEANING("What lies beyond the sides of the picture");
+    shading_texture_wrap down;
 } imaging_correlation;
 
 [[gnu::nothrow]] MEANING("Passes that weigh the neighbors of each pixel by the taps of filters. A lone filter whose rows are multiples of one row runs along rows, then along columns") size_t

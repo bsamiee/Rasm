@@ -55,8 +55,8 @@ struct Finish {
     float coat_ior = 1.6F;
     float fuzz = 0;
 
-    auto surface(float roughness) const -> metal_surface_properties {
-        auto made = metal_surface_properties_dielectric;
+    auto surface(float roughness) const -> shading_surface_properties {
+        auto made = shading_surface_properties_dielectric;
         made.specular.w = specular;
         made.ior = ior;
         made.roughness = roughness;
@@ -140,8 +140,8 @@ auto direction(double cosine, double turn) -> packed_float4 {
     return {static_cast<float>(sine * std::cos(turn)), static_cast<float>(sine * std::sin(turn)), static_cast<float>(cosine), 0};
 }
 
-auto small_lamp(packed_float4 toward) -> metal_light {
-    return {.shape = metal_light_shape_distant, .center = {.x = toward.x, .y = toward.y, .z = toward.z}, .angular_radius = 0.04F, .radiance = {.x = 1, .y = 1, .z = 1}};
+auto small_lamp(packed_float4 toward) -> shading_light {
+    return {.shape = shading_light_shape_distant, .center = {.x = toward.x, .y = toward.y, .z = toward.z}, .angular_radius = 0.04F, .radiance = {.x = 1, .y = 1, .z = 1}};
 }
 
 auto sampled_mean(std::span<const std::array<float, 2>> drawn) -> double {
@@ -162,12 +162,12 @@ auto averaged(const std::vector<std::array<float, 4>>& values, std::size_t repea
     }) | std::ranges::to<std::vector>();
 }
 
-auto stacks(std::mt19937& engine, std::size_t count) -> std::vector<metal_surface_properties> {
+auto stacks(std::mt19937& engine, std::size_t count) -> std::vector<shading_surface_properties> {
     std::uniform_real_distribution<float> unit;
     const auto draw = [&] { return unit(engine); };
     const auto between = [&](float low, float high) { return low + (high - low) * draw(); };
     return std::views::indices(count) | std::views::transform([&](std::size_t) {
-        auto at = metal_surface_properties_dielectric;
+        auto at = shading_surface_properties_dielectric;
         at.base = {draw(), draw(), draw(), 1};
         at.conductor = {draw(), draw(), draw(), draw()};
         at.edge = {.x = draw(), .y = draw(), .z = draw()};
@@ -326,8 +326,8 @@ TEST_CASE_METHOD(shading::Probes, "Gloss lacquer mirrors the bars of a window wh
     }) | std::ranges::to<std::vector>();
     const auto view = direction(std::cos(30 * degree), 0);
     const auto window = [&](float shift) {
-        return metal_light{
-            .shape = metal_light_shape_rectangle,
+        return shading_light{
+            .shape = shading_light_shape_rectangle,
             .center = {.x = -distance * view.x, .y = shift, .z = distance * view.z},
             .across = {.x = 0, .y = half, .z = 0},
             .up = {.x = half * view.z, .y = 0, .z = half * view.x},
@@ -335,7 +335,7 @@ TEST_CASE_METHOD(shading::Probes, "Gloss lacquer mirrors the bars of a window wh
         };
     };
     const float middle = 0.5F * half;
-    const auto raised = [&](metal_light held) {
+    const auto raised = [&](shading_light held) {
         held.center.x += middle * view.z;
         held.center.z += middle * view.x;
         return held;
@@ -408,13 +408,13 @@ TEST_CASE_METHOD(shading::Probes, "Flakes smaller than a pixel keep their number
 
 TEST_CASE_METHOD(shading::Probes, "A fiber that absorbs nothing returns all its light wherever it is struck, and its samples have a density of one", "[gpu][shading][reflectance]") {
     constexpr std::uint32_t repeats = 512;
-    const auto fibers = shading::crossed([](float roughness, float spread, float tilt) static { return metal_fiber{.roughness = roughness, .spread = spread, .ior = 1.55F, .tilt = tilt}; },
+    const auto fibers = shading::crossed([](float roughness, float spread, float tilt) static { return shading_surface_fiber{.roughness = roughness, .spread = spread, .ior = 1.55F, .tilt = tilt}; },
         std::array{0.3F, 0.7F},
         std::array{0.3F, 0.8F},
         std::array{0.0F, 0.05F});
     constexpr std::array strikes{packed_float2{0, 0}, packed_float2{0.5F, 0.6F}, packed_float2{-0.4F, -0.9F}};
-    const auto struck = shading::crossed([](const metal_fiber& fiber, packed_float2) static { return fiber; }, fibers, strikes);
-    const auto places = shading::crossed([](const metal_fiber&, packed_float2 strike) static { return strike; }, fibers, strikes);
+    const auto struck = shading::crossed([](const shading_surface_fiber& fiber, packed_float2) static { return fiber; }, fibers, strikes);
+    const auto places = shading::crossed([](const shading_surface_fiber&, packed_float2 strike) static { return strike; }, fibers, strikes);
     const auto drawn = probe<std::array<float, 2>>("fiber_probe", struck.size() * repeats, struck, places, std::array{repeats});
     std::ranges::for_each(std::views::indices(struck.size()), [&](std::size_t item) {
         const auto [light, density] = std::ranges::fold_left(std::span{drawn}.subspan(item * repeats, repeats),

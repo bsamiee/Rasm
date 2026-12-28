@@ -12,7 +12,7 @@
 typedef struct SUBJECT(color) material_pulp {
     material_strands fibers MEANING("Fibers seen one by one at the face, with their dimensions and alignment");
     packed_float3 color COLOR("Color of a thick stack of the paper, linear Rec.709");
-    paper_grade grade;
+    shading_paper_grade grade;
     float beating PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the fibers' free surface that further beating bonds, which closes and clears the sheet");
     float mottle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of absorption between flocs, high for recycled pulp") USUAL(0.0F, 0.2F);
     float contrast PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Further absorption of the fibers seen one by one, as a logarithm") USUAL(0.0F, 0.4F);
@@ -62,7 +62,7 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_paper {
     float missing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet cut or eaten away. A picture or shape draws the hole");
     uint32_t seed MEANING("Draw of the vat");
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{mold.wires.step()}}; }
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{mold.wires.step()}}; }
 #endif
     STAGE
 } material_paper;
@@ -127,7 +127,7 @@ constexpr constant float3 brightener_light(0.05F, 0.0F, 1.0F);
 [[gnu::always_inline]] inline auto material_paper::operator()(const Surface_state held) const -> Surface_state {
     constexpr float cellulose_density = 1500.0F;
     const Surface_location at = held.stock;
-    const paper_grade grade = pulp.grade;
+    const shading_paper_grade grade = pulp.grade;
     const Strand_guide run = straight_guide(at, grade.grain, held.period);
     const float open = metal::max(1.0F - grade.density / cellulose_density, 0.0F) * metal::sqrt(1.0F - pulp.beating);
     const float caliper = grade.weight / (cellulose_density * (1.0F - open));
@@ -172,11 +172,11 @@ constexpr constant float3 brightener_light(0.05F, 0.0F, 1.0F);
         return strands.active() ? laid() : before;
     });
 
-    const auto sheet = with<&metal_surface_properties::diffuse_roughness,
-        &metal_surface_properties::subsurface_radius,
-        &metal_surface_properties::thickness,
-        &metal_surface_properties::fluorescence,
-        &metal_surface_properties::opacity>(shading::lit_through(dielectric_surface(float3(1.0F), roughness), strewn.light[0] * 0.5F + strewn.light[1] * 0.5F),
+    const auto sheet = with<&shading_surface_properties::diffuse_roughness,
+        &shading_surface_properties::subsurface_radius,
+        &shading_surface_properties::thickness,
+        &shading_surface_properties::fluorescence,
+        &shading_surface_properties::opacity>(shading::lit_through(dielectric_surface(float3(1.0F), roughness), strewn.light[0] * 0.5F + strewn.light[1] * 0.5F),
         diffuse_roughness,
         float4(float3(caliper), 1.0F),
         caliper * mass.value + grade.pressed * thinned.value,
@@ -211,7 +211,7 @@ constexpr constant float3 brightener_light(0.05F, 0.0F, 1.0F);
         const float4 beneath = held.surface.fluorescence;
         const float2 given(brightener * covered, beneath.a * layer.transmitted.b * layer.transmitted.b);
         const float glow = given.x + given.y;
-        const auto finished = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::fluorescence, &metal_surface_properties::thickness>(
+        const auto finished = with<&shading_surface_properties::roughness, &shading_surface_properties::anisotropy, &shading_surface_properties::fluorescence, &shading_surface_properties::thickness>(
             shading::lit_through(held.surface, sides > 1U ? laid_over(front, lit(laid)) : front),
             metal::mix(held.surface.roughness, roughness, covered),
             held.surface.anisotropy * (1.0F - covered),

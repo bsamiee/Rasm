@@ -55,8 +55,8 @@ typedef struct ROLE(field, 1.0F) SUBJECT(variation) material_identity {
 // --- [SURROUNDINGS]
 
 typedef struct ROLE(field, 1.0F) SUBJECT(relief) material_shelter {
-    metal_table_texture map SUPPLIED("Open sky measured over the relief of the surface");
-    metal_table_texture pieces SUPPLIED("Its mean over each piece, for the numbers a whole piece takes");
+    shading_texture_table map SUPPLIED("Open sky measured over the relief of the surface");
+    shading_texture_table pieces SUPPLIED("Its mean over each piece, for the numbers a whole piece takes");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Farthest relief that can stand before the sky") USUAL(0.001F, 1.0F);
     uint32_t surface SURFACE("Surface whose relief shelters");
 #ifdef __METAL_VERSION__
@@ -66,8 +66,8 @@ typedef struct ROLE(field, 1.0F) SUBJECT(relief) material_shelter {
 } material_shelter;
 
 typedef struct ROLE(field, 1.0F) SUBJECT(relief) material_curvature {
-    metal_table_texture map SUPPLIED("Convexity measured over the relief of the surface");
-    metal_table_texture pieces SUPPLIED("Its mean over each piece, for the numbers a whole piece takes");
+    shading_texture_table map SUPPLIED("Convexity measured over the relief of the surface");
+    shading_texture_table pieces SUPPLIED("Its mean over each piece, for the numbers a whole piece takes");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Size of the features told apart") USUAL(0.0005F, 0.1F);
     uint32_t surface SURFACE("Surface whose relief is measured");
 #ifdef __METAL_VERSION__
@@ -176,7 +176,7 @@ inline auto material_identity::operator()(const Field_site, const Read read) con
     const Surface_state held = read.surface(surface);
     const uint own = key(held);
     const auto drawn = [&] {
-        const uint owner = mixed_word(mixed_word(held.object.object) + held.object.instance);
+        const uint owner = shading_mixed_word(shading_mixed_word(held.object.object) + held.object.instance);
         const float4 draw = unit_draws(own, seed, uint(source), owner);
         constexpr float2 upward(0.6F, 0.8F);
         const float3 center(held.unit.center);

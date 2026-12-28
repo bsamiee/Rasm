@@ -50,8 +50,8 @@ template <auto Member, typename Record>
 }
 
 static inline auto placed(const chart_frame frame, const constant chart_rows& rows, const uint row) -> float4 {
-    const auto across = [&](const chart_column column) { return value_scale_share(frame.across, column_value(column, row)); };
-    const auto up = [&](const chart_column column) { return value_scale_share(frame.up, column_value(column, row)); };
+    const auto across = [&](const chart_column column) { return shading_value_scale_share(frame.across, column_value(column, row)); };
+    const auto up = [&](const chart_column column) { return shading_value_scale_share(frame.up, column_value(column, row)); };
     return row < rows.count ? float4(across(rows.across), up(rows.up), across(rows.across_end), up(rows.up_end)) : float4(NAN);
 }
 
@@ -190,7 +190,7 @@ template <typename Contour>
         const Value_colors colors = charts::channel_colors(settings.rows.color, knots);
         const bool upward = settings.follow == chart_follow_up;
         const auto share = [&](const float2 held_shares) {
-            return upward ? value_scale_share_from(colors.scale, frame.up, held_shares.y) : value_scale_share_from(colors.scale, frame.across, held_shares.x);
+            return upward ? shading_value_scale_share_from(colors.scale, frame.up, held_shares.y) : shading_value_scale_share_from(colors.scale, frame.across, held_shares.x);
         };
         const float center = share(shares);
         const auto change = [&](const float2 way) { return metal::abs(share(charts::shares_beside(frame, shares, input.at + way)) - center); };

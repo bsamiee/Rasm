@@ -179,7 +179,7 @@ public closed record ProceduralField {
 
     [Description("What a storm lets fall between a camera and the scene. Linear Rec.709")]
     public sealed record Weather(Skies.Weather Settings, Camera Camera, [property: Description("Seconds since the storm began")] double Time) : ProceduralField {
-        [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }
+        [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, shading_light_environment Environment)> Surroundings { get; init; }
         public Option<Picture> Scene { get; init; }
         public Option<Picture> Depth { get; init; }
         [Description("Larger picture this one is a part of, with the place of its first pixel there. Rain then falls alike on both sides of a border")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
@@ -204,7 +204,7 @@ public closed record ProceduralField {
         public Option<Picture> Depth { get; init; }
         [Description("Share of the light of its sun and moon that reaches each pixel, in red")] public Option<Picture> Sunlight { get; init; }
         [Description("The waves, their foam and what else rides on them")] public Option<SeaRelief> Relief { get; init; }
-        [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }
+        [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, shading_light_environment Environment)> Surroundings { get; init; }
         [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
         [Description("Light of that larger picture at any size. Without it the water mirrors this part alone")] public Option<Picture> Whole { get; init; }
         public Option<Picture> WholeDepth { get; init; }
@@ -219,7 +219,7 @@ public closed record ProceduralField {
         [Description("Light of that larger picture at any size. Without it wet ground mirrors this part alone")] public Option<Picture> Whole { get; init; }
         [Description("Meters to the first thing that stands in the way of the fall, with the camera that looks along it")] public Option<(Camera Camera, Picture Depth)> Shelter { get; init; }
         public Option<Picture> WholeDepth { get; init; }
-        [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }
+        [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, shading_light_environment Environment)> Surroundings { get; init; }
     }
 
     [Description("A bolt through places before a camera, over the scene where one is given. Linear Rec.709")]
@@ -235,7 +235,7 @@ public closed record ProceduralField {
     [Description("Code values of a picture damaged by the settings of a glitch, its blocks where their scatter lies at this moment")]
     public sealed record DamagedSignal(Glitch Settings, Picture Codes, PointScatter Blocks) : ProceduralField {
         [Description("Motion that carries blocks and strips along, with the seconds of its clip that pass in a second")]
-        public Option<(Picture Vectors, motion_field Field, float Pace)> Motion { get; init; }
+        public Option<(Picture Vectors, shading_motion_field Field, float Pace)> Motion { get; init; }
 
         [Description("Gives the way from each pixel to the one it takes, in pixels right and down with 1 in the third lane, in place of the damaged picture")]
         public bool Moves { get; init; }

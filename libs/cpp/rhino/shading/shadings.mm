@@ -81,14 +81,14 @@ constexpr rhino_shading_bound unseen{.left = std::numeric_limits<std::uint32_t>:
 
 struct Environment {
     std::array<id<MTLResource>, 2> maps;
-    metal_environment row{};
+    shading_light_environment row{};
     float white{};
     std::optional<rhino_shading_light> sun{};
 
     static auto of(const rhino_shading_environment& stated) -> std::expected<Environment, values::Rhino_error> {
         const id<MTLTexture> radiance = (__bridge id<MTLTexture>)stated.radiance_texture;
         const id<MTLTexture> filtered = (__bridge id<MTLTexture>)stated.filtered_texture;
-        const auto handle = [](id<MTLTexture> texture) static { return metal_filtered_texture{.handle = std::bit_cast<std::uint64_t>(texture.gpuResourceID)}; };
+        const auto handle = [](id<MTLTexture> texture) static { return shading_texture_picture{.handle = std::bit_cast<std::uint64_t>(texture.gpuResourceID)}; };
         const auto& [x, y, z, w] = stated.document_to_map_quaternion;
         const auto& [red, green, blue] = stated.gain_rgb;
         const auto& [east, north, above] = stated.direction_to_sun;
@@ -454,13 +454,13 @@ auto lighting_of(const CRhinoDisplayPipeline& pipeline, double meters, const std
         rows.append_range(sun);
         const auto sine = std::sin(sun_radius);
         const auto even = 1.0F / (sine * sine);
-        metal_light distant{};
-        distant.shape = metal_light_shape_distant;
+        shading_light distant{};
+        distant.shape = shading_light_shape_distant;
         distant.angular_radius = sun_radius;
         distant.radiance = {.x = even, .y = even, .z = even};
         rhino_shading_lighting lighting{
             .distant = distant,
-            .environment = environment.transform(&Environment::row).value_or(metal_environment{}),
+            .environment = environment.transform(&Environment::row).value_or(shading_light_environment{}),
             .ambient = ambient,
             .white = environment.transform(&Environment::white).value_or(usual_white),
             .light_count = static_cast<std::uint32_t>(rows.size()),

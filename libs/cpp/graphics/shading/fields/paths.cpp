@@ -303,15 +303,15 @@ struct Bends {
     std::uint32_t field;
 
     explicit Bends(const field_branch_bends& bends)
-        : held{bends}, field{metal_seed_hashed(bends.seed)} {}
+        : held{bends}, field{shading_seed_hashed(bends.seed)} {}
 
     auto halvings() const -> std::uint32_t { return std::min(held.depth, 12U); }
 
     auto draw(std::uint32_t row, std::uint32_t node, std::uint32_t use) const -> float {
-        const auto root = mixed_word(mixed_word(mixed_word(field ^ row) ^ node) ^ use);
+        const auto root = shading_mixed_word(shading_mixed_word(shading_mixed_word(field ^ row) ^ node) ^ use);
         const auto knot = std::floor(held.drift);
         const auto share = held.drift - knot;
-        const auto drawn = [root](float place) { return std::ldexp(static_cast<float>(mixed_word(root ^ static_cast<std::uint32_t>(static_cast<std::int32_t>(place))) >> 8U), -23) - 1.0F; };
+        const auto drawn = [root](float place) { return std::ldexp(static_cast<float>(shading_mixed_word(root ^ static_cast<std::uint32_t>(static_cast<std::int32_t>(place))) >> 8U), -23) - 1.0F; };
         return std::lerp(drawn(knot), drawn(knot + 1.0F), share * share * (3.0F - 2.0F * share));
     }
 

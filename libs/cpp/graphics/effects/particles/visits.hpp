@@ -39,7 +39,7 @@ struct Population_controls {
 
 // --- [VISITS]
 
-auto visited(const metal_population_parameters& population, const shading::Largest_elements& ends, const shading::Reaches auto& reach, float crowd) -> Visits {
+auto visited(const effect_population_scatter& population, const shading::Largest_elements& ends, const shading::Reaches auto& reach, float crowd) -> Visits {
     const auto& [elements, clusters, shape] = population;
     const shading::Walk walk{.scatter = elements, .ends = ends, .reach = reach, .crowd = crowd};
     const auto levels = walk.levels();
@@ -51,10 +51,10 @@ auto visited(const metal_population_parameters& population, const shading::Large
     const auto narrowest = clusters.size * shading::smallest(clusters.size_spread) * std::exp2(-std::abs(clusters.variation.x));
     const auto most = clusters.gain * shading::largest(clusters.gain_spread, 0.0) * std::exp2(std::abs(clusters.variation.y));
     const auto fewest = clusters.gain * shading::smallest(clusters.gain_spread) * std::exp2(-std::abs(clusters.variation.y));
-    const auto knots = shape.knots > 0.0F ? std::min(shape.knot_count, std::uint32_t{metal_cluster_knots}) : 0U;
+    const auto knots = shape.knots > 0.0F ? std::min(shape.knot_count, std::uint32_t{effect_cluster_knots}) : 0U;
     const auto core = std::max(shape.core, std::sqrt(std::numeric_limits<float>::epsilon()));
     const auto kept =
-        0.5F * (metal_cluster_grown(core, shape.falloff, 1.0F - (0.5F * shape.edge)) + metal_cluster_grown(core, shape.falloff, 1.0F - shape.edge)) / metal_cluster_grown(core, shape.falloff, 1.0F);
+        0.5F * (effect_cluster_grown(core, shape.falloff, 1.0F - (0.5F * shape.edge)) + effect_cluster_grown(core, shape.falloff, 1.0F - shape.edge)) / effect_cluster_grown(core, shape.falloff, 1.0F);
     const auto strata = elements.density * (4.0F - std::exp2(2.0F - (2.0F * static_cast<float>(levels)))) / 3.0F;
     const auto gathered = [&](float scale) {
         return std::ranges::fold_left(std::views::indices((knots > 0U ? 2U : 1U) * levels), 0.0F, [&](float held, std::uint32_t part) {
@@ -65,7 +65,7 @@ auto visited(const metal_population_parameters& population, const shading::Large
             const auto extent = scale * (knotted ? shape.knot_radius : 1.0F);
             const auto filled = std::numbers::pi_v<float> * strata * std::exp2(2.0F * depth) / share;
             const auto center = std::max(core * std::exp2(-shape.segregation * depth), std::sqrt(std::numeric_limits<float>::min()));
-            const auto whole = metal_cluster_grown(center, shape.falloff, 1.0F);
+            const auto whole = effect_cluster_grown(center, shape.falloff, 1.0F);
             const auto wide = center * extent * widest;
             const auto crowds = present * fewest / (crowd * filled * whole * wide * wide);
             const auto averaged = crowds > 1.0F ? center * std::sqrt(std::pow(crowds, 1.0F / shape.falloff) - 1.0F) : 0.0F;
@@ -73,7 +73,7 @@ auto visited(const metal_population_parameters& population, const shading::Large
             const auto [radius, swept] = walk.shown(level, scale, std::sqrt(kept * filled * whole / fewest) * (1.0F - shape.flattening) * wide);
             const auto near = (radius + swept) / (extent * (1.0F - shape.flattening) * narrowest);
             const auto inner = open > 1.5F * near ? open - near : 0.5F * near;
-            const auto inside = metal_cluster_grown(center, shape.falloff, inner) / whole;
+            const auto inside = effect_cluster_grown(center, shape.falloff, inner) / whole;
             const auto width = near * std::sqrt(std::min(inside, 1.0F)) / inner;
             const auto cells = std::sqrt(most / (kept * filled));
             return held + ((knotted ? static_cast<float>(knots) : 1.0F) * (walk.opening() + shading::places(elements, (width < 1.0F ? width : 1.0F) * cells)));
@@ -97,7 +97,7 @@ auto visited(const metal_population_parameters& population, const shading::Large
 
 // --- [REFUSALS]
 
-auto within_visits(const metal_population_parameters& population, float most, const Population_controls& controls, const std::invocable<const metal_population_parameters&> auto& count)
+auto within_visits(const effect_population_scatter& population, float most, const Population_controls& controls, const std::invocable<const effect_population_scatter&> auto& count)
     -> std::expected<void, scheduling_refusal> {
     const auto found = count(population);
     const auto factor = [&](float Visits::* part, const auto& changed) {
@@ -112,17 +112,17 @@ auto within_visits(const metal_population_parameters& population, float most, co
             return enough ? held.whole() <= most : held.*part <= most / 3.0F;
         });
     };
-    const auto spaced = [&](scheduling::Control_name control, metal_scatter_parameters metal_population_parameters::* scatter, float Visits::* part) {
+    const auto spaced = [&](scheduling::Control_name control, shading_scatter_settings effect_population_scatter::* scatter, float Visits::* part) {
         const auto spacing = double{(population.*scatter).spacing};
         return scheduling::within(
-            control, spacing, spacing * factor(part, [scatter](metal_population_parameters& asked, float times) { (asked.*scatter).spacing *= times; }), scheduling::greatest_finite);
+            control, spacing, spacing * factor(part, [scatter](effect_population_scatter& asked, float times) { (asked.*scatter).spacing *= times; }), scheduling::greatest_finite);
     };
     const auto refused = [&] {
         const auto gain = double{population.clusters.gain};
         return found.members >= std::max(found.elements, found.clusters)
-                   ? scheduling::within(controls.members, gain, 0.0, gain / factor(&Visits::members, [](metal_population_parameters& asked, float times) static { asked.clusters.gain /= times; }))
-               : found.clusters > found.elements ? spaced(controls.clusters, &metal_population_parameters::clusters, &Visits::clusters)
-                                                 : spaced(controls.elements, &metal_population_parameters::elements, &Visits::elements);
+                   ? scheduling::within(controls.members, gain, 0.0, gain / factor(&Visits::members, [](effect_population_scatter& asked, float times) static { asked.clusters.gain /= times; }))
+               : found.clusters > found.elements ? spaced(controls.clusters, &effect_population_scatter::clusters, &Visits::clusters)
+                                                 : spaced(controls.elements, &effect_population_scatter::elements, &Visits::elements);
     };
     return found.whole() <= most ? std::expected<void, scheduling_refusal>{} : refused();
 }

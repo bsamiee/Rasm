@@ -47,10 +47,10 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
     const auto over = [&](std::uint32_t level) {
         const auto [width, height, _] = image(scheduling_format_any, level).extent;
         const auto [across, down] = std::array{static_cast<float>(request.width) / static_cast<float>(width), static_cast<float>(request.height) / static_cast<float>(height)};
-        return Relief_domain{.texel_size = {asked.domain.texel_size.x * across, asked.domain.texel_size.y * down}, .across = asked.domain.across, .down = asked.domain.down};
+        return imaging_relief_domain{.texel_size = {asked.domain.texel_size.x * across, asked.domain.texel_size.y * down}, .across = asked.domain.across, .down = asked.domain.down};
     };
     const auto length = [&](std::uint32_t level) { return std::sqrt(over(level).texel_size.x * over(level).texel_size.y); };
-    const auto steps = [&](std::uint32_t level) { return static_cast<std::uint32_t>(std::clamp(std::ceil(bed.travel / length(level)), 1.0F, static_cast<float>(relief_side))); };
+    const auto steps = [&](std::uint32_t level) { return static_cast<std::uint32_t>(std::clamp(std::ceil(bed.travel / length(level)), 1.0F, static_cast<float>(imaging_relief_side))); };
     const auto halvings = [](float ratio, std::uint32_t least, std::uint32_t most) static { return std::clamp(ratio >= 2.0F ? static_cast<std::uint32_t>(std::ilogb(ratio)) : 0U, least, most); };
     const auto deepest = halvings(static_cast<float>(std::min(request.width, request.height)) / smallest_side, 0U, std::numeric_limits<std::uint32_t>::digits);
     const auto finest = halvings(bed.scale / length(0U), 0U, deepest);
@@ -110,7 +110,7 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
         const auto shares = made(scheduling_format_rgba16_float);
         const auto [width, height, _] = image(scheduling_format_any, level).extent;
         const auto each_texel = [&](std::size_t bytes, bool zeroed) { return rows != Resource::none ? plan.scratch(buffer(std::uint64_t{width} * height * bytes, zeroed)) : Resource::none; };
-        const auto arrived = each_texel(sizeof(Relief_crossing), false);
+        const auto arrived = each_texel(sizeof(imaging_relief_crossing), false);
         const auto nearness = each_texel(sizeof(std::uint32_t), true);
         const auto pasts = each_texel(sizeof(std::uint32_t), true);
         const auto beside = [&](Resource found) {
@@ -154,6 +154,6 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
 size_t imaging_erosion_plan(
     const imaging_erosion* const erosion, const scheduling_request* const request, void* _Nullable const storage, const size_t size, scheduling_refusal* _Nullable const refusal) noexcept {
     const auto& [domain, process, continuations] = *erosion;
-    const auto accepted = [&] { return every(sized(*request, relief_side), within_limits(*erosion, domain, process.storm.storms, process.ground.travel)); };
+    const auto accepted = [&] { return every(sized(*request, imaging_relief_side), within_limits(*erosion, domain, process.storm.storms, process.ground.travel)); };
     return stated([&] { return accepted().transform([&] { return eroded(*erosion, *request); }); }, storage, size, refusal);
 }

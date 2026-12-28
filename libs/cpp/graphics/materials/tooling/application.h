@@ -96,7 +96,7 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(relief) material_application {
     uint32_t seed SEED("Draw of the hand");
 #ifdef __METAL_VERSION__
     auto extent() const -> float2;
-    auto spacings() const -> metal::array<Pattern_steps, 2>;
+    auto spacings() const -> metal::array<shading_pattern_steps, 2>;
 
     auto laid(const Surface_location at, const float leveling, const Dual<2> stray = 0.0F, const Pattern_period period = {}, const Application_ground ground = {}) const -> struct Application_sample;
     auto marked(const Strand_guide along, const float leveling, const uint key) const -> struct Application_sample;
@@ -156,7 +156,7 @@ inline auto material_application::extent() const -> float2 {
     return float2(path == material_application_path_circle ? pass[0] : metal::clamp(length, pass[0], longest * pass[0]), pass[0]);
 }
 
-inline auto material_application::spacings() const -> metal::array<Pattern_steps, 2> {
+inline auto material_application::spacings() const -> metal::array<shading_pattern_steps, 2> {
     const float2 pitch = extent() * (1.0F - overlap);
     const float2 along(day[0], day[0] > 0.0F ? 0.0F : day[1]);
     return {{{float2(pitch.x, 0.0F), float2(0.0F, pitch.y), direction}, {along, float2(0.0F, day[1]) - float2(0.0F, along.y), 0.0F}}};

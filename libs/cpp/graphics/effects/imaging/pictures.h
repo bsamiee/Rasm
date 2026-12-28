@@ -45,12 +45,12 @@ typedef struct SUBJECT(form) effect_alpha_outline {
 typedef struct SUBJECT(tone) effect_grade {
     uint32_t count PARAMETER(parameter_unit_one,
         0U,
-        color_program_limit_steps,
+        imaging_color_program_limit_steps,
         "Steps that follow the record, each an imaging_color_step with its own record and tables. Their numbers follow fields as those of the effect do, up to effect_grade_most_answers of them");
 } effect_grade;
 
 typedef struct effect_display {
-    Display_view view MEANING("How the display is looked at. Its imaging_display follows the record");
+    imaging_display_viewing view MEANING("How the display is looked at. Its imaging_display follows the record");
 } effect_display;
 
 static_assert(sizeof(effect_image) == 20U && alignof(effect_image) == 4U);
@@ -152,17 +152,17 @@ template <typename Layer, typename Filter>
 }
 
 template <typename Layer>
-[[gnu::always_inline]] static inline auto drawn(const Imaging_guided record, const Layer_site<Layer> at) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const imaging_guided record, const Layer_site<Layer> at) -> float4 {
     return filtered(at, record.radius > 0.0F, [&](const float4 center, const auto around) __attribute__((always_inline)) { return guided::viewed(center, record, around); });
 }
 
 template <typename Layer>
-[[gnu::always_inline]] static inline auto drawn(const Nearby_tone record, const Layer_site<Layer> at) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const imaging_nearby_tone record, const Layer_site<Layer> at) -> float4 {
     return filtered(at, true, [&](const float4 center, const auto around) __attribute__((always_inline)) { return toning::viewed(center, record, around); });
 }
 
 template <typename Layer>
-[[gnu::always_inline]] static inline auto drawn(const Adaptive_sharpen_parameters record, const Layer_site<Layer> at) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const imaging_adaptive_sharpen record, const Layer_site<Layer> at) -> float4 {
     return filtered(at, true, [&](const float4 center, const auto around) __attribute__((always_inline)) { return sharpened_detail(center, record, around); });
 }
 
@@ -175,14 +175,14 @@ template <typename Layer, typename Read>
 }
 
 template <typename Layer>
-[[gnu::always_inline]] static inline auto drawn(const thread Edge_matte& record, const Layer_site<Layer> at) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const thread imaging_edge_matte& record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
     const auto read = [&](const float2 texel) __attribute__((always_inline)) { return site.linear(at.clamped(metal::fma(texel, float2(site.pixel), site.bounds.xy))); };
     return site.shown(edge_matted(read, site.texel(), record));
 }
 
 template <typename Layer>
-[[gnu::always_inline]] static inline auto drawn(const Deband record, const Layer_site<Layer> at) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const imaging_deband record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
     const shading_color_encoding codes{site.encoding.primaries, shading_color_transfer_srgb};
     const auto coded = [&](const float2 point) __attribute__((always_inline)) { return convert_display_encoding(at.clamped(point), site.encoding, codes); };
@@ -190,10 +190,10 @@ template <typename Layer>
 }
 
 template <typename Layer>
-[[gnu::always_inline]] static inline auto drawn(const Antialias record, const Layer_site<Layer> at) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const imaging_antialias record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
-    const Light_weights weights{packed_float3(luminance_weights(shading_encoding_gamut(site.encoding)))};
-    const Antialias settings = with<&Antialias::light, &Antialias::encoded>(record, weights, uint(site.encoding.transfer != shading_color_transfer_linear));
+    const imaging_light_weights weights{packed_float3(luminance_weights(shading_encoding_gamut(site.encoding)))};
+    const imaging_antialias settings = with<&imaging_antialias::light, &imaging_antialias::encoded>(record, weights, uint(site.encoding.transfer != shading_color_transfer_linear));
     const auto color = [&](const float2 point) __attribute__((always_inline)) { return at.clamped(point); };
     const auto signal = [&](const float2 point) __attribute__((always_inline)) { return edge_signal(color(point), settings); };
     const auto kept = [&](const float2 point) { return site.image.sample(with<&Site::position>(site, point).uv()).r; };
@@ -231,16 +231,16 @@ template <typename Layer, typename Read>
 
 // --- [LINES]
 
-static inline auto drawn(const thread Hatching& record, const Site at) -> float4 {
+static inline auto drawn(const thread imaging_hatching& record, const Site at) -> float4 {
     const float2 point = at.position - at.bounds.xy;
     const float4 light = at.linear(at.color);
     const auto relief = [&](const float2 place) { return at.image.sample(with<&Site::position>(at, place).uv()); };
     const float2 shift = at.image.held() ? relief_shift(at.position, record, relief) / at.pixel : float2(0.0F);
     const float ink = hatched(
         record,
-        [&](const uint index) { return Hatch_layer(at.items<Hatch_layer>()[index]); },
-        [&](const uint index, const Hatch_layer layer) {
-            const Dual<2> stray = row_stray(layer, point, at.pixel, branch(record.seed, 3U * uint(hatch_most_layers) + index));
+        [&](const uint index) { return imaging_hatch_layer(at.items<imaging_hatch_layer>()[index]); },
+        [&](const uint index, const imaging_hatch_layer layer) {
+            const Dual<2> stray = row_stray(layer, point, at.pixel, branch(record.seed, 3U * uint(imaging_hatch_most_layers) + index));
             Hatched_rows<> found = straight_hatching(record, layer, point, at.pixel, shift, stray.value);
             found.rows.place = wandered(found.rows.place, stray);
             return found;
@@ -311,7 +311,7 @@ template <typename Layer>
         const float4 paper = site.ink(1U);
         const float4 original = unpremultiply(site.linear(site.color));
         const float3 under = metal::mix(original.rgb, paper.rgb, paper.a);
-        const float3 ink = record.coloring == glyph_coloring_code_text ? tint.rgb : unpremultiply(mean).rgb;
+        const float3 ink = record.coloring == imaging_glyph_coloring_text ? tint.rgb : unpremultiply(mean).rgb;
         return site.shown(premultiply(float4(metal::mix(under, ink, mark * tint.a), original.a)));
     };
     return record.count > 0U && site.image.held() ? printed() : site.color;
@@ -323,8 +323,8 @@ template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_display& record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
     const device imaging_display* const machine = site.items<imaging_display>();
-    const Display_face face = machine->screen.face;
-    const Display_backlight backlight = machine->cells.backlight;
+    const imaging_display_face face = machine->screen.face;
+    const imaging_display_backlight backlight = machine->cells.backlight;
     const float2 size = face.size;
     const display::Mask mask{&machine->screen, display::No_tile{}};
     const display::Raster raster{machine, float2(0.0F)};
@@ -379,13 +379,13 @@ template <typename Layer>
 // --- [FAULTS]
 
 template <typename Layer, typename Element>
-[[gnu::always_inline]] static inline auto drawn(const thread Glitch& record, const Layer_site<Layer> at, const Effect_elements<Element> elements) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const thread imaging_glitch_settings& record, const Layer_site<Layer> at, const Effect_elements<Element> elements) -> float4 {
     const Site site = at;
     const shading_color_encoding codes{site.encoding.primaries, shading_color_transfer_srgb};
-    const Glitch glitch = with<&Glitch::light>(record, Light_weights{packed_float3(luminance_weights(shading_encoding_gamut(site.encoding)))});
+    const imaging_glitch_settings glitch = with<&imaging_glitch_settings::light>(record, imaging_light_weights{packed_float3(luminance_weights(shading_encoding_gamut(site.encoding)))});
     const float2 extent = site.extent() / site.pixel;
     const float2 point = site.centered() / site.pixel;
-    const auto read = elements.scatter(__builtin_offsetof(Glitch, blocks), site.middle(), site.pixel * glitch.scale(extent));
+    const auto read = elements.scatter(__builtin_offsetof(imaging_glitch_settings, blocks), site.middle(), site.pixel * glitch.scale(extent));
     const bool numbered = site.image.numbers();
     const auto field = numbered ? shading::Motion_reader::over(site.image.texture, glitch.motion, extent, site.image.size()) : shading::Motion_reader::over(site.image.texture, glitch.motion, extent);
     const auto drag = [&](const float2 place) {

@@ -23,7 +23,7 @@
     const float4 color = unpremultiply(reflectance.read(position));
     const float4 shape = relief.read(position);
     const material_texel bare = material_texel_unformed();
-    const auto surface = with<&metal_surface_properties::opacity, &metal_surface_properties::thin_wall, &metal_surface_properties::thickness>(
+    const auto surface = with<&shading_surface_properties::opacity, &shading_surface_properties::thin_wall, &shading_surface_properties::thickness>(
         printed_surface(color.rgb, specular.read(position), transmission.read(position)), color.a, 1.0F, caliper);
     const float height = shape.x - caliper;
     const auto texel =

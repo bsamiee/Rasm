@@ -29,24 +29,24 @@ extern "C" {
 
 // --- [MASKS]
 
-typedef enum __attribute__((enum_extensibility(closed))) Noise_mask_domain_code : uint32_t {
-    noise_mask_domain_code_uniform MEANING("Four numbers from 0 to 1, each as likely as the next"),
-    noise_mask_domain_code_triangular MEANING("Four numbers from -1 to 1, likeliest at 0, as a dither before rounding takes them"),
-    noise_mask_domain_code_normal MEANING("Four numbers spread as a bell around 0, with a standard deviation of 1"),
-    noise_mask_domain_code_disc MEANING("Two points spread evenly over a circle of radius 1"),
-    noise_mask_domain_code_hemisphere MEANING("Direction above a surface, z outward, as likely as a matte surface sends light there"),
-    noise_mask_domain_code_sphere MEANING("Direction to any side, each as likely as the next")
-} Noise_mask_domain_code;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_mask_domain : uint32_t {
+    imaging_noise_mask_domain_uniform MEANING("Four numbers from 0 to 1, each as likely as the next"),
+    imaging_noise_mask_domain_triangular MEANING("Four numbers from -1 to 1, likeliest at 0, as a dither before rounding takes them"),
+    imaging_noise_mask_domain_normal MEANING("Four numbers spread as a bell around 0, with a standard deviation of 1"),
+    imaging_noise_mask_domain_disc MEANING("Two points spread evenly over a circle of radius 1"),
+    imaging_noise_mask_domain_hemisphere MEANING("Direction above a surface, z outward, as likely as a matte surface sends light there"),
+    imaging_noise_mask_domain_sphere MEANING("Direction to any side, each as likely as the next")
+} imaging_noise_mask_domain;
 
-typedef enum __attribute__((enum_extensibility(closed))) Noise_mask_limit : uint32_t {
-    noise_mask_limit_texels = 1U << 16U,
-    noise_mask_limit_visits = 1U << 20U,
-    noise_mask_limit_steps = 64U,
-    noise_mask_limit_threads = 256U
-} Noise_mask_limit;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_mask_limit : uint32_t {
+    imaging_noise_mask_limit_texels = 1U << 16U,
+    imaging_noise_mask_limit_visits = 1U << 20U,
+    imaging_noise_mask_limit_steps = 64U,
+    imaging_noise_mask_limit_threads = 256U
+} imaging_noise_mask_limit;
 
 typedef struct imaging_noise_mask {
-    Noise_mask_domain_code domain MEANING("Spread of the values, or the shape their directions fill");
+    imaging_noise_mask_domain domain MEANING("Spread of the values, or the shape their directions fill");
     uint32_t frames PARAMETER(parameter_unit_one, 1U, 256U, "Masks stacked down the picture, even from frame to frame as well") USUAL(1U, 64U);
     uint32_t seed SEED("Order of the texels");
     float spread PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Deviation in texels of the space a value keeps free around it") USUAL(1.0F, 3.0F);
@@ -61,39 +61,39 @@ typedef struct imaging_noise_mask_pass {
 
 // --- [ROUNDING]
 
-typedef enum __attribute__((enum_extensibility(closed))) Diffusion_front : uint32_t {
-    diffusion_front_rows MEANING("Rows an error passes through before the front it runs in meets the next one") = 16U,
-    diffusion_front_run MEANING("Pixels of a row that pass errors on to each other") = 8U,
-    diffusion_front_line MEANING("Pixels that do so in the rows where fronts open and meet") = 32U
-} Diffusion_front;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_diffusion_front : uint32_t {
+    imaging_diffusion_front_rows MEANING("Rows an error passes through before the front it runs in meets the next one") = 16U,
+    imaging_diffusion_front_run MEANING("Pixels of a row that pass errors on to each other") = 8U,
+    imaging_diffusion_front_line MEANING("Pixels that do so in the rows where fronts open and meet") = 32U
+} imaging_diffusion_front;
 
 enum { imaging_dither_constant_plates = 1 };
 
-typedef enum __attribute__((enum_extensibility(closed))) Palette_limit {
-    palette_limit_mixture = 8U,
-    palette_limit_weights = 64U,
-    palette_limit_cached = 256U,
-    palette_limit_entries = 1U << 16U
-} Palette_limit;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_dither_palette_limit {
+    imaging_dither_palette_limit_mixture = 8U,
+    imaging_dither_palette_limit_weights = 64U,
+    imaging_dither_palette_limit_cached = 256U,
+    imaging_dither_palette_limit_entries = 1U << 16U
+} imaging_dither_palette_limit;
 
-typedef enum __attribute__((enum_extensibility(closed))) Threshold_code : uint32_t {
-    threshold_code_screen MEANING("A supplied screen of offsets around 0, the same for every channel"),
-    threshold_code_picture MEANING("A supplied picture of thresholds from 0 to 1, one for each channel"),
-    threshold_code_masks,
-    threshold_code_dispersed,
-    threshold_code_sequence,
-    threshold_code_white
-} Threshold_code;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_threshold : uint32_t {
+    imaging_threshold_screen MEANING("A supplied screen of offsets around 0, the same for every channel"),
+    imaging_threshold_picture MEANING("A supplied picture of thresholds from 0 to 1, one for each channel"),
+    imaging_threshold_masks,
+    imaging_threshold_dispersed,
+    imaging_threshold_sequence,
+    imaging_threshold_white
+} imaging_threshold;
 
-typedef struct SUBJECT(pattern) Dither_parameters {
-    metal_table_texture thresholds MEANING("One screen of offsets around 0, or noise masks of 4 channels stacked by frame. Without it a step of a color program reads them in the first table behind "
+typedef struct SUBJECT(pattern) imaging_dither_thresholds {
+    shading_texture_table thresholds MEANING("One screen of offsets around 0, or noise masks of 4 channels stacked by frame. Without it a step of a color program reads them in the first table behind "
                                            "its record, and the light of the colors it paints in, if any, in the second");
     uint32_t period MEANING("Frame of a noise, or draw of the place a screen starts at. 0 keeps a screen in its corner");
     uint32_t frames MEANING("Masks stacked down the thresholds");
     uint32_t doublings PARAMETER(parameter_unit_one, 0.0F, 11.0F, "Doublings of a dispersed screen from one pixel, 3 for the screen of 8 by 8");
-    Threshold_code source MEANING("A supplied screen or noise mask, a dispersed screen, a sampling sequence or white noise");
+    imaging_threshold source MEANING("A supplied screen or noise mask, a dispersed screen, a sampling sequence or white noise");
     float cell PARAMETER(parameter_unit_one, 1.0F, 256.0F, "Side in pixels of the square that shares one threshold");
-    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one, so parts drawn one by one meet without a seam");
+    shading_kernel_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one, so parts drawn one by one meet without a seam");
 
 #ifdef __METAL_VERSION__
     template <typename Screen>
@@ -101,33 +101,33 @@ typedef struct SUBJECT(pattern) Dither_parameters {
         const uint2 at = uint2(shading::sample_position(position + uint2(origin.x, origin.y)) / metal::max(cell, 1.0F));
         const uint2 start = metal::select(uint2(0U), pcg(uint3(period, 0U, 0U)).xy >> 16U, period != 0U);
         switch (source) {
-        case threshold_code_screen:
+        case imaging_threshold_screen:
             return float3(screen.read((at + start) % texture_extent(screen)).x);
-        case threshold_code_picture:
+        case imaging_threshold_picture:
             return float3(screen.read((at + start) % texture_extent(screen)).rgb) - 0.5F;
-        case threshold_code_masks:
+        case imaging_threshold_masks:
             return blue_noise(thresholds, metal::max(frames, 1U), at, period, 0U).xyz - 0.5F;
-        case threshold_code_dispersed:
+        case imaging_threshold_dispersed:
             return float3(bayer_threshold(at + start, doublings) - 0.5F);
-        case threshold_code_sequence:
+        case imaging_threshold_sequence:
             return sample_sequence(at, period, 0U).triple(0U) - 0.5F;
-        case threshold_code_white:
+        case imaging_threshold_white:
             return unit_draws(pcg(uint3(at, period))) - 0.5F;
         }
     }
 
     auto operator()(const uint2 position) const -> float3 { return threshold(position, thresholds); }
 #endif
-} Dither_parameters;
+} imaging_dither_thresholds;
 
-typedef struct SUBJECT(pattern) Quantized {
+typedef struct SUBJECT(pattern) imaging_quantized {
     float max_code PARAMETER(parameter_unit_one, 1.0F, 65535.0F, "Highest code of a channel, one below its number of levels. A palette takes its place");
     float amount PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Width of the dither in steps, where 1 keeps the mean light, or the share of an error that is passed on") USUAL(0.0F, 1.0F);
     float evenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of triangular noise, which looks equally strong at every level and shifts the mean light slightly");
     float kept_hue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hue that rounding of single channels may not turn");
     shading_transfer curve MEANING("Curve of the picture's codes. Errors and distances of color are measured in the light behind them");
     uint32_t mixture PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Colors of a palette whose mean stands for one, in place of the nearest shifted by the dither. 0 and 1 take the nearest");
-    Dither_parameters dither;
+    imaging_dither_thresholds dither;
 
 #ifdef __METAL_VERSION__
     auto light(const float3 code) const -> float3 { return transfer_decoded(code, curve); }
@@ -148,14 +148,14 @@ typedef struct SUBJECT(pattern) Quantized {
         return (*this)(color, offset, [held = curve](const float3 code) { return transfer_decoded(code, held); });
     }
 #endif
-} Quantized;
+} imaging_quantized;
 
 typedef struct SUBJECT(pattern) imaging_error_diffusion {
     float weights PARAMETER(parameter_unit_one,
         0.0F,
         1.0F,
         "Share of an error that each later neighbor takes, row by row. The first row starts with the pixels before this one and itself, as zeros. Shares below 1 in all lose the rest, which raises "
-        "the contrast")[palette_limit_weights];
+        "the contrast")[imaging_dither_palette_limit_weights];
     uint32_t columns PARAMETER(parameter_unit_one, 0U, 16U, "Weights in a row. 0 passes nothing on and rounds by thresholds");
     uint32_t offset PARAMETER(parameter_unit_one, 0U, 15U, "Column of the pixel itself among the weights");
     float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Random part of the threshold, which breaks up worms") USUAL(0.0F, 0.4F);
@@ -164,26 +164,26 @@ typedef struct SUBJECT(pattern) imaging_error_diffusion {
 } imaging_error_diffusion;
 
 typedef struct SUBJECT(pattern) imaging_dither {
-    Quantized rounding MEANING("Levels, strength and source of the thresholds. Its pictures are the roles");
+    imaging_quantized rounding MEANING("Levels, strength and source of the thresholds. Its pictures are the roles");
     imaging_error_diffusion errors MEANING("How errors pass on, in place of thresholds");
     imaging_noise_mask mask MEANING("How a noise mask is made");
     uint32_t mask_side PARAMETER(parameter_unit_one, 8U, 256U, "Pixels along a side of a noise mask that is made") USUAL(64U, 128U);
 } imaging_dither;
 
-typedef struct Diffusion_pass {
+typedef struct imaging_diffusion_pass {
     uint32_t distance MEANING("Rows from the line where a front opened to those this pass rounds");
     uint32_t run MEANING("0 for the run that measures the error each place carries, 1 for the one that prints");
     uint32_t rows MEANING("Rows the weights cover");
     uint32_t sides MEANING("Rows it rounds beside each line, one where fronts open and meet and two between");
     uint32_t length MEANING("Pixels of a row that pass errors on to each other");
     packed_float2 ratio MEANING("Pixels of the separations one dot of a whole plate covers, across and down");
-} Diffusion_pass;
+} imaging_diffusion_pass;
 
 static_assert(sizeof(imaging_noise_mask) == 20U && alignof(imaging_noise_mask) == 4U && sizeof(imaging_noise_mask_pass) == 28U && alignof(imaging_noise_mask_pass) == 4U);
 static_assert(sizeof(imaging_error_diffusion) == 276U && alignof(imaging_error_diffusion) == 4U && sizeof(imaging_dither) == 600U && alignof(imaging_dither) == 8U);
-static_assert(sizeof(Diffusion_pass) == 28U && sizeof(Palette_limit) == 4U && sizeof(Threshold_code) == 4U);
-static_assert(sizeof(Dither_parameters) == 40U && alignof(Dither_parameters) == 8U);
-static_assert(sizeof(Quantized) == 296U && alignof(Quantized) == 8U && __builtin_offsetof(Quantized, dither) == 256U);
+static_assert(sizeof(imaging_diffusion_pass) == 28U && sizeof(imaging_dither_palette_limit) == 4U && sizeof(imaging_threshold) == 4U);
+static_assert(sizeof(imaging_dither_thresholds) == 40U && alignof(imaging_dither_thresholds) == 8U);
+static_assert(sizeof(imaging_quantized) == 296U && alignof(imaging_quantized) == 8U && __builtin_offsetof(imaging_quantized, dither) == 256U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -216,13 +216,13 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_mask_role
 // --- [PALETTES]
 
 template <uint Capacity, typename Transform>
-[[gnu::always_inline]] inline auto cached_table(threadgroup float4 (&held)[Capacity], const metal_table_texture table, const Worker worker, const Transform transform_entry) {
+[[gnu::always_inline]] inline auto cached_table(threadgroup float4 (&held)[Capacity], const shading_texture_table table, const Worker worker, const Transform transform_entry) {
     each_share<Capacity>(metal::is_null_texture(table) ? 0U : metal::min(table_size(table), Capacity), worker, [&](const uint at) { held[at] = transform_entry(table_entry(table, at)); });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     return [table, transform_entry, cached = &held[0]](const uint at) { return at < Capacity ? cached[at] : transform_entry(table_entry(table, at)); };
 }
 
-template <uint Most = palette_limit_entries, typename Distance>
+template <uint Most = imaging_dither_palette_limit_entries, typename Distance>
 [[gnu::always_inline]] inline auto nearest_entry(const uint entries, const Distance distance) -> uint {
     return uint(fold(Steps<Most>(entries), float2(0.0F, INFINITY), [&](const uint index, const float2 held) {
         const float separation = distance(index);
@@ -231,14 +231,14 @@ template <uint Most = palette_limit_entries, typename Distance>
 }
 
 template <typename Light, typename Seen>
-[[gnu::always_inline]] inline auto palette_entry(const Quantized settings, const float3 color, const uint colors, const float3 offset, const Light light, const Seen seen) -> uint {
+[[gnu::always_inline]] inline auto palette_entry(const imaging_quantized settings, const float3 color, const uint colors, const float3 offset, const Light light, const Seen seen) -> uint {
     const auto nearest = [&]() __attribute__((always_inline)) {
         const float levels = metal::max(metal::powr(float(colors), 1.0F / 3.0F) - 1.0F, 1.0F);
         const float3 sought = rgb_to_oklab(settings.light(color + settings.lifted(color, levels, offset) / levels));
         return nearest_entry(colors, [&](const uint at) { return metal::distance_squared(sought, seen(at)); });
     };
     const auto mixed = [&]() __attribute__((always_inline)) {
-        constexpr uint most = palette_limit_mixture;
+        constexpr uint most = imaging_dither_palette_limit_mixture;
         struct Part {
             uint entry;
             float luma;
@@ -248,7 +248,7 @@ template <typename Light, typename Seen>
         const float3 goal = settings.light(color);
         fold(Steps<most>(count), float3(0.0F), [&](const uint part, const float3 owed) {
             const float3 sought = rgb_to_oklab(goal + settings.amount * owed);
-            const uint found = nearest_entry<palette_limit_cached>(metal::min(colors, uint(palette_limit_cached)), [&](const uint at) { return metal::distance_squared(sought, seen(at)); });
+            const uint found = nearest_entry<imaging_dither_palette_limit_cached>(metal::min(colors, uint(imaging_dither_palette_limit_cached)), [&](const uint at) { return metal::distance_squared(sought, seen(at)); });
             const float3 taken = light(found);
             parts[part] = {found, luminance(taken)};
             return owed + goal - taken;
@@ -266,7 +266,7 @@ template <typename Light, typename Seen>
 
 // --- [STEPS]
 
-[[gnu::always_inline]] static inline auto quantized_applied(const float4 color, const float2 point, const Quantized settings, const Step_payload payload) -> float4 {
+[[gnu::always_inline]] static inline auto quantized_applied(const float4 color, const float2 point, const imaging_quantized settings, const Step_payload payload) -> float4 {
     const Table_texels palette = payload.table(1);
     const uint colors = palette.extent.x * palette.extent.y;
     const bool shifted = settings.amount != 0.0F || (colors > 0U && settings.mixture > 1U);

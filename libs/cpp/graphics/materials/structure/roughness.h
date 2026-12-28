@@ -76,12 +76,12 @@ static inline auto lay_axes(const float direction, const float stretch) -> metal
 
 // --- [HEIGHT]
 
-template <uint Octaves = metal_octaves_limit_count>
+template <uint Octaves = shading_octaves_limit_count>
 static inline auto rough(const Surface_location at, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief) -> Dual<2> {
     return self_affine<Octaves>(at, wavelength, hurst, seed, finest).height;
 }
 
-template <uint Octaves = metal_octaves_limit_count>
+template <uint Octaves = shading_octaves_limit_count>
 static inline auto rough_volume(const Surface_location at, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief) -> Dual<3> {
     return self_affine<Octaves>(placed(at), at.tile(), wavelength, hurst, finest, 0.0F, gradient_steepness, gradient_noise(seed)).height;
 }
@@ -107,7 +107,7 @@ inline auto material_roughness::volume(const Surface_location at, const uint see
             return (shares.x > 0.0F ? gradient_noise(seed)(octave) * shares.x : flat) + (shares.y > 0.0F ? facet_noise(seed)(octave) * shares.y : flat);
         });
         const float steepness = metal::dot(shares * shares, float2(gradient_steepness, facet_steepness));
-        const auto level = self_affine<metal_octaves_limit_count>(placed(place), place.tile(), wavelength * patch_wavelength, hurst, finest * patch_wavelength, 0.0F, steepness, noise).height;
+        const auto level = self_affine<shading_octaves_limit_count>(placed(place), place.tile(), wavelength * patch_wavelength, hurst, finest * patch_wavelength, 0.0F, steepness, noise).height;
         return skewed(level, skew).pulled_back(axes) * amplitude;
     };
     return active() ? drawn() : Dual<3>();

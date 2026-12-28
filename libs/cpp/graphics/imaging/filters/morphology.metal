@@ -42,7 +42,7 @@ struct Swept_line {
     const int length = line.along(line.extent);
     const int window = 2 * line.radius + 1;
     const bool backward = position.z != 0U;
-    fold(Steps<uint(extremum_longest_side)>(uint(length)), float4(-INFINITY), [&](const uint index, const float4 held) {
+    fold(Steps<uint(imaging_extremum_longest_side)>(uint(length)), float4(-INFINITY), [&](const uint index, const float4 held) {
         const int step = backward ? length - 1 - int(index) : int(index);
         const int column = (int(position.x) + line.axis.x * step) % line.extent.x;
         const int2 at = line.axis.y == 0 ? int2(step, int(position.y)) : int2(column + line.extent.x * int(column < 0), step);
@@ -90,7 +90,7 @@ struct Swept_line {
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(table);
     const float sign = metal::sign(radius);
-    const float4 peak = fold(Steps<uint(extremum_longest_side) * uint(extremum_longest_side)>(extent.x * extent.y), float4(-INFINITY), [&](const uint index, const float4 held) {
+    const float4 peak = fold(Steps<uint(imaging_extremum_longest_side) * uint(imaging_extremum_longest_side)>(extent.x * extent.y), float4(-INFINITY), [&](const uint index, const float4 held) {
         const uint2 place(index % extent.x, index / extent.x);
         return metal::max(held, sign * clamped(source, int2(position), int2(place) - int2(extent / 2U)) - table.read(place).r);
     });

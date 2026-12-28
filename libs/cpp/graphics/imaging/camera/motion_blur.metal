@@ -17,7 +17,7 @@
 
 [[kernel]] void imaging_motion_extremes(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> motion [[texture(1)]],
-    constant motion_field& field [[buffer(0)]],
+    constant shading_motion_field& field [[buffer(0)]],
     constant imaging_motion_tiles& tiles [[buffer(1)]],
     const uint2 group [[dispatch_threads_per_threadgroup]],
     const uint lane [[thread_index_in_simdgroup]]) {
@@ -105,7 +105,7 @@
     const uint2 position = grid_position();
     const imaging_motion_blur blur = record;
     const imaging_motion_tiles tiles = stated;
-    const constant auto* const poses = reinterpret_cast<const constant metal_packed_float4x4*>(&stated + 1U);
+    const constant auto* const poses = reinterpret_cast<const constant packed_float4x4*>(&stated + 1U);
     const float2 extent = float2(texture_extent(output));
     const float2 at = shading::sample_position(position);
     const uint2 origin(tiles.origin.x, tiles.origin.y);

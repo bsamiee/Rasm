@@ -31,7 +31,7 @@ internal static class Waters {
                 corner = ripples.Heights.Reading.place.origin.AsVector2() * s_across, size = ripples.Heights.Reading.extent.AsVector2() * s_across, highest = (float)ripples.Highest.Meters,
             }).IfNone(default(effect_water_ripples)),
             view = Atmospheres.Upright(sea.Camera), whole = Atmospheres.Whole(sea.Camera, sea.Window), surroundings = Atmospheres.Around(sea.Surroundings.Map(static around => around.Environment)),
-            lamps = pins.Of<metal_light>(stated.Lamps.Map(Atmospheres.Upright).ToArray()), lamp_count = (uint)stated.Lamps.Count, level = (float)stated.Level.Meters,
+            lamps = pins.Of<shading_light>(stated.Lamps.Map(Atmospheres.Upright).ToArray()), lamp_count = (uint)stated.Lamps.Count, level = (float)stated.Level.Meters,
             steps = (uint)stated.Steps, samples = (uint)stated.Samples,
         };
     }

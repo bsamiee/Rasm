@@ -10,7 +10,7 @@
 namespace charts {
 
 static inline auto stretched(const metal::texture2d<float, metal::access::read> picture, const float2 at, const float2 extent) -> float4 {
-    constexpr metal_wrap_mode_code edge = metal_wrap_mode_code_clamp;
+    constexpr shading_texture_wrap edge = shading_texture_wrap_clamp;
     const float2 cell = float2(texture_extent(picture)) / extent;
     return metal::any(cell > 1.0F) ? area_average(picture, at * cell, metal::max(cell, 1.0F)) : bilinear(picture, at * cell, edge, edge);
 }
@@ -66,7 +66,7 @@ static inline auto stretched(const metal::texture2d<float, metal::access::read> 
         const auto steep = [&](const float2 step) {
             const auto away = [&](const float2 toward) {
                 const float3 beside = measured(located(toward));
-                return beside.y > 0.0F ? value_scale_rise(settings.scale, value, beside.x / beside.y) : NAN;
+                return beside.y > 0.0F ? shading_value_scale_rise(settings.scale, value, beside.x / beside.y) : NAN;
             };
             const float least = metal::precise::fmin(away(step), away(-step));
             return metal::isfinite(least) ? least : 0.0F;

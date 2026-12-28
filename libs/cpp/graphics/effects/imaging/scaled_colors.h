@@ -25,9 +25,9 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_measure : uint32
 
 typedef struct effect_scaled {
     field_response colors MEANING("Straight linear color at each share of the scale. Its knots follow the record");
-    value_scale scale;
+    shading_value_scale scale;
     chart_isolines lines;
-    metal_packed_float3x2 alignment MEANING("Place in the layer to place in the picture, both from 0 to 1");
+    packed_float3x2 alignment MEANING("Place in the layer to place in the picture, both from 0 to 1");
     effect_measure measure;
     field_lane lane;
     uint32_t reach MEANING("Pixels around each place searched for its match in the other picture, up to imaging_difference_most_reach");
@@ -73,11 +73,11 @@ template <typename Layer>
         const float2 low = site.within(site.position - site.pixel * axis);
         const float2 high = site.within(site.position + site.pixel * axis);
         const float span = metal::dot(high - low, axis);
-        return span > 0.0F ? value_scale_rise(record.scale, measured(low).x, measured(high).x) * (site.pixel / span) : 0.0F;
+        return span > 0.0F ? shading_value_scale_rise(record.scale, measured(low).x, measured(high).x) * (site.pixel / span) : 0.0F;
     };
     const bool stepped = record.lines.interval > 0.0F || (record.scale.interval > 0.0F && record.scale.banding > 0.0F);
     const float2 slope = stepped ? float2(steep(float2(1.0F, 0.0F)), steep(float2(0.0F, 1.0F))) : float2(0.0F);
-    const float4 color = Value_colors::of(record.scale, metal_table_texture{}, record.colors, site.items<field_knot>()).across(center.x, slope);
+    const float4 color = Value_colors::of(record.scale, shading_texture_table{}, record.colors, site.items<field_knot>()).across(center.x, slope);
     const float ink = charts::isoline_ink(record.lines, record.scale, center.x, slope);
     return site.shown(center.y * source_over(premultiply(color), premultiply(float4(record.lines.ink), ink)));
 }

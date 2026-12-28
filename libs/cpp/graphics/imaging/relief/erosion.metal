@@ -17,8 +17,8 @@ enum { plane_state, plane_matter, plane_crust, plane_stance, plane_share, plane_
 
 enum { plane_runoff = plane_stance, plane_airborne, made_planes };
 
-constant Relief_erosion* constant process [[buffer(0)]];
-constant Relief_domain* constant domain [[buffer(1)]];
+constant imaging_relief_erosion* constant process [[buffer(0)]];
+constant imaging_relief_domain* constant domain [[buffer(1)]];
 constant float2* constant doses [[buffer(2)]];
 const device uint* constant pasts [[buffer(3)]];
 const device imaging_continuation* constant rows [[buffer(4)]];
@@ -94,7 +94,7 @@ struct Neighbor {
 };
 
 struct Exchange {
-    Relief_crossing gain;
+    imaging_relief_crossing gain;
     float4 stands MEANING("Meters over the neighbors: past the slope bed bears, of water over lower water, of higher water over it, and of their bed over the own one");
     float3 runoff MEANING("Water that leaves to the right and down, and the power it has");
 };
@@ -123,8 +123,8 @@ MEANING("Depth that lands on it over that on open ground, from the storms that c
     return slant > 0.0F ? metal::mix(closing_on(stance), away, process->storm.behind) / slant : float(closing_on(stance) > 0.0F);
 }
 
-auto continued() -> Relief_domain {
-    const auto kept = [](const metal_wrap_mode_code wrap) { return wrap == metal_wrap_mode_code_black ? metal_wrap_mode_code_clamp : wrap; };
+auto continued() -> imaging_relief_domain {
+    const auto kept = [](const shading_texture_wrap wrap) { return wrap == shading_texture_wrap_black ? shading_texture_wrap_clamp : wrap; };
     return {domain->texel_size, kept(domain->across), kept(domain->down)};
 }
 
@@ -147,7 +147,7 @@ struct Level {
         const float3 center = layer_heights(held[plane_state].read(pixel));
         const float4 stance = held[plane_stance].read(pixel);
         const float2 size(domain->texel_size);
-        const bool2 closed = !wraps(*domain, metal_wrap_mode_code_periodic) && !wraps(*domain, metal_wrap_mode_code_black);
+        const bool2 closed = !wraps(*domain, shading_texture_wrap_periodic) && !wraps(*domain, shading_texture_wrap_black);
         const uint own = borders.chart(pixel);
         return fold(Steps<9U>(own != 0U ? 9U : 0U), start, [&](const uint index, const State before) {
             const int2 offset = int2(uint2(index % 3U, index / 3U)) - 1;
@@ -172,7 +172,7 @@ struct Level {
         });
     }
 
-    auto exchanged(const uint2 pixel, const Relief_crossing arrived) const -> Exchange {
+    auto exchanged(const uint2 pixel, const imaging_relief_crossing arrived) const -> Exchange {
         const float water = held[plane_state].read(pixel).z;
         const float4 share = held[plane_share].read(pixel);
         const float2 salts = read_or(held[plane_crust], pixel, float4(0.0F)).xy;
@@ -226,13 +226,13 @@ struct Level {
 [[kernel]] void imaging_erosion_crossed(metal::array<metal::texture2d<float, metal::access::read>, held_planes> held [[texture(0)]],
     metal::texture2d<uint, metal::access::read> charts [[texture(7)]],
     device metal::atomic_float* arrived [[buffer(5)]]) {
-    constexpr uint lanes = uint(sizeof(Relief_crossing) / sizeof(float));
+    constexpr uint lanes = uint(sizeof(imaging_relief_crossing) / sizeof(float));
     const uint2 entry = grid_position();
     const Chart_borders borders{charts, texture_extent(held[plane_state])};
     const uint2 pixel = borders.beside(entry);
     const bool stands_for = metal::all(pixel < borders.extent) && borders.row(pixel) == 1U + entry.x;
     const Covered_texels there = stands_for ? borders.around(pixel) : Covered_texels{};
-    const Relief_crossing gain = there.total() > 0.0F ? Level{held, borders}.exchanged(pixel, {}).gain : Relief_crossing{};
+    const imaging_relief_crossing gain = there.total() > 0.0F ? Level{held, borders}.exchanged(pixel, {}).gain : imaging_relief_crossing{};
     each(Steps<4U * lanes>(), [&](const uint index) {
         const uint lane = index % lanes;
         const float part = there.weights()[index / lanes];
@@ -268,7 +268,7 @@ struct Level {
     const float2 slope = surface_slope(seen, continued(), pixel);
     const auto sampled = [&](const float2 offset, const float level) { return domain_sample(heights, continued(), (shading::sample_position(pixel) + offset) * scale, level + float(seen.level)).r; };
     const auto horizon = [&](const float2 heading, const float radius, const float from, const float least) {
-        const Relief_sky_view search{.radius = radius, .steps = 1U + uint(metal::ceil(metal::log2(float(metal::max(extent.x, extent.y)))))};
+        const imaging_relief_sky_view search{.radius = radius, .steps = 1U + uint(metal::ceil(metal::log2(float(metal::max(extent.x, extent.y)))))};
         return metal::any(heading != 0.0F) ? horizon_slope(sampled, size, search, from, safe_normalize(heading), least) : least;
     };
 
@@ -342,7 +342,7 @@ struct Level {
 [[kernel]] void imaging_erosion_shares(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::array<metal::texture2d<float, metal::access::read>, held_planes> held [[texture(1)]],
     metal::texture2d<uint, metal::access::read> charts [[texture(8)]],
-    device Relief_crossing* arrived [[buffer(5)]]) {
+    device imaging_relief_crossing* arrived [[buffer(5)]]) {
     const uint2 pixel = grid_position();
     const Level level{held, {charts, texture_extent(output)}};
     const float4 state = held[plane_state].read(pixel);
@@ -355,7 +355,7 @@ struct Level {
     const float2 rates = metal::min(safe_div(float2(stable_share()), depth, float2(INFINITY)), safe_div(float2(1.0F), leaving));
     const float3 shares = state.yzw * rates.xyy * (1.0F - float(metal::numeric_limits<half>::epsilon())) - float(metal::numeric_limits<half>::denorm_min());
     output.write(float4(level.borders.covers(pixel) ? metal::max(shares, 0.0F) : float3(0.0F), steepest), pixel);
-    arrived != nullptr ? void(arrived[pixel.y * level.borders.extent.x + pixel.x] = Relief_crossing{}) : void();
+    arrived != nullptr ? void(arrived[pixel.y * level.borders.extent.x + pixel.x] = imaging_relief_crossing{}) : void();
 }
 
 [[kernel]] void imaging_erosion_step(metal::array<metal::texture2d<float, metal::access::write>, made_planes> made [[texture(0)]],
@@ -363,7 +363,7 @@ struct Level {
     metal::texture2d<uint, metal::access::read> charts [[texture(12)]],
     metal::texture2d<float, metal::access::sample> upwind [[texture(13)]],
     metal::array<metal::texture2d<float, metal::access::sample>, imaging_erosion_role_positions> given [[texture(14)]],
-    const device Relief_crossing* arrived [[buffer(5)]]) {
+    const device imaging_relief_crossing* arrived [[buffer(5)]]) {
     constexpr float armoring = 0.0005F;
     constexpr float densest = 0.5F;
     const uint2 texel = grid_position();
@@ -376,7 +376,7 @@ struct Level {
     const float4 arrival = held[plane_arrival].read(pixel);
     const float4 loose = read_or(held[plane_matter], pixel, float4(0.0F));
     const float4 salts = read_or(held[plane_crust], pixel, float4(0.0F));
-    const Exchange exchange = level.exchanged(pixel, arrived != nullptr ? arrived[pixel.y * level.borders.extent.x + pixel.x] : Relief_crossing{});
+    const Exchange exchange = level.exchanged(pixel, arrived != nullptr ? arrived[pixel.y * level.borders.extent.x + pixel.x] : imaging_relief_crossing{});
     const auto control = [&](const imaging_erosion_role role, const float4 absent) { return averaged(given[role], shading::sample_position(pixel), level.borders.extent, absent); };
     const float2 dose = *doses / stance.w;
     const float travel = step_length() * stance.w;

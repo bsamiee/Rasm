@@ -11,15 +11,15 @@ typedef struct imaging_overlay {
 #ifdef __METAL_VERSION__
     metal::texture2d<float, metal::access::sample> field;
 #else
-    metal_table_texture field MEANING("Picture, mask or depth read for its level, at any size");
+    shading_texture_table field MEANING("Picture, mask or depth read for its level, at any size");
 #endif
-    metal_table_texture above MEANING("Ink of the lines above the origin");
-    metal_table_texture below MEANING("Ink of the line at the origin and of those below it");
-    metal_table_texture hatch MEANING("Ink of the hatch");
-    metal_table_texture scale MEANING("Row of inks, each for an equal span of levels from the low end of the scale to the high end. None colors nothing");
-    metal_pixel_alpha alpha MEANING("How the field holds color");
+    shading_texture_table above MEANING("Ink of the lines above the origin");
+    shading_texture_table below MEANING("Ink of the line at the origin and of those below it");
+    shading_texture_table hatch MEANING("Ink of the hatch");
+    shading_texture_table scale MEANING("Row of inks, each for an equal span of levels from the low end of the scale to the high end. None colors nothing");
+    shading_color_alpha alpha MEANING("How the field holds color");
     imaging_measure measure MEANING("What of the field is its level");
-    Light_weights light;
+    imaging_light_weights light;
     float reference MEANING("Value at level 0, from where levels count in stops, or 0 to take the measure as the level");
     uint32_t detail MEANING("1 to take as the level how far the measure changes across a pixel, which finds what is in focus");
     float origin MEANING("Level of the first line");

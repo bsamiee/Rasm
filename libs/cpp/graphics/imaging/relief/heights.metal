@@ -22,7 +22,7 @@
     metal::texture2d<uint, metal::access::read> charts [[texture(6)]],
     metal::texture2d<float, metal::access::read> mesh_normals [[texture(7)]],
     metal::texture2d<float, metal::access::read> tangents [[texture(8)]],
-    constant Relief_domain& domain [[buffer(1)]]) {
+    constant imaging_relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const bool measured = metal::is_null_texture(normals);
     const uint2 extent = measured ? texture_extent(heights) : texture_extent(normals);
@@ -65,14 +65,14 @@
     write_bound(moments, float4(variance, 1.0F), pixel);
 }
 
-[[kernel]] void relief_curvature(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_relief_curvature")]] [[kernel]] void relief_curvature(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
     metal::texture2d<float, metal::access::read> positions [[texture(2)]],
     metal::texture2d<uint, metal::access::read> charts [[texture(3)]],
-    constant Relief_curvature& settings [[buffer(0)]],
-    constant Relief_domain& domain [[buffer(1)]]) {
+    constant imaging_relief_curvature& settings [[buffer(0)]],
+    constant imaging_relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
-    const Relief_domain own = domain_at(domain, positions, charts, pixel);
+    const imaging_relief_domain own = domain_at(domain, positions, charts, pixel);
     const auto [convexity, axis] = principal_curvature(relief_dual(heights, own, shading::sample_position(pixel), settings.radius), own.texel_size);
     output.write(float4(convexity, axis), pixel);
 }
@@ -95,7 +95,7 @@
 }
 
 [[kernel]] void imaging_height_fill(
-    metal::texture2d<float, metal::access::read_write> heights [[texture(0)]], metal::texture2d<float, metal::access::read> coarser [[texture(1)]], constant Relief_domain& domain [[buffer(1)]]) {
+    metal::texture2d<float, metal::access::read_write> heights [[texture(0)]], metal::texture2d<float, metal::access::read> coarser [[texture(1)]], constant imaging_relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const auto around = [&] {
         const float2 at = shading::sample_position(pixel) * float2(texture_extent(coarser)) / float2(texture_extent(heights)) - 0.5F;
@@ -118,7 +118,7 @@
     metal::texture2d<float, metal::access::write> joints [[texture(1)]],
     metal::texture2d<float, metal::access::read> normals [[texture(2)]],
     metal::texture2d<uint, metal::access::read> charts [[texture(3)]],
-    constant Relief_domain& domain [[buffer(1)]],
+    constant imaging_relief_domain& domain [[buffer(1)]],
     const device packed_ushort2* sites [[buffer(2)]]) {
     constexpr float borrowed = 0x1p-8F;
     const uint2 pixel = grid_position();
@@ -143,24 +143,24 @@
 
 // --- [TRANSPORT]
 
-[[kernel]] void relief_downslope(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_relief_downslope")]] [[kernel]] void relief_downslope(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
     metal::texture2d<float, metal::access::read> positions [[texture(2)]],
     metal::texture2d<uint, metal::access::read> charts [[texture(3)]],
-    constant Relief_downslope& settings [[buffer(0)]],
-    constant Relief_domain& domain [[buffer(1)]]) {
+    constant imaging_relief_downslope& settings [[buffer(0)]],
+    constant imaging_relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
-    const Relief_domain own = domain_at(domain, positions, charts, pixel);
+    const imaging_relief_domain own = domain_at(domain, positions, charts, pixel);
     const float2 pull = float2(settings.drift) - relief_dual(heights, own, shading::sample_position(pixel), settings.radius).slope / float2(own.texel_size);
     output.write(float4(safe_div(pull, float2(metal::length(pull) + settings.steepness)), 0.0F, 1.0F), pixel);
 }
 
-[[kernel]] void relief_transport(metal::array<metal::texture2d<float, metal::access::write>, relief_planes> outputs [[texture(0)]],
-    metal::array<metal::texture2d<float, metal::access::sample>, relief_planes> sources [[texture(8)]],
+[[host_name("imaging_relief_transport")]] [[kernel]] void relief_transport(metal::array<metal::texture2d<float, metal::access::write>, imaging_relief_planes> outputs [[texture(0)]],
+    metal::array<metal::texture2d<float, metal::access::sample>, imaging_relief_planes> sources [[texture(8)]],
     metal::texture2d<float, metal::access::sample> flow [[texture(16)]],
     metal::texture2d<float, metal::access::read> controls [[texture(17)]],
-    constant Relief_transport& settings [[buffer(0)]],
-    constant Relief_domain& domain [[buffer(1)]]) {
+    constant imaging_relief_transport& settings [[buffer(0)]],
+    constant imaging_relief_domain& domain [[buffer(1)]]) {
     struct Path {
         float2 at;
         float length;
@@ -170,12 +170,12 @@
     struct Load {
         Path path;
         Path found;
-        metal::array<float4, relief_planes> sums;
+        metal::array<float4, imaging_relief_planes> sums;
         float weight MEANING("Sum of the shares for a mean, greatest rank for an extreme");
     };
 
     const uint2 pixel = grid_position();
-    const Steps<relief_steps> steps(settings.steps);
+    const Steps<imaging_relief_steps> steps(settings.steps);
     const float2 control = metal::is_null_texture(controls) ? float2(0.0F, 1.0F) : controls.read(pixel).xy;
     const float step = safe_div(settings.distance * control.y, float(steps.count));
     const float2 scale = float2(texture_extent(flow)) / float2(texture_extent(sources[0]));
@@ -187,11 +187,11 @@
     };
     const auto weight = [&](const Path path) { return metal::exp(-safe_div(path.length, settings.decay, INFINITY)); };
     const auto sampled = [&](const uint plane, const Path path) { return domain_sample(sources[plane], domain, path.at, path.level); };
-    const auto planes = [&](const auto plane) { return collected<relief_planes>([&](const uint index) { return metal::is_null_texture(outputs[index]) ? float4(0.0F) : plane(index); }); };
+    const auto planes = [&](const auto plane) { return collected<imaging_relief_planes>([&](const uint index) { return metal::is_null_texture(outputs[index]) ? float4(0.0F) : plane(index); }); };
     const auto here = planes([&](const uint plane) { return sources[plane].read(pixel); });
     const Path start{shading::sample_position(pixel), 0.0F, 0.0F};
-    const bool averages = settings.carried == transport_code_average;
-    const float sense = settings.carried == transport_code_highest ? 1.0F : -1.0F;
+    const bool averages = settings.carried == imaging_transport_average;
+    const float sense = settings.carried == imaging_transport_highest ? 1.0F : -1.0F;
     const uint channel = metal::min(settings.channel, 3U);
     const float own = sources[0].read(pixel)[channel];
     const Load load = fold(steps, Load{start, start, here, float(averages)}, [&](const uint, const Load held) {
@@ -204,7 +204,7 @@
         };
         return averages ? summed() : ranked();
     });
-    each(Steps<relief_planes>(), [&](const uint plane) {
+    each(Steps<imaging_relief_planes>(), [&](const uint plane) {
         const auto extreme = [&] { return load.weight > 0.0F ? metal::mix(here[plane], sampled(plane, load.found), weight(load.found)) : here[plane]; };
         metal::is_null_texture(outputs[plane]) ? void() : outputs[plane].write(averages ? load.sums[plane] / load.weight : extreme(), pixel);
     });

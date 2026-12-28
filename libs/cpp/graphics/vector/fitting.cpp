@@ -547,7 +547,7 @@ auto drawn_by_hand(const vector_paths& paths, const vector_hand& hand) -> Path_r
         const auto place = static_cast<std::size_t>(index);
         const auto own = std::span{contours}.subspan(before[place], before[place + 1U] - before[place]);
         const auto seed = seed_of(path, std::span{curves}.subspan(own.empty() ? curves.size() : own.front().first_curve));
-        const Draws draws{.seed = seed ^ mixed_word(hand.seed)};
+        const Draws draws{.seed = seed ^ shading_mixed_word(hand.seed)};
         const auto level = double{hand.pressure} * std::max(1 + double{hand.pressure_spread} * draws.normal(0U, Lane::pressure), 0.1);
         const auto verbs = made.verbs.size();
         const auto samples = made.samples.size();

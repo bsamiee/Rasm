@@ -80,7 +80,7 @@ static_assert(sizeof(shading_cell_sample) == 16U && alignof(shading_cell_sample)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto cascade(const metal_fractal_code code, const float offset, const float gain, const float damping) -> Cascade {
+static inline auto cascade(const shading_fractal code, const float offset, const float gain, const float damping) -> Cascade {
     return {{.detail = 3.0F, .roughness = 0.5F, .lacunarity = 2.0F, .damping = damping, .turn = 0.6F}, {code, offset, gain}};
 }
 
@@ -99,11 +99,11 @@ static inline auto with_pattern(const shading_pattern_case pattern, const Then t
             return noise(Place<3, 2, decltype(at)::filtered, decltype(at)::repeats>{{{{at.at[0], at.at[1], depth}}}, at.pixel, int3(at.period, 0), at.stream, at.phase});
         }));
     case shading_pattern_case_octaves:
-        return then(swell.octaves(cascade(metal_fractal_code_fbm, 0.0F, 0.0F, 0.0F)));
+        return then(swell.octaves(cascade(shading_fractal_fbm, 0.0F, 0.0F, 0.0F)));
     case shading_pattern_case_eroded:
-        return then(swell.octaves(cascade(metal_fractal_code_fbm, 0.0F, 0.0F, 2.0F)));
+        return then(swell.octaves(cascade(shading_fractal_fbm, 0.0F, 0.0F, 2.0F)));
     case shading_pattern_case_ridged:
-        return then(swell.octaves(cascade(metal_fractal_code_ridged_multifractal, 1.0F, 2.0F, 0.0F)));
+        return then(swell.octaves(cascade(shading_fractal_ridged_multifractal, 1.0F, 2.0F, 0.0F)));
     case shading_pattern_case_wavelets:
         return then(gabor_noise(wavelets, seed));
     case shading_pattern_case_phasor:

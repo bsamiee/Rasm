@@ -64,7 +64,7 @@ public sealed partial record FilmStage {
 }
 
 public sealed partial record FilmProcess {
-    private static readonly PixelExtent s_table = PixelExtent.Validated(FilmTypes.film_table_width, FilmTypes.film_table_height).ThrowIfFail();
+    private static readonly PixelExtent s_table = PixelExtent.Validated(FilmTypes.imaging_film_table_width, FilmTypes.imaging_film_table_height).ThrowIfFail();
 
     public static Seq<DomainRule<FilmProcess>> Domains { get; } = [
         DomainRule.Of(static (FilmProcess state) => state.Print, static state => new FilmStage().Cons(FilmStock.Presets.Map(static preset => (FilmStage)preset.Value)).Add(state.Print).Distinct()),

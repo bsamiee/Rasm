@@ -17,18 +17,18 @@ internal import simd
 private let across = Field.ramp(from: .zero, to: SIMD3(1, 0, 0))
 private let blue = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0, 0, 1))
 
-private func strokes(_ count: Int) -> [Warp_stroke] {
+private func strokes(_ count: Int) -> [imaging_warp_stroke] {
     (0..<count).map { index in
         let turn = 2.399_963_2 * Float(index)
         let away = 0.42 * ((Float(index) + 0.5) / Float(count)).squareRoot()
         let way = SIMD2<Float>(cos(turn), sin(turn))
-        return Warp_stroke(
+        return imaging_warp_stroke(
             center: 0.5 + away * way, travel: SIMD2(0.03 * way.y, 0.03 * way.x), radius: 0.11, pressure: index % 3 == 0 ? 0.25 : 0,
             turn: index % 3 == 1 ? 0.2 : 0, falloff: 2, restored: 0, frozen: 0, resting: 0, reserved: 0)
     }
 }
 
-extension Stage { fileprivate var clipMotion: motion_field { motion_field_clip_space(SIMD2<Float>(size), 1.0 / 30) } }
+extension Stage { fileprivate var clipMotion: shading_motion_field { shading_motion_field_clip_space(SIMD2<Float>(size), 1.0 / 30) } }
 
 // --- [WORKLOADS] -----------------------------------------------------------------------
 
@@ -61,7 +61,7 @@ extension Workload {
         Self(Defocus(.even(.share(0.006))), "even").shows(detail: 0.05...0.25)
         Self("by-depth") { stage in
             Defocus(.depth(Following(.picture(.texture(try await stage.distances()))))).with { defocus in
-                defocus.look.lens.focus = Lens_focus(focal_length: 0.015, f_number: 2, sensor_height: 0.024, distance: 0.4, tilt: .zero, curvature: 0)
+                defocus.look.lens.focus = imaging_lens_focus(focal_length: 0.015, f_number: 2, sensor_height: 0.024, distance: 0.4, tilt: .zero, curvature: 0)
             }
         }.shows(detail: 0.05...0.8)
         Self(Diffraction(), "needles").shows(light: 0.93...1.03, detail: 0.1...0.8)
@@ -69,7 +69,7 @@ extension Workload {
         Self(MotionBlur(zoom: 20), "zoom").shows(detail: 0.08...0.4)
         Self(MotionBlur.spectralRainbow(12), "spectrum").shows(detail: 0.06...0.8)
         Self("by-motion") { stage in
-            MotionBlur(motion: .init(.texture(try await stage.expansion()), field: motion_field_clip_space(SIMD2(1_920, 1_080), 1), seconds: 2))
+            MotionBlur(motion: .init(.texture(try await stage.expansion()), field: shading_motion_field_clip_space(SIMD2(1_920, 1_080), 1), seconds: 2))
         }.shows(detail: 0.1...0.8)
         Self("16-taps") { stage in try CameraMotionBlur(depth: .texture(await stage.depths()), camera: stage.camera(), previous: stage.camera(moved: 0.05), taps: 16, discontinuity: 0.02) }.shows(
             detail: 0.04...0.9)
@@ -89,7 +89,7 @@ extension Workload {
         Self("8-lamps") { stage in
             let lamps = (0..<8).map { index in
                 let angle = Float(index) * .pi / 4
-                return Relighting_lamp(.distant(toward: SIMD3(cos(angle), sin(angle), 0.7), irradiance: SIMD3(0.9, 0.85, 0.8), angularRadius: 0.08), shadowDistance: 0.5, rim: 0.2)
+                return imaging_relighting_lamp(.distant(toward: SIMD3(cos(angle), sin(angle), 0.7), irradiance: SIMD3(0.9, 0.85, 0.8), angularRadius: 0.08), shadowDistance: 0.5, rim: 0.2)
             }
             return try Relight(depth: .texture(await stage.depths()), camera: stage.camera(), lamps: lamps, level: SIMD3(repeating: 0.35), discontinuity: 0.02, roughness: 0.4)
         }.shows(light: 0.2...6, detail: 0.2...6, changed: 0.8...1)
@@ -125,8 +125,8 @@ extension Workload {
         Self(Grade([.tone(.reinhard())]), "reinhard").shows(light: 0.62...0.66, detail: 0.46...0.49)
         Self(Grade([.tone(.filmic())]), "filmic").shows(light: 0.3...0.7, detail: 0.3...0.6)
         Self(Grade([.display(peak: 203)]), "display").shows(light: 0.8...1.02, detail: 0.6...1.02, changed: 0.05...1)
-        let patterns: KeyValuePairs<String, Dither_parameters> = [
-            "bayer": .init(.threshold_code_dispersed, period: 1, doublings: 2), "blue-noise": .init(.threshold_code_sequence, period: 1), "white-noise": .init(.threshold_code_white, period: 1)
+        let patterns: KeyValuePairs<String, imaging_dither_thresholds> = [
+            "bayer": .init(.imaging_threshold_dispersed, period: 1, doublings: 2), "blue-noise": .init(.imaging_threshold_sequence, period: 1), "white-noise": .init(.imaging_threshold_white, period: 1)
         ]
         patterns.map { name, pattern in Self(Grade([.quantized(levels: 6, amount: 0.85, by: pattern, curve: .linear, in: .light)]), name).shows(light: 0.95...1.05, detail: 1.05...4, changed: 0.95...1)
         }
@@ -169,7 +169,7 @@ extension Workload {
         Self(PlayedVideo(display: imaging_display()), "tape").shows(light: 0.7...1.3, detail: 0.02...0.95, changed: 0.95...1)
         Self(BlockGlitch(), "blocks").shows(light: 0.7...1.5, detail: 0.7...1.5, changed: 0.02...0.95)
         Self("blocks-by-motion") { stage in
-            var damage = Glitch.shifted
+            var damage = imaging_glitch_settings.shifted
             (damage.motion, damage.carried) = (stage.clipMotion, 0.1)
             return BlockGlitch(damage: damage, motion: .texture(try await stage.expansion()))
         }.shows(light: 0.7...1.5, detail: 0.7...1.5, changed: 0.02...0.95)
@@ -193,7 +193,7 @@ extension Workload {
             HatchedLines(
                 layers: (0..<6).map { index in
                     let order = Float(index)
-                    var layer = Hatch_layer.pen
+                    var layer = imaging_hatch_layer.pen
                     (layer.angle, layer.spacing) = (.pi / 6 * order, 6 - 0.5 * order)
                     (layer.marks.onset, layer.marks.full) = (0.75 - 0.12 * order, 0.87 - 0.12 * order)
                     return layer
@@ -202,7 +202,7 @@ extension Workload {
         Self(HatchedLines.engraving(spacing: 6).with { lines in lines.bend = 0.4 }, "bent-by-light").shows(light: 0.4...2.1, detail: 0.8...12, changed: 0.95...1)
         Self("bent-by-normals") { stage in
             let normals = try await stage.picture(.rgba16) { place in SIMD4<Float16>(SIMD4(0.5 * (Stage.normal(place) + 1), 1)) }
-            return HatchedLines.engraving(spacing: 6).with { lines in (lines.bend, lines.relief, lines.map) = (0.4, hatch_relief_normal, .texture(normals)) }
+            return HatchedLines.engraving(spacing: 6).with { lines in (lines.bend, lines.relief, lines.map) = (0.4, imaging_hatch_relief_normal, .texture(normals)) }
         }.shows(light: 0.4...2.1, detail: 0.8...12, changed: 0.95...1)
         Self(Painting(painting: ImagePainting(sheet: .coldPressed, media: [.watercolor], steps: [.washed])), "watercolor").shows(light: 0.5...2.03, detail: 0.02...1.5, changed: 0.95...1)
         Self(Stipple(least: 1, greatest: 4).with { stipple in (stipple.drawing.dots, stipple.drawing.rounds, stipple.drawing.seed) = (8_192, 4, 9) }, "8192-dots").shows(
@@ -233,7 +233,7 @@ extension Workload {
         Self("Brush", "1000-strokes") { stage in
             let (settled, session, frame) = (strokes(999), ComputeEffectSession(device: stage.device), EffectFrame(covering: stage.output))
             return { step, graph throws(RenderingError) in
-                let growing = Warp_stroke(
+                let growing = imaging_warp_stroke(
                     center: SIMD2(0.5, 0.5), travel: SIMD2(0.002 * Float(step % 100), 0), radius: 0.11, pressure: 0, turn: 0, falloff: 2, restored: 0, frozen: 0, resting: 0, reserved: 0)
                 try graph.encode(Warp.Brush(strokes: settled + [growing]), EffectTextures(source: stage.photographs[step % 2], destination: stage.output, session: session), in: frame)
             }
@@ -245,12 +245,12 @@ extension Workload {
         Self(Warp.Displacement(source: .light), "by-light").shows(changed: 0.2...1)
         Self("by-motion") { stage in
             let way = try await stage.picture(.rgba16, SIMD2(4, 4)) { _ in SIMD4(1.0 / 30, 0, 1, 1) }
-            return Warp.Motion(vectors: .picture(.texture(way)), field: motion_field_displacement(1.0 / 24), seconds: 1.0 / 24)
+            return Warp.Motion(vectors: .picture(.texture(way)), field: shading_motion_field_displacement(1.0 / 24), seconds: 1.0 / 24)
         }.shows(light: 0.99...1.01, detail: 0.9...1.1)
         Self.passes("ImageWarp", "4-planes") { stage in
-            let contents: [warp_content] = [.color, .depth, .normal, .averaged]
-            let mirrored = metal_packed_float4x4(rows: (SIMD4(-1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(Float(stage.size.x), 0, 0, 1)))
-            let warp = try ImageWarp(.init(.linear)) { _ throws(RenderingError) in [.init(Warp_homography(map: .init(), matrix: mirrored))] }
+            let contents: [imaging_warp_content] = [.color, .depth, .normal, .averaged]
+            let mirrored = packed_float4x4(rows: (SIMD4(-1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(Float(stage.size.x), 0, 0, 1)))
+            let warp = try ImageWarp(.init(.linear)) { _ throws(RenderingError) in [.init(imaging_warp_homography(map: .init(), matrix: mirrored))] }
             let beside = try await [stage.picture(.rgba16) { _ in .zero }, stage.picture(.rgba16) { _ in .zero }, stage.picture(.rgba16) { _ in .zero }]
             return { step throws(RenderingError) in [.plan(try warp.plan(of: contents.map { content in .init(stage.photographs[step % 2], holding: content) }, into: [stage.output] + beside))] }
         }.shows(light: 0.99...1.01, detail: 0.9...1.1)

@@ -67,7 +67,7 @@ internal sealed class GltfAsset {
 
     private static readonly SurfacePicture s_color = new("basecolor", [.. SurfacePicture.Substrate, MaterialProperty.GeometryOpacity], static point => new Vector4(Vector3.Lerp(point.body, point.metal, point.metalness), point.opacity)) { Color = true };
     private static readonly SurfacePicture s_surface = new("orm", [MaterialProperty.Visibility, MaterialProperty.Conductor, .. SurfacePicture.Highlight],
-        static point => new Vector4(point.visibility, surface_roughness_narrow(point.roughness, point.stretch.Length()), point.metalness, 1f));
+        static point => new Vector4(point.visibility, shading_surface_roughness_narrow(point.roughness, point.stretch.Length()), point.metalness, 1f));
     private static readonly SurfacePicture s_coat = SurfacePicture.Coat(SurfaceModel.GltfCoatIndex);
     private static readonly SurfacePicture s_coatNormal = new("clearcoat_normal", [MaterialProperty.CoatSlope], static point => SurfacePicture.Facing(point.coat_slope)) { Whole = true };
     private static readonly SurfacePicture s_clear = new("transmission", [MaterialProperty.Transmission, MaterialProperty.Thickness, MaterialProperty.TransmissionDepth],
@@ -77,7 +77,7 @@ internal sealed class GltfAsset {
         static point => new Vector4(point.film, point.film_thickness * NanometersPerMicrometer, 0f, 1f)) { Second = LaneFit.Span };
     private static readonly SurfacePicture s_grain = new("anisotropy", SurfacePicture.Highlight, static point => {
         (float sin, float cos) = float.SinCos(-0.5f * float.Atan2(point.stretch.Y, point.stretch.X));
-        return new Vector4(0.5f + (0.5f * cos), 0.5f + (0.5f * sin), surface_roughness_elongate(point.roughness, point.stretch.Length()), 1f);
+        return new Vector4(0.5f + (0.5f * cos), 0.5f + (0.5f * sin), shading_surface_roughness_elongate(point.roughness, point.stretch.Length()), 1f);
     }) { Whole = true };
     private static readonly SurfacePicture s_through = new("diffuse_transmission", [MaterialProperty.Subsurface, MaterialProperty.SubsurfaceScatterAnisotropy, MaterialProperty.GeometryThinWalled, MaterialProperty.Coat],
         static point => new Vector4(point.passing, point.passed)) { Color = true };
@@ -119,7 +119,7 @@ internal sealed class GltfAsset {
 
     private static Seq<SurfacePicture> Pictures(MaterialMaps maps) {
         return [
-            s_color, s_surface, SurfacePicture.Normal, s_specular(surface_index_reflect(maps.Range(MaterialProperty.SpecularIor).Most.X)),
+            s_color, s_surface, SurfacePicture.Normal, s_specular(shading_surface_index_reflect(maps.Range(MaterialProperty.SpecularIor).Most.X)),
             .. Held(MaterialProperty.Emission, 3, SurfacePicture.Light), .. Held(MaterialProperty.Coat, 3, s_coat, s_coatNormal), .. Held(MaterialProperty.Transmission, 3, s_clear),
             .. Held(MaterialProperty.Fuzz, 3, s_sheen), .. Held(MaterialProperty.ThinFilmWeight, 0, s_film), .. Held(MaterialProperty.Retroreflection, 0, s_returned),
             .. maps.Reaches(MaterialProperty.GeometryThinWalled) ? Held(MaterialProperty.Subsurface, 3, s_through) : [],

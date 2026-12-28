@@ -50,7 +50,7 @@ typedef struct SUBJECT(pattern) material_stitch_lines {
     auto covering(const Surface_location at) const -> Dual<2> { return figure.field != 0U ? shape_coverage(figure.edge(at)) : Dual<2>(1.0F); }
 
     auto holds(struct Stitch_station own, float width, float2 point) const -> bool;
-    auto spacings(float step, float cycle = 1.0F) const -> metal::array<Pattern_steps, 3>;
+    auto spacings(float step, float cycle = 1.0F) const -> metal::array<shading_pattern_steps, 3>;
     auto laid(Pattern_period period, float step, uint seed, float cycle = 1.0F, float width = 0.0F, float thickness = 0.0F) const -> struct Stitch_rows;
 #endif
 } material_stitch_lines;
@@ -73,7 +73,7 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_laid_work {
 #ifdef __METAL_VERSION__
     auto step() const -> float { return lines.stitch > 0.0F ? lines.stitch : cords.first[0].repeat(); }
 
-    auto spacings() const -> metal::array<Pattern_steps, 3> { return lines.spacings(step(), metal::max(Cordage::cycle(turns), 1.0F)); }
+    auto spacings() const -> metal::array<shading_pattern_steps, 3> { return lines.spacings(step(), metal::max(Cordage::cycle(turns), 1.0F)); }
 #endif
 } material_laid_work;
 
@@ -107,7 +107,7 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_stitching {
     uint32_t seed SEED("Draw of the stitches");
     STAGE
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 3> { return lines.spacings(lines.stitch, metal::max(Cordage::cycle(turns), 1.0F)); }
+    auto spacings() const -> metal::array<shading_pattern_steps, 3> { return lines.spacings(lines.stitch, metal::max(Cordage::cycle(turns), 1.0F)); }
 
     auto segments() const -> uint { return metal::subsat(stitch.points.count, 1U); }
 
@@ -150,7 +150,7 @@ typedef struct SUBJECT(form) material_trimming {
 #ifdef __METAL_VERSION__
     MEANING("Radius the core seems to have from outside, over that of the body") auto magnified() const -> float { return metal::min(1.5F * lining, 1.0F); }
 
-    auto surface(float tone, float cored) const -> metal_surface_properties;
+    auto surface(float tone, float cored) const -> shading_surface_properties;
 #endif
 } material_trimming;
 
@@ -176,7 +176,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(pattern) material_beadwork {
     uint32_t seed SEED("Draw of the pieces");
     STAGE
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 3> { return lines.spacings(lines.stitch); }
+    auto spacings() const -> metal::array<shading_pattern_steps, 3> { return lines.spacings(lines.stitch); }
 #endif
 } material_beadwork;
 
@@ -346,12 +346,12 @@ inline auto material_stitch_lines::holds(const Stitch_station own, const float w
     return figure.field == 0U || figure.mean(point + own.middle(), own.sides(width)) <= 0.0F;
 }
 
-inline auto material_stitch_lines::spacings(const float step, const float cycle) const -> metal::array<Pattern_steps, 3> {
+inline auto material_stitch_lines::spacings(const float step, const float cycle) const -> metal::array<shading_pattern_steps, 3> {
     const auto sown = [&](const uint way) {
         const float2 next = float2(stagger[way] * step, pitch[way]) * cycle * float(metal::max(round[way], 1U));
-        return pitch[way] > 0.0F ? Pattern_steps{float2(step, 0.0F), next, direction[way]} : Pattern_steps{};
+        return pitch[way] > 0.0F ? shading_pattern_steps{float2(step, 0.0F), next, direction[way]} : shading_pattern_steps{};
     };
-    return {{sown(0U), sown(1U), drawn() ? grid_steps(float2(path.period)) : Pattern_steps{}}};
+    return {{sown(0U), sown(1U), drawn() ? grid_steps(float2(path.period)) : shading_pattern_steps{}}};
 }
 
 [[gnu::always_inline]] inline auto material_stitch_lines::laid(const Pattern_period period, const float step, const uint seed, const float cycle, const float width, const float thickness) const
@@ -809,16 +809,16 @@ template <typename State, typename Step>
 
 // --- [BEADS]
 
-[[gnu::always_inline]] inline auto material_trimming::surface(const float tone, const float cored) const -> metal_surface_properties {
+[[gnu::always_inline]] inline auto material_trimming::surface(const float tone, const float cored) const -> shading_surface_properties {
     const float3 own = metal::saturate(float3(color) * tone);
-    const auto body = with<&metal_surface_properties::conductor,
-        &metal_surface_properties::film_weight,
-        &metal_surface_properties::film_thickness,
-        &metal_surface_properties::film_ior,
-        &metal_surface_properties::transmission,
-        &metal_surface_properties::thin_wall>(
+    const auto body = with<&shading_surface_properties::conductor,
+        &shading_surface_properties::film_weight,
+        &shading_surface_properties::film_thickness,
+        &shading_surface_properties::film_ior,
+        &shading_surface_properties::transmission,
+        &shading_surface_properties::thin_wall>(
         dielectric_surface(own, roughness), float4(own, metallic), float(film > 0.0F), film, metal::max(film_ior, 1.0F), float4(own, clarity), float(clarity > 0.0F));
-    const auto lined = [&] { return with<&metal_surface_properties::base>(dielectric_surface(own, roughness), float4(float3(core) * metal::powr(own, 1.0F - lining), 1.0F)); };
+    const auto lined = [&] { return with<&shading_surface_properties::base>(dielectric_surface(own, roughness), float4(float3(core) * metal::powr(own, 1.0F - lining), 1.0F)); };
     return cored > 0.0F ? phase_mixed(body, lined(), cored) : body;
 }
 
@@ -908,7 +908,7 @@ template <typename State, typename Step>
         return sum + rows.covered(line, 2.0F * tall, pixel).pulled_back(steps) * (area / (line.step * 2.0F * tall));
     };
 
-    const auto shown = [&](const Surface_state ground, const metal_surface_properties surface, const Dual<2> cover, const uint element) __attribute__((always_inline)) {
+    const auto shown = [&](const Surface_state ground, const shading_surface_properties surface, const Dual<2> cover, const uint element) __attribute__((always_inline)) {
         const bool first = cover.value > 0.5F;
         return ground.replaced(surface, cover, held.constituent + 1U)
             .with<&Surface_state::element, &Surface_state::conductor>(first ? element : ground.element, first ? Band_spectrum{} : ground.conductor);

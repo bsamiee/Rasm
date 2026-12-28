@@ -13,8 +13,8 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET float airy_zero = 3.83170597F;
-PRESET float airy_wavelength = 0.55F;
+PRESET float imaging_airy_zero = 3.83170597F;
+PRESET float imaging_airy_wavelength = 0.55F;
 
 enum { imaging_diffraction_pupil_limit = 4096, imaging_diffraction_ray_limit = 64, imaging_diffraction_tap_limit = 256, imaging_diffraction_sample_limit = 256, imaging_diffraction_ring_limit = 8193 };
 
@@ -28,8 +28,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_diffraction_rol
 } imaging_diffraction_role;
 
 typedef struct SUBJECT(light) imaging_diffraction {
-    metal_iris_parameters iris;
-    Lens_glass glass MEANING("What stands in the opening beside the blades. A ring, a grain of dust and a soft edge each bend light their own way");
+    imaging_iris iris;
+    imaging_lens_glass glass MEANING("What stands in the opening beside the blades. A ring, a grain of dust and a soft edge each bend light their own way");
     float radius PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Distance from the middle to the first dark ring of an equally wide round opening, at 0.55 um") USUAL(2.0e-4F, 0.01F);
     float scale SUPPLIED("Pixels across the shorter side of the picture the star falls on");
     float dispersion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Growth of the spread with wavelength, 1 as in nature and 0 for a colorless star");
@@ -39,7 +39,7 @@ typedef struct SUBJECT(light) imaging_diffraction {
     float bandwidth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of such a band over its middle");
     uint32_t samples PARAMETER(
         parameter_unit_one, 0, imaging_diffraction_sample_limit, "Fours of points averaged over a pixel, more for a star whose rings are finer than one. 0 for as many as its size needs");
-    metal_working_gamut gamut SUPPLIED("Primaries the light is given in");
+    shading_color_gamut gamut SUPPLIED("Primaries the light is given in");
 } imaging_diffraction;
 
 typedef struct imaging_diffraction_axis {
@@ -62,14 +62,14 @@ static_assert(sizeof(imaging_diffraction_axis) == 12U && sizeof(imaging_diffract
 
 // --- [RELATIONS]
 
-MEANING("Distance to the first dark ring in shorter sides of a picture that is so many of them high") static inline float imaging_diffraction_radius(const Lens_focus focus, const float height) {
-    return 1.0e-6F * airy_wavelength * airy_zero / 3.14159265F * focus.f_number / (1.0F - focus.focal_length / focus.distance) * height / focus.sensor_height;
+MEANING("Distance to the first dark ring in shorter sides of a picture that is so many of them high") static inline float imaging_diffraction_radius(const imaging_lens_focus focus, const float height) {
+    return 1.0e-6F * imaging_airy_wavelength * imaging_airy_zero / 3.14159265F * focus.f_number / (1.0F - focus.focal_length / focus.distance) * height / focus.sensor_height;
 }
 
 #ifndef __METAL_VERSION__
 MEANING("The star a lamp in focus becomes behind this lens at its f-number, for a picture so many of its shorter sides high") static inline imaging_diffraction imaging_diffraction_through(
-    imaging_diffraction star, const Lens lens, const float height) {
-    const Lens stopped = lens_stopped(lens, 0U, 0U);
+    imaging_diffraction star, const imaging_lens lens, const float height) {
+    const imaging_lens stopped = imaging_lens_stopped(lens, 0U, 0U);
     star.iris = stopped.pupil.iris;
     star.glass = stopped.glass;
     star.radius = imaging_diffraction_radius(stopped.focus, height);
@@ -80,8 +80,8 @@ MEANING("The star a lamp in focus becomes behind this lens at its f-number, for 
 #if __STDC_HOSTED__ || defined(__METAL_VERSION__)
 MEANING("Distance to the first dark ring of the shortest light that is counted, in pixels") static inline float imaging_diffraction_narrowest(const imaging_diffraction star) {
     const float cold = star.bands.y < star.bands.z ? star.bands.y : star.bands.z;
-    const float shortest = star.bands.x > 0.0F ? (star.bands.x < cold ? star.bands.x : cold) * (1.0F - 0.5F * star.bandwidth) : visible_light.shortest;
-    return star.radius * star.scale * (1.0F - star.dispersion * (1.0F - shortest / airy_wavelength));
+    const float shortest = star.bands.x > 0.0F ? (star.bands.x < cold ? star.bands.x : cold) * (1.0F - 0.5F * star.bandwidth) : shading_visible_light.shortest;
+    return star.radius * star.scale * (1.0F - star.dispersion * (1.0F - shortest / imaging_airy_wavelength));
 }
 #endif
 

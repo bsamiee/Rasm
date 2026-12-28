@@ -128,7 +128,7 @@ struct MeasuredPicture: Sendable {
 
 extension MaterialBake {
     static let read: UInt64 = {
-        let surface = MemoryLayout<metal_surface_properties>.size / MemoryLayout<SIMD4<Float>>.size
+        let surface = MemoryLayout<shading_surface_properties>.size / MemoryLayout<SIMD4<Float>>.size
         let beside: [material_property] = [.height, .coat_height, .visibility, .slope_covariance, .coverage]
         let rows = Array(0..<surface) + beside.map { property in Int(property.rawValue) / SIMD4<Float>.scalarCount }
         return rows.reduce(0) { held, row in held | UInt64(1) << UInt64(row) }

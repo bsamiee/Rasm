@@ -164,7 +164,7 @@ struct Site_work {
     bool pointed;
     Roles roles;
 
-    auto stripes() const -> Stripes {
+    auto stripes() const -> imaging_stripes {
         const auto middle = 1.0F / rows.finest;
         const auto weighed = [&](float weight) { return (1.0F - middle) * weight; };
         return {
@@ -202,7 +202,7 @@ struct Site_work {
 
     auto ground(std::uint32_t count = 0U) const -> Site_ground {
         const auto over = grid();
-        const auto left = grid_longest_side - std::min<std::uint32_t>(std::max(over.width, over.height), grid_longest_side);
+        const auto left = shading_grid_longest_side - std::min<std::uint32_t>(std::max(over.width, over.height), shading_grid_longest_side);
         const auto margin = std::min(static_cast<std::uint32_t>(std::ceil(farthest() / std::min(over.axes.coarse.x, over.axes.coarse.y))), left / 2U);
         return {.axes = over.axes, .columns = over.width, .rows = over.height, .margin = margin, .stride = 1U, .count = count};
     }
@@ -221,8 +221,8 @@ struct Laid_sites {
 template <typename Work>
 auto placed(Work work, const scheduling_request& request) -> Work {
     const bool part = work.whole.x != 0U && work.whole.y != 0U;
-    work.origin = part ? work.origin : metal_grid_origin{};
-    work.whole = part ? work.whole : metal_grid_origin{.x = request.width, .y = request.height};
+    work.origin = part ? work.origin : shading_kernel_origin{};
+    work.whole = part ? work.whole : shading_kernel_origin{.x = request.width, .y = request.height};
     return work;
 }
 
@@ -239,8 +239,8 @@ inline auto fitted(std::uint32_t pixels, float pitch) -> std::uint32_t {
     return static_cast<std::uint32_t>(std::clamp(std::nearbyint(static_cast<float>(pixels) / pitch), 1.0F, static_cast<float>(pixels)));
 }
 
-inline auto counted_cells(const metal_grid_origin& stated, const metal_grid_origin& whole, float width, float height) -> metal_grid_origin {
-    return stated.x != 0U && stated.y != 0U ? stated : metal_grid_origin{.x = fitted(whole.x, width), .y = fitted(whole.y, height)};
+inline auto counted_cells(const shading_kernel_origin& stated, const shading_kernel_origin& whole, float width, float height) -> shading_kernel_origin {
+    return stated.x != 0U && stated.y != 0U ? stated : shading_kernel_origin{.x = fitted(whole.x, width), .y = fitted(whole.y, height)};
 }
 
 inline auto table_of(std::uint32_t width, std::uint32_t height) -> scheduling_resource { return scheduling::standing_whole(scheduling::plane(scheduling_format_rgba32_uint, width, height)); }

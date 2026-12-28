@@ -245,7 +245,7 @@ struct Contact {
         uint(bears)
     };
     shards[index] = formed ? shard : effect_transition_shard{};
-    poses[index] = effect_transition_shard_pose{packed_float3(float3(home, 0.0F)), packed_float3(velocity), packed_float3(levered + thrown), metal_packed_quaternion(float4(0.0F, 0.0F, 0.0F, 1.0F))};
+    poses[index] = effect_transition_shard_pose{packed_float3(float3(home, 0.0F)), packed_float3(velocity), packed_float3(levered + thrown), packed_quaternion(float4(0.0F, 0.0F, 0.0F, 1.0F))};
 }
 
 [[kernel]] void effect_shatter_step(device effect_transition_shard_pose* const moved [[buffer(0)]],

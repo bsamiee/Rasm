@@ -65,7 +65,7 @@ auto planned(const effect_water_scene& scene, const scheduling_request& request)
                         plan.supplied(effect_water_role_ripples, {.kind = scheduling_resource_kind_volume}),
                         plan.supplied(effect_water_role_sunlight)},
                 .records = {Record{shown}, Record{borrowed(scene.lamps, scene.lamp_count)}},
-                .handles = {{.record = 0U, .offset = offsetof(effect_water_scene, surroundings) + offsetof(metal_environment, radiance), .texture = given_whole(plan, effect_water_role_surroundings)}},
+                .handles = {{.record = 0U, .offset = offsetof(effect_water_scene, surroundings) + offsetof(shading_light_environment, radiance), .texture = given_whole(plan, effect_water_role_surroundings)}},
                 .reach = {Reach{}, Reach{}, everywhere, everywhere}});
         return plan;
     });

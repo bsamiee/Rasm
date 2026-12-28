@@ -40,7 +40,7 @@ struct Spot {
 
 constexpr std::uint32_t frame = 256U;
 constexpr std::uint32_t middle = frame / 2U;
-constexpr Lens_focus portrait{.focal_length = 0.085F, .f_number = 1.4F, .sensor_height = 0.024F, .distance = 2.0F, .tilt = {}, .curvature = 0.0F};
+constexpr imaging_lens_focus portrait{.focal_length = 0.085F, .f_number = 1.4F, .sensor_height = 0.024F, .distance = 2.0F, .tilt = {}, .curvature = 0.0F};
 
 auto round_lens() -> imaging_defocus {
     return {
@@ -49,7 +49,7 @@ auto round_lens() -> imaging_defocus {
         .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F},
         .limit = 0.15F,
         .detail = 16.0F,
-        .border = metal_wrap_mode_code_clamp
+        .border = shading_texture_wrap_clamp
     };
 }
 
@@ -155,8 +155,8 @@ TEST_CASE("A share of the blur holds it back where the light leaves, whether a n
         defocus.strength = measures ? packed_float2{} : packed_float2{1.0F, 1.0F};
         const field_picture picture{
             .picture = {.texture = (__bridge void*)even, .content = field_picture_content_data},
-            .sides = {metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp},
-            .fit = picture_fit_stretched,
+            .sides = {shading_texture_wrap_clamp, shading_texture_wrap_clamp, shading_texture_wrap_clamp},
+            .fit = shading_picture_fit_stretched,
             .sampling = field_sampling_nearest
         };
         const field_node node{.type = field_kind_picture, .record = &picture};

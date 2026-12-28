@@ -28,7 +28,7 @@ public sealed record RegionStock {
     [Description("Of how far it stands proud")] public UnitsNet.Length Rise { get; init; }
     [Description("Another one cuts and lays all of them elsewhere")] public uint Seed { get; init; }
 
-    public Region_stock Parameters() => new() { spread = SpreadMeters, turn = (float)Turn.Radians, tilt = Tilt, rise = (float)Rise.Meters, seed = Seed };
+    public imaging_region_stock Parameters() => new() { spread = SpreadMeters, turn = (float)Turn.Radians, tilt = Tilt, rise = (float)Rise.Meters, seed = Seed };
 }
 
 public sealed record RegionSearch(ReliefGrid Grid, RegionRule Rule) {

@@ -51,8 +51,8 @@ struct Pictures {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto reach_of(const Spans_parameters& spans, std::uint32_t follows) -> Reach {
-    const auto along = [](float pixels) static { return pixels < float{grid_longest_side} ? texels(pixels + 1.0F) : everywhere.across; };
+auto reach_of(const imaging_spans& spans, std::uint32_t follows) -> Reach {
+    const auto along = [](float pixels) static { return pixels < float{shading_grid_longest_side} ? texels(pixels + 1.0F) : everywhere.across; };
     const auto farthest = imaging_sort_reach(spans, follows);
     return {.across = along(farthest.x), .down = along(farthest.y)};
 }
@@ -63,7 +63,7 @@ auto levels_of(Plan& plan, const imaging_sort& sort, const imaging_sort_frame& f
     const auto read = [&](Resource previous) {
         return Reads{
             .resources = {pictures.scene, pictures.mask, previous, pictures.motion},
-            .records = {Record{sort.spans}, Record{frame}, Record{sort.motion != nullptr ? *sort.motion : motion_field{}}},
+            .records = {Record{sort.spans}, Record{frame}, Record{sort.motion != nullptr ? *sort.motion : shading_motion_field{}}},
             .reach = {Reach{}, around(1U), sort.motion != nullptr ? everywhere : Reach{}, around(1U)}
         };
     };
@@ -77,13 +77,13 @@ auto levels_of(Plan& plan, const imaging_sort& sort, const imaging_sort_frame& f
 }
 
 auto headings_of(Plan& plan, const imaging_sort& sort, const imaging_sort_frame& frame, Resource motion) -> Resource {
-    constexpr auto side = std::uint32_t{sort_heading_cell};
+    constexpr auto side = std::uint32_t{imaging_sort_heading_cell};
     const auto cells = [](std::uint32_t pixels) static { return (pixels + side - 1U) / side; };
     auto content = plane(scheduling_format_rgba16_float, cells(frame.width), cells(frame.height));
     content.step = side;
     const scheduling_pass pass{.function = "imaging_sort_headings", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all};
     const auto kept = plan.kept(pair_of_headings, content);
-    plan.update(pass, kept.next, {.resources = {motion, kept.previous}, .records = {Record{*sort.motion}, Record{frame}}, .reach = {around(sort_heading_cell + 1U)}}, scheduling_access_written);
+    plan.update(pass, kept.next, {.resources = {motion, kept.previous}, .records = {Record{*sort.motion}, Record{frame}}, .reach = {around(imaging_sort_heading_cell + 1U)}}, scheduling_access_written);
     return kept.next;
 }
 
@@ -101,7 +101,7 @@ auto move_pixels(Plan& plan,
         pictures.outputs,
         {.resources = {pictures.scene, found[0], found[1], pictures.shares},
             .records = {Record{sort.spans}, Record{frame}},
-            .constants = {constant(sort_constant_path, path)},
+            .constants = {constant(imaging_sort_constant_path, path)},
             .reach = {reach[0], reach[1], reach[2], around(1U)}},
         scheduling_access_written);
 }
@@ -152,9 +152,9 @@ auto planned(const imaging_sort& sort, const scheduling_request& request) -> std
             move_pixels(plan, pass, sort, frame, pictures, imaging_sort_path_held, {moves}, {everywhere});
         };
         const auto walked = [&](Resource levels) {
-            const auto cells = around(static_cast<std::uint16_t>(pictures.reach.across / sort_heading_cell + 1U));
+            const auto cells = around(static_cast<std::uint16_t>(pictures.reach.across / imaging_sort_heading_cell + 1U));
             const auto headings = headings_of(plan, sort, frame, pictures.motion);
-            pass.weight = std::min(2.0F * pictures.reach.across, float{sort_walk_taps});
+            pass.weight = std::min(2.0F * pictures.reach.across, float{imaging_sort_walk_taps});
             move_pixels(plan, pass, sort, frame, pictures, imaging_sort_path_field, {levels, headings}, {pictures.reach, pictures.reach, cells});
         };
         const auto made = [&] {

@@ -58,7 +58,7 @@ enum : uint32_t {
 // --- [DRAWING]
 
 struct vector_item {
-    metal_packed_float3x2 transform MEANING("Space of the path to the drawing, or to the space its copies are placed from");
+    packed_float3x2 transform MEANING("Space of the path to the drawing, or to the space its copies are placed from");
     packed_float4 bounds MEANING("Corners of the box around the path");
     packed_float4 tint MEANING("Straight color and opacity multiplied into the paint");
     uint32_t first_curve;
@@ -109,7 +109,7 @@ struct vector_level {
 };
 
 struct vector_batch {
-    metal_packed_float3x2 transform MEANING("Space the copies are placed in to the drawing");
+    packed_float3x2 transform MEANING("Space the copies are placed in to the drawing");
     packed_float2 column;
     packed_float2 row;
     float row_shift;
@@ -224,7 +224,7 @@ struct vector_totals {
 };
 
 struct vector_window {
-    metal_packed_float3x3 matrix MEANING("Drawing to pixels of the window");
+    packed_float3x3 matrix MEANING("Drawing to pixels of the window");
     packed_float4 background MEANING("Premultiplied");
     uint32_t origin MEANING("Pixel of the page at the corner of the window, which noise counts from")[2];
     uint32_t extent[2];
@@ -258,7 +258,7 @@ struct vector_tile_range {
 };
 
 struct vector_placed {
-    metal_packed_float3x3 matrix MEANING("Space of the path to pixels of the window");
+    packed_float3x3 matrix MEANING("Space of the path to pixels of the window");
     packed_float4 tint;
     uint32_t item;
     uint32_t batch;
@@ -375,22 +375,22 @@ static_assert(sizeof(vector_reference) == 8U && sizeof(vector_tile_list) == 16U 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Whether a mode gives a result linear in the color below it") static inline bool vector_mode_linear_below(const uint32_t mode) {
-    const uint32_t modes = 1U << blending_mode_code_normal
-                           | 1U << blending_mode_code_dissolve
-                           | 1U << blending_mode_code_multiply
-                           | 1U << blending_mode_code_screen
-                           | 1U << blending_mode_code_hard_light
-                           | 1U << blending_mode_code_exclusion
-                           | 1U << blending_mode_code_add
-                           | 1U << blending_mode_code_subtract
-                           | 1U << blending_mode_code_divide
-                           | 1U << blending_mode_code_linear_light
-                           | 1U << blending_mode_code_linear_burn;
+    const uint32_t modes = 1U << shading_blend_mode_normal
+                           | 1U << shading_blend_mode_dissolve
+                           | 1U << shading_blend_mode_multiply
+                           | 1U << shading_blend_mode_screen
+                           | 1U << shading_blend_mode_hard_light
+                           | 1U << shading_blend_mode_exclusion
+                           | 1U << shading_blend_mode_add
+                           | 1U << shading_blend_mode_subtract
+                           | 1U << shading_blend_mode_divide
+                           | 1U << shading_blend_mode_linear_light
+                           | 1U << shading_blend_mode_linear_burn;
     return (modes >> mode & 1U) != 0U;
 }
 
 MEANING("Whether a mode gives a result linear in the color it paints with") static inline bool vector_mode_linear_above(const uint32_t mode) {
-    return vector_mode_linear_below(mode) && mode != blending_mode_code_hard_light && mode != blending_mode_code_divide && mode != blending_mode_code_dissolve;
+    return vector_mode_linear_below(mode) && mode != shading_blend_mode_hard_light && mode != shading_blend_mode_divide && mode != shading_blend_mode_dissolve;
 }
 
 MEANING("Farthest a stroke lies from its path, with its joins, ends and arrowheads") static inline float vector_stroke_reach(const vector_stroke stroke) {

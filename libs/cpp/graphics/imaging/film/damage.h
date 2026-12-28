@@ -6,27 +6,27 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum film_mark_code : uint32_t {
-    film_mark_code_stroke MEANING("Scratch, tear, splice or tape"),
-    film_mark_code_particle MEANING("Dust, or a chip of the emulsion"),
-    film_mark_code_fiber MEANING("Hair or lint"),
-    film_mark_code_mold,
-    film_mark_code_water MEANING("Rings a drop leaves as it dries"),
-    film_mark_code_picture MEANING("Marks a maker photographed or painted"),
-    film_mark_code_path MEANING("Scratch a maker drew, as points")
-} film_mark_code;
+typedef enum imaging_film_mark : uint32_t {
+    imaging_film_mark_stroke MEANING("Scratch, tear, splice or tape"),
+    imaging_film_mark_particle MEANING("Dust, or a chip of the emulsion"),
+    imaging_film_mark_fiber MEANING("Hair or lint"),
+    imaging_film_mark_mold,
+    imaging_film_mark_water MEANING("Rings a drop leaves as it dries"),
+    imaging_film_mark_picture MEANING("Marks a maker photographed or painted"),
+    imaging_film_mark_path MEANING("Scratch a maker drew, as points")
+} imaging_film_mark;
 
-typedef enum film_place_code : uint32_t { film_place_code_strip MEANING("Travels with the film"), film_place_code_gate MEANING("Stays in place as the film passes") } film_place_code;
+typedef enum imaging_film_place : uint32_t { imaging_film_place_strip MEANING("Travels with the film"), imaging_film_place_gate MEANING("Stays in place as the film passes") } imaging_film_place;
 
-typedef enum Film_damage_limit : uint32_t {
-    film_damage_limit_populations = 64U,
-    film_damage_limit_events = 16U,
-    film_damage_limit_points MEANING("Points of one path") = 256U,
-    film_damage_limit_crowd MEANING("Marks in one cell, whose sides are the least powers of two that hold the longest mark") = 1024U,
-    film_damage_limit_listed MEANING("Marks a thread group lists before each pixel searches for itself") = 768U
-} Film_damage_limit;
+typedef enum imaging_film_damage_limit : uint32_t {
+    imaging_film_damage_limit_populations = 64U,
+    imaging_film_damage_limit_events = 16U,
+    imaging_film_damage_limit_points MEANING("Points of one path") = 256U,
+    imaging_film_damage_limit_crowd MEANING("Marks in one cell, whose sides are the least powers of two that hold the longest mark") = 1024U,
+    imaging_film_damage_limit_listed MEANING("Marks a thread group lists before each pixel searches for itself") = 768U
+} imaging_film_damage_limit;
 
-typedef struct SUBJECT(age) Film_seepage {
+typedef struct SUBJECT(age) imaging_film_seepage {
     float reach PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+5F, "Distance from the outline of the mark to which a liquid ran, where it dried to a line. 0 for none") USUAL(0.0F, 3000.0F);
     float lobes PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of that distance along the outline, as a share of it");
     float loosened PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way out over which the soft emulsion drew together into islands, farthest apart at the mark");
@@ -38,12 +38,12 @@ typedef struct SUBJECT(age) Film_seepage {
     packed_float3 deposit PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Density that dried in that line and in the cracks, 1 of each for a neutral one") USUAL(0.0F, 1.0F)
         LANES("cyan", "magenta", "yellow");
     packed_float3 bleaching PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of each dye the liquid took along") LANES("cyan", "magenta", "yellow");
-} Film_seepage;
+} imaging_film_seepage;
 
-typedef struct SUBJECT(age) Film_marks {
-    film_mark_code shape;
-    film_place_code place MEANING("Whether the marks travel with the strip or sit in the gate");
-    Film_span span MEANING("Frames the marks are there. One set by hand on the strip lies on the first of them");
+typedef struct SUBJECT(age) imaging_film_marks {
+    imaging_film_mark shape;
+    imaging_film_place place MEANING("Whether the marks travel with the strip or sit in the gate");
+    imaging_film_span span MEANING("Frames the marks are there. One set by hand on the strip lies on the first of them");
     float density PARAMETER(parameter_unit_one, 0.0F, 1.0e+4F, "Marks on a square centimeter of new film, on average. One mark is set by hand where this and what a run adds are 0")
         USUAL(0.0F, 100.0F);
     float gained PARAMETER(parameter_unit_one, 0.0F, 1.0e+4F, "Marks on a square centimeter each run through a projector adds, in place beside those before") USUAL(0.0F, 1.0F);
@@ -77,23 +77,23 @@ typedef struct SUBJECT(age) Film_marks {
     uint32_t first_point SUPPLIED("First of its points among those that follow the marks");
     uint32_t points SUPPLIED("Points of a path");
     uint32_t seed SEED("Draw of these marks alone, so they can be dealt again while the others stay");
-    Film_seepage seepage MEANING("Liquid that ran into the film from the mark, as cement from a splice or water from a drop");
-} Film_marks;
+    imaging_film_seepage seepage MEANING("Liquid that ran into the film from the mark, as cement from a splice or water from a drop");
+} imaging_film_marks;
 
-typedef struct SUBJECT(pattern) Film_event {
-    Film_span span;
+typedef struct SUBJECT(pattern) imaging_film_event {
+    imaging_film_span span;
     float lift PARAMETER(parameter_unit_one, -1.0F, 100.0F, "Marks of every population gained over these frames, as a share of the usual number. -1 leaves none") USUAL(0.0F, 10.0F);
-} Film_event;
+} imaging_film_event;
 
-typedef struct Film_point {
+typedef struct imaging_film_point {
     float across MEANING("Place across the film in shares of the size of the path");
     float along MEANING("Place along the film in the same shares");
     float width MEANING("Width against the one the marks state");
     float pressure MEANING("Depth and density against theirs");
-} Film_point;
+} imaging_film_point;
 
-typedef struct SUBJECT(age) Film_marking {
-    Film_frame frame SUPPLIED("Film the marks lie on, and where the frame lies on it");
+typedef struct SUBJECT(age) imaging_film_marking {
+    imaging_film_frame frame SUPPLIED("Film the marks lie on, and where the frame lies on it");
     float amount PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Scattered marks against the number each population states") USUAL(0.0F, 2.0F);
     uint32_t runs PARAMETER(parameter_unit_one, 0, 1000000, "Times the film has run through a projector, by which each population gains its marks") USUAL(0, 500);
     packed_float2 lamp PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Travel of a shadow across the picture for each um of height, the slant of the lamp") USUAL(-2.0F, 2.0F) LANES("across", "down");
@@ -101,9 +101,9 @@ typedef struct SUBJECT(age) Film_marking {
     float wetting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a scratch the liquid of a wet gate fills, which keeps its walls from turning light away");
     uint32_t marks SUPPLIED("Records of marks that follow");
     uint32_t events SUPPLIED("Events that follow the marks. The points of every path follow the events");
-} Film_marking;
+} imaging_film_marking;
 
-typedef struct SUBJECT(age) Film_contact {
+typedef struct SUBJECT(age) imaging_film_contact {
     packed_float3 fading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of each dye lost where the layers of the roll touched, as in film that smells of vinegar. 0 for none")
         LANES("cyan", "magenta", "yellow");
     float roll PARAMETER(parameter_unit_micrometer,
@@ -115,31 +115,31 @@ typedef struct SUBJECT(age) Film_contact {
         USUAL(0.0F, 3000.0F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Deviation of the loss over the film, as the layers pressed unevenly") USUAL(0.0F, 0.6F);
     float unevenness_size PARAMETER(parameter_unit_micrometer, 100.0F, 1.0e+6F, "Size of the areas that pressed alike");
-} Film_contact;
+} imaging_film_contact;
 
-typedef struct SUBJECT(age) Film_damage {
-    Film_marking marking;
+typedef struct SUBJECT(age) imaging_film_damage {
+    imaging_film_marking marking;
     packed_float3 fading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the cyan, magenta and yellow dye lost with age") LANES("cyan", "magenta", "yellow");
     float stain PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Yellow density that age leaves in the gelatin") USUAL(0.0F, 0.3F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of density over the film from uneven development") USUAL(0.0F, 0.1F);
     float unevenness_size PARAMETER(parameter_unit_micrometer, 100.0F, 1.0e+6F, "Size of the uneven areas");
-    Film_contact contact MEANING("Decay of a roll whose layers touched");
-    packed_float3 depths SUPPLIED("Depths of the dyes the marks cut through, which film_dye_depths gives for a stock") LANES("cyan", "magenta", "yellow");
+    imaging_film_contact contact MEANING("Decay of a roll whose layers touched");
+    packed_float3 depths SUPPLIED("Depths of the dyes the marks cut through, which imaging_film_dye_depths gives for a stock") LANES("cyan", "magenta", "yellow");
     uint32_t pictured SUPPLIED("1 for a finished picture, whose density is read back to that of its film, 0 for the dyes of a film");
-} Film_damage;
+} imaging_film_damage;
 
-typedef struct SUBJECT(motion) Film_slip {
+typedef struct SUBJECT(motion) imaging_film_slip {
     int32_t frame MEANING("Frame at which the film slips");
     float distance PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Frames it slips by, 0 for none") USUAL(-1.0F, 1.0F);
     float settling PARAMETER(parameter_unit_one, 0.0F, 1.0e+5F, "Frames over which the picture comes back, 0 where nobody frames it again") USUAL(0.0F, 48.0F);
-} Film_slip;
+} imaging_film_slip;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_film_gate_constant : uint32_t {
     imaging_film_gate_constant_drawn MEANING("1 where the light comes from film whose grain is drawn already, which a move by part of a pixel then keeps")
 } imaging_film_gate_constant;
 
-typedef struct SUBJECT(motion) Film_gate {
-    Film_marking marking;
+typedef struct SUBJECT(motion) imaging_film_gate {
+    imaging_film_marking marking;
     float opening PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Size of the opening against the picture. Past 1 the line between frames shows") USUAL(0.9F, 1.1F);
     float corner PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Radius of the corners of the opening");
     float edge PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Blur of the edge of the opening");
@@ -148,33 +148,33 @@ typedef struct SUBJECT(motion) Film_gate {
     packed_float2 weave PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Deviation of that place across and along the film") USUAL(0.0F, 30.0F) LANES("across", "along");
     float pace PARAMETER(parameter_unit_hertz, 0.0F, 1000.0F, "Changes of weave and focus each second") USUAL(0.0F, 24.0F);
     float jump PARAMETER(parameter_unit_micrometer, 0.0F, 5000.0F, "Deviation of the step from frame to frame along the film") USUAL(0.0F, 30.0F);
-    Film_slip slip;
+    imaging_film_slip slip;
     float breathing PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Deviation of the film out of the plane in focus") USUAL(0.0F, 60.0F);
     float focal_length PARAMETER(parameter_unit_micrometer, 1.0e+3F, 1.0e+6F, "Focal length of the projector or scanner lens");
     float flicker PARAMETER(parameter_unit_stop, 0.0F, 8.0F, "Deviation of the lamp's light from frame to frame") USUAL(0.0F, 0.3F);
     float flutter PARAMETER(parameter_unit_hertz, 0.0F, 1000.0F, "Changes of that light each second") USUAL(0.0F, 24.0F);
     int32_t stood SUPPLIED("Frames the shutter showed while the film stood still, through which the lamp flickers on");
-} Film_gate;
+} imaging_film_gate;
 
-static_assert(sizeof(Film_seepage) == 56U && sizeof(Film_marks) == 196U && alignof(Film_marks) == 4U && sizeof(Film_contact) == 32U);
-static_assert(sizeof(Film_event) == 16U && sizeof(Film_point) == 16U && sizeof(Film_marking) == 88U && sizeof(Film_slip) == 12U);
-static_assert(sizeof(Film_damage) == 160U && alignof(Film_damage) == 4U && sizeof(Film_gate) == 156U && alignof(Film_gate) == 4U);
+static_assert(sizeof(imaging_film_seepage) == 56U && sizeof(imaging_film_marks) == 196U && alignof(imaging_film_marks) == 4U && sizeof(imaging_film_contact) == 32U);
+static_assert(sizeof(imaging_film_event) == 16U && sizeof(imaging_film_point) == 16U && sizeof(imaging_film_marking) == 88U && sizeof(imaging_film_slip) == 12U);
+static_assert(sizeof(imaging_film_damage) == 160U && alignof(imaging_film_damage) == 4U && sizeof(imaging_film_gate) == 156U && alignof(imaging_film_gate) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 enum { imaging_film_gate_stream = 0x67617465, imaging_film_gate_lobes = 6 };
 
-MEANING("Um the film stands off the plane in focus") static inline float imaging_film_gate_lifted(const Film_gate gate) {
+MEANING("Um the film stands off the plane in focus") static inline float imaging_film_gate_lifted(const imaging_film_gate gate) {
     return gate.breathing * imaging_film_drift(gate.marking.frame, imaging_film_gate_stream + 2U, gate.pace);
 }
 
-MEANING("Radius in um of the blur of film that stands off the plane in focus") static inline float imaging_film_gate_blur(const Film_gate gate) {
+MEANING("Radius in um of the blur of film that stands off the plane in focus") static inline float imaging_film_gate_blur(const imaging_film_gate gate) {
     const float lifted = imaging_film_gate_lifted(gate);
     return 0.5F * (lifted < 0.0F ? -lifted : lifted) * gate.marking.defocus;
 }
 
-MEANING("Where the gate holds the film of this frame") static inline imaging_film_motion imaging_film_gate_moved(const Film_gate gate) {
-    const Film_frame frame = gate.marking.frame;
+MEANING("Where the gate holds the film of this frame") static inline imaging_film_motion imaging_film_gate_moved(const imaging_film_gate gate) {
+    const imaging_film_frame frame = gate.marking.frame;
     const float every_frame = frame.gauge.rate < 0.0F ? -frame.gauge.rate : frame.gauge.rate;
     const float since = STATIC_CAST(float, frame.index - gate.slip.frame);
     const float settled = gate.slip.settling > 0.0F ? since < gate.slip.settling ? since / gate.slip.settling : 1.0F : 0.0F;
@@ -192,17 +192,17 @@ MEANING("Where the gate holds the film of this frame") static inline imaging_fil
 
 #ifndef __METAL_VERSION__
 
-MEANING("Gate while film stands in it. The film creeps on and the lamp flickers through the frames it would have shown") static inline Film_gate imaging_film_gate_stopped(
-    const Film_gate gate, const imaging_film_stop stop, const float rate, const double seconds) {
-    Film_gate stopped = gate;
+MEANING("Gate while film stands in it. The film creeps on and the lamp flickers through the frames it would have shown") static inline imaging_film_gate imaging_film_gate_stopped(
+    const imaging_film_gate gate, const imaging_film_stop stop, const float rate, const double seconds) {
+    imaging_film_gate stopped = gate;
     stopped.shift.y -= imaging_film_crawled(stop, seconds);
     stopped.stood += STATIC_CAST(int32_t, imaging_film_stood(stop, seconds) * STATIC_CAST(double, rate) + 0.5);
     return stopped;
 }
 
 MEANING("Um across and down the picture from a place on the screen to the farthest film that lights it, infinite once the frame leaves for the next") static inline packed_float2
-imaging_film_gate_reach(const Film_gate gate) {
-    const Film_gauge gauge = gate.marking.frame.gauge;
+imaging_film_gate_reach(const imaging_film_gate gate) {
+    const imaging_film_gauge gauge = gate.marking.frame.gauge;
     const imaging_film_motion held = gate.marking.frame.motion;
     const imaging_film_motion moved = imaging_film_gate_moved(gate);
     const float across = __builtin_fabsf(held.shift.x) + __builtin_fabsf(moved.shift.x);
@@ -235,14 +235,14 @@ imaging_film_gate_reach(const Film_gate gate) {
 // --- [RECORDS]
 
 struct Film_rows {
-    const device Film_marks* marks;
-    const device Film_event* events;
-    const device Film_point* points;
+    const device imaging_film_marks* marks;
+    const device imaging_film_event* events;
+    const device imaging_film_point* points;
 
-    static auto after(const device void* const first, const Film_marking marking) -> Film_rows {
-        const device Film_marks* const marks = static_cast<const device Film_marks*>(first);
-        const device Film_event* const events = reinterpret_cast<const device Film_event*>(marks + marking.marks);
-        return {marks, events, reinterpret_cast<const device Film_point*>(events + marking.events)};
+    static auto after(const device void* const first, const imaging_film_marking marking) -> Film_rows {
+        const device imaging_film_marks* const marks = static_cast<const device imaging_film_marks*>(first);
+        const device imaging_film_event* const events = reinterpret_cast<const device imaging_film_event*>(marks + marking.marks);
+        return {marks, events, reinterpret_cast<const device imaging_film_point*>(events + marking.events)};
     }
 };
 
@@ -250,8 +250,8 @@ struct Film_drawings {
     metal::texture2d_array<float, metal::access::sample> pictures;
     metal::texture2d<float, metal::access::sample> guide;
 
-    auto tall(const thread Film_marks& kind) const -> float {
-        const bool drawn = kind.shape == film_mark_code_picture && !metal::is_null_texture(pictures);
+    auto tall(const thread imaging_film_marks& kind) const -> float {
+        const bool drawn = kind.shape == imaging_film_mark_picture && !metal::is_null_texture(pictures);
         return drawn ? float(pictures.get_height()) * float(metal::max(kind.columns, 1U)) / (float(pictures.get_width()) * float(metal::max(kind.rows, 1U))) : 1.0F;
     }
 
@@ -329,14 +329,14 @@ template <typename Profile>
 
 // --- [MARKS]
 
-MEANING("Radius of a roll whose layers touched, 0 where they did no harm") static inline auto wound(const Film_contact contact) -> float {
+MEANING("Radius of a roll whose layers touched, 0 where they did no harm") static inline auto wound(const imaging_film_contact contact) -> float {
     return metal::any(float3(contact.fading) > 0.0F) ? contact.roll : 0.0F;
 }
 
 struct Film_mark {
     static constexpr constant float longest_rise = 1.75F;
 
-    Film_marks kind;
+    imaging_film_marks kind;
     float median;
     float size;
     float tall;
@@ -345,12 +345,12 @@ struct Film_mark {
     float4 draw;
     metal::float2x2 axes;
 
-    static auto law(const thread Film_marks& kind, const float median) -> Mark_law { return {median, kind.size_spread, kind.angle, kind.angle_spread}; }
+    static auto law(const thread imaging_film_marks& kind, const float median) -> Mark_law { return {median, kind.size_spread, kind.angle, kind.angle_spread}; }
 
-    [[gnu::always_inline]] static auto dealt(const thread Film_marks& kind, const uint key, const float median, const float tall) -> Film_mark {
+    [[gnu::always_inline]] static auto dealt(const thread imaging_film_marks& kind, const uint key, const float median, const float tall) -> Film_mark {
         const uint4 words = pcg(uint4(key, uint(kind.shape), 0U, 1U));
         const float4 shape = unit_draws(words);
-        const float upright = kind.shape == film_mark_code_picture || kind.shape == film_mark_code_path ? 0.0F : M_PI_2_F;
+        const float upright = kind.shape == imaging_film_mark_picture || kind.shape == imaging_film_mark_path ? 0.0F : M_PI_2_F;
         return {
             kind,
             median,
@@ -365,37 +365,37 @@ struct Film_mark {
 
     // --- [REACH]
 
-    static auto body(const Film_marks& kind, const float size, const float tall) -> float2 {
+    static auto body(const imaging_film_marks& kind, const float size, const float tall) -> float2 {
         constexpr float frayed = 2.0F;
         switch (kind.shape) {
-        case film_mark_code_stroke:
+        case imaging_film_mark_stroke:
             return float2(0.5F * size, 0.125F * size * kind.curl + 3.0F * (kind.wander + kind.width));
-        case film_mark_code_particle:
+        case imaging_film_mark_particle:
             return float2(0.85F * size * (1.0F + frayed * kind.roughness));
-        case film_mark_code_fiber:
+        case imaging_film_mark_fiber:
             return float2(size + 2.0F * kind.width);
-        case film_mark_code_mold:
+        case imaging_film_mark_mold:
             return float2(0.7F * size);
-        case film_mark_code_water:
+        case imaging_film_mark_water:
             return float2(0.65F * size * (1.0F + frayed * kind.roughness) + 6.0F * kind.width);
-        case film_mark_code_picture:
+        case imaging_film_mark_picture:
             return float2(0.5F * size * metal::length(float2(1.0F, tall)));
-        case film_mark_code_path:
+        case imaging_film_mark_path:
             return float2(M_SQRT1_2_F * size + 3.0F * (kind.wander + kind.width));
         }
     }
 
-    static auto reach(const thread Film_marks& kind, const float median, const float tall) -> float2 {
+    static auto reach(const thread imaging_film_marks& kind, const float median, const float tall) -> float2 {
         const float2 half_size = body(kind, law(kind, median).longest(), tall);
         const float lean = law(kind, median).leaning(0.5F * kind.curl);
-        return kind.shape == film_mark_code_stroke ? float2(half_size.x * lean + half_size.y, half_size.x + half_size.y) : half_size;
+        return kind.shape == imaging_film_mark_stroke ? float2(half_size.x * lean + half_size.y, half_size.x + half_size.y) : half_size;
     }
 
     MEANING("Um around a ridge as high as the mark at which the next layer of a roll comes to lie on the film again") static auto bridged(const float height, const float roll) -> float {
         return metal::sqrt(2.0F * height * roll);
     }
 
-    static auto softness(const thread Film_marks& kind, const Film_marking marking) -> float {
+    static auto softness(const thread imaging_film_marks& kind, const imaging_film_marking marking) -> float {
         constexpr float lobed = 2.0F;
         constexpr float dried = 6.0F;
         const float thrown = kind.shadow > 0.0F ? 1.0F + metal::length(float2(marking.lamp)) : marking.defocus;
@@ -469,10 +469,10 @@ struct Film_mark {
         };
 
         const auto place = [&](const uint index) {
-            const Film_point point = rows.points[kind.first_point + index];
+            const imaging_film_point point = rows.points[kind.first_point + index];
             return size * float2(point.across, point.along);
         };
-        const Steps<uint(film_damage_limit_points) - 1U> segments(metal::max(kind.points, 1U) - 1U);
+        const Steps<uint(imaging_film_damage_limit_points) - 1U> segments(metal::max(kind.points, 1U) - 1U);
         return fold(segments, Walk{{}, float3(place(0U), 0.0F)}, [&](const uint index, const Walk held) {
             const float2 next = place(index + 1U);
             const float3 to(next, held.last.z + metal::distance(held.last.xy, next));
@@ -481,11 +481,11 @@ struct Film_mark {
     }
 
     auto path(const float2 local, const Film_rows rows, const Film_sight sight, const Film_layers layers) const -> Film_trace {
-        const auto read = [&](const uint index) -> Film_point { return rows.points[kind.first_point + index]; };
+        const auto read = [&](const uint index) -> imaging_film_point { return rows.points[kind.first_point + index]; };
         const auto drawn = [&] {
             const Polyline_nearest touch = nearest(local, rows);
-            const Film_point from = read(touch.segment);
-            const Film_point to = read(touch.segment + 1U);
+            const imaging_film_point from = read(touch.segment);
+            const imaging_film_point to = read(touch.segment + 1U);
             const float2 pen = metal::mix(float2(from.width, from.pressure), float2(to.width, to.pressure), touch.share);
             return groove(float2(touch.run, touch.side * metal::sqrt(touch.squared)), pen, float2(-touch.heading.y, touch.heading.x), sight, layers);
         };
@@ -519,7 +519,7 @@ struct Film_mark {
     // --- [AREAS]
 
     MEANING("Scale along and across under which a speck or a drop is round") auto stretched() const -> float2 {
-        const float longer = kind.shape == film_mark_code_water ? 1.25F : metal::mix(1.0F, 1.7F, draw.z * draw.z);
+        const float longer = kind.shape == imaging_film_mark_water ? 1.25F : metal::mix(1.0F, 1.7F, draw.z * draw.z);
         return float2(1.0F / longer, longer);
     }
 
@@ -631,27 +631,27 @@ struct Film_mark {
             return metal::abs(strayed(float2(touch.run, touch.side * metal::sqrt(touch.squared)), sight)) - 0.5F * kind.width;
         };
         switch (kind.shape) {
-        case film_mark_code_stroke:
+        case imaging_film_mark_stroke:
             return stroked();
-        case film_mark_code_fiber:
+        case imaging_film_mark_fiber:
             return lined(strung(local).xy);
-        case film_mark_code_particle:
-        case film_mark_code_water:
+        case imaging_film_mark_particle:
+        case imaging_film_mark_water:
             return blotted();
-        case film_mark_code_mold:
+        case imaging_film_mark_mold:
             return metal::length(local) - 0.5F * size;
-        case film_mark_code_picture:
+        case imaging_film_mark_picture:
             return rounded_box(0.5F * size * float2(1.0F, tall), 0.0F)(local.x, local.y).distance;
-        case film_mark_code_path:
+        case imaging_film_mark_path:
             return kind.points > 1U ? drawn() : INFINITY;
         }
     }
 
-    MEANING("Share of the pull of a roll the mark takes off the film there") auto sheltered(const float2 local, const Film_rows rows, const Film_contact contact, const Film_sight sight) const
+    MEANING("Share of the pull of a roll the mark takes off the film there") auto sheltered(const float2 local, const Film_rows rows, const imaging_film_contact contact, const Film_sight sight) const
         -> float {
         const float ridge = bridged(kind.height, contact.roll);
         const float rounding = 2.0F * metal::log(metal::max(2.0F * ridge / size, 1.0F)) - 1.0F;
-        const float far = kind.shape == film_mark_code_particle ? ridge * metal::rsqrt(metal::max(0.5F * rounding, 1.0F)) : ridge;
+        const float far = kind.shape == imaging_film_mark_particle ? ridge * metal::rsqrt(metal::max(0.5F * rounding, 1.0F)) : ridge;
         const float band = metal::max(contact.softness * far, sight.pixel);
         return 1.0F - metal::smoothstep(far - 0.5F * band, far + 0.5F * band, beside(local, rows, sight));
     }
@@ -659,7 +659,7 @@ struct Film_mark {
     MEANING("What a liquid left that ran out from the mark: islands beside it, then cracks, then the line where it dried") auto seeped(
         const float2 local, const Film_rows rows, const Film_sight sight, const Film_layers layers) const -> float4 {
         constexpr float widest = 1.5F;
-        const Film_seepage wet = kind.seepage;
+        const imaging_film_seepage wet = kind.seepage;
         const float away = beside(local, rows, sight);
         const float reach = wet.reach * metal::max(1.0F + wet.lobes * waver(local / (widest * wet.reach), 18U), 0.1F);
         const float inside = away - reach;
@@ -684,19 +684,19 @@ struct Film_mark {
 
     [[gnu::always_inline]] auto traced(const float2 local, const Film_rows rows, const Film_drawings drawings, const Film_sight sight, const Film_layers layers) const -> Film_trace {
         switch (kind.shape) {
-        case film_mark_code_stroke:
+        case imaging_film_mark_stroke:
             return stroke(local, sight, layers);
-        case film_mark_code_particle:
+        case imaging_film_mark_particle:
             return particle(local, sight, layers);
-        case film_mark_code_fiber:
+        case imaging_film_mark_fiber:
             return fiber(local, sight, layers);
-        case film_mark_code_mold:
+        case imaging_film_mark_mold:
             return mold(local, sight, layers);
-        case film_mark_code_water:
+        case imaging_film_mark_water:
             return water(local, sight, layers);
-        case film_mark_code_picture:
+        case imaging_film_mark_picture:
             return picture(local, drawings, sight, layers);
-        case film_mark_code_path:
+        case imaging_film_mark_path:
             return path(local, rows, sight, layers);
         }
     }
@@ -716,8 +716,8 @@ struct Nearby_marks {
 };
 
 struct Film_marked {
-    Film_marking marking;
-    film_place_code place;
+    imaging_film_marking marking;
+    imaging_film_place place;
     Film_rows rows;
     Film_drawings drawings;
     float roll MEANING("Radius of the roll whose layers touched, 0 where nothing asks for it") = 0.0F;
@@ -726,64 +726,64 @@ struct Film_marked {
 
     auto pitch() const -> float { return marking.frame.gauge.pitch; }
 
-    static auto running(const thread Film_marks& kind) -> float2 {
+    static auto running(const thread imaging_film_marks& kind) -> float2 {
         constexpr float endless = 0x1p18F;
-        const float frames = kind.place == film_place_code_gate ? 0.0F : kind.interval > 0.0F ? kind.interval : float(kind.span.count);
+        const float frames = kind.place == imaging_film_place_gate ? 0.0F : kind.interval > 0.0F ? kind.interval : float(kind.span.count);
         return kind.size > 0.0F ? float2(0.0F) : frames > 0.0F ? float2(frames, 0.5F * (frames - 1.0F)) : float2(endless, 0.0F);
     }
 
-    auto median(const thread Film_marks& kind) const -> float { return kind.size > 0.0F ? kind.size : running(kind).x * pitch(); }
+    auto median(const thread imaging_film_marks& kind) const -> float { return kind.size > 0.0F ? kind.size : running(kind).x * pitch(); }
 
-    auto density(const thread Film_marks& kind) const -> float {
+    auto density(const thread imaging_film_marks& kind) const -> float {
         constexpr float square_centimeter = 1.0e+8F;
         return marking.amount * (kind.density + float(marking.runs) * kind.gained) / square_centimeter;
     }
 
     auto nearby(const uint order, const float2 point, const float2 half_box) const -> Nearby_marks {
         constexpr float narrowest = 16.0F;
-        const Film_marks kind = rows.marks[order];
-        const Film_frame frame = marking.frame;
-        const bool strip = kind.place == film_place_code_strip;
+        const imaging_film_marks kind = rows.marks[order];
+        const imaging_film_frame frame = marking.frame;
+        const bool strip = kind.place == imaging_film_place_strip;
         const bool scattered = kind.density > 0.0F || kind.gained > 0.0F;
         const metal::float2x2 turned = axes();
         const float2 center = turned * point;
         const float2 reach = Film_mark::reach(kind, median(kind), drawings.tall(kind));
         const float2 margin = reach + metal::float2x2(metal::abs(turned[0]), metal::abs(turned[1])) * half_box + Film_mark::softness(kind, marking) + 1.5F * Film_mark::bridged(kind.height, roll);
         const float2 cell = Poisson_points<2>::cell_of(reach, narrowest);
-        const float lifted = fold(Steps<film_damage_limit_events>(marking.events), 1.0F, [&](const uint event, const float held) { return held + metal::max(rows.events[event].lift, 0.0F); });
+        const float lifted = fold(Steps<imaging_film_damage_limit_events>(marking.events), 1.0F, [&](const uint event, const float held) { return held + metal::max(rows.events[event].lift, 0.0F); });
         const Film_place at = strip && scattered ? frame.strip(point, cell.y) : Film_place{strip ? frame.after(kind.span.first, point) : center, 0};
         const float2 place_of = scattered ? at.at : at.at - float2(kind.across, pitch() * (kind.along + running(kind).y));
         const uint field = pcg(uint4(frame.draws(kind.seed), uint(kind.shape), uint(kind.place), 0U)).x;
         const Lattice<2> lattice = lattice_at(place_of / cell);
         const auto points = Poisson_points<2>::around(
-            with<&Lattice<2>::cell>(lattice, lattice.neighbor(int2(0, at.turn))), cell, margin, lifted * density(kind) * bursts(kind).strongest() * cell.x * cell.y, film_damage_limit_crowd, field);
+            with<&Lattice<2>::cell>(lattice, lattice.neighbor(int2(0, at.turn))), cell, margin, lifted * density(kind) * bursts(kind).strongest() * cell.x * cell.y, imaging_film_damage_limit_crowd, field);
         const float step = strip ? kind.interval * pitch() : 0.0F;
         const float last = kind.span.count > 0U ? metal::ceil(float(kind.span.count) / metal::max(kind.interval, FLT_MIN)) - 1.0F : INFINITY;
         const float2 copies(metal::max(metal::ceil((place_of.y - margin.y) / step), 0.0F), metal::min(metal::floor((place_of.y + margin.y) / step), last));
-        const uint repeated = step > 0.0F ? uint(metal::clamp(copies.y - copies.x + 1.0F, 0.0F, float(film_damage_limit_crowd))) : 1U;
+        const uint repeated = step > 0.0F ? uint(metal::clamp(copies.y - copies.x + 1.0F, 0.0F, float(imaging_film_damage_limit_crowd))) : 1U;
         const bool shown = kind.place == place && (strip || kind.span.level(float(frame.index)) > 0.0F);
         return {points, place_of, order, scattered, center, step, step > 0.0F ? copies.x : 0.0F, !shown ? 0U : scattered ? points.count() : repeated};
     }
 
     [[gnu::always_inline]] auto candidate(const thread Nearby_marks& held, const uint step) const -> Film_candidate { return held.scattered ? scattered(held, step) : set(held, step); }
 
-    auto sight_of(const thread Film_marks& kind) const -> Film_sight {
-        const Film_frame frame = marking.frame;
+    auto sight_of(const thread imaging_film_marks& kind) const -> Film_sight {
+        const imaging_film_frame frame = marking.frame;
         const float seconds = kind.pace / metal::max(metal::abs(frame.gauge.rate), 1.0F);
-        const float turns = kind.place == film_place_code_gate ? float(frame.index) * metal::min(seconds, 1.0F) : 0.0F;
+        const float turns = kind.place == imaging_film_place_gate ? float(frame.index) * metal::min(seconds, 1.0F) : 0.0F;
         return {frame.pixel, marking.defocus, 1.0F, 1.0F, axes() * float2(marking.lamp), marking.wetting, turns, seconds / pitch()};
     }
 
     [[gnu::always_inline]] auto wear(const Film_found found, const float2 point, const Film_layers layers) const -> float4 {
-        const Film_marks kind = rows.marks[found.kind];
-        const Film_frame frame = marking.frame;
-        const bool gate = kind.place == film_place_code_gate;
+        const imaging_film_marks kind = rows.marks[found.kind];
+        const imaging_film_frame frame = marking.frame;
+        const bool gate = kind.place == imaging_film_place_gate;
         const float2 at = axes() * point;
         const Film_mark mark = Film_mark::dealt(kind, found.key, median(kind), drawings.tall(kind));
         const float2 apart = at - found.at;
         const Film_sight sight = sight_of(kind);
         const float level = gate ? kind.span.level(float(frame.index)) : kind.size > 0.0F ? 1.0F : kind.span.level(float(frame.index) + at.y / pitch());
-        const bool lifted = kind.height > 0.0F && kind.shadow > 0.0F && kind.shape != film_mark_code_stroke && kind.shape != film_mark_code_path;
+        const bool lifted = kind.height > 0.0F && kind.shadow > 0.0F && kind.shape != imaging_film_mark_stroke && kind.shape != imaging_film_mark_path;
         const auto shaded = [&] {
             const Film_sight cast = with<&Film_sight::focus, &Film_sight::matter, &Film_sight::cut>(sight, 1.0F, kind.shadow, 0.0F);
             return mark.traced(mark.axes * (apart - sight.lamp * kind.height), rows, drawings, cast, layers).density(level);
@@ -795,8 +795,8 @@ struct Film_marked {
         return level > 0.0F && mark.reached(apart, Film_mark::softness(kind, marking)) ? seen() : float4(0.0F);
     }
 
-    [[gnu::always_inline]] auto wear(const Film_found found, const float2 point, const Film_contact contact) const -> float4 {
-        const Film_marks kind = rows.marks[found.kind];
+    [[gnu::always_inline]] auto wear(const Film_found found, const float2 point, const imaging_film_contact contact) const -> float4 {
+        const imaging_film_marks kind = rows.marks[found.kind];
         const Film_mark mark = Film_mark::dealt(kind, found.key, median(kind), drawings.tall(kind));
         return float4(kind.height > 0.0F ? mark.sheltered(mark.axes * (axes() * point - found.at), rows, contact, sight_of(kind)) : 0.0F);
     }
@@ -806,7 +806,7 @@ struct Film_marked {
         constexpr uint budget = 0x10000U;
         const auto opened = [&](const uint order) __attribute__((always_inline)) { return nearby(order, point, float2(0.0F)); };
         return fold_groups(Steps<budget>(),
-            metal::min(marking.marks, uint(film_damage_limit_populations)),
+            metal::min(marking.marks, uint(imaging_film_damage_limit_populations)),
             float4(0.0F),
             opened,
             [&](const thread Nearby_marks& held, const uint step, const float4 sum) __attribute__((always_inline)) {
@@ -816,17 +816,17 @@ struct Film_marked {
     }
 
 private:
-    static auto bursts(const thread Film_marks& kind) -> Mark_bursts { return {kind.gathering, kind.burst}; }
+    static auto bursts(const thread imaging_film_marks& kind) -> Mark_bursts { return {kind.gathering, kind.burst}; }
 
     [[gnu::always_inline]] auto scattered(const thread Nearby_marks& held, const uint step) const -> Film_candidate {
-        const Film_marks kind = rows.marks[held.order];
-        const Film_frame frame = marking.frame;
+        const imaging_film_marks kind = rows.marks[held.order];
+        const imaging_film_frame frame = marking.frame;
         const Poisson_point<2> mark = held.points(step);
         const float2 at = held.center - mark.apart;
         const auto wanted = [&] {
-            const float frames = float(frame.index) + (kind.place == film_place_code_strip ? at.y / pitch() : 0.0F);
-            const float events = fold(Steps<film_damage_limit_events>(marking.events), 1.0F, [&](const uint event, const float sum) {
-                const Film_event risen = rows.events[event];
+            const float frames = float(frame.index) + (kind.place == imaging_film_place_strip ? at.y / pitch() : 0.0F);
+            const float events = fold(Steps<imaging_film_damage_limit_events>(marking.events), 1.0F, [&](const uint event, const float sum) {
+                const imaging_film_event risen = rows.events[event];
                 return sum + risen.lift * risen.span.level(frames);
             });
             const float2 picture = (metal::transpose(axes()) * at) / float2(frame.gauge.picture) + 0.5F;
@@ -837,12 +837,12 @@ private:
     }
 
     [[gnu::always_inline]] auto set(const thread Nearby_marks& held, const uint step) const -> Film_candidate {
-        const Film_marks kind = rows.marks[held.order];
+        const imaging_film_marks kind = rows.marks[held.order];
         const float copy = held.first_copy + float(step);
         const uint key = pcg(uint3(held.points.field, 0U, 1U)).x;
         const auto strayed = [&] { return normal_quantile(unit_draws(key, uint(copy))).xy; };
         const auto trembling = [&] { return float2(marking.frame.drift(key, kind.pace), marking.frame.drift(key + 1U, kind.pace)); };
-        const float2 moved = kind.place == film_place_code_gate ? trembling() : held.step > 0.0F && kind.size > 0.0F ? strayed() : float2(0.0F);
+        const float2 moved = kind.place == imaging_film_place_gate ? trembling() : held.step > 0.0F && kind.size > 0.0F ? strayed() : float2(0.0F);
         const float2 apart = held.place - float2(0.0F, copy * held.step) - kind.wander * moved;
         return {{held.center - apart, key, held.order}, metal::all(metal::abs(apart) < held.points.margin + 3.0F * kind.wander)};
     }
@@ -851,15 +851,15 @@ private:
 // --- [STRIP]
 
 template <typename Marks>
-[[gnu::always_inline]] static inline auto damaged(const float4 film, const float2 at, const Film_damage damage, const thread Marks& marks) -> float4 {
-    const Film_frame frame = damage.marking.frame;
+[[gnu::always_inline]] static inline auto damaged(const float4 film, const float2 at, const imaging_film_damage damage, const thread Marks& marks) -> float4 {
+    const imaging_film_frame frame = damage.marking.frame;
     const float2 point = frame.point(at);
     const auto uneven = [&](const float deviation, const float size, const uint stream) {
         constexpr float cells = 4096.0F;
         const auto drawn = [&] { return metal::max(1.0F + deviation * gradient_noise(frame.strip(point, cells * size).at / size, frame.draws(stream)), 0.0F); };
         return deviation > 0.0F ? drawn() : 1.0F;
     };
-    const Film_contact contact = damage.contact;
+    const imaging_film_contact contact = damage.contact;
     const auto touched = [&] {
         const metal::float2x2 axes = rotation(frame.gauge.travel);
         const float half_wide = 0.5F * metal::dot(metal::abs(float2(axes[0].x, axes[1].x)), float2(frame.gauge.picture));
@@ -874,8 +874,8 @@ template <typename Marks>
 }
 
 template <typename Marks>
-[[gnu::always_inline]] static inline auto damaged_picture(const float4 color, const float2 at, const Film_damage damage, const thread Marks& marks) -> float4 {
-    const Film_frame frame = damage.marking.frame;
+[[gnu::always_inline]] static inline auto damaged_picture(const float4 color, const float2 at, const imaging_film_damage damage, const thread Marks& marks) -> float4 {
+    const imaging_film_frame frame = damage.marking.frame;
     const float3 held = frame.density(unpremultiply(color).rgb);
     const float4 left = damaged(float4(held, 0.0F), at, damage, marks);
     return frame.shown(color, held, left.rgb + left.a);
@@ -884,11 +884,11 @@ template <typename Marks>
 // --- [GATE]
 
 template <typename Picture, typename Marks, typename Strip>
-[[gnu::always_inline]] static inline auto projected(const Picture picture, const float2 at, const Film_gate gate, const thread Marks& marks, const float share, const Strip strip) -> float4 {
+[[gnu::always_inline]] static inline auto projected(const Picture picture, const float2 at, const imaging_film_gate gate, const thread Marks& marks, const float share, const Strip strip) -> float4 {
     constexpr uint most = 64U;
     constexpr uint least = 8U;
-    const Film_frame frame = gate.marking.frame;
-    const Film_frame straight = frame.straight();
+    const imaging_film_frame frame = gate.marking.frame;
+    const imaging_film_frame straight = frame.straight();
     const imaging_film_motion motion = imaging_film_gate_moved(gate);
     const float2 point = frame.passing(at);
     const float2 film = point * (1.0F + share * motion.reduction) - share * float2(motion.shift);
@@ -904,7 +904,7 @@ template <typename Picture, typename Marks, typename Strip>
     const float4 change = share * marks(point, Film_layers::of(float3(0.0F), float3(1.0F)));
     const float2 half_opening = 0.5F * gate.opening * float2(frame.gauge.picture);
     const float opened = shape_coverage(rounded_box(half_opening, metal::min(gate.corner, metal::min(half_opening.x, half_opening.y)))(point.x, point.y).distance, metal::max(gate.edge, frame.pixel));
-    const Film_frame lamp = with<&Film_frame::index>(frame, frame.index + gate.stood);
+    const imaging_film_frame lamp = with<&imaging_film_frame::index>(frame, frame.index + gate.stood);
     const float lit = metal::mix(1.0F, opened * metal::exp2(gate.flicker * lamp.drift(0U, gate.flutter)), share);
     return float4(passed.rgb * metal::exp10(-change.rgb - change.a) * lit, passed.a);
 }

@@ -66,7 +66,7 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
         const bool visible = ahead > 0.0F && shading::inside_extent(pixel, size);
         return visible ? advanced() : March{INFINITY, 0U, false};
     };
-    const March last = fold(Steps<metal_shadow_most_steps>(2.0F * steps), March{0.0F, 0U, false}, march, [&](const March held) { return !held.hit && held.distance < farthest; });
+    const March last = fold(Steps<shading_shadow_most_steps>(2.0F * steps), March{0.0F, 0U, false}, march, [&](const March held) { return !held.hit && held.distance < farthest; });
     return present(last.distance, last.hit);
 }
 
@@ -142,7 +142,7 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
             const float cosine = metal::dot(direction, normal);
             const auto hidden = [&] {
                 return shading::contact_occlusion(
-                    surfaces.view, surfaces.extent(), pixel, metal_contact_parameters(settings.contact), sequence(index, 1U).scalar(), start, settings.reach * direction, blocker);
+                    surfaces.view, surfaces.extent(), pixel, shading_visibility_contact(settings.contact), sequence(index, 1U).scalar(), start, settings.reach * direction, blocker);
             };
             const bool risen = metal::all(up == 0.0F) || metal::dot(direction, up) > 0.0F;
             return risen && cosine > 0.0F ? held + metal::smoothstep(0.0F, metal::max(settings.grazing, FLT_EPSILON), cosine) * hidden() : held;

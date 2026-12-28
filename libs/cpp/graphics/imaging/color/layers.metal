@@ -28,7 +28,7 @@ struct Layer_site {
     float texel;
     bool placed;
 
-    static auto of(const Layer_parameters layer) -> Layer_site {
+    static auto of(const imaging_layer layer) -> Layer_site {
         const float2 picture = float2(texture_extent(layer.picture));
         const auto by_frame = [&] {
             const metal::float3x2 stated = transform(layer.frame);
@@ -64,22 +64,22 @@ struct Layer_site {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[vertex]] auto imaging_layer_corners(const uint corner [[vertex_id]], const uint index [[instance_id]], const device Layer_parameters* layers [[buffer(0)]], constant uint2& extent [[buffer(1)]])
+[[vertex]] auto imaging_layer_corners(const uint corner [[vertex_id]], const uint index [[instance_id]], const device imaging_layer* layers [[buffer(0)]], constant uint2& extent [[buffer(1)]])
     -> Layer_corner {
-    const Layer_parameters layer = layers[index];
+    const imaging_layer layer = layers[index];
     const float2 side = quad_corner(corner);
     const float2 across = layer.placed == 0U ? side : layer.opacity > 0.0F ? Layer_site::of(layer).corner(side) / float2(extent) : float2(0.0F);
     return {float4(metal::fma(across, float2(2.0F, -2.0F), float2(-1.0F, 1.0F)), 0.0F, 1.0F), index};
 }
 
-[[fragment]] auto imaging_layer(const Layer_corner from [[stage_in]],
+[[host_name("imaging_layer")]] [[fragment]] auto layer_kernel(const Layer_corner from [[stage_in]],
     const float4 under [[color(0)]],
-    const device Layer_parameters* layers [[buffer(0)]],
+    const device imaging_layer* layers [[buffer(0)]],
     constant uint2& extent [[buffer(1)]],
     constant imaging_canvas& canvas [[buffer(2), function_constant(chains_stated)]],
     const device uchar* chains [[buffer(3), function_constant(chains_stated)]]) -> float4 {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const Layer_parameters layer = layers[from.layer];
+    const imaging_layer layer = layers[from.layer];
     const Layer_site site = Layer_site::of(layer);
     const float2 pixels = float2(extent);
     const float2 at = site.place(from.position.xy);

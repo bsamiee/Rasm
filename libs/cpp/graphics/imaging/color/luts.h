@@ -13,57 +13,57 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) Lut_interpolation_code : uint32_t { lut_interpolation_code_trilinear, lut_interpolation_code_tetrahedral } Lut_interpolation_code;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_lut_interpolation : uint32_t { imaging_lut_interpolation_trilinear, imaging_lut_interpolation_tetrahedral } imaging_lut_interpolation;
 
-typedef enum __attribute__((flag_enum)) Channel_curve_flags : uint32_t {
-    channel_curve_flag_none = 0U,
-    channel_curve_flag_half_domain = 1U << 0U,
-    channel_curve_flag_inverted = 1U << 1U
-} Channel_curve_flags;
+typedef enum __attribute__((flag_enum)) imaging_channel_curve_flags : uint32_t {
+    imaging_channel_curve_flag_none = 0U,
+    imaging_channel_curve_flag_half_domain = 1U << 0U,
+    imaging_channel_curve_flag_inverted = 1U << 1U
+} imaging_channel_curve_flags;
 
-static_assert(sizeof(Lut_interpolation_code) == 4U && alignof(Lut_interpolation_code) == 4U);
-static_assert(sizeof(Channel_curve_flags) == 4U && alignof(Channel_curve_flags) == 4U);
+static_assert(sizeof(imaging_lut_interpolation) == 4U && alignof(imaging_lut_interpolation) == 4U);
+static_assert(sizeof(imaging_channel_curve_flags) == 4U && alignof(imaging_channel_curve_flags) == 4U);
 
-typedef struct Cube_parameters {
-    Lut_interpolation_code interpolation;
+typedef struct imaging_cube {
+    imaging_lut_interpolation interpolation;
     uint32_t size;
     packed_float3 domain_minimum;
     packed_float3 domain_maximum;
-    metal_table_texture lattice MEANING("Entries in rows of any width, red first, then green, then blue. None reads them behind the record");
-    metal_table_texture_3d volume MEANING("Entries as a volume, in place of the rows");
+    shading_texture_table lattice MEANING("Entries in rows of any width, red first, then green, then blue. None reads them behind the record");
+    shading_texture_volume volume MEANING("Entries as a volume, in place of the rows");
     float kept_tone PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture's own light and dark kept, 0 takes the table's");
     float kept_color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture's own color kept, 0 takes the table's");
     uint32_t extended MEANING("1 carries light on beyond the table, past its last entries by the same factor and below its first ones at the same distance. 0 stops at both");
     uint32_t reserved;
-} Cube_parameters;
+} imaging_cube;
 
-typedef struct Monotonic_span_parameters {
+typedef struct imaging_monotonic_span {
     uint32_t rising;
     int32_t start;
     int32_t end;
-} Monotonic_span_parameters;
+} imaging_monotonic_span;
 
-typedef struct Channel_curve_parameters {
-    metal_table_texture table;
+typedef struct imaging_channel_curve {
+    shading_texture_table table;
     packed_float3 domain_minimum;
     packed_float3 domain_maximum;
-    Monotonic_span_parameters red;
-    Monotonic_span_parameters green;
-    Monotonic_span_parameters blue;
+    imaging_monotonic_span red;
+    imaging_monotonic_span green;
+    imaging_monotonic_span blue;
     uint32_t length;
-    Channel_curve_flags flags;
+    imaging_channel_curve_flags flags;
     uint32_t hue_adjust;
-} Channel_curve_parameters;
+} imaging_channel_curve;
 
-static_assert(sizeof(Cube_parameters) == 64U && alignof(Cube_parameters) == 8U);
-static_assert(__builtin_offsetof(Cube_parameters, lattice) == 32U && __builtin_offsetof(Cube_parameters, volume) == 40U);
-static_assert(sizeof(Monotonic_span_parameters) == 12U && alignof(Monotonic_span_parameters) == 4U);
-static_assert(sizeof(Channel_curve_parameters) == 80U && alignof(Channel_curve_parameters) == 8U);
+static_assert(sizeof(imaging_cube) == 64U && alignof(imaging_cube) == 8U);
+static_assert(__builtin_offsetof(imaging_cube, lattice) == 32U && __builtin_offsetof(imaging_cube, volume) == 40U);
+static_assert(sizeof(imaging_monotonic_span) == 12U && alignof(imaging_monotonic_span) == 4U);
+static_assert(sizeof(imaging_channel_curve) == 80U && alignof(imaging_channel_curve) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-[[gnu::always_inline, gnu::flatten]] inline auto cube_applied(const float3 color, const Cube_parameters parameters, const Step_payload payload) -> float3 {
+[[gnu::always_inline, gnu::flatten]] inline auto cube_applied(const float3 color, const imaging_cube parameters, const Step_payload payload) -> float3 {
     const Step_texels lattice = payload.texels(parameters.lattice);
     const bool solid = !metal::is_null_texture(parameters.volume);
     const auto read = [&](const uint3 at) { return (solid ? parameters.volume.read(at, 0U) : table_entry(lattice, at.x + parameters.size * (at.y + parameters.size * at.z))).rgb; };
@@ -79,7 +79,7 @@ static_assert(sizeof(Channel_curve_parameters) == 80U && alignof(Channel_curve_p
             const auto trilinear = [&] {
                 return between(2U, [&](const uint z) { return between(1U, [&](const uint y) { return between(0U, [&](const uint x) { return read(node + uint3(x, y, z)); }); }); });
             };
-            return parameters.interpolation == lut_interpolation_code_tetrahedral ? tetrahedral(fraction, [&](const uint3 offset) { return read(node + offset); }) : trilinear();
+            return parameters.interpolation == imaging_lut_interpolation_tetrahedral ? tetrahedral(fraction, [&](const uint3 offset) { return read(node + offset); }) : trilinear();
         };
         return parameters.size == 0U ? place : parameters.size == 1U ? read(uint3(0U)) : interpolated();
     };
@@ -97,7 +97,7 @@ static_assert(sizeof(Channel_curve_parameters) == 80U && alignof(Channel_curve_p
     return parameters.kept_tone != 0.0F || parameters.kept_color != 0.0F ? parted() : looked;
 }
 
-[[gnu::always_inline, gnu::flatten]] inline auto channel_curve_applied(const float3 color, const Channel_curve_parameters parameters, const Step_payload payload) -> float3 {
+[[gnu::always_inline, gnu::flatten]] inline auto channel_curve_applied(const float3 color, const imaging_channel_curve parameters, const Step_payload payload) -> float3 {
     const Step_texels table = payload.texels(parameters.table);
     const auto entries = [&](const uint3 index) {
         const float3 first = table_entry(table, index.x).rgb;
@@ -126,7 +126,7 @@ static_assert(sizeof(Channel_curve_parameters) == 80U && alignof(Channel_curve_p
         const bool3 exact = position == lower;
         return metal::all(exact) ? sample : metal::select(metal::mix(sample, entries(uint3(metal::ceil(position))), position - lower), sample, exact);
     };
-    const auto inverse = [&](const Monotonic_span_parameters span, const uint channel) {
+    const auto inverse = [&](const imaging_monotonic_span span, const uint channel) {
         const auto entry = [&](const uint index) { return table_entry(table, index)[channel]; };
         const uint start = uint(span.start);
         const float first = entry(start);
@@ -148,8 +148,8 @@ static_assert(sizeof(Channel_curve_parameters) == 80U && alignof(Channel_curve_p
         return metal::select(mapped, float3(middle), uint3(0U, 1U, 2U) == order.y);
     };
     const auto mapped = [&] {
-        const float3 value = (parameters.flags & channel_curve_flag_inverted) != 0U      ? float3(inverse(parameters.red, 0U), inverse(parameters.green, 1U), inverse(parameters.blue, 2U))
-                             : (parameters.flags & channel_curve_flag_half_domain) != 0U ? coded()
+        const float3 value = (parameters.flags & imaging_channel_curve_flag_inverted) != 0U      ? float3(inverse(parameters.red, 0U), inverse(parameters.green, 1U), inverse(parameters.blue, 2U))
+                             : (parameters.flags & imaging_channel_curve_flag_half_domain) != 0U ? coded()
                                                                                          : linear();
         return parameters.hue_adjust != 0U && present(color) ? restored(value) : value;
     };

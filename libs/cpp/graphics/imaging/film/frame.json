@@ -1,6 +1,6 @@
 {
     "imaging_film_stop": { "caught": { "source": "Settings chosen by eye", "crawl": 400.0, "settling": 0.8 } },
-    "Film_gauge": {
+    "imaging_film_gauge": {
         "super35": { "title": "Super 35", "source": "Camera aperture 0.980 by 0.735 in, Wikipedia, List of motion picture film formats. 4 perforations of 4.75 mm", "picture": [24890.0, 18660.0], "pitch": 19000.0, "rate": 24.0 },
         "academy35": { "title": "Academy 35", "source": "Camera aperture 0.864 by 0.630 in as commonly stated, 0.868 by 0.631 in Wikipedia, List of motion picture film formats. 4 perforations of 4.75 mm", "picture": [21950.0, 16000.0], "pitch": 19000.0, "rate": 24.0 },
         "vistavision": { "title": "VistaVision", "source": "Camera aperture 1.485 by 0.981 in as commonly stated, 1.495 by 0.991 in Wikipedia, List of motion picture film formats. 8 perforations of 4.75 mm, sideways", "picture": [37720.0, 24920.0], "pitch": 38000.0, "travel": 1.5707964, "rate": 24.0 },

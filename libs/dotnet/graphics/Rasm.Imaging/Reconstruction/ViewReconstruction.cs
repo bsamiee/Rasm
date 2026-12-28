@@ -98,7 +98,7 @@ public closed record ViewReconstruction {
         [property: Description("How depth is stored and the pixels the whole picture is moved right and down in this frame. Guides and a picture between two read the camera as well, which "
             + "shading_camera_view_of makes of two matrices")] shading_camera_view View) : ViewReconstruction {
         [Description("What the numbers of the motion picture mean, as Velocity writes them unless stated. They lead to the frame before, along the sides of the picture")]
-        public motion_field Vectors { get; init; } = ShadingTypes.motion_field_displacement(-1f);
+        public shading_motion_field Vectors { get; init; } = ShadingTypes.shading_motion_field_displacement(-1f);
 
         [Description("Removes noise on the way")]
         public Option<TemporalDenoiseGuides> Guides { get; init; }
@@ -158,7 +158,7 @@ public closed record ViewReconstruction {
         public Accumulation Settings { get; init; } = Accumulation.Default;
 
         [Description("What the numbers of a picture of motion mean, as Velocity writes them unless stated: pixels to the previous place, trust from 0 to 1, and the change of distance in meters")]
-        public motion_field Vectors { get; init; } = ShadingTypes.motion_field_displacement(-1f);
+        public shading_motion_field Vectors { get; init; } = ShadingTypes.shading_motion_field_displacement(-1f);
 
         [Description("Part of the light that is mirrored, which gathers apart from the rest. It moves with its image where motion is found from cameras, and with its surface beside a picture of motion. "
             + "Distances are meters along the ray from the surface to that image, below 0 where a pane before it mirrors something nearer. Without roughness the mirror is clear")]

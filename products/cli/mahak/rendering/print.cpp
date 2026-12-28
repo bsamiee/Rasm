@@ -55,7 +55,7 @@ struct Picture {
 };
 
 struct Sheet {
-    const Print_proof* proof;
+    const imaging_print_proof* proof;
     std::vector<Picture> pictures{};
     packed_float2 size{};
     packed_float2 place{};
@@ -130,7 +130,7 @@ auto reason_of(const scheduling_refusal& refusal) -> std::string {
                                       : std::format("{}{} is {:g}, outside {:g} to {:g}", refusal.control, place, refusal.value, refusal.least, refusal.most);
 }
 
-auto planned(const Print_proof& proof, const scheduling_request& request) -> std::expected<std::vector<std::byte>, std::string> {
+auto planned(const imaging_print_proof& proof, const scheduling_request& request) -> std::expected<std::vector<std::byte>, std::string> {
     scheduling_refusal refusal{};
     std::vector<std::byte> storage(imaging_print_plan(&proof, &request, nullptr, 0U, &refusal));
     const auto written = storage.empty() ? 0UZ : imaging_print_plan(&proof, &request, storage.data(), storage.size(), &refusal);
@@ -138,7 +138,7 @@ auto planned(const Print_proof& proof, const scheduling_request& request) -> std
 }
 
 template <typename Form>
-auto printed(const Print_proof& proof, scheduling_request request, Images images, Form form) -> std::expected<Images, std::string> {
+auto printed(const imaging_print_proof& proof, scheduling_request request, Images images, Form form) -> std::expected<Images, std::string> {
     request.held = bits(images.supplied | std::views::transform(&Supplied::role));
     return planned(proof, request).and_then([&](const std::vector<std::byte>& storage) {
         const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
@@ -153,7 +153,7 @@ auto run(const scheduling_plan& plan, const Images& images) -> std::expected<voi
 
 // --- [SHEETS]
 
-auto proof_of(std::size_t at) -> Print_proof {
+auto proof_of(std::size_t at) -> imaging_print_proof {
     const auto& sheet = sheets[at];
     const auto face = std::ranges::find(sheets, at + 1U, &Sheet::back);
     auto proof = *sheet.proof;
@@ -168,7 +168,7 @@ auto proof_of(std::size_t at) -> Print_proof {
 
 auto tables_of(std::size_t at, const std::filesystem::path& folder) -> std::expected<Images, std::string> {
     const auto wanted =
-        bits(std::array{imaging_print_role_inks, imaging_print_role_separations, imaging_print_role_thresholds}) | (((std::uint64_t{1U} << (2U * screen_tile_fields)) - 1U) << imaging_print_role_rows);
+        bits(std::array{imaging_print_role_inks, imaging_print_role_separations, imaging_print_role_thresholds}) | (((std::uint64_t{1U} << (2U * imaging_screen_tile_fields)) - 1U) << imaging_print_role_rows);
     Images pictures{};
     const auto load = [&](const Picture& picture) -> std::expected<void, std::string> {
         const auto& image = pictures.make(picture.role, {.scalar = Image_scalar::float16, .width = picture.columns, .height = picture.rows});

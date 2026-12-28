@@ -37,7 +37,7 @@ struct Value_grid {
 struct Layer_picture {
     SwiftUI::Layer layer;
     float4 bounds;
-    metal_pixel_encoding pixels;
+    shading_color_pixel pixels;
     float pixel;
 
     auto stored(const float2 uv) const -> half4 {
@@ -48,7 +48,7 @@ struct Layer_picture {
 
 struct Letter_picture {
     SwiftUI::Layer layer;
-    metal_pixel_encoding pixels;
+    shading_color_pixel pixels;
     float2 origin;
     float2 low;
     float2 high;
@@ -71,7 +71,7 @@ struct Letter_picture {
 
 struct Image_picture {
     metal::texture2d<half> image;
-    metal_pixel_encoding pixels;
+    shading_color_pixel pixels;
     float4 surround;
     float2 scale;
     bool shown;
@@ -182,10 +182,10 @@ template <typename Geometry>
     const auto shown = [&] {
         const float2 seen = (position - bounds.xy) / extent;
         const float2 uv(mirrored ? 1.0F - seen.x : seen.x, seen.y);
-        const metal_pixel_encoding pixels{swiftui_display_encoding(gray, red), metal_pixel_alpha_premultiplied};
+        const shading_color_pixel pixels{swiftui_display_encoding(gray, red), shading_color_alpha_premultiplied};
         const Packed_lane lane = Packed_lane::above(image, float2(metal::ceil(extent.x), layout.z), extent, pictured > 0.0F);
         const Image_picture whole{
-            image, pixels, scene.frame.surround, float2(picture_fitted_scale(scene.frame.fit, packed_float2(extent), packed_float2(float2(texture_extent(image))))), pictured > 0.0F
+            image, pixels, scene.frame.surround, float2(shading_picture_fitted_scale(scene.frame.fit, packed_float2(extent), packed_float2(float2(texture_extent(image))))), pictured > 0.0F
         };
         const Image_picture target = lane.held() ? with<&Image_picture::window, &Image_picture::scale>(whole, lane.beneath(extent), float2(1.0F)) : whole;
         const auto page = [&](const float offset) { return Layer_picture{layer, float4(bounds.x, bounds.y + metal::max(offset, 0.0F), extent), pixels, pixel}; };
@@ -271,7 +271,7 @@ template <typename Geometry>
                 const float2 inset = metal::min(0.5F * pixel / extent, 0.5F);
                 const float2 held = metal::clamp(seen, inset, 1.0F - inset);
                 const float2 across = turned(float2(0.0F, 1.0F));
-                const metal_pixel_encoding pixels{swiftui_display_encoding(gray, red), metal_pixel_alpha_premultiplied};
+                const shading_color_pixel pixels{swiftui_display_encoding(gray, red), shading_color_alpha_premultiplied};
                 const Letter_picture letter{layer, pixels, bounds.xy, low, high, (seen - held) * extent, across * (text.rise * (1.0F - here)), across, text.blur * (1.0F - here), alone};
                 const auto dimmed = [&] { return letter.at(local) * half(reveal_opacity(local, here, text.grain, text.softness)); };
                 const auto played = [&](const effect_transition_scene stated) {

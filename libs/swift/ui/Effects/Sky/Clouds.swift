@@ -82,7 +82,7 @@ internal struct SkyTextures: Sendable {
 
     public var decks: [Deck]
     public var textures: [FieldPicture] = []
-    public var lamps: [metal_light] = []
+    public var lamps: [shading_light] = []
 
     @safe public var drawing: effect_cloud_drawing {
         get { unsafe held.record }

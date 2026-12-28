@@ -31,13 +31,13 @@ extension Warp {
         public var power: Float = 0
         public var spiral: Float = 0
         public var repetition: Float = 0
-        public var unrolling: warp_unrolling = .none
+        public var unrolling: imaging_warp_unrolling = .none
         public var feather: Angle = .degrees(12)
 
         public var edges: Edges { unrolling == .disc ? Edges(across: .periodic, down: .mirror, feather: feather.degrees / 360) : .mirrored }
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
-            let record = Warp_polar(
+            let record = imaging_warp_polar(
                 map: .init(), center: center.vector, held: held, radius: radius, turn: Float(turn.radians), falloff: falloff, arms: arms, arm_angle: Float(armAngle.radians), swell: swell,
                 mirrors: mirrors, mirror_angle: Float(mirrorAngle.radians), zoom: zoom, power: power, spiral: spiral, repeat: repetition, unrolling: unrolling)
             return [WarpMap(record)]
@@ -45,7 +45,7 @@ extension Warp {
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Poles: WarpStep {
-        public var poles: [Warp_pole] = []
+        public var poles: [imaging_warp_pole] = []
         public var share: Varying = 1
 
         public func maps(in frame: EffectFrame) -> [WarpMap] { poles.isEmpty ? [] : [WarpMap(poles)] }
@@ -54,7 +54,7 @@ extension Warp {
     @DefaultedCodable @MemberwiseInit(.public) public struct Brush: WarpStep {
         private static let mostTraced = 20
 
-        public var strokes: [Warp_stroke] = []
+        public var strokes: [imaging_warp_stroke] = []
         public var share: Varying = 1
 
         public func maps(in frame: EffectFrame) -> [WarpMap] { strokes.isEmpty ? [] : [WarpMap(strokes)] }
@@ -96,7 +96,7 @@ extension Warp {
             let velocity = frame.context.interaction.velocity
             let gain = Float(strength)
             let travel = SIMD2(Float(velocity.dx), Float(velocity.dy)) * (Float(pressure) * gain / side)
-            let stroke = Warp_stroke(
+            let stroke = imaging_warp_stroke(
                 center: frame.context.interaction.location(resting: center).vector, travel: mode == .push ? travel : .zero,
                 radius: Float(max(Double(frame.context.pixelLength), frame.points(radius))) / side, pressure: mode == .pinch ? -gain : 0, turn: mode == .twirl ? -Float(turn.radians) * gain : 0,
                 falloff: Float(falloff), restored: 0, frozen: 0, resting: 0, reserved: 0)
@@ -111,7 +111,7 @@ extension Warp {
     @DefaultedCodable @MemberwiseInit(.public) public struct Waves: WarpStep {
         public var center: UnitPoint = .center
         public var share: Varying = 1
-        public var profile: metal_wave_profile_code = .sine
+        public var profile: shading_wave_profile = .sine
         public var count: UInt32 = 3
         public var wavelength: ClosedRange<Float> = 0.12...0.25
         public var amplitude: ClosedRange<Float> = 0.5...1
@@ -127,11 +127,11 @@ extension Warp {
 
         public var drivers: EffectDriver { cyclesPerSecond != 0 ? .clock : [] }
 
-        internal func record(at time: Double) -> Warp_waves {
-            Warp_waves(
+        internal func record(at time: Double) -> imaging_warp_waves {
+            imaging_warp_waves(
                 map: .init(), center: center.vector, wavelength: SIMD2(wavelength.lowerBound, wavelength.upperBound), amplitude: SIMD2(amplitude.lowerBound, amplitude.upperBound), amount: amount,
                 direction: Float(direction.radians), spread: Float(spread.radians), phase: Float(phase - time * cyclesPerSecond), decay: decay, turn: Float(turn.radians), radius: radius,
-                profile: profile, count: count, seed: metal_seed_parameters(seed: seed, stream: "wave-warp"))
+                profile: profile, count: count, seed: shading_random_seed(seed: seed, stream: "wave-warp"))
         }
 
         public func maps(in frame: EffectFrame) -> [WarpMap] { count > 0 && wavelength.lowerBound > 0 ? [WarpMap(record(at: frame.context.time))] : [] }
@@ -148,7 +148,7 @@ extension Warp {
         public var drivers: EffectDriver { noise.isMoving ? .clock : [] }
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
-            let record = Warp_turbulence(map: .init(), noise: noise.layout(cell: cell, time: frame.context.time, seed: metal_seed_parameters(seed: seed, stream: "turbulence")), amount: amount)
+            let record = imaging_warp_turbulence(map: .init(), noise: noise.layout(cell: cell, time: frame.context.time, seed: shading_random_seed(seed: seed, stream: "turbulence")), amount: amount)
             return [WarpMap(record)]
         }
     }
@@ -160,7 +160,7 @@ extension Warp {
         public var share: Varying = 1
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
-            let record = Warp_edges(map: .init(), band: band, curl: Float(frame.points(curl)) / frame.bounds.size.extent.min(), pinch: pinch)
+            let record = imaging_warp_edges(map: .init(), band: band, curl: Float(frame.points(curl)) / frame.bounds.size.extent.min(), pinch: pinch)
             return [WarpMap(record)]
         }
     }
@@ -203,7 +203,7 @@ extension Warp {
             let rows = points.count / columns
             let nodes = points.enumerated().map { index, point in SIMD4(point, SIMD2(heights.indices.contains(index) ? heights[index] : 0, 1)) }
             let (texels, farthest) = nodes.withUnsafeBufferPointer { nodes -> ([SIMD4<Float>], SIMD2<Float>) in
-                var mesh = unsafe Warp_mesh(nodes: nodes.baseAddress!, columns: UInt32(columns), rows: UInt32(rows))
+                var mesh = unsafe imaging_warp_mesh(nodes: nodes.baseAddress!, columns: UInt32(columns), rows: UInt32(rows))
                 var plane = [SIMD4<Float>](repeating: .zero, count: columns * (2 * rows - 1))
                 let farthest = unsafe imaging_warp_mesh_plane(&mesh, &plane)
                 return (plane, farthest)
@@ -214,7 +214,7 @@ extension Warp {
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             switch nodes {
-            case _ where columns < 2 || points.count < 2 * columns || points.count % columns != 0 || points.count > Int(warp_most_cells): []
+            case _ where columns < 2 || points.count < 2 * columns || points.count % columns != 0 || points.count > Int(imaging_warp_most_cells): []
             case .landings: [landed(in: frame)]
             case .sources: [WarpMap(.grid(points.map { point in SIMD4(point, SIMD2(0, 1)) }, columns: columns), reading: .lattice, in: frame)]
             }
@@ -251,7 +251,7 @@ extension Warp {
             let rise = amount * Float(texel) / (side * side)
             let farthest = (simd_abs(amount) + 2 * Float(texel)) / side
             return switch source {
-            case .places(let plane, let isUpward): plane.isWhole ? [WarpMap(plane, reading: .places, gain: isUpward ? warp_gain_exchanged : .identity, in: frame)] : []
+            case .places(let plane, let isUpward): plane.isWhole ? [WarpMap(plane, reading: .places, gain: isUpward ? imaging_warp_gain_exchanged : .identity, in: frame)] : []
             case _ where !texel.isNormal || texel <= 0 || amount == .zero || !amount.x.isFinite || !amount.y.isFinite: []
             case .light: [WarpMap(.light(texel: texel), reading: .slopes, gain: .moving(by: rise), farthest: farthest, in: frame)]
             case .field(let followed): [WarpMap(.field(followed, texel: texel), reading: .slopes, gain: .moving(by: rise), farthest: farthest, in: frame)]
@@ -288,7 +288,7 @@ extension Warp {
         }
 
         public var vectors: Vectors
-        public var field: motion_field
+        public var field: shading_motion_field
         public var seconds: Double = 1.0 / 24
         public var farthest: EffectLength? = nil
         public var border: Border = .open
@@ -305,7 +305,7 @@ extension Warp {
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let bound = farthest.map { length in SIMD2(repeating: Float(frame.points(length)) / frame.bounds.size.extent.min()) } ?? .zero
-            func held(_ picture: FieldPicture) -> WarpMap { WarpMap(Warp_motion(map: .init(), seconds: Float(seconds), plane: .init(handle: 0), field: field, farthest: bound), in: picture) }
+            func held(_ picture: FieldPicture) -> WarpMap { WarpMap(imaging_warp_motion(map: .init(), seconds: Float(seconds), plane: .init(handle: 0), field: field, farthest: bound), in: picture) }
             return switch (vectors, Result { () throws(RenderingError) in try vectors.rows(in: frame) }) {
             case _ where seconds == 0 || !seconds.isFinite || field.span == 0: []
             case (_, .success(let rows?)): [carried(rows.texels, columns: rows.columns, in: frame)]
@@ -319,10 +319,10 @@ extension Warp {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension motion_field {
+extension shading_motion_field {
     internal func laid(_ texels: [SIMD4<Float>], columns: Int, over extent: SIMD2<Float>, _ taken: (_ way: SIMD2<Float>, _ trust: Float) -> SIMD2<Float>) -> [SIMD4<Float>] {
         let size = SIMD2(Float(columns), Float(texels.count / columns))
-        let covered = size * picture_fitted_scale(fit, extent, size)
+        let covered = size * shading_picture_fitted_scale(fit, extent, size)
         return texels.indices.map { index in
             let cell = SIMD2(Float(index % columns), Float(index / columns))
             let from: SIMD2<Float> = ((cell + 0.5) / size - 0.5) * covered + 0.5 * size

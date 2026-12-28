@@ -77,19 +77,19 @@ struct Refined {
 
 auto is_part(const imaging_part& part) -> bool { return part.whole.x != 0U && part.whole.y != 0U; }
 
-auto is_aligned(const metal_packed_float3x2& alignment) -> bool {
+auto is_aligned(const packed_float3x2& alignment) -> bool {
     return std::ranges::any_of(alignment.rows, [](const packed_float2& row) static { return row.x != 0.0F || row.y != 0.0F; });
 }
 
-auto met(const Sample_region& first, const Sample_region& second) -> Sample_region {
+auto met(const shading_sample_region& first, const shading_sample_region& second) -> shading_sample_region {
     return {.left = std::max(first.left, second.left), .top = std::max(first.top, second.top), .right = std::min(first.right, second.right), .bottom = std::min(first.bottom, second.bottom)};
 }
 
-auto around(const Sample_region& held, const Sample_region& next) -> Sample_region {
+auto around(const shading_sample_region& held, const shading_sample_region& next) -> shading_sample_region {
     return {.left = std::min(held.left, next.left), .top = std::min(held.top, next.top), .right = std::max(held.right, next.right), .bottom = std::max(held.bottom, next.bottom)};
 }
 
-auto held_by(const imaging_part& part, std::uint32_t width, std::uint32_t height) -> Sample_region {
+auto held_by(const imaging_part& part, std::uint32_t width, std::uint32_t height) -> shading_sample_region {
     const auto left = static_cast<std::int32_t>(part.origin.x);
     const auto top = static_cast<std::int32_t>(part.origin.y);
     return {.left = left, .top = top, .right = left + static_cast<std::int32_t>(width), .bottom = top + static_cast<std::int32_t>(height)};
@@ -114,7 +114,7 @@ auto added_up(Plan& plan, Resource own, Going_on pair, const scheduling_resource
     return kept.next;
 }
 
-auto over_region(scheduling_pass pass, const Sample_region& region) -> scheduling_pass {
+auto over_region(scheduling_pass pass, const shading_sample_region& region) -> scheduling_pass {
     const auto [width, height] = region_extent(region);
     const auto [left, top] = region_extent({.left = 0, .top = 0, .right = region.left, .bottom = region.top});
     std::ranges::copy(std::array{std::max(width, 1U), std::max(height, 1U), 1U}, std::begin(pass.grid));
@@ -125,14 +125,14 @@ auto over_region(scheduling_pass pass, const Sample_region& region) -> schedulin
 
 // --- [RANKS]
 
-auto ranked_by(const Imaging_measured& reading, imaging_ranks_order order) -> Imaging_measured {
+auto ranked_by(const imaging_measured& reading, imaging_ranks_order order) -> imaging_measured {
     const bool ranges = order == imaging_ranks_order_ranged;
     const auto measure = reading.ranged;
     auto compared = reading;
     compared.reading = ranges ? imaging_reading_measures : reading.reading;
     compared.measures = ranges ? imaging_measures{.x = measure, .y = measure, .z = measure, .w = measure} : reading.measures;
     compared.stops = ranges ? 0U : reading.stops;
-    compared.band = reading.band == measured_band_ranks ? measured_band_none : reading.band;
+    compared.band = reading.band == imaging_measured_band_ranks ? imaging_measured_band_none : reading.band;
     return compared;
 }
 
@@ -146,8 +146,8 @@ auto rising(const imaging_ranks& ranks) -> std::vector<Ranked_share> {
 
 // --- [QUANTITIES]
 
-auto thinned(const metal_grid_origin& whole, std::uint32_t most) -> scheduling_resource {
-    constexpr std::uint32_t longest = pixel_maximum_texture_side;
+auto thinned(const shading_kernel_origin& whole, std::uint32_t most) -> scheduling_resource {
+    constexpr std::uint32_t longest = imaging_pixel_maximum_texture_side;
     const auto pixels = std::uint64_t{whole.x} * whole.y;
     const auto wanted = most == 0U ? pixels : std::min(std::uint64_t{most}, pixels);
     const auto even = static_cast<std::uint32_t>(std::lround(std::sqrt(static_cast<double>(wanted) * whole.x / whole.y)));
@@ -156,10 +156,10 @@ auto thinned(const metal_grid_origin& whole, std::uint32_t most) -> scheduling_r
 }
 
 auto as_quantities(Resource quantities, const scheduling_resource& content) -> Sampled_source {
-    const Imaging_measured reading{
+    const imaging_measured reading{
         .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_coverage},
         .ranged = imaging_measure_coverage,
-        .alpha = metal_pixel_alpha_straight,
+        .alpha = shading_color_alpha_straight,
         .gain = 1.0F,
         .ranged_power = 1.0F
     };
@@ -213,7 +213,7 @@ auto drawn(Plan& plan, Resource tallies, const imaging_scope_view& view, const P
 
 // --- [CELLS]
 
-auto tile_pixels(const Sample_region& region, const imaging_tiles& tiles) -> std::uint64_t {
+auto tile_pixels(const shading_sample_region& region, const imaging_tiles& tiles) -> std::uint64_t {
     const auto [width, height] = region_extent(region);
     const auto longest = [](std::uint32_t side, std::uint32_t count) static { return std::uint64_t{(side + count - 1U) / count}; };
     return std::max(longest(width, tiles.columns) * longest(height, tiles.rows), std::uint64_t{1});
@@ -221,7 +221,7 @@ auto tile_pixels(const Sample_region& region, const imaging_tiles& tiles) -> std
 
 // --- [REFUSALS]
 
-auto reaches_beside(const imaging_measurement& measurement, const Imaging_measured& reading, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
+auto reaches_beside(const imaging_measurement& measurement, const imaging_measured& reading, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& whole = measurement.part.whole;
     const auto everything = region_of({}, whole.x, whole.y);
     const auto region = met(region_of(reading.region, whole.x, whole.y), everything);
@@ -244,7 +244,7 @@ auto joinable(const imaging_measurement& measurement, const scheduling_request& 
     const bool in_lanes = measurement.ranks != nullptr && measurement.ranks->lanes != 0U && asked(imaging_measurement_role_ranks);
     const bool sampled = in_lanes || asked(imaging_measurement_role_quantities, imaging_measurement_role_palette)
                          || (!includes(request.held, imaging_measurement_role_palette) && asked(imaging_measurement_role_entries, imaging_measurement_role_labels));
-    const auto most_bands = includes(request.held, imaging_measurement_role_ranks) ? measured_band_ranks : measured_band_limits;
+    const auto most_bands = includes(request.held, imaging_measurement_role_ranks) ? imaging_measured_band_ranks : imaging_measured_band_limits;
     return every(within("part.whole.x", whole.x, 1.0, imaging_whole_longest_side),
         within("part.whole.y", whole.y, 1.0, imaging_whole_longest_side),
         within("part.origin.x", origin.x, 0.0, static_cast<double>(whole.x) - request.width),
@@ -256,8 +256,8 @@ auto joinable(const imaging_measurement& measurement, const scheduling_request& 
         within("ranks.order", in_lanes ? measurement.ranks->order : imaging_ranks_order_first, imaging_ranks_order_first, imaging_ranks_order_greatest),
         within("samples", measurement.samples, sampled && !includes(request.held, imaging_measurement_role_quantities) ? 1.0 : 0.0, scheduling::greatest_finite))
         .and_then([&] {
-            return each_row(borrowed(measurement.rows, measurement.row_count), [&](const Imaging_measured& reading, std::uint32_t row) {
-                return within("rows.band", reading.band, measured_band_none, most_bands, row).and_then([&] { return reaches_beside(measurement, reading, request); });
+            return each_row(borrowed(measurement.rows, measurement.row_count), [&](const imaging_measured& reading, std::uint32_t row) {
+                return within("rows.band", reading.band, imaging_measured_band_none, most_bands, row).and_then([&] { return reaches_beside(measurement, reading, request); });
             });
         })
         .and_then([&] {
@@ -272,7 +272,7 @@ auto part_within_limits(const imaging_measurement& measurement) -> std::expected
 
 auto carried(const imaging_measurement& measurement, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr auto most_rows = 16384.0;
-    return every(sized(request, pixel_maximum_texture_side),
+    return every(sized(request, imaging_pixel_maximum_texture_side),
         within("row_count", measurement.row_count, 1.0, most_rows),
         part_within_limits<&imaging_measurement::ranks>(measurement),
         part_within_limits<&imaging_measurement::palette>(measurement),
@@ -296,7 +296,7 @@ auto carried(const imaging_measurement& measurement, const scheduling_request& r
 
 auto planned(const imaging_measurement& measurement, const scheduling_request& request) -> Plan {
     const bool parted = is_part(measurement.part);
-    const auto placed_here = [&](const Imaging_measured& reading) {
+    const auto placed_here = [&](const imaging_measured& reading) {
         auto held = placed(reading, request.width, request.height, measurement.part);
         held.place.alignment = measurement.alignment;
         return held;
@@ -346,13 +346,13 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
     });
     const auto quantities = given || parted ? gathered : as_quantities(quantified(), grid);
 
-    const auto table = numbers(measurement.single != 0U ? 1U : std::uint32_t{measured_columns}, static_cast<std::uint32_t>(rows.size()));
+    const auto table = numbers(measurement.single != 0U ? 1U : std::uint32_t{imaging_measured_columns}, static_cast<std::uint32_t>(rows.size()));
     const auto read = [&] {
         const auto kept = parted ? plan.kept(std::to_underlying(Going_on::readings), words(rows.size() * std::uint64_t{measured_part_rows} * 4U)) : Kept{};
         return measured_rows(plan, pictures, rows, plan.result(imaging_measurement_role_readings, table), 0U, kept);
     };
     const auto readings = plan.holds(imaging_measurement_role_readings) ? plan.supplied(imaging_measurement_role_readings, table) : read();
-    std::ranges::for_each(borrowed(measurement.followed, 1UZ), [&](const Imaging_followed& settings) {
+    std::ranges::for_each(borrowed(measurement.followed, 1UZ), [&](const imaging_followed& settings) {
         plan.deliver(imaging_measurement_role_followed, followed(plan, readings, as_role(imaging_measurement_role_followed, table), std::to_underlying(Going_on::followed), settings));
     });
     const auto lanes = plan.run({.function = "imaging_quantities"},
@@ -429,8 +429,8 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
     std::ranges::for_each(borrowed(measurement.sum, 1UZ), [&](const imaging_running_sum& sum) {
         const bool upright = sum.upright != 0U;
         const auto lines = upright ? whole.x : whole.y;
-        const auto along = std::min(lines, std::uint32_t{grid_longest_side});
-        const auto beside = (lines - 1U) / std::uint32_t{grid_longest_side} + 1U;
+        const auto along = std::min(lines, std::uint32_t{shading_grid_longest_side});
+        const auto beside = (lines - 1U) / std::uint32_t{shading_grid_longest_side} + 1U;
         const auto totals = upright ? numbers(along, beside) : numbers(beside, along);
         const auto kept = going_on(Going_on::sums, as_role(imaging_measurement_role_sums, sum.whole != 0U ? totals : each_pixel));
         plan.update({.function = "imaging_running_sum", .grid = {1U, lines, 1U}, .unit = scheduling_unit_simdgroups, .weight = static_cast<float>(upright ? request.height : request.width)},
@@ -451,8 +451,8 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
 
 // --- [STEPS]
 
-auto placed(const Imaging_measured& reading, std::uint32_t width, std::uint32_t height, const imaging_part& part) -> Placed_reading {
-    const auto whole = is_part(part) ? part.whole : metal_grid_origin{.x = width, .y = height};
+auto placed(const imaging_measured& reading, std::uint32_t width, std::uint32_t height, const imaging_part& part) -> Placed_reading {
+    const auto whole = is_part(part) ? part.whole : shading_kernel_origin{.x = width, .y = height};
     const auto held = held_by(part, width, height);
     const auto region = met(region_of(reading.region, whole.x, whole.y), region_of({}, whole.x, whole.y));
     const auto own = met(met(region, region_of(part.counted, whole.x, whole.y)), held);
@@ -496,7 +496,7 @@ auto measured_rows(Plan& plan, const Measured_pictures& pictures, std::span<cons
     return table;
 }
 
-auto followed(Plan& plan, Resource table, const scheduling_resource& content, std::uint32_t pair, const Imaging_followed& settings) -> Resource {
+auto followed(Plan& plan, Resource table, const scheduling_resource& content, std::uint32_t pair, const imaging_followed& settings) -> Resource {
     const auto kept = plan.kept(pair, content);
     plan.update({.function = "imaging_followed", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all},
         kept.next,

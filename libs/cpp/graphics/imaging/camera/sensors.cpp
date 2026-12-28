@@ -59,7 +59,7 @@ auto planned(const imaging_sensor_capture& stated, const scheduling_request& req
     constexpr float neighbors = 2.0F;
     const auto whole = whole_of(stated, request);
     const auto sensels = [&](std::uint32_t pixels) { return static_cast<std::uint32_t>(std::round(rows_of(stated, whole.y) * pixels / whole.y)); };
-    return carried(stated).and_then([&] { return every(within("rows", sensels(whole.x), 1.0, grid_longest_side), inside_whole(stated, request)); }).transform([&] {
+    return carried(stated).and_then([&] { return every(within("rows", sensels(whole.x), 1.0, shading_grid_longest_side), inside_whole(stated, request)); }).transform([&] {
         Plan plan{request, imaging_sensor_role_picture};
         auto capture = stated;
         capture.rows = sensels(whole.y);

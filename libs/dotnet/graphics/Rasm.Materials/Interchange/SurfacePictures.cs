@@ -62,7 +62,7 @@ internal sealed record SurfacePicture(string Suffix, Seq<MaterialProperty> Sourc
     internal static SurfacePicture Light { get; } = new("emissive", [MaterialProperty.Emission, MaterialProperty.Coat], static point => new Vector4(point.emission, 1f)) { Color = true, Colors = LaneFit.Peak };
 
     internal static SurfacePicture Coat(float index)
-        => new("clearcoat", [.. Coated, MaterialProperty.CoatRoughness, MaterialProperty.CoatSlopeVariance], point => new Vector4(surface_coat_cover(point.coat, point.coat_index, index), point.coat_roughness, 0f, 1f));
+        => new("clearcoat", [.. Coated, MaterialProperty.CoatRoughness, MaterialProperty.CoatSlopeVariance], point => new Vector4(shading_surface_coat_cover(point.coat, point.coat_index, index), point.coat_roughness, 0f, 1f));
 
     internal static Vector4 Facing(Vector2 slope) => new((material_slope_normal(slope) * 0.5f) + new Vector3(0.5f), 1f);
 

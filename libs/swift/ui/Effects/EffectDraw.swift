@@ -91,7 +91,7 @@ public struct EffectDraw: Sendable {
     private var limit: EffectLimit?
     private var refusal: RenderingError?
     private var stated: [RenderingError.Refusal] = []
-    internal var edges: (across: metal_wrap_mode_code, down: metal_wrap_mode_code) = (.clamp, .clamp)
+    internal var edges: (across: shading_texture_wrap, down: shading_texture_wrap) = (.clamp, .clamp)
 
     internal var record: Data { authored.bytes }
 }
@@ -256,7 +256,7 @@ extension EffectDraw {
         let placed = try placed(in: frame, passes: passes, on: true, encoding: encoding, limit: textures.limit) { field throws(RenderingError) in
             frame.laid(try graph.picture(of: field, over: textures, format: .rgba16Float, in: frame))
         }
-        let space = metal_pixel_encoding(encoding: encoding, alpha: .premultiplied)
+        let space = shading_color_pixel(encoding: encoding, alpha: .premultiplied)
         let held = try placed.pictures.enumerated().map { index, picture throws(RenderingError) -> (texture: any MTLTexture, part: PicturePart) in
             switch try index + 1 == placed.placement.image ? graph.texture(of: picture, as: space, over: textures, in: frame) : nil {
             case let own?: return (own, PicturePart())

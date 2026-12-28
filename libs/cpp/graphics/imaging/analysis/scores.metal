@@ -92,7 +92,7 @@ inline auto counted(const float4 value) -> float4 { return metal::select(float4(
     const auto averaged = [&] {
         const float4 sharpness = metal::rsqrt(metal::max(hidden.read(uint2(position.y, 0U)), 0x1p-20F));
         const metal::float2x4 first(quantiles.read(uint2(0U)), quantiles.read(uint2(0U)));
-        return fold(Steps<uint(grid_longest_side)>(width - 1U), first, [&](const uint index, const metal::float2x4 held) {
+        return fold(Steps<uint(shading_grid_longest_side)>(width - 1U), first, [&](const uint index, const metal::float2x4 held) {
             const float4 next = quantiles.read(uint2(index + 1U, 0U));
             const float4 above = normal_survival((Normal_scores::score_at(float(index) + 0.5F, width) - own) * sharpness);
             return metal::float2x4(held[0] + above * (next - held[1]), next);

@@ -197,8 +197,8 @@ public struct PixelContract: Hashable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension metal_pixel_encoding {
-    public init(space: PixelColorSpace, alpha: metal_pixel_alpha = .premultiplied) { self.init(encoding: space.displayEncoding, alpha: alpha) }
+extension shading_color_pixel {
+    public init(space: PixelColorSpace, alpha: shading_color_alpha = .premultiplied) { self.init(encoding: space.displayEncoding, alpha: alpha) }
 
     public init?(contract: PixelContract, role: ColorRole) {
         switch contract.pixelColorSpace(for: role) {
@@ -217,7 +217,7 @@ extension shading_color_encoding {
 }
 
 extension MTLPixelFormat {
-    public var appliesSRGBTransfer: Bool { pixel_layout(format: self, options: []).srgb }
+    public var appliesSRGBTransfer: Bool { imaging_pixel_layout(format: self, options: []).srgb }
 
     var bitmapFormat: CIFormat? {
         switch self {

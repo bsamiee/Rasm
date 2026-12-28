@@ -21,28 +21,28 @@ extern "C" {
 
 // --- [MEASURES]
 
-typedef struct Relief_curvature {
+typedef struct imaging_relief_curvature {
     float radius PARAMETER(parameter_unit_meter, 0.0F, 1.0e6F, "Radius of the disc the surface is averaged over before it is measured") USUAL(0.0005F, 0.02F);
-} Relief_curvature;
+} imaging_relief_curvature;
 
 // --- [TRANSPORT]
 
-typedef enum __attribute__((enum_extensibility(closed))) Transport_code : uint32_t { transport_code_average, transport_code_highest, transport_code_lowest } Transport_code;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_transport : uint32_t { imaging_transport_average, imaging_transport_highest, imaging_transport_lowest } imaging_transport;
 
-typedef struct Relief_downslope {
+typedef struct imaging_relief_downslope {
     packed_float2 drift MEANING("Slope of the mean plane downhill, 0 on a floor and (0, 1) on a wall, y down");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 1.0e6F, "Radius of the disc slopes are averaged over") USUAL(0.0005F, 0.02F);
     float steepness PARAMETER(parameter_unit_one, 0.0F, 1.0e6F, "Slope at which half the distance is covered, 0 moving everything alike") USUAL(0.0F, 0.5F);
-} Relief_downslope;
+} imaging_relief_downslope;
 
-typedef struct Relief_transport {
+typedef struct imaging_relief_transport {
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn from the flow, a quarter turn following contours") USUAL(-3.1415927F, 3.1415927F);
     float distance PARAMETER(parameter_unit_meter, -1.0e6F, 1.0e6F, "Path followed where the flow has length 1, negative to carry against it") USUAL(0.001F, 0.5F);
     float decay PARAMETER(parameter_unit_meter, 0.0F, 1.0e6F, "Distance over which a load falls to 1/e") USUAL(0.001F, 1.0F);
-    uint32_t steps PARAMETER(parameter_unit_one, 1, relief_steps, "Samples along the path") USUAL(8, 32);
+    uint32_t steps PARAMETER(parameter_unit_one, 1, imaging_relief_steps, "Samples along the path") USUAL(8, 32);
     uint32_t channel PARAMETER(parameter_unit_one, 0, 3, "Channel of the first plane that ranks texels");
-    Transport_code carried MEANING("Mean along the path, or its highest or lowest value");
-} Relief_transport;
+    imaging_transport carried MEANING("Mean along the path, or its highest or lowest value");
+} imaging_relief_transport;
 
 // --- [RELIEF]
 
@@ -68,30 +68,30 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_relief_role : uin
     imaging_relief_role_mesh_tangents MEANING("Unit tangent of the mesh, and in alpha the sign of its bitangent, 0 where it has none") = 12U,
     imaging_relief_role_planes MEANING("First of 8 planes to carry along the flow, the others in the roles after it. The first is needed for any of them, and ranks texels where the highest or lowest "
                                        "value is kept") = 13U,
-    imaging_relief_role_carried MEANING("First of the 8 carried planes, in the order of their sources") = imaging_relief_role_planes + relief_planes,
-    imaging_relief_role_count = imaging_relief_role_carried + relief_planes
+    imaging_relief_role_carried MEANING("First of the 8 carried planes, in the order of their sources") = imaging_relief_role_planes + imaging_relief_planes,
+    imaging_relief_role_count = imaging_relief_role_carried + imaging_relief_planes
 } imaging_relief_role;
 
 typedef struct SUBJECT(relief) imaging_relief {
-    Relief_domain domain;
+    imaging_relief_domain domain;
     uint32_t cycles PARAMETER(parameter_unit_one,
         0,
         imaging_poisson_cycles,
         "Cycles that settle heights found from normals. 0 takes what the slopes add up to, which is exact where the normals are of one surface. 2 settle a picture with noise, and charts to a "
         "thousandth of their relief") USUAL(0.0F, 4.0F);
-    Relief_sky_view sky_view;
-    Relief_curvature curvature;
-    Relief_downslope downslope;
-    Relief_transport transport;
+    imaging_relief_sky_view sky_view;
+    imaging_relief_curvature curvature;
+    imaging_relief_downslope downslope;
+    imaging_relief_transport transport;
     uint32_t channel PARAMETER(parameter_unit_one, 0, 3, "Channel of the picture that holds the heights");
-    Sample_region region
+    shading_sample_region region
         MEANING("Texels to measure, all 0 for every one, as where a brush has changed the heights. The heights around them still count, and the texels outside keep what they held. Mip levels are "
                 "made whole");
     uint32_t complete MEANING("1 where every texel holds a height, or a normal it is found from, which spares the passes that fill holes, 0 where some may be missing");
 } imaging_relief;
 
-static_assert(sizeof(Relief_curvature) == 4U && sizeof(Relief_downslope) == 16U && sizeof(Relief_transport) == 24U);
-static_assert(__builtin_offsetof(Relief_downslope, radius) == 8U && __builtin_offsetof(Relief_transport, steps) == 12U);
+static_assert(sizeof(imaging_relief_curvature) == 4U && sizeof(imaging_relief_downslope) == 16U && sizeof(imaging_relief_transport) == 24U);
+static_assert(__builtin_offsetof(imaging_relief_downslope, radius) == 8U && __builtin_offsetof(imaging_relief_transport, steps) == 12U);
 static_assert(sizeof(imaging_relief) == 100U && alignof(imaging_relief) == 4U);
 static_assert(__builtin_offsetof(imaging_relief, curvature) == 32U && __builtin_offsetof(imaging_relief, transport) == 52U && __builtin_offsetof(imaging_relief, region) == 80U);
 

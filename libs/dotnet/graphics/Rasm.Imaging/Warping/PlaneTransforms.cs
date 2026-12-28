@@ -85,7 +85,7 @@ public sealed record Shake(
 
     [Description("Takes a pixel of the shaken picture to the still one, a number of seconds in")]
     internal Matrix4x4 At(double seconds, HashSeed seed, PixelExtent extent)
-        => WarpPoses.warp_shake_at(new Warp_shake {
+        => WarpPoses.imaging_warp_shake_at(new imaging_warp_shake {
             amplitude = Amplitude, rotation = float.Abs((float)Rotation.Radians), zoom = float.Abs(float.Log2(Zoom)), sway = Sway, tremor = Rate, tremble = Tremor,
             coupling = Coupling, roughness = Roughness, lacunarity = Lacunarity, octaves = (uint)Layers, seed = XxHash32.HashToUInt32(MemoryMarshal.AsBytes([seed])),
         }, seconds, extent.Point(Vector2.One));

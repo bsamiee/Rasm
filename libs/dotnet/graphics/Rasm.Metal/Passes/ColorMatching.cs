@@ -36,16 +36,16 @@ internal static class ColorMatching {
             },
             anchors = (uint)row.Part.Anchors.Count,
         })],
-            [.. state.Work.Parts.Bind(static row => row.Part.Anchors).Map(static anchor => anchor.Move()).Map(static move => new Imaging_color_move { from = move.From, to = move.To, reach = move.Reach })],
+            [.. state.Work.Parts.Bind(static row => row.Part.Anchors).Map(static anchor => anchor.Move()).Map(static move => new imaging_color_move { from = move.From, to = move.To, reach = move.Reach })],
             state.Work.Source, textures, imaging_match_role.picture, [
                 (imaging_match_role.kept, state.Work.Kept), .. state.Changes.Map(static (table, index) => (imaging_match_role.changes + (uint)index, new PlannedSource(table))),
                 .. state.Work.Parts.Map(static (row, index) => (imaging_match_role.mattes + (uint)index, new PlannedSource(row.Matte))),
             ]);
 
     private static unsafe Fin<PlannedOperation> Stated(
-        Matching.Lattice match, imaging_match_region[] regions, Imaging_color_move[] anchors, Picture source, Func<Picture, Fin<IMTLTexture>> textures, imaging_match_role written,
+        Matching.Lattice match, imaging_match_region[] regions, imaging_color_move[] anchors, Picture source, Func<Picture, Fin<IMTLTexture>> textures, imaging_match_role written,
         Seq<(imaging_match_role Role, PlannedSource Source)> read)
         => textures(source).Bind(static scene => scene.Dimensions).Map(size => PlannedOperation.Of(nameof(Planners.imaging_match_plan), pins => new imaging_match {
-            fit = match.Fit.Parameters(), regions = pins.Of<imaging_match_region>(regions), region_count = (nuint)regions.Length, anchors = pins.Of<Imaging_color_move>(anchors), anchor_count = (nuint)anchors.Length,
+            fit = match.Fit.Parameters(), regions = pins.Of<imaging_match_region>(regions), region_count = (nuint)regions.Length, anchors = pins.Of<imaging_color_move>(anchors), anchor_count = (nuint)anchors.Length,
         }, written, [(imaging_match_role.scene, source), .. read]) with { Size = size });
 }

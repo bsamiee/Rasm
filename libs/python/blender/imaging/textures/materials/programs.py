@@ -548,7 +548,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             Every pattern with the nearest sizes, or a fault where one cannot be formed.
         """
         native = self.library.native
-        structure, sides = native.records.types.structure, native.records.listing.interface.cases["pattern_side_flags"]
+        structure, sides = native.records.types.structure, native.records.listing.interface.cases["shading_pattern_side_flags"]
         texel, (rows, columns), (down, across) = tile.texel(self.width), tile.shape, tile.repeats
         ends = structure("material_tile")(width=columns * texel * across, height=rows * texel * down, stretch=tile.stretch)
         laid, count = ctypes.POINTER(structure("material_spacing"))(), ctypes.c_size_t()
@@ -571,7 +571,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def told(_: None, /) -> Closing:
             patterns = tuple(laid[: count.value])
             chosen = tuple(row.steps for row in patterns if places is None or row.place.decode() in places)
-            near = (native.read(name, (structure("Pattern_steps") * len(chosen))(*chosen), len(chosen), ends) for name in ("material_spacings_across_read", "material_spacings_down_read"))
+            near = (native.read(name, (structure("shading_pattern_steps") * len(chosen))(*chosen), len(chosen), ends) for name in ("material_spacings_across_read", "material_spacings_down_read"))
             widths, heights = ((found.shorter or None, found.longer or None) for found in near)
             return Closing(patterns=tuple(map(pattern, patterns)), widths=widths, heights=heights)
 

@@ -85,7 +85,7 @@ auto fitted(Plan& plan, const imaging_match_fit& fit, std::uint32_t region, std:
         const auto [reference, part] = sources[round % sources.size()];
         const Record record{imaging_match_round{.fit = fit, .round = round}};
         const auto curve = plan.run({.function = "imaging_match_curve", .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups},
-            plane(scheduling_format_r32_float, match_bins, 1U),
+            plane(scheduling_format_r32_float, imaging_match_bins, 1U),
             {.resources = {scene, reference, matte, part, held}, .records = {record}});
         return plan.run({.function = "imaging_match_changed"}, written(round), {.resources = {held, curve}, .records = {record}});
     });
@@ -117,7 +117,7 @@ auto planned(const imaging_match& match, const scheduling_request& request) -> s
 
         // --- [ANCHORS]
 
-        const auto moves = plan.scratch(scheduling::buffer(std::max(anchors.size(), 1UZ) * sizeof(Imaging_color_move), true));
+        const auto moves = plan.scratch(scheduling::buffer(std::max(anchors.size(), 1UZ) * sizeof(imaging_color_move), true));
         std::ranges::for_each(std::views::single(static_cast<std::uint32_t>(anchors.size())) | std::views::filter([](std::uint32_t colors) static { return colors > 0U; }), [&](std::uint32_t colors) {
             plan.update({.function = "imaging_match_anchored", .grid = {colors, 1U, 1U}, .cut = scheduling_axis_flags_x},
                 moves,

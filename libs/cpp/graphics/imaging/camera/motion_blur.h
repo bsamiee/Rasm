@@ -26,14 +26,14 @@ enum { imaging_motion_blur_tap_limit = 256, imaging_motion_tile_limit = 64, imag
 
 typedef struct SUBJECT(motion) imaging_motion_blur {
     imaging_shutter shutter;
-    motion_field motion MEANING("How the picture of motion states it. What the poses of the camera state is left out of it");
+    shading_motion_field motion MEANING("How the picture of motion states it. What the poses of the camera state is left out of it");
     shading_camera_depth depth MEANING("How the picture of depth stores it");
     packed_float2 light PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shares of the light at which this picture starts and stops standing for the scene. 0 and 1 where it stands for the whole exposure");
     float discontinuity PARAMETER(parameter_unit_meter, 0.0F, 1.0e+9F, "Distance between surfaces that hide one another") USUAL(0.05F, 2.0F);
     float reach PARAMETER(parameter_unit_short_side, 0.0F, __FLT_MAX__, "Farthest a point is followed from its pictured place, at most 2,048 pixels") USUAL(0.02F, 0.5F);
     uint32_t taps PARAMETER(parameter_unit_one, 1, imaging_motion_blur_tap_limit, "Most moments of the exposure a pixel looks at") USUAL(16, 64);
     uint32_t poses MEANING("Places of the camera, spread evenly over the seconds this picture stands for. 0 for one that stands still, or whose motion the picture of motion holds");
-    metal_seed_parameters seed MEANING("Noise between the moments. Its draw is the number of the frame");
+    shading_random_seed seed MEANING("Noise between the moments. Its draw is the number of the frame");
 } imaging_motion_blur;
 
 typedef struct imaging_motion_tiles {
@@ -42,8 +42,8 @@ typedef struct imaging_motion_tiles {
     uint32_t tile MEANING("Side of a tile in pixels");
     uint32_t width MEANING("Pixels of the picture");
     uint32_t height;
-    metal_grid_origin origin MEANING("First pixel of the picture in the whole one, whose tiles count from its own corner");
-    metal_grid_origin whole MEANING("Pixels of the whole picture");
+    shading_kernel_origin origin MEANING("First pixel of the picture in the whole one, whose tiles count from its own corner");
+    shading_kernel_origin whole MEANING("Pixels of the whole picture");
 
 #ifdef __METAL_VERSION__
     auto before() const -> uint2 { return uint2(origin.x, origin.y) % tile; }
@@ -66,10 +66,10 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_motion_blur_rol
 
 typedef struct imaging_motion_blur_scene {
     imaging_motion_blur blur;
-    const metal_packed_float4x4* _Nullable poses
+    const packed_float4x4* _Nullable poses
         MEANING("Each takes a pixel of the finished picture to the place in the scene's picture the camera sees there at that moment, for row vectors. Both count over the whole picture");
-    metal_grid_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it");
-    metal_grid_origin whole SUPPLIED("Pixels of the whole picture, by whose short side the reach counts. 0 where the picture is all of it");
+    shading_kernel_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture, by whose short side the reach counts. 0 where the picture is all of it");
 } imaging_motion_blur_scene;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -84,14 +84,14 @@ static inline imaging_motion_tiles imaging_motion_tiled(const packed_float2 span
     return tiles;
 }
 
-static inline metal_packed_float4x4 imaging_camera_turned(const shading_camera_lens lens, const metal_packed_quaternion turn) {
+static inline packed_float4x4 imaging_camera_turned(const shading_camera_lens lens, const packed_quaternion turn) {
     const packed_float3 right = {1.0F - 2.0F * (turn.y * turn.y + turn.z * turn.z), 2.0F * (turn.x * turn.y + turn.z * turn.w), 2.0F * (turn.x * turn.z - turn.y * turn.w)};
     const packed_float3 up = {2.0F * (turn.x * turn.y - turn.z * turn.w), 1.0F - 2.0F * (turn.x * turn.x + turn.z * turn.z), 2.0F * (turn.y * turn.z + turn.x * turn.w)};
     const packed_float3 back = {2.0F * (turn.x * turn.z + turn.y * turn.w), 2.0F * (turn.y * turn.z - turn.x * turn.w), 1.0F - 2.0F * (turn.x * turn.x + turn.y * turn.y)};
     const packed_float2 step = {lens.size.x / STATIC_CAST(float, lens.width), lens.size.y / STATIC_CAST(float, lens.height)};
     const packed_float2 corner = {lens.center.x - 0.5F * lens.size.x, lens.center.y + 0.5F * lens.size.y};
     const packed_float3 first = {corner.x * right.x + corner.y * up.x - back.x, corner.x * right.y + corner.y * up.y - back.y, corner.x * right.z + corner.y * up.z - back.z};
-    const metal_packed_float4x4 pose = {
+    const packed_float4x4 pose = {
         .rows = {
             {right.x + corner.x * right.z, -(right.y + corner.y * right.z) * step.x / step.y, 0.0F, -step.x * right.z},
             {-(up.x + corner.x * up.z) * step.y / step.x, up.y + corner.y * up.z, 0.0F, step.y * up.z},

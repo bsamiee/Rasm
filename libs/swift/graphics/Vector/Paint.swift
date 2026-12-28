@@ -9,7 +9,7 @@ public import VectorLayout
 public struct VectorPaint: Sendable {
     @MemberwiseInit(.public) public struct Gradient: Sendable {
         public var stops: [vector_stop]
-        public var across: metal_wrap_mode_code = .clamp
+        public var across: shading_texture_wrap = .clamp
         public var mixing: shading_color_mixing = .oklab
         public var smoothness: Float = 0
     }
@@ -20,12 +20,12 @@ public struct VectorPaint: Sendable {
         case radial(Gradient, focalPoint: SIMD2<Float> = .zero, focalRadius: Float = 0)
         case conic(Gradient, sweep: Float = 1)
         case mesh(points: [vector_mesh_point], columns: Int, smoothness: Float = 0, mixing: shading_color_mixing = .oklab)
-        case image(any MTLTexture, across: metal_wrap_mode_code = .transparentBlack, down: metal_wrap_mode_code = .transparentBlack)
+        case image(any MTLTexture, across: shading_texture_wrap = .transparentBlack, down: shading_texture_wrap = .transparentBlack)
     }
 
     public var tint: SIMD4<Float>
     public var style: Style
-    public var frame: metal_packed_float3x2
+    public var frame: packed_float3x2
 
     public var image: (any MTLTexture)? {
         switch style {
@@ -34,7 +34,7 @@ public struct VectorPaint: Sendable {
         }
     }
 
-    public init(_ style: Style, tint: SIMD4<Float> = .one, frame: metal_packed_float3x2 = .unplaced) {
+    public init(_ style: Style, tint: SIMD4<Float> = .one, frame: packed_float3x2 = .unplaced) {
         self.tint = tint
         self.style = style
         self.frame = frame
@@ -95,4 +95,4 @@ struct VectorPaintTables {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension metal_packed_float3x2 { public static var unplaced: Self { Self(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero)) } }
+extension packed_float3x2 { public static var unplaced: Self { Self(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero)) } }

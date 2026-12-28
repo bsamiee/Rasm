@@ -49,7 +49,7 @@ typedef enum __attribute__((enum_extensibility(open))) effect_sky_role : uint32_
     effect_sky_role_clouds MEANING("The clouds behind the air in front of them, premultiplied and linear"),
     effect_sky_role_cloud_textures
     MEANING("First of the eight textures that decks, fogs and the fields they follow name by number, counted from 1, which the caller gives. The 34 roles past them hold what the clouds prepare"),
-    effect_sky_role_lights MEANING("metal_light rows of effect_sky_lights_read, dimmed by the clouds that stand between each body and the eye") = effect_sky_role_cloud_textures + 42,
+    effect_sky_role_lights MEANING("shading_light rows of effect_sky_lights_read, dimmed by the clouds that stand between each body and the eye") = effect_sky_role_cloud_textures + 42,
     effect_sky_role_shade
     MEANING("Depth of the scene drawn from a body, which the caller gives with effect_sky_scene.shade. Buildings and hills then cut shafts into the light of the air and shade the ground")
 } effect_sky_role;
@@ -103,7 +103,7 @@ static_assert(sizeof(effect_sky_scene) == 1000U + sizeof(shading_camera_view) &&
 [[gnu::nothrow]]
 MEANING("The bodies as distant lamps at the eye, after the air and before any cloud, in the values and axes of the picture. A row for each body of the scene, dark where it has set. Answers how "
         "many, 0 for a scene that cannot be drawn") uint32_t
-effect_sky_lights_read(const effect_sky_scene* _Nonnull scene, metal_light* _Nonnull lights);
+effect_sky_lights_read(const effect_sky_scene* _Nonnull scene, shading_light* _Nonnull lights);
 
 [[gnu::nothrow]]
 MEANING("The sky over a place at a time, for a person to bend: air of Earth over its ground, sun and moon where they stand, and an exposure that suits their light. The caller sets the view. A night, "

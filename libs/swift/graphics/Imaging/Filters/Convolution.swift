@@ -26,8 +26,8 @@ public import ShadingLayout
     public var filters: [Filter]
     public var joining: imaging_correlation_joining = .sum
     public var gain: Float = 1
-    public var across: metal_wrap_mode_code = .clamp
-    public var down: metal_wrap_mode_code = .clamp
+    public var across: shading_texture_wrap = .clamp
+    public var down: shading_texture_wrap = .clamp
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -58,7 +58,7 @@ extension imaging_detail {
     }
 }
 
-extension Adaptive_sharpen_parameters {
+extension imaging_adaptive_sharpen {
     public init(luminance: SIMD3<Float>, amount: Float = 0.5, radius: Float = 1, contrast: ClosedRange<Float> = 0.2...0.85) {
         self.init(light: .init(luminance), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound)
     }

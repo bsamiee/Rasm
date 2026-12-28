@@ -7,40 +7,40 @@ Functions:
     - { Name: shading_climate_rain_on, SwiftName: 'shading_climate.driven(self:toward:at:)' }
     - { Name: shading_climate_light_on, SwiftName: 'shading_climate_light.received(self:facing:)' }
     - { Name: shading_climate_drying_on, SwiftName: 'shading_climate_year.dried(self:facing:)' }
-    - { Name: value_scale_between, SwiftName: 'value_scale.init(from:to:)' }
-    - { Name: value_scale_coordinate, SwiftName: 'value_scale.coordinate(self:of:)' }
-    - { Name: value_scale_share, SwiftName: 'value_scale.share(self:of:)' }
-    - { Name: value_scale_value, SwiftName: 'value_scale.value(self:at:)' }
-    - { Name: value_scale_banded, SwiftName: 'value_scale.banded(self:into:)' }
-    - { Name: value_scale_ticks, SwiftName: 'value_scale.ticks(self:atMost:)' }
-    - { Name: value_tick, SwiftName: 'value_ticks.value(self:at:)' }
+    - { Name: shading_value_scale_between, SwiftName: 'shading_value_scale.init(from:to:)' }
+    - { Name: shading_value_scale_coordinate, SwiftName: 'shading_value_scale.coordinate(self:of:)' }
+    - { Name: shading_value_scale_share, SwiftName: 'shading_value_scale.share(self:of:)' }
+    - { Name: shading_value_scale_value, SwiftName: 'shading_value_scale.value(self:at:)' }
+    - { Name: shading_value_scale_banded, SwiftName: 'shading_value_scale.banded(self:into:)' }
+    - { Name: shading_value_scale_ticks, SwiftName: 'shading_value_scale.ticks(self:atMost:)' }
+    - { Name: shading_value_tick, SwiftName: 'shading_value_ticks.value(self:at:)' }
 Globals:
-    - { Name: metal_studio_photographic, SwiftName: metal_studio.photographic }
-    - { Name: metal_fiber_hair, SwiftName: metal_fiber.hair }
-    - { Name: metal_noise_peak_one, SwiftName: metal_perlin_parameters.peak1D }
-    - { Name: metal_noise_peak_two, SwiftName: metal_perlin_parameters.peak2D }
-    - { Name: metal_noise_peak_three, SwiftName: metal_perlin_parameters.peak3D }
-    - { Name: metal_noise_peak_four, SwiftName: metal_perlin_parameters.peak4D }
+    - { Name: shading_light_studio_photographic, SwiftName: shading_light_studio.photographic }
+    - { Name: shading_surface_fiber_hair, SwiftName: shading_surface_fiber.hair }
+    - { Name: shading_noise_peak_one, SwiftName: shading_perlin.peak1D }
+    - { Name: shading_noise_peak_two, SwiftName: shading_perlin.peak2D }
+    - { Name: shading_noise_peak_three, SwiftName: shading_perlin.peak3D }
+    - { Name: shading_noise_peak_four, SwiftName: shading_perlin.peak4D }
 Tags:
-    - { Name: metal_distribution_code, EnumKind: CFClosedEnum }
-    - { Name: lamp_spectrum, EnumKind: CFClosedEnum }
+    - { Name: shading_random_law, EnumKind: CFClosedEnum }
+    - { Name: shading_lamp_spectrum, EnumKind: CFClosedEnum }
     - { Name: shading_color_encoding, SwiftConformsTo: Swift.Equatable }
-    - { Name: metal_noise_basis_code, EnumKind: CFClosedEnum }
-    - { Name: metal_fractal_code, EnumKind: CFClosedEnum }
-    - { Name: metal_voronoi_feature_code, EnumKind: CFClosedEnum }
-    - { Name: metal_wave_type_code, EnumKind: CFClosedEnum }
-    - { Name: metal_wave_profile_code, EnumKind: CFClosedEnum }
+    - { Name: shading_noise_basis, EnumKind: CFClosedEnum }
+    - { Name: shading_fractal, EnumKind: CFClosedEnum }
+    - { Name: shading_voronoi_feature, EnumKind: CFClosedEnum }
+    - { Name: shading_wave_type, EnumKind: CFClosedEnum }
+    - { Name: shading_wave_profile, EnumKind: CFClosedEnum }
 Enumerators:
-    - { Name: metal_wrap_mode_code_black, SwiftName: transparentBlack }
-    - { Name: metal_field_limit_stack, SwiftName: stackDepth }
-    - { Name: metal_wave_profile_code_saw, SwiftName: sawtooth }
-    - { Name: pixel_alpha_composition_mode_code_src_over, SwiftName: sourceOver }
-    - { Name: pixel_alpha_composition_mode_code_src, SwiftName: source }
-    - { Name: pixel_alpha_composition_mode_code_src_atop, SwiftName: sourceAtop }
-    - { Name: pixel_alpha_composition_mode_code_src_in, SwiftName: sourceIn }
-    - { Name: pixel_alpha_composition_mode_code_src_out, SwiftName: sourceOut }
-    - { Name: pixel_alpha_composition_mode_code_dest, SwiftName: destination }
-    - { Name: pixel_alpha_composition_mode_code_dest_atop, SwiftName: destinationAtop }
-    - { Name: pixel_alpha_composition_mode_code_dest_over, SwiftName: destinationOver }
-    - { Name: pixel_alpha_composition_mode_code_dest_in, SwiftName: destinationIn }
-    - { Name: pixel_alpha_composition_mode_code_dest_out, SwiftName: destinationOut }
+    - { Name: shading_texture_wrap_black, SwiftName: transparentBlack }
+    - { Name: field_limit_stack, SwiftName: stackDepth }
+    - { Name: shading_wave_profile_saw, SwiftName: sawtooth }
+    - { Name: shading_blend_operator_src_over, SwiftName: sourceOver }
+    - { Name: shading_blend_operator_src, SwiftName: source }
+    - { Name: shading_blend_operator_src_atop, SwiftName: sourceAtop }
+    - { Name: shading_blend_operator_src_in, SwiftName: sourceIn }
+    - { Name: shading_blend_operator_src_out, SwiftName: sourceOut }
+    - { Name: shading_blend_operator_dest, SwiftName: destination }
+    - { Name: shading_blend_operator_dest_atop, SwiftName: destinationAtop }
+    - { Name: shading_blend_operator_dest_over, SwiftName: destinationOver }
+    - { Name: shading_blend_operator_dest_in, SwiftName: destinationIn }
+    - { Name: shading_blend_operator_dest_out, SwiftName: destinationOut }

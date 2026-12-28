@@ -217,7 +217,7 @@ auto kinds() -> std::span<const field_type> {
         kind_of<field_pressing>("field_pressing"),
         kind_of<field_shape>("field_shape", {.pictured = [](const void* record) -> std::uint32_t {
             const auto figures = loaded<field_shape>(record).figures;
-            const auto reads = [](const field_figure& figure) static { return figure.shape.operation == metal_distance_field_code_picture; };
+            const auto reads = [](const field_figure& figure) static { return figure.shape.operation == shading_distance_field_picture; };
             return std::ranges::any_of(borrowed(figures.first, figures.count), reads) ? 1U : 0U;
         }}),
         kind_of<field_stroke>("field_stroke",
@@ -388,7 +388,7 @@ auto earliest(auto faults) -> std::optional<Refused> {
 
 auto overflows(const Planned& plan) -> bool {
     const auto scatter = [&] { return loaded<field_scatter>(plan.record.data()).elements; };
-    const auto wider = [](const metal_scatter_parameters& elements) static {
+    const auto wider = [](const shading_scatter_settings& elements) static {
         return graphics::shading::least_spacing(elements, [](const graphics::shading::Element_seen& element) static { return graphics::shading::Element_reach{.radius = element.size, .swept = 0.0F}; })
                > double{elements.spacing};
     };

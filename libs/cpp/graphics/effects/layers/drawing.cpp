@@ -68,7 +68,7 @@ struct Rows {
     std::span<const effect_layer_region> regions;
     std::span<const effect_layer_style> styles;
     std::span<const effect_layer_line> lines;
-    std::span<const metal_light> lamps;
+    std::span<const shading_light> lamps;
     std::span<const field_knot> knots;
     std::span<const field_section_corner> front;
     std::span<const field_section_corner> back;
@@ -93,8 +93,8 @@ struct Rows {
         };
     }
 
-    static auto size_of(const metal_surface_tile& tile) -> std::size_t {
-        return sizeof(metal_surface_tile) + (tile.lanes * (sizeof(std::uint32_t) + (sizeof(std::uint16_t) * std::size_t{tile.columns} * tile.rows)));
+    static auto size_of(const shading_surface_tile& tile) -> std::size_t {
+        return sizeof(shading_surface_tile) + (tile.lanes * (sizeof(std::uint32_t) + (sizeof(std::uint16_t) * std::size_t{tile.columns} * tile.rows)));
     }
 
     auto outlined_by(const effect_layer_region& region [[clang::lifetimebound]]) const -> Rows {
@@ -190,8 +190,8 @@ auto steepest_rib(std::span<const field_section_corner> corners) -> float {
     });
 }
 
-auto steepened(const metal_octaves_parameters& octaves) -> float {
-    const auto finest = octaves.roughness > 0.0F ? std::min(octaves.detail, static_cast<float>(metal_octaves_limit_count - 1U)) : 0.0F;
+auto steepened(const shading_octaves& octaves) -> float {
+    const auto finest = octaves.roughness > 0.0F ? std::min(octaves.detail, static_cast<float>(shading_octaves_limit_count - 1U)) : 0.0F;
     const auto shares = std::views::indices(static_cast<std::size_t>(std::ceil(finest)) + 1U) | std::views::transform([&](std::size_t index) {
         const auto octave = static_cast<float>(index);
         const auto share = std::pow(octaves.roughness, octave) * std::min(finest - octave + 1.0F, 1.0F);
@@ -342,8 +342,8 @@ auto measured(Plan& plan, Resource layer, const scheduling_request& request, flo
         .first = opacity,
         .second = opacity,
         .complement = 1U,
-        .across = metal_wrap_mode_code_clamp,
-        .down = metal_wrap_mode_code_clamp,
+        .across = shading_texture_wrap_clamp,
+        .down = shading_texture_wrap_clamp,
         .texel_size = {pixel, pixel},
         .antialiased = 1U
     };
@@ -352,12 +352,12 @@ auto measured(Plan& plan, Resource layer, const scheduling_request& request, flo
 
 auto softened(Plan& plan, Resource layer, const effect_layer_drawing& drawing, float octave) -> Resource {
     const auto& encoding = drawing.encoding;
-    const auto repeats = (drawing.across == metal_wrap_mode_code_periodic ? 1U : 0U) | (drawing.down == metal_wrap_mode_code_periodic ? 2U : 0U);
+    const auto repeats = (drawing.across == shading_texture_wrap_periodic ? 1U : 0U) | (drawing.down == shading_texture_wrap_periodic ? 2U : 0U);
     const auto light = plan.picture(scheduling_format_rgba16_float);
     const auto linear = shading_color_encoding{.primaries = encoding.primaries, .transfer = shading_color_transfer_linear};
     const auto decoded = [&] {
-        const Present_color color{
-            .source = {.encoding = encoding, .alpha = metal_pixel_alpha_premultiplied}, .destination = {.encoding = linear, .alpha = metal_pixel_alpha_premultiplied}, .source_peak = 1.0F
+        const imaging_present_color color{
+            .source = {.encoding = encoding, .alpha = shading_color_alpha_premultiplied}, .destination = {.encoding = linear, .alpha = shading_color_alpha_premultiplied}, .source_peak = 1.0F
         };
         return plan.run({.function = "imaging_present_convert"}, light, {.resources = {layer}, .records = {Record{color}}, .reach = {Reach{}}});
     };
@@ -382,7 +382,7 @@ auto carried(const effect_layer& layer) -> std::expected<void, scheduling_refusa
         return every(within("tile.extent", std::min(extent.x, extent.y), least_normal, greatest_finite),
             within("tile.columns", columns, 1U, greatest_finite),
             within("tile.rows", down, 1U, greatest_finite),
-            within("tile.lanes", lanes, 1U, metal_surface_tile_lanes));
+            within("tile.lanes", lanes, 1U, shading_surface_tile_lanes));
     };
     const auto drawn = [&](const effect_layer_region& region, std::uint32_t row) { return within_list("regions.sides", region.first_side, region.sides, rows.sides.size(), row); };
     return within("side_count", layer.side_count, 0.0, effect_layer_most_sides)
@@ -463,7 +463,7 @@ auto styles_reach(const effect_layer& layer, const Rows& rows, float width, floa
     const auto& outline = layer.body.outline;
     const auto& origin = layer.body.light.origin;
     const simd_float4 bounds{origin.x, origin.y, width, height};
-    const auto lean = std::ranges::fold_left(rows.lamps | std::views::transform([&](const metal_light& lamp) { return effect_layer_lamp_lean(lamp, bounds); }), 0.0F, std::ranges::max);
+    const auto lean = std::ranges::fold_left(rows.lamps | std::views::transform([&](const shading_light& lamp) { return effect_layer_lamp_lean(lamp, bounds); }), 0.0F, std::ranges::max);
     const auto farthest = [&](auto counted) {
         return std::ranges::fold_left(rows.shown() | std::views::transform([&](const effect_layer_style& style) {
             return counted(style, effect_layer_style_reach(style, style.line > 0U ? rows.lines[style.line - 1U] : effect_layer_line{}, lean));
@@ -488,7 +488,7 @@ auto octave_of(const effect_layer_drawing& drawing, float styles) -> float {
     constexpr auto narrowest = 0.6F;
     const auto& body = drawing.layer.body;
     const auto pixels = (std::max({crossing_of(drawing.layer).deviation(), mirrored_deviation(body), styles / effect_layer_style_deviations}) / drawing.pixel) + 1.0F;
-    const auto lanes = body.material.dispersion > 0.0F ? static_cast<float>(metal_spectral_visible_wavelengths) : 1.0F;
+    const auto lanes = body.material.dispersion > 0.0F ? static_cast<float>(shading_spectral_visible_wavelengths) : 1.0F;
     return imaging_blur_octave(pixels * pixels, reads_of_a_deviation * pixels * std::max(pixels, narrowest), std::max(static_cast<float>(drawing.reads) / lanes, 1.0F));
 }
 
@@ -498,8 +498,8 @@ auto reach_of(const effect_layer_drawing& drawing, const scheduling_request& req
     const auto farthest = std::max(body_reach(drawing.layer), styles);
     const auto pixels = std::ceil(((farthest / drawing.pixel) + std::exp2(1.0F + std::ceil(octave)) + 2.0F) / step) * step;
     const bool bounded = crossing_of(drawing.layer).bounded;
-    const auto along = [&](metal_wrap_mode_code beyond, std::uint32_t extent) {
-        const bool read_whole = beyond == metal_wrap_mode_code_periodic || !bounded || pixels >= static_cast<float>(extent);
+    const auto along = [&](shading_texture_wrap beyond, std::uint32_t extent) {
+        const bool read_whole = beyond == shading_texture_wrap_periodic || !bounded || pixels >= static_cast<float>(extent);
         return farthest <= 0.0F ? std::uint16_t{} : read_whole ? whole : static_cast<std::uint16_t>(pixels);
     };
     return {.across = along(drawing.across, request.width), .down = along(drawing.down, request.height)};

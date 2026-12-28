@@ -114,8 +114,8 @@ auto Evaluations::plane_over(std::optional<packed_float2> guided) -> std::expect
     const std::array corners{first, first + way(1.0F, 0.0F), first + way(0.0F, 1.0F), first + way(1.0F, 1.0F)};
     const auto extent = guided.value_or(packed_float2{});
     const bool own = extent.x > 0.0F && extent.y > 0.0F;
-    const auto repeat = [&](metal_wrap_mode_code wrap, simd_float3 step) {
-        const auto along = !own && wrap == metal_wrap_mode_code_periodic ? step : simd_float3{};
+    const auto repeat = [&](shading_texture_wrap wrap, simd_float3 step) {
+        const auto along = !own && wrap == shading_texture_wrap_periodic ? step : simd_float3{};
         return packed_float3{along.x, along.y, along.z};
     };
     const auto packed = [](simd_float3 step) static { return packed_float3{step.x, step.y, step.z}; };
@@ -146,7 +146,7 @@ auto Evaluations::plane_over(std::optional<packed_float2> guided) -> std::expect
                         .stretch = bounds.stretch},
                 .map =
                     {.texture = std::bit_cast<void*>(texture.gpuResourceID),
-                        .domain = {.texel_size = {pitch.x, pitch.y}, .across = spans ? metal_wrap_mode_code_clamp : bounds.across, .down = spans ? metal_wrap_mode_code_clamp : bounds.down},
+                        .domain = {.texel_size = {pitch.x, pitch.y}, .across = spans ? shading_texture_wrap_clamp : bounds.across, .down = spans ? shading_texture_wrap_clamp : bounds.down},
                         .origin = {least.x, least.y}},
                 .texture = texture
             };
@@ -326,7 +326,7 @@ auto Evaluations::held_bytes() const -> Held_bytes {
 
 // --- [PASSES]
 
-auto Evaluations::evaluating(const scheduling::Kernel& kernel, const Tile& tile, const Material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer>(std::size_t)>& state) const
+auto Evaluations::evaluating(const scheduling::Kernel& kernel, const Tile& tile, const material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer>(std::size_t)>& state) const
     -> scheduling::Pass {
     const auto& stated = plan_.evaluations[evaluation];
     const auto& own = evaluations_[evaluation];

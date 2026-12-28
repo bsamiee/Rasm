@@ -11,11 +11,11 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { hatch_most_dashes = 6 };
+enum { shading_hatch_most_dashes = 6 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct SUBJECT(form) Stroke_marks {
+typedef struct SUBJECT(form) shading_stroke_marks {
     float length PARAMETER(parameter_unit_one, 0.0F, 256.0F, "Longest stroke in spacings of its rows, 0 for a line without ends") USUAL(0.0F, 14.0F);
     float width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Widest stroke as a share of the spacing");
     float onset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Darkness the strokes begin at");
@@ -52,11 +52,11 @@ typedef struct SUBJECT(form) Stroke_marks {
     MEANING("Share of a pixel the strokes cover") template <typename Number = struct Stroke_numbers>
     auto coverage(struct Ruled_place place, float darkness, uint field, Number number = {}) const -> float;
 #endif
-} Stroke_marks;
+} shading_stroke_marks;
 
-static_assert(sizeof(Stroke_marks) == 56U && alignof(Stroke_marks) == 4U);
+static_assert(sizeof(shading_stroke_marks) == 56U && alignof(shading_stroke_marks) == 4U);
 
-typedef struct SUBJECT(form) hatch_family {
+typedef struct SUBJECT(form) shading_hatch_family {
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the lines, turning from the right of the paper to its top") USUAL(-1.5707963F, 1.5707963F);
     packed_float2 origin PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Point of the paper one line passes through and its first dash begins at");
     float spacing PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance from one line to the next. One line is left where it is wider than the paper");
@@ -64,26 +64,26 @@ typedef struct SUBJECT(form) hatch_family {
     float pen PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Width of a line at full darkness at any distance. 0 takes the share of the spacing the marks state") USUAL(0.0F, 8.0F);
     float wander PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Share of the spacing a line strays to a side");
     float wave PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Spacings along a line from one stray to the next") USUAL(1.0F, 16.0F);
-    Stroke_marks marks;
-    uint32_t dashes COUNTS("lengths") PARAMETER(parameter_unit_one, 0U, hatch_most_dashes, "Lengths that repeat along each line. 0 draws the strokes the marks state");
-    float lengths PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Lengths along the line in order, drawn above 0, left open below 0, and a round dot at 0")[hatch_most_dashes];
-} hatch_family;
+    shading_stroke_marks marks;
+    uint32_t dashes COUNTS("lengths") PARAMETER(parameter_unit_one, 0U, shading_hatch_most_dashes, "Lengths that repeat along each line. 0 draws the strokes the marks state");
+    float lengths PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Lengths along the line in order, drawn above 0, left open below 0, and a round dot at 0")[shading_hatch_most_dashes];
+} shading_hatch_family;
 
-typedef struct hatch_start {
+typedef struct shading_hatch_start {
     packed_float2 offset MEANING("Where one line and one repeat of a pattern begin, seen from the place points are measured from, in units of the pattern");
     int32_t line MEANING("Number of that line, modulo 2³², so its strays stay with it wherever points are measured from");
     int32_t repeat MEANING("Number of the repeat that begins there");
     int32_t wave MEANING("Number of the stray it lies in along the line");
     uint32_t share MEANING("Way from that stray to the next, out of 2³²");
-} hatch_start;
+} shading_hatch_start;
 
-static_assert(sizeof(hatch_family) == 116U && alignof(hatch_family) == 4U);
-static_assert(__builtin_offsetof(hatch_family, marks) == 32U && __builtin_offsetof(hatch_family, lengths) == 92U);
-static_assert(sizeof(hatch_start) == 24U && alignof(hatch_start) == 4U);
+static_assert(sizeof(shading_hatch_family) == 116U && alignof(shading_hatch_family) == 4U);
+static_assert(__builtin_offsetof(shading_hatch_family, marks) == 32U && __builtin_offsetof(shading_hatch_family, lengths) == 92U);
+static_assert(sizeof(shading_hatch_start) == 24U && alignof(shading_hatch_start) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Spacings from one loose stroke of a row to the next") static inline float shading_hatch_pitch(const Stroke_marks marks) {
+MEANING("Spacings from one loose stroke of a row to the next") static inline float shading_hatch_pitch(const shading_stroke_marks marks) {
     const float run = 0.85F * marks.length;
     return run > 1.0F ? run : 1.0F;
 }
@@ -120,7 +120,7 @@ static inline auto straight_rows(const float2 point, const float2 heading, const
 }
 
 template <typename Number>
-inline auto Stroke_marks::coverage(const Ruled_place place, const float darkness, const uint field, const Number number) const -> float {
+inline auto shading_stroke_marks::coverage(const Ruled_place place, const float darkness, const uint field, const Number number) const -> float {
     constexpr uint most_along = 9U;
     constexpr uint most_across = 5U;
     const uint2 most(most_along, most_across);
@@ -168,13 +168,13 @@ inline auto Stroke_marks::coverage(const Ruled_place place, const float darkness
 
 // --- [HATCHES]
 
-static inline auto hatch_grown(const hatch_start start, const float grown, const uint parts) -> hatch_start {
+static inline auto hatch_grown(const shading_hatch_start start, const float grown, const uint parts) -> shading_hatch_start {
     const auto counted = [parts](const int count) { return as_type<int>(as_type<uint>(count) * parts); };
     return {float2(start.offset) / grown, counted(start.line), counted(start.repeat), as_type<int>(as_type<uint>(start.wave) * parts + metal::mulhi(start.share, parts)), start.share * parts};
 }
 
 [[gnu::always_inline]] static inline auto hatch_coverage(
-    const hatch_family family, const float2 point, const metal::float2x2 step, const float darkness, const uint field, const hatch_start start = {}) -> float {
+    const shading_hatch_family family, const float2 point, const metal::float2x2 step, const float darkness, const uint field, const shading_hatch_start start = {}) -> float {
     const float2 heading = bearing(family.angle);
     const float2 side(-heading.y, heading.x);
     const auto along = [&](const float2 paper) { return float2(metal::dot(heading, paper), metal::dot(side, paper)) / family.spacing; };
@@ -182,7 +182,7 @@ static inline auto hatch_grown(const hatch_start start, const float grown, const
     const float2 right = along(step[0]);
     const float2 down = along(step[1]);
     const float2 across(right.y, down.y);
-    const auto run = [&] { return fold(Steps<hatch_most_dashes>(family.dashes), 0.0F, [&](const uint index, const float sum) { return sum + metal::abs(family.lengths[index]); }) / family.spacing; };
+    const auto run = [&] { return fold(Steps<shading_hatch_most_dashes>(family.dashes), 0.0F, [&](const uint index, const float sum) { return sum + metal::abs(family.lengths[index]); }) / family.spacing; };
     const float repeat = family.dashes > 0U ? run() : shading_hatch_pitch(family.marks);
     const float skew = family.shift / family.spacing;
     const auto wandered = [&] {
@@ -192,7 +192,7 @@ static inline auto hatch_grown(const hatch_start start, const float grown, const
     };
     const float strayed = family.wander > 0.0F ? wandered() : 0.0F;
     const float2 drawn(at.x, at.y + strayed);
-    const Stroke_marks marks = family.pen > 0.0F ? with<&Stroke_marks::width>(family.marks, metal::min(family.pen * metal::length(across), 1.0F)) : family.marks;
+    const shading_stroke_marks marks = family.pen > 0.0F ? with<&shading_stroke_marks::width>(family.marks, metal::min(family.pen * metal::length(across), 1.0F)) : family.marks;
     const float width = marks.width_at(darkness);
     const auto dashed = [&]() __attribute__((always_inline)) {
         const Ruled_place place{drawn, float2(right.x, down.x), across};
@@ -218,7 +218,7 @@ static inline auto hatch_grown(const hatch_start start, const float grown, const
                 };
                 return crowded < 1.0F && round > 0.0F ? resolved() : 0.0F;
             };
-            return fold(Steps<hatch_most_dashes>(family.dashes), Drawn{0.0F, 0.0F, 0.0F}, [&](const uint index, const Drawn held) {
+            return fold(Steps<shading_hatch_most_dashes>(family.dashes), Drawn{0.0F, 0.0F, 0.0F}, [&](const uint index, const Drawn held) {
                 const float length = inverse * family.lengths[index];
                 const float inked = length > 0.0F ? periodic_area(held.start / repeat, length / repeat, distance / repeat, spread / repeat) : 0.0F;
                 return Drawn{held.start + metal::abs(length), held.lines + inked, held.dots + (length == 0.0F ? dot(held.start) : 0.0F)};
@@ -228,7 +228,7 @@ static inline auto hatch_grown(const hatch_start start, const float grown, const
         const float lower = metal::floor(place.cell.y);
         const auto resolved = [&] { return ruled(lower, row(lower, reach.x)) + ruled(lower + 1.0F, row(lower + 1.0F, reach.x)); };
         const auto averaged = [&] {
-            const float dots = fold(Steps<hatch_most_dashes>(family.dashes), 0.0F, [&](const uint index, const float sum) { return sum + float(family.lengths[index] == 0.0F); });
+            const float dots = fold(Steps<shading_hatch_most_dashes>(family.dashes), 0.0F, [&](const uint index, const float sum) { return sum + float(family.lengths[index] == 0.0F); });
             return strip_coverage(place.cell.y, reach.y, width) * row(place.cell.y, reach.x + metal::abs(skew) * reach.y).lines + dots * disc_coverage(round, repeat);
         };
         return metal::saturate(crowded <= 0.0F ? resolved() : crowded >= 1.0F ? averaged() : metal::mix(resolved(), averaged(), crowded));

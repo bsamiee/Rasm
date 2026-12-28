@@ -247,8 +247,8 @@ struct Nap_lie {
         return {metal::mix(aside, lean, kept.value), change * kept.value + Dual<2>::outer(lean - aside, kept.slope)};
     }
 
-    [[gnu::always_inline]] auto combed(const metal_surface_properties surface, const Surface_location at) const -> metal_surface_properties {
-        return with<&metal_surface_properties::fuzz_lean>(surface, leaning() * raster_plane(at));
+    [[gnu::always_inline]] auto combed(const shading_surface_properties surface, const Surface_location at) const -> shading_surface_properties {
+        return with<&shading_surface_properties::fuzz_lean>(surface, leaning() * raster_plane(at));
     }
 
     friend auto operator+(const Nap_lie a, const Nap_lie b) -> Nap_lie { return {a.lean + b.lean, a.change + b.change}; }
@@ -914,7 +914,7 @@ inline auto material_nap::operator()(const Surface_state held) const -> Surface_
         const float shaded = 1.0F - bare * lost(-metal::log(bare) / metal::max(metal::tan(lean), FLT_EPSILON));
         const auto matted = [&](const float smooth) { return metal::mix(smooth, 1.0F, cover); };
         const auto beneath = held.surface;
-        const auto surface = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness, &metal_surface_properties::fuzz, &metal_surface_properties::fuzz_roughness>(
+        const auto surface = with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness, &shading_surface_properties::fuzz, &shading_surface_properties::fuzz_roughness>(
             beneath, matted(beneath.roughness), matted(beneath.diffuse_roughness), float4(metal::sqrt(beneath.base.rgb), cover), metal::mix(0.8F, 0.25F, stand.value));
         const Dual<2> rise = (cover * length * stand * (1.0F + tuft.rise * 0.5F)).pulled_back(metal::float2x2(at.dx.xy, at.dy.xy));
         return held.raised(rise).with<&Surface_state::surface, &Surface_state::local_visibility>(tuft.lie.combed(surface, at), held.local_visibility * shaded);

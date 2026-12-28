@@ -28,13 +28,13 @@ using test::metal::lowered;
 inline auto picture_field(id<MTLTexture> _Nullable picture) -> field_picture {
     return {
         .picture = {.texture = (__bridge void*)picture, .content = field_picture_content_data, .form = field_picture_form_single},
-        .sides = {metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp},
-        .fit = picture_fit_stretched,
+        .sides = {shading_texture_wrap_clamp, shading_texture_wrap_clamp, shading_texture_wrap_clamp},
+        .fit = shading_picture_fit_stretched,
         .sampling = field_sampling_nearest
     };
 }
 
-constexpr auto window_key(std::uint32_t source, imaging_measure measure, float low, float high, float softness = 0.0F, metal_pixel_alpha alpha = metal_pixel_alpha_premultiplied) -> imaging_key {
+constexpr auto window_key(std::uint32_t source, imaging_measure measure, float low, float high, float softness = 0.0F, shading_color_alpha alpha = shading_color_alpha_premultiplied) -> imaging_key {
     return {
         .source = source, .measure = measure, .alpha = alpha, .light = {.rgb = {.x = 0.25F, .y = 0.25F, .z = 0.5F}}, .answer = imaging_key_answer_window, .low = low, .high = high, .softness = softness
     };

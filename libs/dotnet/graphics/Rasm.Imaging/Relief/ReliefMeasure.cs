@@ -60,7 +60,7 @@ public closed record ReliefMeasure {
         [Description("Directions the horizon is traced along. Omit for the usual count")][Range(1, 64)] public Option<int> Directions { get; init; }
         [Description("Samples along each direction. Omit for the usual count")][Range(1, 256)] public Option<int> Steps { get; init; }
 
-        public Relief_sky_view Parameters() => new() { radius = (float)Radius.Meters, slices = (uint)Directions.IfNone(0), steps = (uint)Steps.IfNone(0) };
+        public imaging_relief_sky_view Parameters() => new() { radius = (float)Radius.Meters, slices = (uint)Directions.IfNone(0), steps = (uint)Steps.IfNone(0) };
     }
 
     [Description("Largest and smallest convexity in 1/m in red and green, then the axis of the largest to the right and down")]
@@ -71,7 +71,7 @@ public closed record ReliefMeasure {
         [Description("Slope at which the length is one half, 0 for a length of 1 wherever the ground falls")] public float Steepness { get; init; }
         [Description("Slope of the surface the relief lies on, to the right and down. (0, 1) for a wall")] public Vector2 Surface { get; init; }
 
-        public Relief_downslope Parameters() => new() { drift = Surface, radius = (float)Radius.Meters, steepness = Steepness };
+        public imaging_relief_downslope Parameters() => new() { drift = Surface, radius = (float)Radius.Meters, steepness = Steepness };
     }
 
     [Description("A picture carried along the way downhill, as rain carries dirt")]

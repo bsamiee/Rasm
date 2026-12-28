@@ -170,7 +170,7 @@ typedef struct ROLE(substance, 0.02F) SUBJECT(pattern) material_weave {
         return [this, side](const material_yarn_run run) { return (run.pitch > 0.0F ? run.pitch : yarns_of(side, run.yarn)->pitch) * (1.0F - float2(shrinkage)[1U - side]); };
     }
 
-    auto spacings() const -> metal::array<Pattern_steps, 3>;
+    auto spacings() const -> metal::array<shading_pattern_steps, 3>;
 #endif
     STAGE
 } material_weave;
@@ -238,14 +238,14 @@ MEANING("Share of the bending two systems of so much crimp take") static inline 
 
 // --- [FABRIC]
 
-inline auto material_weave::spacings() const -> metal::array<Pattern_steps, 3> {
+inline auto material_weave::spacings() const -> metal::array<shading_pattern_steps, 3> {
     const auto apart = [&](const uint side) {
         const Order_extent extent = order_extent(order(side), spaced(side));
         return float2(1.0F, float(yarn_repeat(ground.repeat()[side], uint(extent.yarns)))) * (extent.length / extent.yarns);
     };
     const float2 warps = apart(0U);
     const float2 wefts = apart(1U);
-    return {{Pattern_steps{float2(warps.y, 0.0F), float2(0.0F, wefts.y), grain}, warp.yarn.dyeing.steps(warps.x, true, grain), weft.yarn.dyeing.steps(wefts.x, false, grain)}};
+    return {{shading_pattern_steps{float2(warps.y, 0.0F), float2(0.0F, wefts.y), grain}, warp.yarn.dyeing.steps(warps.x, true, grain), weft.yarn.dyeing.steps(wefts.x, false, grain)}};
 }
 
 template <bool Embedded>
@@ -611,7 +611,7 @@ template <bool Embedded>
     const float2 drawn_out = means[3] * float2(sample.first.cover, sample.second.cover);
     const auto teaseled = [&] {
         const float3 color = (drawn_out.x * sample.first.resolved().color + drawn_out.y * sample.second.resolved().color) / (drawn_out.x + drawn_out.y);
-        const auto surface = with<&metal_surface_properties::fuzz, &metal_surface_properties::fuzz_roughness, &metal_surface_properties::fuzz_lean>(cloth.surface,
+        const auto surface = with<&shading_surface_properties::fuzz, &shading_surface_properties::fuzz_roughness, &shading_surface_properties::fuzz_lean>(cloth.surface,
             float4(metal::saturate(color), metal::saturate(safe_div(drawn_out.x + drawn_out.y, sample.first.cover + sample.second.cover))),
             raised_lie,
             raised_lie * (safe_normalize(inverted(taken) * bearing(raising)) * raster_plane(held.stock)));

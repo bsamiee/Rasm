@@ -445,7 +445,7 @@ extension View {
     public func rippleEffect(
         _ style: Ripple.Style = .water, trigger: some Equatable = false, at origin: UnitPoint = .center, onTap: Bool = true, limit: Int = 8, movesOutline: Bool = true, isEnabled: Bool = true
     ) -> some View {
-        let play = EffectPlay(origin: origin, onTap: onTap, limit: min(limit, Int(warp_most_rows)), margin: movesOutline ? abs(style.amplitude) : 0) { events in
+        let play = EffectPlay(origin: origin, onTap: onTap, limit: min(limit, Int(imaging_warp_most_rows)), margin: movesOutline ? abs(style.amplitude) : 0) { events in
             let waves = events.map { event in Ripple.Wave(style: style, origin: event.location, startTime: event.start) }
             return EffectChain.buildExpression(Ripple(waves: waves, movesOutline: movesOutline))
         }

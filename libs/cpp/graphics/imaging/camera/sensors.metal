@@ -33,13 +33,13 @@ struct Neighbors {
     float beside;
 };
 
-inline auto pixels_of(const metal_grid_origin side) -> float2 { return float2(float(side.x), float(side.y)); }
+inline auto pixels_of(const shading_kernel_origin side) -> float2 { return float2(float(side.x), float(side.y)); }
 
 struct Raw_place {
     float2 center;
     float2 side;
 
-    static auto of(const uint2 position, const imaging_sensor_capture capture, constant metal_grid_origin (&pixels)[2]) -> Raw_place {
+    static auto of(const uint2 position, const imaging_sensor_capture capture, constant shading_kernel_origin (&pixels)[2]) -> Raw_place {
         const float2 side = pixels_of(pixels[1]) / pixels_of(capture.whole);
         return {shading::sample_position(position + uint2(capture.origin.x, capture.origin.y)) * side - pixels_of(pixels[0]), side};
     }
@@ -124,7 +124,7 @@ inline auto heat_kelvin(const float glow) -> float { return heat_rate / metal::l
     metal::texture2d<float, metal::access::read> lamp [[texture(3)]],
     metal::texture2d<float, metal::access::read> columns [[texture(4)]],
     constant imaging_sensor_capture& parameters [[buffer(0)]],
-    constant metal_grid_origin (&pixels)[2] [[buffer(1)]]) {
+    constant shading_kernel_origin (&pixels)[2] [[buffer(1)]]) {
     const uint2 position = grid_position();
     const imaging_sensor_capture capture = parameters;
     const Raw_place place = Raw_place::of(position, capture, pixels);
@@ -139,7 +139,7 @@ inline auto heat_kelvin(const float glow) -> float { return heat_rate / metal::l
         const float3 change = float3(capture.flicker.depth) * (sensor_flicker_share(capture.flicker, opened, seconds) - 1.0F);
         const float3 steady = metal::is_null_texture(lamp) ? stored.rgb * (1.0F + change) : stored.rgb + change * place.average(lamp).rgb;
         const float3 smeared = metal::is_null_texture(columns) ? steady : steady + sensor.smear * columns.read(uint2(sensel.x * columns.get_width() / capture.whole.x, 0U)).rgb;
-        const float3 rgb = gamut_conversion(capture.working, rec709_gamut) * smeared;
+        const float3 rgb = gamut_conversion(capture.working, shading_rec709_gamut) * smeared;
         const float4 light(rgb, metal::is_null_texture(infrared) ? metal::max(metal::dot(float3(sensor.assumed_infrared), rgb), 0.0F) : place.average(infrared).r);
         const auto seen = [&](const int color) { return metal::dot(float4(sensor.response[color]), light); };
         return sensor.quantity == imaging_sensor_quantity_heat ? float3(heat_glow(stored.r)) : float3(seen(0), seen(1), seen(2));
@@ -178,7 +178,7 @@ inline auto heat_kelvin(const float glow) -> float { return heat_rate / metal::l
     metal::texture2d<float, metal::access::read> raw [[texture(1)]],
     metal::texture2d<float, metal::access::read> scene [[texture(2)]],
     constant imaging_sensor_capture& parameters [[buffer(0)]],
-    constant metal_grid_origin (&pixels)[2] [[buffer(1)]]) {
+    constant shading_kernel_origin (&pixels)[2] [[buffer(1)]]) {
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(raw);
     const imaging_sensor_capture capture = parameters;
@@ -236,13 +236,13 @@ inline auto heat_kelvin(const float glow) -> float { return heat_rate / metal::l
     const float3 rgb = seen();
     const bool covered = metal::is_null_texture(scene) || sensor.quantity == imaging_sensor_quantity_heat;
     const float alpha = covered ? 1.0F : Raw_place::of(position, capture, pixels).average(scene).a;
-    output.write(float4(alpha > 0.0F ? gamut_conversion(rec709_gamut, capture.working) * rgb : float3(0.0F), alpha), position);
+    output.write(float4(alpha > 0.0F ? gamut_conversion(shading_rec709_gamut, capture.working) * rgb : float3(0.0F), alpha), position);
 }
 
 [[kernel]] void imaging_sensor_resolve(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> developed [[texture(1)]],
     constant imaging_sensor_capture& capture [[buffer(0)]],
-    constant metal_grid_origin (&pixels)[2] [[buffer(1)]]) {
+    constant shading_kernel_origin (&pixels)[2] [[buffer(1)]]) {
     const uint2 position = grid_position();
     const float2 scale = pixels_of(capture.whole) / pixels_of(pixels[1]);
     output.write(area_average(developed, (pixels_of(pixels[0]) + shading::sample_position(position)) * scale - pixels_of(capture.origin), metal::max(scale, 1.0F)), position);

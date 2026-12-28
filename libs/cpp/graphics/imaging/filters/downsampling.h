@@ -15,16 +15,16 @@ PRESET float imaging_downsample_variance = 1.75F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Imaging_downsample {
+typedef struct imaging_downsample {
     float restraint PARAMETER(parameter_unit_one,
         0.0F,
         1.0F,
         "Share of its own light by which a read of four texels weighs less, 0 for the plain mean, which keeps the sum of the light, 1 to weigh light L by 1 / (1 + L), so a single hot texel does not "
         "flicker");
     uint32_t repeats PARAMETER(parameter_unit_one, 0, 3, "Axes along which it goes on from its far side past its border, 1 across, 2 down and 3 for a tile. Along the others it turns back there");
-} Imaging_downsample;
+} imaging_downsample;
 
-static_assert(sizeof(Imaging_downsample) == 8U && alignof(Imaging_downsample) == 4U);
+static_assert(sizeof(imaging_downsample) == 8U && alignof(imaging_downsample) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,7 +36,7 @@ static inline float imaging_downsample_level(const float deviation) {
 #ifdef __METAL_VERSION__
 template <typename Map = Sample_identity>
 [[gnu::always_inline]] static inline auto downsampled(
-    const metal::texture2d<float, metal::access::sample> finer, const uint2 position, const uint2 extent, const Imaging_downsample settings, const Map map = {}) -> float4 {
+    const metal::texture2d<float, metal::access::sample> finer, const uint2 position, const uint2 extent, const imaging_downsample settings, const Map map = {}) -> float4 {
     struct Axis {
         float4 places;
         float4 shares;
@@ -44,7 +44,7 @@ template <typename Map = Sample_identity>
     };
 
     const uint2 size = texture_extent(finer);
-    const auto past = [&](const uint axis) { return (settings.repeats & axis) != 0U ? metal_wrap_mode_code_periodic : metal_wrap_mode_code_mirror; };
+    const auto past = [&](const uint axis) { return (settings.repeats & axis) != 0U ? shading_texture_wrap_periodic : shading_texture_wrap_mirror; };
     const auto along = [](const uint place, const uint pixels, const uint cells) {
         const auto halved = [&] {
             const uint odd = pixels - 2U * cells;

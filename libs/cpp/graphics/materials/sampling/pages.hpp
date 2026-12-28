@@ -41,9 +41,9 @@ struct Page_levels {
 
     explicit Page_levels(const material_domain& domain);
 
-    Material_pages table{};
+    material_pages table{};
 
-    auto at(std::uint32_t level) const [[clang::lifetimebound]] -> const Material_level& { return std::span{table.level}[level]; }
+    auto at(std::uint32_t level) const [[clang::lifetimebound]] -> const material_level& { return std::span{table.level}[level]; }
 
     auto closes() const -> bool;
 

@@ -37,7 +37,7 @@ typedef struct SUBJECT(pattern) imaging_stipple {
     float uniformity PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Distance over which the direction of form is averaged") USUAL(0.001F, 0.02F);
     uint32_t seed SEED("Draw of the places dots start from");
     float interval SUPPLIED("Seconds since the frame before, for dots that stay on what moves");
-    motion_field motion SUPPLIED("What the picture of motion holds");
+    shading_motion_field motion SUPPLIED("What the picture of motion holds");
 } imaging_stipple;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_stipple_role : uint32_t {
@@ -50,7 +50,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_stipple_role : 
     imaging_stipple_role_motion MEANING("Motion that carries the dots of the frame before, which the stream of the run keeps. Without a stream every frame sets them anew")
 } imaging_stipple_role;
 
-static_assert(sizeof(imaging_stipple) == 96U + sizeof(motion_field) && alignof(imaging_stipple) == 4U);
+static_assert(sizeof(imaging_stipple) == 96U + sizeof(shading_motion_field) && alignof(imaging_stipple) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

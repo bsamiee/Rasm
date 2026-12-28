@@ -39,7 +39,7 @@ internal static class Reliefs {
             ReliefMeasure.Normals => Measured(imaging_relief_role.normal_levels, asked, framed),
             ReliefMeasure.Variance => Measured(imaging_relief_role.spread_levels, asked, framed),
             ReliefMeasure.Sky sky => Measured(imaging_relief_role.sky, asked with { sky_view = sky.Parameters() }),
-            ReliefMeasure.Curvature curvature => Measured(imaging_relief_role.curvature, asked with { curvature = new Relief_curvature { radius = (float)curvature.Radius.Meters } }),
+            ReliefMeasure.Curvature curvature => Measured(imaging_relief_role.curvature, asked with { curvature = new imaging_relief_curvature { radius = (float)curvature.Radius.Meters } }),
             ReliefMeasure.Downhill way => Measured(imaging_relief_role.flow, asked with { downslope = way.Parameters() }),
             ReliefMeasure.Carried carried => Carried(carried),
             ReliefMeasure.Distance distance => PlannedOperation.Of(nameof(Planners.imaging_distance_plan), new imaging_distance_transform {
@@ -61,10 +61,10 @@ internal static class Reliefs {
             uint place = carried.Extreme.IsSome ? 1u : 0u;
             return Measured((imaging_relief_role)((uint)imaging_relief_role.carried + place), asked with {
                 downslope = carried.Way.Parameters(),
-                transport = new Relief_transport {
+                transport = new imaging_relief_transport {
                     angle = (float)carried.Turn.Radians, distance = (float)carried.Distance.Meters, decay = carried.Decay.Map(static held => (float)held.Meters).IfNone(Unlimited),
                     steps = (uint)carried.Steps, channel = (uint)carried.Extreme.Map(static held => held.Channel).IfNone(0),
-                    carried = carried.Extreme.Map(static held => held.Highest ? Transport_code.highest : Transport_code.lowest).IfNone(Transport_code.average),
+                    carried = carried.Extreme.Map(static held => held.Highest ? imaging_transport.highest : imaging_transport.lowest).IfNone(imaging_transport.average),
                 },
             }, [
                 .. carried.Extreme.ToSeq().Map(static held => (imaging_relief_role.planes, new PlannedSource(held.Rank))),
@@ -82,7 +82,7 @@ internal static class Reliefs {
             _ => false,
         };
 
-    private static Relief_domain Domain(ReliefGrid grid)
+    private static imaging_relief_domain Domain(ReliefGrid grid)
         => new() { texel_size = new Vector2((float)grid.Width.Meters, (float)grid.Height.Meters), across = grid.Across, down = grid.Down };
 
     [Description("One of the smaller copies of a map, which the library makes together")]
@@ -128,7 +128,7 @@ internal static class Reliefs {
         Picture values, PixelExtent extent, RegionSearch search, int capacity, Option<KernelRun> found, Seq<imaging_region_role> written, params Seq<KernelOutput> outputs) {
         imaging_region_search asked = new() {
             domain = Domain(search.Grid), stock = search.Stock.Parameters(), continuations = Rows(search.Mesh),
-            rule = new Region_rule {
+            rule = new imaging_region_rule {
                 low = search.Rule.Levels.Low, high = search.Rule.Levels.High, step = search.Rule.Step, channel = (uint)search.Rule.Channel, diagonal = search.Rule.Diagonal.Flag, capacity = (uint)capacity,
             },
         };

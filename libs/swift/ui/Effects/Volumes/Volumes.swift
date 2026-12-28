@@ -103,8 +103,8 @@ public import ShadingLayout
 
     public func plan(
         seen camera: shading_camera_view, whole: shading_camera_view = shading_camera_view(), at time: Double = 0, size: SIMD2<Int>? = nil, reading given: [effect_volume_role: Pass.Plan.Resource?] = [:],
-        writing: [effect_volume_role: Pass.Plan.Resource] = [:], making: Set<effect_volume_role> = [], averaging accumulation: metal_accumulation = metal_accumulation(),
-        after previous: Froxel_grid = Froxel_grid(), sprites: Int = 0, following stream: Pass.Plan.Stream? = nil,
+        writing: [effect_volume_role: Pass.Plan.Resource] = [:], making: Set<effect_volume_role> = [], averaging accumulation: reconstruction_accumulation = reconstruction_accumulation(),
+        after previous: reconstruction_froxel_grid = reconstruction_froxel_grid(), sprites: Int = 0, following stream: Pass.Plan.Stream? = nil,
         opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> Pass.Plan.Resource = { picture, device throws(RenderingError) in .texture(try picture.texture(on: device)) }
     ) throws(RenderingError) -> Pass.Plan {
         let device = writing.values.firstNonNil { target in target.texture?.device } ?? given.values.firstNonNil { picture in picture?.texture?.device }
@@ -123,7 +123,7 @@ public import ShadingLayout
         let reading = given.merging(numbered) { given, _ in given }
         return Pass.Plan(size: size, reading: reading, writing: writing, making: making, stream: stream, library: .bundle(EffectLibrary.bundle)) { [self] request, storage, bytes, refusal in
             let arena = RecordArena()
-            func number(_ index: Int) -> metal_filtered_texture { metal_filtered_texture(handle: pictures[index] == nil ? 0 : UInt64(places[index] + 1)) }
+            func number(_ index: Int) -> shading_texture_picture { shading_texture_picture(handle: pictures[index] == nil ? 0 : UInt64(places[index] + 1)) }
             let lights = lamps.enumerated().map { index, lamp in
                 var light = lamp.record
                 (light.picture, light.profile, light.emitter) = (number(2 * index), number(2 * index + 1), 0)

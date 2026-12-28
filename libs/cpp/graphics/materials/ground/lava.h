@@ -91,7 +91,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         const auto skinned = [&](const Surface_state plate) {
             const Surface_state skin = chilled(plate);
             return skin.with<&Surface_state::surface>(
-                with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(skin.surface, float(sheen > 0.0F), sheen, oxide));
+                with<&shading_surface_properties::film_weight, &shading_surface_properties::film_thickness, &shading_surface_properties::film_ior>(skin.surface, float(sheen > 0.0F), sheen, oxide));
         };
         const float depth = metal::min(cracking * metal::sqrt(hours), cracks.depth);
         const bool cracked = cracks.active(depth);

@@ -12,7 +12,7 @@ namespace Rasm.Materials.Interchange;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record SurfaceModel(
-    Func<material_texel, Func<string, Vector4>, Option<metal_surface_properties>, material_texel> Raise, Seq<MaterialProperty> Always, params Seq<(string Port, Seq<MaterialProperty> Properties)> Given) {
+    Func<material_texel, Func<string, Vector4>, Option<shading_surface_properties>, material_texel> Raise, Seq<MaterialProperty> Always, params Seq<(string Port, Seq<MaterialProperty> Properties)> Given) {
     internal const string GltfName = "gltf_pbr";
     internal const string SpecularGlossinessName = "specular_glossiness";
     internal const string PreviewName = "UsdPreviewSurface";
@@ -45,7 +45,7 @@ internal sealed record SurfaceModel(
             Raise = static (start, port, _) => OpenPbr(start, name => name switch {
                 "specular_roughness" => Widened(port("specular_roughness").X, port("specular_anisotropy").X),
                 "transmission_dispersion_scale" => new Vector4(port("transmission_dispersion").X > 0f ? 1f : 0f),
-                "fuzz_roughness" => new Vector4(surface_sheen_fuzz(Share(port("sheen_roughness")))),
+                "fuzz_roughness" => new Vector4(shading_surface_sheen_fuzz(Share(port("sheen_roughness")))),
                 "coat_roughness" => Widened(port("coat_roughness").X, port("coat_anisotropy").X),
                 "coat_darkening" => Vector4.Zero,
                 "thin_film_weight" => new Vector4(port(FilmThickness).X > 0f ? 1f : 0f),
@@ -68,7 +68,7 @@ internal sealed record SurfaceModel(
     private static material_texel OpenPbr(material_texel start, Func<string, Vector4> port) {
         material_texel read = s_ports.Fold(start, (held, channel) => held.With(channel.Property, Vector4.Clamp(
             channel.Inputs.At(1).Fold(port(channel.Inputs[0]), (color, weight) => color with { W = port(weight).X }), new Vector4(channel.Least), new Vector4(channel.Most))));
-        metal_surface_properties own = read.surface;
+        shading_surface_properties own = read.surface;
         (float metal, float depth, float abbe) = (Share(port("base_metalness")), own.transmission_depth, port("transmission_dispersion_abbe_number").X);
         (Vector4 normal, Vector4 outer) = (port("geometry_normal"), port("geometry_coat_normal"));
         Vector3 optical = MaterialX.Each(Vector3.Max(own.transmission.AsVector3(), new Vector3(float.ScaleB(1f, -126))), static lane => -float.Log(lane));
@@ -97,7 +97,7 @@ internal sealed record SurfaceModel(
         Vector3 across = Vector3.Normalize(Vector3.UnitX - (facing * facing.X));
         Vector3 along = Vector3.Cross(facing, across);
         float turn = float.Atan2(Vector3.Dot(tangent.AsVector3(), along), Vector3.Dot(tangent.AsVector3(), across));
-        return metal_surface_properties.SlopeMoment(Share(strength), Angle.FromRadians(-turn));
+        return shading_surface_properties.SlopeMoment(Share(strength), Angle.FromRadians(-turn));
     }
 
     // --- [STANDARD_SURFACE]
@@ -112,8 +112,8 @@ internal sealed record SurfaceModel(
 
     // --- [GLTF]
 
-    private static material_texel Gltf(material_texel start, Func<string, Vector4> port, Option<metal_surface_properties> coated) {
-        (float index, float facing) = port("ior").X is > 0f and var stated ? (float.Max(stated, 1f), surface_index_reflect(float.Max(stated, 1f))) : (GltfCoatIndex, 1f);
+    private static material_texel Gltf(material_texel start, Func<string, Vector4> port, Option<shading_surface_properties> coated) {
+        (float index, float facing) = port("ior").X is > 0f and var stated ? (float.Max(stated, 1f), shading_surface_index_reflect(float.Max(stated, 1f))) : (GltfCoatIndex, 1f);
         (float narrow, float elongation, float distance) = (Share(port("roughness")), port("anisotropy_strength").X, port("attenuation_distance").X);
         (float transmission, float thickness) = (Share(port("transmission")), port("thickness").X);
         (float sin, float cos) = float.SinCos(-2f * port("anisotropy_rotation").X);
@@ -125,8 +125,8 @@ internal sealed record SurfaceModel(
             index = index,
             reflectance = Vector3.Min(port("specular_color").AsVector3() * facing, Vector3.One) * port("specular").X,
             opacity = (port("alpha_mode").X, port("alpha").X) switch { (0f, _) => 1f, (1f, var alpha) => alpha >= port("alpha_cutoff").X ? 1f : 0f, (_, var alpha) => alpha },
-            roughness = surface_elongation_roughness(narrow, elongation),
-            stretch = surface_elongation_stretch(narrow, elongation) * new Vector2(cos, sin),
+            roughness = shading_surface_elongation_roughness(narrow, elongation),
+            stretch = shading_surface_elongation_stretch(narrow, elongation) * new Vector2(cos, sin),
             slope = SlopeOf(port("normal")),
             coat_slope = SlopeOf(port("clearcoat_normal")),
             visibility = Share(port("occlusion")),
@@ -151,7 +151,7 @@ internal sealed record SurfaceModel(
         return transmission > 0f && thickness <= 0f ? raised with { surface = raised.surface with { thin_wall = 1f } } : raised;
     }
 
-    private static material_texel SpecularGlossiness(material_texel start, Func<string, Vector4> port, Option<metal_surface_properties> coated) {
+    private static material_texel SpecularGlossiness(material_texel start, Func<string, Vector4> port, Option<shading_surface_properties> coated) {
         Vector4 mirror = port(SpecularGlossinessName);
         (Vector3 color, float metalness) = Divided(port("diffuse").AsVector3() * (1f - Largest(mirror.AsVector3())), mirror.AsVector3());
         return Gltf(start, name => name switch {
@@ -166,7 +166,7 @@ internal sealed record SurfaceModel(
 
     // --- [PREVIEW_SURFACE]
 
-    private static material_texel Preview(material_texel start, Func<string, Vector4> port, Option<metal_surface_properties> coated) {
+    private static material_texel Preview(material_texel start, Func<string, Vector4> port, Option<shading_surface_properties> coated) {
         bool split = port("useSpecularWorkflow").X > 0f;
         (Vector3 seen, Vector3 mirrored, float index) = (port("diffuseColor").AsVector3(), port("specularColor").AsVector3(), float.Max(port("ior").X, 1f));
         (Vector3 color, float metalness) = split ? Divided(seen, mirrored) : (seen, Share(port("metallic")));
@@ -181,7 +181,7 @@ internal sealed record SurfaceModel(
             metal = color,
             metalness = metalness,
             index = index,
-            reflectance = split && metalness <= 0f ? mirrored : new Vector3(surface_index_reflect(index)),
+            reflectance = split && metalness <= 0f ? mirrored : new Vector3(shading_surface_index_reflect(index)),
             opacity = presence,
             roughness = Share(port("roughness")),
             slope = slope,
@@ -190,7 +190,7 @@ internal sealed record SurfaceModel(
             coat = Share(port("clearcoat")),
             coat_index = index,
             coat_roughness = Share(port("clearcoatRoughness")),
-            sheen_roughness = surface_fuzz_sheen(start.surface.fuzz_roughness),
+            sheen_roughness = shading_surface_fuzz_sheen(start.surface.fuzz_roughness),
             film_index = start.surface.film_ior,
             emission = port("emissiveColor").AsVector3(),
             height = port("displacement").X,
@@ -210,24 +210,24 @@ internal sealed record SurfaceModel(
 
     // --- [ONE_HIGHLIGHT]
 
-    internal static Option<metal_surface_properties> Coated(MaterialValues stated)
+    internal static Option<shading_surface_properties> Coated(MaterialValues stated)
         => Some(stated.Texel.surface).Filter(_ => stated.Includes(MaterialProperty.CoatIor) && stated.Includes(MaterialProperty.CoatDarkening) && MaterialProperty.Coat.Floats.Take(3).All(stated.Lanes.Contains));
 
-    private static material_texel Raised(material_exchange seen, material_texel start, Option<metal_surface_properties> coated) {
+    private static material_texel Raised(material_exchange seen, material_texel start, Option<shading_surface_properties> coated) {
         (Vector3 tint, float index, float darkening) = coated.Map(static finish => (finish.coat.AsVector3(), finish.coat_ior, finish.coat_darkening)).IfNone((Vector3.One, seen.coat_index, 0f));
         float cover = coated.Map(finish => seen.coat switch {
-            _ when float.Abs(surface_coat_cover(finish.coat[3], index, seen.coat_index) - seen.coat) < 1e-3f => finish.coat[3],
+            _ when float.Abs(shading_surface_coat_cover(finish.coat[3], index, seen.coat_index) - seen.coat) < 1e-3f => finish.coat[3],
             >= 1f => 1f,
-            var part => surface_coat_cover(part, seen.coat_index, index),
+            var part => shading_surface_coat_cover(part, seen.coat_index, index),
         }).IfNone(seen.coat);
-        float trapped = surface_coat_trap(index);
+        float trapped = shading_surface_coat_trap(index);
         Vector3 shown = Vector3.Lerp(seen.body, seen.metal, seen.metalness);
         Vector3 bare = Vector3.Min(cover is 0f || (darkening is 0f && tint == Vector3.One) ? shown : new Vector3(Beneath(shown.X, tint.X), Beneath(shown.Y, tint.Y), Beneath(shown.Z, tint.Z)), Vector3.One);
         Vector3 filter = Vector3.Max(Vector3.Lerp(Vector3.One, tint, cover), new Vector3(1e-6f));
-        float facing = surface_index_reflect(coated.IsSome ? surface_index_cover(seen.index, cover, index) : seen.index);
+        float facing = shading_surface_index_reflect(coated.IsSome ? shading_surface_index_cover(seen.index, cover, index) : seen.index);
         Vector3 specular = new(Mirrored(seen.reflectance.X, shown.X, bare.X), Mirrored(seen.reflectance.Y, shown.Y, bare.Y), Mirrored(seen.reflectance.Z, shown.Z, bare.Z));
         float strongest = Largest(specular);
-        float roughness = surface_roughness_gather(seen.roughness, cover, seen.coat_roughness);
+        float roughness = shading_surface_roughness_gather(seen.roughness, cover, seen.coat_roughness);
         Vector2 stretch = material_exchange_leaning(seen.stretch * Fourth(seen.roughness), Fourth(roughness));
         Vector3 emitted = seen.emission / filter;
         float light = Largest(emitted);
@@ -238,7 +238,7 @@ internal sealed record SurfaceModel(
                 conductor = new Vector4(bare, seen.metalness).AsVector128(),
                 specular = Tinted(specular, strongest),
                 roughness = roughness,
-                ior = float.Min(coated.IsNone && strongest > 1f ? surface_reflectance_index(facing * strongest) : seen.index, MaterialProperty.SpecularIor.Channel.Most),
+                ior = float.Min(coated.IsNone && strongest > 1f ? shading_surface_reflectance_index(facing * strongest) : seen.index, MaterialProperty.SpecularIor.Channel.Most),
                 anisotropy = Vector64.Create(stretch.X, stretch.Y),
                 retroreflection = seen.retroreflection,
                 opacity = seen.opacity,
@@ -254,7 +254,7 @@ internal sealed record SurfaceModel(
                 coat_ior = index,
                 coat_darkening = darkening,
                 fuzz = Tinted(seen.sheen, Largest(seen.sheen)),
-                fuzz_roughness = surface_sheen_fuzz(seen.sheen_roughness),
+                fuzz_roughness = shading_surface_sheen_fuzz(seen.sheen_roughness),
                 film_weight = seen.film,
                 film_thickness = seen.film_thickness,
                 film_ior = seen.film_index,
@@ -267,7 +267,7 @@ internal sealed record SurfaceModel(
             coat_height = seen.height,
         };
 
-        float Beneath(float light, float through) => surface_coat_unveil(light, through, cover, darkening, trapped);
+        float Beneath(float light, float through) => shading_surface_coat_unveil(light, through, cover, darkening, trapped);
 
         float Mirrored(float reflectance, float veiled, float beneath) => Ratio(reflectance, Ratio(veiled, beneath) * facing);
 
@@ -281,10 +281,10 @@ internal sealed record SurfaceModel(
     // --- [MIXED]
 
     internal static material_texel Mixed(material_texel under, material_texel over, float share) {
-        (metal_surface_properties a, metal_surface_properties b) = (under.surface, over.surface);
-        (metal_surface_properties bodies, metal_surface_properties metals) = (Between(Part(1f - a.conductor[3], 1f - b.conductor[3])).surface, Between(Part(a.conductor[3], b.conductor[3])).surface);
+        (shading_surface_properties a, shading_surface_properties b) = (under.surface, over.surface);
+        (shading_surface_properties bodies, shading_surface_properties metals) = (Between(Part(1f - a.conductor[3], 1f - b.conductor[3])).surface, Between(Part(a.conductor[3], b.conductor[3])).surface);
         bool parted = a.roughness != b.roughness || a.anisotropy != b.anisotropy;
-        (metal_surface_properties narrow, metal_surface_properties wide, float broad) = a.roughness <= b.roughness ? (a, b, share) : (b, a, 1f - share);
+        (shading_surface_properties narrow, shading_surface_properties wide, float broad) = a.roughness <= b.roughness ? (a, b, share) : (b, a, 1f - share);
         Vector3 taken = Reflected(wide) * broad;
         Vector3 haze = taken / Vector3.Max(taken + (Reflected(narrow) * (1f - broad)), new Vector3(1e-9f));
         float strongest = Largest(haze);
@@ -324,8 +324,8 @@ internal sealed record SurfaceModel(
             return held;
         }
 
-        static Vector3 Reflected(metal_surface_properties surface)
-            => Vector3.Lerp(surface.specular.AsVector3() * (surface.specular[3] * surface_index_reflect(surface.ior)), surface.conductor.AsVector3() * surface.conductor_weight, surface.conductor[3]);
+        static Vector3 Reflected(shading_surface_properties surface)
+            => Vector3.Lerp(surface.specular.AsVector3() * (surface.specular[3] * shading_surface_index_reflect(surface.ior)), surface.conductor.AsVector3() * surface.conductor_weight, surface.conductor[3]);
     }
 
     // --- [ARITHMETIC]

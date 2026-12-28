@@ -14,7 +14,7 @@ internal import SwiftUI
     public var contrast: ClosedRange<Float>? = 0.2...0.85
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let record = Adaptive_sharpen_parameters(
+        let record = imaging_adaptive_sharpen(
             light: .init(Gamut.sRGB.luminanceWeights), amount: strength, radius: Float(frame.points(radius)), onset: contrast?.lowerBound ?? .greatestFiniteMagnitude,
             ceiling: contrast?.upperBound ?? .greatestFiniteMagnitude)
         return EffectDraw(record, reach: .square(record.held.radius), spread: .zero, dithers: true)

@@ -83,7 +83,7 @@ struct Volume_matter {
     packed_float3 absorption;
     packed_float3 scattering;
     packed_float3 emission;
-    metal_phase_parameters phase;
+    shading_medium_phase phase;
     Volume_places places;
     float condensed MEANING("Drops in kg/m3 by the root of the share of moist gas, in even steps")[volume_steam_steps + 1U];
     effect_volume stated;
@@ -107,7 +107,7 @@ struct Volume_emitter {
 
 struct Volume_fire {
     effect_fire fire;
-    metal_medium_parameters medium;
+    shading_medium_settings medium;
 };
 
 struct Volume_frame {
@@ -226,16 +226,16 @@ struct Mixed_phase {
     template <typename Value>
     auto mean(const Value value) const -> float {
         return fold(Steps<volume_most_crossed>(count), 0.0F, [&](const uint index, const float held) {
-            return shares[index] > 0.0F ? held + shares[index] * value(metal_phase_parameters(matter[rows[index]].phase)) : held;
+            return shares[index] > 0.0F ? held + shares[index] * value(shading_medium_phase(matter[rows[index]].phase)) : held;
         });
     }
 
     auto operator()(const float cosine) const -> float {
-        return mean([&](const metal_phase_parameters phase) { return phase(cosine); });
+        return mean([&](const shading_medium_phase phase) { return phase(cosine); });
     }
 
     auto asymmetry() const -> float {
-        return mean([](const metal_phase_parameters phase) { return phase.asymmetry(); });
+        return mean([](const shading_medium_phase phase) { return phase.asymmetry(); });
     }
 };
 
@@ -248,7 +248,7 @@ struct Volume_mixture {
 struct Volumes {
     const device Volume_matter* matter;
     uint count;
-    metal_table_texture glow;
+    shading_texture_table glow;
     float2 footprint;
     float3 up;
     Grid_reads read;
@@ -264,9 +264,9 @@ struct Volumes {
     auto lanes(const device Volume_box& box, const device field_picture& field, const float3 point) const -> float4 {
         const uint3 side(uint(field.sides[0]), uint(field.sides[1]), uint(field.sides[2]));
         const float3 share = box.share(point);
-        const float3 repeated = metal::select(share, metal::fract(share), side == uint(metal_wrap_mode_code_periodic));
-        const float3 folded = metal::select(repeated, 1.0F - metal::abs(1.0F - 2.0F * metal::fract(0.5F * share)), side == uint(metal_wrap_mode_code_mirror));
-        const bool outside = metal::any(side == uint(metal_wrap_mode_code_black) && (share < 0.0F || share > 1.0F));
+        const float3 repeated = metal::select(share, metal::fract(share), side == uint(shading_texture_wrap_periodic));
+        const float3 folded = metal::select(repeated, 1.0F - metal::abs(1.0F - 2.0F * metal::fract(0.5F * share)), side == uint(shading_texture_wrap_mirror));
+        const bool outside = metal::any(side == uint(shading_texture_wrap_black) && (share < 0.0F || share > 1.0F));
         return outside ? float4(-field.offset / field.gain()) : read(field.picture.slot, folded);
     }
 
@@ -433,7 +433,7 @@ struct Volumes {
         return fold(Steps<effect_volume_most>(count), 1.0F, [&](const uint index, const float held) {
             const auto carried = [&] {
                 const shading::Medium<> medium{float3(matter[index].absorption), float3(matter[index].scattering), float3(0.0F)};
-                const float3 transport = shading::diffusion_of(medium, metal_phase_parameters(matter[index].phase).asymmetry()).transport;
+                const float3 transport = shading::diffusion_of(medium, shading_medium_phase(matter[index].phase).asymmetry()).transport;
                 return metal::min(held, metal::min3(transport.x, transport.y, transport.z));
             };
             return matter[index].seen() ? carried() : held;

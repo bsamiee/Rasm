@@ -83,8 +83,8 @@ extension Field {
     }
 
     public static func picture(
-        _ picture: FieldPicture, at place: field_placement = .init(basis: .frame, origin: .init(), turn: .init()), extent: SIMD3<Float> = .zero, fit: picture_fit = .stretched,
-        across: metal_wrap_mode_code = .clamp, down: metal_wrap_mode_code = .clamp, through: metal_wrap_mode_code = .clamp, sampling: field_sampling = .linear, layer: Float = 0,
+        _ picture: FieldPicture, at place: field_placement = .init(basis: .frame, origin: .init(), turn: .init()), extent: SIMD3<Float> = .zero, fit: shading_picture_fit = .stretched,
+        across: shading_texture_wrap = .clamp, down: shading_texture_wrap = .clamp, through: shading_texture_wrap = .clamp, sampling: field_sampling = .linear, layer: Float = 0,
         unit: parameter_unit = parameter_unit_one, scale: Float = 1, offset: Float = 0, lanes: Range<Int> = 0..<4, weight: Int? = nil, isStaggered: Bool = false, time: Double = 0
     ) -> Self {
         unsafe Self(

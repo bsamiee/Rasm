@@ -106,11 +106,11 @@ internal static unsafe class Impressions {
         return (capture.Capture switch {
             SheetCapture.Scanned { Glass: var glass } => PlannedOperation.Of(nameof(Planners.imaging_scan_plan), pins => glass.Parameters(
                 working: Gamut.StandardRgb, scan_texel_size: capture.Size.X / extent.Width, scan_size: capture.Size, scan_key_count: 0u,
-                scan_seed: Seeded(glass.Scan.Seed, capture.Page, nameof(ScannedPicture.Scan)), pins: pins, columns: columns, rows: rows), Imaging_scan_role.picture,
-                [(Imaging_scan_role.reflectance, sheet.Reflectance), (Imaging_scan_role.relief, sheet.Relief)]),
+                scan_seed: Seeded(glass.Scan.Seed, capture.Page, nameof(ScannedPicture.Scan)), pins: pins, columns: columns, rows: rows), imaging_scan_role.picture,
+                [(imaging_scan_role.reflectance, sheet.Reflectance), (imaging_scan_role.relief, sheet.Relief)]),
             SheetCapture.Photographed { Camera: var camera } => camera.Projected(extent).Map(lens => PlannedOperation.Of(nameof(Planners.imaging_page_photograph_plan),
-                camera.Parameters(size: capture.Size, columns: columns, rows: rows, projection: lens.Parameters(), working: Gamut.StandardRgb), Imaging_scan_role.picture, [
-                    (Imaging_scan_role.reflectance, sheet.Reflectance), (Imaging_scan_role.relief, sheet.Relief), (Imaging_scan_role.specular, sheet.Specular), (Imaging_scan_role.transmission, sheet.Transmission),
+                camera.Parameters(size: capture.Size, columns: columns, rows: rows, projection: lens.Parameters(), working: Gamut.StandardRgb), imaging_scan_role.picture, [
+                    (imaging_scan_role.reflectance, sheet.Reflectance), (imaging_scan_role.relief, sheet.Relief), (imaging_scan_role.specular, sheet.Specular), (imaging_scan_role.transmission, sheet.Transmission),
                 ])),
         }).Map(operation => Drawn((operation, (capture.Capture, capture.Size, capture.Page)), extent));
     }
@@ -137,7 +137,7 @@ internal static unsafe class Impressions {
     private static (PlannedOperation Operation, object Settings) Printed(
         PrintedSheet sheet, Seq<(imaging_print_role Role, PlannedSource Source)> read, Seq<imaging_print_role> written, Option<(PlateSetter Setter, Point First, int Rows)> exposed = default) {
         (SheetView view, PrintProof print) = (sheet.View, sheet.Print);
-        (float seconds, motion_field field) = sheet.Motion.Map(static motion => (motion.Seconds, motion.Field)).IfNone((0f, default(motion_field)));
+        (float seconds, shading_motion_field field) = sheet.Motion.Map(static motion => (motion.Seconds, motion.Field)).IfNone((0f, default(shading_motion_field)));
         return (PlannedOperation.Of(nameof(Planners.imaging_print_plan), pins => print.Parameters(
             process_count: 0u, process_texel_size: view.TexelSize, process_center: view.Center, process_place: sheet.Middle, process_size: sheet.Size, process_paper: default,
             process_registration: Seeded(print.Process.Registration, 0u, nameof(PrintProcess.Registration)), process_screen: Seeded(print.Process.Screen, 0u, nameof(PrintProcess.Screen)),
@@ -150,5 +150,5 @@ internal static unsafe class Impressions {
             (print, view, sheet.Middle, sheet.Size, sheet.Pixels, sheet.Impression, (seconds, field), exposed));
     }
 
-    private static metal_seed_parameters Seeded(int seed, uint draw, string stream) => new HashSeed(seed, draw, HashSeed.Named(stream)).Parameters();
+    private static shading_random_seed Seeded(int seed, uint draw, string stream) => new HashSeed(seed, draw, HashSeed.Named(stream)).Parameters();
 }

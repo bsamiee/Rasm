@@ -154,7 +154,7 @@ struct Form {
 
 // --- [CAMERA]
 
-auto matrix(const metal_packed_float4x4& columns) -> simd_float4x4 { return std::bit_cast<simd_float4x4>(columns); }
+auto matrix(const packed_float4x4& columns) -> simd_float4x4 { return std::bit_cast<simd_float4x4>(columns); }
 
 auto falls(const shading_camera_depth& depth) -> bool { return (depth.scale > 0.0F) == (depth.reciprocal != 0U); }
 
@@ -192,7 +192,7 @@ auto content_of(const reconstruction_frame& frame, Extent whole) -> Extent {
     return width != 0U ? Extent{.width = width, .height = height} : whole;
 }
 
-auto vectors_of(const reconstruction_frame& frame) -> motion_field { return frame.vectors.span != 0.0F ? frame.vectors : motion_field_displacement(-1.0F); }
+auto vectors_of(const reconstruction_frame& frame) -> shading_motion_field { return frame.vectors.span != 0.0F ? frame.vectors : shading_motion_field_displacement(-1.0F); }
 
 constexpr auto place_frame = [](auto scaler, const reconstruction_frame& frame, const Key& key) static {
     const auto vectors = vectors_of(frame);
@@ -506,7 +506,7 @@ auto check_values(const reconstruction_frame& frame, Effect effect) -> std::expe
     const auto matrices = shading_camera_matrices_of(frame.view);
     const auto vectors = vectors_of(frame);
     const auto finite = [](packed_float2 pair) static { return std::isfinite(pair.x) && std::isfinite(pair.y); };
-    const auto inverts = [](const metal_packed_float4x4& transform) static {
+    const auto inverts = [](const packed_float4x4& transform) static {
         const auto volume = simd_determinant(matrix(transform));
         return std::isfinite(volume) && volume != 0.0F;
     };

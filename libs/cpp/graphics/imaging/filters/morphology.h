@@ -15,7 +15,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { extremum_longest_side = 16384 };
+enum { imaging_extremum_longest_side = 16384 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,8 +38,8 @@ typedef struct imaging_extremum {
     float radius
         MEANING("Pixels searched to each side. Above 0 takes the greatest value of each lane, which widens what is bright, below 0 the least, which widens what is dark. A table takes its sign alone");
     imaging_extremum_shape shape;
-    uint32_t columns PARAMETER(parameter_unit_pixel, 0, extremum_longest_side, "Columns of a table. The pixel itself stands on column columns / 2");
-    uint32_t rows PARAMETER(parameter_unit_pixel, 0, extremum_longest_side, "Rows of a table. The pixel itself stands on row rows / 2");
+    uint32_t columns PARAMETER(parameter_unit_pixel, 0, imaging_extremum_longest_side, "Columns of a table. The pixel itself stands on column columns / 2");
+    uint32_t rows PARAMETER(parameter_unit_pixel, 0, imaging_extremum_longest_side, "Rows of a table. The pixel itself stands on row rows / 2");
 } imaging_extremum;
 
 typedef struct imaging_extremum_line {

@@ -56,7 +56,7 @@ typedef struct SUBJECT(pattern) simulation_branch_parameters {
         parameter_unit_one, 1U, 8U, "Sizes of branch grown one after another, from the widest apart down to the spacing, each half as far apart as the one before. 1 grows the finest alone")
         USUAL(1.0F, 5.0F);
     uint32_t most PARAMETER(parameter_unit_one, 1U, 1U << 22U, "Stations growth stops at");
-    metal_seed_parameters seed;
+    shading_random_seed seed;
     field_branch_girth girth;
 } simulation_branch_parameters;
 
@@ -71,7 +71,7 @@ typedef struct SUBJECT(pattern) simulation_discharge_parameters {
     float least PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Shortest fork kept");
     uint32_t strikes PARAMETER(parameter_unit_one, 1U, 1U << 16U, "Targets it reaches before it stops");
     uint32_t most PARAMETER(parameter_unit_one, 1U, 1U << 18U, "Stations growth stops at");
-    metal_seed_parameters seed;
+    shading_random_seed seed;
     field_branch_girth girth;
 } simulation_discharge_parameters;
 

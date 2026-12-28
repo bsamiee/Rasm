@@ -35,7 +35,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_ground_weather_r
     effect_ground_weather_role_sunlight MEANING("Share of the sun's light that reaches each place, as the sky's picture gives it. Without it nothing stands in its way"),
     effect_ground_weather_role_shelter MEANING("Depth seen along the fall from above, coded as the shelter view states. What lies behind it stays dry"),
     effect_ground_weather_role_cover MEANING("Share of the weather each place takes, in red, which the caller gives"),
-    effect_ground_weather_role_surroundings MEANING("Light around the scene past the edges of the picture, as metal_environment.radiance holds it"),
+    effect_ground_weather_role_surroundings MEANING("Light around the scene past the edges of the picture, as shading_light_environment.radiance holds it"),
     effect_ground_weather_role_settled MEANING("What lies on each place: how wet its face is, then millimeters of film, of standing water and of snow")
 } effect_ground_weather_role;
 
@@ -95,7 +95,7 @@ typedef struct SUBJECT(form) effect_ground_weather_scene {
 #else
     double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment of the picture, from the start of the storm");
 #endif
-    metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
+    shading_light_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
     shading_weather_storm storm;
     effect_ground ground;
     shading_camera_view view MEANING("Camera of the picture drawn, with y up, in meters");
@@ -256,8 +256,8 @@ struct Ground_weather {
             const float filled = metal::max(before.stored, metal::min(before.stored + safe_div(rain * seconds, capacity, 1.0F), steady));
             const float excess = metal::fdim(rain, seepage) * metal::smoothstep(0.85F, 1.0F, filled);
             const float soaking = safe_div(metal::fdim(steady, before.stored) * capacity, rain);
-            const float running = metal::powr(3.0F * viscosity * excess * soil.run / (standard_gravity * steep), 1.0F / 3.0F);
-            const float thinned = metal::rsqrt(1.0F / metal::max(before.film * before.film, FLT_MIN) + safe_div(standard_gravity * steep * seconds, viscosity * soil.run));
+            const float running = metal::powr(3.0F * viscosity * excess * soil.run / (shading_standard_gravity * steep), 1.0F / 3.0F);
+            const float thinned = metal::rsqrt(1.0F / metal::max(before.film * before.film, FLT_MIN) + safe_div(shading_standard_gravity * steep * seconds, viscosity * soil.run));
 
             const float level = surface(before.pooled + excess * metal::max(seconds - soaking, 0.0F));
             const float losing = metal::fdim(seepage + air, rain);

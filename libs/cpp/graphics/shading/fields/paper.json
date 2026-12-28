@@ -1,5 +1,5 @@
 {
-    "paper_grade": {
+    "shading_paper_grade": {
         "copy": {
             "source": "80 g/m2 Soporset Premium Offset (2018): weight, caliper and opacity. Scattering fitted by two-flux theory at an assumed luminance of 0.86. Formation scaled by the square root of the weight from handsheets of 60 g/m2 (diva2:855738)",
             "weight": 0.08,
@@ -28,7 +28,7 @@
             "pressed": 0.65
         }
     },
-    "paper_tooth": {
+    "shading_paper_tooth": {
         "copy": {
             "source": "Deviation from a mean height of 2.3 um over 50 mm of copy paper (Nanovea, paper surface finish). Longest distance of the copy sheet in materials/paper. Heights fall by half a power of the length, as profiles of 70 g/m2 printer paper do in Bertin, The physics of pencil drawing (2026), doi.org/10.21203/rs.3.rs-10448967/v1",
             "height": 3e-6,

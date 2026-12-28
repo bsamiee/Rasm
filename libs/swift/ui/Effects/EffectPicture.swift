@@ -54,8 +54,8 @@ internal struct DrawnPicture: PictureSource {
 }
 
 internal enum PictureUse {
-    case picture(_ encoding: metal_pixel_encoding? = nil)
-    case swatch(_ encoding: metal_pixel_encoding? = nil)
+    case picture(_ encoding: shading_color_pixel? = nil)
+    case swatch(_ encoding: shading_color_pixel? = nil)
     case map(atAnySize: Bool = false)
     case labels
     case integers
@@ -222,13 +222,13 @@ extension PassGraph {
     }
 
     internal mutating func opened(
-        _ picture: FieldPicture, as encoding: metal_pixel_encoding? = nil, over textures: EffectTextures, in frame: EffectFrame
+        _ picture: FieldPicture, as encoding: shading_color_pixel? = nil, over textures: EffectTextures, in frame: EffectFrame
     ) throws(RenderingError) -> any MTLTexture {
         let whole =
             try picture.source == .content
             ? textures.content() : picture.texture(on: textures.destination.device) { made throws(RenderingError) in try standing(for: made, in: textures, of: frame) }
         let held = try picture.part.map { part throws(RenderingError) in try cut(whole, to: MTLRegionMake2D(Int(part.minX), Int(part.minY), Int(part.width), Int(part.height))) } ?? whole
-        let given = metal_pixel_encoding(space: picture.source == .content ? frame.context.destination.stored(in: held.pixelFormat) : .extendedLinearSRGB)
+        let given = shading_color_pixel(space: picture.source == .content ? frame.context.destination.stored(in: held.pixelFormat) : .extendedLinearSRGB)
         switch encoding {
         case let wanted? where picture.holds == .color && (given.encoding != wanted.encoding || given.alpha != wanted.alpha):
             let colored = try effectTexture(like: held, format: held.pixelFormat.working, label: "Effects.Picture")
@@ -239,14 +239,14 @@ extension PassGraph {
     }
 
     internal mutating func texture(
-        of picture: FieldPicture?, as encoding: metal_pixel_encoding? = nil, over textures: EffectTextures, in frame: EffectFrame
+        of picture: FieldPicture?, as encoding: shading_color_pixel? = nil, over textures: EffectTextures, in frame: EffectFrame
     ) throws(RenderingError) -> (any MTLTexture)? { try picture.map { picture throws(RenderingError) in try opened(picture, as: encoding, over: textures, in: frame) } }
 
     internal mutating func texture(
-        laying picture: FieldPicture?, as encoding: metal_pixel_encoding? = nil, atAnySize isFree: Bool = false, sampling: field_sampling = .linear, over textures: EffectTextures,
+        laying picture: FieldPicture?, as encoding: shading_color_pixel? = nil, atAnySize isFree: Bool = false, sampling: field_sampling = .linear, over textures: EffectTextures,
         in frame: EffectFrame
     ) throws(RenderingError) -> (any MTLTexture)? {
-        let light = metal_pixel_encoding(space: frame.context.working(for: textures.source ?? textures.destination))
+        let light = shading_color_pixel(space: frame.context.working(for: textures.source ?? textures.destination))
         return try texture(of: picture, as: encoding ?? light, over: textures, in: frame).map { held throws(RenderingError) in
             let isWhole = picture?.source == .content && picture?.part == nil
             let isAligned = frame.margin == .zero && (isFree || (held.width, held.height) == (textures.destination.width, textures.destination.height))
@@ -260,12 +260,12 @@ extension PassGraph {
     }
 
     internal mutating func motion(
-        laying picture: FieldPicture, by field: motion_field, over textures: EffectTextures, in frame: EffectFrame
-    ) throws(RenderingError) -> (picture: any MTLTexture, field: motion_field) {
+        laying picture: FieldPicture, by field: shading_motion_field, over textures: EffectTextures, in frame: EffectFrame
+    ) throws(RenderingError) -> (picture: any MTLTexture, field: shading_motion_field) {
         let held = try opened(picture.holding(.data), over: textures, in: frame)
-        func laid() throws(RenderingError) -> (picture: any MTLTexture, field: motion_field) {
+        func laid() throws(RenderingError) -> (picture: any MTLTexture, field: shading_motion_field) {
             let (size, whole) = (SIMD2(Float(held.width), Float(held.height)), SIMD2<Float>(frame.pixels))
-            let scale = picture_fitted_scale(field.fit, whole, size) * size / whole
+            let scale = shading_picture_fitted_scale(field.fit, whole, size) * size / whole
             let content = Field.picture(
                 .texture(held), at: field_placement(basis: .site, origin: .init(), turn: .init()), extent: SIMD3(frame.bounds.size.extent, 0), fit: field.fit, across: .transparentBlack,
                 down: .transparentBlack)
@@ -321,8 +321,8 @@ extension PassGraph {
 
     internal mutating func lightened(_ source: any MTLTexture, in context: EffectContext) throws(RenderingError) -> any MTLTexture {
         let light = try effectTexture(like: source, format: .rgba16Float, label: "Effects.Field.Content")
-        let stored = metal_pixel_encoding(space: context.destination.stored(in: source.pixelFormat))
-        try encode(ImagePresentation.copy(source, into: light, color: .init(from: stored, to: metal_pixel_encoding(space: .extendedLinearSRGB, alpha: .straight))))
+        let stored = shading_color_pixel(space: context.destination.stored(in: source.pixelFormat))
+        try encode(ImagePresentation.copy(source, into: light, color: .init(from: stored, to: shading_color_pixel(space: .extendedLinearSRGB, alpha: .straight))))
         return light
     }
 }

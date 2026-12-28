@@ -30,7 +30,7 @@ public import SwiftUI
     public static func waves(_ count: Double, toward angle: Angle, softness: Float = 0.5, opacity: ClosedRange<Float> = 0...1, colors: ColorGradient? = nil, cyclesPerSecond: Double = 0) -> Self {
         let waved = effect_layer_line.waves.with { line in
             (line.wave.turns.z, line.wave.heading, line.opacity) = (Float(count), angle.direction, opacity.ends)
-            line.wave.pulse = periodic_pulse(rise: min(softness, 0.5), hold: 0, fall: min(softness, 0.5))
+            line.wave.pulse = effect_periodic_pulse(rise: min(softness, 0.5), hold: 0, fall: min(softness, 0.5))
         }
         return Self(waved, colors: colors, cyclesPerSecond: cyclesPerSecond)
     }
@@ -65,7 +65,7 @@ public import SwiftUI
     public var opacity: Float = 1
     public var line: RegionLine? = nil
     public var curve: [SIMD2<Float>] = []
-    public var mode: Blending_mode_code = .blending_mode_code_normal
+    public var mode: shading_blend_mode = .shading_blend_mode_normal
     public var space: BlendingSpace = .sceneLinear()
 
     public static let fill = Self(style: .fill, ink: .even(.theme(\.surface)))
@@ -78,7 +78,7 @@ public import SwiftUI
     private init(_ look: effect_layer_style, _ color: EffectColor) { self.init(style: look, ink: .even(color), opacity: look.color.w) }
 
     public func callAsFunction(
-        _ color: EffectColor? = nil, radius: CGFloat? = nil, offset: CGSize? = nil, spread: CGFloat = 0, opacity: Float? = nil, mode: Blending_mode_code = .blending_mode_code_normal
+        _ color: EffectColor? = nil, radius: CGFloat? = nil, offset: CGSize? = nil, spread: CGFloat = 0, opacity: Float? = nil, mode: shading_blend_mode = .shading_blend_mode_normal
     ) -> Self {
         with { look in
             (look.ink, look.opacity, look.mode) = (color.map(Ink.even) ?? ink, opacity ?? self.opacity, mode)
@@ -96,7 +96,7 @@ public import SwiftUI
     }
 
     public static func rim(
-        _ color: EffectColor = .theme(\.primaryInk), width: CGFloat? = nil, facing angle: Angle = .degrees(-135), opacity: Float? = nil, mode: Blending_mode_code = .blending_mode_code_normal
+        _ color: EffectColor = .theme(\.primaryInk), width: CGFloat? = nil, facing angle: Angle = .degrees(-135), opacity: Float? = nil, mode: shading_blend_mode = .shading_blend_mode_normal
     ) -> Self { Self(.rim.with { style in style.facing = angle.direction }, color)(radius: width, opacity: opacity, mode: mode) }
 
     public static func wall(_ color: EffectColor = .theme(\.surface), by offset: CGSize, foot: Float = effect_layer_style.wall.foot, radius: CGFloat? = nil, opacity: Float? = nil) -> Self {

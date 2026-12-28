@@ -10,7 +10,7 @@ enum { imaging_film_burn_cells = 128, imaging_film_burn_planes = 2 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct SUBJECT(age) Imaging_film_burn_lamp {
+typedef struct SUBJECT(age) imaging_film_burn_lamp {
     packed_float2 center PARAMETER(parameter_unit_micrometer, -1.0e+5F, 1.0e+5F, "Hottest place of the lamp from the middle of the frame");
     float beam PARAMETER(parameter_unit_micrometer, 0x1p-126F, __FLT_MAX__, "Deviation of the lamp's spot on the film") USUAL(500.0F, 1.0e+4F);
     float pace PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Speed of the burn against the clock") USUAL(0.25F, 8.0F);
@@ -22,9 +22,9 @@ typedef struct SUBJECT(age) Imaging_film_burn_lamp {
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the heat from place to place, as film lies against the gate in some places and off it in others")
         USUAL(0.0F, 0.25F);
     float unevenness_size PARAMETER(parameter_unit_micrometer, 0x1p-126F, __FLT_MAX__, "Size of those places") USUAL(10.0F, 1.0e+5F);
-} Imaging_film_burn_lamp;
+} imaging_film_burn_lamp;
 
-typedef struct SUBJECT(age) Imaging_film_burn_dyes {
+typedef struct SUBJECT(age) imaging_film_burn_dyes {
     packed_float3 failing PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Heat at which half of the cyan, magenta and yellow dye is gone");
     packed_float3 residue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of each dye that no heat takes");
     float crusting PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Deviation of that heat from crust to crust") USUAL(0.0F, 0.5F);
@@ -32,9 +32,9 @@ typedef struct SUBJECT(age) Imaging_film_burn_dyes {
     packed_float2 cooking PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Heat at which gelatin starts to brown, in full at twice that, and heat at which it leaves as smoke and browns no more");
     float browning_rate PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Share of the raw gelatin that browns each second between the two") USUAL(0.1F, 3.0F);
     float streaks PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the brown in streaks that run toward the hottest place") USUAL(0.0F, 0.6F);
-} Imaging_film_burn_dyes;
+} imaging_film_burn_dyes;
 
-typedef struct SUBJECT(pattern) Imaging_film_burn_blisters {
+typedef struct SUBJECT(pattern) imaging_film_burn_blisters {
     float boiling PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the first blisters rise");
     float bursting PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the last wall between two blisters has broken");
     float size PARAMETER(parameter_unit_micrometer, 0x1p-126F, __FLT_MAX__, "Median diameter of the largest blisters") USUAL(30.0F, 400.0F);
@@ -45,9 +45,9 @@ typedef struct SUBJECT(pattern) Imaging_film_burn_blisters {
     float scattering PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Density of a steep blister wall, which throws light past the lens");
     float thickness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Density of the picture at which its emulsion is thick enough for round blisters. Clearer places crumble into a net") USUAL(0.0F, 1.5F);
     float crumbling PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Density of that net") USUAL(0.0F, 1.0F);
-} Imaging_film_burn_blisters;
+} imaging_film_burn_blisters;
 
-typedef struct SUBJECT(age) Imaging_film_burn_emulsion {
+typedef struct SUBJECT(age) imaging_film_burn_emulsion {
     float loosening PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the emulsion comes off the base inside a thin dark line, where blisters crowd and their walls thicken");
     float melting PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the emulsion melts and its blisters press against each other");
     float clearing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the melted emulsion that runs off and leaves clear base");
@@ -58,9 +58,9 @@ typedef struct SUBJECT(age) Imaging_film_burn_emulsion {
     float ridge PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Density of the line around the loose emulsion");
     float scorch PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Density the film takes just before it melts");
     float grain PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Density of the grain a softened emulsion shows");
-} Imaging_film_burn_emulsion;
+} imaging_film_burn_emulsion;
 
-typedef struct SUBJECT(age) Imaging_film_burn_support {
+typedef struct SUBJECT(age) imaging_film_burn_support {
     float softening PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the film softens and buckles. It leaves focus there, and has settled back by the heat of the first blisters");
     float swelling PARAMETER(parameter_unit_micrometer, 0.0F, 5000.0F, "Height the softened film swells out of focus") USUAL(0.0F, 500.0F);
     float defocus PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Blur for each um out of focus, the reciprocal of the f-number");
@@ -74,33 +74,33 @@ typedef struct SUBJECT(age) Imaging_film_burn_support {
     float roll PARAMETER(parameter_unit_micrometer, 0.1F, 5000.0F, "Width of the rolled edge around the hole");
     float bead PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Density of that edge");
     float lip PARAMETER(parameter_unit_micrometer, 0.1F, 5000.0F, "Reach of the thin film that hangs inside the hole");
-} Imaging_film_burn_support;
+} imaging_film_burn_support;
 
-typedef struct Imaging_film_burn {
-    Imaging_film_burn_lamp lamp;
-    Imaging_film_burn_dyes dyes;
-    Imaging_film_burn_blisters blisters;
-    Imaging_film_burn_emulsion emulsion;
-    Imaging_film_burn_support support;
-} Imaging_film_burn;
+typedef struct imaging_film_burn {
+    imaging_film_burn_lamp lamp;
+    imaging_film_burn_dyes dyes;
+    imaging_film_burn_blisters blisters;
+    imaging_film_burn_emulsion emulsion;
+    imaging_film_burn_support support;
+} imaging_film_burn;
 
-typedef struct Imaging_film_burn_pass {
-    Imaging_film_burn burn;
-    Film_frame frame;
+typedef struct imaging_film_burn_pass {
+    imaging_film_burn burn;
+    imaging_film_frame frame;
     int32_t stopped MEANING("Number of the frame that stood still, which the burn travels with once the film runs on");
     uint32_t step MEANING("Number of the step of heat, which turns its samples against those of the step before");
     float duration MEANING("Seconds of the burn that the step takes");
     float crawled MEANING("Micrometers the strip has crept on under the lamp, above 0 toward the next frame");
     uint32_t creeps MEANING("1 where the dyes lie as the frame stood and are read where the film has crept to, 0 where they lie there already");
     uint32_t pictured MEANING("1 where a picture that never was film stands in place of the dyes");
-} Imaging_film_burn_pass;
+} imaging_film_burn_pass;
 
-static_assert(sizeof(Imaging_film_burn_lamp) == 44U && sizeof(Imaging_film_burn_dyes) == 56U && sizeof(Imaging_film_burn_blisters) == 40U);
-static_assert(sizeof(Imaging_film_burn_emulsion) == 48U && sizeof(Imaging_film_burn_support) == 52U && sizeof(Imaging_film_burn) == 240U && alignof(Imaging_film_burn) == 4U);
-static_assert(sizeof(Imaging_film_burn_pass) == 320U && alignof(Imaging_film_burn_pass) == 4U);
+static_assert(sizeof(imaging_film_burn_lamp) == 44U && sizeof(imaging_film_burn_dyes) == 56U && sizeof(imaging_film_burn_blisters) == 40U);
+static_assert(sizeof(imaging_film_burn_emulsion) == 48U && sizeof(imaging_film_burn_support) == 52U && sizeof(imaging_film_burn) == 240U && alignof(imaging_film_burn) == 4U);
+static_assert(sizeof(imaging_film_burn_pass) == 320U && alignof(imaging_film_burn_pass) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Um from a place to the farthest dye that shows there, through a buckle, a blister and film out of focus") static inline float imaging_film_burn_reach(const Imaging_film_burn burn) {
+MEANING("Um from a place to the farthest dye that shows there, through a buckle, a blister and film out of focus") static inline float imaging_film_burn_reach(const imaging_film_burn burn) {
     return 2.0F * burn.support.buckling + 0.2F * burn.blisters.size + 0.7F * burn.support.swelling * burn.support.defocus;
 }

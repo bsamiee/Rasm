@@ -36,8 +36,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_key_answer : ui
 typedef struct imaging_key {
     uint32_t source MEANING("Field whose four lanes it measures, counted from 1: a picture, a matte, a depth, a normal, a noise or a stroke");
     imaging_measure measure;
-    metal_pixel_alpha alpha MEANING("How those lanes hold color. Opaque where they hold numbers");
-    Light_weights light MEANING("Shares of the channels in light, or the axis a stored place or normal is measured along");
+    shading_color_alpha alpha MEANING("How those lanes hold color. Opaque where they hold numbers");
+    imaging_light_weights light MEANING("Shares of the channels in light, or the axis a stored place or normal is measured along");
     uint32_t stops MEANING("1 to bound the measure in stops");
     imaging_key_answer answer;
     float low MEANING("Least value inside, in the unit of the measure. Negative infinity leaves it open");

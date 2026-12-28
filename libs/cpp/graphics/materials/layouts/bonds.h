@@ -330,7 +330,7 @@ struct Unit_place {
         next.low_joints[lane] = inner.x ? joint : low_joints[lane];
         next.high_joints[lane] = inner.y ? joint : high_joints[lane];
         next.address[lane] = divided(lane) ? (outer + int(outer >= 0)) * int(material_bond_count) + place : place;
-        next.key = mixed_word(key + as_type<uint>(place));
+        next.key = shading_mixed_word(key + as_type<uint>(place));
         next.course = place;
         next.parted = parted | (1U << uint(lane));
         return next;
@@ -543,7 +543,7 @@ public:
             const float laid = again.laid(spread);
             const int turn = int(metal::floor(offset / laid));
             const int wrapped = wrapped_index(turn, turns);
-            const uint order = row.shuffled != 0U ? mixed_word(held.key + 1U + as_type<uint>(wrapped)) | 1U : 0U;
+            const uint order = row.shuffled != 0U ? shading_mixed_word(held.key + 1U + as_type<uint>(wrapped)) | 1U : 0U;
             return met(row.units, metal::max(offset - float(turn) * laid, 0.0F), spread, order).moved(float(turn) * laid, wrapped * int(again.count));
         };
 
@@ -636,7 +636,7 @@ public:
         const float farthest = spanned(float3(row.scatter));
         const auto astray = [&](const int place, const float at) {
             const bool fixed = (ends.x && at <= slack) || (set.length >= 0.0F && at >= set.cut.start - slack);
-            const uint own = mixed_word(held.key + as_type<uint>(wrapped_index(place, set.turns * int(again.count))));
+            const uint own = shading_mixed_word(held.key + as_type<uint>(wrapped_index(place, set.turns * int(again.count))));
             return farthest > 0.0F && !fixed ? farthest * (2.0F * unit_draws(cell_words(own)).y - 1.0F) : 0.0F;
         };
         const auto scattered = [&] {
@@ -722,7 +722,7 @@ public:
         };
         Unit_place next = cut(cut(held, 0), 1);
         next.address[2] = next.address[2] * (1 << int(material_bond_halvings)) + int(part.path);
-        next.key = mixed_word(next.key + part.path);
+        next.key = shading_mixed_word(next.key + part.path);
         next.parted |= 1U << 2U;
         const material_division_unit laid = row_at(row.units, 1U);
         return filled(next, laid.kind, laid.inside, laid.quarters);

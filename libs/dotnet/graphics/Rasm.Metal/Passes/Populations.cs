@@ -17,7 +17,7 @@ namespace Rasm.Metal.Passes;
 public static class Populations {
     private const int MostTiles = 1 << 10;
     private const int PitchesPerTile = 8;
-    private const string TileControl = $"{nameof(effect_population.emission)}.{nameof(population_emission.tile)}";
+    private const string TileControl = $"{nameof(effect_population.emission)}.{nameof(effect_population_emission.tile)}";
 
     private static readonly Vector2 s_down = new(1f, -1f);
 
@@ -26,13 +26,13 @@ public static class Populations {
     [Description("The elements over nothing. What is behind them is laid under the picture this makes")]
     internal static Fin<Work> Encode(ProceduralField.PopulationLayer layer, PixelExtent extent)
         => from outline in layer.Outline.Traverse(static held => KernelRecord.Plain(held.Field, Matrix3x2.CreateScale(s_down))).As()
-           let program = outline.Map(static held => held.Header).IfNone(default(metal_field_program_parameters))
+           let program = outline.Map(static held => held.Header).IfNone(default(field_program))
            from fits in DrawnEffect.Fits(nameof(Planners.effect_population_layer_fits),
                bind => Record(layer with { Crowding = Crowded(layer.Points, layer.Crowding) }, program, bind), layer.Window.Map(static held => held.Extent).IfNone(extent))
            let elements = Followed(
-               new FieldGraph { Time = (float)layer.Points.Elements.Time }, layer.Points.Elements, Field.Offset(static (ref metal_population_parameters held) => ref held.elements))
+               new FieldGraph { Time = (float)layer.Points.Elements.Time }, layer.Points.Elements, Field.Offset(static (ref effect_population_scatter held) => ref held.elements))
            let followed = layer.Points.Clusters.Fold(elements, static (graph, clusters) =>
-               Followed(graph, clusters.Places, Field.Offset(static (ref metal_population_parameters held) => ref held.clusters)))
+               Followed(graph, clusters.Places, Field.Offset(static (ref effect_population_scatter held) => ref held.clusters)))
            from drawn in DrawnEffect.Of(ShaderFunction.EffectPopulationLayer, ShaderFunction.EffectPopulationLayerVaried, bind => Record(layer, program, bind), followed,
                DrawnEffect.Inks([.. layer.Colors.Samples, layer.Ink]), layer.Window.Map(held => (extent, held.Extent, held.Origin)), outline.Map(KernelRecord.Walked).IfNone([]))
            select (Work)new Work.Kernel(drawn, [new Picture.Filtered(KernelRecord.Clear, new ImageFilter.Scale(extent, Resampling.Linear))]);
@@ -40,27 +40,27 @@ public static class Populations {
     [Description("Elements from which a level is drawn as its mean, as a count of places takes it. None does where density follows a field, as that thins the level elsewhere")]
     internal static float Crowded(PointPopulation points, float crowding) => points.Elements.Density.IsVarying ? 0f : crowding;
 
-    private static effect_population_layer Record(ProceduralField.PopulationLayer layer, metal_field_program_parameters program, Func<Picture, metal_table_texture> bind)
+    private static effect_population_layer Record(ProceduralField.PopulationLayer layer, field_program program, Func<Picture, shading_texture_table> bind)
         => new() {
             population = Downward(layer.Points.Parameters(bind), Vector2.Transform(layer.Center, Matrix3x2.CreateRotation(-(float)layer.Turn.Radians))),
             turn = -(float)double.Ieee754Remainder((double)layer.Turn.Radians, double.Tau),
-            sprite = new population_sprite {
-                program = program, style = layer.Style.Map(held => held.Style.Parameters(layer.Points.Elements.Seed, held.Band)).IfNone(() => new population_style { edge = NoiseSource.Default.Field(1f, layer.Points.Elements.Seed) }),
-                lens = layer.Lens.Map(static lens => new population_lens {
+            sprite = new effect_population_sprite {
+                program = program, style = layer.Style.Map(held => held.Style.Parameters(layer.Points.Elements.Seed, held.Band)).IfNone(() => new effect_population_style { edge = NoiseSource.Default.Field(1f, layer.Points.Elements.Seed) }),
+                lens = layer.Lens.Map(static lens => new effect_population_lens {
                     bokeh = new effect_bokeh { iris = lens.Aperture.Parameters(), fringe = lens.Fringe, clipping = lens.Clipping, rim = lens.Rim, rim_width = lens.RimWidth },
                     defocus = lens.Defocus, focus = lens.Focus, spread = lens.Spread,
-                }).IfNone(default(population_lens)),
-                wind = new population_wind { strength = layer.Wind.Strength, eddy = layer.Wind.Eddy, evolution = layer.Wind.Turns },
+                }).IfNone(default(effect_population_lens)),
+                wind = new effect_population_wind { strength = layer.Wind.Strength, eddy = layer.Wind.Eddy, evolution = layer.Wind.Turns },
                 radius = layer.Outline.Map(static held => held.Radius).IfNone(1f), softness = layer.Softness, thinness = layer.Thinness, additivity = layer.Additivity, crowding = layer.Crowding,
                 colors = (uint)layer.Colors.Samples.Length,
             },
         };
 
     [Description("The same places in a picture whose rows run down, about a middle in short sides from that of the picture, up")]
-    internal static metal_population_parameters Downward(metal_population_parameters population, Vector2 center) {
+    internal static effect_population_scatter Downward(effect_population_scatter population, Vector2 center) {
         return population with { elements = Placed(population.elements), clusters = Placed(population.clusters) };
 
-        metal_scatter_parameters Placed(metal_scatter_parameters places)
+        shading_scatter_settings Placed(shading_scatter_settings places)
             => places with {
                 travel = (places.travel + center) * s_down,
                 fall = places.fall * s_down,
@@ -72,10 +72,10 @@ public static class Populations {
 
     [Description("The graph with what the density, radius, light and pull of a scatter follow, each read at the place of an element. The scatter starts so many bytes into the record")]
     internal static FieldGraph Followed(FieldGraph graph, PointScatter places, int start)
-        => graph.Following(places.Density, static (ref metal_scatter_parameters held) => ref held.density, start, FieldReach.Element)
-            .Following(places.Size, static (ref metal_scatter_parameters held) => ref held.size, start, FieldReach.Element)
-            .Following(places.Gain, static (ref metal_scatter_parameters held) => ref held.gain, start, FieldReach.Element)
-            .Following(places.Attractor, static (ref metal_scatter_parameters held) => ref held.attractor, start, FieldReach.Element);
+        => graph.Following(places.Density, static (ref shading_scatter_settings held) => ref held.density, start, FieldReach.Element)
+            .Following(places.Size, static (ref shading_scatter_settings held) => ref held.size, start, FieldReach.Element)
+            .Following(places.Gain, static (ref shading_scatter_settings held) => ref held.gain, start, FieldReach.Element)
+            .Following(places.Attractor, static (ref shading_scatter_settings held) => ref held.attractor, start, FieldReach.Element);
 
     // --- [PLACES]
 
@@ -90,11 +90,11 @@ public static class Populations {
                 select settled).Bracket();
 
         KernelRecord Round(int round)
-            => KernelRecord.Of(new population_relaxation { seed = seed, round = (uint)round, reach = relaxation.Reach, step = relaxation.Step }).Called(ShaderFunction.PopulationRelax);
+            => KernelRecord.Of(new effect_population_relaxation { seed = seed, round = (uint)round, reach = relaxation.Reach, step = relaxation.Step }).Called(ShaderFunction.PopulationRelax);
     }
 
     [Description("Elements a population stands for. Their number is found first, for a buffer of exact room, and the places it was found by serve the elements too")]
-    private static IO<ReadOnlyMemory<population_element>> Emitted(MetalRenderer renderer, population_emission emission) {
+    private static IO<ReadOnlyMemory<effect_population_element>> Emitted(MetalRenderer renderer, effect_population_emission emission) {
         return (from extent in IO.lift(PixelExtent.Validated((int)emission.tiles, (int)emission.tiles))
                 from room in IO.lift(() => Stated([effect_population_role.starts], 0u).Asked(extent))
                 from held in use(IO.lift(() => renderer.Textures.Leased((nuint)room.Bytes)))
@@ -102,16 +102,16 @@ public static class Populations {
                 from counted in renderer.Measured(Stated([effect_population_role.count, effect_population_role.starts], 0u)
                     .Run(extent, None, KernelOutput.Rows.Of<uint>(1), new KernelOutput.Updated(starts)).Rows().Read<uint>())
                 let found = counted.Span[0]
-                from elements in found is 0u ? IO.pure(ReadOnlyMemory<population_element>.Empty)
+                from elements in found is 0u ? IO.pure(ReadOnlyMemory<effect_population_element>.Empty)
                     : renderer.Measured(Stated([effect_population_role.elements], found, [(effect_population_role.starts, starts)])
-                        .Run(extent, None, KernelOutput.Rows.Of<population_element>((int)found)).Rows().Read<population_element>())
-                select (ReadOnlyMemory<population_element>)elements.ToArray().Where(static element => element.share > 0f).ToArray()).Bracket();
+                        .Run(extent, None, KernelOutput.Rows.Of<effect_population_element>((int)found)).Rows().Read<effect_population_element>())
+                select (ReadOnlyMemory<effect_population_element>)elements.ToArray().Where(static element => element.share > 0f).ToArray()).Bracket();
 
         PlannedOperation Stated(Seq<effect_population_role> written, uint capacity, Seq<(effect_population_role Role, PlannedSource Source)> read = default)
             => PlannedOperation.Of(nameof(Planners.effect_population_plan), _ => new effect_population { emission = emission with { capacity = capacity } }, written, read);
     }
 
-    extension(population_element element) {
+    extension(effect_population_element element) {
         [Description("Four uniform draws, the first two following rank as far as the population ties tint and phase to it")]
         public Vector4 Draws => new Vector4(element.draw[0] & ushort.MaxValue, element.draw[0] >> 16, element.draw[1] & ushort.MaxValue, element.draw[1] >> 16) / ushort.MaxValue;
 
@@ -133,7 +133,7 @@ public static class Populations {
     }
 
     extension(MetalRenderer renderer) {
-        public IO<ReadOnlyMemory<population_element>> Elements(PointPopulation population, float side = 1f, Vector2 center = default, float clearance = 0f, float contact = 0f) {
+        public IO<ReadOnlyMemory<effect_population_element>> Elements(PointPopulation population, float side = 1f, Vector2 center = default, float clearance = 0f, float contact = 0f) {
             int tiles = int.CreateSaturating(double.Ceiling(side / (PitchesPerTile * population.Pitch)));
             return from valid in IO.lift(Fault.Unless(
                        side is > 0f and < float.PositiveInfinity && tiles is >= 1 and <= MostTiles && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(center))
@@ -142,7 +142,7 @@ public static class Populations {
                    from held in +Emitted(renderer, Cut(tiles)).Catch(error => Finer(error).IsSome, error => Emitted(renderer, Cut(Finer(error).IfNone(tiles))))
                    select held;
 
-            population_emission Cut(int count) => new() {
+            effect_population_emission Cut(int count) => new() {
                 population = population.Parameters(static _ => default), origin = center - new Vector2(side / 2f), tile = side / count, clearance = clearance, contact = contact, tiles = (uint)count,
             };
 

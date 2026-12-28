@@ -36,21 +36,21 @@ constexpr constant float3 char_absorption(1.0F, 1.0F, 1.5F);
 // --- [ROWS]
 
 struct Paper_rows {
-    const device Whole_sheet* sheet;
+    const device imaging_whole_sheet* sheet;
 
-    auto folds() const -> const device Sheet_crease* { return reinterpret_cast<const device Sheet_crease*>(sheet + 1); }
+    auto folds() const -> const device shading_sheet_crease* { return reinterpret_cast<const device shading_sheet_crease*>(sheet + 1); }
 
-    auto curls() const -> const device Paper_curl* { return reinterpret_cast<const device Paper_curl*>(folds() + sheet->folds.count); }
+    auto curls() const -> const device imaging_paper_curl* { return reinterpret_cast<const device imaging_paper_curl*>(folds() + sheet->folds.count); }
 
-    auto rips() const -> const device Paper_rip* { return reinterpret_cast<const device Paper_rip*>(curls() + sheet->curls.count); }
+    auto rips() const -> const device imaging_paper_rip* { return reinterpret_cast<const device imaging_paper_rip*>(curls() + sheet->curls.count); }
 
-    auto points() const -> const device Rip_point* { return reinterpret_cast<const device Rip_point*>(rips() + sheet->rips.count); }
+    auto points() const -> const device imaging_rip_point* { return reinterpret_cast<const device imaging_rip_point*>(rips() + sheet->rips.count); }
 
-    auto fasteners() const -> const device Paper_fastener* { return reinterpret_cast<const device Paper_fastener*>(points() + sheet->points.count); }
+    auto fasteners() const -> const device imaging_paper_fastener* { return reinterpret_cast<const device imaging_paper_fastener*>(points() + sheet->points.count); }
 
-    auto waves() const -> const device Paper_waves* { return reinterpret_cast<const device Paper_waves*>(fasteners() + sheet->fasteners.count); }
+    auto waves() const -> const device imaging_paper_waves* { return reinterpret_cast<const device imaging_paper_waves*>(fasteners() + sheet->fasteners.count); }
 
-    auto marks() const -> const device Paper_marks* { return reinterpret_cast<const device Paper_marks*>(waves() + sheet->waves.count); }
+    auto marks() const -> const device imaging_paper_marks* { return reinterpret_cast<const device imaging_paper_marks*>(waves() + sheet->waves.count); }
 };
 
 // --- [RIPS]
@@ -61,7 +61,7 @@ struct Line_place {
 };
 
 struct Drawn_line {
-    const device Rip_point* points;
+    const device imaging_rip_point* points;
     uint edges;
 
     auto place(const uint index) const -> float2 { return float2(points[index].place); }
@@ -69,7 +69,7 @@ struct Drawn_line {
     auto edge(const uint index) const -> metal::float2x2 { return metal::float2x2(place(index), place(index + 1U) - place(index)); }
 
     auto measured() const -> float2 {
-        return fold(Steps<paper_limit_rip_points>(edges), float2(0.0F), [&](const uint index, const float2 held) {
+        return fold(Steps<imaging_paper_limit_rip_points>(edges), float2(0.0F), [&](const uint index, const float2 held) {
             const metal::float2x2 along = edge(index);
             return held + float2(metal::length(along[1]), wedge(along[0], along[0] + along[1]));
         });
@@ -81,7 +81,7 @@ struct Drawn_line {
             Line_place place;
         };
 
-        return fold(Steps<paper_limit_rip_points>(edges), Reached{0.0F, {place(0U), float2(1.0F, 0.0F)}}, [&](const uint index, const Reached held) {
+        return fold(Steps<imaging_paper_limit_rip_points>(edges), Reached{0.0F, {place(0U), float2(1.0F, 0.0F)}}, [&](const uint index, const Reached held) {
             const metal::float2x2 along = edge(index);
             const float span = metal::length(along[1]);
             const float inside = walked - held.passed;
@@ -155,7 +155,7 @@ struct Sheet_face {
 
 // --- [WAVES]
 
-static inline auto waved(const Paper_waves waves, const float grain, const float2 point, const uint field) -> float3 {
+static inline auto waved(const imaging_paper_waves waves, const float grain, const float2 point, const uint field) -> float3 {
     const float angle = grain + waves.angle;
     const auto fluted = [&] {
         const float2 across(-metal::sin(angle), metal::cos(angle));
@@ -177,7 +177,7 @@ static inline auto waved(const Paper_waves waves, const float grain, const float
 
 // --- [PRESSING]
 
-static inline auto plate_marked(const Paper_plate_mark mark, const float2 point) -> float4 {
+static inline auto plate_marked(const imaging_paper_plate_mark mark, const float2 point) -> float4 {
     const auto pressed = [&] {
         const metal::float2x2 frame = rotation(-mark.turn);
         const auto place = Dual_vector<2, 2>::variables(frame * (point - float2(mark.center)));
@@ -190,7 +190,7 @@ static inline auto plate_marked(const Paper_plate_mark mark, const float2 point)
     return mark.size[0] > 0.0F && mark.depth > 0.0F ? pressed() : float4(0.0F, 0.0F, 0.0F, 1.0F);
 }
 
-static inline auto rubbed(const Paper_rubbing rubbing, const float2 point, const float texel, const uint field) -> float4 {
+static inline auto rubbed(const imaging_paper_rubbing rubbing, const float2 point, const float texel, const uint field) -> float4 {
     const auto tracked = [&] {
         const float2 at = point / rubbing.swing;
         const int2 home = int2(metal::floor(at));
@@ -211,7 +211,7 @@ static inline auto rubbed(const Paper_rubbing rubbing, const float2 point, const
 
 // --- [MARKS]
 
-static inline auto stained(const Paper_marks marks, const float2 point, const float texel, const uint field, const Marked_sheet held) -> Marked_sheet {
+static inline auto stained(const imaging_paper_marks marks, const float2 point, const float texel, const uint field, const Marked_sheet held) -> Marked_sheet {
     const Mark_cover found = scattered(marks.scattered, point, texel, field, Dried_rim{marks.rim_width, marks.rim_inset});
     const float water = marks.water * found.covered;
     return {
@@ -223,8 +223,8 @@ static inline auto stained(const Paper_marks marks, const float2 point, const fl
 }
 
 static inline auto carried_away(const Paper_rows rows, const float2 point, const float texel, const uint field) -> float3 {
-    return fold(Steps<paper_limit_marks>(rows.sheet->marks.count), float3(0.0F), [&](const uint index, const float3 held) {
-        const Paper_marks marks = rows.marks()[index];
+    return fold(Steps<imaging_paper_limit_marks>(rows.sheet->marks.count), float3(0.0F), [&](const uint index, const float3 held) {
+        const imaging_paper_marks marks = rows.marks()[index];
         const auto washed = [&] { return float3(marks.carrying * bearing(marks.scattered.angle), scattered(marks.scattered, point, texel, branch(field, index)).covered); };
         const float3 found = marks.carrying > 0.0F ? washed() : float3(0.0F);
         return found.z > held.z ? found : held;
@@ -264,21 +264,21 @@ static inline auto fastener_distance(const Fastener fastener, const float2 point
         return corner_distance(metal::abs(at.x) - extent.x + tooth, metal::abs(at.y) - extent.y);
     };
     const auto rounded = [&](const float radius) { return corner_distance(metal::abs(at.x) - extent.x + radius, metal::abs(at.y) - extent.y + radius) - radius; };
-    return fastener.kind == fastener_kind_tape ? tape() : rounded(metal::min(extent.x, extent.y));
+    return fastener.kind == imaging_fastener_kind_tape ? tape() : rounded(metal::min(extent.x, extent.y));
 }
 
 template <typename Fastener>
 static inline auto fastened(const Fastener fastener, const float2 point, const float texel, const uint field) -> Fastened {
     const float distance = fastener_distance(fastener, point);
-    const float held = fastener.kind == fastener_kind_paste ? 0.0F : shape_coverage(distance, texel);
+    const float held = fastener.kind == imaging_fastener_kind_paste ? 0.0F : shape_coverage(distance, texel);
     const float4 color(fastener.color);
     const auto laid = [&] {
-        const bool strip = fastener.kind == fastener_kind_tape;
+        const bool strip = fastener.kind == imaging_fastener_kind_tape;
         const float2 at = fastener_axes(fastener, point);
         const float radius = 0.5F * metal::min(fastener.size[0], fastener.size[1]);
         const float across = metal::clamp(1.0F + distance / radius, 0.0F, 0.98F);
         const float crown = metal::sqrt(1.0F - across * across);
-        const float2 outward = fastener.kind == fastener_kind_pin ? safe_normalize(at) : float2(0.0F, metal::sign(at.y));
+        const float2 outward = fastener.kind == imaging_fastener_kind_pin ? safe_normalize(at) : float2(0.0F, metal::sign(at.y));
         const float bubbles = strip ? metal::smoothstep(1.1F, 1.6F, roughened(at, 5.0e-3F, texel, field)) * (1.0F - color.a) : 0.0F;
         const float2 slope = strip ? float2(0.0F) : rotation(fastener.turn) * outward * metal::min(across / crown, 4.0F) * (-fastener.thickness / radius);
         return Fastened{
@@ -311,18 +311,18 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
 template <typename Rip, typename Path>
 static inline auto ripped(const Rip rip, const uint row, const Path path, const float2 point, const float2 grain, const float fastened_by, const float fiber, const float texel, const uint field)
     -> Rip_place {
-    const float4 whole = path.read(uint2(rip_table_steps + rip_table_runs, row));
+    const float4 whole = path.read(uint2(imaging_rip_table_steps + imaging_rip_table_runs, row));
     const auto searched = [&](const uint run, const Polyline_nearest held) {
-        const float4 bound = path.read(uint2(rip_table_steps + run, row));
+        const float4 bound = path.read(uint2(imaging_rip_table_steps + run, row));
         const float apart = metal::max(metal::distance(point, bound.xy) - bound.z, 0.0F);
-        const uint first = run * rip_table_run;
+        const uint first = run * imaging_rip_table_run;
         const auto walked = [&] {
             struct Walking {
                 float3 last;
                 Polyline_nearest touch;
             };
 
-            return fold(Steps<rip_table_run>(metal::min(uint(rip_table_run), rip_table_steps - 1U - first)),
+            return fold(Steps<imaging_rip_table_run>(metal::min(uint(imaging_rip_table_run), imaging_rip_table_steps - 1U - first)),
                 Walking{path.read(uint2(first, row)).xyz, held},
                 [&](const uint index, const Walking walking) {
                     const float3 next = path.read(uint2(first + index + 1U, row)).xyz;
@@ -332,9 +332,9 @@ static inline auto ripped(const Rip rip, const uint row, const Path path, const 
         };
         return apart * apart <= held.squared ? walked() : held;
     };
-    const Polyline_nearest found = fold(Steps<rip_table_runs>(), Polyline_nearest{}, searched);
+    const Polyline_nearest found = fold(Steps<imaging_rip_table_runs>(), Polyline_nearest{}, searched);
 
-    const bool opened = rip.action == rip_action_opened;
+    const bool opened = rip.action == imaging_rip_action_opened;
     const float distance = metal::sqrt(found.squared);
     const float passed = metal::saturate(safe_div(found.run, whole.x));
     const float gap = opened ? 0.5F * rip.opening * metal::sqrt((1.0F - passed) * (whole.z > 0.0F ? 4.0F * passed : 1.0F)) : 0.0F;
@@ -366,7 +366,7 @@ static inline auto ripped(const Rip rip, const uint row, const Path path, const 
 template <typename Paths>
 [[gnu::always_inline]] static inline auto sheet_cut(const Paper_rows rows, const Paths paths, const float2 grain, const float2 point, const float fray, const float texel, const uint field)
     -> Sheet_cut {
-    const device Paper_sheet& sheet = rows.sheet->paper;
+    const device imaging_paper_sheet& sheet = rows.sheet->paper;
     const float4 sides = edge_depths(float2(sheet.size), point);
 
     const float4 torn(sheet.tear.sides);
@@ -380,12 +380,12 @@ template <typename Paths>
     };
     const Sheet_cut trimmed = metal::any(torn > 0.0F) ? ragged() : Sheet_cut{least(sides)};
 
-    const float fastened_by = fold(Steps<paper_limit_fasteners>(rows.sheet->rips.count > 0U ? rows.sheet->fasteners.count : 0U), INFINITY, [&](const uint index, const float held) {
-        const Paper_fastener fastener = rows.fasteners()[index];
+    const float fastened_by = fold(Steps<imaging_paper_limit_fasteners>(rows.sheet->rips.count > 0U ? rows.sheet->fasteners.count : 0U), INFINITY, [&](const uint index, const float held) {
+        const imaging_paper_fastener fastener = rows.fasteners()[index];
         return metal::min(held, fastener_distance(fastener, point));
     });
-    const Sheet_cut parted = fold(Steps<paper_limit_rips>(rows.sheet->rips.count), trimmed, [&](const uint index, const Sheet_cut held) {
-        const Paper_rip rip = rows.rips()[index];
+    const Sheet_cut parted = fold(Steps<imaging_paper_limit_rips>(rows.sheet->rips.count), trimmed, [&](const uint index, const Sheet_cut held) {
+        const imaging_paper_rip rip = rows.rips()[index];
         const Rip_place place = ripped(rip, index, paths, point, grain, fastened_by, 0.5F * fray, texel, branch(field, 8U + index));
         return with<&Sheet_cut::inside, &Sheet_cut::bare, &Sheet_cut::left, &Sheet_cut::lip>(
             held, metal::min(held.inside, place.inside), metal::max(held.bare, place.bare), metal::min(held.left, place.left), held.lip + place.lip);
@@ -421,7 +421,7 @@ template <typename Reached>
 [[gnu::always_inline]] static inline auto curled(const Paper_rows rows, const float2 point, const Reached reached) -> Curled_place {
     const auto bent = [&](const uint index, const Curled_place held) -> Curled_place {
         constexpr float steepest = 8.0F;
-        const Paper_curl curl = rows.curls()[index];
+        const imaging_paper_curl curl = rows.curls()[index];
         const float2 from(curl.from);
         const float2 span = float2(curl.to) - from;
         const float extent = metal::length(span);
@@ -451,7 +451,7 @@ template <typename Reached>
         const Curled_place lower = past <= 0.0F ? held : past <= radius * (returns ? 1.0F : end.y) ? rolled(1.0F) : returns ? with<&Curled_place::face>(held, 0.0F) : flap();
         return over && reached(upper.point) ? upper : lower;
     };
-    return fold(Steps<paper_limit_curls>(rows.sheet->curls.count), Curled_place{point}, bent);
+    return fold(Steps<imaging_paper_limit_curls>(rows.sheet->curls.count), Curled_place{point}, bent);
 }
 
 }
@@ -461,25 +461,25 @@ template <typename Reached>
 // --- [RIPS]
 
 [[kernel]] void imaging_rip_paths(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], const device Print_process& process [[buffer(0)]], const device Whole_sheet& given [[buffer(2)]]) {
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], const device imaging_print_process& process [[buffer(0)]], const device imaging_whole_sheet& given [[buffer(2)]]) {
     constexpr float ahead = 6.0F;
     constexpr float closing = 16.0F;
     const uint row = grid_position().y;
     const Paper_rows rows{&given};
-    const device Paper_sheet& sheet = rows.sheet->paper;
-    const Paper_rip rip = rows.rips()[row];
+    const device imaging_paper_sheet& sheet = rows.sheet->paper;
+    const imaging_paper_rip rip = rows.rips()[row];
     const float2 grain = bearing(process.stock.grade.grain);
     const float fiber = process.stock.fiber;
     const uint field = branch(seeded(sheet.seed), 32U + row);
     const Drawn_line line{rows.points() + rip.first, metal::max(rip.count, 1U) - 1U};
     const float2 measure = line.measured();
-    const float stride = measure.x / float(rip_table_steps - 1U);
+    const float stride = measure.x / float(imaging_rip_table_steps - 1U);
     const float2 first = line.place(0U);
     const bool closed = metal::distance(first, line.place(line.edges)) <= 0.02F * measure.x;
 
     const auto fastened_at = [&](const float2 point) {
-        return fold(Steps<paper_limit_fasteners>(rows.sheet->fasteners.count), false, [&](const uint index, const bool held) {
-            const Paper_fastener fastener = rows.fasteners()[index];
+        return fold(Steps<imaging_paper_limit_fasteners>(rows.sheet->fasteners.count), false, [&](const uint index, const bool held) {
+            const imaging_paper_fastener fastener = rows.fasteners()[index];
             return held || fastener_distance(fastener, point) < 0.0F;
         });
     };
@@ -496,9 +496,9 @@ template <typename Reached>
         const float2 heading = safe_normalize(metal::mix(aim, toward, caught) + 0.35F * strands * float2(-aim.y, aim.x));
         const float pace = metal::clamp(metal::length(pull) / (ahead * stride), 0.5F, 2.0F);
         const float2 moved = tip.point + stride * pace * heading;
-        const float eased = closed ? metal::saturate(float(rip_table_steps - 2U - index) / closing) : 1.0F;
+        const float eased = closed ? metal::saturate(float(imaging_rip_table_steps - 2U - index) / closing) : 1.0F;
         const float2 next = metal::mix(drawn.point, moved, eased);
-        const bool stopped = tip.stopped || (rip.action == rip_action_opened && fastened_at(next));
+        const bool stopped = tip.stopped || (rip.action == imaging_rip_action_opened && fastened_at(next));
         const float2 point = stopped ? tip.point : next;
         const float length = stopped ? tip.walked : walked;
         const float2 low = metal::min(tip.low, point);
@@ -506,15 +506,15 @@ template <typename Reached>
         const uint place = index + 1U;
         output.write(float4(point, length, 0.0F), uint2(place, row));
 
-        const bool last = place + 1U == rip_table_steps;
-        const bool turned = place % rip_table_run == 0U;
-        turned || last ? output.write(float4(0.5F * (low + high), 0.5F * metal::distance(low, high), 0.0F), uint2(rip_table_steps + (place - 1U) / rip_table_run, row)) : void();
+        const bool last = place + 1U == imaging_rip_table_steps;
+        const bool turned = place % imaging_rip_table_run == 0U;
+        turned || last ? output.write(float4(0.5F * (low + high), 0.5F * metal::distance(low, high), 0.0F), uint2(imaging_rip_table_steps + (place - 1U) / imaging_rip_table_run, row)) : void();
         return Rip_tip{point, length, stopped, turned ? point : low, turned ? point : high};
     };
     output.write(float4(first, 0.0F, 0.0F), uint2(0U, row));
-    const Rip_tip end = fold(Steps<rip_table_steps - 1U>(), Rip_tip{first, 0.0F, false, first, first}, stepped);
+    const Rip_tip end = fold(Steps<imaging_rip_table_steps - 1U>(), Rip_tip{first, 0.0F, false, first, first}, stepped);
     output.write(
-        float4(end.walked, closed ? metal::copysign(1.0F, measure.y) : -1.0F, float(least(edge_depths(float2(sheet.size), first)) > rip.straying), 0.0F), uint2(rip_table_steps + rip_table_runs, row));
+        float4(end.walked, closed ? metal::copysign(1.0F, measure.y) : -1.0F, float(least(edge_depths(float2(sheet.size), first)) > rip.straying), 0.0F), uint2(imaging_rip_table_steps + imaging_rip_table_runs, row));
 }
 
 // --- [FORM]
@@ -523,14 +523,14 @@ template <typename Reached>
     metal::texture2d<float, metal::access::write> place [[texture(1)]],
     metal::texture2d<float, metal::access::write> stain [[texture(2)]],
     metal::texture2d<float, metal::access::read> paths [[texture(3)]],
-    const device Print_process& process [[buffer(0)]],
-    const device Whole_sheet& given [[buffer(2)]]) {
+    const device imaging_print_process& process [[buffer(0)]],
+    const device imaging_whole_sheet& given [[buffer(2)]]) {
     const uint2 position = grid_position();
     const float texel = process.texel_size;
-    const Paper_stock stock = process.stock;
+    const imaging_paper_stock stock = process.stock;
     const float2 pixel = sheet_window(process, texture_extent(form)).place(position, texel);
     const Paper_rows rows{&given};
-    const device Paper_sheet& sheet = rows.sheet->paper;
+    const device imaging_paper_sheet& sheet = rows.sheet->paper;
     const uint field = seeded(sheet.seed);
     const float fiber = stock.fiber;
     const float2 grain = bearing(stock.grade.grain);
@@ -544,8 +544,8 @@ template <typename Reached>
     const float torn_strands = torn_at(point);
     const Sheet_cut cut = cut_at(point);
 
-    const Sheet_stiffness stiffness{stock.grade.caliper(), stock.relaxation, stock.softness, stock.crossing};
-    const Creased_sheet folded = fold(Steps<paper_limit_folds>(rows.sheet->folds.count),
+    const shading_sheet_stiffness stiffness{stock.grade.caliper(), stock.relaxation, stock.softness, stock.crossing};
+    const Creased_sheet folded = fold(Steps<imaging_paper_limit_folds>(rows.sheet->folds.count),
         Creased_sheet::laid(Dual_vector<2, 2>::variables(point)),
         [&](const uint index, const thread Creased_sheet& held) __attribute__((always_inline)) { return creased(held, rows.folds()[index], stiffness); });
     const Creased_sheet crushed_sheet = crushed(folded, sheet.crushing, stiffness);
@@ -555,11 +555,11 @@ template <typename Reached>
     const float hole = crossed > 0.0F ? (0.85F - crossed * crushed_sheet.strain) * stock.crossing + fiber * torn_strands : INFINITY;
 
     const uint strewn = branch(field, 5U);
-    const Marked_sheet marks = fold(Steps<paper_limit_marks>(rows.sheet->marks.count),
+    const Marked_sheet marks = fold(Steps<imaging_paper_limit_marks>(rows.sheet->marks.count),
         stained(stock.flecks, point, texel, branch(field, 4U), Marked_sheet{}),
         [&](const uint index, const Marked_sheet held) { return stained(rows.marks()[index], point, texel, branch(strewn, index), held); });
 
-    const Paper_burn burn = sheet.burn;
+    const imaging_paper_burn burn = sheet.burn;
     const bool burns = metal::isfinite(cut.front);
     const float behind = metal::max(cut.front, 0.0F);
     const auto charred = [&] {
@@ -583,7 +583,7 @@ template <typename Reached>
     const float3 laid = float3(crushed_sheet.height.value, crushed_sheet.height.slope) + plate_marked(sheet.plate_mark, point).xyz + rubbed(sheet.rubbing, point, texel, branch(field, 3U)).xyz
                         + cut.lip + burn.flake_lift * float3(flake.x, flake.y * cut.heading) + marks.relief;
     const uint swelling = branch(field, 8U);
-    const float3 relief = fold(Steps<paper_limit_waves>(rows.sheet->waves.count), laid, [&](const uint index, const float3 held) {
+    const float3 relief = fold(Steps<imaging_paper_limit_waves>(rows.sheet->waves.count), laid, [&](const uint index, const float3 held) {
         return held + waved(rows.waves()[index], stock.grade.grain, point, branch(swelling, index));
     });
     const float2 slope = relief.yz + (bent.stretch - 1.0F) * metal::dot(relief.yz, bent.heading) * bent.heading;
@@ -617,13 +617,13 @@ template <typename Reached>
     metal::texture2d<float, metal::access::sample> back [[texture(17)]],
     metal::texture2d<float, metal::access::sample> stock_face [[texture(18)]],
     metal::texture2d<float, metal::access::sample> stock_light [[texture(19)]],
-    const device Print_process& process [[buffer(0)]],
-    const device Print_process& around [[buffer(1)]],
-    const device Whole_sheet& given [[buffer(2)]]) {
+    const device imaging_print_process& process [[buffer(0)]],
+    const device imaging_print_process& around [[buffer(1)]],
+    const device imaging_whole_sheet& given [[buffer(2)]]) {
     const uint2 position = grid_position();
-    const Paper_stock stock = process.stock;
+    const imaging_paper_stock stock = process.stock;
     const Paper_rows rows{&given};
-    const device Paper_sheet& sheet = rows.sheet->paper;
+    const device imaging_paper_sheet& sheet = rows.sheet->paper;
     const float texel = process.texel_size;
     const uint groups = print_groups(process);
     const uint field = seeded(sheet.seed);
@@ -672,10 +672,10 @@ template <typename Reached>
     const float4 below = stacked ? unpremultiply(beneath.read(position)) : float4(0.0F);
     const float4 under = metal::is_null_texture(beneath_relief) ? float4(0.0F) : beneath_relief.read(position);
 
-    const paper_grade grade = stock.grade;
+    const shading_paper_grade grade = stock.grade;
     const auto milled = [&] {
         const Surface_location at{float3(point, 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F)};
-        const auto wires = with<&Paper_stock::tooth>(stock, with<&paper_tooth::height>(stock.tooth, 0.0F));
+        const auto wires = with<&imaging_paper_stock::tooth>(stock, with<&shading_paper_tooth::height>(stock.tooth, 0.0F));
         const float gathered = stock.tooth.mark > 0.0F ? safe_div(tooth_of(wires, tooth_relief, point, texel, process.paper).seen.value, grade.caliper() * (1.0F - grade.pressed)) : 0.0F;
         return Pigment::from(sheet_bands(stock), grade.scattering * grade.weight) * metal::max(1.0F + grade.formation * grade.clouds(at, branch(field, 13U)).value + gathered, 0.0F);
     };
@@ -693,7 +693,7 @@ template <typename Reached>
     constexpr float water_index = 1.333F;
     const Pigment body{whole.absorption + whole.scattering * stains, whole.scattering * shading::imbibed_scattering(cellulose_index, dose.w, water_index)};
     const auto repeated = [&] {
-        return 1.0F - sheet.duplex * metal::saturate(fold(Steps<(plate_limit_count + 3U) / 4U>(groups), 0.0F, [&](const uint group, const float held) {
+        return 1.0F - sheet.duplex * metal::saturate(fold(Steps<(imaging_plate_limit_count + 3U) / 4U>(groups), 0.0F, [&](const uint group, const float held) {
             return held + metal::dot(films_at(turned * point, group).share, float4(1.0F));
         }));
     };
@@ -728,8 +728,8 @@ template <typename Reached>
         metal::mix(float4(float3(binder), stock.roughness), own.specular, share),
         own.through * share
     };
-    const Sheet_face finished = fold(Steps<paper_limit_fasteners>(rows.sheet->fasteners.count), laid, [&](const uint index, const Sheet_face held) {
-        const Paper_fastener fastener = rows.fasteners()[index];
+    const Sheet_face finished = fold(Steps<imaging_paper_limit_fasteners>(rows.sheet->fasteners.count), laid, [&](const uint index, const Sheet_face held) {
+        const imaging_paper_fastener fastener = rows.fasteners()[index];
         const Fastened over = fastened(fastener, pixel, texel, branch(field, 64U + index));
         return over.held > 0.0F ? laid_on(held, over) : held;
     });
@@ -743,20 +743,20 @@ template <typename Reached>
 
 // --- [LIGHT]
 
-[[kernel]] void imaging_sheet_light(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_sheet_light")]] [[kernel]] void sheet_light_kernel(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> reflectance [[texture(1)]],
     metal::texture2d<float, metal::access::read> relief [[texture(2)]],
     metal::texture2d<float, metal::access::read> specular [[texture(3)]],
     metal::texture2d<float, metal::access::read> transmission [[texture(4)]],
     metal::texture2d<float, metal::access::sample> surroundings [[texture(5)]],
-    const device Print_process& process [[buffer(0)]],
-    const device Print_process& around [[buffer(1)]],
-    constant Sheet_light& lamp [[buffer(2)]],
+    const device imaging_print_process& process [[buffer(0)]],
+    const device imaging_print_process& around [[buffer(1)]],
+    constant imaging_sheet_light& lamp [[buffer(2)]],
     constant float& highest [[buffer(3)]]) {
     const uint2 position = grid_position();
     const float2 extent = float2(texture_extent(relief));
     const float texel = process.texel_size;
-    const Sheet_light light = lamp;
+    const imaging_sheet_light light = lamp;
     const float4 color = unpremultiply(reflectance.read(position));
     const float4 shape = relief.read(position);
     const float2 own = sheet_window(process, texture_extent(relief)).place(position, texel);

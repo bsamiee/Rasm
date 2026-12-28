@@ -196,26 +196,26 @@ class WornFilm(DrawnEffect, frozen=True, kw_only=True):
     def _photograph(self, scene: bpy.types.Scene, library: EffectLibrary, /) -> Mapping[str, object]:
         """States the film of a scene at its frame, all but where the picture lies on it. The film that ran through the gate, with its joints and lines, is the negative where the print is on paper."""
         looks = partial(_look, library)
-        gauge, marks, events = looks("Film_gauge", self.gauge.native), self.marks, self.events
-        (enlarged,), (pace,) = looks("Film_process", self.process.name.lower())["printing.enlargement"], gauge["rate"]
+        gauge, marks, events = looks("imaging_film_gauge", self.gauge.native), self.marks, self.events
+        (enlarged,), (pace,) = looks("imaging_film_process", self.process.name.lower())["printing.enlargement"], gauge["rate"]
         on_paper = enlarged > 1.0
-        across = gauge["picture"][1 if "travel" in gauge else 0] / looks("Film_gauge", FilmGauge.SUPER_35.native)["picture"][0]
+        across = gauge["picture"][1 if "travel" in gauge else 0] / looks("imaging_film_gauge", FilmGauge.SUPER_35.native)["picture"][0]
 
         def begun(frame: int) -> int:
             """Number of the film's frame that shows at a frame of the scene."""
             return int(max(frame, 0) / rate(scene) * pace + 1.0 / 256.0)
 
         def scattered(look: str, share: float) -> tuple[Mapping[str, object], ...]:
-            return ({"base": look, **_scaled(looks("Film_marks", look), share, "density", "gained")},) if share > 0.0 else ()
+            return ({"base": look, **_scaled(looks("imaging_film_marks", look), share, "density", "gained")},) if share > 0.0 else ()
 
         def placed(look: str, frame: int | None = None) -> tuple[Mapping[str, object], ...]:
             """Mark set by hand, as far across a narrower film as across that of the look, on the reel or from a frame on."""
             spanned = {} if frame is None else {"span": {"first": begun(frame)}}
-            return ({"base": look, **_scaled(looks("Film_marks", look), across, "across"), **spanned},)
+            return ({"base": look, **_scaled(looks("imaging_film_marks", look), across, "across"), **spanned},)
 
         def worn(marks: tuple[Mapping[str, object], ...]) -> Mapping[str, object]:
             """Marks of a strip or gate, most of them where the reel ends, as the event rises to the middle of its frames."""
-            lifted = {"events": ({"base": "reel_end", "span": {"first": begun(events.reel_end) + 1 - int(looks("Film_event", "reel_end")["span.count"][0]) // 2}},)} if events.reel_end > 0 else {}
+            lifted = {"events": ({"base": "reel_end", "span": {"first": begun(events.reel_end) + 1 - int(looks("imaging_film_event", "reel_end")["span.count"][0]) // 2}},)} if events.reel_end > 0 else {}
             return {"wear": {"marks": marks, **lifted}} if marks else {}
 
         kinds = ("dust", "short_fibers", "lint", "scratches", "abrasion", "cinch", "chips", "mold", "water")
@@ -236,12 +236,12 @@ class WornFilm(DrawnEffect, frozen=True, kw_only=True):
             else {"camera": {**strip, **({"damage": {"base": "print"}, **worn(negative)} if negative else {})}, "print": {**strip, **aged, **worn(shown)}}
         )
 
-        gate, held = self.gate, looks("Film_gate", self.gate.look.name.lower())
+        gate, held = self.gate, looks("imaging_film_gate", self.gate.look.name.lower())
         lamp = {"flicker": gate.flicker, "flutter": 12.0} if gate.flicker > 0.0 else {}
         passing = {"base": gate.look.name.lower(), **_scaled(held, gate.movement, "weave", "jump", "breathing"), **_scaled(held, gate.opening, "opening"), **lamp}
         caught = (*scattered("gate_dust", gate.dust), *(placed("gate_hair") if gate.hair else ()))
         leak = self.leak.name.lower()
-        leaks = () if self.leak is FilmLeak.NONE else ({"base": leak, "span": {"first": begun(self.leak_frame)}, **_scaled(looks("Light_leak", leak), self.leak_light, "exposure")},)
+        leaks = () if self.leak is FilmLeak.NONE else ({"base": leak, "span": {"first": begun(self.leak_frame)}, **_scaled(looks("imaging_light_leak", leak), self.leak_light, "exposure")},)
         return {
             "process": {"base": self.process.name.lower()},
             "gauge": {"base": self.gauge.native},

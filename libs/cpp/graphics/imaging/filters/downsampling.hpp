@@ -48,7 +48,7 @@ inline auto downsampled(
                     .access = scheduling_access_read,
                     .level = level,
                     .reach = {farthest_tap + 1U, farthest_tap + 1U}}},
-            {.records = {scheduling::Record{Imaging_downsample{.restraint = level < restrained ? restraint : 0.0F, .repeats = repeats}}}});
+            {.records = {scheduling::Record{imaging_downsample{.restraint = level < restrained ? restraint : 0.0F, .repeats = repeats}}}});
     });
     return held;
 }

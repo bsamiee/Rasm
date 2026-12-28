@@ -1,5 +1,5 @@
 {
-    "Imaging_scan": {
+    "imaging_scan": {
         "flatbed": {
             "source": "Estimated",
             "enlargement": 1.0,
@@ -87,7 +87,7 @@
             "debris": { "color": [0.2, 0.2, 0.2], "dust": { "spacing": 0.0094, "size": 4.4e-5 }, "hairs": { "spacing": 0.17, "size": 0.0018, "width": 7e-5 } }
         }
     },
-    "Imaging_page_photograph": {
+    "imaging_page_photograph": {
         "book": {
             "source": "Estimated, a telephone whose sensor of 9.8 by 7.4 mm takes in 1.15 rad along its longer side",
             "aim": [0.0, 0.01],
@@ -116,7 +116,7 @@
             "shadow": { "center": [0.0, 0.09], "size": [0.075, 0.155], "turn": 0.0, "corner": 0.012, "height": 0.32, "darkness": 0.6 }
         }
     },
-    "Photocopier": {
+    "imaging_photocopier": {
         "office": {
             "source": "Estimated",
             "blur": 7e-5,
@@ -149,7 +149,7 @@
             "fading": { "amount": 0.05, "width": 0.03, "length": 0.2, "angle": 1.5707964 }
         }
     },
-    "Scanned_picture": {
+    "imaging_scanned_picture": {
         "moved_by_hand": {
             "source": "Estimated, a sheet shaken, then swung, then held",
             "scan": { "base": "flatbed", "split": 0.0002 },

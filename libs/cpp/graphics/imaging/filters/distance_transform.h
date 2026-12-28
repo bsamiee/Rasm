@@ -24,8 +24,8 @@ typedef struct imaging_distance_transform {
     uint32_t first PARAMETER(parameter_unit_one, 1, 15, "Channels that make the first set of sites, bit 0 for red");
     uint32_t second PARAMETER(parameter_unit_one, 0, 15, "Channels that make the second set of sites, 0 for none");
     uint32_t complement MEANING("1 to make the second set of the texels that fail its test, so that the distance is that to the outline of a shape");
-    metal_wrap_mode_code across MEANING("Periodic where the right edge continues at the left one. Every other mode ends at the edge");
-    metal_wrap_mode_code down;
+    shading_texture_wrap across MEANING("Periodic where the right edge continues at the left one. Every other mode ends at the edge");
+    shading_texture_wrap down;
     packed_float2 texel_size PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Size of a texel in the unit of the distance") LANES("width", "height");
     uint32_t antialiased
         MEANING("1 where the channels hold the share of a texel that a shape covers, from 0 to 1, so that its edge runs through the texel. 0 where they hold any other number, and the "
@@ -51,7 +51,7 @@ static_assert(__builtin_offsetof(imaging_distance_transform, across) == 16U && _
 
 static inline uint32_t imaging_distance_sets(const imaging_distance_transform transform) { return transform.second != 0U ? 2U : 1U; }
 
-static inline uint32_t imaging_distance_laps(const metal_wrap_mode_code wrap) { return wrap == metal_wrap_mode_code_periodic ? 2U : 1U; }
+static inline uint32_t imaging_distance_laps(const shading_texture_wrap wrap) { return wrap == shading_texture_wrap_periodic ? 2U : 1U; }
 
 #ifndef __METAL_VERSION__
 [[gnu::nothrow]] MEANING("Passes that find the nearest site of each set, or how far each texel is from the edge between two, over a picture or the charts of a mesh") size_t imaging_distance_plan(

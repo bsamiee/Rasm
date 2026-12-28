@@ -108,12 +108,12 @@ auto carried(const imaging_glyph_page& page, const scheduling_request& request) 
         supplies(request, imaging_glyph_role_choices, "choices", part),
         supplies(request, imaging_glyph_role_inks, "inks", part),
         supplies(request, imaging_glyph_role_cells, "cells", part && stands_on_rows(page)),
-        within("texels", std::min(page.texels.x, page.texels.y), stood ? 1.0 : 0.0, grid_longest_side),
+        within("texels", std::min(page.texels.x, page.texels.y), stood ? 1.0 : 0.0, shading_grid_longest_side),
         within("size", page.size, pixel, scheduling::greatest_finite),
         within("side", page.side, 1.0, imaging_glyph_side),
-        within("count", page.count, 1.0, grid_longest_side),
+        within("count", page.count, 1.0, shading_grid_longest_side),
         within("weights", page.weights, 0.0, page.count),
-        within("letters", page.letters, reads ? 1.0 : 0.0, double{grid_longest_side} * double{grid_longest_side}),
+        within("letters", page.letters, reads ? 1.0 : 0.0, double{shading_grid_longest_side} * double{shading_grid_longest_side}),
         within_limits(page, page.size, page.aspect, page.areas),
         stands_on_rows(page) && !stood ? within_limits(page, page.rows) : std::expected<void, scheduling_refusal>{});
 }
@@ -128,7 +128,7 @@ auto planned(const imaging_glyph_page& page, const scheduling_request& request) 
         const auto text = plan.supplied(imaging_glyph_role_text, any_table);
         const auto height = static_cast<float>(std::min(page.whole.x, page.whole.y)) * page.size;
         const bool lines = stands_on_rows(page) || plan.holds(imaging_glyph_role_cells);
-        const auto [columns, rows] = counted_cells(lines ? metal_grid_origin{} : page.texels, page.whole, height * page.aspect, height);
+        const auto [columns, rows] = counted_cells(lines ? shading_kernel_origin{} : page.texels, page.whole, height * page.aspect, height);
         const auto closer = lines ? std::pow(page.rows.finest, std::max(page.rows.crowding.x, page.rows.crowding.y)) : 1.0F;
         const auto divided = [&](std::uint32_t cells, std::uint32_t pixels) {
             const auto stated = cells * page.areas;

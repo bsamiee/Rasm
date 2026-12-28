@@ -38,13 +38,13 @@ constexpr std::array<std::int64_t, 2> stack_heights{1, 8};
 constexpr auto picture_at(const char* _Nullable path) -> field_picture {
     return {
         .picture = {.texture = nullptr, .path = path, .content = field_picture_content_data, .form = field_picture_form_single, .slot = 0U},
-        .sides = {metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp},
-        .fit = picture_fit_stretched,
+        .sides = {shading_texture_wrap_clamp, shading_texture_wrap_clamp, shading_texture_wrap_clamp},
+        .fit = shading_picture_fit_stretched,
         .sampling = field_sampling_nearest
     };
 }
 
-constexpr auto key(std::uint32_t source, imaging_measure measure, float low, float high, metal_pixel_alpha alpha) -> imaging_key {
+constexpr auto key(std::uint32_t source, imaging_measure measure, float low, float high, shading_color_alpha alpha) -> imaging_key {
     return {
         .source = source, .measure = measure, .alpha = alpha, .light = {.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}}, .answer = imaging_key_answer_window, .low = low, .high = high, .softness = 0.02F
     };
@@ -56,11 +56,11 @@ constexpr auto both(std::uint32_t first, std::uint32_t second) -> field_combinat
 
 auto face_nearby() -> std::vector<std::byte> {
     constexpr auto canvas = picture_at(nullptr);
-    constexpr auto hue = key(1U, imaging_measure_hue, -0.05F, 0.15F, metal_pixel_alpha_straight);
-    constexpr auto level = key(1U, imaging_measure_light, 0.1F, 0.9F, metal_pixel_alpha_straight);
+    constexpr auto hue = key(1U, imaging_measure_hue, -0.05F, 0.15F, shading_color_alpha_straight);
+    constexpr auto level = key(1U, imaging_measure_light, 0.1F, 0.9F, shading_color_alpha_straight);
     constexpr auto colored = both(2U, 3U);
     constexpr auto meters = picture_at("depth");
-    constexpr auto near = key(5U, imaging_measure_distance, 1.0F, 4.0F, metal_pixel_alpha_opaque);
+    constexpr auto near = key(5U, imaging_measure_distance, 1.0F, 4.0F, shading_color_alpha_opaque);
     constexpr auto held = both(4U, 6U);
     const std::array nodes{
         field_node{.type = field_kind_picture, .record = &canvas},
@@ -110,7 +110,7 @@ auto selected(const benchmark::State& state) -> Work {
 
 auto titled(const benchmark::State& state) -> Work {
     struct Stack {
-        std::vector<Layer_parameters> panes;
+        std::vector<imaging_layer> panes;
         imaging_layers layers;
     };
 
@@ -122,12 +122,12 @@ auto titled(const benchmark::State& state) -> Work {
     const auto pane = [width, height](std::uint32_t index) {
         const auto across = (static_cast<float>(index % columns) + 0.5F) / static_cast<float>(columns);
         const auto down = (static_cast<float>(index / columns) + 0.5F) / static_cast<float>(columns);
-        return Layer_parameters{
+        return imaging_layer{
             .picture = {.handle = 1U},
             .mask = {.handle = 2U},
-            .blending = {.mode = blending_mode_code_normal, .space = blending_space_code_scene_linear, .white = 1.0F, .grey = 0.18F, .luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
+            .blending = {.mode = shading_blend_mode_normal, .space = shading_blend_space_scene_linear, .white = 1.0F, .grey = 0.18F, .luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
             .opacity = 0.78F,
-            .alpha = pixel_alpha_composition_mode_code_src_over,
+            .alpha = shading_blend_operator_src_over,
             .placed = 1U,
             .corner = 24.0F,
             .frame = {.rows = {{reduction, 0.0F}, {0.0F, reduction}, {-reduction * across * static_cast<float>(width), -reduction * down * static_cast<float>(height)}}},
@@ -151,9 +151,9 @@ auto titled(const benchmark::State& state) -> Work {
     };
 }
 
-auto stacked(const benchmark::State& state, Blending_mode_code mode) -> Work {
+auto stacked(const benchmark::State& state, shading_blend_mode mode) -> Work {
     struct Stack {
-        std::vector<Layer_parameters> pictures;
+        std::vector<imaging_layer> pictures;
         imaging_layers layers;
     };
 
@@ -163,11 +163,11 @@ auto stacked(const benchmark::State& state, Blending_mode_code mode) -> Work {
     const auto count = static_cast<std::size_t>(state.range(2));
     const auto stack = std::make_shared<Stack>(Stack{
         .pictures = std::vector(count,
-            Layer_parameters{
+            imaging_layer{
                 .picture = {.handle = 1U},
-                .blending = {.mode = mode, .space = blending_space_code_scene_linear, .white = 1.0F, .grey = 0.18F, .luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
+                .blending = {.mode = mode, .space = shading_blend_space_scene_linear, .white = 1.0F, .grey = 0.18F, .luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
                 .opacity = opacity,
-                .alpha = pixel_alpha_composition_mode_code_src_over,
+                .alpha = shading_blend_operator_src_over,
                 .crop_middle = {0.5F, 0.5F},
                 .crop_size = {1.0F, 1.0F}
             })
@@ -191,8 +191,8 @@ auto register_composition() -> void {
     register_plan("imaging/masks/selection", selected, frame);
     register_plan("imaging/color/titles", titled, frame);
     const Parameter pictures{.name = "pictures", .values = stack_heights};
-    register_plan("imaging/color/layers/normal", std::bind_back(stacked, blending_mode_code_normal), frame, pictures);
-    register_plan("imaging/color/layers/luminosity", std::bind_back(stacked, blending_mode_code_luminosity), frame, pictures);
+    register_plan("imaging/color/layers/normal", std::bind_back(stacked, shading_blend_mode_normal), frame, pictures);
+    register_plan("imaging/color/layers/luminosity", std::bind_back(stacked, shading_blend_mode_luminosity), frame, pictures);
 }
 
 }

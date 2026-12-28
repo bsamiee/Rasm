@@ -183,10 +183,10 @@ auto Fluid::field(const State& state, simulation_quantity quantity, double time)
     });
 }
 
-auto Fluid::motion(const State& state) const -> std::expected<motion_field, Failure> {
+auto Fluid::motion(const State& state) const -> std::expected<shading_motion_field, Failure> {
     return required(state.made.at(simulation_fluid_role_picture), "a flow one cell deep that tracks simulation_quantity_motion has a picture of it", Cause::missing).transform([&](id<MTLTexture>) {
         const auto [across, up, _] = spacing_of(domain_, cells_);
-        return motion_field_velocity(packed_float2{across, up});
+        return shading_motion_field_velocity(packed_float2{across, up});
     });
 }
 
@@ -208,11 +208,11 @@ auto simulation_fluid_field_read(const simulation_fluid* fluid, const simulation
     return reported(error, [&] { return fluid->held.read(*frame, quantity, *volume); });
 }
 
-auto simulation_fluid_motion_read(const simulation_fluid* fluid, const simulation_frame* frame, motion_field* motion, METAL_OBJECT(MTLTexture) _Nullable* picture, void** error) noexcept
+auto simulation_fluid_motion_read(const simulation_fluid* fluid, const simulation_frame* frame, shading_motion_field* motion, METAL_OBJECT(MTLTexture) _Nullable* picture, void** error) noexcept
     -> scheduling_status {
     return reported(error, [&] {
         return fluid->held.state(*frame).and_then([&](const Fluid::State& state) {
-            return fluid->held.track->solver().motion(state).transform([&](const motion_field& held) {
+            return fluid->held.track->solver().motion(state).transform([&](const shading_motion_field& held) {
                 *motion = held;
                 *picture = state.made.at(simulation_fluid_role_picture);
             });

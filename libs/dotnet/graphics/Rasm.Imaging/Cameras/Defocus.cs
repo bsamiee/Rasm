@@ -17,8 +17,8 @@ namespace Rasm.Imaging.Cameras;
 
 public sealed partial record LensPupil {
     [Description("Farthest light lands from the middle of a blur, over its radius")]
-    public double Reach => CameraTypes.lens_reach(new Lens_pupil {
-        iris = new metal_iris_parameters { squeeze = Iris.Squeeze, circumradius = Iris.Circumradius }, coma = Coma, astigmatism = Astigmatism,
+    public double Reach => CameraTypes.imaging_lens_reach(new imaging_lens_pupil {
+        iris = new imaging_iris { squeeze = Iris.Squeeze, circumradius = Iris.Circumradius }, coma = Coma, astigmatism = Astigmatism,
     });
 }
 

@@ -227,7 +227,7 @@ private:
 
 class MTLTexture final : public MTLResource {
 public:
-    MTLTexture(const texture_memory& stated,
+    MTLTexture(const shading_texture_memory& stated,
         std::vector<graphics::emulation::Image_level> levels,
         std::shared_ptr<const void> kept = {},
         std::array<graphics::emulation::Image_lane, 4U> swizzle = graphics::emulation::Image{}.swizzle);
@@ -252,7 +252,7 @@ public:
 
     auto handle() -> void* { return &memory_; }
 
-    auto memory() const -> const texture_memory& { return memory_; }
+    auto memory() const -> const shading_texture_memory& { return memory_; }
 
     auto image() const -> const graphics::emulation::Image& { return image_; }
 
@@ -261,7 +261,7 @@ public:
     auto view(std::size_t first, std::size_t count, std::optional<std::size_t> plane, const MTLTextureSwizzleChannels& channels) const -> std::shared_ptr<MTLTexture>;
 
 private:
-    texture_memory memory_;
+    shading_texture_memory memory_;
     std::vector<graphics::emulation::Image_level> levels_;
     std::shared_ptr<const void> kept_;
     graphics::emulation::Image image_;

@@ -25,7 +25,7 @@ constexpr std::uint32_t side = 256;
 constexpr float gray = 0.18F;
 
 auto toned(const test::metal::Operation_stage& stage, id<MTLTexture> scene, float reach, packed_float2 lift) -> std::vector<std::array<float, 4>> {
-    const Tone_by_area settings{
+    const imaging_tone_by_area settings{
         .tone =
             {.light = {.rgb = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
                 .pivot = std::log2(gray),
@@ -38,7 +38,7 @@ auto toned(const test::metal::Operation_stage& stage, id<MTLTexture> scene, floa
                 .brightest = 6.0F},
         .area = 0.25F
     };
-    return stage.picture(imaging_local_tone_plan, settings, local_tone_role_picture, {{local_tone_role_scene, scene}});
+    return stage.picture(imaging_local_tone_plan, settings, imaging_local_tone_role_picture, {{imaging_local_tone_role_scene, scene}});
 }
 
 }

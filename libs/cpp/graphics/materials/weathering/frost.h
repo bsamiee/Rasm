@@ -137,7 +137,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
         const float3 color(tone.color);
         const float stopped = metal::min(returned / (1.0F + returned) * thin.value, densest);
         const float returning = stopped / (1.0F - stopped);
-        const auto iced = with<&metal_surface_properties::ior, &metal_surface_properties::roughness>(held.surface, matter.ior, tone.roughness);
+        const auto iced = with<&shading_surface_properties::ior, &shading_surface_properties::roughness>(held.surface, matter.ior, tone.roughness);
         const auto seen_through = [&] { return suspended(iced, Clear_matter::of(iced), float3(returning / shading::two_stream_scattering), 0.5F * returning * kubelka_munk_ratio(color)); };
         const auto sheeted = [&] { return shading::lit_through(iced, laid_over(shading::layer_light(Pigment::from(color, returning)), shading::sheet_light(held.surface))); };
         const auto solid = [&] { return shade_deposit(held.surface, matter, {safe_div(returning, matter.scattering), front.age.value / hours_a_year, {}, 0.0F}); };
@@ -193,7 +193,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
 [[gnu::always_inline]] inline auto material_frost_damage::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     const float bared = metal::saturate(safe_div(taken.value, 0.25F * thickness * least * breadth));
     const Dual<2> left = max(taken.without_unresolved_variance() * crumbs - held.surroundings.worn, 0.0F);
-    const auto broken = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
+    const auto broken = with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(
         held.surface, metal::mix(held.surface.roughness, metal::max(roughness, held.surface.roughness), bared), metal::mix(held.surface.diffuse_roughness, 1.0F, bared));
     return held.with<&Surface_state::surface, &Surface_state::hardness, &Surface_state::deposit>(broken, held.hardness * (1.0F - softening * bared), held.deposit * (1.0F - bared))
         .strewn(left, broken);

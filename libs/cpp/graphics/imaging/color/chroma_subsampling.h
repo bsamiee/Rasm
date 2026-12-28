@@ -9,9 +9,9 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) Color_planes_limit : uint32_t { color_planes_limit_ratio = 4U } Color_planes_limit;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_color_planes_limit : uint32_t { imaging_color_planes_limit_ratio = 4U } imaging_color_planes_limit;
 
-typedef struct Color_planes {
+typedef struct imaging_color_planes {
     float red PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of red in luma, 0.2126 for high definition and 0.2627 for BT.2020");
     float blue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of blue in luma, 0.0722 and 0.0593");
     float black MEANING("Stored luma of black, 16 / 255 in 8 bits of narrow range");
@@ -33,6 +33,6 @@ typedef struct Color_planes {
         return float3(metal::mix(black, white, signal.x), neutral + reaches() * signal.yz);
     }
 #endif
-} Color_planes;
+} imaging_color_planes;
 
-static_assert(sizeof(Color_planes) == 32U && alignof(Color_planes) == 4U);
+static_assert(sizeof(imaging_color_planes) == 32U && alignof(imaging_color_planes) == 4U);

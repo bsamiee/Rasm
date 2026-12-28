@@ -162,7 +162,7 @@ auto validate_domain(const Library& library, const material_domain& domain, cons
     const auto& origin = domain.placement.origin;
     const auto& turn = domain.placement.turn;
     const std::array coordinates{origin.x, origin.y, origin.z, turn.x, turn.y, turn.z, turn.w, domain.overlap, domain.feather, domain.stretch, passes.finest};
-    const auto search = passes.exposure != nullptr ? *passes.exposure : Relief_sky_view{};
+    const auto search = passes.exposure != nullptr ? *passes.exposure : imaging_relief_sky_view{};
     const bool relief =
         passes.exposure != nullptr || passes.finest > 0.0F || passes.weathering != nullptr || passes.wash != nullptr || passes.grouping != nullptr || (outline != nullptr && outline->mask != nullptr);
     const auto most = library.longest_side();
@@ -177,16 +177,16 @@ auto validate_domain(const Library& library, const material_domain& domain, cons
             {.holds = domain.stretch >= 0.0F && domain.stretch <= 1.0F, .reason = "a spacing stretches by a share from 0 to 1"},
             {.holds =
                     !(domain.overlap > 0.0F) || domain.positions != nullptr
-                    || ((domain.across != metal_wrap_mode_code_periodic || domain.width >= Seams::least_side) && (domain.down != metal_wrap_mode_code_periodic || domain.height >= Seams::least_side)),
+                    || ((domain.across != shading_texture_wrap_periodic || domain.width >= Seams::least_side) && (domain.down != shading_texture_wrap_periodic || domain.height >= Seams::least_side)),
                 .reason = "a tile closed by a cut needs 10 texels or more along each side that repeats"},
-            {.holds = domain.across <= metal_wrap_mode_code_mirror && domain.down <= metal_wrap_mode_code_mirror, .reason = "the domain uses an unknown wrapping mode"},
-            {.holds = search.slices <= relief_slices && search.steps <= relief_steps && search.steps != 1U, .reason = "sky exposure takes up to 64 slices and 2 to 256 steps, 0 for the usual count"},
+            {.holds = domain.across <= shading_texture_wrap_mirror && domain.down <= shading_texture_wrap_mirror, .reason = "the domain uses an unknown wrapping mode"},
+            {.holds = search.slices <= imaging_relief_slices && search.steps <= imaging_relief_steps && search.steps != 1U, .reason = "sky exposure takes up to 64 slices and 2 to 256 steps, 0 for the usual count"},
             {.holds = domain.padding <= 32767U, .reason = "padding reaches at most 32,767 texels"},
             {.holds = outline == nullptr || (outline->mask == nullptr) != (outline->drawing == nullptr), .reason = "an outline needs a mask or a drawing, and not both"},
             {.holds = outline == nullptr || outline->channel < sizeof(simd_float4) / sizeof(float), .reason = "a mask has four channels"},
             {.holds = outline == nullptr || outline->drawing == nullptr || outline->drawing->paths->path_count > 0U, .reason = "a drawing needs the path of one unit or more"},
             {.holds = outline == nullptr || outline->mask == nullptr
-                      || std::max(domain.width, domain.height) <= (domain.across == metal_wrap_mode_code_periodic || domain.down == metal_wrap_mode_code_periodic ? 16384U : 32767U),
+                      || std::max(domain.width, domain.height) <= (domain.across == shading_texture_wrap_periodic || domain.down == shading_texture_wrap_periodic ? 16384U : 32767U),
                 .reason = "a mask takes 16,384 texels a side where it repeats and 32,767 elsewhere"},
             {.holds = (passes.wash == nullptr || library.catalog->lanes(passes.wash->property) > passes.wash->lane)
                       && (passes.grouping == nullptr || library.catalog->lanes(passes.grouping->property) > passes.grouping->lane),
@@ -429,7 +429,7 @@ auto Bake::preparing_tasks() -> std::vector<Task> {
         made.insert(made.end(), due, Task{.run = released});
     });
     const auto closing = [&] {
-        const auto cuts = overview_ == nullptr ? seams.extents() : std::array<metal_grid_origin, 2U>{};
+        const auto cuts = overview_ == nullptr ? seams.extents() : std::array<shading_kernel_origin, 2U>{};
         std::vector<Task> closes{};
         std::ranges::for_each(std::views::indices(std::uint32_t{cuts.size()}) | std::views::filter([&](std::uint32_t axis) { return cuts[axis].x > 0U; }), [&](std::uint32_t axis) {
             const auto cut = cuts[axis];
@@ -713,8 +713,8 @@ extern "C" auto material_program_domain_read(const material_program* program, fl
         .placement = {.texel = texel},
         .width = columns,
         .height = rows,
-        .across = metal_wrap_mode_code_periodic,
-        .down = metal_wrap_mode_code_periodic,
+        .across = shading_texture_wrap_periodic,
+        .down = shading_texture_wrap_periodic,
         .overlap = overlap,
         .feather = feather_share * overlap,
         .stretch = 1.0F

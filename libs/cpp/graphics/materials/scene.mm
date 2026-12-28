@@ -168,8 +168,8 @@ struct Surrounding_maps {
 };
 
 struct Placed_rig {
-    explicit Placed_rig(const light_rig& rig)
-        : lights(rig.lamps.count + light_rig_added_lamps),
+    explicit Placed_rig(const shading_light_rig& rig)
+        : lights(rig.lamps.count + shading_light_rig_added_lamps),
           emitters(lights.size()),
           cards(rig.cards.count),
           placed{shading_rig_place(&rig, &light_daylight_measured, standing, lights.data(), emitters.data(), cards.data())} {}
@@ -185,24 +185,24 @@ struct Placed_rig {
     }
 
 private:
-    static constexpr metal_packed_float4x4 standing{.rows = {{0.5F, 0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.5F, 0.0F}, {0.0F, -0.5F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}};
+    static constexpr packed_float4x4 standing{.rows = {{0.5F, 0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.5F, 0.0F}, {0.0F, -0.5F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}};
 
-    std::vector<metal_light> lights;
-    std::vector<lamp_emitter> emitters;
-    std::vector<light_mask> cards;
-    light_rig_placed placed;
+    std::vector<shading_light> lights;
+    std::vector<shading_lamp> emitters;
+    std::vector<shading_light_mask> cards;
+    shading_light_rig_placed placed;
 };
 
 struct Lighting {
     std::uint64_t key;
     material_light_sources rig;
-    std::vector<metal_light> lights;
-    std::vector<light_mask> masks;
-    std::vector<lamp_emitter> emitters;
-    std::vector<lamp_source> sources;
+    std::vector<shading_light> lights;
+    std::vector<shading_light_mask> masks;
+    std::vector<shading_lamp> emitters;
+    std::vector<shading_lamp_source> sources;
     std::vector<id<MTLAllocation>> reached;
     Surrounding_maps maps;
-    metal_environment environment;
+    shading_light_environment environment;
     std::map<id<MTLTexture>, id<MTLTexture>> leveled{};
 };
 
@@ -293,7 +293,7 @@ struct Placed_shape {
     std::vector<std::uint32_t> materials;
     Form_key key{};
     material_grid grid;
-    metal_fiber fiber;
+    shading_surface_fiber fiber;
     material_shape_instance instance;
 
     auto is_raised() const -> bool {
@@ -386,7 +386,7 @@ struct material_scene {
     struct Denoiser {
         std::shared_ptr<reconstruction_scaler> scaler{};
         Stream frames{};
-        std::array<id<MTLTexture>, history_role_picture + 1U> planes{};
+        std::array<id<MTLTexture>, reconstruction_history_role_picture + 1U> planes{};
         id<MTLTexture> moving{};
         MTLSize traced{};
         MTLSize shown{};
@@ -457,7 +457,7 @@ struct material_scene {
 namespace {
 
 struct Frame_plane {
-    history_role role;
+    reconstruction_history_role role;
     MTLPixelFormat format;
 };
 
@@ -496,17 +496,17 @@ struct Drawn_part {
 };
 
 constexpr std::array frame_planes{
-    Frame_plane{.role = history_role_light, .format = MTLPixelFormatRGBA32Float},
-    Frame_plane{.role = history_role_normal, .format = MTLPixelFormatRGBA16Float},
-    Frame_plane{.role = history_role_diffuse_albedo, .format = MTLPixelFormatRGBA16Float},
-    Frame_plane{.role = history_role_specular_albedo, .format = MTLPixelFormatRGBA16Float},
-    Frame_plane{.role = history_role_depth, .format = MTLPixelFormatR32Float},
-    Frame_plane{.role = history_role_motion, .format = MTLPixelFormatRGBA16Float},
-    Frame_plane{.role = history_role_roughness, .format = MTLPixelFormatR16Float},
-    Frame_plane{.role = history_role_reflections, .format = MTLPixelFormatR16Float},
-    Frame_plane{.role = history_role_changes, .format = MTLPixelFormatR16Float},
-    Frame_plane{.role = history_role_reflected, .format = MTLPixelFormatRGBA16Float},
-    Frame_plane{.role = history_role_picture, .format = MTLPixelFormatRGBA16Float}
+    Frame_plane{.role = reconstruction_history_role_light, .format = MTLPixelFormatRGBA32Float},
+    Frame_plane{.role = reconstruction_history_role_normal, .format = MTLPixelFormatRGBA16Float},
+    Frame_plane{.role = reconstruction_history_role_diffuse_albedo, .format = MTLPixelFormatRGBA16Float},
+    Frame_plane{.role = reconstruction_history_role_specular_albedo, .format = MTLPixelFormatRGBA16Float},
+    Frame_plane{.role = reconstruction_history_role_depth, .format = MTLPixelFormatR32Float},
+    Frame_plane{.role = reconstruction_history_role_motion, .format = MTLPixelFormatRGBA16Float},
+    Frame_plane{.role = reconstruction_history_role_roughness, .format = MTLPixelFormatR16Float},
+    Frame_plane{.role = reconstruction_history_role_reflections, .format = MTLPixelFormatR16Float},
+    Frame_plane{.role = reconstruction_history_role_changes, .format = MTLPixelFormatR16Float},
+    Frame_plane{.role = reconstruction_history_role_reflected, .format = MTLPixelFormatRGBA16Float},
+    Frame_plane{.role = reconstruction_history_role_picture, .format = MTLPixelFormatRGBA16Float}
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -636,7 +636,7 @@ auto domain_of(const material_program& program, const material_shape& shape, con
     auto domain = material_program_domain_read(&program, extent.x, whole(extent.x / texel), whole(extent.y / texel));
     domain.placement.origin = {.x = surface.corner.x, .y = surface.corner.y, .z = 0.0F};
     const auto alone = [&] {
-        domain.across = domain.down = metal_wrap_mode_code_clamp;
+        domain.across = domain.down = shading_texture_wrap_clamp;
         domain.overlap = domain.feather = domain.stretch = 0.0F;
         return domain;
     };
@@ -1526,7 +1526,7 @@ auto formed_shapes(const Library& library, std::span<const material_shape> state
 
 // --- [LIGHTING]
 
-auto supplied(metal_filtered_texture map) -> id<MTLTexture> _Nullable { return borrowed(std::bit_cast<void*>(static_cast<std::uintptr_t>(map.handle))); }
+auto supplied(shading_texture_picture map) -> id<MTLTexture> _Nullable { return borrowed(std::bit_cast<void*>(static_cast<std::uintptr_t>(map.handle))); }
 
 auto halved(id<MTLTexture> image) -> Command {
     return {.touched = {{.resource = image, .written = true}}, .encode = [=](id<MTL4ComputeCommandEncoder> encoder) { [encoder generateMipmapsForTexture:image]; }};
@@ -1547,12 +1547,12 @@ auto leveled(const Library& library, Schedule& schedule, id<MTLTexture> image) -
 auto rows_of(const auto& list) { return data::outcomes::borrowed(list.first, list.count); }
 
 auto usual_rig(const Library& library) -> Placed_rig {
-    return Placed_rig{library.catalog->record("light_rig")
+    return Placed_rig{library.catalog->record("shading_light_rig")
             .transform([](const graphics::materials::Definition& listed) static {
                 const void* const held = listed.presets.front().node->record;
-                return *static_cast<const light_rig*>(held);
+                return *static_cast<const shading_light_rig*>(held);
             })
-            .value_or(light_rig{.room = metal_studio_photographic})};
+            .value_or(shading_light_rig{.room = shading_light_studio_photographic})};
 }
 
 auto rig_key(const material_light_sources& rig) -> std::uint64_t {
@@ -1568,7 +1568,7 @@ auto accepted(const Library& library, const material_light_sources& rig) -> std:
     const auto masks = rows_of(rig.masks);
     const auto emitters = rows_of(rig.emitters);
     const auto largest = std::bit_floor(library.longest_side());
-    const auto most = std::to_underlying(metal_most_lamps) - static_cast<std::uint32_t>(rig.panorama != nullptr);
+    const auto most = std::to_underlying(shading_most_lamps) - static_cast<std::uint32_t>(rig.panorama != nullptr);
     const auto limited = [](std::uint32_t length) static { return std::format("takes a list of up to {}", length); };
     const auto powered = std::format("takes a power of 2 up to {}", largest);
     const auto spectral = std::format("names a spectrum past the {} of the rig", emitters.size());
@@ -1591,7 +1591,7 @@ auto accepted(const Library& library, const material_light_sources& rig) -> std:
     return valid({{.holds = sided(rig.side, 1U), .reason = powered, .control = "side"},
                      {.holds = sided(rig.filtered_side, 1U << filtered_levels), .reason = powered, .control = "filtered_side"},
                      {.holds = lights.size() == rig.lights.count && lights.size() <= most, .reason = limited(most), .control = "lights"},
-                     {.holds = masks.size() == rig.masks.count && masks.size() <= light_most_masks, .reason = limited(std::to_underlying(light_most_masks)), .control = "masks"},
+                     {.holds = masks.size() == rig.masks.count && masks.size() <= shading_light_most_masks, .reason = limited(std::to_underlying(shading_light_most_masks)), .control = "masks"},
                      {.holds = emitters.size() == rig.emitters.count, .reason = "counts spectra and gives none", .control = "emitters"},
                      {.holds = rig.size >= 0.0F && std::isfinite(rig.size), .reason = "takes a finite length, or 0 for that of the scene", .control = "size"},
                      {.holds = rig.sun >= 0.0F && std::isfinite(rig.sun), .reason = "takes a finite factor, or 0 for that of a clear sky", .control = "sun"},
@@ -1623,7 +1623,7 @@ auto sun_in(std::span<const material_sky_cell> cells, std::span<const material_s
         const auto open = [&](const material_sky_cell& at) { return std::abs(std::asin(std::clamp(at.toward.z, -1.0F, 1.0F)) - height) > sun_apart; };
         const auto sky = std::ranges::fold_left(
             cells | std::views::filter(open), simd_float2(0.0F), [](simd_float2 sum, const material_sky_cell& at) static { return simd_float2{sum + simd_float2{at.level, at.share}}; });
-        const auto day = light_daylight_read(&light_daylight_measured, height, light_sky_clear.haze, light_sky_clear.altitude);
+        const auto day = shading_light_daylight_read(&light_daylight_measured, height, light_sky_clear.haze, light_sky_clear.altitude);
         return simd_float3{loaded(day.sun) * (sky.x / std::max(sky.y, std::numeric_limits<float>::min()) / shading_luminance(day.sky))};
     };
     const auto found = [&] {
@@ -1638,12 +1638,12 @@ auto sun_in(std::span<const material_sky_cell> cells, std::span<const material_s
     return toward.z > 0.0F && radius <= widest_sun && peak > sun_contrast * around.brightness && alone() ? std::optional{found()} : std::nullopt;
 }
 
-auto sun_lamp(const Panorama_sun& sun, const material_light_sources& rig) -> metal_light {
+auto sun_lamp(const Panorama_sun& sun, const material_light_sources& rig) -> shading_light {
     const auto turn = simd_float4{rig.turn.x, rig.turn.y, rig.turn.z, rig.turn.w};
     const auto toward = simd_length_squared(turn) > 0.0F ? simd_act(simd_inverse(simd_normalize(simd_quaternion(turn))), sun.toward) : sun.toward;
     const auto radius = rig.sun > 0.0F ? sun.radius : sun_radius;
-    const auto light = simd_float3{rig.sun > 0.0F ? rig.sun * loaded(rig.gain) * sun.irradiance : shading_transformed(rec709_gamut.to_xyz, rig.gain).y * sun.clear};
-    return metal_light_facing(metal_light_shape_distant, stored(toward), radius, stored(light));
+    const auto light = simd_float3{rig.sun > 0.0F ? rig.sun * loaded(rig.gain) * sun.irradiance : shading_transformed(shading_rec709_gamut.to_xyz, rig.gain).y * sun.clear};
+    return shading_light_facing(shading_light_shape_distant, stored(toward), radius, stored(light));
 }
 
 auto read_panorama(const Library& library, id<MTLTexture> image) -> std::expected<Panorama, Failure> {
@@ -1685,7 +1685,7 @@ auto read_panorama(const Library& library, id<MTLTexture> image) -> std::expecte
 }
 
 auto surround(const Library& library, const material_light_sources& rig, Surrounding_maps maps) -> std::expected<Surrounding_maps, Failure> {
-    const metal_environment measured{.radiance = {handle(maps.radiance)}, .filtered = {handle(maps.filtered)}, .gain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}};
+    const shading_light_environment measured{.radiance = {handle(maps.radiance)}, .filtered = {handle(maps.filtered)}, .gain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}};
     const auto softened = [&](Schedule& schedule, std::size_t level) {
         const std::array place{static_cast<std::uint32_t>(level), static_cast<std::uint32_t>(filtered_levels)};
         return schedule.run(Pass{
@@ -1736,8 +1736,8 @@ auto make_lighting(const Library& library, const material_light_sources& wanted,
             .lights = rows_of(rig.lights) | std::ranges::to<std::vector>(),
             .masks = rows_of(rig.masks) | std::ranges::to<std::vector>(),
             .emitters = rows_of(rig.emitters) | std::ranges::to<std::vector>(),
-            .sources = rows_of(rig.emitters) | std::views::transform([](const lamp_emitter& emitter) static {
-                return lamp_source{.emitter = emitter, .rendering = shading_lamp_rendering(emitter)};
+            .sources = rows_of(rig.emitters) | std::views::transform([](const shading_lamp& emitter) static {
+                return shading_lamp_source{.emitter = emitter, .rendering = shading_lamp_rendering(emitter)};
             }) | std::ranges::to<std::vector>(),
             .reached = {maps.radiance, maps.filtered},
             .maps = maps,
@@ -1748,8 +1748,8 @@ auto make_lighting(const Library& library, const material_light_sources& wanted,
         lighting->rig.emitters.first = lighting->emitters.data();
         const auto known = former != nullptr ? former->leveled : decltype(Lighting::leveled){};
         std::set<id<MTLTexture> _Nullable> given{};
-        std::ranges::for_each(lighting->lights, [&](const metal_light& light) { given.insert_range(std::array{supplied(light.picture), supplied(light.profile)}); });
-        std::ranges::for_each(lighting->masks, [&](const light_mask& mask) { given.insert(supplied(mask.picture)); });
+        std::ranges::for_each(lighting->lights, [&](const shading_light& light) { given.insert_range(std::array{supplied(light.picture), supplied(light.profile)}); });
+        std::ranges::for_each(lighting->masks, [&](const shading_light_mask& mask) { given.insert(supplied(mask.picture)); });
         given.erase(nil);
         const auto encoded = [&](Schedule& schedule) {
             return each(given, [&](id<MTLTexture> image) {
@@ -1779,7 +1779,7 @@ auto usable(const shading_camera_view& view) -> bool {
     return std::isfinite(volume) && volume != 0.0F && lens.kind <= shading_camera_projection_panini && shading_camera_exists(lens);
 }
 
-auto usable(const Lens_focus& focus) -> bool {
+auto usable(const imaging_lens_focus& focus) -> bool {
     const bool stated = focus.focal_length > 0.0F && std::isfinite(focus.focal_length) && focus.distance > 0.0F && std::isfinite(focus.curvature) && std::isfinite(focus.tilt.x + focus.tilt.y);
     return focus.f_number == 0.0F || (focus.f_number > 0.0F && stated);
 }
@@ -1825,9 +1825,9 @@ auto lamps_of(const Lighting& lighting, const material_bounds& bounds, const gra
     const bool stands = lighting.rig.size > 0.0F;
     const auto size = stands ? lighting.rig.size : std::max(simd_reduce_max(high - low), least_radius);
     const auto middle = stands ? simd_float3(0.0F) : simd_mix(low, high, simd_float3(0.5F));
-    const auto readied = [&](metal_filtered_texture map) {
+    const auto readied = [&](shading_texture_picture map) {
         const auto known = lighting.leveled.find(supplied(map));
-        return metal_filtered_texture{.handle = known != lighting.leveled.end() ? handle(known->second) : 0U};
+        return shading_texture_picture{.handle = known != lighting.leveled.end() ? handle(known->second) : 0U};
     };
     const auto placed = [&](auto held) {
         held.picture = readied(held.picture);
@@ -1838,10 +1838,10 @@ auto lamps_of(const Lighting& lighting, const material_bounds& bounds, const gra
     };
     const auto masks = lighting.masks | std::views::transform(placed) | std::ranges::to<std::vector>();
     return buffer(memory, std::as_bytes(std::span{masks})).transform([&](id<MTLBuffer> table) {
-        const auto lit = [&](const metal_light& light) {
+        const auto lit = [&](const shading_light& light) {
             auto lamp = placed(light);
             lamp.profile = readied(light.profile);
-            lamp.center = light.shape == metal_light_shape_distant ? light.center : lamp.center;
+            lamp.center = light.shape == shading_light_shape_distant ? light.center : lamp.center;
             lamp.masks = table.gpuAddress;
             lamp.mask_count = static_cast<std::uint32_t>(masks.size());
             return lamp;
@@ -2077,7 +2077,7 @@ auto resized(const Library& library, material_scene::Denoiser held, MTLSize trac
         return Transient{.content = Shape{.format = format, .extent = extent, .usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget}};
     };
     auto requests = stated
-                    | std::views::transform([&](const Frame_plane& row) { return plane(row.role == history_role_motion && !filters ? MTLPixelFormatRG16Float : row.format, traced); })
+                    | std::views::transform([&](const Frame_plane& row) { return plane(row.role == reconstruction_history_role_motion && !filters ? MTLPixelFormatRG16Float : row.format, traced); })
                     | std::ranges::to<std::vector>();
     requests.append_range(std::views::repeat(plane(MTLPixelFormatRGBA16Float, shown), scales ? 1 : 0));
     const auto opened = [&] {
@@ -2120,11 +2120,11 @@ auto denoise(Drawing& drawing, Schedule& schedule, const Moving_frame& frame, ma
         std::vector<id<MTLTexture> _Nullable> chosen(first_guide);
         chosen.append_range(std::span{frame_planes}.subspan(1U, guide_count) | std::views::transform([&](const Frame_plane& row) { return planes[row.role]; }));
         return shade(drawing, schedule, inside, drawing.shaded_openings, chosen).and_then([&] {
-            return trace(drawing, schedule, inside, frame.samples, {planes[history_role_light], planes[history_role_reflected]});
+            return trace(drawing, schedule, inside, frame.samples, {planes[reconstruction_history_role_light], planes[reconstruction_history_role_reflected]});
         });
     };
     const auto filtered = [&] {
-        auto history = frame_history_live;
+        auto history = reconstruction_frame_history_live;
         history.view = {.current = inside.view, .previous = inside.previous, .objects = 0U};
         return planned(planner_of<&reconstruction_history_plan>, history, denoiser.traced, planes);
     };
@@ -2133,18 +2133,18 @@ auto denoise(Drawing& drawing, Schedule& schedule, const Moving_frame& frame, ma
 
     const auto enlarged = [&] {
         const reconstruction_guides guides{
-            .diffuse_albedo = planes[history_role_diffuse_albedo],
-            .specular_albedo = planes[history_role_specular_albedo],
-            .normal = planes[history_role_normal],
-            .roughness = planes[history_role_roughness],
-            .reflections = planes[history_role_reflections]
+            .diffuse_albedo = planes[reconstruction_history_role_diffuse_albedo],
+            .specular_albedo = planes[reconstruction_history_role_specular_albedo],
+            .normal = planes[reconstruction_history_role_normal],
+            .roughness = planes[reconstruction_history_role_roughness],
+            .reflections = planes[reconstruction_history_role_reflections]
         };
         const reconstruction_frame scaled{
-            .color = planes[denoiser.filters ? history_role_picture : history_role_light],
+            .color = planes[denoiser.filters ? reconstruction_history_role_picture : reconstruction_history_role_light],
             .output = denoiser.moving,
-            .motion = planes[history_role_motion],
-            .depth = planes[history_role_depth],
-            .reactive = planes[history_role_changes],
+            .motion = planes[reconstruction_history_role_motion],
+            .depth = planes[reconstruction_history_role_depth],
+            .reactive = planes[reconstruction_history_role_changes],
             .guides = denoiser.filters ? nullptr : &guides,
             .view = inside.view,
             .reset = frame.follows ? 0U : 1U
@@ -2173,10 +2173,10 @@ auto denoise(Drawing& drawing, Schedule& schedule, const Moving_frame& frame, ma
             .samples = static_cast<float>(frame.samples),
             .settled = static_cast<float>(frame.settled)
         };
-        std::array<id<MTLTexture>, refinement_role_picture + 1U> images{};
-        images[refinement_role_light] = frame.rested ? planes[history_role_light] : nil;
-        images[refinement_role_moving] = denoiser.moving;
-        images[refinement_role_picture] = output;
+        std::array<id<MTLTexture>, reconstruction_refinement_role_picture + 1U> images{};
+        images[reconstruction_refinement_role_light] = frame.rested ? planes[reconstruction_history_role_light] : nil;
+        images[reconstruction_refinement_role_moving] = denoiser.moving;
+        images[reconstruction_refinement_role_picture] = output;
         return planned(planner_of<&reconstruction_refinement_plan>, refinement, MTLSizeMake(output.width, output.height, 1U), images);
     };
     return lit()
@@ -2459,13 +2459,13 @@ auto material_lighting_edit(material_lighting* lighting, const material_light_so
 
 auto material_lighting_sources_read(const material_lighting* lighting) noexcept -> material_light_sources { return lighting->standing()->rig; }
 
-auto material_lighting_environment_read(const material_lighting* lighting, void* _Nullable* _Nullable radiance, void* _Nullable* _Nullable filtered, metal_light* _Nullable sun) noexcept
-    -> metal_environment {
+auto material_lighting_environment_read(const material_lighting* lighting, void* _Nullable* _Nullable radiance, void* _Nullable* _Nullable filtered, shading_light* _Nullable sun) noexcept
+    -> shading_light_environment {
     const auto lit = lighting->standing();
     std::ranges::for_each(data::outcomes::borrowed(radiance), [&](void* _Nullable& into) { into = (__bridge void*)lit->maps.radiance; });
     std::ranges::for_each(data::outcomes::borrowed(filtered), [&](void* _Nullable& into) { into = (__bridge void*)lit->maps.filtered; });
     std::ranges::for_each(data::outcomes::borrowed(sun),
-        [&](metal_light& into) { into = lit->maps.sun.transform([&](const Panorama_sun& found) { return sun_lamp(found, lit->rig); }).value_or(metal_light{.shape = metal_light_shape_distant}); });
+        [&](shading_light& into) { into = lit->maps.sun.transform([&](const Panorama_sun& found) { return sun_lamp(found, lit->rig); }).value_or(shading_light{.shape = shading_light_shape_distant}); });
     return lit->environment;
 }
 

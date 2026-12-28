@@ -46,7 +46,7 @@ typedef struct effect_placement {
     uint32_t masked PARAMETER(parameter_unit_one, 0U, 1U, "1 where mix follows a field, so an effect that moves content reads it at each place it samples");
     uint32_t keeps_reach PARAMETER(parameter_unit_one, 0U, 1U, "1 to mix the finished picture by that share, where the effect would scale its reach by it");
     uint32_t reads PARAMETER(parameter_unit_one, 1U, effect_most_reads, "Most reads of the layer a pixel takes to soften it") USUAL(8, 64);
-    Blending_parameters blending MEANING("How the effect joins what it lies on");
+    shading_blend_settings blending MEANING("How the effect joins what it lies on");
     packed_float4 margin MEANING("Points the canvas runs on past the layer: left, top, right and bottom");
     packed_float2 spread PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points past the layer the effect draws, across and down");
     float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time of the picture, for fields that move");
@@ -56,9 +56,9 @@ typedef struct effect_placement {
     uint32_t image
         MEANING("Place of the effect's own picture among the effect_picture_part rows after this record, counted from 1. 0 for none. The pictures its fields read come first, by their slots");
     uint32_t chain MEANING("Bytes from this record to the lowered fields, 0 where every control holds its number. They drive this record and that of the effect as one, the effect's right behind it");
-    metal_wrap_mode_code across MEANING("What the effect reads to the left and right of its picture, which ends where the layer does, or the canvas where that ends first. A view holds its own "
+    shading_texture_wrap across MEANING("What the effect reads to the left and right of its picture, which ends where the layer does, or the canvas where that ends first. A view holds its own "
                                         "content alone and reads its last pixel");
-    metal_wrap_mode_code down MEANING("The same above and below it");
+    shading_texture_wrap down MEANING("The same above and below it");
     uint32_t reserved[2];
 } effect_placement;
 
@@ -211,31 +211,31 @@ struct Texture_layer {
     metal::texture2d<float> levels;
     float4 canvas MEANING("Rectangle the picture is laid over, as origin and size in points");
     float pixel MEANING("Points across a pixel of what it is drawn on");
-    metal_wrap_mode_code across;
-    metal_wrap_mode_code down;
+    shading_texture_wrap across;
+    shading_texture_wrap down;
     float share = 1.0F;
 
-    [[gnu::noinline]] static auto minified(const metal::texture2d<float> picture, const float2 point, const float2 texels, const metal_wrap_mode_code beside, const metal_wrap_mode_code below)
+    [[gnu::noinline]] static auto minified(const metal::texture2d<float> picture, const float2 point, const float2 texels, const shading_texture_wrap beside, const shading_texture_wrap below)
         -> float4 {
         return anisotropic(picture, point, metal::float2x2(float2(texels.x, 0.0F), float2(0.0F, texels.y)), beside, below);
     }
 
-    auto read(const metal::texture2d<float> picture, const float2 at, const uint level, const metal_wrap_mode_code beside, const metal_wrap_mode_code below) const -> float4 {
+    auto read(const metal::texture2d<float> picture, const float2 at, const uint level, const shading_texture_wrap beside, const shading_texture_wrap below) const -> float4 {
         constexpr float even = 1.0F + 0x1p-10F;
         const float2 size = float2(texture_extent(picture));
         const float2 texels = pixel * size / canvas.zw;
         const float2 point = (at - canvas.xy) / canvas.zw * size;
         const float2 edge = level > 0U ? canvas.zw / float2(texture_extent(picture, level)) : float2(pixel);
         const float2 covered = metal::saturate(0.5F + metal::min(at - canvas.xy, canvas.xy + canvas.zw - at) / edge);
-        const bool2 ends(beside == metal_wrap_mode_code_black, below == metal_wrap_mode_code_black);
+        const bool2 ends(beside == shading_texture_wrap_black, below == shading_texture_wrap_black);
         const float2 shown = metal::select(float2(1.0F), covered, ends);
-        const metal_wrap_mode_code aside = ends.x ? metal_wrap_mode_code_clamp : beside;
-        const metal_wrap_mode_code under = ends.y ? metal_wrap_mode_code_clamp : below;
+        const shading_texture_wrap aside = ends.x ? shading_texture_wrap_clamp : beside;
+        const shading_texture_wrap under = ends.y ? shading_texture_wrap_clamp : below;
         const auto filtered = [&] { return level > 0U || metal::all(texels <= even) ? trilinear(picture, point, float(level), aside, under) : minified(picture, point, texels, aside, under); };
         return share > 0.0F ? share * shown.x * shown.y * filtered() : float4(0.0F);
     }
 
-    auto sample(const float2 at) const -> float4 { return read(texture, at, 0U, metal_wrap_mode_code_black, metal_wrap_mode_code_black); }
+    auto sample(const float2 at) const -> float4 { return read(texture, at, 0U, shading_texture_wrap_black, shading_texture_wrap_black); }
 
     auto held(const metal::texture2d<float> picture, const Site site, const float2 at, const uint level = 0U) const -> float4 {
         const float2 first = metal::max(site.bounds.xy, canvas.xy);
@@ -243,7 +243,7 @@ struct Texture_layer {
         const auto within = [&] {
             const Site part = with<&Site::bounds>(site, float4(first, last - first));
             const float3 place = wrapped_point(across, down, (at - first) / site.pixel, (last - first) / site.pixel);
-            return place.z * read(picture, part.within(first + site.pixel * place.xy), level, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
+            return place.z * read(picture, part.within(first + site.pixel * place.xy), level, shading_texture_wrap_clamp, shading_texture_wrap_clamp);
         };
         return metal::all(first <= canvas.xy) && metal::all(last >= canvas.xy + canvas.zw) ? read(picture, at, level, across, down) : within();
     }
@@ -346,7 +346,7 @@ struct Followed_effect {
 
     template <uint Most>
     [[gnu::always_inline]] auto rows(const float2 place, const uint first, const uint size) const -> Field_answers<Most> {
-        constexpr uint row = sizeof(metal_step_header);
+        constexpr uint row = sizeof(parameter_step);
         if constexpr (Varied) {
             return fields.template answered<Most>(chain, place, sizeof(effect_placement) + (sizeof(Effect) + row - 1U) / row * row + first, size);
         } else {
@@ -427,7 +427,7 @@ inline auto Layer_site<Layer>::soft(const float2 at, const metal::float2x2 sprea
 template <typename Layer>
 inline auto Layer_site<Layer>::alone(const float2 at, const metal::float2x2 spread) const -> float4 {
     if constexpr (metal::is_same_v<Layer, Texture_layer>) {
-        const auto ended = with<&Texture_layer::across, &Texture_layer::down>(layer, metal_wrap_mode_code_black, metal_wrap_mode_code_black);
+        const auto ended = with<&Texture_layer::across, &Texture_layer::down>(layer, shading_texture_wrap_black, shading_texture_wrap_black);
         return Layer_site{with<&Site::bounds>(site, layer.canvas), ended}.soft(at, spread);
     } else {
         return blurs::gathered([own = *this](const float2 point) __attribute__((always_inline)) { return own.site.linear(own.layer.sample(point)); }, at, spread, site.reads, site.draw());
@@ -489,13 +489,13 @@ template <typename Effect, bool Varied, typename At, typename Pictures>
     const auto laid = [&](const thread effect_placement& here, const thread Effect& effect) __attribute__((always_inline)) {
         const float amount = site.touches(site.position, float2(here.spread)) ? metal::saturate(here.mix) : 0.0F;
         const Followed_effect<Effect, Varied, decltype(fields)> element{fields, chain, placed, effect};
-        const Blending_parameters blending = here.blending;
+        const shading_blend_settings blending = here.blending;
         const auto in_quad = [&]() __attribute__((always_inline)) {
             const Altered found = altered(effect, at, Effect_mask{amount, Varied && placed.masked != 0U, share}, Effect_elements{element}, placed.keeps_reach != 0U);
             const auto dissolved = [&] { return float(dissolve_threshold(as_type<uint2>(int2(metal::floor(site.texel()))), 0U) < found.share); };
-            const float shown = blending.mode == blending_mode_code_dissolve ? dissolved() : found.share;
+            const float shown = blending.mode == shading_blend_mode_dissolve ? dissolved() : found.share;
             const auto joined = [&] {
-                const bool as_stored = blending.space == blending_space_code_signal;
+                const bool as_stored = blending.space == shading_blend_space_signal;
                 const auto entered = [&](const float4 color) { return as_stored ? color : display_decoded(color, site.encoding); };
                 const float4 backdrop = entered(at.center());
                 const float4 source = entered(found.color);

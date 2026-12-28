@@ -23,9 +23,9 @@ namespace imaging {
 
 TEST_CASE("A cube interpolates by trilinear weights or along its largest fractions first, from rows or a volume, and a single entry answers every color", "[gpu][color]") {
     const auto size = GENERATE(1U, 2U);
-    const auto [interpolation, joined] = GENERATE(table<Lut_interpolation_code, float (*)(float, float)>(
-        {{lut_interpolation_code_trilinear, [](float across, float down) { return across * down; }},
-            {lut_interpolation_code_tetrahedral, [](float across, float down) { return std::min(across, down); }}}));
+    const auto [interpolation, joined] = GENERATE(table<imaging_lut_interpolation, float (*)(float, float)>(
+        {{imaging_lut_interpolation_trilinear, [](float across, float down) { return across * down; }},
+            {imaging_lut_interpolation_tetrahedral, [](float across, float down) { return std::min(across, down); }}}));
     CAPTURE(size, interpolation);
     constexpr auto colors = std::to_array<std::array<float, 4>>({{2, 1, 0, 0.5F}, {2, 0, 1, 0.5F}});
     constexpr float floor = 0.125F;
@@ -41,14 +41,14 @@ TEST_CASE("A cube interpolates by trilinear weights or along its largest fractio
     with_image(colors.size(), 1, [&](const Image& image) {
         const auto lattice = image.plane(entries, entries.size());
         const auto volume = checked(image.gpu.texture(MTLSizeMake(size, size, size), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{entries}), {.volume = true}));
-        const auto looked = [&](metal_table_texture rows, metal_table_texture_3d stack) {
-            const Cube_parameters cube{
+        const auto looked = [&](shading_texture_table rows, shading_texture_volume stack) {
+            const imaging_cube cube{
                 .interpolation = interpolation, .size = size, .domain_minimum = {.x = -1, .y = -1, .z = -1}, .domain_maximum = {.x = 3, .y = 3, .z = 3}, .lattice = rows, .volume = stack
             };
             CHECK_THAT(image.color_program("imaging_cube", cube, colors, {lattice, volume}) | std::views::join, Catch::Matchers::RangeEquals(expected | std::views::join, test::Tolerance{1e-6}));
         };
-        looked(std::bit_cast<metal_table_texture>(lattice.gpuResourceID), {});
-        looked({}, std::bit_cast<metal_table_texture_3d>(volume.gpuResourceID));
+        looked(std::bit_cast<shading_texture_table>(lattice.gpuResourceID), {});
+        looked({}, std::bit_cast<shading_texture_volume>(volume.gpuResourceID));
     });
 }
 
@@ -62,11 +62,11 @@ TEST_CASE("A cube carries light on past both of its ends when told to, and stops
     }) | std::ranges::to<std::vector>();
     with_image(beyond.size(), 1, [&](const Image& image) {
         const auto lattice = image.plane(corners, corners.size());
-        const Cube_parameters unchanged{
-            .interpolation = lut_interpolation_code_tetrahedral,
+        const imaging_cube unchanged{
+            .interpolation = imaging_lut_interpolation_tetrahedral,
             .size = 2U,
             .domain_maximum = {.x = 1, .y = 1, .z = 1},
-            .lattice = std::bit_cast<metal_table_texture>(lattice.gpuResourceID),
+            .lattice = std::bit_cast<shading_texture_table>(lattice.gpuResourceID),
             .extended = extended
         };
         CHECK_THAT(image.color_program("imaging_cube", unchanged, beyond, {lattice}) | std::views::join,

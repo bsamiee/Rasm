@@ -85,7 +85,7 @@ typedef struct SUBJECT(pattern) material_interlacing {
     uint32_t seed SEED("Draw of the strands");
 #ifdef __METAL_VERSION__
     auto strand(const uint way) const -> struct Strand_way;
-    auto step() const -> Pattern_steps;
+    auto step() const -> shading_pattern_steps;
     auto operator()(const Surface_location at, const Pattern_period period) const -> struct Interlacing_sample;
 #endif
 } material_interlacing;
@@ -424,7 +424,7 @@ inline auto material_interlacing::strand(const uint way) const -> Strand_way {
     return own.laid() ? held : Strand_way{};
 }
 
-inline auto material_interlacing::step() const -> Pattern_steps {
+inline auto material_interlacing::step() const -> shading_pattern_steps {
     const metal::float2x2 cell = strand_crossings(ways.count, [&](const uint way) { return strand(way); }, crossings, Pattern_period{}).repeat();
     return {cell[0], cell[1], 0.0F};
 }

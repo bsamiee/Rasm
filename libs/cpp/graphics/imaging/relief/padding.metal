@@ -19,8 +19,8 @@
 }
 
 template <typename Channel>
-[[kernel]] void chart_padding(metal::array<metal::texture2d<Channel, metal::access::write>, relief_planes> outputs [[texture(0)]],
-    metal::array<metal::texture2d<Channel, metal::access::read>, relief_planes> sources [[texture(8)]],
+[[kernel]] void chart_padding(metal::array<metal::texture2d<Channel, metal::access::write>, imaging_relief_planes> outputs [[texture(0)]],
+    metal::array<metal::texture2d<Channel, metal::access::read>, imaging_relief_planes> sources [[texture(8)]],
     const device packed_ushort2* sites [[buffer(0)]],
     constant imaging_padding& settings [[buffer(1)]]) {
     const uint2 place = grid_position();
@@ -28,7 +28,7 @@ template <typename Channel>
     const uint2 site = Covered_sites{sites, texture_extent(sources[0])}.nearest(pixel);
     const uint2 reach = metal::absdiff(pixel, site);
     const uint2 donor = reach.x * reach.x + reach.y * reach.y <= settings.reach * settings.reach ? site : pixel;
-    each(Steps<relief_planes>(), [&](const uint plane) {
+    each(Steps<imaging_relief_planes>(), [&](const uint plane) {
         const bool bound = !metal::is_null_texture(outputs[plane]) && !metal::is_null_texture(sources[plane]);
         const auto kept = lanes_of<4, bool>([&](const int channel) { return settings.lanes[4U * plane + uint(channel)].turn == imaging_turn_kept; });
         bound ? outputs[plane].write(metal::select(sources[plane].read(donor), sources[plane].read(pixel), kept), place) : void();
@@ -40,10 +40,10 @@ INSTANTIATE("chart_padding_integer", kernel, chart_padding, int);
 INSTANTIATE("chart_padding_counts", kernel, chart_padding, uint);
 
 template <typename Channel>
-[[kernel]] void imaging_chart_continuation(metal::array<metal::texture2d<Channel, metal::access::write>, relief_planes> outputs [[texture(0)]],
-    metal::array<metal::texture2d<Channel, metal::access::read>, relief_planes> sources [[texture(8)]],
+[[kernel]] void imaging_chart_continuation(metal::array<metal::texture2d<Channel, metal::access::write>, imaging_relief_planes> outputs [[texture(0)]],
+    metal::array<metal::texture2d<Channel, metal::access::read>, imaging_relief_planes> sources [[texture(8)]],
     metal::texture2d<float, metal::access::read> coverage [[texture(16)]],
-    metal::array<metal::texture2d<Channel, metal::access::read>, relief_planes> far_sources [[texture(17)]],
+    metal::array<metal::texture2d<Channel, metal::access::read>, imaging_relief_planes> far_sources [[texture(17)]],
     const device packed_ushort2* sites [[buffer(0)]],
     constant imaging_padding& settings [[buffer(1)]],
     const device imaging_continuation* continuations [[buffer(2)]],
@@ -112,7 +112,7 @@ template <typename Channel>
         }
     };
     const bool reached = across > 0.0F && metal::all(pixel < near_side.extent);
-    each(Steps<relief_planes>(), [&](const uint plane) {
+    each(Steps<imaging_relief_planes>(), [&](const uint plane) {
         const bool bound = reached && !metal::is_null_texture(outputs[plane]) && !metal::is_null_texture(sources[plane]) && !metal::is_null_texture(far_sources[plane]);
         const bool inside = bound && metal::all(place < texture_extent(outputs[plane]));
         inside ? outputs[plane].write(continued(plane), place) : void();

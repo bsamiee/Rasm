@@ -135,7 +135,7 @@ inline auto contour_cut(const Contours contours, const Contours::Line line) -> C
 
 inline auto region_at(constant imaging_mosaic& mosaic, const metal::texture2d<uint, metal::access::read> numbers, const int2 at) -> uint {
     const auto along = [](const uint repeats, const int index, const uint extent) {
-        return uint(wrapped_index(repeats != 0U ? metal_wrap_mode_code_periodic : metal_wrap_mode_code_clamp, index, int(extent)));
+        return uint(wrapped_index(repeats != 0U ? shading_texture_wrap_periodic : shading_texture_wrap_clamp, index, int(extent)));
     };
     return numbers.read(uint2(along(mosaic.leading.across, at.x, numbers.get_width()), along(mosaic.leading.down, at.y, numbers.get_height()))).x;
 }
@@ -334,7 +334,7 @@ inline auto region_at(constant imaging_mosaic& mosaic, const metal::texture2d<ui
     const float3 mean = unpremultiply(light).rgb;
     const Laid_site site = metal::is_null_texture(sites) ? with<&Laid_site::key>(Laid_site{}, piece) : Site_table{texture_extent(sites), whole_extent(mosaic)}.read(sites, position);
     const auto on_hand = [&] {
-        const Steps<grid_longest_side> hand(table_size(glasses));
+        const Steps<shading_grid_longest_side> hand(table_size(glasses));
         const float3 seen = rgb_to_oklab(mean);
         const auto matched = [&](const float mingling, const float3 held) {
             return fold(hand, Match{INFINITY, 0.0F, 0U}, [&](const uint index, const Match best) {
@@ -353,7 +353,7 @@ inline auto region_at(constant imaging_mosaic& mosaic, const metal::texture2d<ui
         const Contours contours = Contours::over(lines, whole_extent(mosaic));
         const Contours::Line line = contours.nearest(site.middle / contours.scale);
         const float row = site.laid() ? line.distance() * contours.scale.x / (2.0F * site.half_extent.y) : INFINITY;
-        return uint2(uint(metal::min(row, float(grid_longest_side))), metal::min(uint(line.way.x < 0.0F), borders.get_height() - 1U));
+        return uint2(uint(metal::min(row, float(shading_grid_longest_side))), metal::min(uint(line.way.x < 0.0F), borders.get_height() - 1U));
     };
     const bool bordered = !metal::is_null_texture(borders) && !metal::is_null_texture(sites) && !metal::is_null_texture(lines);
     const uint2 row = bordered ? beside() : uint2(0U);

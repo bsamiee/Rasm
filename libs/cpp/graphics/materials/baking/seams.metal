@@ -21,10 +21,10 @@ struct Cut_step {
 
 // --- [CLOSING]
 
-auto seam_coordinates(const constant Material_region& region, const uint2 pixel) -> uint2 { return region.axis == 0U ? pixel : pixel.yx; }
+auto seam_coordinates(const constant material_region& region, const uint2 pixel) -> uint2 { return region.axis == 0U ? pixel : pixel.yx; }
 
 template <typename Cut>
-auto seam_weight(const Cut cut, const constant Material_region& region, const Raster_place seat) -> Dual<2> {
+auto seam_weight(const Cut cut, const constant material_region& region, const Raster_place seat) -> Dual<2> {
     const float2 step(region.domain.texel_size);
     const float2 place = seat.at * step + float2(uint2(region.continued.x, region.continued.y)) * size_of(region);
     const float2 at = region.axis == 0U ? place : place.yx;
@@ -38,7 +38,7 @@ auto seam_weight(const Cut cut, const constant Material_region& region, const Ra
 
 // --- [CUTTING]
 
-[[gnu::always_inline]] inline auto seam_cost(const Surface_state own, const Surface_state continuation, const constant Material_region& region) -> float {
+[[gnu::always_inline]] inline auto seam_cost(const Surface_state own, const Surface_state continuation, const constant material_region& region) -> float {
     const material_texel a = texel_of(own, 1.0F);
     const material_texel b = texel_of(continuation, 1.0F);
     const auto squared = [](const auto difference) { return metal::length_squared(float4(difference)); };
@@ -48,7 +48,7 @@ auto seam_weight(const Cut cut, const constant Material_region& region, const Ra
 }
 
 template <typename Before>
-auto cut_step(const constant Material_region& region, const uint row, const uint column, const float cost, const Before before) -> Cut_step {
+auto cut_step(const constant material_region& region, const uint row, const uint column, const float cost, const Before before) -> Cut_step {
     const uint width = region.cut.x;
     const uint last = region.cut.y - 1U;
     const uint middle = width / 2U;
@@ -58,17 +58,17 @@ auto cut_step(const constant Material_region& region, const uint row, const uint
     return {metal::absdiff(column, middle) > reach ? FLT_MAX : least + cost, near.y == least ? 1U : near.x == least ? 0U : 2U};
 }
 
-auto cut_column(const constant Material_region& region, const uint column, const uint move) -> uint { return metal::min(column + move - 1U, region.cut.x - 1U); }
+auto cut_column(const constant material_region& region, const uint column, const uint move) -> uint { return metal::min(column + move - 1U, region.cut.x - 1U); }
 
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void material_closed(const device float* cuts [[buffer(0)]],
-    constant Material_region& region [[buffer(2)]],
+    constant material_region& region [[buffer(2)]],
     device Surface_state* own [[buffer(4)]],
     const device Surface_state* continuation [[buffer(5)]],
-    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]]) {
+    const device material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]]) {
     const Bake_pixel texel{region};
     const auto listed = [&] { return Raster_place::over(place_of(points[texel.index]), region); };
     const Dual<2> share = seam_weight([&](const uint along) { return cuts[along]; }, region, material_has_points() ? listed() : Raster_place{shading::sample_position(texel.pixel)});
@@ -77,14 +77,14 @@ auto cut_column(const constant Material_region& region, const uint column, const
     share.value < 1.0F ? void(own[texel.index] = continued()) : void();
 }
 
-[[kernel]] void material_difference(
-    constant Material_region& region [[buffer(2)]], const device Surface_state* own [[buffer(3)]], const device Surface_state* continuation [[buffer(4)]], device float* costs [[buffer(5)]]) {
+[[host_name("material_difference")]] [[kernel]] void difference_kernel(
+    constant material_region& region [[buffer(2)]], const device Surface_state* own [[buffer(3)]], const device Surface_state* continuation [[buffer(4)]], device float* costs [[buffer(5)]]) {
     const Bake_pixel texel{region};
     const uint2 place = seam_coordinates(region, texel.pixel);
     costs[place.y * region.cut.x + place.x] = seam_cost(own[texel.index], continuation[texel.index], region);
 }
 
-[[kernel, max_total_threads_per_threadgroup(material_cut_columns)]] void material_cut(constant Material_region& region [[buffer(2)]],
+[[host_name("material_cut")]] [[kernel, max_total_threads_per_threadgroup(material_cut_columns)]] void cut_kernel(constant material_region& region [[buffer(2)]],
     device float* totals [[buffer(3)]],
     device uchar* moves [[buffer(4)]],
     const device float* costs [[buffer(5)]],
@@ -101,7 +101,7 @@ auto cut_column(const constant Material_region& region, const uint column, const
     });
 }
 
-[[kernel]] void material_cut_traced(device float* cuts [[buffer(0)]], constant Material_region& region [[buffer(2)]], device uint& place [[buffer(3)]], const device uchar* moves [[buffer(4)]]) {
+[[kernel]] void material_cut_traced(device float* cuts [[buffer(0)]], constant material_region& region [[buffer(2)]], device uint& place [[buffer(3)]], const device uchar* moves [[buffer(4)]]) {
     const uint width = region.cut.x;
     const uint last = region.cut.y - 1U;
     place = fold(Steps<material_cut_rows>(region.extent.y), region.first.y == 0U ? width / 2U : place, [&](const uint index, const uint across) {

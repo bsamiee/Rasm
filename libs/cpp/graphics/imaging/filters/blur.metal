@@ -94,7 +94,7 @@ static inline auto blur_ended(const Blur_pass pass, const float4 mean, const met
     constant Blur_pass& pass [[buffer(0)]],
     constant imaging_path_blur& blur [[buffer(1)]],
     constant imaging_blur_walk& walk [[buffer(2)]],
-    constant motion_field& field [[buffer(3)]]) {
+    constant shading_motion_field& field [[buffer(3)]]) {
     const uint2 position = grid_position();
     const Blur_pass held = pass;
     const imaging_path_blur record = blur;

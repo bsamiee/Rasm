@@ -114,7 +114,7 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(pattern) material_mail {
 
     auto link(const uint index) const -> material_link;
 
-    auto spacings() const -> metal::array<Pattern_steps, 1>;
+    auto spacings() const -> metal::array<shading_pattern_steps, 1>;
 
     auto rows(const Dual<2> down, const float2 spread) const -> Dual<2>;
 
@@ -252,7 +252,7 @@ inline auto material_link::separation(const float3 at, const Link_pose pose) con
 
 // --- [MAIL]
 
-inline auto material_mail::spacings() const -> metal::array<Pattern_steps, 1> { return {{{float2(cell[0], 0.0F), float2(shift * cell[0], cell[1]), direction}}}; }
+inline auto material_mail::spacings() const -> metal::array<shading_pattern_steps, 1> { return {{{float2(cell[0], 0.0F), float2(shift * cell[0], cell[1]), direction}}}; }
 
 inline auto material_mail::link(const uint index) const -> material_link {
     const uint kind = index % kinds();
@@ -470,13 +470,13 @@ inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const
             };
             return (woven.largest > 0.0F ? covered() : held)
                 .raised(woven.height)
-                .with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(held.surface, held.surface.opacity * woven.area.value));
+                .with<&Surface_state::surface>(with<&shading_surface_properties::opacity>(held.surface, held.surface.opacity * woven.area.value));
         };
 
         const float cover = extent.area * metal::rsqrt(1.0F + extent.area * extent.area);
         constexpr float topped_share = 0.4F;
         const Dual<2> mean = metal::mix(extent.levels.x, topped_share * extent.levels.y, cover) + held.stock.hidden(extent.steep);
-        const auto distant = [&] { return held.raised(mean).with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(held.surface, held.surface.opacity * cover)); };
+        const auto distant = [&] { return held.raised(mean).with<&Surface_state::surface>(with<&shading_surface_properties::opacity>(held.surface, held.surface.opacity * cover)); };
         const Surface_state far = seen < 1.0F ? distant() : held;
         const Surface_state close = seen > 0.0F ? resolved() : held;
         return seen <= 0.0F ? far : seen < 1.0F ? blended(far, close, seen) : close;

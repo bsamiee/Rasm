@@ -12,7 +12,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { sky_profile_threads = 256, sky_coarse_stride = 4 };
+enum { imaging_sky_profile_threads = 256, imaging_sky_coarse_stride = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

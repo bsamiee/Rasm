@@ -11,119 +11,119 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Pattern_steps {
+typedef struct shading_pattern_steps {
     packed_float2 along MEANING("Step in meters after which the pattern comes round again, in its own upright frame, 0 where nothing repeats");
     packed_float2 up MEANING("Such a step in another direction, 0 for lines that stand one step apart and never end");
     float angle MEANING("Radians its frame is turned from right and down");
-} Pattern_steps;
+} shading_pattern_steps;
 
-typedef struct Pattern_reach {
+typedef struct shading_pattern_reach {
     float along MEANING("Times the first step is taken from one edge of a tile to the opposite one");
     float up MEANING("Times the second is");
     float x MEANING("Meters to the right in the pattern as stated for each meter from edge to edge");
     float y MEANING("Meters down in it");
-} Pattern_reach;
+} shading_pattern_reach;
 
-typedef enum __attribute__((flag_enum)) pattern_side_flags : uint32_t {
-    pattern_side_flags_across MEANING("Left meets right") = 1U << 0U,
-    pattern_side_flags_down MEANING("Top meets bottom") = 1U << 1U
-} pattern_side_flags;
+typedef enum __attribute__((flag_enum)) shading_pattern_side_flags : uint32_t {
+    shading_pattern_side_flags_across MEANING("Left meets right") = 1U << 0U,
+    shading_pattern_side_flags_down MEANING("Top meets bottom") = 1U << 1U
+} shading_pattern_side_flags;
 
-typedef struct Pattern_fit {
-    Pattern_reach across;
-    Pattern_reach down;
+typedef struct shading_pattern_fit {
+    shading_pattern_reach across;
+    shading_pattern_reach down;
     float change MEANING("Largest share a distance between its lines changes by. A lean counts 4 times its tangent, so 1 degree weighs as much as 7%");
-    uint32_t closes MEANING("pattern_side_flags of the sides the pattern comes round on");
-} Pattern_fit;
+    uint32_t closes MEANING("shading_pattern_side_flags of the sides the pattern comes round on");
+} shading_pattern_fit;
 
-typedef struct Pattern_turned {
+typedef struct shading_pattern_turned {
     packed_float2 along;
     packed_float2 up;
     float cosine;
     float sine;
-} Pattern_turned;
+} shading_pattern_turned;
 
-static_assert(sizeof(Pattern_steps) == 20U && alignof(Pattern_steps) == 4U);
-static_assert(sizeof(Pattern_reach) == 16U && sizeof(Pattern_fit) == 40U && sizeof(Pattern_turned) == 24U);
+static_assert(sizeof(shading_pattern_steps) == 20U && alignof(shading_pattern_steps) == 4U);
+static_assert(sizeof(shading_pattern_reach) == 16U && sizeof(shading_pattern_fit) == 40U && sizeof(shading_pattern_turned) == 24U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [COUNTS]
 
-MEANING("Whole number whose share of a length lies nearest the length over times") static inline float pattern_repeat_count(const float times) {
+MEANING("Whole number whose share of a length lies nearest the length over times") static inline float shading_pattern_repeat_count(const float times) {
     const float whole = SCALAR(floor)(times);
     const float count = (times - whole) * (2.0F * whole + 1.0F) > whole ? whole + 1.0F : whole;
     return count < 16777216.0F ? count : 16777216.0F;
 }
 
-MEANING("Largest change that still closes a pattern for an author who allows a stretch. At 1 every pattern closes") static inline float pattern_most_change(const float stretch) {
+MEANING("Largest change that still closes a pattern for an author who allows a stretch. At 1 every pattern closes") static inline float shading_pattern_most_change(const float stretch) {
     return stretch < 1.0F ? stretch + 1.0F / 16384.0F : 1.0e30F;
 }
 
 // --- [FITTING]
 
-static inline Pattern_turned pattern_turned(const Pattern_steps steps, const float cosine, const float sine) {
-    const Pattern_turned turned = {
+static inline shading_pattern_turned shading_pattern_steps_turned(const shading_pattern_steps steps, const float cosine, const float sine) {
+    const shading_pattern_turned turned = {
         {cosine * steps.along.x - sine * steps.along.y, sine * steps.along.x + cosine * steps.along.y}, {cosine * steps.up.x - sine * steps.up.y, sine * steps.up.x + cosine * steps.up.y}, cosine, sine
     };
     return turned;
 }
 
-static inline bool pattern_is_crossed(const Pattern_turned lines) { return lines.up.x * lines.up.x + lines.up.y * lines.up.y > 0.0F; }
+static inline bool shading_pattern_is_crossed(const shading_pattern_turned lines) { return lines.up.x * lines.up.x + lines.up.y * lines.up.y > 0.0F; }
 
-static inline Pattern_reach pattern_reached(const Pattern_turned lines, const float width, const float height, const float along, const float up) {
+static inline shading_pattern_reach shading_pattern_reached(const shading_pattern_turned lines, const float width, const float height, const float along, const float up) {
     const float square = lines.along.x * lines.along.x + lines.along.y * lines.along.y;
     const float met = width * lines.along.x + height * lines.along.y;
     const bool passes = along * along > 0.0F;
     const float scale = passes ? along * square / met : 1.0F;
     const float slack = passes ? 0.0F : -met / square;
-    const bool crossed = pattern_is_crossed(lines);
+    const bool crossed = shading_pattern_is_crossed(lines);
     const float x = crossed ? along * lines.along.x + up * lines.up.x : width * scale + slack * lines.along.x;
     const float y = crossed ? along * lines.along.y + up * lines.up.y : height * scale + slack * lines.along.y;
-    const Pattern_reach reached = {along, up, x / (width + height), y / (width + height)};
+    const shading_pattern_reach reached = {along, up, x / (width + height), y / (width + height)};
     return reached;
 }
 
-static inline float pattern_line_change(const float ahead, const float aside) {
+static inline float shading_pattern_line_change(const float ahead, const float aside) {
     const float spacing = __builtin_fabsf(1.0F / __builtin_sqrtf(ahead * ahead + aside * aside) - 1.0F);
     const float lean = 4.0F * __builtin_fabsf(aside) / ahead;
     return ahead <= 0.0F ? __FLT_MAX__ : lean > spacing ? lean : spacing;
 }
 
-static inline Pattern_fit pattern_joined(const Pattern_fit held, const Pattern_turned lines, const Pattern_reach across, const Pattern_reach down, const uint32_t closes) {
+static inline shading_pattern_fit shading_pattern_joined(const shading_pattern_fit held, const shading_pattern_turned lines, const shading_pattern_reach across, const shading_pattern_reach down, const uint32_t closes) {
     const float cosine = lines.cosine;
     const float sine = lines.sine;
     const packed_float2 own = {cosine * across.x + sine * across.y, cosine * down.x + sine * down.y};
     const packed_float2 other = {cosine * across.y - sine * across.x, cosine * down.y - sine * down.x};
-    const float apart = pattern_line_change(cosine * own.x + sine * own.y, cosine * own.y - sine * own.x);
-    const float over = pattern_is_crossed(lines) ? pattern_line_change(cosine * other.y - sine * other.x, cosine * other.x + sine * other.y) : 0.0F;
-    const Pattern_fit fit = {across, down, across.x * down.y <= across.y * down.x ? __FLT_MAX__ : apart > over ? apart : over, closes};
+    const float apart = shading_pattern_line_change(cosine * own.x + sine * own.y, cosine * own.y - sine * own.x);
+    const float over = shading_pattern_is_crossed(lines) ? shading_pattern_line_change(cosine * other.y - sine * other.x, cosine * other.x + sine * other.y) : 0.0F;
+    const shading_pattern_fit fit = {across, down, across.x * down.y <= across.y * down.x ? __FLT_MAX__ : apart > over ? apart : over, closes};
     return fit.change < held.change ? fit : held;
 }
 
-static inline Pattern_reach pattern_step(
-    const Pattern_turned lines, const float width, const float height, const float x, const float y, const bool level, const int32_t beside, const int32_t beyond) {
-    const bool crossed = pattern_is_crossed(lines);
+static inline shading_pattern_reach shading_pattern_step(
+    const shading_pattern_turned lines, const float width, const float height, const float x, const float y, const bool level, const int32_t beside, const int32_t beyond) {
+    const bool crossed = shading_pattern_is_crossed(lines);
     const float up = crossed ? __builtin_rintf((lines.along.x * y - lines.along.y * x) / (lines.along.x * lines.up.y - lines.along.y * lines.up.x)) + STATIC_CAST(float, beside) : 0.0F;
     const float across = lines.along.x * (crossed && !level ? 16.0F : 1.0F);
     const float down = lines.along.y * (crossed && level ? 16.0F : 1.0F);
     const float column = __builtin_floorf(((x - up * lines.up.x) * across + (y - up * lines.up.y) * down) / (lines.along.x * across + lines.along.y * down));
-    return pattern_reached(lines, width, height, column + STATIC_CAST(float, beyond), up);
+    return shading_pattern_reached(lines, width, height, column + STATIC_CAST(float, beyond), up);
 }
 
-MEANING("Nearest pattern that comes round on the sides of a tile, or on one of them, within the change its author allows. A side of 0 stays open") static inline Pattern_fit pattern_fitted(
-    const Pattern_turned lines, const float width, const float height, const float stretch) {
-    const float most = pattern_most_change(stretch);
+MEANING("Nearest pattern that comes round on the sides of a tile, or on one of them, within the change its author allows. A side of 0 stays open") static inline shading_pattern_fit shading_pattern_fitted(
+    const shading_pattern_turned lines, const float width, const float height, const float stretch) {
+    const float most = shading_pattern_most_change(stretch);
     const bool repeats = lines.along.x * lines.along.x + lines.along.y * lines.along.y > 0.0F;
-    const Pattern_fit open = {{0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, 0.0F, 0U};
-    Pattern_fit fit = open;
+    const shading_pattern_fit open = {{0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, 0.0F, 0U};
+    shading_pattern_fit fit = open;
     fit.change = __FLT_MAX__;
     for (int32_t first = 0; first < 8 && repeats && width > 0.0F && height > 0.0F; first++) {
-        const Pattern_reach down = pattern_step(lines, 0.0F, height, 0.0F, height, false, first / 2 - 1, first % 2);
+        const shading_pattern_reach down = shading_pattern_step(lines, 0.0F, height, 0.0F, height, false, first / 2 - 1, first % 2);
         for (int32_t second = 0; second < 10; second++) {
             const bool square = second > 7;
-            const Pattern_reach across = pattern_step(lines, width, 0.0F, square ? width * down.y : width, square ? -width * down.x : 0.0F, true, square ? 0 : second / 2 - 1, second % 2);
-            fit = pattern_joined(fit, lines, across, down, pattern_side_flags_across | pattern_side_flags_down);
+            const shading_pattern_reach across = shading_pattern_step(lines, width, 0.0F, square ? width * down.y : width, square ? -width * down.x : 0.0F, true, square ? 0 : second / 2 - 1, second % 2);
+            fit = shading_pattern_joined(fit, lines, across, down, shading_pattern_side_flags_across | shading_pattern_side_flags_down);
         }
     }
     for (int32_t side = 0; side < 2; side++) {
@@ -132,10 +132,10 @@ MEANING("Nearest pattern that comes round on the sides of a tile, or on one of t
         const float high = level ? 0.0F : height;
         const bool sought = repeats && wide + high > 0.0F && fit.change > most;
         for (int32_t trial = 0; trial < 8 && sought; trial++) {
-            const Pattern_reach reach = pattern_step(lines, wide, high, wide, high, level, trial / 2 - 1, trial % 2);
-            const Pattern_reach turned = {0.0F, 0.0F, level ? -reach.y : reach.y, level ? reach.x : -reach.x};
-            const Pattern_fit straight = pattern_joined(fit, lines, level ? reach : open.across, level ? open.down : reach, level ? pattern_side_flags_across : pattern_side_flags_down);
-            fit = pattern_joined(straight, lines, level ? reach : turned, level ? turned : reach, level ? pattern_side_flags_across : pattern_side_flags_down);
+            const shading_pattern_reach reach = shading_pattern_step(lines, wide, high, wide, high, level, trial / 2 - 1, trial % 2);
+            const shading_pattern_reach turned = {0.0F, 0.0F, level ? -reach.y : reach.y, level ? reach.x : -reach.x};
+            const shading_pattern_fit straight = shading_pattern_joined(fit, lines, level ? reach : open.across, level ? open.down : reach, level ? shading_pattern_side_flags_across : shading_pattern_side_flags_down);
+            fit = shading_pattern_joined(straight, lines, level ? reach : turned, level ? turned : reach, level ? shading_pattern_side_flags_across : shading_pattern_side_flags_down);
         }
     }
     return fit.change > most ? open : fit;
@@ -165,8 +165,8 @@ struct Lattice_repeat {
     static auto fitted(const Pattern_period period, const float2 pitch, const float2 unit = float2(1.0F)) -> Lattice_repeat {
         const float2 module = pitch * unit;
         const float2 times = metal::select(float2(0.0F), safe_div(period.length, module), period.length > 0.0F && module > 0.0F);
-        const float2 nearest(pattern_repeat_count(times.x), pattern_repeat_count(times.y));
-        const bool2 closes = metal::abs(times / metal::max(nearest, 1.0F) - 1.0F) <= pattern_most_change(period.stretch);
+        const float2 nearest(shading_pattern_repeat_count(times.x), shading_pattern_repeat_count(times.y));
+        const bool2 closes = metal::abs(times / metal::max(nearest, 1.0F) - 1.0F) <= shading_pattern_most_change(period.stretch);
         const float2 count = unit * metal::select(float2(0.0F), nearest, closes);
         return {count, metal::select(pitch, period.length / metal::max(count, 1.0F), count > 0.0F)};
     }
@@ -181,7 +181,7 @@ MEANING("Steps between copies of one thing on a tile: the pitch stated as the ti
     return metal::select(period.length, Lattice_repeat::fitted(period, pitch).pitch, pitch > 0.0F);
 }
 
-MEANING("Steps of upright rows and columns, or of either alone where the other distance is 0") static inline auto grid_steps(const float2 pitch, const float angle = 0.0F) -> Pattern_steps {
+MEANING("Steps of upright rows and columns, or of either alone where the other distance is 0") static inline auto grid_steps(const float2 pitch, const float angle = 0.0F) -> shading_pattern_steps {
     const bool crossed = pitch.x > 0.0F;
     return {crossed ? float2(pitch.x, 0.0F) : float2(0.0F, pitch.y), crossed ? float2(0.0F, pitch.y) : float2(0.0F), angle};
 }
@@ -296,7 +296,7 @@ MEANING("Whole cells that lie nearest the two sides of a tile, each counted in c
 
     const auto fitted = [&] {
         const metal::float2x2 tile = shortest_steps(sides);
-        const auto counted = [](const float cells) { return metal::copysign(pattern_repeat_count(metal::abs(cells)), cells); };
+        const auto counted = [](const float cells) { return metal::copysign(shading_pattern_repeat_count(metal::abs(cells)), cells); };
         const auto whole = [&](const float2 side) {
             const float2 near = metal::rint(side);
             const float2 upright = metal::abs(side.x) >= metal::abs(side.y) ? float2(counted(side.x), 0.0F) : float2(0.0F, counted(side.y));
@@ -322,14 +322,14 @@ MEANING("Whole cells that lie nearest the two sides of a tile, each counted in c
 MEANING("Lattice of two steps as the tile takes it. A second step of 0 makes lines one step apart that never end") static inline auto repeating(
     const metal::float2x2 cell, const Pattern_period period, const float angle = 0.0F) -> Repeating_lattice {
     const float2 turn = bearing(angle);
-    const Pattern_steps steps{cell[0], cell[1], angle};
-    const Pattern_fit fit = pattern_fitted(pattern_turned(steps, turn.x, turn.y), period.length.x, period.length.y, period.stretch);
+    const shading_pattern_steps steps{cell[0], cell[1], angle};
+    const shading_pattern_fit fit = shading_pattern_fitted(shading_pattern_steps_turned(steps, turn.x, turn.y), period.length.x, period.length.y, period.stretch);
     const metal::float2x2 reach(float2(fit.across.x, fit.across.y), float2(fit.down.x, fit.down.y));
     const metal::float2x2 frame = rotation(turn);
     const metal::float2x2 stated = metal::transpose(frame) * reach;
     const metal::float2x2 laid = inverted(reach) * frame;
     const metal::float2x2 crossed = metal::any(cell[1] != 0.0F) ? cell : metal::float2x2(cell[0], float2(-cell[0].y, cell[0].x));
-    const bool2 closed((fit.closes & pattern_side_flags_across) != 0U, (fit.closes & pattern_side_flags_down) != 0U);
+    const bool2 closed((fit.closes & shading_pattern_side_flags_across) != 0U, (fit.closes & shading_pattern_side_flags_down) != 0U);
     return {
         laid * cell,
         inverted(crossed) * stated,
@@ -340,7 +340,7 @@ MEANING("Lattice of two steps as the tile takes it. A second step of 0 makes lin
     };
 }
 
-static inline auto repeating(const Pattern_steps steps, const Pattern_period period) -> Repeating_lattice {
+static inline auto repeating(const shading_pattern_steps steps, const Pattern_period period) -> Repeating_lattice {
     return repeating(metal::float2x2(float2(steps.along), float2(steps.up)), period, steps.angle);
 }
 

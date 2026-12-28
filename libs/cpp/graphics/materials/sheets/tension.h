@@ -92,7 +92,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(form) material_tension {
 
     MEANING("Thickness it keeps there over the one it was drawn to") auto thinned(const float reached) const -> float { return (1.0F + strain) / (1.0F + reached); }
 
-    [[gnu::always_inline]] auto eyelet() const -> metal_surface_properties { return material_constituent{.color = ring, .metalness = 1.0F, .roughness = ring_roughness}.surface(); }
+    [[gnu::always_inline]] auto eyelet() const -> shading_surface_properties { return material_constituent{.color = ring, .metalness = 1.0F, .roughness = ring_roughness}.surface(); }
 #endif
     STAGE
 } material_tension;
@@ -281,7 +281,7 @@ inline auto material_tension::drawn(const material_constituent body, const float
         const Taut_sheet found = laid(held.site, held.period, held.surface.thickness);
         const auto filled = [&] { return drawn(material_constituent::of(held.surface), found.strain.value).filling(held.surface, held.surface.thickness * thinned(found.strain.value)); };
         const auto sheet = held.surface.transmission.a > 0.0F ? filled() : held.surface;
-        const auto open = with<&metal_surface_properties::opacity>(sheet, sheet.opacity * (1.0F - found.hole.value));
+        const auto open = with<&shading_surface_properties::opacity>(sheet, sheet.opacity * (1.0F - found.hole.value));
         return held.with<&Surface_state::surface>(phase_mixed(open, eyelet(), found.ring.value)).raised(found.rise);
     };
     return thickness + held.surface.thickness > 0.0F ? taut() : held;

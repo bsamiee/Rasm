@@ -138,7 +138,7 @@ typedef struct ROLE(substance, 0.3F) material_plaiting {
     uint32_t seed SEED("Draw of the strands");
     STAGE
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 1>;
+    auto spacings() const -> metal::array<shading_pattern_steps, 1>;
 
 private:
     auto form(uint way) const -> struct Cord_form;
@@ -168,7 +168,7 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(pattern) material_netting {
 #ifdef __METAL_VERSION__
     auto half_mesh() const -> float3 { return bar * float3(hanging, metal::sqrt(1.0F - hanging * hanging), upright); }
 
-    auto spacings() const -> metal::array<Pattern_steps, 1> {
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> {
         const float3 half_way = half_mesh();
         return {{{float2(half_way.x, half_way.y + half_way.z), float2(-half_way.x, half_way.y + half_way.z), heading}}};
     }
@@ -187,7 +187,7 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(pattern) material_lashing {
     float stray PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Farthest a lashing sits from its line on each pole, over the width of a turn") USUAL(0.0F, 1.0F);
     uint32_t seed SEED("Draw of the lashings");
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 1>;
+    auto spacings() const -> metal::array<shading_pattern_steps, 1>;
 #endif
     STAGE
 } material_lashing;
@@ -812,7 +812,7 @@ inline auto material_plaiting::strand(const uint way) const -> Strand_way {
                : Strand_way{};
 }
 
-inline auto material_plaiting::spacings() const -> metal::array<Pattern_steps, 1> {
+inline auto material_plaiting::spacings() const -> metal::array<shading_pattern_steps, 1> {
     const metal::float2x2 cell = strand_crossings(ways.count, [&](const uint way) { return strand(way); }, crossings, Pattern_period{}).repeat();
     return {{{cell[0], cell[1], 0.0F}}};
 }
@@ -988,14 +988,14 @@ inline auto material_plaiting::spacings() const -> metal::array<Pattern_steps, 1
 
 // --- [LASHING]
 
-inline auto material_lashing::spacings() const -> metal::array<Pattern_steps, 1> { return {{{float2(cord.repeat(), 0.0F), float2(0.0F, spacing), heading + M_PI_2_F}}}; }
+inline auto material_lashing::spacings() const -> metal::array<shading_pattern_steps, 1> { return {{{float2(cord.repeat(), 0.0F), float2(0.0F, spacing), heading + M_PI_2_F}}}; }
 
 [[gnu::always_inline]] inline auto material_lashing::operator()(const Surface_state held) const -> Surface_state {
     const auto tied = [&] {
         const Cord_form form = cord.formed();
         const float width = 2.0F * form.breadth;
         const float strand = cord.strand.diameter;
-        const Pattern_steps ties = spacings()[0];
+        const shading_pattern_steps ties = spacings()[0];
         const Laid_rows rows = Laid_rows::fitted(ties.angle, ties.along.x, ties.up.y, held.period);
         const Surface_state faced = held.with<&Surface_state::stock>(held.site);
         const Cordage work = Cordage::of({}, {}, {}, faced, float2(form.rise, 0.0F), seed);

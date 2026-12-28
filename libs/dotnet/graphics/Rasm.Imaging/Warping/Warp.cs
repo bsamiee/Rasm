@@ -52,7 +52,7 @@ public closed record WarpMap {
     public sealed record Slopes(Picture Plane, Matrix3x2 Gain, float Carried = 0f) : Pictured(Plane);
 
     [Description("Carries the picture along its motion for so many seconds, below 0 against it")]
-    public sealed record Motion(Picture Plane, motion_field Field, float Seconds) : Pictured(Plane);
+    public sealed record Motion(Picture Plane, shading_motion_field Field, float Seconds) : Pictured(Plane);
 
     [Description("Control points from corner to corner, row by row, each the place of the picture it shows as shares. The picture bends smoothly between them")]
     public sealed record Lattice(int Columns, Seq<Vector2> Points) : WarpMap;

@@ -51,7 +51,7 @@ auto decoded(const packed_float3& color, const shading_color_encoding& encoding)
 
 auto entered(const packed_float4& color, const shading_color_encoding& encoding, shading_color_mixing mixing) -> packed_float4 {
     const packed_float3 stored{.x = color.x, .y = color.y, .z = color.z};
-    const auto light = [&] { return shading_transformed(rec709_gamut.from_xyz, shading_transformed(shading_encoding_gamut(encoding).to_xyz, decoded(stored, encoding))); };
+    const auto light = [&] { return shading_transformed(shading_rec709_gamut.from_xyz, shading_transformed(shading_encoding_gamut(encoding).to_xyz, decoded(stored, encoding))); };
     switch (mixing) {
     case shading_color_mixing_oklab:
     case shading_color_mixing_oklch:

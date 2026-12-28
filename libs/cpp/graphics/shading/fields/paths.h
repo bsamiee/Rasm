@@ -61,7 +61,7 @@ typedef struct SUBJECT(form) field_branch_bends {
     float drift PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Place in a slow change of the bends, which pass from one draw to the next between whole numbers. 0 holds them still")
         USUAL(0.0F, 8.0F);
     packed_float3 facing PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the bends keep out of, as 0, 0, 1 on a sheet. 0 bends to every side");
-    metal_seed_parameters seed;
+    shading_random_seed seed;
 } field_branch_bends;
 
 typedef struct SUBJECT(form) field_branch_girth {

@@ -104,7 +104,7 @@ struct Stages {
 
     auto scratch_buffer(const std::string& name, std::size_t size) -> id<MTLBuffer>;
 
-    MEANING("One surface of the program over a tile, or over the same tile a repeat further on") auto form(const Tile& tile, metal_grid_origin continued, std::size_t count) -> id<MTLBuffer>;
+    MEANING("One surface of the program over a tile, or over the same tile a repeat further on") auto form(const Tile& tile, shading_kernel_origin continued, std::size_t count) -> id<MTLBuffer>;
 
     MEANING("Passes that form a surface over a window, to be priced and not run") auto passes_over(const Window& window, std::size_t count) -> std::vector<scheduling::Step>;
 
@@ -138,7 +138,7 @@ private:
 
     auto supplied(scheduling::Pass pass) const -> scheduling::Pass;
     auto restates(const Forming_step& step) const -> bool;
-    auto region_within(const Tile& tile, metal_grid_origin continued, const Relief_survey& survey) const -> Material_region;
+    auto region_within(const Tile& tile, shading_kernel_origin continued, const Relief_survey& survey) const -> material_region;
     auto most(std::size_t Forming_plan::* part) const -> std::size_t;
     auto history_bytes(std::size_t depths, std::size_t losses, std::size_t places) const -> std::array<std::size_t, 3U>;
     auto holds(const Kept_tile& kept, std::size_t begun) const -> bool;

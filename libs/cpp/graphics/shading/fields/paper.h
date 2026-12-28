@@ -15,7 +15,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct SUBJECT(color) paper_grade {
+typedef struct SUBJECT(color) shading_paper_grade {
     float weight PARAMETER(parameter_unit_kilogram_per_square_meter, 0.001F, 2.0F, "Mass of a square meter of the sheet") USUAL(0.005F, 0.4F);
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 50.0F, 1600.0F, "Mass over volume of the dry sheet, 1500 without any air, which with the weight gives the caliper")
         USUAL(250.0F, 1200.0F);
@@ -36,15 +36,15 @@ typedef struct SUBJECT(color) paper_grade {
         return self_affine(at, float3(M_SQRT2_F * floc), flocculation, field).height;
     }
 #endif
-} paper_grade;
+} shading_paper_grade;
 
-typedef enum paper_tooth_limit : uint32_t { paper_tooth_limit_crossings = 8U } paper_tooth_limit;
+typedef enum shading_paper_tooth_limit : uint32_t { shading_paper_tooth_limit_crossings = 8U } shading_paper_tooth_limit;
 
-typedef struct SUBJECT(relief) paper_tooth {
+typedef struct SUBJECT(relief) shading_paper_tooth {
     float height PARAMETER(parameter_unit_meter, 0.0F, 0.002F, "Standard deviation of the height the felt and the fibers leave, 0 for a face without them") USUAL(0.0F, 0.0001F);
     packed_float2 size PARAMETER(parameter_unit_meter, 1.0e-6F, 0.05F, "Longest distance between the hollows along the sheet and across it, unlike where fibers lie one way") LANES("along", "across")
         USUAL(0.00005F, 0.003F);
-    uint32_t crossings PARAMETER(parameter_unit_one, 0, paper_tooth_limit_crossings, "Ways the fibers cross at even angles, 0 and 1 for the one along the sheet");
+    uint32_t crossings PARAMETER(parameter_unit_one, 0, shading_paper_tooth_limit_crossings, "Ways the fibers cross at even angles, 0 and 1 for the one along the sheet");
     float detail PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Halvings of that distance down to the finest fibers") USUAL(0.0F, 6.0F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height each halving keeps of the one before. 0.71 is the measured slope of paper") USUAL(0.4F, 0.8F);
     float laid PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Distance between the laid lines, which run along the sheet, 0 for a wove one") USUAL(0.0F, 0.0015F);
@@ -58,10 +58,10 @@ typedef struct SUBJECT(relief) paper_tooth {
 
     [[gnu::always_inline]] auto operator()(const float2 at, const metal::float2x2 step, const metal::texture2d<float> heights, const uint field = 0U) const -> struct Paper_relief;
 #endif
-} paper_tooth;
+} shading_paper_tooth;
 
-static_assert(sizeof(paper_grade) == 28U && alignof(paper_grade) == 4U);
-static_assert(sizeof(paper_tooth) == 48U && alignof(paper_tooth) == 4U && __builtin_offsetof(paper_tooth, laid) == 24U && __builtin_offsetof(paper_tooth, seed) == 44U);
+static_assert(sizeof(shading_paper_grade) == 28U && alignof(shading_paper_grade) == 4U);
+static_assert(sizeof(shading_paper_tooth) == 48U && alignof(shading_paper_tooth) == 4U && __builtin_offsetof(shading_paper_tooth, laid) == 24U && __builtin_offsetof(shading_paper_tooth, seed) == 44U);
 
 #ifdef __METAL_VERSION__
 
@@ -75,13 +75,13 @@ struct Paper_relief {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] static inline auto grained_relief(
-    const uint seed, const metal::float2x2 axes, const metal_octaves_parameters spectrum, const float2 at, const metal::float2x2 step, const float deviation) -> Paper_relief {
+    const uint seed, const metal::float2x2 axes, const shading_octaves spectrum, const float2 at, const metal::float2x2 step, const float deviation) -> Paper_relief {
     constexpr float everything = 0x1p20F;
     const auto noise = fbm(seed, spectrum).turned(axes);
     return {noise(placed(at, step)) * deviation, noise(placed(float2(0.0F), metal::float2x2(everything))) * deviation};
 }
 
-[[gnu::always_inline]] inline auto paper_tooth::operator()(const float2 at, const metal::float2x2 step, const metal::texture2d<float> heights, const uint field) const -> Paper_relief {
+[[gnu::always_inline]] inline auto shading_paper_tooth::operator()(const float2 at, const metal::float2x2 step, const metal::texture2d<float> heights, const uint field) const -> Paper_relief {
     const uint own = branch(seed, field);
     const auto ruled = [&](const auto valley, const float2 rate) -> Paper_relief {
         const Response<float> cycle = valley.whole();
@@ -109,9 +109,9 @@ struct Paper_relief {
     const auto crossed = [&] {
         constexpr float lacunarity = 2.03F;
         constexpr float octave_turn = 0.6F;
-        const uint ways = metal::clamp(crossings, 1U, uint(paper_tooth_limit_crossings));
+        const uint ways = metal::clamp(crossings, 1U, uint(shading_paper_tooth_limit_crossings));
         const float2 rate = 1.0F / float2(size);
-        return fold(Steps<paper_tooth_limit_crossings>(ways), Paper_relief{}, [&](const uint way, const Paper_relief held) {
+        return fold(Steps<shading_paper_tooth_limit_crossings>(ways), Paper_relief{}, [&](const uint way, const Paper_relief held) {
             const metal::float2x2 turn = rotation(M_PI_F * float(way) / float(ways));
             const metal::float2x2 axes(turn[0] * rate, turn[1] * rate);
             return held + grained_relief(branch(own, way), axes, {detail, roughness, lacunarity, 0.0F, 0.0F, octave_turn}, at, step, height * metal::rsqrt(float(ways)));

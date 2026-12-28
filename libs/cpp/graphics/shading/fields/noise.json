@@ -1,16 +1,16 @@
 {
-    "metal_octaves_parameters": {
+    "shading_octaves": {
         "brownian": { "detail": 2.0, "roughness": 0.5, "lacunarity": 2.0, "synonyms": ["fbm", "clouds"] },
         "pink": { "base": "brownian", "detail": 5.0, "roughness": 0.70710678 },
         "single": { "base": "brownian", "detail": 0.0 },
         "packed": { "source": "Estimated for a second generation of cells as wide as the wall of the first, one sixth of its pitch", "base": "single", "detail": 1.0, "lacunarity": 6.0 }
     },
-    "metal_perlin_parameters": {
+    "shading_perlin": {
         "sum": { "gain": 1.0, "synonyms": ["fbm"] },
         "billowed": { "fractal": "turbulence", "gain": 1.0, "synonyms": ["turbulence", "marble"] },
         "ridged": { "source": "F. K. Musgrave, Texturing and Modeling, chapter 16: an offset of 1 and a gain of 2", "fractal": "ridged_multifractal", "offset": 1.0, "gain": 2.0, "synonyms": ["mountains"] }
     },
-    "metal_voronoi_parameters": {
+    "shading_voronoi": {
         "cells": { "exponent": 2.0, "randomness": 1.0, "synonyms": ["worley"] },
         "diamonds": { "base": "cells", "exponent": 1.0 },
         "cracks": { "base": "cells", "feature": "distance_to_edge" },
@@ -37,8 +37,8 @@
         "suds": { "source": "Estimated", "base": "acrylic", "sizes": 0.8, "wall": 0.03, "wall_spread": 0.4, "corner": 0.26, "synonyms": ["foam", "lather"] },
         "cork": { "source": "Estimated", "base": "cells", "feature": "walls", "randomness": 0.8, "sizes": 0.4, "wall": 0.1, "wall_spread": 0.5, "corner": 0.1 }
     },
-    "metal_gabor_parameters": { "scattered": { "frequency": 1.0 }, "brushed": { "frequency": 2.0, "anisotropy": 1.0 } },
-    "metal_magic_parameters": { "swirled": { "depth": 2 } },
-    "metal_wave_noise_parameters": { "bands": { "detail_scale": 1.0 }, "rings": { "type": "rings", "detail_scale": 1.0 } },
-    "metal_shard_parameters": { "splintered": { "sharpness": 8.0, "count": 3 } }
+    "shading_gabor": { "scattered": { "frequency": 1.0 }, "brushed": { "frequency": 2.0, "anisotropy": 1.0 } },
+    "shading_magic": { "swirled": { "depth": 2 } },
+    "shading_wave_noise": { "bands": { "detail_scale": 1.0 }, "rings": { "type": "rings", "detail_scale": 1.0 } },
+    "shading_shard": { "splintered": { "sharpness": 8.0, "count": 3 } }
 }

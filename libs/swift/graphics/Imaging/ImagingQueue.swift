@@ -21,9 +21,9 @@ public struct ImageTexture: Sendable {
     public let texture: any MTLTexture
     public let colorSpace: CGColorSpace?
     public let orientation: CGImagePropertyOrientation
-    public let alpha: metal_pixel_alpha
+    public let alpha: shading_color_alpha
 
-    public init(_ texture: any MTLTexture, colorSpace: CGColorSpace?, orientation: CGImagePropertyOrientation, alpha: metal_pixel_alpha) {
+    public init(_ texture: any MTLTexture, colorSpace: CGColorSpace?, orientation: CGImagePropertyOrientation, alpha: shading_color_alpha) {
         self.texture = texture
         self.colorSpace = colorSpace
         self.orientation = orientation
@@ -236,7 +236,7 @@ public final class ImagingQueue: MemoryPressureResponder {
     }
 
     public func picture(rendered texture: any MTLTexture, role: ColorRole = .working) throws(RenderingError) -> ImageTexture {
-        let alpha: metal_pixel_alpha = colorContract.alphaMode(for: role) == .premultiplied ? .premultiplied : .opaque
+        let alpha: shading_color_alpha = colorContract.alphaMode(for: role) == .premultiplied ? .premultiplied : .opaque
         return ImageTexture(texture, colorSpace: try colorContract.colorSpace(for: role), orientation: .downMirrored, alpha: alpha)
     }
 

@@ -77,9 +77,9 @@ extension ChartPage {
         let knots: [[field_knot]] = stated.map { channel in channel.scale?.knots(in: context) ?? [] }
         let firsts: [Int] = knots.map(\.count).reductions(0) { first, count in first + count }
         let channels = zip(stated, zip(firsts, knots)).map { channel, held in
-            let scale: value_scale = channel.scale?.scale ?? value_scale(from: 0, to: 1)
+            let scale: shading_value_scale = channel.scale?.scale ?? shading_value_scale(from: 0, to: 1)
             return chart_channel(
-                column: channel.column.measured(), ranks: metal_table_texture(handle: 0), scale: scale, first: UInt32(held.0), knots: UInt32(held.1.count), blend: channel.scale?.blend ?? .linear)
+                column: channel.column.measured(), ranks: shading_texture_table(handle: 0), scale: scale, first: UInt32(held.0), knots: UInt32(held.1.count), blend: channel.scale?.blend ?? .linear)
         }
         let rows = zip(states, channels.dropFirst(others.count).chunks(ofCount: 4)).map { state, answers in
             let (columns, across, up, first) = (state.columns, frame.across.origin, frame.up.origin, answers.startIndex)
@@ -98,7 +98,7 @@ extension ChartPage {
 extension ChartChannel {
     func reader(on renderer: Renderer) async throws(RenderingError) -> @Sendable (Int) -> Double {
         let number = try await column.reader(on: renderer)
-        let (knots, scale): ([field_knot], value_scale) = (scale?.knots(in: .idle) ?? [], scale?.scale ?? value_scale(from: 0, to: 1))
+        let (knots, scale): ([field_knot], shading_value_scale) = (scale?.knots(in: .idle) ?? [], scale?.scale ?? shading_value_scale(from: 0, to: 1))
         return { row in
             let value = number(row) ?? 0
             switch knots.count {

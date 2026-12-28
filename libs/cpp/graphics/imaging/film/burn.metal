@@ -38,7 +38,7 @@ struct Burnt_film {
 struct Burn_grid {
     float side;
 
-    static auto of(const Film_frame frame) -> Burn_grid {
+    static auto of(const imaging_film_frame frame) -> Burn_grid {
         constexpr float margin = 1.25F;
         return {margin * metal::max(frame.gauge.picture[0], frame.gauge.picture[1])};
     }
@@ -51,7 +51,7 @@ struct Burn_grid {
 
     auto holds(const float2 point) const -> bool { return metal::all(metal::abs(point) < 0.5F * side); }
 
-    auto pixels(const Film_frame frame) const -> float { return pitch() / frame.pixel; }
+    auto pixels(const imaging_film_frame frame) const -> float { return pitch() / frame.pixel; }
 };
 
 struct Burn_state {
@@ -95,25 +95,25 @@ struct Hole {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto field_of(const Imaging_film_burn_pass pass) -> uint {
+inline auto field_of(const imaging_film_burn_pass pass) -> uint {
     constexpr uint stream = 0x6275726EU;
     return branch(pass.frame.draws(stream), uint(pass.stopped));
 }
 
-inline auto creep_of(const Imaging_film_burn_pass pass) -> float2 { return metal::transpose(rotation(pass.frame.gauge.travel)) * float2(0.0F, pass.crawled); }
+inline auto creep_of(const imaging_film_burn_pass pass) -> float2 { return metal::transpose(rotation(pass.frame.gauge.travel)) * float2(0.0F, pass.crawled); }
 
 inline auto neutral_density(const float4 dye) -> float { return metal::dot(dye.xyz, float3(1.0F / 3.0F)) + dye.w; }
 
 // --- [CHEMISTRY]
 
-[[gnu::always_inline]] inline auto dyes_left(const Imaging_film_burn burn, const float cooked) -> float3 {
+[[gnu::always_inline]] inline auto dyes_left(const imaging_film_burn burn, const float cooked) -> float3 {
     constexpr float spent = 8.0F;
     const float3 failing = float3(burn.dyes.failing) / burn.lamp.soaking;
     const float3 dose = metal::exp(metal::min(cooked / burn.lamp.soaking - failing, spent)) - metal::exp(-failing);
     return metal::mix(float3(burn.dyes.residue), float3(1.0F), metal::exp2(-metal::max(dose, 0.0F)));
 }
 
-[[gnu::always_inline]] inline auto melted_share(const Imaging_film_burn burn, const float cooked) -> float {
+[[gnu::always_inline]] inline auto melted_share(const imaging_film_burn burn, const float cooked) -> float {
     return metal::smoothstep(burn.emulsion.melting, burn.emulsion.melting + burn.lamp.soaking, cooked);
 }
 
@@ -122,7 +122,7 @@ template <typename Show>
     return show(kept * float4(left * dye.xyz, dye.w)) * metal::exp10(-stain);
 }
 
-[[gnu::always_inline]] inline auto cooked_gelatin(const Imaging_film_burn burn, const Burnt_film before, const float cooked, const float heat, const float duration) -> float {
+[[gnu::always_inline]] inline auto cooked_gelatin(const imaging_film_burn burn, const Burnt_film before, const float cooked, const float heat, const float duration) -> float {
     constexpr float leaving = 0.75F;
     const auto running = [&](const float at) { return burn.emulsion.clearing * melted_share(burn, at); };
     const float2 limits(burn.dyes.cooking);
@@ -137,11 +137,11 @@ template <typename Show>
 // --- [HEAT]
 
 template <typename Show>
-[[gnu::always_inline]] inline auto heated(const Imaging_film_burn_pass pass, const uint2 cell, const Burn_state state, const Show show) -> Burnt_film {
+[[gnu::always_inline]] inline auto heated(const imaging_film_burn_pass pass, const uint2 cell, const Burn_state state, const Show show) -> Burnt_film {
     constexpr float coldest = 1e-6F;
     constexpr uint searched = 25U;
     constexpr float most = 40.0F;
-    const Imaging_film_burn burn = pass.burn;
+    const imaging_film_burn burn = pass.burn;
     const Burn_grid grid = Burn_grid::of(pass.frame);
     const float pitch = grid.pitch();
     const float2 place = shading::sample_position(cell);
@@ -204,7 +204,7 @@ template <typename Show>
 }
 
 template <typename Dyes>
-[[gnu::always_inline]] inline auto averaged_dyes(const Imaging_film_burn_pass pass, const uint2 cell, const Dyes dyes) -> float4 {
+[[gnu::always_inline]] inline auto averaged_dyes(const imaging_film_burn_pass pass, const uint2 cell, const Dyes dyes) -> float4 {
     constexpr uint most = 16U;
     const Burn_grid grid = Burn_grid::of(pass.frame);
     const float width = grid.pixels(pass.frame);
@@ -219,13 +219,13 @@ template <typename Dyes>
 // --- [BLISTERS]
 
 template <typename Cooked, typename Thick>
-[[gnu::always_inline]] inline auto blistered(const Imaging_film_burn burn, const uint field, const float2 at, const float2 rise, const float window, const Cooked cooked, const Thick thick)
+[[gnu::always_inline]] inline auto blistered(const imaging_film_burn burn, const uint field, const float2 at, const float2 rise, const float window, const Cooked cooked, const Thick thick)
     -> Blister_layer {
     constexpr uint scales = 3U;
     constexpr uint across = 4U;
     constexpr uint near = across * across;
     constexpr float widest = 1.5F;
-    const Imaging_film_burn_blisters blisters = burn.blisters;
+    const imaging_film_burn_blisters blisters = burn.blisters;
     const float melting = burn.emulsion.melting;
     const float level = cooked(at);
     const auto loosened = [&](const float felt) { return smootherstep(burn.emulsion.loosening, burn.emulsion.loosening + burn.lamp.soaking, felt); };
@@ -294,7 +294,7 @@ template <typename Cooked, typename Thick>
 // --- [OPENING]
 
 [[gnu::always_inline]] inline auto opened(
-    const Imaging_film_burn_support support, const uint field, const float2 at, const float smooth, const float window, const Burn_grid grid, const Burn_state state) -> Hole {
+    const imaging_film_burn_support support, const uint field, const float2 at, const float smooth, const float window, const Burn_grid grid, const Burn_state state) -> Hole {
     const auto torn = [&] {
         const int2 cell = int2(metal::floor(at / support.shards));
         const float2 pieces = fold(Steps<9U>(support.facets > 0.0F ? 9U : 0U), float2(0.0F, FLT_MIN), [&](const uint index, const float2 held) {
@@ -314,9 +314,9 @@ template <typename Cooked, typename Thick>
 // --- [PICTURE]
 
 template <typename Dyes, typename Show>
-[[gnu::always_inline]] inline auto burned(const Imaging_film_burn_pass pass, const float2 place, const Dyes dyes, const Burn_state state, const Show show) -> float4 {
+[[gnu::always_inline]] inline auto burned(const imaging_film_burn_pass pass, const float2 place, const Dyes dyes, const Burn_state state, const Show show) -> float4 {
     constexpr uint taps = 12U;
-    const Imaging_film_burn burn = pass.burn;
+    const imaging_film_burn burn = pass.burn;
     const Burn_grid grid = Burn_grid::of(pass.frame);
     const float pixel = pass.frame.pixel;
     const float2 at = metal::transpose(rotation(pass.frame.gauge.travel)) * pass.frame.after(pass.stopped, pass.frame.point(place)) - (pass.creeps != 0U ? float2(0.0F) : creep_of(pass));
@@ -397,7 +397,7 @@ template <typename Dyes, typename Show>
 
 // --- [DYES]
 
-inline auto dyes_of(const Imaging_film_burn_pass pass, const metal::texture2d<float, metal::access::sample> film) {
+inline auto dyes_of(const imaging_film_burn_pass pass, const metal::texture2d<float, metal::access::sample> film) {
     return [=](const float2 texel) {
         constexpr float darkest = 1e-4F;
         const float4 held = film.sample(edge_linear, texel);
@@ -405,7 +405,7 @@ inline auto dyes_of(const Imaging_film_burn_pass pass, const metal::texture2d<fl
     };
 }
 
-inline auto shown_by(const metal::texture2d<float, metal::access::read> table, const film_stage_code stage) {
+inline auto shown_by(const metal::texture2d<float, metal::access::read> table, const imaging_film_stage_kind stage) {
     return [=](const float4 dye) { return metal::is_null_texture(table) ? metal::exp10(-dye.xyz - dye.w) : Film_table{table}.transmitted(stage, dye); };
 }
 
@@ -417,11 +417,11 @@ inline auto shown_by(const metal::texture2d<float, metal::access::read> table, c
     metal::texture2d<float, metal::access::sample> before [[texture(1)]],
     metal::texture2d<float, metal::access::sample> dyes [[texture(2)]],
     metal::texture2d<float, metal::access::read> table [[texture(3)]],
-    constant Imaging_film_burn_pass& settings [[buffer(0)]]) {
+    constant imaging_film_burn_pass& settings [[buffer(0)]]) {
     const uint2 at = grid_position();
     const uint2 cell(at.x, at.y % uint(imaging_film_burn_cells));
     const bool holds_dyes = at.y >= uint(imaging_film_burn_cells);
-    const Imaging_film_burn_pass pass = settings;
+    const imaging_film_burn_pass pass = settings;
     const auto started = [&] { return holds_dyes ? averaged_dyes(pass, cell, dyes_of(pass, dyes)) : float4(0.0F, 0.0F, 0.0F, burn_unopened); };
     const auto advanced = [&] {
         const Burn_state state{before};
@@ -430,13 +430,13 @@ inline auto shown_by(const metal::texture2d<float, metal::access::read> table, c
     output.write(metal::is_null_texture(before) ? started() : advanced(), at);
 }
 
-[[kernel]] void imaging_film_burn(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_film_burn")]] [[kernel]] void film_burn(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> dyes [[texture(1)]],
     metal::texture2d<float, metal::access::read> table [[texture(2)]],
     metal::texture2d<float, metal::access::sample> state [[texture(3)]],
-    constant Imaging_film_burn_pass& settings [[buffer(0)]]) {
+    constant imaging_film_burn_pass& settings [[buffer(0)]]) {
     const uint2 at = grid_position();
-    const Imaging_film_burn_pass pass = settings;
+    const imaging_film_burn_pass pass = settings;
     const auto held = dyes_of(pass, dyes);
     const auto crept = [&](const float2 place) {
         constexpr float frame_line = 4.0F;

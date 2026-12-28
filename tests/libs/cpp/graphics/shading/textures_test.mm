@@ -30,12 +30,12 @@ using test::Tolerance;
 
 constexpr float nan = std::numeric_limits<float>::quiet_NaN();
 constexpr float inf = std::numeric_limits<float>::infinity();
-constexpr auto borders = magic_enum::enum_values<metal_wrap_mode_code>();
+constexpr auto borders = magic_enum::enum_values<shading_texture_wrap>();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Filter {
-    metal_sampling_code sampling;
+    shading_texture_filter sampling;
     int reach;
 };
 
@@ -45,27 +45,27 @@ auto weight(const Filter& filter, double apart) -> double {
     const double far = std::abs(apart);
     const double turn = std::numbers::pi * far;
     switch (filter.sampling) {
-    case metal_sampling_code_nearest:
+    case shading_texture_filter_nearest:
         return far < 0.5 ? 1 : 0;
-    case metal_sampling_code_linear:
+    case shading_texture_filter_linear:
         return std::max(1 - far, 0.0);
-    case metal_sampling_code_cubic:
+    case shading_texture_filter_cubic:
         return far < 1 ? (1.25 * far - 2.25) * far * far + 1 : far < 2 ? -0.75 * (((far - 5) * far + 8) * far - 4) : 0;
-    case metal_sampling_code_lanczos:
+    case shading_texture_filter_lanczos:
         return far == 0 ? 1 : far < filter.reach ? filter.reach * std::sin(turn) * std::sin(turn / filter.reach) / (turn * turn) : 0;
     }
 }
 
-auto wrapped(metal_wrap_mode_code wrap, int index, int size) -> std::optional<int> {
+auto wrapped(shading_texture_wrap wrap, int index, int size) -> std::optional<int> {
     const auto cycle = [index](int period) { return ((index % period) + period) % period; };
     switch (wrap) {
-    case metal_wrap_mode_code_black:
+    case shading_texture_wrap_black:
         return index >= 0 && index < size ? std::optional{index} : std::nullopt;
-    case metal_wrap_mode_code_clamp:
+    case shading_texture_wrap_clamp:
         return std::clamp(index, 0, size - 1);
-    case metal_wrap_mode_code_periodic:
+    case shading_texture_wrap_periodic:
         return cycle(size);
-    case metal_wrap_mode_code_mirror:
+    case shading_texture_wrap_mirror:
         return std::min(cycle(2 * size), 2 * size - 1 - cycle(2 * size));
     }
 }
@@ -84,7 +84,7 @@ auto filtered(std::span<const float> row, float place, const shading_sample_inpu
     return summed(held) / summed([](int) static { return 1.0; });
 }
 
-auto sampled_at(std::array<float, 2> point, metal_wrap_mode_code wrap, Filter filter) -> shading_sample_input {
+auto sampled_at(std::array<float, 2> point, shading_texture_wrap wrap, Filter filter) -> shading_sample_input {
     return {.point = {point[0], point[1]}, .sampling = filter.sampling, .wrap = wrap, .reach = filter.reach};
 }
 
@@ -98,7 +98,7 @@ TEST_CASE_METHOD(shading::Probes, "Linear, cubic and Lanczos reads weigh the tex
     const auto inputs = shading::crossed(sampled_at,
         std::array{std::array{2.35F, 1.7F}, std::array{-0.6F, 4.3F}, std::array{4.9F, -0.7F}, std::array{0.25F, 0.4F}},
         borders,
-        std::array{Filter{metal_sampling_code_linear, 1}, Filter{metal_sampling_code_cubic, 2}, Filter{metal_sampling_code_lanczos, 2}, Filter{metal_sampling_code_lanczos, 3}});
+        std::array{Filter{shading_texture_filter_linear, 1}, Filter{shading_texture_filter_cubic, 2}, Filter{shading_texture_filter_lanczos, 2}, Filter{shading_texture_filter_lanczos, 3}});
     const auto result = texture_probe<std::array<float, 4>, std::array{shading_sample_case_straight}>("sample_probe", inputs.size(), MTLSizeMake(across.size(), down.size(), 1), image, inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [&](const auto& row) {
         const auto& [item, actual] = row;
@@ -115,7 +115,7 @@ TEST_CASE_METHOD(shading::Probes, "Nearest sampling selects the texel of each bo
     constexpr std::array image{std::array<float, 4>{1, 0, 0, 1}, std::array<float, 4>{0, 1, 0, 1}, std::array<float, 4>{0, 0, 1, 1}};
     constexpr std::array lost{std::array{nan, 0.5F}, std::array{0.5F, inf}, std::array{-inf, 0.5F}};
     const auto places = std::views::iota(-8, 10) | std::views::transform([](int x) static { return std::array{float(x) + 0.5F, 0.5F}; });
-    const auto inputs = shading::crossed(sampled_at, std::views::concat(places, lost) | std::ranges::to<std::vector>(), borders, std::array{Filter{metal_sampling_code_nearest, 1}});
+    const auto inputs = shading::crossed(sampled_at, std::views::concat(places, lost) | std::ranges::to<std::vector>(), borders, std::array{Filter{shading_texture_filter_nearest, 1}});
     const auto result = texture_probe<std::array<float, 4>, std::array{shading_sample_case_straight}>("sample_probe", inputs.size(), MTLSizeMake(image.size(), 1, 1), image, inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [&](const auto& row) {
         const auto [input, pixel] = row;
@@ -181,8 +181,8 @@ TEST_CASE_METHOD(shading::Probes, "Signed-lobe reconstruction clears negative al
     constexpr std::array<float, 4> clear{};
     constexpr std::array<float, 4> opaque{0.25F, 0.5F, 0.75F, 1};
     constexpr std::array image{opaque, clear, clear, opaque, opaque, clear};
-    const auto inputs = shading::crossed([](Filter filter, float x) static { return sampled_at({x, 0.5F}, metal_wrap_mode_code_clamp, filter); },
-        std::array{Filter{metal_sampling_code_cubic, 2}, Filter{metal_sampling_code_lanczos, 3}},
+    const auto inputs = shading::crossed([](Filter filter, float x) static { return sampled_at({x, 0.5F}, shading_texture_wrap_clamp, filter); },
+        std::array{Filter{shading_texture_filter_cubic, 2}, Filter{shading_texture_filter_lanczos, 3}},
         std::array{2.0F, 4.0F});
     const auto result = texture_probe<std::array<float, 4>, magic_enum::enum_values<shading_sample_case>()>("sample_probe", inputs.size(), MTLSizeMake(image.size(), 1, 1), image, inputs);
     std::ranges::for_each(result.zip(inputs), [&](const auto& row) {

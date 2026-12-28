@@ -233,7 +233,7 @@ extension reconstruction_region {
 
 extension shading_camera_view {
     fileprivate init(_ worldToView: simd_float4x4, _ viewToClip: simd_float4x4, jitter: SIMD2<Float>) {
-        self = shading_camera_view_of(metal_packed_float4x4(rows: worldToView.columns), metal_packed_float4x4(rows: viewToClip.columns))
+        self = shading_camera_view_of(packed_float4x4(rows: worldToView.columns), packed_float4x4(rows: viewToClip.columns))
         self.jitter = jitter
     }
 }
@@ -245,7 +245,7 @@ extension reconstruction_frame {
         view: shading_camera_view = shading_camera_view(), motionScale: SIMD2<Float> = .one, content: reconstruction_region = reconstruction_region(), preExposure: Float = 1,
         mode: reconstruction_color_mode = .linear, motionIncludesJitter: Bool = false
     ) {
-        let vectors = motion_field(across: SIMD2(motionScale.x, 0), down: SIMD2(0, motionScale.y), span: -1, moment: 0, confident: 0, fit: .stretched)
+        let vectors = shading_motion_field(across: SIMD2(motionScale.x, 0), down: SIMD2(0, motionScale.y), span: -1, moment: 0, confident: 0, fit: .stretched)
         unsafe self.init(
             color: unretained(color), output: unretained(output), motion: motion.map(unretained), depth: depth.map(unretained), exposure: exposure?.texture.map(unretained),
             reactive: reactive.map(unretained), guides: guides, interval: interval, fence: Unmanaged.passUnretained(fence), view: view, vectors: vectors, content: content, pre_exposure: preExposure,
@@ -340,14 +340,14 @@ extension Pass {
 
 extension Camera { public static func jitter(sample: UInt32) -> SIMD2<Float> { reconstruction_jitter(sample) } }
 
-extension Object_motion {
+extension reconstruction_object_motion {
     public init(_ numbers: Range<UInt32>, previousFromCurrent transform: simd_float4x4, reactivity: Float = 0) {
         let columns = transform.columns
-        self.init(previous_from_current: metal_packed_float4x4(rows: (columns.0, columns.1, columns.2, columns.3)), first: numbers.lowerBound, count: UInt32(numbers.count), reactivity: reactivity)
+        self.init(previous_from_current: packed_float4x4(rows: (columns.0, columns.1, columns.2, columns.3)), first: numbers.lowerBound, count: UInt32(numbers.count), reactivity: reactivity)
     }
 }
 
-extension Frame_motion {
+extension reconstruction_frame_motion {
     public init(_ camera: Camera, after previous: Camera? = nil, covering target: any MTLTexture, jitter: SIMD2<Float> = .zero) throws(RenderingError) {
         try self.init(camera, after: previous, over: SIMD2(target.width, target.height), jitter: jitter)
     }
@@ -361,7 +361,7 @@ extension Frame_motion {
         self.init(current: try camera.view(width: size.x, height: size.y, jitter: jitter), previous: try earlier.view(width: size.x, height: size.y).camera, objects: 0)
     }
 
-    public func part(from origin: metal_grid_origin, size: SIMD2<Int>) -> Self {
+    public func part(from origin: shading_kernel_origin, size: SIMD2<Int>) -> Self {
         let (area, width, height) = (SIMD4(Float(origin.x), Float(origin.y), Float(size.x), Float(size.y)), UInt32(clamping: size.x), UInt32(clamping: size.y))
         let earlier = shading_camera_view(camera: previous, depth: current.depth, jitter: .zero)
         return Self(current: shading_camera_part(current, area, width, height), previous: shading_camera_part(earlier, area, width, height).camera, objects: objects)
@@ -371,29 +371,29 @@ extension Frame_motion {
 // --- [UPSCALING]
 
 extension TemporalUpscaler {
-    public func passes(_ frame: Frame, from camera: Camera, after previous: Camera? = nil, identifiers: (any MTLTexture)? = nil, moved objects: [Object_motion] = []) throws(RenderingError) -> [Pass] {
+    public func passes(_ frame: Frame, from camera: Camera, after previous: Camera? = nil, identifiers: (any MTLTexture)? = nil, moved objects: [reconstruction_object_motion] = []) throws(RenderingError) -> [Pass] {
         let (isReversed, isWhole) = (camera.order == .reversed, frame.motionScale == .one)
         try RenderingError.require(!frame.motionIncludesJitter && isWhole && frame.depthReversed == isReversed, .parameters)
-        let view = try Frame_motion(camera, after: previous, covering: frame.motion, jitter: frame.jitter)
-        let results: [history_role: (any MTLTexture)?] = [.motion: frame.motion, .reactive: frame.reactiveMask]
-        let moved = Frame_history.live.plan(seeing: view, reading: [.depth: frame.depth, .identifiers: identifiers], moved: objects, writing: results.compactMapValues(\.self))
+        let view = try reconstruction_frame_motion(camera, after: previous, covering: frame.motion, jitter: frame.jitter)
+        let results: [reconstruction_history_role: (any MTLTexture)?] = [.motion: frame.motion, .reactive: frame.reactiveMask]
+        let moved = reconstruction_frame_history.live.plan(seeing: view, reading: [.depth: frame.depth, .identifiers: identifiers], moved: objects, writing: results.compactMapValues(\.self))
         return [.plan(moved), .upscale(frame, using: self)]
     }
 }
 
 // --- [GATHERING]
 
-extension Frame_history {
+extension reconstruction_frame_history {
     public func plan(
-        seeing view: Frame_motion, reading pictures: [history_role: (any MTLTexture)?], moved objects: [Object_motion] = [], writing results: [history_role: any MTLTexture] = [:],
-        making made: Set<history_role> = [], seconds: Float? = nil, following stream: Pass.Plan.Stream? = nil
+        seeing view: reconstruction_frame_motion, reading pictures: [reconstruction_history_role: (any MTLTexture)?], moved objects: [reconstruction_object_motion] = [], writing results: [reconstruction_history_role: any MTLTexture] = [:],
+        making made: Set<reconstruction_history_role> = [], seconds: Float? = nil, following stream: Pass.Plan.Stream? = nil
     ) -> Pass.Plan {
         let rows = objects.sorted { first, second in first.first < second.first }
-        let moved: [history_role: Pass.Plan.Resource?] = rows.isEmpty ? [:] : [.objects: .array(rows)]
+        let moved: [reconstruction_history_role: Pass.Plan.Resource?] = rows.isEmpty ? [:] : [.objects: .array(rows)]
         let reading = pictures.mapValues { picture in picture.map { texture in Pass.Plan.Resource.texture(texture) } }.merging(moved) { _, rows in rows }
         var frame = self
         frame.accumulation.interval = seconds ?? accumulation.interval
-        frame.view = Frame_motion(current: view.current, previous: view.previous, objects: UInt32(clamping: rows.count))
+        frame.view = reconstruction_frame_motion(current: view.current, previous: view.previous, objects: UInt32(clamping: rows.count))
         return Pass.Plan(unsafe reconstruction_history_plan, frame, reading: reading, writing: results.mapValues { texture in .texture(texture) }, making: made, stream: stream, library: .imaging)
     }
 }

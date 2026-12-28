@@ -8,14 +8,14 @@ public import ViewportLayout
 // --- [ROWS] ----------------------------------------------------------------------------
 
 extension viewport_mark {
-    public init(_ family: hatch_family, ink: SIMD4<Float>, on material: UInt32 = viewport_every_surface, cut plane: UInt32 = viewport_every_surface) {
+    public init(_ family: shading_hatch_family, ink: SIMD4<Float>, on material: UInt32 = viewport_every_surface, cut plane: UInt32 = viewport_every_surface) {
         self.init(family: family, ink: ink, material: material, cut: plane)
     }
 
     public static func hatch(
         angle: Angle = .radians(0.5), wander: Float = 0.2, width: Float = 0.86, crossingFrom onset: Float = 0.2, over softness: Float = 0.2, ink: SIMD4<Float> = SIMD4(0.1, 0.1, 0.12, 1)
     ) -> [Self] {
-        let first = hatch_family.lines.with { family in (family.angle, family.wander, family.marks.width) = (Float(angle.radians), wander, width) }
+        let first = shading_hatch_family.lines.with { family in (family.angle, family.wander, family.marks.width) = (Float(angle.radians), wander, width) }
         let second = first.with { family in (family.angle, family.marks.onset, family.marks.full) = (first.angle + .pi / 2, onset, onset + softness) }
         return [Self(first, ink: ink), Self(second, ink: ink)]
     }

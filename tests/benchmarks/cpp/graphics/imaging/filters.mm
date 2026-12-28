@@ -79,7 +79,7 @@ auto smeared(const benchmark::State& state, bool turns, float dispersion) -> Wor
                             .softness = 16.0F,
                             .dispersion = dispersion,
                             .edge = imaging_blur_edge_clamp},
-                    .motion = motion_field_displacement(1.0F),
+                    .motion = shading_motion_field_displacement(1.0F),
                     .frame = retina
                 }},
         .given = std::move(given),
@@ -112,8 +112,8 @@ auto correlated(const benchmark::State& state, bool parts) -> Work {
         .weight_count = bank->weights.size(),
         .joining = imaging_correlation_joining_sum,
         .gain = 1.0F,
-        .across = metal_wrap_mode_code_clamp,
-        .down = metal_wrap_mode_code_clamp
+        .across = shading_texture_wrap_clamp,
+        .down = shading_texture_wrap_clamp
     };
     return {
         .plan = {imaging_correlation_plan, std::shared_ptr<const imaging_correlation>{bank, &bank->correlation}},
@@ -156,11 +156,11 @@ auto outlined(const benchmark::State&) -> Work {
 }
 
 auto toned(const benchmark::State&) -> Work {
-    static constexpr Detail_gain detail{.width = 0.01F, .gain = 0.4F};
+    static constexpr imaging_detail_gain detail{.width = 0.01F, .gain = 0.4F};
     return {
         .plan =
             {imaging_local_tone_plan,
-                Tone_by_area{
+                imaging_tone_by_area{
                     .tone =
                         {.light = {.rgb = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
                             .pivot = std::log2(0.18F),
@@ -176,8 +176,8 @@ auto toned(const benchmark::State&) -> Work {
                     .gain_count = 1U,
                     .area = 0.12F
                 }},
-        .given = {{.role = local_tone_role_scene, .content = evenly(paint)}},
-        .wanted = local_tone_role_picture,
+        .given = {{.role = imaging_local_tone_role_scene, .content = evenly(paint)}},
+        .wanted = imaging_local_tone_role_picture,
         .expected = [](std::span<const Texel> texels) static { return float{texels.front().lanes[1]} > 0.0F && unchanged(texels.front())(texels); }
     };
 }

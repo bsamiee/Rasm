@@ -58,9 +58,9 @@ typedef struct material_exchange_tint {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline material_exchange_tint material_exchange_tinted(const material_exchange_share share, const float pigment, const float scattered, const float clear, const float metal, const float coat) {
-    const float matte = surface_body_reflect(pigment, scattered, share.subsurface, share.passed);
+    const float matte = shading_surface_body_reflect(pigment, scattered, share.subsurface, share.passed);
     const float body = matte + (clear - matte) * share.transmission;
-    const float veil = surface_coat_veil(body + (metal - body) * share.metalness, coat, share.coat, share.darkening, share.trapped);
+    const float veil = shading_surface_coat_veil(body + (metal - body) * share.metalness, coat, share.coat, share.darkening, share.trapped);
     const material_exchange_tint tint = {matte * veil, body * veil, metal * veil, veil};
     return tint;
 }
@@ -78,17 +78,17 @@ static inline material_highlight material_exchange_stated(const float roughness,
     return stated;
 }
 
-static inline material_highlight material_exchange_highlight(const metal_surface_properties surface) {
+static inline material_highlight material_exchange_highlight(const shading_surface_properties surface) {
     const float faced = (surface.haze.x + surface.haze.y + surface.haze.z) / 3.0F * surface.haze.w * (1.0F - surface.haze_within);
     return material_highlight_joined(material_exchange_stated(surface.roughness, surface.anisotropy), material_exchange_stated(surface.haze_roughness, surface.haze_anisotropy), faced);
 }
 
 MEANING("Share of its color a body sends back with the haze from inside it, 1 where that haze is white or absent. Light that passes through takes none of it") static inline packed_float3
-material_exchange_returned(const metal_surface_properties surface) {
+material_exchange_returned(const shading_surface_properties surface) {
     const packed_float4 white = {1.0F, 1.0F, 1.0F, 1.0F};
     const packed_float4 none = {0.0F, 0.0F, 0.0F, 0.0F};
     const packed_float4 haze = {surface.haze.x, surface.haze.y, surface.haze.z, surface.haze.w};
-    return surface_color(white, none, 0.0F, haze, surface.haze_within);
+    return shading_surface_color(white, none, 0.0F, haze, surface.haze_within);
 }
 
 MEANING("Optical depth of the share of a body that turns light aside or absorbs it, where the whole of it leaves light the color passed") static inline float material_exchange_density(
@@ -98,7 +98,7 @@ MEANING("Optical depth of the share of a body that turns light aside or absorbs 
 }
 
 MEANING("Share of the light that crosses a clear body on its way straight on, 1 where nothing turns it aside or no thickness is known") static inline float material_exchange_straight(
-    const metal_surface_properties surface) {
+    const shading_surface_properties surface) {
     const float turned = (material_exchange_density(surface.transmission.x, surface.scattering.x) + material_exchange_density(surface.transmission.y, surface.scattering.y)
                              + material_exchange_density(surface.transmission.z, surface.scattering.z))
                          / 3.0F;
@@ -109,16 +109,16 @@ MEANING("Share of the light that crosses a clear body on its way straight on, 1 
 MEANING("Surface as a file holds it that knows one body, one metal, one highlight and one coat, as glTF and USD Preview Surface do. Light a clear body turns aside is that of the body, as such a file "
         "scatters none") static inline material_exchange
 material_exchanged(const material_texel texel) {
-    const metal_surface_properties surface = texel.surface;
+    const shading_surface_properties surface = texel.surface;
     const packed_float3 returned = material_exchange_returned(surface);
     const material_exchange_share share = {
         .metalness = surface.conductor.w,
         .transmission = surface.transmission.w * material_exchange_straight(surface),
         .subsurface = surface.subsurface.w,
-        .passed = surface_sheet_pass(surface.thin_wall, surface.subsurface.w, surface.subsurface_radius.w),
+        .passed = shading_surface_sheet_pass(surface.thin_wall, surface.subsurface.w, surface.subsurface_radius.w),
         .coat = surface.coat.w,
         .darkening = surface.coat_darkening,
-        .trapped = surface_coat_trap(surface.coat_ior),
+        .trapped = shading_surface_coat_trap(surface.coat_ior),
     };
     const float deep = surface.transmission_depth > 0.0F && surface.thin_wall < 1.0F ? 1.0F : 0.0F;
     const float weight = surface.base.w;
@@ -128,10 +128,10 @@ material_exchanged(const material_texel texel) {
         share, surface.base.y * weight * returned.y, surface.subsurface.y * returned.y, __builtin_fmaxf(surface.transmission.y, deep), surface.conductor.y * surface.conductor_weight, surface.coat.y);
     const material_exchange_tint blue = material_exchange_tinted(
         share, surface.base.z * weight * returned.z, surface.subsurface.z * returned.z, __builtin_fmaxf(surface.transmission.z, deep), surface.conductor.z * surface.conductor_weight, surface.coat.z);
-    const float facing = surface.specular.w * surface_index_reflect(surface_index_cover(surface.ior, share.coat, surface.coat_ior));
-    const float coat_roughness = surface_roughness_spread(surface.coat_roughness, texel.coat_slope_variance, 0.0F, 0.0F);
+    const float facing = surface.specular.w * shading_surface_index_reflect(shading_surface_index_cover(surface.ior, share.coat, surface.coat_ior));
+    const float coat_roughness = shading_surface_roughness_spread(surface.coat_roughness, texel.coat_slope_variance, 0.0F, 0.0F);
     const material_highlight highlight = material_exchange_highlight(surface);
-    const float roughness = surface_roughness_spread(highlight.roughness, texel.slope_variance, share.coat, coat_roughness);
+    const float roughness = shading_surface_roughness_spread(highlight.roughness, texel.slope_variance, share.coat, coat_roughness);
     const float own = highlight.roughness * highlight.roughness * (highlight.roughness * highlight.roughness);
     const packed_float2 moment = {highlight.moment.x * own + texel.slope_covariance.x, highlight.moment.y * own + texel.slope_covariance.y};
     const packed_float3 filter = {1.0F - share.coat + share.coat * surface.coat.x, 1.0F - share.coat + share.coat * surface.coat.y, 1.0F - share.coat + share.coat * surface.coat.z};
@@ -155,7 +155,7 @@ material_exchanged(const material_texel texel) {
         .passing = {surface.subsurface.x * filter.x, surface.subsurface.y * filter.y, surface.subsurface.z * filter.z},
         .passed = share.passed,
         .sheen = {surface.fuzz.x * surface.fuzz.w, surface.fuzz.y * surface.fuzz.w, surface.fuzz.z * surface.fuzz.w},
-        .sheen_roughness = surface_fuzz_sheen(surface.fuzz_roughness),
+        .sheen_roughness = shading_surface_fuzz_sheen(surface.fuzz_roughness),
         .emission = {surface.emission.x * surface.emission.w * filter.x, surface.emission.y * surface.emission.w * filter.y, surface.emission.z * surface.emission.w * filter.z},
         .visibility = texel.visibility,
         .stretch = material_exchange_leaning(moment, roughness * roughness * (roughness * roughness)),
@@ -178,7 +178,7 @@ material_exchanged(const material_texel texel) {
 
 MEANING("Surface as a set of pictures holds it that has none for some of its layers. Its color, its one highlight and its slope take in the light of the taken surface, which leaves out each layer "
         "with a picture of its own. The coat's highlight and slope count by its share of what the surface reflects head on. Joined takes the haze into that highlight too") static inline material_texel
-material_layers_taken(const material_texel texel, const metal_surface_properties taken, const bool joined) {
+material_layers_taken(const material_texel texel, const shading_surface_properties taken, const bool joined) {
     material_texel alone = texel;
     alone.surface = taken;
     const material_exchange seen = material_exchanged(alone);
@@ -187,7 +187,7 @@ material_layers_taken(const material_texel texel, const metal_surface_properties
         seen.reflectance.y + (seen.metal.y - seen.reflectance.y) * seen.metalness,
         seen.reflectance.z + (seen.metal.z - seen.reflectance.z) * seen.metalness,
     };
-    const float over = taken.coat.w * surface_index_reflect(taken.coat_ior);
+    const float over = taken.coat.w * shading_surface_index_reflect(taken.coat_ior);
     const float under = __builtin_fmaxf(faced.x, __builtin_fmaxf(faced.y, faced.z));
     const float share = over > 0.0F ? over / (over + under) : 0.0F;
     const material_highlight core = material_exchange_stated(taken.roughness, taken.anisotropy);
@@ -222,7 +222,7 @@ material_layers_taken(const material_texel texel, const metal_surface_properties
 MEANING("Surface in the terms of OpenPBR, which knows no relief a texel hides, no coat that pools, no light scattered more than once and no flash inside a body. Split keeps metal and body apart for "
         "a texel that holds both, and otherwise one color stands for the two. The haze on the face stays a highlight of its own") static inline material_texel
 material_open_pbr(const material_texel texel, const bool split) {
-    const metal_surface_properties surface = texel.surface;
+    const shading_surface_properties surface = texel.surface;
     const packed_float3 returned = material_exchange_returned(surface);
     const material_highlight core = material_highlight_resolved(material_exchange_stated(surface.roughness, surface.anisotropy), texel.slope_variance, texel.slope_covariance);
     const material_highlight haze = material_highlight_resolved(material_exchange_stated(surface.haze_roughness, surface.haze_anisotropy), texel.slope_variance, texel.slope_covariance);

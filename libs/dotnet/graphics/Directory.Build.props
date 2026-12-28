@@ -38,32 +38,32 @@
         <RecordHeader Include="$(NativeSources)effects/layers/indirect_light.h" Namespace="Rasm.Imaging.Filters" />
         <RecordHeader Include="$(NativeSources)effects/transitions/scene.h;$(NativeSources)shading/fields/star_crack.h;$(NativeSources)shading/textures.h" Namespace="Rasm.Imaging.Transitions" />
         <RecordType Include="Rasm.Imaging.Color.ColorEncoding" Declaration="shading_color_encoding" />
-        <RecordType Include="Rasm.Imaging.Color.Gamut" Declaration="metal_working_gamut" />
+        <RecordType Include="Rasm.Imaging.Color.Gamut" Declaration="shading_color_gamut" />
         <RecordType Include="Rasm.Imaging.Color.Transfer" Declaration="shading_transfer" Looks="true" />
-        <RecordType Include="Rasm.Imaging.Color.Grading.ColorMatch" Declaration="Color_match" />
-        <RecordType Include="Rasm.Imaging.Color.LogCurve" Declaration="Log_curve_parameters" />
-        <RecordType Include="Rasm.Metal.Pipelines.Tone_curve_parameters" Declaration="Tone_curve_parameters" />
-        <RecordType Include="Rasm.Metal.Pipelines.Tone_curve_rational_parameters" Declaration="Tone_curve_rational_parameters" Looks="true" />
-        <RecordType Include="Wacton.Unicolour.DynamicRange" Declaration="Dynamic_range_parameters" />
+        <RecordType Include="Rasm.Imaging.Color.Grading.ColorMatch" Declaration="imaging_color_match" />
+        <RecordType Include="Rasm.Imaging.Color.LogCurve" Declaration="shading_log_curve" />
+        <RecordType Include="Rasm.Metal.Pipelines.imaging_tone_curve" Declaration="imaging_tone_curve" />
+        <RecordType Include="Rasm.Metal.Pipelines.imaging_tone_curve_rational" Declaration="imaging_tone_curve_rational" Looks="true" />
+        <RecordType Include="Wacton.Unicolour.DynamicRange" Declaration="shading_dynamic_range" />
         <RecordType Include="Rasm.Imaging.Patterns.FieldPlacement" Declaration="field_placement" />
         <RecordType Include="Rasm.Imaging.Patterns.NoiseSource" Declaration="field_noise" />
         <RecordType Include="Rasm.Imaging.Skies.Aurora" Declaration="effect_aurora" />
-        <RecordName Include="Rasm.Imaging.Analysis.LampShape" Declaration="metal_light_shape" />
-        <RecordName Include="Rasm.Imaging.Analysis.LightingSetup" Declaration="light_rig" />
-        <RecordName Include="Rasm.Imaging.Analysis.FlowSettings" Declaration="Imaging_flow" />
+        <RecordName Include="Rasm.Imaging.Analysis.LampShape" Declaration="shading_light_shape" />
+        <RecordName Include="Rasm.Imaging.Analysis.LightingSetup" Declaration="shading_light_rig" />
+        <RecordName Include="Rasm.Imaging.Analysis.FlowSettings" Declaration="imaging_flow" />
         <RecordName Include="Rasm.Imaging.Skies.DropsStroke" Declaration="effect_drops_stroke" />
         <RecordName Include="Rasm.Imaging.Video.CodedVideo" Declaration="imaging_codec_stream" />
-        <RecordEnumeration Include="Rasm.Imaging.Painting.HatchRelief" Declaration="Hatch_relief" />
+        <RecordEnumeration Include="Rasm.Imaging.Painting.HatchRelief" Declaration="imaging_hatch_relief" />
         <RecordEnumeration Include="Rasm.Imaging.Patterns.FieldLane" Declaration="field_lane" />
         <RecordEnumeration Include="Rasm.Imaging.Patterns.FieldReach" Declaration="field_reach" />
-        <RecordEnumeration Include="Rasm.Imaging.Patterns.NoiseMaskDomain" Declaration="Noise_mask_domain_code" />
+        <RecordEnumeration Include="Rasm.Imaging.Patterns.NoiseMaskDomain" Declaration="imaging_noise_mask_domain" />
         <RecordEnumeration Include="Rasm.Imaging.Pixels.PictureEdge" Declaration="imaging_poisson_edge" />
         <RecordEnumeration Include="Rasm.Imaging.Pixels.PixelMeasure" Declaration="imaging_measure" />
-        <RecordEnumeration Include="Rasm.Imaging.Pixels.Sampling" Declaration="metal_sampling_code" />
-        <RecordEnumeration Include="Rasm.Imaging.Pixels.TextureScalar" Declaration="texture_scalar" />
-        <RecordEnumeration Include="Rasm.Imaging.Pixels.WrapMode" Declaration="metal_wrap_mode_code" />
-        <RecordEnumeration Include="Rasm.Imaging.Warping.PolarUnrolling" Declaration="warp_unrolling" />
-        <RecordEnumeration Include="Rasm.Imaging.Warping.WarpSides" Declaration="warp_sides" />
+        <RecordEnumeration Include="Rasm.Imaging.Pixels.Sampling" Declaration="shading_texture_filter" />
+        <RecordEnumeration Include="Rasm.Imaging.Pixels.TextureScalar" Declaration="shading_texture_scalar" />
+        <RecordEnumeration Include="Rasm.Imaging.Pixels.WrapMode" Declaration="shading_texture_wrap" />
+        <RecordEnumeration Include="Rasm.Imaging.Warping.PolarUnrolling" Declaration="imaging_warp_unrolling" />
+        <RecordEnumeration Include="Rasm.Imaging.Warping.WarpSides" Declaration="imaging_warp_sides" />
         <RecordEnumeration Include="Rasm.Imaging.VectorCap" Declaration="vector_cap" />
         <RecordEnumeration Include="Rasm.Imaging.VectorFillRule" Declaration="vector_fill_rule" />
         <RecordEnumeration Include="Rasm.Imaging.VectorJoin" Declaration="vector_join" />

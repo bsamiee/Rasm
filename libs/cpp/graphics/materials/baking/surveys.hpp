@@ -90,9 +90,9 @@ struct Relief_forming {
 // --- [REQUESTS]
 
 struct Relief_requests {
-    Relief_sky_view search{};
+    imaging_relief_sky_view search{};
     bool opens{};
-    std::optional<Relief_erosion> weathering{};
+    std::optional<imaging_relief_erosion> weathering{};
     std::optional<material_wash> wash{};
     std::optional<material_grouping> grouping{};
     float finest{};
@@ -194,9 +194,9 @@ struct Surveys {
 
     auto requests_of(const Relief_survey& survey) const -> Relief_requests;
 
-    auto search_of(Relief_sky_view stated) const -> Relief_sky_view;
+    auto search_of(imaging_relief_sky_view stated) const -> imaging_relief_sky_view;
 
-    auto search_of(const Relief_requests& requests, const Relief_field& field) const -> Relief_sky_view;
+    auto search_of(const Relief_requests& requests, const Relief_field& field) const -> imaging_relief_sky_view;
 
     auto crosses(const Relief_survey& survey) const -> bool {
         const auto requests = requests_of(survey);

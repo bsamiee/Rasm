@@ -268,7 +268,7 @@ struct Follicle_relief {
     const Dual<2> open = max(creased, hairs.openness * mouths) * clear;
     const Dual<2> sunk = hairs.sunk * mouths + (bent.depth + cells.depth) * (1.0F - hairs.raised);
     const auto surface =
-        with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(body.surface(held.surface), metal::mix(body.roughness, 1.0F, matting * open.value), diffuse_roughness);
+        with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(body.surface(held.surface), metal::mix(body.roughness, 1.0F, matting * open.value), diffuse_roughness);
     const Surface_state grown =
         held.raised((hairs.height - sunk - vessels.depth) * clear + healed.height)
             .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::wear, &Surface_state::edge, &Surface_state::local_visibility>(surface,
@@ -286,7 +286,7 @@ struct Follicle_relief {
     const float kept = 1.0F - sanding;
     const Surface_state napped = nap(
         held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::pores, &Surface_state::wear>(held.height * kept, held.coat * kept, mix(held.pores, 1.0F, sanding), held.wear * kept));
-    const Surface_state sleek = napped.with<&Surface_state::surface>(with<&metal_surface_properties::fuzz>(napped.surface, napped.surface.fuzz * float4(float3(sheen), 1.0F)));
+    const Surface_state sleek = napped.with<&Surface_state::surface>(with<&shading_surface_properties::fuzz>(napped.surface, napped.surface.fuzz * float4(float3(sheen), 1.0F)));
     const Nap_ground ground{held.stock};
     const auto raised = [&] {
         constexpr float returning = 1.0F;

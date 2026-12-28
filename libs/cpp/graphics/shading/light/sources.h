@@ -18,60 +18,60 @@ extern "C" {
 #endif
 
 #ifdef __METAL_VERSION__
-typedef metal::texture2d<float, metal::access::sample> metal_filtered_texture;
+typedef metal::texture2d<float, metal::access::sample> shading_texture_picture;
 #else
-typedef struct metal_filtered_texture {
+typedef struct shading_texture_picture {
     uint64_t handle;
-} metal_filtered_texture;
+} shading_texture_picture;
 #endif
 
-enum { metal_most_lamps = 256, light_most_masks = 8 };
+enum { shading_most_lamps = 256, shading_light_most_masks = 8 };
 
-typedef enum metal_light_shape : uint32_t { metal_light_shape_rectangle, metal_light_shape_ellipse, metal_light_shape_sphere, metal_light_shape_tube, metal_light_shape_distant } metal_light_shape;
+typedef enum shading_light_shape : uint32_t { shading_light_shape_rectangle, shading_light_shape_ellipse, shading_light_shape_sphere, shading_light_shape_tube, shading_light_shape_distant } shading_light_shape;
 
-typedef struct SUBJECT(light) light_mask {
-    metal_filtered_texture picture
+typedef struct SUBJECT(light) shading_light_mask {
+    shading_texture_picture picture
         MEANING("Light each part lets pass, in color, as a window, a blind or leaves. Its rim goes on outside. Null for a dark card, which passes nothing inside its rim and hides nothing outside");
     packed_float3 center PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Where the middle of the picture stands, in meters");
     uint32_t repeats MEANING("1 to repeat the picture over the whole plane in place of its rim");
     packed_float3 across PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Half its width in meters. Its direction is the right of the picture");
     packed_float3 up PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Half its height in meters");
-} light_mask;
+} shading_light_mask;
 
-typedef struct SUBJECT(light) metal_light {
-    metal_filtered_texture picture MEANING("Emission across the face a point sees, which multiplies the radiance. Null for an even one");
-    metal_filtered_texture profile MEANING("Intensity of a luminaire over its largest, the angle off the axis across from 0 to 180 degrees and the turn about it down. Null for the beam focus states");
-    DEVICE_POINTER(light_mask) masks MEANING("Address of the first mask before it. All of them hide the same lamp, so a bar behind a leaf hides nothing twice");
-    metal_light_shape shape;
+typedef struct SUBJECT(light) shading_light {
+    shading_texture_picture picture MEANING("Emission across the face a point sees, which multiplies the radiance. Null for an even one");
+    shading_texture_picture profile MEANING("Intensity of a luminaire over its largest, the angle off the axis across from 0 to 180 degrees and the turn about it down. Null for the beam focus states");
+    DEVICE_POINTER(shading_light_mask) masks MEANING("Address of the first mask before it. All of them hide the same lamp, so a bar behind a leaf hides nothing twice");
+    shading_light_shape shape;
     float focus PARAMETER(parameter_unit_one, 0.0F, 1024.0F, "Power of the cosine off the axis of a face. 0 shines evenly, as a softbox does") USUAL(0.0F, 16.0F);
     packed_float3 center PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Position in meters. Direction toward a distant light");
     float angular_radius PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Half the angle a distant light covers. 0.00465 for the sun") USUAL(0.0F, 0.1F);
     packed_float3 across PARAMETER(
         parameter_unit_meter, -INFINITY, INFINITY, "Half the width of a face in meters, half the length of a tube, or the radius of a sphere. Its direction is the right of the picture");
-    uint32_t mask_count PARAMETER(parameter_unit_one, 0U, light_most_masks, "Masks before it, which lie in a row");
+    uint32_t mask_count PARAMETER(parameter_unit_one, 0U, shading_light_most_masks, "Masks before it, which lie in a row");
     packed_float3 up PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Half the height of a face in meters, or the radius of a tube. A face shines along across × up");
     float edge PARAMETER(
         parameter_unit_one, -1.0F, 0.5F, "Light at the rim over that in the middle, less 1, at the same power. 0 shines evenly, -0.6 as a softbox fades toward its rim, 0.3 as tubes around a frame");
     packed_float3 radiance PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Light each point of the source sends into each direction");
-    uint32_t emitter ENTRY("emitters", "Place of its spectrum in the list of lamp_source that follows the lamps, counted from 1. 0 for a lamp known by its color alone");
+    uint32_t emitter ENTRY("emitters", "Place of its spectrum in the list of shading_lamp_source that follows the lamps, counted from 1. 0 for a lamp known by its color alone");
     float fade PARAMETER(parameter_unit_one, -1.0F, 1.0F, "How much the light rises toward the end across points to and falls toward the other, as a share of its mean, at the same power");
     float beam PARAMETER(
         parameter_unit_radian, 0.0F, 6.2831853F, "Whole angle of the cone a rectangle or an ellipse shines within, about its axis. 0 for none, as a sphere, a tube and a distant light have")
         USUAL(0.1745329F, 3.1415927F);
     float blend PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the cone, inward from its rim, over which its light fades out. The light on the axis stays");
     uint32_t reserved;
-} metal_light;
+} shading_light;
 
-typedef struct SUBJECT(light) metal_environment {
-    metal_filtered_texture radiance MEANING("Equal-area octahedral map with every level, the weight each texel is sampled by in alpha");
-    metal_filtered_texture filtered
+typedef struct SUBJECT(light) shading_light_environment {
+    shading_texture_picture radiance MEANING("Equal-area octahedral map with every level, the weight each texel is sampled by in alpha");
+    shading_texture_picture filtered
         MEANING("The same map seen by rougher mirrors on each level, and by a diffuse surface on the last. Its outer texels lie on the rim of the map, so the rim closes without a seam");
-    metal_packed_quaternion turn MEANING("Rotation from the scene to the map");
+    packed_quaternion turn MEANING("Rotation from the scene to the map");
     packed_float3 gain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the radiance of the map") USUAL(0.0F, 4.0F);
     uint32_t reserved;
-} metal_environment;
+} shading_light_environment;
 
-typedef struct SUBJECT(light) metal_studio {
+typedef struct SUBJECT(light) shading_light_studio {
     packed_float3 sky PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Radiance from above");
     float ground PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sky that comes from below");
     packed_float3 horizon PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Radiance of a glow along the horizon");
@@ -85,18 +85,18 @@ typedef struct SUBJECT(light) metal_studio {
         100.0F,
         "Radiance of the sky at the horizon over that overhead. At a height g it is h + (1 - h) exp(0.54 (1 - 1 / sin g)), and the ground lies even below. 0 for a room, whose sky fades into its "
         "ground") USUAL(0.0F, 4.0F);
-} metal_studio;
+} shading_light_studio;
 
-static_assert(sizeof(metal_studio) == 60U && alignof(metal_studio) == 4U);
-static_assert(sizeof(metal_filtered_texture) == 8U && alignof(metal_filtered_texture) == 8U);
-static_assert(sizeof(light_mask) == 48U && alignof(light_mask) == 8U && __builtin_offsetof(light_mask, across) == 24U);
-static_assert(sizeof(metal_light) == 112U && alignof(metal_light) == 8U);
-static_assert(__builtin_offsetof(metal_light, center) == 32U && __builtin_offsetof(metal_light, radiance) == 80U);
-static_assert(sizeof(metal_environment) == 48U && __builtin_offsetof(metal_environment, gain) == 32U);
+static_assert(sizeof(shading_light_studio) == 60U && alignof(shading_light_studio) == 4U);
+static_assert(sizeof(shading_texture_picture) == 8U && alignof(shading_texture_picture) == 8U);
+static_assert(sizeof(shading_light_mask) == 48U && alignof(shading_light_mask) == 8U && __builtin_offsetof(shading_light_mask, across) == 24U);
+static_assert(sizeof(shading_light) == 112U && alignof(shading_light) == 8U);
+static_assert(__builtin_offsetof(shading_light, center) == 32U && __builtin_offsetof(shading_light, radiance) == 80U);
+static_assert(sizeof(shading_light_environment) == 48U && __builtin_offsetof(shading_light_environment, gain) == 32U);
 
 // --- [PRESETS]
 
-PRESET metal_studio metal_studio_photographic = {
+PRESET shading_light_studio shading_light_studio_photographic = {
     .sky = {0.39F, 0.47F, 0.59F},
     .ground = 0.25F,
     .horizon = {0.56F, 0.42F, 0.3F},
@@ -112,19 +112,19 @@ PRESET metal_studio metal_studio_photographic = {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Lamp by the light that falls on a surface facing it: a distant one of half that angle, else a ball of that radius, a meter from the surface. None is smaller than the sun, as a point has no "
-        "radiance") static inline metal_light
-metal_light_facing(const metal_light_shape shape, const packed_float3 center, const float size, const packed_float3 irradiance) {
+        "radiance") static inline shading_light
+shading_light_facing(const shading_light_shape shape, const packed_float3 center, const float size, const packed_float3 irradiance) {
     const float smallest = 0.00465F;
     const float widest = 1.5F;
-    const bool distant = shape == metal_light_shape_distant;
+    const bool distant = shape == shading_light_shape_distant;
     const float held = size < smallest ? smallest : distant && size > widest ? widest : size;
     const float radius = distant ? __builtin_sinf(held) : held;
     const float spread = 3.14159265F * radius * radius;
-    metal_light_shape shown = shape;
+    shading_light_shape shown = shape;
     if (!distant) {
-        shown = metal_light_shape_sphere;
+        shown = shading_light_shape_sphere;
     }
-    const metal_light lamp = {
+    const shading_light lamp = {
         .shape = shown,
         .center = center,
         .angular_radius = distant ? held : 0.0F,
@@ -157,7 +157,7 @@ struct Light_sample {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto filtered_radiance(const metal_filtered_texture map, const float2 at, const float level = 0.0F) -> float3 {
+static inline auto filtered_radiance(const shading_texture_picture map, const float2 at, const float level = 0.0F) -> float3 {
     constexpr metal::sampler smooth(metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
     return map.sample(smooth, at, metal::level(level)).rgb;
 }
@@ -195,7 +195,7 @@ static inline auto octahedral_wrapped(const float2 position) -> float2 {
 // --- [ENVIRONMENT]
 
 struct Studio {
-    metal_studio held;
+    shading_light_studio held;
     float4 turn = float4(0.0F, 0.0F, 0.0F, 1.0F);
 
     auto radiance(const float3 direction, const float solid_angle = 0.0F) const -> float3 {
@@ -264,7 +264,7 @@ private:
 };
 
 struct Environment {
-    metal_environment held;
+    shading_light_environment held;
 
     auto inward(const float3 direction) const -> float3 { return rotated(float4(held.turn), direction); }
 
@@ -353,13 +353,13 @@ struct Received {
 
 struct Seen_lamp {
     float3 radiance;
-    lamp_source source;
+    shading_lamp_source source;
 
     auto lit(const float3 value, const float4 metamerism) const -> float3 {
-        return source.emitter.spectrum == lamp_spectrum_color ? radiance * value : luminance(radiance) * source.rendering(value, metamerism * mean_level(value));
+        return source.emitter.spectrum == shading_lamp_spectrum_color ? radiance * value : luminance(radiance) * source.rendering(value, metamerism * mean_level(value));
     }
 
-    auto fluoresced(const fluorescence body, const float3 passed) const -> float3 { return body.yield > 0.0F ? source.emitter.fluoresced(body, radiance * passed) : float3(0.0F); }
+    auto fluoresced(const shading_fluorescence body, const float3 passed) const -> float3 { return body.yield > 0.0F ? source.emitter.fluoresced(body, radiance * passed) : float3(0.0F); }
 };
 
 struct Face {
@@ -384,12 +384,12 @@ struct Face {
 };
 
 struct Masks {
-    const device light_mask* held;
+    const device shading_light_mask* held;
     uint count;
     bool endless = true;
 
     auto finest(const float3 point, const float3 covered, const float3 offset, const float least) const -> float {
-        return fold(Steps<light_most_masks>(count), least, [&](const uint index, const float most) {
+        return fold(Steps<shading_light_most_masks>(count), least, [&](const uint index, const float most) {
             const Crossing crossing = crossed(held[index], point, covered, offset);
             return crossing.between ? metal::max(most, crossing.texel * crossing.texel) : most;
         });
@@ -399,7 +399,7 @@ struct Masks {
             "does") auto
     passed(const float3 point, const float3 covered, const float3 offset, const float3 half_run = float3(0.0F), const float3 half_sweep = float3(0.0F)) const -> float3 {
         const auto through = [&](const uint index, const float3 kept) {
-            const light_mask mask = held[index];
+            const shading_light_mask mask = held[index];
             const Crossing crossing = crossed(mask, point, covered, offset);
             const float3 turning = half_sweep - (endless ? float3(0.0F) : half_run);
             const auto place = [&](const float side) { return crossed(mask, point + side * half_run, covered, offset + side * turning).place; };
@@ -420,7 +420,7 @@ struct Masks {
             };
             return !crossing.between ? kept : kept * (metal::is_null_texture(mask.picture) ? carded() : pictured());
         };
-        return fold(Steps<light_most_masks>(count), float3(1.0F), through);
+        return fold(Steps<shading_light_most_masks>(count), float3(1.0F), through);
     }
 
 private:
@@ -433,7 +433,7 @@ private:
         bool between;
     };
 
-    auto crossed(const light_mask mask, const float3 point, const float3 covered, const float3 offset) const -> Crossing {
+    auto crossed(const shading_light_mask mask, const float3 point, const float3 covered, const float3 offset) const -> Crossing {
         const Face plane{float3(mask.center) - point, float3(mask.across), float3(mask.up)};
         const float reach = plane.reach(offset);
         const float2 size = metal::is_null_texture(mask.picture) ? float2(card_texels) : float2(texture_extent(mask.picture));
@@ -469,20 +469,20 @@ template <typename Room>
 Masked_room(Room, Masks, float3) -> Masked_room<Room>;
 
 struct Light {
-    metal_light held;
+    shading_light held;
 
-    auto distant() const -> bool { return held.shape == metal_light_shape_distant; }
+    auto distant() const -> bool { return held.shape == shading_light_shape_distant; }
 
-    auto flat() const -> bool { return held.shape == metal_light_shape_rectangle || held.shape == metal_light_shape_ellipse; }
+    auto flat() const -> bool { return held.shape == shading_light_shape_rectangle || held.shape == shading_light_shape_ellipse; }
 
-    auto round() const -> bool { return held.shape != metal_light_shape_rectangle && held.shape != metal_light_shape_tube; }
+    auto round() const -> bool { return held.shape != shading_light_shape_rectangle && held.shape != shading_light_shape_tube; }
 
     auto seen_from(const float3 point) const -> Face {
         const float3 across(held.across);
         const float3 up(held.up);
         const float3 offset = distant() ? safe_normalize(float3(held.center)) : float3(held.center) - point;
         const auto silhouette = [&] {
-            const bool tube = held.shape == metal_light_shape_tube;
+            const bool tube = held.shape == shading_light_shape_tube;
             const float3 axis = tube ? safe_normalize(across) : float3(0.0F);
             const float3 reach = offset - metal::dot(offset, axis) * axis;
             const float radius = distant() ? metal::sin(held.angular_radius) : metal::length(tube ? up : across);
@@ -499,7 +499,7 @@ struct Light {
 
     auto sample(const float3 point, const float2 random, const float3 middle, const float3 half_run) const -> Light_sample {
         const Face face = seen_from(middle);
-        const Light_sample open = Light{with<&metal_light::mask_count>(held, 0U)}.sample(point, random);
+        const Light_sample open = Light{with<&shading_light::mask_count>(held, 0U)}.sample(point, random);
         const float3 through = open.density > 0.0F ? masks().passed(middle, area(face), face.middle, half_run) : float3(1.0F);
         return with<&Light_sample::radiance, &Light_sample::passed>(open, open.radiance * through, open.passed * through);
     }
@@ -764,7 +764,7 @@ private:
     }
 };
 
-template <uint Most = metal_most_lamps, typename Records = constant metal_light*>
+template <uint Most = shading_most_lamps, typename Records = constant shading_light*>
 struct Lamps {
     struct Choice {
         Light_sample light;
@@ -782,7 +782,7 @@ struct Lamps {
         const float3 across(light.held.across);
         const float3 up(light.held.up);
         const float3 offset = float3(light.held.center) - float(!light.distant()) * point;
-        const float breadth = light.held.shape == metal_light_shape_tube ? metal::length(up) : metal::length(across);
+        const float breadth = light.held.shape == shading_light_shape_tube ? metal::length(up) : metal::length(across);
         const float size = light.distant() ? light.held.angular_radius * light.held.angular_radius : metal::length(across) * breadth;
         const float3 heading = safe_normalize(offset);
         const float seen = light.flat() ? metal::max(-metal::dot(metal::cross(across, up), heading), 0.0F) : size;
@@ -827,31 +827,31 @@ struct Lamps {
     // --- [INTEGRATION]
 
     template <typename Response>
-    auto received(const float3 point, const Mirror_lobe lobe, const Response response, const fluorescence body = {}) const -> Received {
+    auto received(const float3 point, const Mirror_lobe lobe, const Response response, const shading_fluorescence body = {}) const -> Received {
         return summed(response.metamerism, body, [&](const Light light) { return light.received(point, lobe, response); });
     }
 
     template <typename Response>
     auto gathered(const float3 point, const Response response) const -> float3 {
-        return summed(response.metamerism, fluorescence{}, [&](const Light light) { return light.gathered(point, response); }).radiance;
+        return summed(response.metamerism, shading_fluorescence{}, [&](const Light light) { return light.gathered(point, response); }).radiance;
     }
 
     auto irradiance(const float3 point, const float3 normal) const -> float3 { return M_PI_F * received(point, Mirror_lobe::lambertian(normal), cosine_response()).radiance; }
 
     // --- [SPECTRA]
 
-    static auto source_after(constant metal_light* const lamps, const uint place) -> lamp_source { return reinterpret_cast<constant lamp_source*>(lamps)[place - 1U]; }
+    static auto source_after(constant shading_light* const lamps, const uint place) -> shading_lamp_source { return reinterpret_cast<constant shading_lamp_source*>(lamps)[place - 1U]; }
 
-    static auto source_after(const metal_light* const lamps, const uint place) -> lamp_source { return reinterpret_cast<const lamp_source*>(lamps)[place - 1U]; }
+    static auto source_after(const shading_light* const lamps, const uint place) -> shading_lamp_source { return reinterpret_cast<const shading_lamp_source*>(lamps)[place - 1U]; }
 
     auto lamp_seen(const uint lamp) const -> Seen_lamp {
-        const metal_light light = held[lamp];
-        return {float3(light.radiance), light.emitter > 0U ? source_after(held + count, light.emitter) : lamp_source{}};
+        const shading_light light = held[lamp];
+        return {float3(light.radiance), light.emitter > 0U ? source_after(held + count, light.emitter) : shading_lamp_source{}};
     }
 
 private:
     template <typename Integral>
-    auto summed(const float4 metamerism, const fluorescence body, const Integral integral) const -> Received {
+    auto summed(const float4 metamerism, const shading_fluorescence body, const Integral integral) const -> Received {
         return fold(Steps<Most>(count), Received{}, [&](const uint lamp, const Received sum) {
             const Lit lit = integral(Light{held[lamp]});
             const auto shining = [&] {
@@ -881,7 +881,7 @@ struct Surroundings {
     }
 
     template <typename Response>
-    auto received(const Mirror_lobe lobe, const Response response, const fluorescence body = {}) const -> Received {
+    auto received(const Mirror_lobe lobe, const Response response, const shading_fluorescence body = {}) const -> Received {
         const Mirror_lobe shown = lobe.leaving();
         const auto around = [&] {
             const float3 mirrored = arriving(shown);
@@ -892,7 +892,7 @@ struct Surroundings {
         const bool glows = body.yield > 0.0F;
         const float3 surrounded = glows || metal::any(response.color != 0.0F) ? around() : float3(0.0F);
         const Received lit = lamps.received(point, lobe, response, body);
-        return {response.color * surrounded + lit.radiance, (glows ? lamp_emitter{}.fluoresced(body, surrounded) : float3(0.0F)) + lit.glow};
+        return {response.color * surrounded + lit.radiance, (glows ? shading_lamp{}.fluoresced(body, surrounded) : float3(0.0F)) + lit.glow};
     }
 };
 
@@ -918,12 +918,12 @@ struct Occluded_surroundings {
     }
 
     template <typename Response>
-    auto received(const Mirror_lobe lobe, const Response response, const fluorescence body = {}) const -> Received {
+    auto received(const Mirror_lobe lobe, const Response response, const shading_fluorescence body = {}) const -> Received {
         const Foreground seen = front(lobe);
         const auto passed = [&](const Incidence at) { return seen.transmittance * response.value(at); };
         const Light_response passing{seen.transmittance * response.color, passed, response.metamerism, response.fewest, response.flashing};
         const Received beyond = metal::any(seen.transmittance > 0.0F) ? around.received(seen.lobe, passing, body) : Received{};
-        const float3 excited = body.yield > 0.0F ? lamp_emitter{}.fluoresced(body, seen.radiance) + seen.transmittance.b * beyond.glow : float3(0.0F);
+        const float3 excited = body.yield > 0.0F ? shading_lamp{}.fluoresced(body, seen.radiance) + seen.transmittance.b * beyond.glow : float3(0.0F);
         return {response.color * seen.radiance + beyond.radiance, excited};
     }
 };

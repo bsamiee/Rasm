@@ -35,7 +35,7 @@ public sealed class TexturePool : IDisposable {
     private readonly record struct Spare(SpareShape Shape, IMTLResource Resource, long Bytes, long Turn);
 
     [Description("Longest side of a picture, which is as far as the kernels reach")]
-    public const int MaximumExtent = (int)ShadingTypes.grid_longest_side;
+    public const int MaximumExtent = (int)ShadingTypes.shading_grid_longest_side;
     private const long IdleTurns = 1L << 4;
     private const MTLTextureUsage Scratch = MTLTextureUsage.ShaderRead | MTLTextureUsage.RenderTarget;
 

@@ -19,9 +19,9 @@ internal import Synchronization
 
     private static let driving: [imaging_video_role] = [.first_drive, .second_drive, .third_drive, .fourth_drive]
 
-    public var path: Video_path = .vhs
+    public var path: imaging_video_path = .vhs
     public var display: imaging_display = .television_27Inch
-    public var view: Display_view? = nil
+    public var view: imaging_display_viewing? = nil
     public var yearsPerPicture: Float = 0
     public var later: FieldPicture? = nil
     public var drives: [Field] = []
@@ -84,7 +84,7 @@ internal import Synchronization
     private func record(over light: any MTLTexture, at time: Double, _ step: SimulationStep) -> imaging_video {
         var played = imaging_video()
         (played.path, played.display) = (path, imaging_display_fitted(display, Float(light.width), Float(light.height)))
-        (played.view, played.seconds, played.interval, played.wear) = (view ?? Display_view(), time, Float(step.seconds), yearsPerPicture)
+        (played.view, played.seconds, played.interval, played.wear) = (view ?? imaging_display_viewing(), time, Float(step.seconds), yearsPerPicture)
         return played
     }
 

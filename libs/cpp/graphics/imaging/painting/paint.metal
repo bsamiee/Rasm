@@ -25,7 +25,7 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float micrometers = 1.0e+6F;
-constexpr constant float water_weight = 1000.0F * standard_gravity;
+constexpr constant float water_weight = 1000.0F * shading_standard_gravity;
 constexpr constant float water_viscosity = 1.0e-3F;
 constexpr constant float driest = 1.0F;
 constexpr constant float most_exchange = 0.2F;
@@ -311,17 +311,17 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const auto optics = [&](const uint index) {
         const imaging_paint_pigment paint = palette.pigments[index];
         const float grind = paint.body.grain > 0.0F ? metal::clamp(metal::log2(paint.grain / paint.body.grain), -8.0F, 8.0F) : 0.0F;
-        const metal_colorant colorant{paint.body, 1.0F, grind};
+        const shading_pigment_share colorant{paint.body, 1.0F, grind};
         return Pigment::from(colorant, palette.binder, paint.share) * (1.0F / micrometers);
     };
     const auto behavior = [&](const uint index) {
         const imaging_paint_pigment paint = palette.pigments[index];
         const Pigment body = optics(index);
         const float radius = 0.5F * paint.grain;
-        const float sinking = (paint.density - 1000.0F) * standard_gravity * radius * radius * (2.0F / (9.0F * water_viscosity * micrometers));
+        const float sinking = (paint.density - 1000.0F) * shading_standard_gravity * radius * radius * (2.0F / (9.0F * water_viscosity * micrometers));
         const float coarse = paint.grain * paint.grain;
         return metal::array<float, imaging_paint_table_columns>{
-            {sinking, 1.0F - paint.staining, 1.0F / paint.share, float(metal_spectral_bands) / metal::max((body.absorption + body.scattering).total(), FLT_MIN), coarse / (coarse + lodging * lodging)}
+            {sinking, 1.0F - paint.staining, 1.0F / paint.share, float(shading_spectral_bands) / metal::max((body.absorption + body.scattering).total(), FLT_MIN), coarse / (coarse + lodging * lodging)}
         };
     };
     const auto lanes = [&] {
@@ -397,7 +397,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     constexpr metal::sampler whole(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear);
     const uint2 at = grid_position();
     const float2 extent = float2(texture_extent(painting));
-    const paper_tooth tooth = sheet.tooth;
+    const shading_paper_tooth tooth = sheet.tooth;
     const auto measured = [&] {
         const float2 texels = float2(texture_extent(relief)) / extent;
         return relief.sample(whole, shading::sample_position(at) / extent, metal::level(metal::log2(metal::max3(texels.x, texels.y, 1.0F)))).r;
@@ -825,7 +825,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     metal::texture2d_array<float, metal::access::read> before [[texture(9)]],
     const constant imaging_paint_brush& brush [[buffer(0)]],
     const constant imaging_paint_sheet& sheet [[buffer(1)]],
-    const constant motion_field& stored [[buffer(2)]],
+    const constant shading_motion_field& stored [[buffer(2)]],
     const constant float& side [[buffer(3)]],
     const constant float& interval [[buffer(4)]]) {
     struct Arrival {
@@ -849,7 +849,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const float reach = 0.5F * brush.width;
     const auto pixel = [&](const float2 place) { return metal::clamp(place / sheet.pixel, float2(0.5F), size - 0.5F); };
 
-    const motion_field field = stored;
+    const shading_motion_field field = stored;
     const auto movement = shading::Motion_reader::over(motion, field, size);
     const float elapsed = field.span < 0.0F ? -field.span : interval;
     const float held_before = metal::is_null_texture(before) ? 0.0F : metal::abs(before.read(position, 0U).w);
@@ -1263,7 +1263,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     metal::texture2d_array<float, metal::access::read> ground [[texture(3)]],
     metal::texture2d<float, metal::access::read> table [[texture(4)]],
     metal::texture2d<float, metal::access::read> picture [[texture(5)]],
-    const constant Sheet_light& lamp [[buffer(0)]],
+    const constant imaging_sheet_light& lamp [[buffer(0)]],
     const constant imaging_paint_sheet& sheet [[buffer(1)]]) {
     constexpr float water_index = 1.333F;
     constexpr float water_roughness = 0.05F;
@@ -1285,7 +1285,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const float3 color = paints.over(film, paint_ground(ground, at), metal::mix(binder, metal::max(binder, water_index), shining)).color();
     const float2 slope = height_slope(height) / (micrometers * sheet.pixel);
     const float roughness = metal::mix(paints.roughness(paints.depth(film), held.roughness), water_roughness, shining);
-    const Sheet_light light = lamp;
+    const imaging_sheet_light light = lamp;
     const float alpha = metal::is_null_texture(picture) ? 1.0F : metal::saturate(picture.read(at).a);
     write_bound(output, float4(light(color, slope, float4(float3(dielectric_fresnel(1.0F, binder)), roughness)) * alpha, alpha), at);
     write_bound(surface, float4(height(int2(0)) / micrometers, slope, roughness), at);

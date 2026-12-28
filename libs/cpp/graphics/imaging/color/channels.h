@@ -11,28 +11,28 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) Channel_source_code : uint32_t {
-    channel_source_code_input_red,
-    channel_source_code_input_green,
-    channel_source_code_input_blue,
-    channel_source_code_input_alpha,
-    channel_source_code_source_red,
-    channel_source_code_source_green,
-    channel_source_code_source_blue,
-    channel_source_code_source_alpha
-} Channel_source_code;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_channel_source : uint32_t {
+    imaging_channel_source_input_red,
+    imaging_channel_source_input_green,
+    imaging_channel_source_input_blue,
+    imaging_channel_source_input_alpha,
+    imaging_channel_source_source_red,
+    imaging_channel_source_source_green,
+    imaging_channel_source_source_blue,
+    imaging_channel_source_source_alpha
+} imaging_channel_source;
 
-typedef struct Channels_parameters {
-    metal_table_texture source;
-    Channel_source_code red;
-    Channel_source_code green;
-    Channel_source_code blue;
-    Channel_source_code alpha;
-} Channels_parameters;
+typedef struct imaging_channels {
+    shading_texture_table source;
+    imaging_channel_source red;
+    imaging_channel_source green;
+    imaging_channel_source blue;
+    imaging_channel_source alpha;
+} imaging_channels;
 
-typedef struct Difference_parameters {
-    metal_table_texture reference;
-    metal_table_texture reach;
+typedef struct imaging_difference_settings {
+    shading_texture_table reference;
+    shading_texture_table reach;
     float gain;
     float low;
     float high;
@@ -43,29 +43,29 @@ typedef struct Difference_parameters {
     float alpha_slope;
     uint32_t scaled;
     uint32_t pad;
-} Difference_parameters;
+} imaging_difference_settings;
 
-typedef struct Matte_parameters {
-    metal_table_texture table;
-} Matte_parameters;
+typedef struct imaging_matte {
+    shading_texture_table table;
+} imaging_matte;
 
-typedef struct World_position_parameters {
+typedef struct imaging_world_position {
     shading_camera_pose camera;
-    metal_packed_float4x4 axes MEANING("What turns a place in the world to the axes of the picture");
-} World_position_parameters;
+    packed_float4x4 axes MEANING("What turns a place in the world to the axes of the picture");
+} imaging_world_position;
 
-static_assert(sizeof(Channels_parameters) == 24U && alignof(Channels_parameters) == 8U);
-static_assert(sizeof(Difference_parameters) == 56U && alignof(Difference_parameters) == 8U);
-static_assert(sizeof(Matte_parameters) == 8U && alignof(Matte_parameters) == 8U);
-static_assert(sizeof(World_position_parameters) == 200U && alignof(World_position_parameters) == 4U);
+static_assert(sizeof(imaging_channels) == 24U && alignof(imaging_channels) == 8U);
+static_assert(sizeof(imaging_difference_settings) == 56U && alignof(imaging_difference_settings) == 8U);
+static_assert(sizeof(imaging_matte) == 8U && alignof(imaging_matte) == 8U);
+static_assert(sizeof(imaging_world_position) == 200U && alignof(imaging_world_position) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-inline auto channels_applied(const float4 color, const Step_site site, const Channels_parameters routes) -> float4 {
+inline auto channels_applied(const float4 color, const Step_site site, const imaging_channels routes) -> float4 {
     const uint2 position = site.texel;
     const float4 second = !metal::is_null_texture(routes.source) && metal::all(position < texture_extent(routes.source)) ? routes.source.read(position) : float4(0.0F);
-    const auto picked = [&](const Channel_source_code route) { return route < channel_source_code_source_red ? color[uint(route)] : second[uint(route) - uint(channel_source_code_source_red)]; };
+    const auto picked = [&](const imaging_channel_source route) { return route < imaging_channel_source_source_red ? color[uint(route)] : second[uint(route) - uint(imaging_channel_source_source_red)]; };
     return float4(picked(routes.red), picked(routes.green), picked(routes.blue), picked(routes.alpha));
 }
 
@@ -80,12 +80,12 @@ inline auto normals_applied(const float4 sum, const float2) -> float4 {
 
 inline auto reciprocal_applied(const float4 color, const float2) -> float4 { return float4(float3(1.0F / color.r), 1.0F); }
 
-inline auto world_position_applied(const float4 color, const float2 point, const World_position_parameters parameters) -> float4 {
+inline auto world_position_applied(const float4 color, const float2 point, const imaging_world_position parameters) -> float4 {
     const float3 place = (transform(parameters.axes) * float4(world_point(parameters.camera, point, color.r), 1.0F)).xyz;
     return is_surface(color.r) && present(place) ? float4(place, 1.0F) : float4(0.0F);
 }
 
-inline auto difference_applied(const float4 color, const Step_site site, const Difference_parameters parameters) -> float4 {
+inline auto difference_applied(const float4 color, const Step_site site, const imaging_difference_settings parameters) -> float4 {
     const auto scaled = [&] {
         const float reach = metal::max(parameters.reach.read(uint2(1U, 0U)).x, parameters.floor);
         const float gain = reach > 0.0F ? metal::rint(parameters.gain / reach) : parameters.gain > 0.0F ? parameters.high : parameters.low;
@@ -99,7 +99,7 @@ inline auto difference_applied(const float4 color, const Step_site site, const D
     return premultiply(float4(metal::saturate(parameters.midpoint + delta), alpha));
 }
 
-inline auto matte_applied(const float4 color, const float2, const Matte_parameters parameters) -> float4 {
+inline auto matte_applied(const float4 color, const float2, const imaging_matte parameters) -> float4 {
     const float index = color.r;
     const auto material = [&] { return uint(index) < table_size(parameters.table) ? table_entry(parameters.table, uint(index)) : float4(0.0F); };
     return !metal::is_null_texture(parameters.table) && index >= 0.0F && index < 0x1p32F && index == metal::trunc(index) ? material() : float4(0.0F);

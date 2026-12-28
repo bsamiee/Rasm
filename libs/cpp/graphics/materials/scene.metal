@@ -211,7 +211,7 @@ struct Exciting_light {
     Seen_lamp lamp;
 
     template <typename Response>
-    auto received(const Mirror_lobe lobe, const Response, const fluorescence body = {}) const -> Received {
+    auto received(const Mirror_lobe lobe, const Response, const shading_fluorescence body = {}) const -> Received {
         const float facing = lobe.diffuse ? M_1_PI_F * metal::max(metal::dot(lobe.axis, direction), 0.0F) : 0.0F;
         return {float3(0.0F), facing > 0.0F ? lamp.fluoresced(body, facing * passed) : float3(0.0F)};
     }
@@ -735,13 +735,13 @@ auto shown_point(const Formed_rows formed, const device material_tables& tables,
 
 // --- [SCATTERING]
 
-[[gnu::always_inline]] auto fiber_response(const metal_fiber optics, const thread Shading_point& at, const Passage passage) {
+[[gnu::always_inline]] auto fiber_response(const shading_surface_fiber optics, const thread Shading_point& at, const Passage passage) {
     const auto spread = Microfacets{at.texel.base_slope_covariance}.tensor(at.texel.frame);
     const Fiber fiber = Fiber::of(optics, at.texel.surface, at.patch.plane.across, at.texel.outward);
     return Scattering_response{viewed(fiber, with<&Passage::variance>(passage, passage.variance + spread))};
 }
 
-auto diffuse_exit_surface() -> metal_surface_properties { return with<&metal_surface_properties::specular>(dielectric_surface(float3(1.0F), 1.0F), float4(0.0F)); }
+auto diffuse_exit_surface() -> shading_surface_properties { return with<&shading_surface_properties::specular>(dielectric_surface(float3(1.0F), 1.0F), float4(0.0F)); }
 
 // --- [PATH_TRACING]
 
@@ -767,9 +767,9 @@ auto draws(constant material_path_view& view, const uint2 pixel) {
 auto camera_ray(constant material_path_view& view, const uint2 pixel) -> Ray {
     const float2 spread = view.centered != 0U ? float2(0.0F) : draws(view, pixel)(0U).xy - 0.5F;
     const float2 at = sample_position(pixel) + spread;
-    const Lens_focus focus = view.focus;
+    const imaging_lens_focus focus = view.focus;
     const auto opened = [&] {
-        const Lens lens{.projection = view.view.camera.lens, .focus = focus};
+        const imaging_lens lens{.projection = view.view.camera.lens, .focus = focus};
         const float2 place = Sample_point{draws(view, pixel)(lens_draw).xy}.disc();
         return world_ray(view.view, at, 0.5F * focus.focal_length / focus.f_number * place, lens.sharp(at - float2(view.view.jitter)));
     };
@@ -780,7 +780,7 @@ template <bool Traces>
 struct Scene {
     constant material_path_view* view;
     const device material_tables* tables;
-    constant metal_light* lights;
+    constant shading_light* lights;
     metal::raytracing::instance_acceleration_structure shapes;
     constant metal::raytracing::intersection_function_buffer_arguments* openings;
     constant uint* faces;
@@ -875,7 +875,7 @@ struct Scene {
 
     // --- [LIGHTS]
 
-    auto lamps() const -> Lamps<> { return {lights, metal::min(view->light_count, uint(metal_most_lamps))}; }
+    auto lamps() const -> Lamps<> { return {lights, metal::min(view->light_count, uint(shading_most_lamps))}; }
 
     auto open(const float3 point, const Light_sample sky) const -> Light_sample {
         return with<&Light_sample::passed>(sky, Masks{view->masks, view->mask_count}.passed(point, float3(0.0F), sky.direction));
@@ -891,12 +891,12 @@ struct Scene {
         const bool opens = view->round == 0U;
         const auto shone = [&] {
             const uint before = view->round * material_shaded_lamps;
-            const Environment sky{opens ? view->environment : with<&metal_environment::gain>(view->environment, float3(0.0F))};
+            const Environment sky{opens ? view->environment : with<&shading_light_environment::gain>(view->environment, float3(0.0F))};
             const Masked_room room{sky, Masks{view->masks, opens ? view->mask_count : 0U}, at.patch.point};
             const Surroundings around{room, Lamps<material_shaded_lamps>{lights + before, metal::subsat(view->light_count, before)}, at.patch.point};
             const auto strand = [&] { return fiber_response(tables->parts[part].fiber, at, at.texel.passage(-ray.direction, view->exterior_ior)).response.lobes.lit(around); };
             const auto layers = [&] {
-                const Lit_surface surface = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&metal_surface_properties::emission>(at.texel.surface, float4(0.0F)));
+                const Lit_surface surface = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&shading_surface_properties::emission>(at.texel.surface, float4(0.0F)));
                 return surface.lit(around, -ray.direction, view->exterior_ior, view->white_luminance);
             };
             return (at.is_strand() ? strand() : layers()) * float3(opacity);
@@ -913,7 +913,7 @@ struct Scene {
     auto illuminated(const thread Scattering_response<Response>& lit, const thread Shading_point& at, const material_path path, const thread Source&... sources) const -> Seen_light {
         const auto shone = [&](const thread Lit_sample& source) -> Seen_light {
             const Light_sample light = source.light;
-            const thread metal_surface_properties& surface = at.texel.surface;
+            const thread shading_surface_properties& surface = at.texel.surface;
             const auto seen = [&]() -> Seen_light {
                 const Scattered scattered = lit.scattered(light.direction);
                 const float3 passed = float3(path.throughput) * path_medium(at.surrounded(path, light.direction)).transmission(light.distance) * light.passed;
@@ -964,7 +964,7 @@ struct Scene {
         const material_path lit = has_state(path, material_path_state_buried) ? path : lighted();
         const material_path reached = with<&material_path::throughput>(lit, float3(path.throughput) * (scattered ? flight.scattered() : flight.passed(distance)));
         const auto turned = [&] {
-            const metal_phase_lobe phase{path.asymmetry, 0.0F};
+            const shading_medium_phase_lobe phase{path.asymmetry, 0.0F};
             const float cosine = phase.cosine(random.z);
             const float3 direction = cone_sample(basis(path.direction), cosine, random.w);
             const float3 carried(reached.throughput);
@@ -1084,7 +1084,7 @@ struct Scene {
             };
             const auto glass = [&] {
                 const float index = refractive_index(material.ior, material.dispersion)(spectrum(0U).at)[lane];
-                return with<&Lit_surface::surface>(at.texel, with<&metal_surface_properties::ior, &metal_surface_properties::dispersion>(material, index, 0.0F));
+                return with<&Lit_surface::surface>(at.texel, with<&shading_surface_properties::ior, &shading_surface_properties::dispersion>(material, index, 0.0F));
             };
             const Lit_surface seen = splits ? glass() : at.texel;
             const Scattering_response lit{seen.viewed_along(with<&Passage::spectrum, &Passage::lane>(passage, spectrum, spectral ? lane : wavelength_lanes))};
@@ -1417,7 +1417,7 @@ auto integrate_environment_texel(const uint2 texel, const float2 size, const Rad
 
 [[kernel]] void material_environment_map(metal::texture2d<float, metal::access::write> map [[texture(0)]],
     const metal::texture2d<float, metal::access::sample> panorama [[texture(1)]],
-    constant metal_studio& studio [[buffer(0)]],
+    constant shading_light_studio& studio [[buffer(0)]],
     constant material_sky_patch& patch [[buffer(1)]]) {
     const float tap = metal::sqrt(4.0F * M_PI_F) * map_reach / float(map_taps * map.get_width());
     const float rim = metal::cos(metal::min(patch.radius + 2.0F * tap, M_PI_F));
@@ -1430,7 +1430,7 @@ auto integrate_environment_texel(const uint2 texel, const float2 size, const Rad
 }
 
 [[kernel]] void material_environment_filter(
-    metal::texture2d<float, metal::access::write> filtered [[texture(0)]], constant metal_environment& source [[buffer(0)]], constant uint2& level [[buffer(1)]]) {
+    metal::texture2d<float, metal::access::write> filtered [[texture(0)]], constant shading_light_environment& source [[buffer(0)]], constant uint2& level [[buffer(1)]]) {
     constexpr uint taps = 256U;
     constexpr float3 view(0.0F, 0.0F, 1.0F);
     const Environment environment{source};
@@ -1503,7 +1503,7 @@ material_relief_opening(const uint instance [[instance_id]],
     const metal::raytracing::instance_acceleration_structure shapes [[buffer(0)]],
     const device material_tables& tables [[buffer(1)]],
     constant material_path_view& view [[buffer(2)]],
-    constant metal_light* lights [[buffer(3)]],
+    constant shading_light* lights [[buffer(3)]],
     constant metal::raytracing::intersection_function_buffer_arguments& openings [[buffer(4)]],
     device material_path* paths [[buffer(5)]]) {
     const uint2 pixel = grid_position();
@@ -1534,7 +1534,7 @@ template <bool Traces>
     const metal::raytracing::instance_acceleration_structure shapes [[buffer(0)]],
     const device material_tables& tables [[buffer(1)]],
     constant material_path_view& view [[buffer(2)]],
-    constant metal_light* lights [[buffer(3)]],
+    constant shading_light* lights [[buffer(3)]],
     constant metal::raytracing::intersection_function_buffer_arguments& openings [[buffer(4)]],
     const device packed_float3* corners [[buffer(5)]],
     constant uint& faces [[buffer(6)]]) {

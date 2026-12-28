@@ -27,12 +27,12 @@ struct Pyramid_level {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto region_of(const Sample_region& region, std::uint32_t width, std::uint32_t height) -> Sample_region {
+constexpr auto region_of(const shading_sample_region& region, std::uint32_t width, std::uint32_t height) -> shading_sample_region {
     const bool everything = region.left == 0 && region.top == 0 && region.right == 0 && region.bottom == 0;
-    return everything ? Sample_region{.left = 0, .top = 0, .right = static_cast<std::int32_t>(width), .bottom = static_cast<std::int32_t>(height)} : region;
+    return everything ? shading_sample_region{.left = 0, .top = 0, .right = static_cast<std::int32_t>(width), .bottom = static_cast<std::int32_t>(height)} : region;
 }
 
-constexpr auto region_extent(const Sample_region& region) -> std::array<std::uint32_t, 2> {
+constexpr auto region_extent(const shading_sample_region& region) -> std::array<std::uint32_t, 2> {
     return {static_cast<std::uint32_t>(std::max(region.right - region.left, 0)), static_cast<std::uint32_t>(std::max(region.bottom - region.top, 0))};
 }
 
@@ -41,8 +41,8 @@ constexpr auto format_ceiling(scheduling_format format) -> float {
     return std::ranges::contains(halves, format) ? 65504.0F : format == scheduling_format_rg11b10_float ? 64512.0F : 0.0F;
 }
 
-inline auto fill_levels(scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& content, const std::vector<Pyramid_level>& levels, Imaging_pyramid settings) -> void {
-    const auto tiles = level_of(content, pyramid_tile_levels);
+inline auto fill_levels(scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& content, const std::vector<Pyramid_level>& levels, imaging_pyramid settings) -> void {
+    const auto tiles = level_of(content, imaging_pyramid_tile_levels);
     const auto cells = [&](std::uint32_t halvings) {
         const auto level = level_of(content, halvings);
         return std::uint64_t{level.extent[0]} * level.extent[1];
@@ -51,23 +51,23 @@ inline auto fill_levels(scheduling::Plan& plan, scheduling::Resource picture, co
     settings.region.right = settings.region.left + static_cast<std::int32_t>(content.extent[0]);
     settings.region.bottom = settings.region.top + static_cast<std::int32_t>(content.extent[1]);
     std::vector<scheduling_argument> arguments{
-        {.kind = scheduling_argument_kind_texture, .slot = pyramid_level_slots, .resource = std::to_underlying(picture), .access = scheduling_access_read, .reach = {1U, 1U}},
+        {.kind = scheduling_argument_kind_texture, .slot = imaging_pyramid_level_slots, .resource = std::to_underlying(picture), .access = scheduling_access_read, .reach = {1U, 1U}},
         scheduling::storage(2U, plan.scratch(scheduling::buffer(sizeof(std::uint32_t), true)), scheduling_access_updated),
-        scheduling::storage(3U, plan.scratch(scheduling::buffer((cells(pyramid_tile_levels) + cells(2U * pyramid_tile_levels)) * sizeof(packed_float4))), scheduling_access_updated),
-        scheduling::memory(0U, (std::uint64_t{pyramid_tile_reach} * pyramid_tile_reach + std::uint64_t{pyramid_tile_threads} * pyramid_tile_threads + 1U) * sizeof(packed_float4))
+        scheduling::storage(3U, plan.scratch(scheduling::buffer((cells(imaging_pyramid_tile_levels) + cells(2U * imaging_pyramid_tile_levels)) * sizeof(packed_float4))), scheduling_access_updated),
+        scheduling::memory(0U, (std::uint64_t{imaging_pyramid_tile_reach} * imaging_pyramid_tile_reach + std::uint64_t{imaging_pyramid_tile_threads} * imaging_pyramid_tile_threads + 1U) * sizeof(packed_float4))
     };
     std::ranges::transform(
         levels, std::back_inserter(arguments), [](const Pyramid_level& level) static { return scheduling::texture(level.halvings, level.target, scheduling_access_written, level.mip + 1U); });
     plan.add({.function = "imaging_pyramid",
                  .grid = {tiles.extent[0], tiles.extent[1], 1U},
                  .unit = scheduling_unit_groups,
-                 .group = {pyramid_tile_threads, pyramid_tile_threads, 1U},
+                 .group = {imaging_pyramid_tile_threads, imaging_pyramid_tile_threads, 1U},
                  .cut = scheduling_axis_flags_all},
         std::move(arguments),
         {.records = {scheduling::Record{settings}}});
 }
 
-inline auto leveled(scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& content, std::uint32_t levels, const Imaging_pyramid& settings, std::uint32_t first = 0U)
+inline auto leveled(scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& content, std::uint32_t levels, const imaging_pyramid& settings, std::uint32_t first = 0U)
     -> scheduling::Resource {
     auto finest = level_of(content, first);
     finest.levels = std::clamp(levels, 1U, most_levels(finest));
@@ -77,7 +77,7 @@ inline auto leveled(scheduling::Plan& plan, scheduling::Resource picture, const 
     return held;
 }
 
-inline auto reduced(scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& content, std::uint32_t halvings, const Imaging_pyramid& settings) -> scheduling::Resource {
+inline auto reduced(scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& content, std::uint32_t halvings, const imaging_pyramid& settings) -> scheduling::Resource {
     const auto made = [&] {
         const auto smaller = plan.scratch(level_of(content, halvings));
         fill_levels(plan, picture, content, {{.halvings = halvings, .target = smaller, .mip = 0U}}, settings);

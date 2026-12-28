@@ -48,26 +48,26 @@ internal import simd
         case panel(width: EffectLength, height: EffectLength)
         case tube(length: EffectLength, radius: EffectLength)
 
-        fileprivate func extent(in frame: EffectFrame, seenFrom distance: Float) -> (shape: metal_light_shape, half: SIMD2<Float>, covered: Float) {
+        fileprivate func extent(in frame: EffectFrame, seenFrom distance: Float) -> (shape: shading_light_shape, half: SIMD2<Float>, covered: Float) {
             let square = distance * distance
             let measured = { (length: EffectLength) in Float(frame.points(length)) }
             switch self {
             case .sphere(let radius):
                 let half = measured(radius)
-                return (metal_light_shape_sphere, SIMD2(repeating: half), .pi * min(half * half / square, 1))
+                return (shading_light_shape_sphere, SIMD2(repeating: half), .pi * min(half * half / square, 1))
             case .disc(let radius):
                 let half = measured(radius)
-                return (metal_light_shape_ellipse, SIMD2(repeating: half), .pi * half * half / (square + half * half))
+                return (shading_light_shape_ellipse, SIMD2(repeating: half), .pi * half * half / (square + half * half))
             case .panel(let width, let height):
                 let half = SIMD2(measured(width), measured(height)) / 2
                 let turned = half / distance
                 let reach = (SIMD2<Float>(repeating: 1) + turned * turned).squareRoot()
                 let (across, down): (Float, Float) = (atan(turned.y / reach.x), atan(turned.x / reach.y))
-                return (metal_light_shape_rectangle, half, 2 * (turned.x / reach.x * across + turned.y / reach.y * down))
+                return (shading_light_shape_rectangle, half, 2 * (turned.x / reach.x * across + turned.y / reach.y * down))
             case .tube(let length, let radius):
                 let half = SIMD2(measured(length) / 2, measured(radius))
                 let turned: Float = atan(half.x / distance)
-                return (metal_light_shape_tube, half, 2 * half.y * (half.x / (square + half.x * half.x) + turned / distance))
+                return (shading_light_shape_tube, half, 2 * half.y * (half.x / (square + half.x * half.x) + turned / distance))
             }
         }
     }
@@ -105,11 +105,11 @@ internal import simd
         }
     }
 
-    internal func record(in frame: EffectFrame) -> metal_light {
+    internal func record(in frame: EffectFrame) -> shading_light {
         let (light, gain) = (color.sRGB(in: frame.context), max(intensity, 0))
-        var lamp = metal_light()
+        var lamp = shading_light()
         switch placement {
-        case .distant(let toward, let radius): lamp = metal_light_facing(metal_light_shape_distant, packed_float3(Self.upright(toward)), Float(radius.radians), light.shone(by: gain))
+        case .distant(let toward, let radius): lamp = shading_light_facing(shading_light_shape_distant, packed_float3(Self.upright(toward)), Float(radius.radians), light.shone(by: gain))
         case .near(let shape, let position, let height, let facing, let turn):
             let (place, axis) = (position.point(in: frame.bounds.size, following: frame.context.interaction), Self.upright(facing))
             let distance = max(Float(frame.points(height)), Float(frame.context.pixelLength))
@@ -128,7 +128,7 @@ internal import simd
     internal func seen(from size: CGSize, in context: EffectContext) -> (direction: SIMD4<Float>, color: SIMD4<Float>) {
         let (lamp, light) = (record(in: EffectFrame(size: size, context: context)), color.sRGB(in: context))
         let measured = { (vector: packed_float3) in SIMD3(vector.x, vector.y, vector.z) }
-        let isDistant = lamp.shape == metal_light_shape_distant
+        let isDistant = lamp.shape == shading_light_shape_distant
         let middle: SIMD3<Float> = isDistant ? .zero : SIMD3(Float(size.width) / 2, -Float(size.height) / 2, 0)
         let offset: SIMD3<Float> = measured(lamp.center) - middle
         let distance = max(simd_length(offset), .leastNormalMagnitude)
@@ -144,17 +144,17 @@ internal import simd
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct LayerRoom: Equatable, Sendable {
-    public var sky: EffectColor = .light(metal_studio.photographic.sky)
-    public var horizon: EffectColor = .light(metal_studio.photographic.horizon)
-    public var strip: EffectColor = .light(metal_studio.photographic.softbox)
-    public var ground: Float = metal_studio.photographic.ground
+    public var sky: EffectColor = .light(shading_light_studio.photographic.sky)
+    public var horizon: EffectColor = .light(shading_light_studio.photographic.horizon)
+    public var strip: EffectColor = .light(shading_light_studio.photographic.softbox)
+    public var ground: Float = shading_light_studio.photographic.ground
     public var intensity: Float = 0.36
     public var surroundings: Float = 0
     public var reach: EffectLength = 24
 
-    fileprivate func record(in context: EffectContext) -> metal_studio {
+    fileprivate func record(in context: EffectContext) -> shading_light_studio {
         let radiance = { (color: EffectColor) in color.sRGB(in: context).shone(by: max(intensity, 0)) }
-        return metal_studio.photographic.with { studio in (studio.sky, studio.horizon, studio.softbox, studio.ground) = (radiance(sky), radiance(horizon), radiance(strip), ground) }
+        return shading_light_studio.photographic.with { studio in (studio.sky, studio.horizon, studio.softbox, studio.ground) = (radiance(sky), radiance(horizon), radiance(strip), ground) }
     }
 }
 
@@ -170,7 +170,7 @@ internal import simd
     public static let hardSpot = falling(SIMD3(repeating: 7 / 8), from: .distant(toward: SIMD3(-0.35, -0.35, 0.87), radius: .radians(0.02)), room: SIMD3(repeating: 1 / 8))
 
     public static func falling(_ light: SIMD3<Float>, from placement: LayerLamp.Placement, room: SIMD3<Float> = .zero) -> Self {
-        let ground = metal_studio.photographic.ground
+        let ground = shading_light_studio.photographic.ground
         let facing: Float =
             switch placement {
             case .distant(let toward, _): LayerLamp.upright(toward).z
@@ -199,7 +199,7 @@ internal import simd
         return away.filter { lamp in lamp.distance <= reach }.min { left, right in left.distance < right.distance }?.index
     }
 
-    internal func records(in frame: EffectFrame, from origin: CGPoint) -> (light: effect_layer_light, lamps: [metal_light]) {
+    internal func records(in frame: EffectFrame, from origin: CGPoint) -> (light: effect_layer_light, lamps: [shading_light]) {
         let scene = EffectFrame(size: stage ?? frame.bounds.size, context: frame.context)
         let lit = lamps.lazy.filter { lamp in lamp.intensity > 0 }.prefix(Int(effect_layer_most_lamps)).map { lamp in lamp.record(in: scene) }
         let light = effect_layer_light(

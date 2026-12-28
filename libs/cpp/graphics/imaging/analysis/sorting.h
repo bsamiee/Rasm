@@ -12,7 +12,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { sort_row_texels = 1U << 12U };
+enum { imaging_sort_row_texels = 1U << 12U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_row_sort_role :
     imaging_row_sort_role_sorted
 } imaging_row_sort_role;
 
-typedef enum __attribute__((enum_extensibility(closed))) Span_place : uint32_t { span_place_outside, span_place_member, span_place_start } Span_place;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_span_place : uint32_t { imaging_span_place_outside, imaging_span_place_member, imaging_span_place_start } imaging_span_place;
 
 typedef struct imaging_row_sort {
     int32_t channel PARAMETER(parameter_unit_one, -4, 4, "Lane of the keys to sort by, counted from 1 and below 0 for the greatest first. 0 for the spans of a table of lines");

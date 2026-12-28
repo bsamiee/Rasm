@@ -158,13 +158,13 @@ internal sealed unsafe class NativeLighting : IDisposable {
         using PinnedMemory pins = new();
         Seq<LampEmitter> spectra = rig.Lamps.Choose(static lamp => lamp.Emitter).Distinct().Strict();
         HashMap<LampEmitter, uint> places = toHashMap(spectra.Map(static (spectrum, at) => (spectrum, (uint)at + 1u)));
-        metal_light[] lamps = [.. rig.Lamps.Map(lamp => lamp.Lamp.Parameters() with { picture = Bound(lamp.Picture), profile = Bound(lamp.Profile), emitter = lamp.Emitter.Bind(places.Find).IfNone(0u) })];
-        light_mask[] masks = [.. rig.Masks.Map(mask => mask.Mask.Parameters() with { picture = Bound(mask.Picture) })];
-        lamp_emitter[] emitters = [.. spectra.Map(static spectrum => spectrum.Parameters)];
+        shading_light[] lamps = [.. rig.Lamps.Map(lamp => lamp.Lamp.Parameters() with { picture = Bound(lamp.Picture), profile = Bound(lamp.Profile), emitter = lamp.Emitter.Bind(places.Find).IfNone(0u) })];
+        shading_light_mask[] masks = [.. rig.Masks.Map(mask => mask.Mask.Parameters() with { picture = Bound(mask.Picture) })];
+        shading_lamp[] emitters = [.. spectra.Map(static spectrum => spectrum.Parameters)];
         material_light_sources shared = new() {
-            lights = new() { first = pins.Of<metal_light>(lamps), count = (uint)lamps.Length },
-            masks = new() { first = pins.Of<light_mask>(masks), count = (uint)masks.Length },
-            emitters = new() { first = pins.Of<lamp_emitter>(emitters), count = (uint)emitters.Length },
+            lights = new() { first = pins.Of<shading_light>(lamps), count = (uint)lamps.Length },
+            masks = new() { first = pins.Of<shading_light_mask>(masks), count = (uint)masks.Length },
+            emitters = new() { first = pins.Of<shading_lamp>(emitters), count = (uint)emitters.Length },
             gain = rig.Gain, size = rig.Unit.Map(static unit => (float)unit.Meters).IfNone(0f), side = rig.Side.IfNone(0u), filtered_side = rig.FilteredSide.IfNone(0u),
         };
         return call(pins.Of<material_light_sources>(new[] {
@@ -174,17 +174,17 @@ internal sealed unsafe class NativeLighting : IDisposable {
             },
         }));
 
-        metal_filtered_texture Bound(Option<Picture> picture) => new() { handle = picture.Map(held => (ulong)(nint)pictures[held].Texture.Handle).IfNone(0UL) };
+        shading_texture_picture Bound(Option<Picture> picture) => new() { handle = picture.Map(held => (ulong)(nint)pictures[held].Texture.Handle).IfNone(0UL) };
     }
 
     // --- [READING]
 
-    internal (metal_environment Environment, metal_light Sun, IMTLTexture Radiance, IMTLTexture Filtered) Environment
+    internal (shading_light_environment Environment, shading_light Sun, IMTLTexture Radiance, IMTLTexture Filtered) Environment
         => Native.Retained(static address => {
             void* radiance = null;
             void* filtered = null;
-            metal_light sun = default;
-            metal_environment environment = MetalMaterials.Interface->lighting_environment_read((material_lighting*)address, &radiance, &filtered, &sun);
+            shading_light sun = default;
+            shading_light_environment environment = MetalMaterials.Interface->lighting_environment_read((material_lighting*)address, &radiance, &filtered, &sun);
             return (environment, sun, Texture(radiance), Texture(filtered));
 
             static IMTLTexture Texture(void* native) => Runtime.GetINativeObject<IMTLTexture>((nint)native, owns: false)!;

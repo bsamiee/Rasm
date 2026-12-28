@@ -39,7 +39,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_printed_wall {
     material_roughness drag MEANING("Skin as the nozzle dragged it, long along the bead");
     uint32_t seed SEED("Draw of the print");
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 3>;
+    auto spacings() const -> metal::array<shading_pattern_steps, 3>;
 #endif
     STAGE
 } material_printed_wall;
@@ -48,8 +48,8 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_printed_wall {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_printed_wall::spacings() const -> metal::array<Pattern_steps, 3> {
-    const auto along = [](const float span) { return Pattern_steps{float2(span, 0.0F), float2(0.0F), 0.0F}; };
+inline auto material_printed_wall::spacings() const -> metal::array<shading_pattern_steps, 3> {
+    const auto along = [](const float span) { return shading_pattern_steps{float2(span, 0.0F), float2(0.0F), 0.0F}; };
     return {{along(surge > 0.0F ? pulse : 0.0F), along(weave > 0.0F ? wavelength : 0.0F), along(splice > 0.0F ? run : 0.0F)}};
 }
 

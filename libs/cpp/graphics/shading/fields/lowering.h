@@ -118,7 +118,7 @@ typedef enum __attribute__((enum_extensibility(closed))) field_refusal : uint32_
     field_refusal_list MEANING("A control inside a list follows the field named, which varies. Entry gives the place of the list and part the row"),
     field_refusal_distribution MEANING("A knot stands at a share of the surface, and the field named has no measurement. The reason gives the field_measure it needs"),
     field_refusal_picture MEANING("The shape named reads a figure from a picture, and none is given or it is a volume"),
-    field_refusal_visits MEANING("The scatter named asks a point to visit more places than metal_scatter_visits, and past that its elements would go missing. "
+    field_refusal_visits MEANING("The scatter named asks a point to visit more places than shading_scatter_visits, and past that its elements would go missing. "
                                  "A wider spacing, smaller elements or fewer layers pass"),
     field_refusal_capacity MEANING("The bytes or the pictures do not fit the room given"),
     field_refusal_memory

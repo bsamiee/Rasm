@@ -27,14 +27,14 @@ constexpr std::array<std::int64_t, 2> octave_counts{1, 4};
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-auto noise_of(metal_noise_basis_code basis, std::int64_t octaves) -> field_noise {
+auto noise_of(shading_noise_basis basis, std::int64_t octaves) -> field_noise {
     return {
         .wavelength = {.x = 0.09F, .y = 0.09F, .z = 0.0F},
         .seed = 7U,
         .basis = basis,
         .octaves = {.detail = static_cast<float>(octaves), .roughness = 0.5F, .lacunarity = 2.0F},
-        .perlin = {.fractal = metal_fractal_code_fbm, .offset = 0.5F, .gain = 2.0F},
-        .voronoi = {.feature = metal_voronoi_feature_code_f1, .exponent = 0.5F, .randomness = 1.0F, .smoothness = 0.25F},
+        .perlin = {.fractal = shading_fractal_fbm, .offset = 0.5F, .gain = 2.0F},
+        .voronoi = {.feature = shading_voronoi_feature_f1, .exponent = 0.5F, .randomness = 1.0F, .smoothness = 0.25F},
         .gabor = {.frequency = 0.5F, .anisotropy = 0.5F, .orientation = 0.25F},
         .impulses = 8U
     };
@@ -66,12 +66,12 @@ auto matter(const benchmark::State& state, const imaging_noise_density& formed) 
     };
 }
 
-auto clouded(const benchmark::State& state, metal_noise_basis_code basis) -> Work { return matter(state, {.noise = noise_of(basis, state.range(2)), .contrast = 1.0F}); }
+auto clouded(const benchmark::State& state, shading_noise_basis basis) -> Work { return matter(state, {.noise = noise_of(basis, state.range(2)), .contrast = 1.0F}); }
 
 auto wound(const benchmark::State& state) -> Work {
     return matter(state,
-        {.noise = noise_of(metal_noise_basis_code_perlin, 4),
-            .bend = noise_of(metal_noise_basis_code_perlin, 4),
+        {.noise = noise_of(shading_noise_basis_perlin, 4),
+            .bend = noise_of(shading_noise_basis_perlin, 4),
             .bend_reach = 0.25F,
             .vortex_radius = 0.9F,
             .vortex_twist = 1.2F,
@@ -88,12 +88,12 @@ auto wound(const benchmark::State& state) -> Work {
 
 auto register_patterns() -> void {
     const auto frame = std::span{frames}.first(1U);
-    const auto add = [frame](const std::string& basis, metal_noise_basis_code code, std::span<const std::int64_t> octaves) {
+    const auto add = [frame](const std::string& basis, shading_noise_basis code, std::span<const std::int64_t> octaves) {
         register_plan("imaging/patterns/density/" + basis, std::bind_back(clouded, code), frame, Parameter{.name = "octaves", .values = octaves});
     };
-    add("perlin", metal_noise_basis_code_perlin, octave_counts);
-    add("voronoi", metal_noise_basis_code_voronoi, octave_counts);
-    add("gabor", metal_noise_basis_code_gabor, std::span{octave_counts}.first(1U));
+    add("perlin", shading_noise_basis_perlin, octave_counts);
+    add("voronoi", shading_noise_basis_voronoi, octave_counts);
+    add("gabor", shading_noise_basis_gabor, std::span{octave_counts}.first(1U));
     register_plan("imaging/patterns/density/vortex", wound, frame);
 }
 

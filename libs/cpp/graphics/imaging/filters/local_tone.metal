@@ -25,17 +25,17 @@ struct Place {
 
 // --- [REFERENCES]
 
-auto reference_count(const Local_tone_pass pass) -> uint { return metal::clamp(pass.references, 2U, uint(local_tone_references)); }
+auto reference_count(const imaging_local_tone_pass pass) -> uint { return metal::clamp(pass.references, 2U, uint(imaging_local_tone_references)); }
 
-auto base_slices(const Local_tone_pass pass) -> uint { return reference_count(pass) / 4U + 1U; }
+auto base_slices(const imaging_local_tone_pass pass) -> uint { return reference_count(pass) / 4U + 1U; }
 
 template <typename T>
-auto references_at(const T index, const Local_tone_pass pass) -> T {
+auto references_at(const T index, const imaging_local_tone_pass pass) -> T {
     return pass.tone.darkest + index * ((pass.tone.brightest - pass.tone.darkest) / float(reference_count(pass) - 1U));
 }
 
-auto reference_place(const float level, const Local_tone_pass pass) -> Place {
-    const Local_tone tone = pass.tone;
+auto reference_place(const float level, const imaging_local_tone_pass pass) -> Place {
+    const imaging_local_tone tone = pass.tone;
     const uint last = reference_count(pass) - 1U;
     const float place = float(last) * metal::saturate((level - tone.darkest) / (tone.brightest - tone.darkest));
     const uint low = metal::min(uint(place), last - 1U);
@@ -49,7 +49,7 @@ auto least_transmission(const float3 rgb, const float3 air) -> float {
     return metal::min(metal::abs(1.0F - metal::min3(relative.r, relative.g, relative.b)), 1.0F);
 }
 
-auto dehazed(const float4 source, const float transmission, const float3 air, const Haze haze) -> float4 {
+auto dehazed(const float4 source, const float transmission, const float3 air, const imaging_haze haze) -> float4 {
     const auto recovered = [&] {
         const float3 veil = association(source.a) * air;
         const float3 offset = source.rgb - veil;
@@ -64,13 +64,13 @@ auto dehazed(const float4 source, const float transmission, const float3 air, co
 
 // --- [AREAS]
 
-auto whole_share(const Local_tone_pass pass, const float2 at) -> float2 { return (float2(uint2(pass.origin.x, pass.origin.y)) + at) / float2(uint2(pass.whole.x, pass.whole.y)); }
+auto whole_share(const imaging_local_tone_pass pass, const float2 at) -> float2 { return (float2(uint2(pass.origin.x, pass.origin.y)) + at) / float2(uint2(pass.whole.x, pass.whole.y)); }
 
-auto air_toward(const metal::texture2d<float, metal::access::sample> measured, const float2 uv, const Haze haze) -> float3 {
+auto air_toward(const metal::texture2d<float, metal::access::sample> measured, const float2 uv, const imaging_haze haze) -> float3 {
     return metal::is_null_texture(measured) ? float3(haze.air) : cubic_bspline(measured, uv * float2(texture_extent(measured))).rgb;
 }
 
-auto base_offset(const metal::texture2d_array<float, metal::access::sample> level, const float2 at, const float own, const Local_tone_pass pass) -> float {
+auto base_offset(const metal::texture2d_array<float, metal::access::sample> level, const float2 at, const float own, const imaging_local_tone_pass pass) -> float {
     const auto read = [&](const uint slice) {
         return cubic_bspline_taps([&](const float2 point, const float weight) { return weight * level.sample(half_step, point, slice); }, at - 0.5F, bool2(true));
     };
@@ -82,7 +82,7 @@ auto base_offset(const metal::texture2d_array<float, metal::access::sample> leve
     return metal::mix(held[lane % 4U], next, place.share) / metal::max(coverage, FLT_MIN);
 }
 
-auto near_offset(const metal::texture2d<float, metal::access::read> picture, const uint2 position, const float own, const Local_tone tone) -> float {
+auto near_offset(const metal::texture2d<float, metal::access::read> picture, const uint2 position, const float own, const imaging_local_tone tone) -> float {
     constexpr uint side = 7U;
     constexpr float falloff = 0.5F / 2.4F;
     const float2 sum = fold(Steps<side * side>(), float2(0.0F), [&](const uint tap, const float2 held) {
@@ -94,7 +94,7 @@ auto near_offset(const metal::texture2d<float, metal::access::read> picture, con
     return sum.x / sum.y;
 }
 
-auto passed_light(const metal::texture2d_array<float, metal::access::sample> level, const float2 at, const float own, const Local_tone_pass pass) -> float {
+auto passed_light(const metal::texture2d_array<float, metal::access::sample> level, const float2 at, const float own, const imaging_local_tone_pass pass) -> float {
     const auto read = [&](const uint pair) { return level.sample(half_step, at, pair); };
     const Place place = reference_place(own, pass);
     const float4 held = read(place.low / 2U);
@@ -103,15 +103,15 @@ auto passed_light(const metal::texture2d_array<float, metal::access::sample> lev
     return mean.y > 0.0F ? metal::powr(metal::saturate(mean.x / mean.y), 1.0F / pass.tone.haze.veil_power) : 1.0F;
 }
 
-auto curve_place(const float level, const Tone_equalization settings) -> float { return metal::saturate((level - settings.darkest) / settings.range); }
+auto curve_place(const float level, const imaging_tone_equalization settings) -> float { return metal::saturate((level - settings.darkest) / settings.range); }
 
-auto equalized(const metal::texture2d<float, metal::access::sample> curves, const float2 uv, const float level, const Tone_equalization settings) -> float {
+auto equalized(const metal::texture2d<float, metal::access::sample> curves, const float2 uv, const float level, const imaging_tone_equalization settings) -> float {
     const float place = curve_place(level, settings);
     const float2 tiles(settings.columns, settings.rows);
     const float2 tile = metal::clamp(uv * tiles - 0.5F, 0.0F, tiles - 1.0F);
     const float2 near = metal::floor(tile);
     const float2 far = metal::min(near + 1.0F, tiles - 1.0F);
-    const auto curve = [&](const float column, const float row) { return curves.sample(half_step, float2(place * float(tone_curve_bins), row * tiles.x + column + 0.5F)).r; };
+    const auto curve = [&](const float column, const float row) { return curves.sample(half_step, float2(place * float(imaging_tone_curve_bins), row * tiles.x + column + 0.5F)).r; };
     const float2 rows = metal::mix(float2(curve(near.x, near.y), curve(near.x, far.y)), float2(curve(far.x, near.y), curve(far.x, far.y)), tile.x - near.x);
     return settings.amount * settings.range * (metal::mix(rows.x, rows.y, tile.y - near.y) - place);
 }
@@ -122,17 +122,17 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
 
 // --- [MEASUREMENTS]
 
-[[kernel, required_threads_per_threadgroup(airlight_side, airlight_side, 1U)]] void imaging_airlight(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel, required_threads_per_threadgroup(imaging_airlight_side, imaging_airlight_side, 1U)]] void imaging_airlight(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> input [[texture(1)]],
-    constant Local_tone& parameters [[buffer(0)]],
+    constant imaging_local_tone& parameters [[buffer(0)]],
     const uint2 cell [[thread_position_in_threadgroup]],
     const uint index [[thread_index_in_threadgroup]]) {
-    constexpr uint cells = airlight_side * airlight_side;
+    constexpr uint cells = imaging_airlight_side * imaging_airlight_side;
     constexpr uint taps = 8U;
     threadgroup float4 lights[cells];
-    const Haze haze = parameters.haze;
+    const imaging_haze haze = parameters.haze;
     const float2 extent = float2(texture_extent(input));
-    const float2 stride = extent / float(airlight_side * taps);
+    const float2 stride = extent / float(imaging_airlight_side * taps);
 
     struct Cell {
         float4 light;
@@ -153,7 +153,7 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
     };
     lights[index] = seen.light.a > 0.0F ? placed() : float4(0.0F, 0.0F, 0.0F, -INFINITY);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const float2 reach = extent / (metal::min(extent.x, extent.y) * haze.spread * float(airlight_side));
+    const float2 reach = extent / (metal::min(extent.x, extent.y) * haze.spread * float(imaging_airlight_side));
 
     struct Gathered {
         float4 light;
@@ -162,7 +162,7 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
 
     const Gathered air = fold(Steps<cells>(), Gathered{float4(0.0F), -INFINITY}, [&](const uint other, const Gathered held) {
         const float4 light = lights[other];
-        const float2 offset = (float2(uint2(other % airlight_side, other / airlight_side)) - float2(cell)) * reach;
+        const float2 offset = (float2(uint2(other % imaging_airlight_side, other / imaging_airlight_side)) - float2(cell)) * reach;
         const float score = light.a - 2.0F * metal::log2(1.0F + metal::length_squared(offset));
         const float peak = metal::max(held.peak, score);
         const auto joined = [&] { return held.light * metal::exp2(held.peak - peak) + float4(light.rgb, 1.0F) * metal::exp2(score - peak); };
@@ -171,8 +171,8 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
     output.write(float4(air.light.a > 0.0F ? air.light.rgb / air.light.a : float3(1.0F), 1.0F), cell);
 }
 
-[[kernel]] void imaging_depth_veil(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> depth [[texture(1)]], constant Depth_veil& parameters [[buffer(0)]]) {
+[[host_name("imaging_depth_veil")]] [[kernel]] void depth_veil(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> depth [[texture(1)]], constant imaging_depth_veil& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float distance = depth.read(position).r;
     output.write(float4(is_surface(distance) ? -expm1(-distance * parameters.density) : 0.0F, 0.0F, 0.0F, 1.0F), position);
@@ -180,16 +180,16 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
 
 [[kernel]] void imaging_tone_curves(metal::texture2d<float, metal::access::write> curves [[texture(0)]],
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],
-    constant Local_tone& parameters [[buffer(0)]],
+    constant imaging_local_tone& parameters [[buffer(0)]],
     const uint2 group [[threadgroup_position_in_grid]],
     const uint index [[thread_index_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]],
     const uint wave [[simdgroup_index_in_threadgroup]]) {
     constexpr uint most = 512U;
-    threadgroup metal::atomic_uint counts[tone_curve_bins];
-    threadgroup uint cumulative[tone_curve_bins];
-    const Local_tone tone = parameters;
-    const Tone_equalization settings = tone.equalization;
+    threadgroup metal::atomic_uint counts[imaging_tone_curve_bins];
+    threadgroup uint cumulative[imaging_tone_curve_bins];
+    const imaging_local_tone tone = parameters;
+    const imaging_tone_equalization settings = tone.equalization;
     const Worker worker{index, size.x * size.y};
     const uint tile = grid_group(group, size).y;
     const uint2 tiles = metal::max(uint2(settings.columns, settings.rows), 1U);
@@ -205,16 +205,16 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
             const uint2 drawn = hashed(int2(cell), tile).xy % metal::min(stride, covered - cell * stride);
             const float4 color = picture.read(first + cell * stride + drawn);
             const float place = curve_place(tone.light.stops(color) - tone.pivot, settings);
-            return vote(metal::min(uint(place * float(tone_curve_bins)), tone_curve_bins - 1U), uint(color.a > 0.0F));
+            return vote(metal::min(uint(place * float(imaging_tone_curve_bins)), imaging_tone_curve_bins - 1U), uint(color.a > 0.0F));
         });
     });
-    const float total = float(cumulative[tone_curve_bins - 1U]);
-    const auto clipped = [&](const uint bin) { return metal::min(float(metal::atomic_load_explicit(&counts[bin], metal::memory_order_relaxed)), settings.limit * total / float(tone_curve_bins)); };
+    const float total = float(cumulative[imaging_tone_curve_bins - 1U]);
+    const auto clipped = [&](const uint bin) { return metal::min(float(metal::atomic_load_explicit(&counts[bin], metal::memory_order_relaxed)), settings.limit * total / float(imaging_tone_curve_bins)); };
     each(Steps<1U>(uint(wave == 0U)), [&](const uint) {
-        const float spread = (total - simd_scan<tone_curve_bins>(tone_curve_bins, clipped, [](const uint, const float) {})) / float(tone_curve_bins);
+        const float spread = (total - simd_scan<imaging_tone_curve_bins>(imaging_tone_curve_bins, clipped, [](const uint, const float) {})) / float(imaging_tone_curve_bins);
         const auto share = [&](const uint bin) { return clipped(bin) + spread; };
-        return simd_scan<tone_curve_bins>(tone_curve_bins, share, [&](const uint bin, const float through) {
-            curves.write(float4(total > 0.0F ? (through - 0.5F * share(bin)) / total : (float(bin) + 0.5F) / float(tone_curve_bins)), uint2(bin, tile));
+        return simd_scan<imaging_tone_curve_bins>(imaging_tone_curve_bins, share, [&](const uint bin, const float through) {
+            curves.write(float4(total > 0.0F ? (through - 0.5F * share(bin)) / total : (float(bin) + 0.5F) / float(imaging_tone_curve_bins)), uint2(bin, tile));
         });
     });
 }
@@ -226,20 +226,20 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
     metal::texture2d<float, metal::access::read> picture [[texture(2)]],
     metal::texture2d<float, metal::access::sample> air [[texture(3)]],
     metal::texture2d<float, metal::access::read> veil [[texture(4)]],
-    constant Local_tone_pass& parameters [[buffer(0)]],
+    constant imaging_local_tone_pass& parameters [[buffer(0)]],
     constant uint& halvings [[buffer(1)]]) {
-    constexpr uint most_side = 2U << uint(local_tone_direct_level);
+    constexpr uint most_side = 2U << uint(imaging_local_tone_direct_level);
     const uint2 position = grid_position();
-    const Local_tone_pass pass = parameters;
-    const Local_tone tone = pass.tone;
-    const uint reach = 1U << metal::clamp(halvings, 1U, uint(local_tone_direct_level));
+    const imaging_local_tone_pass pass = parameters;
+    const imaging_local_tone tone = pass.tone;
+    const uint reach = 1U << metal::clamp(halvings, 1U, uint(imaging_local_tone_direct_level));
     const uint side = 2U * reach;
     const int2 origin = int2(position * reach) - int(reach / 2U);
-    const Steps<local_tone_references / 4U + 1U> quads(metal::is_null_texture(bases) ? 0U : base_slices(pass));
-    const Steps<local_tone_references / 2U> pairs(metal::is_null_texture(hazes) ? 0U : (reference_count(pass) + 1U) / 2U);
+    const Steps<imaging_local_tone_references / 4U + 1U> quads(metal::is_null_texture(bases) ? 0U : base_slices(pass));
+    const Steps<imaging_local_tone_references / 2U> pairs(metal::is_null_texture(hazes) ? 0U : (reference_count(pass) + 1U) / 2U);
     const float3 light = pairs.count > 0U ? air_toward(air, whole_share(pass, float(reach) * shading::sample_position(position)), tone.haze) : float3(1.0F);
-    metal::array<float4, local_tone_references / 4U + 1U> pulls{};
-    metal::array<float4, local_tone_references / 2U> clears{};
+    metal::array<float4, imaging_local_tone_references / 4U + 1U> pulls{};
+    metal::array<float4, imaging_local_tone_references / 2U> clears{};
     each(Steps<most_side * most_side>(side * side), [&](const uint tap) {
         const uint2 step(tap % side, tap / side);
         const float2 near = 1.0F - metal::abs(shading::sample_position(step) / float(reach) - 1.0F);
@@ -274,18 +274,18 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
 
 // --- [PICTURE]
 
-[[kernel]] void imaging_tone_by_area(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_tone_by_area")]] [[kernel]] void tone_by_area(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],
     metal::texture2d<float, metal::access::sample> curves [[texture(2)]],
     metal::texture2d<float, metal::access::sample> air [[texture(3)]],
     metal::texture2d<float, metal::access::read> veil [[texture(4)]],
     metal::texture2d_array<float, metal::access::sample> haze [[texture(5)]],
-    const metal::array<metal::texture2d_array<float, metal::access::sample>, local_tone_levels> levels [[texture(6)]],
-    constant Local_tone_pass& parameters [[buffer(0)]],
+    const metal::array<metal::texture2d_array<float, metal::access::sample>, imaging_local_tone_levels> levels [[texture(6)]],
+    constant imaging_local_tone_pass& parameters [[buffer(0)]],
     const device float* gains [[buffer(1)]]) {
     const uint2 position = grid_position();
-    const Local_tone_pass pass = parameters;
-    const Local_tone tone = pass.tone;
+    const imaging_local_tone_pass pass = parameters;
+    const imaging_local_tone tone = pass.tone;
     const float4 color = picture.read(position);
     const auto adjusted = [&] {
         const float2 at = shading::sample_position(position);
@@ -300,7 +300,7 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
             float base;
         };
 
-        const Walk walked = fold(Steps<local_tone_levels>(pass.levels), Walk{0.0F, 0.0F, 0.0F}, [&](const uint octave, const Walk held) {
+        const Walk walked = fold(Steps<imaging_local_tone_levels>(pass.levels), Walk{0.0F, 0.0F, 0.0F}, [&](const uint octave, const Walk held) {
             const uint above = octave + 1U;
             const bool read = gains[octave] != 0.0F || above == pass.base || (above < pass.levels && gains[above] != 0.0F);
             const float coarser = read ? averaged(above) : 0.0F;

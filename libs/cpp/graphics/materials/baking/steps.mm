@@ -76,7 +76,7 @@ auto repeated(Remains remains, Advance advance) -> std::expected<void, Failure> 
 
 // --- [PASSES]
 
-auto Recorder::pass(Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers, const Material_region& constants)
+auto Recorder::pass(Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers, const material_region& constants)
     -> Pass {
     std::vector<Argument> arguments{{.slot = 2U, .value = bytes(constants)}};
     std::ranges::for_each(buffers, [&](const auto& bound) { arguments.insert(arguments.end(), bound.second != nil ? 1U : 0U, Argument{.slot = bound.first, .value = Range{.buffer = bound.second}}); });

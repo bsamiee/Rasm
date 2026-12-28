@@ -357,9 +357,9 @@ template <typename Standing>
     sunlight.write(metal::isfinite(reached) ? met() : float4(0.0F), position);
 }
 
-[[kernel]] void effect_sky_lights(device metal_light* const dimmed [[buffer(0)]],
+[[kernel]] void effect_sky_lights(device shading_light* const dimmed [[buffer(0)]],
     const metal::array<metal::texture3d<float>, effect_cloud_most_decks> stored [[texture(0)]],
-    constant metal_light* const lights [[buffer(1)]],
+    constant shading_light* const lights [[buffer(1)]],
     constant effect_sky_medium& medium [[buffer(2)]],
     constant effect_sky_sight& sight [[buffer(3)]],
     constant Cloud_march& march [[buffer(4)]],
@@ -367,9 +367,9 @@ template <typename Standing>
     const uint index = grid_index().x;
     const Cloud_shades shades{rows, march.count, march.bodies, medium.radius, march.reach, stored};
     const effect_sky_source body = sight.bodies[index];
-    const metal_light light = lights[body.body];
+    const shading_light light = lights[body.body];
     const float3 eye(0.0F, sight.altitude, 0.0F);
-    dimmed[body.body] = with<&metal_light::radiance>(light, packed_float3(shades.passed(eye, float3(body.direction), index) * float3(light.radiance)));
+    dimmed[body.body] = with<&shading_light::radiance>(light, packed_float3(shades.passed(eye, float3(body.direction), index) * float3(light.radiance)));
 }
 
 [[kernel]] void effect_sky_joined(metal::texture2d<float, metal::access::write> output [[texture(0)]],

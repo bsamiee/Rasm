@@ -73,7 +73,7 @@ typedef struct field_pressing {
     auto operator()(Field_site at, Read read) const -> Field_sample;
     auto operator()(Surface_location at, Pattern_period period, const device field_section_corner* drawn) const -> Dual<2>;
     auto operator()(Dual<2> x, Dual<2> y, const device field_section_corner* drawn) const -> Dual<2>;
-    auto steps() const -> Pattern_steps;
+    auto steps() const -> shading_pattern_steps;
     auto levels(const device field_section_corner* drawn) const -> float2;
 
 private:
@@ -716,7 +716,7 @@ inline auto field_section::levels() const -> float2 { return stated() ? drawn_se
 
 // --- [RIBS]
 
-inline auto field_pressing::steps() const -> Pattern_steps {
+inline auto field_pressing::steps() const -> shading_pattern_steps {
     const float2 step = (alternation > 0.0F ? 2.0F : 1.0F) * float2(pitch);
     const float2 way = bearing(skew);
     return {float2(step.x, pitch.y > 0.0F ? step.x * way.y / way.x : 0.0F), float2(0.0F, step.y / way.x), turn};

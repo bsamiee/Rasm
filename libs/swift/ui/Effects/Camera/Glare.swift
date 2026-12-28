@@ -81,7 +81,7 @@ internal import SwiftUI
         reading: [imaging_glare_role: Pass.Plan.Resource?], writing: [imaging_glare_role: Pass.Plan.Resource] = [:]
     ) -> Pass.Plan {
         let (glare, causes, _, _) = record(in: frame, stored: encoding)
-        let part = frame.part ?? (.init(), whole.map { size in metal_grid_origin(size) } ?? .init())
+        let part = frame.part ?? (.init(), whole.map { size in shading_kernel_origin(size) } ?? .init())
         return glare.held.plan(size: size, by: causes, reading: reading, halved: halvings, from: part.origin, in: part.whole, writing: writing)
     }
 

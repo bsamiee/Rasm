@@ -12,7 +12,7 @@ private final class ReturnedLight: Sendable { let pictures = Mutex<[imaging_film
 private final class RunningFilm: Sendable {
     let stream = Pass.Plan.Stream()
     let scene: any MTLTexture
-    let shown = Mutex<(process: Film_process, seconds: Double, scene: Double)?>(nil)
+    let shown = Mutex<(process: imaging_film_process, seconds: Double, scene: Double)?>(nil)
 
     init(scene: any MTLTexture) { self.scene = scene }
 }
@@ -36,13 +36,13 @@ extension FilmPhotograph: ComputeEffect {
 
     private static let returned: Set<imaging_film_role> = [.returned, .print_returned, .heat]
 
-    private func exposed(in frame: EffectFrame, working gamut: metal_working_gamut? = nil) -> Self {
+    private func exposed(in frame: EffectFrame, working gamut: shading_color_gamut? = nil) -> Self {
         let part = frame.part
         return with { film in
             film.pictures = [:]
             film.seconds += frame.context.time
             film.process.working = gamut ?? process.working
-            film.origin = part.map { part in metal_grid_origin(x: origin.x + part.origin.x, y: origin.y + part.origin.y) } ?? origin
+            film.origin = part.map { part in shading_kernel_origin(x: origin.x + part.origin.x, y: origin.y + part.origin.y) } ?? origin
             film.frame = part.map { part in self.frame == .zero ? SIMD2(part.whole.x, part.whole.y) : self.frame } ?? self.frame
         }.held
     }
@@ -108,7 +108,7 @@ extension FilmPhotograph: ComputeEffect {
     }
 }
 
-extension Light_leak {
+extension imaging_light_leak {
     internal var steady: Self? {
         var leak = self
         leak.flicker = 0

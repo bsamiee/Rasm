@@ -51,32 +51,32 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_film_burn_role 
     imaging_film_burn_role_heat MEANING("Heat, gelatin and hole of the burn over the whole frame, as in a photograph")
 } imaging_film_burn_role;
 
-typedef struct Film_wear {
-    const Film_marks* _Nullable marks MEANING("Marks of the strip and of the gate alike. Each pass draws its own");
+typedef struct imaging_film_wear {
+    const imaging_film_marks* _Nullable marks MEANING("Marks of the strip and of the gate alike. Each pass draws its own");
     size_t mark_count;
-    const Film_event* _Nullable events MEANING("Runs of frames on which every scattered mark comes more or less often");
+    const imaging_film_event* _Nullable events MEANING("Runs of frames on which every scattered mark comes more or less often");
     size_t event_count;
-    const Film_point* _Nullable points MEANING("Points of the paths a maker drew, one path after the other");
+    const imaging_film_point* _Nullable points MEANING("Points of the paths a maker drew, one path after the other");
     size_t point_count;
-} Film_wear;
+} imaging_film_wear;
 
-typedef struct Film_strip {
+typedef struct imaging_film_strip {
     packed_float3 grain MEANING("Grain of the fast, medium and slow crystals against a diffuse densitometer, 0 for none") USUAL(0.0F, 2.0F);
     uint32_t reel MEANING("Strip the frame belongs to. Another number gives other marks, grain and motion");
-    const Film_damage* _Nullable damage MEANING("Age and dirt of the strip, null for a clean one. The plan fills in where the frame lies and what follows");
-    Film_wear wear;
-} Film_strip;
+    const imaging_film_damage* _Nullable damage MEANING("Age and dirt of the strip, null for a clean one. The plan fills in where the frame lies and what follows");
+    imaging_film_wear wear;
+} imaging_film_strip;
 
-typedef struct Film_passage {
-    const Film_gate* _Nullable gate MEANING("Gate the film runs through, null for a picture that stands still and whole");
-    Film_wear wear;
-} Film_passage;
+typedef struct imaging_film_passage {
+    const imaging_film_gate* _Nullable gate MEANING("Gate the film runs through, null for a picture that stands still and whole");
+    imaging_film_wear wear;
+} imaging_film_passage;
 
-typedef struct SUBJECT(tone) Film_photograph {
-    Film_process process;
-    Film_gauge gauge;
-    Film_gauge print_gauge MEANING("Film the print is made on, which gives its pitch and direction. A pitch of 0 is a print on the gauge of the camera, enlarged with it");
-    Film_exposure exposure;
+typedef struct SUBJECT(tone) imaging_film_photograph {
+    imaging_film_process process;
+    imaging_film_gauge gauge;
+    imaging_film_gauge print_gauge MEANING("Film the print is made on, which gives its pitch and direction. A pitch of 0 is a print on the gauge of the camera, enlarged with it");
+    imaging_film_exposure exposure;
     double seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time of the shot at which the frame is seen");
     int32_t first MEANING("Number the first frame of the shot has on the strip");
     float starting PARAMETER(parameter_unit_stop, -4.0F, 4.0F, "Exposure of the first frame of the shot over the others, as the camera comes up to speed") USUAL(0.0F, 1.0F);
@@ -85,51 +85,51 @@ typedef struct SUBJECT(tone) Film_photograph {
     float ending PARAMETER(parameter_unit_stop, -4.0F, 4.0F, "Exposure of its last frame over the others, as the camera runs down before the cut") USUAL(0.0F, 1.0F);
     float slowing PARAMETER(parameter_unit_one, 0.0F, 1.0e+5F, "Frames before the cut over which the light climbs to that, 0 for the last one alone") USUAL(2.0F, 12.0F);
     const imaging_film_stop* _Nullable stop MEANING("Film that sticks in the projector, null for film that runs through. The frame stands there and creeps on");
-    const Imaging_film_burn* _Nullable burn MEANING("What the lamp does to the film that sticks there, null for a frame that only stands still");
+    const imaging_film_burn* _Nullable burn MEANING("What the lamp does to the film that sticks there, null for a frame that only stands still");
     double before PARAMETER(
         parameter_unit_second, 0.0F, 1.0e+5F, "Time of the shot in the picture drawn before this one, whose burn goes on here. A time after this one makes the burn from its start");
-    metal_grid_origin origin MEANING("Pixel of the frame at the first pixel of the picture");
+    shading_kernel_origin origin MEANING("Pixel of the frame at the first pixel of the picture");
     uint32_t straight PARAMETER(parameter_unit_one,
         0,
         1,
         "Where the exposure, dodging, negative and print lie that a caller gives or takes. 0 as the showing gate holds this frame, so grain is drawn once where it is seen, and a negative given back "
         "makes the "
         "picture of the whole run. 1 straight in their frame, as a scan does, so the gate moves the light they let through, by a filter that takes at most a seventh of the finest grain");
-    metal_grid_origin whole MEANING("Pixels of the whole frame, 0 where the picture is all of it");
-    Film_finish finish;
-    Film_strip camera;
-    Film_strip print MEANING("Strip of the print, read where the process names a stock to print on");
-    Film_passage taking MEANING("Gate of the camera. A hair in it keeps its place in the scene through every later stage");
-    Film_passage showing MEANING("Gate of the projector or scanner");
-    const Light_leak* _Nullable leaks MEANING("Light that reached the camera film past the lens");
+    shading_kernel_origin whole MEANING("Pixels of the whole frame, 0 where the picture is all of it");
+    imaging_film_finish finish;
+    imaging_film_strip camera;
+    imaging_film_strip print MEANING("Strip of the print, read where the process names a stock to print on");
+    imaging_film_passage taking MEANING("Gate of the camera. A hair in it keeps its place in the scene through every later stage");
+    imaging_film_passage showing MEANING("Gate of the projector or scanner");
+    const imaging_light_leak* _Nullable leaks MEANING("Light that reached the camera film past the lens");
     size_t leak_count;
-} Film_photograph;
+} imaging_film_photograph;
 
-typedef struct SUBJECT(age) Imaging_film_burning {
+typedef struct SUBJECT(age) imaging_film_burning {
     double seconds PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time of the shot at which the picture is seen") USUAL(0.0F, 1.0e+5F);
     double before PARAMETER(
         parameter_unit_second, 0.0F, 1.0e+5F, "Time of the shot in the picture drawn before this one, whose burn goes on here. A time after this one makes the burn from its start");
-    Imaging_film_burn burn;
+    imaging_film_burn burn;
     imaging_film_stop stop;
-    Film_frame frame MEANING("Frame in the gate at that time. The burn stays with the one that stood there once the film runs on");
-} Imaging_film_burning;
+    imaging_film_frame frame MEANING("Frame in the gate at that time. The burn stays with the one that stood there once the film runs on");
+} imaging_film_burning;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Burn of a picture that fills a frame of the gauge, from its start. before goes on from a picture drawn earlier") static inline Imaging_film_burning imaging_film_burning_shown(
-    const Imaging_film_burn burn, const imaging_film_stop stop, const Film_gauge gauge, const uint32_t width, const uint32_t height, const double seconds) {
-    const Imaging_film_burning shown = {.seconds = seconds, .before = 0.0, .burn = burn, .stop = stop, .frame = film_frame_shown(gauge, width, height, seconds - imaging_film_stood(stop, seconds))};
+MEANING("Burn of a picture that fills a frame of the gauge, from its start. before goes on from a picture drawn earlier") static inline imaging_film_burning imaging_film_burning_shown(
+    const imaging_film_burn burn, const imaging_film_stop stop, const imaging_film_gauge gauge, const uint32_t width, const uint32_t height, const double seconds) {
+    const imaging_film_burning shown = {.seconds = seconds, .before = 0.0, .burn = burn, .stop = stop, .frame = imaging_film_frame_shown(gauge, width, height, seconds - imaging_film_stood(stop, seconds))};
     return shown;
 }
 
 [[gnu::nothrow]] MEANING("Passes that photograph a scene on film. It starts from the scene, a spectrum, or any later role the caller holds") size_t imaging_film_plan(
-    const Film_photograph* photograph, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const imaging_film_photograph* photograph, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Passes that burn a frame of film, or a picture as though it were one") size_t imaging_film_burn_plan(
-    const Imaging_film_burning* burning, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const imaging_film_burning* burning, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Pass that makes the table of a process, which every photograph on it reads") RECORD(imaging_film_role) size_t
-    imaging_film_table_plan(const Film_process* process, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    imaging_film_table_plan(const imaging_film_process* process, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

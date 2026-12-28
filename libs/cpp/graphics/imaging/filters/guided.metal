@@ -50,9 +50,9 @@ template <typename Slice>
     metal::texture2d<float, metal::access::sample> input [[texture(1)]],
     metal::texture2d<float, metal::access::sample> guide [[texture(2)]],
     metal::texture2d<float, metal::access::sample> weights [[texture(3)]],
-    constant Imaging_guided& parameters [[buffer(0)]]) {
+    constant imaging_guided& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const Guide_measure measure = parameters.guide;
+    const imaging_guide_measure measure = parameters.guide;
     const float2 source = float2(texture_extent(input));
     const float2 guidance = float2(texture_extent(guide));
     const float2 texels = metal::max(source, guidance);
@@ -71,7 +71,7 @@ template <typename Slice>
 
 [[kernel]] void imaging_guided_average(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
     metal::texture2d_array<float, metal::access::sample> input [[texture(1)]],
-    constant Imaging_guided& parameters [[buffer(0)]],
+    constant imaging_guided& parameters [[buffer(0)]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]],
     const uint lane [[thread_index_in_simdgroup]],
@@ -107,7 +107,7 @@ template <typename Slice>
             const float repeats = float(overhang.y) + float(count % 2U);
             return before + (repeats > 0.0F ? repeats * tap(float(last - inset.y)) : float4(0.0F));
         };
-        const float4 pairs = fold_share<grid_longest_side / 2U>(count / 2U, taps, float4(0.0F), [&](const uint pair, const float4 sum) { return sum + 2.0F * tap(float(inset.x + 2U * pair) + 0.5F); });
+        const float4 pairs = fold_share<shading_grid_longest_side / 2U>(count / 2U, taps, float4(0.0F), [&](const uint pair, const float4 sum) { return sum + 2.0F * tap(float(inset.x + 2U * pair) + 0.5F); });
         const float4 common = earlier == 0U ? pairs + edge_sum() : pairs;
         const auto window_sum = [&] {
             const float4 before = later > 0U ? tap(float(metal::subsat(center.x, radius))) : float4(0.0F);
@@ -136,12 +136,12 @@ template <typename Slice>
 
 // --- [RECONSTRUCTION]
 
-[[kernel]] void imaging_guided(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_guided")]] [[kernel]] void guided_kernel(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> guide [[texture(1)]],
     metal::texture2d_array<float, metal::access::sample> fit [[texture(2)]],
-    constant Imaging_guided& parameters [[buffer(0)]]) {
+    constant imaging_guided& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const Guide_measure measure = parameters.guide;
+    const imaging_guide_measure measure = parameters.guide;
     const float2 uv = shading::sample_position(position) / float2(texture_extent(output));
     const float3 level = measure(guide.sample(linear_clamp, uv * float2(texture_extent(guide))));
     const auto part = [&](const uint slice) { return fit.sample(linear_clamp, uv * float2(texture_extent(fit)), slice); };

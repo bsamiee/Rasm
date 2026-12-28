@@ -33,12 +33,12 @@ namespace {
 
 constexpr std::uint32_t side = 96U;
 
-auto body_of(const metal_surface_properties& material) -> effect_layer_drawing {
+auto body_of(const shading_surface_properties& material) -> effect_layer_drawing {
     effect_layer_drawing drawing{};
     drawing.pixel = 1;
     drawing.reads = 24;
-    drawing.across = metal_wrap_mode_code_clamp;
-    drawing.down = metal_wrap_mode_code_clamp;
+    drawing.across = shading_texture_wrap_clamp;
+    drawing.down = shading_texture_wrap_clamp;
     drawing.layer.body.material = material;
     drawing.layer.body.backing = {.saturation = 1, .brightness = 1, .opacity = 1};
     drawing.layer.body.light.white = 100;
@@ -48,7 +48,7 @@ auto body_of(const metal_surface_properties& material) -> effect_layer_drawing {
 }
 
 auto pane(simd_float4 passing = {1, 1, 1, 1}) -> effect_layer_drawing {
-    auto glass = metal_surface_properties_dielectric;
+    auto glass = shading_surface_properties_dielectric;
     glass.roughness = 0;
     glass.transmission = passing;
     glass.transmission_depth = 8;
@@ -93,7 +93,7 @@ auto edge_width(const effect_layer_drawing& drawing) -> double {
 
 TEST_CASE("A segment of a ring one point wide keeps its area under rounder ends than it is wide", "[gpu][layers]") {
     constexpr effect_layer_region arc{.rectangle = {8, 8, 80, 80}, .radii = {40, 40, 40, 40}, .arc = {0, 0.2F}, .hole = 0.975F, .rounding = 6};
-    auto drawing = body_of(metal_surface_properties_dielectric);
+    auto drawing = body_of(shading_surface_properties_dielectric);
     drawing.layer.regions = &arc;
     drawing.layer.body.regions = 1;
     drawing.layer.body.outline.source = effect_layer_outline_source_regions;
@@ -106,7 +106,7 @@ TEST_CASE("An outline or a layer that covers half a pixel holds half the color o
     const auto source = GENERATE(effect_layer_outline_source_regions, effect_layer_outline_source_alpha);
     CAPTURE(transfer, source);
     const bool own = source == effect_layer_outline_source_alpha;
-    auto glowing = metal_surface_properties_dielectric;
+    auto glowing = shading_surface_properties_dielectric;
     glowing.emission = {1, 1, 1, 50};
     const effect_layer_region plate{.rectangle = {0, 0, 10.5F, float{side}}};
     auto drawing = body_of(glowing);
@@ -173,12 +173,12 @@ TEST_CASE("An edge of a letter stays sharp behind glass frosted on both faces wh
 TEST_CASE("The highlight on foil lies under its lamp and falls with the square of the distance", "[gpu][layers]") {
     const auto [across, down] = GENERATE(table<float, float>({{24.5F, 30.5F}, {70.5F, 60.5F}}));
     CAPTURE(across, down);
-    auto foil = metal_surface_properties_dielectric;
+    auto foil = shading_surface_properties_dielectric;
     foil.conductor = {0.9F, 0.9F, 0.9F, 1};
     foil.roughness = 0.6F;
     const auto lit_from = [&](float height) {
-        const metal_light lamp{
-            .shape = metal_light_shape_sphere,
+        const shading_light lamp{
+            .shape = shading_light_shape_sphere,
             .center = {.x = across, .y = -down, .z = height},
             .across = {.x = 2, .y = 0, .z = 0},
             .up = {.x = 0, .y = 2, .z = 0},

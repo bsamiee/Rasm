@@ -25,17 +25,17 @@ public sealed record PlacedSetup(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class SetupPlacing {
-    private static readonly light_daylight s_daylight = LightDaylight.Measured.Parameters();
+    private static readonly shading_light_daylight s_daylight = LightDaylight.Measured.Parameters();
 
     extension(LightingSetup setup) {
         [Description("The same light as lamps, cards and a sky alone. The sun of a clear day, the slope and the rim are lamps, each lamp states its own distance, none is mirrored, and the light it is exposed for is a number")]
         public unsafe LightingSetup Plain {
             get {
                 using PinnedMemory pins = new();
-                light_rig* rig = pins.Of<light_rig>(new[] { setup.Parameters(Gamut.StandardRgb, pins) });
-                light_daylight* daylight = pins.Of<light_daylight>(new[] { s_daylight });
-                return Standing(setup, ShadingTypes.light_rig_exposed(rig, daylight).illuminance, ShadingTypes.light_rig_sky(rig, daylight),
-                    [.. toSeq(Range(0, setup.Lamps.Count + ShadingTypes.light_rig_added_lamps)).Map(index => ShadingTypes.light_rig_lamp_at(rig, daylight, (uint)index))],
+                shading_light_rig* rig = pins.Of<shading_light_rig>(new[] { setup.Parameters(Gamut.StandardRgb, pins) });
+                shading_light_daylight* daylight = pins.Of<shading_light_daylight>(new[] { s_daylight });
+                return Standing(setup, ShadingTypes.shading_light_rig_exposed(rig, daylight).illuminance, ShadingTypes.shading_light_rig_sky(rig, daylight),
+                    [.. toSeq(Range(0, setup.Lamps.Count + ShadingTypes.shading_light_rig_added_lamps)).Map(index => ShadingTypes.shading_light_rig_lamp_at(rig, daylight, (uint)index))],
                     setup.Mirrored ? setup.Cards.Map(static card => card with { Azimuth = -card.Azimuth }) : setup.Cards);
             }
         }
@@ -43,11 +43,11 @@ public static class SetupPlacing {
         [Description("Its lamps and cards in a scene. The rows of the stand are the directions to the right, up and toward the camera, each as long as the radius of the subject, and the middle of the subject, as those of the frame of a camera")]
         public unsafe PlacedSetup Placed(Matrix4x4 stand) {
             using PinnedMemory pins = new();
-            metal_light[] lamps = new metal_light[setup.Lamps.Count + ShadingTypes.light_rig_added_lamps];
-            lamp_emitter[] spectra = new lamp_emitter[lamps.Length];
-            light_mask[] cards = new light_mask[setup.Cards.Count];
-            light_rig_placed placed = NativeMethods.shading_rig_place(pins.Of<light_rig>(new[] { setup.Parameters(Gamut.StandardRgb, pins) }), pins.Of<light_daylight>(new[] { s_daylight }),
-                stand, pins.Of<metal_light>(lamps), pins.Of<lamp_emitter>(spectra), pins.Of<light_mask>(cards));
+            shading_light[] lamps = new shading_light[setup.Lamps.Count + ShadingTypes.shading_light_rig_added_lamps];
+            shading_lamp[] spectra = new shading_lamp[lamps.Length];
+            shading_light_mask[] cards = new shading_light_mask[setup.Cards.Count];
+            shading_light_rig_placed placed = NativeMethods.shading_rig_place(pins.Of<shading_light_rig>(new[] { setup.Parameters(Gamut.StandardRgb, pins) }), pins.Of<shading_light_daylight>(new[] { s_daylight }),
+                stand, pins.Of<shading_light>(lamps), pins.Of<shading_lamp>(spectra), pins.Of<shading_light_mask>(cards));
             return new(
                 toSeq(lamps.Take((int)placed.lamps)).Map(lamp => (EffectLamp.Of(lamp), lamp.emitter > 0u ? Some(UnitsNet.Temperature.FromKelvins(spectra[lamp.emitter - 1u].temperature)) : None)).Strict(),
                 toSeq(cards).Map(LampMask.Of).Strict(), Studio.Of(placed.surroundings), Illuminance.FromLux(placed.illuminance));
@@ -71,16 +71,16 @@ public static class SetupPlacing {
             imaging_light_accent[] accents = [.. palette.Colors.Skip(1).Map(static entry => new imaging_light_accent {
                 place = entry.Place.IfNone(new Vector2(0.5f)), color = Gamut.StandardRgb.Linear(entry.Color).AsVector3(),
             })];
-            light_rig_lamp[] lamps = new light_rig_lamp[most];
-            light_rig_card[] cards = new light_rig_card[setup.Cards.Count];
-            light_rig followed = NativeMethods.imaging_rig_follow(pins.Of<light_rig>(new[] { setup.Parameters(Gamut.StandardRgb, pins) }), pins.Of<light_daylight>(new[] { s_daylight }), &light,
-                pins.Of<imaging_light_accent>(accents), (nuint)accents.Length, (uint)most, pins.Of<light_rig_lamp>(lamps), pins.Of<light_rig_card>(cards));
+            shading_light_rig_lamp[] lamps = new shading_light_rig_lamp[most];
+            shading_light_rig_card[] cards = new shading_light_rig_card[setup.Cards.Count];
+            shading_light_rig followed = NativeMethods.imaging_rig_follow(pins.Of<shading_light_rig>(new[] { setup.Parameters(Gamut.StandardRgb, pins) }), pins.Of<shading_light_daylight>(new[] { s_daylight }), &light,
+                pins.Of<imaging_light_accent>(accents), (nuint)accents.Length, (uint)most, pins.Of<shading_light_rig_lamp>(lamps), pins.Of<shading_light_rig_card>(cards));
             return Standing(setup, followed.illuminance, followed.sky, lamps.AsSpan(0, (int)followed.lamps.count).ToArray(),
                 setup.Cards.Map((card, index) => card with { Azimuth = Angle.FromRadians(cards[index].azimuth) }));
         }
     }
 
-    private static LightingSetup Standing(LightingSetup setup, float illuminance, light_sky sky, light_rig_lamp[] lamps, Seq<LightRigCard> cards)
+    private static LightingSetup Standing(LightingSetup setup, float illuminance, shading_light_sky sky, shading_light_rig_lamp[] lamps, Seq<LightRigCard> cards)
         => setup with {
             Illuminance = Illuminance.FromLux(illuminance),
             Mirrored = false,

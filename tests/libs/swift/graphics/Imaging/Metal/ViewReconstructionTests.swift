@@ -17,10 +17,10 @@ internal import simd
         let depths = try [Float(0.2), 0.9].map { moved in try device.texture(.r32, 2, 1) { x, _ in x == 0 ? 0.2 : moved } }
         func sample(_ value: Float) throws -> any MTLTexture { try device.texture(.rgba32, 2, 1) { _, _ in SIMD4<Float>(value, value, value, 1) } }
         let (target, stream) = (try device.output(.rgba32, 2, 1), Pass.Plan.Stream())
-        var history = Frame_history.still
+        var history = reconstruction_frame_history.still
         history.accumulation.certainty = .infinity
         history.rounds = 0
-        let view = try Frame_motion(camera, covering: target)
+        let view = try reconstruction_frame_motion(camera, covering: target)
         let passes = try zip(colors, [depths[0], depths[0], depths[1]]).map { color, depth in
             Pass.plan(history.plan(seeing: view, reading: [.light: try sample(color), .depth: depth], writing: [.picture: target], following: stream))
         }

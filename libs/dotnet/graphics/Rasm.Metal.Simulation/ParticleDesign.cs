@@ -217,10 +217,10 @@ public sealed record ParticleView(Camera Camera) {
                     fields = pins.Of<field_node>(nodes), field_count = (nuint)nodes.Length, looks = pins.Of<field_node>(rows), look_count = (nuint)rows.Length, capacity = particles.Capacity, time = living.Time,
                     sight = new simulation_particle_sight {
                         domain = particles.Domain.Record, view = Camera.Metric(), opened = Opened.IfNone(Camera).Metric(), up = Vector3.UnitZ, froxels = Slices.Map(static slices => slices.Froxels).IfNone(default(effect_froxels)),
-                        sun = Sun.Map(static lamp => new metal_distant_light {
+                        sun = Sun.Map(static lamp => new shading_distant_light {
                             direction = Vector3.Normalize(lamp.Direction), irradiance = lamp.Radiance * (float)(double.Pi * double.Pow(double.Sin((double)lamp.Radius.Radians), 2d)),
-                        }).IfNone(default(metal_distant_light)),
-                        dome = new metal_dome_light { above = Sky.Above, below = Sky.Below }, shutter = (float)Shutter.TotalSeconds, ahead = (float)Ahead.TotalSeconds, interval = (float)interval.TotalSeconds,
+                        }).IfNone(default(shading_distant_light)),
+                        dome = new shading_dome_light { above = Sky.Above, below = Sky.Below }, shutter = (float)Shutter.TotalSeconds, ahead = (float)Ahead.TotalSeconds, interval = (float)interval.TotalSeconds,
                     },
                 },
             }), pins);

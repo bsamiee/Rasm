@@ -4,8 +4,8 @@ public import Rendering
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Dither_parameters {
-    public init(_ source: Threshold_code, period: UInt32 = 0, frames: UInt32 = 1, doublings: UInt32 = 3, cell: Float = 1) {
+extension imaging_dither_thresholds {
+    public init(_ source: imaging_threshold, period: UInt32 = 0, frames: UInt32 = 1, doublings: UInt32 = 3, cell: Float = 1) {
         self.init(thresholds: .init(), period: period, frames: frames, doublings: doublings, source: source, cell: cell, origin: .init())
     }
 }
@@ -20,7 +20,7 @@ extension imaging_error_diffusion {
     }
 }
 
-extension Quantized {
+extension imaging_quantized {
     public func plan(
         of scene: any MTLTexture, palette: (any MTLTexture)? = nil, thresholds: (any MTLTexture)? = nil, making mask: (side: UInt32, values: imaging_noise_mask)? = nil,
         passing errors: imaging_error_diffusion = .init(), into picture: any MTLTexture

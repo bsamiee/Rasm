@@ -34,15 +34,15 @@ internal sealed record Derivation(Func<material_texel, Vector4> Value, Seq<(Mate
         texel => new Vector4(material_slope_normal(texel.Values(slope).AsVector2()), 0f),
         [(slope, static (_, normal) => new Vector4(-normal.X, normal.Y, 0f, 0f) / float.Max(normal.Z, 1e-3f))]);
 
-    internal static Derivation Roughness(Func<metal_surface_properties, material_highlight> highlight, MaterialProperty stored, MaterialProperty variance) => new(
+    internal static Derivation Roughness(Func<shading_surface_properties, material_highlight> highlight, MaterialProperty stored, MaterialProperty variance) => new(
         texel => new Vector4(material_highlight_resolved(highlight(texel.surface), texel.Values(variance).X, Vector2.Zero).roughness, 0f, 0f, 0f),
         [(stored, (texel, seen) => new Vector4(float.RootN(float.Max(float.Pow(seen.X, 4f) - texel.Values(variance).X, 0f), 4), 0f, 0f, 0f))]);
 
     internal static Derivation Direction(
-        Func<metal_surface_properties, material_highlight> highlight, MaterialProperty stored, MaterialProperty variance, MaterialProperty covariance) => new(
+        Func<shading_surface_properties, material_highlight> highlight, MaterialProperty stored, MaterialProperty variance, MaterialProperty covariance) => new(
         texel => new Vector4(material_moment_direction(
             material_highlight_resolved(highlight(texel.surface), texel.Values(variance).X, texel.Values(covariance).AsVector2()).moment), 0f, 0f),
-        [(stored, static (_, seen) => metal_surface_properties.SlopeMoment(seen.X, Angle.FromRadians(-seen.Y)).ToVector128().AsVector4())]);
+        [(stored, static (_, seen) => shading_surface_properties.SlopeMoment(seen.X, Angle.FromRadians(-seen.Y)).ToVector128().AsVector4())]);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -110,19 +110,19 @@ public static class MaterialTexels {
 
     // --- [SURFACES]
 
-    extension(metal_surface_properties) {
+    extension(shading_surface_properties) {
         public static Vector64<float> SlopeMoment(float anisotropy, Angle tangent) {
             (float sin, float cos) = float.SinCos(2f * (float)tangent.Radians);
-            return surface_anisotropy_stretch(anisotropy) * Vector64.Create(cos, sin);
+            return shading_surface_anisotropy_stretch(anisotropy) * Vector64.Create(cos, sin);
         }
     }
 
-    extension(metal_surface_properties surface) {
+    extension(shading_surface_properties surface) {
         public Vector3 WeightedBase
-            => surface_color(surface.@base.AsVector4(), surface.conductor.AsVector4(), surface.conductor_weight, surface.haze.AsVector4(), surface.haze_within);
+            => shading_surface_color(surface.@base.AsVector4(), surface.conductor.AsVector4(), surface.conductor_weight, surface.haze.AsVector4(), surface.haze_within);
 
         [Description("Share of its base color a body shows with the haze from inside it, 1 where that haze is white or absent")]
-        public Vector3 Returned => surface_color(Vector4.One, Vector4.Zero, 0f, surface.haze.AsVector4(), surface.haze_within);
+        public Vector3 Returned => shading_surface_color(Vector4.One, Vector4.Zero, 0f, surface.haze.AsVector4(), surface.haze_within);
 
         internal material_highlight Core => Stated(surface.roughness, surface.anisotropy);
 

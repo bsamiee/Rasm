@@ -39,7 +39,7 @@ constexpr std::array<std::int64_t, 2> exposure_taps{16, 64};
 constexpr std::array<std::int64_t, 2> glare_reaches{5, 100};
 constexpr std::array<std::int64_t, 2> blur_limits{2, 8};
 constexpr std::array<std::int64_t, 3> filters{imaging_sensor_filter_bayer, imaging_sensor_filter_x_trans, imaging_sensor_filter_layered};
-constexpr metal_seed_parameters specks{.seed = 7, .draw = 1024U, .stream = 1U};
+constexpr shading_random_seed specks{.seed = 7, .draw = 1024U, .stream = 1U};
 constexpr auto card = Texel::of(0.18F, 0.18F, 0.18F);
 constexpr auto ground = Texel::of(0.5F, 0.25F, 1.0F);
 
@@ -73,7 +73,7 @@ auto watchmaker(const benchmark::State& state, float sharp) -> Work {
         .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F},
         .detail = 6.0F,
         .highlight_detail = static_cast<float>(state.range(2)),
-        .border = metal_wrap_mode_code_clamp
+        .border = shading_texture_wrap_clamp
     };
     return {
         .plan = {imaging_defocus_plan, imaging_defocus_shot{.fields = nullptr, .defocus = defocus}},
@@ -108,7 +108,7 @@ auto hand_over_ground(const benchmark::State& state) -> Work {
                             .strength = {1.0F, 1.0F},
                             .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F},
                             .detail = 8.0F,
-                            .border = metal_wrap_mode_code_clamp}
+                            .border = shading_texture_wrap_clamp}
                 }},
         .given = {{.role = imaging_defocus_role_scene, .content = evenly(ground)}, {.role = imaging_defocus_role_depth, .content = meters}},
         .wanted = imaging_defocus_role_picture,
@@ -126,7 +126,7 @@ auto starred(const benchmark::State&) -> Work {
                     .radius = 0.003F,
                     .scale = 1000.0F,
                     .dispersion = 1.0F,
-                    .gamut = rec709_gamut
+                    .gamut = shading_rec709_gamut
                 }},
         .given = {},
         .wanted = imaging_diffraction_role_picture,
@@ -147,7 +147,7 @@ auto walkers(const benchmark::State& state) -> Work {
                 imaging_motion_blur_scene{
                     .blur =
                         {.shutter = {.seconds = 0.5F},
-                            .motion = motion_field_displacement(0.5F),
+                            .motion = shading_motion_field_displacement(0.5F),
                             .depth = {.scale = 1.0F},
                             .light = {0.0F, 1.0F},
                             .discontinuity = 0.5F,
@@ -165,7 +165,7 @@ auto walkers(const benchmark::State& state) -> Work {
 
 auto panned(const benchmark::State& state) -> Work {
     struct Exposure {
-        std::vector<metal_packed_float4x4> poses;
+        std::vector<packed_float4x4> poses;
         imaging_motion_blur_scene scene;
     };
 
@@ -221,7 +221,7 @@ auto flared(const benchmark::State& state, Flare_part part) -> Work {
     lit->scene.lamps = {.first = &lit->lamp, .count = 1U};
     lit->scene.flare.lens.focus = {.focal_length = 0.0995F, .f_number = 5.0F, .sensor_height = 0.05F, .distance = 100.0F};
     lit->scene.elements = part == Flare_part::drawn ? lit->scene.elements : imaging_flare_element_rows{};
-    lit->scene.glass = part == Flare_part::traced ? lens_prescription_double_gauss : Lens_prescription{};
+    lit->scene.glass = part == Flare_part::traced ? lens_prescription_double_gauss : imaging_lens_prescription{};
     lit->scene.ghosts =
         part == Flare_part::copied ? imaging_ghost_copies{.count = 32U, .sizes = {-1.0F, 0.5F}, .softness = {0.002F, 0.02F}, .modulation = 0.35F, .shift = 0.01F} : imaging_ghost_copies{};
     lit->scene.shafts =
@@ -240,7 +240,7 @@ auto sensed(const benchmark::State& state) -> Work {
     auto capture = imaging_sensor_capture_full_frame;
     capture.sensor.filter = static_cast<imaging_sensor_filter>(state.range(2));
     capture.rows = extent_of(state).height;
-    capture.working = rec709_gamut;
+    capture.working = shading_rec709_gamut;
     return {
         .plan = {imaging_sensor_plan, capture},
         .given = {{.role = imaging_sensor_role_scene, .content = evenly(card)}},

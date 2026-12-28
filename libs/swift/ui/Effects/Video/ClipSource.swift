@@ -14,9 +14,9 @@ public import ShadingLayout
     }
 
     @Init(label: "_") public var edit: ClipEdit
-    public var fit: picture_fit = .covering
+    public var fit: shading_picture_fit = .covering
 
-    public init(_ clip: ClipDecoder, fit: picture_fit = .covering) { self.init(ClipEdit(clip), fit: fit) }
+    public init(_ clip: ClipDecoder, fit: shading_picture_fit = .covering) { self.init(ClipEdit(clip), fit: fit) }
 
     public var drivers: EffectDriver { .clock }
 

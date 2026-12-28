@@ -99,14 +99,14 @@ public sealed record LogCurve(
         => new(logBase, logSideSlope, logSideOffset, linSideSlope, linSideOffset,
             Some((linSideBreak, linearSlope.IfNone(() => logSideSlope * linSideSlope / ((linSideSlope * linSideBreak + linSideOffset) * float.Log(logBase))))));
 
-    internal static LogCurve Default { get; } = Of(default(Log_curve_parameters));
+    internal static LogCurve Default { get; } = Of(default(shading_log_curve));
 
-    internal static LogCurve Of(Log_curve_parameters stated)
+    internal static LogCurve Of(shading_log_curve stated)
         => new(2f, stated.log2_slope, stated.log_side_offset, stated.linear_side_slope, stated.linear_side_offset,
             stated.has_camera is 0u ? None : Some((stated.linear_side_break, stated.linear_slope)));
 
-    public Log_curve_parameters Parameters()
-        => Camera.Fold(new Log_curve_parameters {
+    public shading_log_curve Parameters()
+        => Camera.Fold(new shading_log_curve {
             log2_slope = LogSideSlope / float.Log2(Base), log_side_offset = LogSideOffset, linear_side_slope = LinSideSlope, linear_side_offset = LinSideOffset,
         }, static (parameters, camera) => parameters with { has_camera = 1u, linear_side_break = camera.LinSideBreak, linear_slope = camera.LinearSlope });
 }

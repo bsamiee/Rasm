@@ -26,10 +26,10 @@
 typedef enum __attribute__((enum_extensibility(closed))) vector_node_kind : uint32_t { vector_node_kind_shape, vector_node_kind_group, vector_node_kind_instances } vector_node_kind;
 
 typedef struct vector_node {
-    metal_packed_float3x2 transform MEANING("Into the space of the node around it, of the drawing at the top");
+    packed_float3x2 transform MEANING("Into the space of the node around it, of the drawing at the top");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of the finished node");
     vector_node_kind kind;
-    Blending_mode_code blend_mode;
+    shading_blend_mode blend_mode;
     uint32_t item MEANING("Row of the record of that kind");
     uint32_t count MEANING("Nodes inside it at any depth, which follow it. 0 for a shape");
     uint32_t id MEANING("Name the caller gives, returned by a query and by the identity result, where 0 is empty ground. Random draws stay with it");
@@ -79,14 +79,14 @@ typedef struct vector_group {
 } vector_group;
 
 typedef struct vector_placement {
-    metal_packed_float3x2 transform MEANING("Of one copy. All zeros draws nothing");
+    packed_float3x2 transform MEANING("Of one copy. All zeros draws nothing");
     packed_float4 tint MEANING("Straight color and opacity multiplied into every paint");
 } vector_placement;
 
 typedef struct vector_instances {
     uint32_t first_placement;
     uint32_t placement_count MEANING("Copies in the order they are painted. 0 for one in place");
-    metal_packed_float3x2 step MEANING("From one copy to the next, each taken from the one before it");
+    packed_float3x2 step MEANING("From one copy to the next, each taken from the one before it");
     uint32_t step_count MEANING("Copies the step makes of every placement, with the first in place. 0 for no step");
     packed_float2 column MEANING("From one repeat of all copies to the next, without end inside the clip around it. 0 for no repeat");
     packed_float2 row MEANING("From one row of repeats to the next");
@@ -166,7 +166,7 @@ typedef struct vector_change {
 // --- [VIEWS]
 
 typedef struct vector_view {
-    metal_packed_float3x3 transform MEANING("Drawing to pixels of the page, perspective included, with the origin at the top left");
+    packed_float3x3 transform MEANING("Drawing to pixels of the page, perspective included, with the origin at the top left");
     packed_float4 background MEANING("Straight color under the drawing");
     uint32_t origin MEANING("First pixel of the page to draw")[2];
     uint32_t extent MEANING("Pixels to draw, of any size")[2];

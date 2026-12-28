@@ -64,7 +64,7 @@ public import VectorLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension value_scale { fileprivate var strongest: Float { max(abs(lowest), abs(highest)) } }
+extension shading_value_scale { fileprivate var strongest: Float { max(abs(lowest), abs(highest)) } }
 
 extension FlowField {
     private func axes(on frame: ChartFrame, over area: CGRect) -> SIMD2<Double> {
@@ -145,7 +145,7 @@ extension StreakLayer {
 extension ArrowLayer {
     private var stated: chart_flow {
         chart_flow().with { flow in
-            (flow.spacing, flow.grain, flow.steps, flow.reference) = (Float(spacing), 1, 1, value_scale(from: lengths.lowerBound, to: lengths.upperBound).strongest)
+            (flow.spacing, flow.grain, flow.steps, flow.reference) = (Float(spacing), 1, 1, shading_value_scale(from: lengths.lowerBound, to: lengths.upperBound).strongest)
         }
     }
 

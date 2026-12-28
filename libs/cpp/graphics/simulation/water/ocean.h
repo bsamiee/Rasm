@@ -141,9 +141,9 @@ static inline simulation_ocean_pulse simulation_ocean_pulse_of(const float wave,
     const float twice = 2.0F * wave * depth;
     const float shallow = PRECISE(tanh)(wave * depth);
     const float stiff = tension * wave * wave;
-    const float omega = __builtin_sqrtf((standard_gravity + stiff) * wave * shallow);
+    const float omega = __builtin_sqrtf((shading_standard_gravity + stiff) * wave * shallow);
     const float bottomed = twice < 40.0F ? twice / PRECISE(sinh)(twice) : 0.0F;
-    const simulation_ocean_pulse pulse = {omega, 0.5F * omega / wave * ((standard_gravity + 3.0F * stiff) / (standard_gravity + stiff) + bottomed), shallow};
+    const simulation_ocean_pulse pulse = {omega, 0.5F * omega / wave * ((shading_standard_gravity + 3.0F * stiff) / (shading_standard_gravity + stiff) + bottomed), shallow};
     return pulse;
 }
 

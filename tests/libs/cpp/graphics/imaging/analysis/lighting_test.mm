@@ -36,7 +36,7 @@ TEST_CASE("An even gray at the white of D65 has the temperature and tint the CIE
             settings,
             imaging_light_role_readings,
             {{.role = imaging_light_role_scene, .object = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{gray, gray, gray, 1.0F}; })}},
-            {.width = measured_columns, .height = imaging_light_row_count});
+            {.width = imaging_measured_columns, .height = imaging_light_row_count});
         imaging_light light{};
         imaging_light_read(&settings, readings.front().data(), nullptr, &light);
         CHECK(light.found == 1U);

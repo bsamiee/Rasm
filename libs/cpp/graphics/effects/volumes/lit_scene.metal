@@ -62,9 +62,9 @@ struct Steam_mixing {
 struct Volume_lighting {
     Volumes volumes;
     constant Volume_frame& frame;
-    constant metal_light* lamps;
+    constant shading_light* lamps;
     constant effect_volume_shade* shades;
-    const device light_mask* masks;
+    const device shading_light_mask* masks;
     const device Volume_emitter* emitters;
     const thread metal::array<metal::texture2d<float, metal::access::read>, effect_volume_most_shades>& drawn_depths;
     const thread metal::array<metal::texture3d<float>, effect_volume_most_filled>& flames;
@@ -102,7 +102,7 @@ struct Volume_lighting {
             const auto cast = [&] { return shading::Depth_shade{shading_camera_view(shades[at].view), drawn_depths[at], shades[at].bias}(point); };
             return shades[at].lamp == index && held > 0.0F ? held * cast() : held;
         });
-        const metal_contact_parameters contact = frame.view.contact;
+        const shading_visibility_contact contact = frame.view.contact;
         const float reach = metal::min(distance, frame.view.contact_reach);
         const auto passed = [&] {
             const shading_camera_view camera = frame.seen;
@@ -114,7 +114,7 @@ struct Volume_lighting {
         return shown > 0.0F && reach > 0.0F && contact.thickness > contact.bias && contact.steps > 0U && !metal::is_null_texture(beyond) ? shown * passed() : shown;
     }
 
-    auto lamp(const uint index) const -> shading::Light { return {with<&metal_light::masks, &metal_light::mask_count>(metal_light(lamps[index]), masks, frame.masks)}; }
+    auto lamp(const uint index) const -> shading::Light { return {with<&shading_light::masks, &shading_light::mask_count>(shading_light(lamps[index]), masks, frame.masks)}; }
 
     auto drawn(const uint index) const -> float2 { return float2(golden_sequence(index, random.x), golden_sequence(index, random.y)); }
 
@@ -285,7 +285,7 @@ effect_volume_surface(metal::texture3d<float, metal::access::write> output [[tex
     const uint3 cell = grid_index();
     const float3 cells = float3(volume_extent(output));
     const device Volume_matter& held = matter[volume];
-    const Volumes volumes{matter, volume + 1U, metal_table_texture{}, float2(0.0F), float3(0.0F, 1.0F, 0.0F), Grid_reads{grids}};
+    const Volumes volumes{matter, volume + 1U, shading_texture_table{}, float2(0.0F), float3(0.0F, 1.0F, 0.0F), Grid_reads{grids}};
     const float3 size(held.stated.size);
     const float reach = held.stated.billows.turbulence;
     const float3 share = (float3(cell) + 0.5F) / cells;
@@ -307,16 +307,16 @@ effect_volume_surface(metal::texture3d<float, metal::access::write> output [[tex
 // --- [LIGHT_OF_FLAMES]
 
 [[kernel]] void effect_fire_glow(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Volume_fire* fires [[buffer(0)]]) {
-    constexpr metal_spectral_quadrature visible{.shortest = 0.38F, .longest = 0.78F, .count = 200U, .offset = 0.5F, .averaging = 0.0F};
+    constexpr shading_spectrum_samples visible{.shortest = 0.38F, .longest = 0.78F, .count = 200U, .offset = 0.5F, .averaging = 0.0F};
     constexpr float finest = (visible.longest - visible.shortest) / float(visible.count);
     constexpr float opaque = 100.0F;
     const uint2 index = grid_position();
     const Volume_fire held = fires[index.y / effect_fire_rows];
     const float step = held.fire.hottest / float(effect_fire_temperatures - 1);
     const auto absorbed = [&](const Wavelengths at) -> float4 {
-        const metal_medium_smoke smoke = held.medium.smoke;
+        const shading_medium_smoke smoke = held.medium.smoke;
         const float taken = 1.0F - shading::channel_mean(float3(smoke.albedo));
-        return held.medium.code == metal_medium_code_smoke ? taken * smoke.extinction * metal::powr(photopic_wavelength / at.length, float4(smoke.exponent))
+        return held.medium.code == shading_medium_form_smoke ? taken * smoke.extinction * metal::powr(photopic_wavelength / at.length, float4(smoke.exponent))
                                                            : float4(shading::channel_mean(shading::medium_of(held.medium).absorption));
     };
     const auto reacting = [&](const Wavelengths at) {
@@ -326,7 +326,7 @@ effect_volume_surface(metal::texture3d<float, metal::access::write> output [[tex
             return sum + own.energy / width * normal_density((at.length - own.center) / width);
         });
     };
-    const auto radiating = [&](const uint at) { return metal_thermal_emitter{.temperature = step * float(at), .optical_depth = opaque, .absorption_exponent = 0.0F}; };
+    const auto radiating = [&](const uint at) { return shading_spectrum_thermal{.temperature = step * float(at), .optical_depth = opaque, .absorption_exponent = 0.0F}; };
     const auto sooty = [&](const uint at) { return observed(visible, radiating(at), absorbed).light(); };
     const auto lit = [&]() -> float3 {
         switch (effect_fire_row(index.y % effect_fire_rows)) {
@@ -346,7 +346,7 @@ effect_volume_surface(metal::texture3d<float, metal::access::write> output [[tex
 }
 
 [[kernel]] void effect_volume_emission(metal::texture3d<float, metal::access::write> output [[texture(0)]],
-    metal_table_texture glow [[texture(1)]],
+    shading_texture_table glow [[texture(1)]],
     metal::array<metal::texture3d<float>, volume_stored_grids> grids [[texture(2)]],
     const device Volume_matter* matter [[buffer(0)]],
     constant Volume_frame& frame [[buffer(1)]],
@@ -459,7 +459,7 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
 
 [[kernel]] void effect_volume_illumination(metal::texture3d<float, metal::access::write> flames [[texture(0)]],
     metal::texture3d<float, metal::access::write> depths [[texture(1)]],
-    metal_table_texture glow [[texture(2)]],
+    shading_texture_table glow [[texture(2)]],
     metal::array<metal::texture3d<float>, volume_stored_grids> grids [[texture(3)]],
     metal::array<metal::texture3d<float>, effect_volume_most_fires> emissions [[texture(3 + volume_stored_grids)]],
     const device Volume_matter* matter [[buffer(0)]],
@@ -509,7 +509,7 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
     metal::texture3d<float, metal::access::write> fluence [[texture(4)]],
     metal::texture2d<float, metal::access::read> surfaces [[texture(5)]],
     metal::texture2d<float, metal::access::read> beyond [[texture(6)]],
-    metal_table_texture glow [[texture(7)]],
+    shading_texture_table glow [[texture(7)]],
     metal::array<metal::texture2d<float, metal::access::read>, effect_volume_most_shades> drawn_depths [[texture(8)]],
     metal::array<metal::texture3d<float>, volume_stored_grids> grids [[texture(8 + effect_volume_most_shades)]],
     metal::array<metal::texture3d<float>, effect_volume_most_filled> flames [[texture(8 + effect_volume_most_shades + volume_stored_grids)]],
@@ -517,9 +517,9 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
     const device Volume_matter* matter [[buffer(0)]],
     const device Volume_emitter* emitters [[buffer(1)]],
     constant Volume_frame& frame [[buffer(2)]],
-    constant metal_light* lamps [[buffer(3)]],
+    constant shading_light* lamps [[buffer(3)]],
     constant effect_volume_shade* shades [[buffer(4)]],
-    const device light_mask* masks [[buffer(5)]]) {
+    const device shading_light_mask* masks [[buffer(5)]]) {
     const uint2 position = grid_position();
     const bool sliced = !metal::is_null_texture(sliced_light);
     const uint3 extent = sliced ? volume_extent(sliced_light) : uint3(texture_extent(light), 1U);
@@ -533,8 +533,8 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
     const float farthest = metal::min(shading::surface_distance(camera, sight, surfaces, position), frame.view.froxels.reach);
     const Volume_spans spans = volumes.spans(sight, farthest);
     const Volume_lighting source{volumes, frame, lamps, shades, masks, emitters, drawn_depths, flames, depths, beyond, sight, sequence(0U, 1U).square};
-    const metal_march_parameters stated = frame.view.march;
-    const metal_march_parameters march = sliced ? metal_march_parameters{metal::max(stated.samples / extent.z, 1U), stated.octaves, 1.0F, -1.0F} : shading::reaching(stated, float3(volumes.slowest()));
+    const shading_medium_march stated = frame.view.march;
+    const shading_medium_march march = sliced ? shading_medium_march{metal::max(stated.samples / extent.z, 1U), stated.octaves, 1.0F, -1.0F} : shading::reaching(stated, float3(volumes.slowest()));
     const auto edge = [&](const uint slice) { return frame.view.froxels.edge(float(slice) / float(extent.z)); };
     fold(Steps<effect_volume_most_slices>(extent.z), shading::Traversal<>{}, [&](const uint slice, const shading::Traversal<> held) {
         const uint3 at(position, slice);
@@ -547,7 +547,7 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
             };
             return width > 0.0F ? lit(volumes.mixed(crossed, sight, first, width, draws.x)) : before;
         };
-        shading::Traversal<> passed = shading::marched(crossed, Steps<metal_march_most_samples>(march.samples), march.growth, draws.x, held, stepped, shading::unfinished(march.cutoff));
+        shading::Traversal<> passed = shading::marched(crossed, Steps<shading_march_most_samples>(march.samples), march.growth, draws.x, held, stepped, shading::unfinished(march.cutoff));
         passed.light.radiance += source.specks(part);
         const float4 seen(passed.light.radiance, passed.light.moments.x);
         const float4 left(passed.light.transmission, passed.light.moments.y);
@@ -569,7 +569,7 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
     const shading_camera_view camera = frame.view.camera;
     const Ray sight = world_ray(camera, shading::sample_position(position));
     const float farthest = metal::min(shading::surface_distance(camera, sight, surfaces, position), frame.view.froxels.reach);
-    const Volumes volumes{matter, frame.volumes, metal_table_texture{}, float2(0.0F), float3(frame.view.up), Grid_reads{grids}};
+    const Volumes volumes{matter, frame.volumes, shading_texture_table{}, float2(0.0F), float3(frame.view.up), Grid_reads{grids}};
     const float3 bent = fold(Steps<effect_volume_most>(frame.volumes), float3(0.0F), [&](const uint index, const float3 held) {
         const device Volume_matter& own = matter[index];
         const device field_picture& heat = own.stated.temperature;
@@ -578,7 +578,7 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
         const auto summed = [&, first = first, last = last] {
             const float3 cells = volumes.read.cells(heat.picture.slot);
             const auto refracted = [&](const float3 point) { return frame.view.refractivity * air / metal::max(volumes.value(own.temperature, heat, point), air); };
-            const Steps<metal_march_most_samples> steps(frame.view.march.samples);
+            const Steps<shading_march_most_samples> steps(frame.view.march.samples);
             return shading::marched(
                 shading::Ray_path{{first, metal::min(last, farthest)}}, steps, 1.0F, 0.5F, held, [&](const uint, const float3 sum, const float, const float place, const float width) {
                     const float3 point = sight.origin + sight.direction * place;

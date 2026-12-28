@@ -58,7 +58,7 @@ auto pane_of(const packed_float3& facing, const shading_weather_wind& wind, cons
     const packed_float2 along{(blowing.x * aside.x) + (blowing.z * aside.y), (blowing.x * down.x) + (blowing.y * down.y) + (blowing.z * down.z)};
     const auto speed = std::hypot(along.x, along.y);
     const auto slant = shading_weather_slant(wind, rain, 2.0F).slant;
-    return {.pull = {0.0F, standard_gravity * level}, .blown = {sheltered_drag * speed * along.x, sheltered_drag * speed * along.y}, .received = shading_weather_received(slant, facing)};
+    return {.pull = {0.0F, shading_standard_gravity * level}, .blown = {sheltered_drag * speed * along.x, sheltered_drag * speed * along.y}, .received = shading_weather_received(slant, facing)};
 }
 
 auto frame_of(const effect_drops_scene& scene, const scheduling_request& request, bool wide) -> effect_drops_frame {
@@ -94,7 +94,7 @@ auto frame_of(const effect_drops_scene& scene, const scheduling_request& request
     const auto volume = std::numbers::pi_v<float> / 6.0F * cubed;
     const auto struck = rain.rate / hour_of_millimeters * pane.received * size.x * size.y * scene.elapsed / volume;
     const auto moment = std::bit_cast<std::uint64_t>(scene.time);
-    const auto step = mixed_word(drops.seed ^ static_cast<std::uint32_t>(moment ^ (moment >> 32U)));
+    const auto step = shading_mixed_word(drops.seed ^ static_cast<std::uint32_t>(moment ^ (moment >> 32U)));
     const auto chance = static_cast<float>(step >> 8U) * 0x1p-24F;
     const packed_float4 whole{0.0F, 0.0F, 1.0F, 1.0F};
     const auto placed = part.z > 0.0F ? packed_float4{part.x / size.x, part.y / size.y, part.z / size.x, part.w / size.y} : whole;

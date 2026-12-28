@@ -121,7 +121,7 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto texels_above(std::uint32_t channel, float threshold = 0.0F) -> imaging_distance_transform {
-    return {.threshold = threshold, .first = 1U << channel, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}};
+    return {.threshold = threshold, .first = 1U << channel, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp, .texel_size = {1.0F, 1.0F}};
 }
 
 inline auto charted(scheduling::Plan& plan, const Chart_roles& roles, std::uint32_t count, const scheduling_request& request) -> Charts {

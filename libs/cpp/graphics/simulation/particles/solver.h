@@ -41,7 +41,7 @@ typedef struct simulation_particle_frame {
     uint32_t offspring MEANING("A bit for each source whose births are children of other particles");
     uint32_t grids MEANING("A bit for each source that gives one birth a cell");
     uint32_t cells MEANING("Cells of all of those");
-    neighbor_grid company MEANING("Cells the living are sorted into where they flock");
+    simulation_neighbor_grid company MEANING("Cells the living are sorted into where they flock");
     simulation_source_lattice sources[simulation_particle_source_limit];
 } simulation_particle_frame;
 

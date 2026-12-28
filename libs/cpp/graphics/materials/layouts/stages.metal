@@ -395,7 +395,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
     constexpr float near = 0x1p-10F;
     constexpr uint most = 64U;
     const auto unlike = [&](const float share, const uint times) { return metal::abs(float(times) * share - metal::rint(float(times) * share)) >= near; };
-    const Pattern_steps steps = laid.steps();
+    const shading_pattern_steps steps = laid.steps();
     const float2 up(steps.up);
     const float along = metal::abs(steps.along.x);
     const uint times = fold(Steps<most>(), 1U, [](const uint, const uint held) { return held + 1U; }, [&](const uint held) { return unlike(safe_div(up.x, along), held); });

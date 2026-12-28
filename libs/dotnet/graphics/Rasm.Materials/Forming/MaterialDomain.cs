@@ -249,7 +249,7 @@ public sealed record MaterialWash(
         slope = Way.Parameters(),
         path = new() {
             angle = (float)Turn.Radians, distance = (float)Distance.Meters, decay = Decay.Map(static held => (float)held.Meters).IfNone(Unlimited), steps = (uint)Steps.IfNone(0),
-            carried = Highest.Map(static highest => highest ? Transport_code.highest : Transport_code.lowest).IfNone(Transport_code.average),
+            carried = Highest.Map(static highest => highest ? imaging_transport.highest : imaging_transport.lowest).IfNone(imaging_transport.average),
         },
     };
 }

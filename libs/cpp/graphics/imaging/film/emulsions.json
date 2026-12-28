@@ -1,5 +1,5 @@
 {
-    "Film_development": {
+    "imaging_film_development": {
         "published": { "title": "As published", "image": "published", "agitation": 1.0, "inhibition": 1.0, "tint": [1.0, 1.0, 1.0], "tone": [1.0, 1.0, 1.0] },
         "blue_tint": {
             "base": "published",
@@ -16,10 +16,10 @@
             "tint": [1.0, 0.65, 0.68]
         }
     },
-    "Film_stage": { "metered": { "title": "Metered exposure, published development", "crystal_size": 1.0, "halation_size": 1.0, "backing": 1.0, "development": "published" } },
-    "Film_printing": { "timed": { "title": "Timed print", "timing": 1.0, "tracking": 0.8, "grade": 1.0, "enlargement": 1.0 } },
-    "Film_projection": { "xenon": { "title": "Xenon lamp", "lamp": { "temperature": 5400.0 }, "adaptation": 1.0, "flare": 0.002, "lens": 3.7 } },
-    "Film_process": {
+    "imaging_film_stage": { "metered": { "title": "Metered exposure, published development", "crystal_size": 1.0, "halation_size": 1.0, "backing": 1.0, "development": "published" } },
+    "imaging_film_printing": { "timed": { "title": "Timed print", "timing": 1.0, "tracking": 0.8, "grade": 1.0, "enlargement": 1.0 } },
+    "imaging_film_projection": { "xenon": { "title": "Xenon lamp", "lamp": { "temperature": 5400.0 }, "adaptation": 1.0, "flare": 0.002, "lens": 3.7 } },
+    "imaging_film_process": {
         "daylight": { "title": "Daylight negative, printed", "camera": { "base": "metered", "stock": "vision3_250d" }, "print": { "base": "metered", "stock": "vision_2383" }, "printing": "timed", "projection": "xenon" },
         "tungsten": { "base": "daylight", "title": "Tungsten negative, printed", "camera": { "stock": "vision3_500t" } },
         "nostalgia": { "base": "daylight", "camera": { "stock": "portra_400", "stops": 0.7 } },

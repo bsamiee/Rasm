@@ -266,7 +266,7 @@ extension ParticleSystem {
 
     private func sheet(as space: PixelColorSpace, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
         try RenderingError.require(pictures.count <= Self.mostPictures, .capacity(pictures.count, limit: Self.mostPictures))
-        let pixels = metal_pixel_encoding(space: space)
+        let pixels = shading_color_pixel(space: space)
         let stills = try pictures.map { picture throws(RenderingError) in try picture.opened() }.compactMap(\.self)
         func opened(on graph: inout PassGraph) throws(RenderingError) -> [any MTLTexture] {
             try pictures.map { picture throws(RenderingError) in try graph.opened(picture, as: pixels, over: textures, in: frame) }
@@ -292,20 +292,20 @@ extension ParticleSystem {
             width: side, height: side, pixelFormat: .rgba16Float, label: "Effects.ParticlePictures", slices: sides.count, levels: MipPyramid.levelCount(width: side, height: side))
     }
 
-    private static func fitted(_ pictures: [any MTLTexture], holding pixels: metal_pixel_encoding, into sheet: any MTLTexture) throws(RenderingError) -> [Pass] {
+    private static func fitted(_ pictures: [any MTLTexture], holding pixels: shading_color_pixel, into sheet: any MTLTexture) throws(RenderingError) -> [Pass] {
         let passes = try pictures.enumerated().map { slice, picture throws(RenderingError) in
             try MipPyramid(sheet, slice: slice).passes { base in .plan(fitted(picture, holding: pixels, into: base)) }
         }
         return passes.flatMap(\.self)
     }
 
-    private static func fitted(_ picture: any MTLTexture, holding pixels: metal_pixel_encoding, into square: any MTLTexture) -> Pass.Plan {
+    private static func fitted(_ picture: any MTLTexture, holding pixels: shading_color_pixel, into square: any MTLTexture) -> Pass.Plan {
         let (width, height) = (Int32(picture.width), Int32(picture.height))
         let side = max(width, height)
         let (left, top) = ((width - side) / 2, (height - side) / 2)
         var resizing = imaging_resizing()
         (resizing.columns, resizing.rows, resizing.pixels) = (UInt32(width), UInt32(height), pixels)
-        resizing.region = Sample_region(left: left, top: top, right: left + side, bottom: top + side)
+        resizing.region = shading_sample_region(left: left, top: top, right: left + side, bottom: top + side)
         (resizing.shrinking, resizing.growing, resizing.across, resizing.down) = (.mitchell, .mitchell, .transparentBlack, .transparentBlack)
         return Pass.Plan(
             unsafe imaging_resizing_plan, resizing, size: SIMD2(square.width, square.height), reading: [imaging_resizing_role.picture: .texture(picture)], writing: [.resized: .texture(square)],

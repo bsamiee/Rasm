@@ -26,11 +26,11 @@ extension shading_camera_pose {
     }
 }
 
-extension Frame_motion {
+extension reconstruction_frame_motion {
     private static let widestStep: Float = .pi / 90
     private static let mostPoses: Float = 128
 
-    public func parted(over exposure: imaging_shutter, after interval: Float) -> (traveled: Self, poses: [metal_packed_float4x4]) {
+    public func parted(over exposure: imaging_shutter, after interval: Float) -> (traveled: Self, poses: [packed_float4x4]) {
         let lens = current.camera.lens
         switch lens.kind {
         case .rectilinear where !shading_camera_bends(lens.distortion):
@@ -59,20 +59,20 @@ extension Frame_motion {
 
 extension imaging_motion_blur {
     public init(
-        through shutter: imaging_shutter, following motion: motion_field = .init(), depth: shading_camera_depth = .init(), light: SIMD2<Float> = SIMD2(0, 1), discontinuity: Float = 0.01,
-        reach: Float = 0.06, taps: UInt32 = 24, seed: metal_seed_parameters = .init()
+        through shutter: imaging_shutter, following motion: shading_motion_field = .init(), depth: shading_camera_depth = .init(), light: SIMD2<Float> = SIMD2(0, 1), discontinuity: Float = 0.01,
+        reach: Float = 0.06, taps: UInt32 = 24, seed: shading_random_seed = .init()
     ) { self.init(shutter: shutter, motion: motion, depth: depth, light: light, discontinuity: discontinuity, reach: reach, taps: taps, poses: 0, seed: seed) }
 
     public func plan(
-        of scene: any MTLTexture, turning poses: [metal_packed_float4x4] = [], reading measures: [imaging_motion_blur_role: (any MTLTexture)?] = [:], into picture: any MTLTexture
+        of scene: any MTLTexture, turning poses: [packed_float4x4] = [], reading measures: [imaging_motion_blur_role: (any MTLTexture)?] = [:], into picture: any MTLTexture
     ) -> Pass.Plan {
         let read = measures.merging([.scene: scene]) { _, light in light }
         return plan(turning: poses, reading: read.mapValues { held in held.map { texture in .texture(texture) } }, writing: [.picture: .texture(picture)])
     }
 
     public func plan(
-        size: SIMD2<Int>? = nil, turning poses: [metal_packed_float4x4] = [], reading: [imaging_motion_blur_role: Pass.Plan.Resource?], from origin: metal_grid_origin = .init(),
-        in whole: metal_grid_origin = .init(), writing: [imaging_motion_blur_role: Pass.Plan.Resource] = [:], making: Set<imaging_motion_blur_role> = []
+        size: SIMD2<Int>? = nil, turning poses: [packed_float4x4] = [], reading: [imaging_motion_blur_role: Pass.Plan.Resource?], from origin: shading_kernel_origin = .init(),
+        in whole: shading_kernel_origin = .init(), writing: [imaging_motion_blur_role: Pass.Plan.Resource] = [:], making: Set<imaging_motion_blur_role> = []
     ) -> Pass.Plan {
         var record = self
         record.poses = UInt32(clamping: poses.count)

@@ -212,7 +212,7 @@ struct Surface_piece {
 
     auto parted(const Surface_piece piece, const float reach) const -> Surface_piece {
         const Surface_piece shape = piece.shaped() ? piece : *this;
-        return {key ^ mixed_word(piece.key), reach, shape.middle, shape.spread, wall.nearer(with<&Surface_wall::depth>(piece.wall, piece.depth > 0.0F ? piece.depth : INFINITY))};
+        return {key ^ shading_mixed_word(piece.key), reach, shape.middle, shape.spread, wall.nearer(with<&Surface_wall::depth>(piece.wall, piece.depth > 0.0F ? piece.depth : INFINITY))};
     }
 
     auto raised(const float rise) const -> Surface_piece {
@@ -304,7 +304,7 @@ struct Surface_unit {
 };
 
 struct Surface_state {
-    metal_surface_properties surface;
+    shading_surface_properties surface;
     Surface_surroundings surroundings;
     Surface_location site;
     Surface_location stock;
@@ -433,7 +433,7 @@ struct Surface_state {
     }
 
     MEANING("What a place shows soaked that has this face and another, their tints each weighed by the light its dry body sends back") [[gnu::always_inline]] auto soaked_beside(
-        const metal_surface_properties other, const shading::Soaked_face wet, const float share) const -> shading::Soaked_face {
+        const shading_surface_properties other, const shading::Soaked_face wet, const float share) const -> shading::Soaked_face {
         const auto matte = [](const auto& at) { return at.base.rgb * ((1.0F - at.conductor.a) * (1.0F - at.transmission.a) * at.base.a * at.opacity); };
         const float3 own = matte(surface) * (1.0F - share);
         const float3 beside = matte(other) * share;
@@ -442,11 +442,11 @@ struct Surface_state {
         return {safe_div(own * soaked.tint + beside * wet.tint, own + beside, float3(1.0F)), view.x + view.y, shown.roughness, shown.mirror};
     }
 
-    [[gnu::always_inline]] auto dominated_by(const metal_surface_properties other, const float share) const -> bool { return other.opacity * share > surface.opacity * (1.0F - share); }
+    [[gnu::always_inline]] auto dominated_by(const shading_surface_properties other, const float share) const -> bool { return other.opacity * share > surface.opacity * (1.0F - share); }
 
     MEANING("Another matter in view over that share, open to liquids by its own pores, whose color was worked out through a face of that index. One that is this matter changed passes both on")
     [[gnu::always_inline]] auto
-    replaced(const metal_surface_properties other, const Dual<2> share, const uint kind, const Dual<2> open = 0.0F, const float index = 1.0F) const -> Surface_state {
+    replaced(const shading_surface_properties other, const Dual<2> share, const uint kind, const Dual<2> open = 0.0F, const float index = 1.0F) const -> Surface_state {
         const Dual<2> left = mix(pores, open, share);
         const float kept = safe_div(metal::min(left.value, pores.value), pores.value, 1.0F);
         const bool covered = dominated_by(other, share.value);
@@ -463,7 +463,7 @@ struct Surface_state {
     [[gnu::always_inline]] auto raised(const Dual<2> rise) const -> Surface_state { return with<&Surface_state::height, &Surface_state::coat>(height + rise, coat + rise); }
 
     MEANING("Dry grains lying loose on it, which hide a share of it and leave a share of their own layer open") [[gnu::always_inline]] auto strewn(
-        const Dual<2> depth, const metal_surface_properties grains, const Dual<2> hidden = 0.0F, const Dual<2> open = 0.0F) const -> Surface_state {
+        const Dual<2> depth, const shading_surface_properties grains, const Dual<2> hidden = 0.0F, const Dual<2> open = 0.0F) const -> Surface_state {
         const shading::Sheet light = shading::grain_light(grains.base.rgb, shading::grains_behind(hidden.value));
         return replaced(shading::lying_on(surface, grains, light), hidden, constituent, open)
             .with<&Surface_state::surroundings, &Surface_state::coat, &Surface_state::deposit>(

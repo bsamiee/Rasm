@@ -30,8 +30,8 @@ constexpr constant uint tile_side = measured_tile_side;
 constexpr constant uint group_side = measured_group_side;
 constexpr constant uint thread_side = tile_side / group_side;
 constexpr constant uint group_size = group_side * group_side;
-constexpr constant uint most_tiles = uint(grid_longest_side) / tile_side;
-constexpr constant uint columns = measured_columns;
+constexpr constant uint most_tiles = uint(shading_grid_longest_side) / tile_side;
+constexpr constant uint columns = imaging_measured_columns;
 constexpr constant uint part_rows = measured_part_rows;
 constexpr constant uint most_colors = imaging_palette_limit;
 constexpr constant float palette_steps = 0x1p19F;
@@ -47,7 +47,7 @@ constexpr constant float tone_gamma = 2.2F;
 // --- [READINGS]
 
 struct Color_reading {
-    Imaging_measured settings;
+    imaging_measured settings;
 
     auto scaled(const float4 value) const -> float4 {
         const bool logarithmic = settings.stops != 0U;
@@ -89,7 +89,7 @@ struct Measured_pixel {
 struct Measured_picture {
     metal::array<metal::texture2d<float, metal::access::read>, 3U> pictures;
     metal::texture2d<float> selection;
-    Imaging_measured settings;
+    imaging_measured settings;
     Measured_place place;
     uint2 extent;
 
@@ -144,11 +144,11 @@ struct Measured_picture {
 
     auto band() const -> float2 {
         switch (settings.band) {
-        case measured_band_none:
+        case imaging_measured_band_none:
             return float2(-INFINITY, INFINITY);
-        case measured_band_limits:
+        case imaging_measured_band_limits:
             return float2(settings.low, settings.high);
-        case measured_band_ranks:
+        case imaging_measured_band_ranks:
             return float2(pictures[2].read(uint2(settings.low_rank, 0U)).x, pictures[2].read(uint2(settings.high_rank, 0U)).x);
         }
     }
@@ -162,7 +162,7 @@ struct Measured_picture {
         const float2 exponent(settings.ranged_power, settings.chroma_power);
         const float2 power = metal::select(metal::powr(metal::max(float2(level, range.y - range.x), 0.0F), exponent), float2(1.0F), exponent == 0.0F);
         const float even = settings.gain == 0.0F && settings.offset == 0.0F ? 1.0F : metal::max(metal::fma(settings.gain, power.x * power.y, settings.offset), 0.0F);
-        const float above = settings.excess != 0U && settings.band != measured_band_none ? metal::max(level - kept.x, 0.0F) : 1.0F;
+        const float above = settings.excess != 0U && settings.band != imaging_measured_band_none ? metal::max(level - kept.x, 0.0F) : 1.0F;
         const float placed = Pixel_bounds::of(settings.center, whole()).holds(origin() + at) ? 1.0F : 1.0F - settings.surround;
         const float covered = settings.coverage != 0U ? metal::saturate(color.a) : 1.0F;
         return within ? even * above * placed * selected(at) * covered : 0.0F;
@@ -273,22 +273,22 @@ struct Measured_part {
         };
     }
 
-    auto column(const Measured_column which, const float2 extent, const float pixels) const -> float4 {
+    auto column(const imaging_measured_column which, const float2 extent, const float pixels) const -> float4 {
         const auto shared = [&](const float4 total) { return safe_div(total, float4(amount.x)); };
         switch (which) {
-        case measured_column_mean:
+        case imaging_measured_column_mean:
             return shared(sum);
-        case measured_column_deviation:
+        case imaging_measured_column_deviation:
             return metal::sqrt(shared(squares));
-        case measured_column_least:
+        case imaging_measured_column_least:
             return least;
-        case measured_column_greatest:
+        case imaging_measured_column_greatest:
             return greatest;
-        case measured_column_amount:
+        case imaging_measured_column_amount:
             return float4(amount.x, float(tally.x), safe_div(float2(tally.xz), float2(pixels)));
-        case measured_column_place:
+        case imaging_measured_column_place:
             return float4(shared(place).xy, metal::sqrt(shared(place).zw)) / extent.xyxy;
-        case measured_column_peak:
+        case imaging_measured_column_peak:
             return float4(shading::sample_position(uint2(tally.y & 0xFFFFU, tally.y >> 16U)) / extent, amount.yz);
         }
     }
@@ -367,7 +367,7 @@ inline auto scope_bin(const thread imaging_scope& scope, const thread Scoped_pix
 
 // --- [READINGS]
 
-[[kernel, required_threads_per_threadgroup(measured_group_side, measured_group_side, 1)]] void imaging_measured(metal::texture2d<float, metal::access::write> table [[texture(0)]],
+[[host_name("imaging_measured")]] [[kernel, required_threads_per_threadgroup(measured_group_side, measured_group_side, 1)]] void measured_kernel(metal::texture2d<float, metal::access::write> table [[texture(0)]],
     const metal::array<metal::texture2d<float, metal::access::read>, 3U> pictures [[texture(1)]],
     metal::texture2d<float> selection [[texture(4)]],
     constant Placed_reading* const rows [[buffer(0)]],
@@ -420,11 +420,11 @@ inline auto scope_bin(const thread imaging_scope& scope, const thread Scoped_pix
             count, {index, group_size}, Measured_part::none(), [&](const uint part, const Measured_part held) { return held.joined(Measured_part::held(parts + part_rows * (row * count + part))); }));
         const uint line = batch.first + row;
         const Measured_part result = Measured_part::held(earlier + part_rows * line).joined(own).joined(Measured_part::none(span.x * span.y));
-        const auto column = [&](const Measured_column which) {
+        const auto column = [&](const imaging_measured_column which) {
             const float2 sides(float(reading.place.whole.x), float(reading.place.whole.y));
-            return result.amount.x > 0.0F || which == measured_column_amount ? result.column(which, sides, float(reading.place.pixels)) : float4(0.0F);
+            return result.amount.x > 0.0F || which == imaging_measured_column_amount ? result.column(which, sides, float(reading.place.pixels)) : float4(0.0F);
         };
-        const auto written = [&] { return each(Steps<columns>(), [&](const uint at) { table.write(column(Measured_column(at)), uint2(at, line)); }); };
+        const auto written = [&] { return each(Steps<columns>(), [&](const uint at) { table.write(column(imaging_measured_column(at)), uint2(at, line)); }); };
         const auto single = [&] { table.write(float4(column(reading.settings.column).rgb, result.amount.x), uint2(0U, line)); };
         index == 0U ? result.keep(kept + part_rows * line) : void();
         index == 0U ? table.get_width() == 1U ? single() : void(written()) : void();
@@ -447,23 +447,23 @@ inline auto scope_bin(const thread imaging_scope& scope, const thread Scoped_pix
     output.write(picture.bounds().holds(chosen) ? read() : read_or(earlier, position, float4(0.0F)), position);
 }
 
-[[kernel]] void imaging_followed(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_followed")]] [[kernel]] void followed_kernel(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> table [[texture(1)]],
     metal::texture2d<float, metal::access::read> previous [[texture(2)]],
-    constant Imaging_followed& settings [[buffer(0)]]) {
+    constant imaging_followed& settings [[buffer(0)]]) {
     const uint2 position = grid_position();
     const bool single = settings.picture != 0U || table.get_width() == 1U;
     const bool started = !metal::is_null_texture(previous);
     const auto weight = [&](const metal::texture2d<float, metal::access::read> readings) {
-        return single ? readings.read(position).a : readings.read(uint2(uint(measured_column_amount), position.y)).x;
+        return single ? readings.read(position).a : readings.read(uint2(uint(imaging_measured_column_amount), position.y)).x;
     };
     const float4 seen = table.read(position);
     const float4 held = started ? previous.read(position) : float4(0.0F);
-    const bool limited = single || position.x == uint(measured_column_mean) || position.x == uint(measured_column_least) || position.x == uint(measured_column_greatest);
+    const bool limited = single || position.x == uint(imaging_measured_column_mean) || position.x == uint(imaging_measured_column_least) || position.x == uint(imaging_measured_column_greatest);
     const float4 wanted = limited ? metal::clamp(seen, settings.least, settings.most) : seen;
     const float4 seconds = metal::select(float4(settings.fall), float4(settings.rise), wanted > held);
     const float4 kept = metal::select(metal::exp(-settings.elapsed / metal::max(seconds, FLT_MIN)), float4(0.0F), seconds <= 0.0F);
-    const bool steady = settings.elapsed > 0.0F && started && weight(previous) > 0.0F && present(held) && position.x != uint(measured_column_amount);
+    const bool steady = settings.elapsed > 0.0F && started && weight(previous) > 0.0F && present(held) && position.x != uint(imaging_measured_column_amount);
     const float4 next = steady ? metal::mix(wanted, held, kept) : wanted;
     output.write(weight(table) > 0.0F ? single ? float4(next.rgb, seen.a) : next : held, position);
 }
@@ -811,13 +811,13 @@ inline auto scope_bin(const thread imaging_scope& scope, const thread Scoped_pix
     const uint2 along(uint(record.upright == 0U), uint(record.upright != 0U));
     const uint axis = along.y;
     const uint2 line = group.y * along.yx;
-    const uint2 place = group.y % uint(grid_longest_side) * along.yx + group.y / uint(grid_longest_side) * along;
+    const uint2 place = group.y % uint(shading_grid_longest_side) * along.yx + group.y / uint(shading_grid_longest_side) * along;
     const Pixel_bounds bounds = Pixel_bounds::of(reading.settings.region, texture_extent(input));
     const uint2 start = bounds.first * along + line - uint2(reading.place.origin.x, reading.place.origin.y) * along.yx;
     const bool whole = record.whole != 0U;
     const uint behind = uint(record.exclusive != 0U && !whole);
     const auto read = [&](const uint at) { return at >= behind ? input.read(start + (at - behind) * along) : float4(0.0F); };
-    const float4 total = simd_scan<uint(grid_longest_side) / least_lanes>(
+    const float4 total = simd_scan<uint(shading_grid_longest_side) / least_lanes>(
         bounds.holds(start) ? bounds.size()[axis] : 0U, read, [&](const uint at, const float4 through) { whole ? void() : output.write(through, start + at * along); });
     (whole && metal::simd_is_first()) ? output.write(total + read_or(earlier, place, float4(0.0F)), place) : void();
 }

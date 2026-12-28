@@ -5,14 +5,14 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Step_table {
+typedef struct imaging_step_table {
     uint32_t stride MEANING("Bytes to the next table of the step");
     uint32_t width;
     uint32_t height;
     uint32_t reserved;
-} Step_table;
+} imaging_step_table;
 
-static_assert(sizeof(Step_table) == sizeof(metal_step_header) && alignof(Step_table) == alignof(metal_step_header));
+static_assert(sizeof(imaging_step_table) == sizeof(parameter_step) && alignof(imaging_step_table) == alignof(parameter_step));
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
@@ -24,8 +24,8 @@ struct Table_texels {
 
     static auto of(const device uchar* const tables, const int index = 0) -> Table_texels {
         const device uchar* const at = unrolled<0, 4>(tables, [&](const int table, const device uchar* const held) { return table < index ? next_record(held) : held; });
-        const Step_table table = *reinterpret_cast<const device Step_table*>(at);
-        return {reinterpret_cast<const device packed_float4*>(at + sizeof(Step_table)), uint2(table.width, table.height)};
+        const imaging_step_table table = *reinterpret_cast<const device imaging_step_table*>(at);
+        return {reinterpret_cast<const device packed_float4*>(at + sizeof(imaging_step_table)), uint2(table.width, table.height)};
     }
 
     auto get_width() const -> uint { return extent.x; }
@@ -36,7 +36,7 @@ struct Table_texels {
 };
 
 struct Step_texels {
-    metal_table_texture stated;
+    shading_texture_table stated;
     Table_texels following;
     bool beside;
 
@@ -56,7 +56,7 @@ struct Step_payload {
         return at < end ? Table_texels::of(at) : Table_texels{nullptr, uint2(0U)};
     }
 
-    auto texels(const metal_table_texture stated, const int index = 0) const -> Step_texels {
+    auto texels(const shading_texture_table stated, const int index = 0) const -> Step_texels {
         const bool beside = !metal::is_null_texture(stated);
         return {stated, beside ? Table_texels{nullptr, uint2(0U)} : table(index), beside};
     }
@@ -92,7 +92,7 @@ private:
     struct Record {
         template <typename Answers>
         [[gnu::always_inline]] static auto of(const device uchar* const step, const thread Answers& answers, const uint place) -> Parameters {
-            return answers.stated(parameters_of<Parameters>(step), place + sizeof(metal_step_header));
+            return answers.stated(parameters_of<Parameters>(step), place + sizeof(parameter_step));
         }
     };
 
@@ -100,7 +100,7 @@ private:
     struct Record<const device Parameters&> {
         template <typename Answers>
         [[gnu::always_inline]] static auto of(const device uchar* const step, const thread Answers&, const uint) -> const device Parameters& {
-            return *reinterpret_cast<const device Parameters*>(step + sizeof(metal_step_header));
+            return *reinterpret_cast<const device Parameters*>(step + sizeof(parameter_step));
         }
     };
 
@@ -134,7 +134,7 @@ private:
 
 static inline auto table_missing(const Table_texels table) -> bool { return table.extent.x == 0U; }
 
-static inline auto table_missing(const metal_table_texture table) -> bool { return metal::is_null_texture(table); }
+static inline auto table_missing(const shading_texture_table table) -> bool { return metal::is_null_texture(table); }
 
 static inline auto table_entry(const Step_texels table, const uint index) -> float4 {
     const uint width = metal::max(table.get_width(), 1U);

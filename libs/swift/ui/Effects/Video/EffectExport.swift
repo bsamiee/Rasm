@@ -10,7 +10,7 @@ public import ShadingLayout
 
 extension ComputeEffectSession {
     @discardableResult public func draw(
-        _ effect: some ComputeEffect, over source: (any PictureSequence)? = nil, into frame: ImageFrame, showing size: CGSize? = nil, fit: picture_fit = .covering, in context: EffectContext = .idle,
+        _ effect: some ComputeEffect, over source: (any PictureSequence)? = nil, into frame: ImageFrame, showing size: CGSize? = nil, fit: shading_picture_fit = .covering, in context: EffectContext = .idle,
         budget: EffectBudget = .export
     ) async throws(RenderingError) -> GPUSubmission? {
         let (queue, output) = (frame.queue, frame.texture)

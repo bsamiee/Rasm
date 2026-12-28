@@ -122,7 +122,7 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
     }
 
     fileprivate func drawn(over size: CGSize, in frame: EffectFrame, by textures: EffectTextures, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
-        let (context, form) = (frame.context, metal_pixel_encoding(space: frame.context.destination))
+        let (context, form) = (frame.context, shading_color_pixel(space: frame.context.destination))
         let pixels = SIMD2(Int((size.width / context.pixelLength).rounded(.up)), Int((size.height / context.pixelLength).rounded(.up)))
         func blank(_ extent: SIMD2<Int>, _ graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
             try graph.effectTexture(like: textures.destination, size: pointwiseMax(extent, .one), label: "Effects.RegionPicture", usage: [.shaderRead, .shaderWrite, .renderTarget])

@@ -291,10 +291,10 @@ extension JSONValue { fileprivate init(_ value: Float) { self = .number(Double("
 
 extension ExchangePicture {
     fileprivate static func gltf(facing index: Float) -> [Self] {
-        let front = surface_index_reflect(index)
+        let front = shading_surface_index_reflect(index)
         let body: [Self] = [
             .init(suffix: "basecolor", isColor: true) { point in SIMD4(simd_mix(SIMD3(point.body), SIMD3(point.metal), SIMD3(repeating: point.metalness)), point.opacity) },
-            .init(suffix: "orm") { point in SIMD4(point.visibility, surface_roughness_narrow(point.roughness, simd_length(point.stretch)), point.metalness, 1) },
+            .init(suffix: "orm") { point in SIMD4(point.visibility, shading_surface_roughness_narrow(point.roughness, simd_length(point.stretch)), point.metalness, 1) },
             .init(suffix: "normal", isWhole: true) { point in Self.facing(point.slope) }
         ]
         let light: [Self] = [
@@ -302,7 +302,7 @@ extension ExchangePicture {
             .init(suffix: "emissive", isColor: true, colors: .peak, weight: ("emission", 0)) { point in SIMD4(SIMD3(point.emission), 1) }
         ]
         let coats: [Self] = [
-            .init(suffix: "clearcoat", weight: ("clearcoat", 0)) { point in SIMD4(surface_coat_cover(point.coat, point.coat_index, 1.5), point.coat_roughness, 0, 1) },
+            .init(suffix: "clearcoat", weight: ("clearcoat", 0)) { point in SIMD4(shading_surface_coat_cover(point.coat, point.coat_index, 1.5), point.coat_roughness, 0, 1) },
             .init(suffix: "clearcoat_normal", isWhole: true, weight: ("clearcoat", 0)) { point in Self.facing(point.coat_slope) },
             .init(suffix: "transmission", second: .peak, weight: ("transmission", 0)) { point in SIMD4(point.transmission, point.thickness, 0, 1) }
         ]
@@ -311,7 +311,7 @@ extension ExchangePicture {
             .init(suffix: "iridescence", second: .span, weight: ("iridescence", 0)) { point in SIMD4(point.film, point.film_thickness * 1000, 0, 1) },
             .init(suffix: "anisotropy", isWhole: true, weight: ("anisotropy", 2)) { point in
                 let turn = -0.5 * atan2(point.stretch.y, point.stretch.x)
-                return SIMD4(0.5 + 0.5 * cos(turn), 0.5 + 0.5 * sin(turn), surface_roughness_elongate(point.roughness, simd_length(point.stretch)), 1)
+                return SIMD4(0.5 + 0.5 * cos(turn), 0.5 + 0.5 * sin(turn), shading_surface_roughness_elongate(point.roughness, simd_length(point.stretch)), 1)
             },
             .init(suffix: "diffuse_transmission", isColor: true, weight: ("diffuse_transmission", 3)) { point in SIMD4(SIMD3(point.passing), point.passed) },
             .init(suffix: "retroreflection", weight: ("retroreflection", 0)) { point in SIMD4(point.retroreflection, 0, 0, 1) }

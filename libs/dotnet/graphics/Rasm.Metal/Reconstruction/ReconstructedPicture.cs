@@ -214,10 +214,10 @@ internal static unsafe class ReconstructedPicture {
 internal static unsafe class AccumulatedPicture {
     internal static IO<Unit> Encode(CommandScope scope, Picture.Reconstructed pass, ViewReconstruction.Accumulated layer, MPSImage source, MPSImage destination)
         => from extent in IO.lift(destination.Dimensions)
-           from recorded in scope.Record(PlannedOperation.Of(nameof(Planners.reconstruction_history_plan), Record(layer), history_role.picture, [
-               (history_role.light, source), (history_role.depth, layer.Depth), (history_role.normal, layer.Normal), (history_role.diffuse_albedo, layer.DiffuseAlbedo),
-               (history_role.specular_albedo, layer.SpecularAlbedo), (history_role.reflected, layer.Mirrored.Map(static mirrored => mirrored.Light)),
-               (history_role.reflections, layer.Mirrored.Bind(static mirrored => mirrored.Distances)), (history_role.roughness, layer.Mirrored.Bind(static mirrored => mirrored.Roughness)),
+           from recorded in scope.Record(PlannedOperation.Of(nameof(Planners.reconstruction_history_plan), Record(layer), reconstruction_history_role.picture, [
+               (reconstruction_history_role.light, source), (reconstruction_history_role.depth, layer.Depth), (reconstruction_history_role.normal, layer.Normal), (reconstruction_history_role.diffuse_albedo, layer.DiffuseAlbedo),
+               (reconstruction_history_role.specular_albedo, layer.SpecularAlbedo), (reconstruction_history_role.reflected, layer.Mirrored.Map(static mirrored => mirrored.Light)),
+               (reconstruction_history_role.reflections, layer.Mirrored.Bind(static mirrored => mirrored.Distances)), (reconstruction_history_role.roughness, layer.Mirrored.Bind(static mirrored => mirrored.Roughness)),
                .. Moving(layer.Motion),
            ]).Following(follows: true, ReconstructedPicture.Layer(pass)), extent, destination)
            select unit;
@@ -226,46 +226,46 @@ internal static unsafe class AccumulatedPicture {
         => from extent in IO.lift(destination.Dimensions)
            from recorded in scope.Record(PlannedOperation.Of(nameof(Planners.reconstruction_refinement_plan),
                new reconstruction_refinement { jitter = view.Jitter, frame = view.Frame, samples = view.Samples, settled = view.Settled },
-               refinement_role.picture, [(refinement_role.moving, moving), (refinement_role.light, view.Light)]).Following(follows: true, ReconstructedPicture.Layer(pass)), extent, destination)
+               reconstruction_refinement_role.picture, [(reconstruction_refinement_role.moving, moving), (reconstruction_refinement_role.light, view.Light)]).Following(follows: true, ReconstructedPicture.Layer(pass)), extent, destination)
            select unit;
 
     internal static PlannedOperation Moved(Reprojection.Velocity moved)
         => PlannedOperation.Of(nameof(Planners.reconstruction_history_plan),
-            Record(new ViewReconstruction.Accumulated(moved.Depth, new CameraMotion(moved.Current, moved.Previous), NodaTime.Duration.Zero)), history_role.motion, [(history_role.depth, moved.Depth)]);
+            Record(new ViewReconstruction.Accumulated(moved.Depth, new CameraMotion(moved.Current, moved.Previous), NodaTime.Duration.Zero)), reconstruction_history_role.motion, [(reconstruction_history_role.depth, moved.Depth)]);
 
     // --- [INPUTS]
 
-    private static Seq<(history_role Role, PlannedSource Source)> Moving(SurfaceMotion motion)
+    private static Seq<(reconstruction_history_role Role, PlannedSource Source)> Moving(SurfaceMotion motion)
         => motion switch {
-            Picture vectors => [(history_role.motion, vectors)],
+            Picture vectors => [(reconstruction_history_role.motion, vectors)],
             CameraMotion cameras => [
-                (history_role.changes, cameras.Changes), (history_role.identifiers, cameras.Moved.Map(static moved => moved.Identifiers)),
-                .. cameras.Moved.Map(static held => held.Objects).Filter(static rows => !rows.IsEmpty).Map(static rows => (history_role.objects, new PlannedSource(Rows(rows)))).ToSeq(),
+                (reconstruction_history_role.changes, cameras.Changes), (reconstruction_history_role.identifiers, cameras.Moved.Map(static moved => moved.Identifiers)),
+                .. cameras.Moved.Map(static held => held.Objects).Filter(static rows => !rows.IsEmpty).Map(static rows => (reconstruction_history_role.objects, new PlannedSource(Rows(rows)))).ToSeq(),
             ],
         };
 
     private static KernelRows Rows(Seq<ObjectMotion> objects)
-        => KernelRows.Of<Object_motion>([.. objects.OrderBy(static moved => moved.First).Select(static moved => new Object_motion {
+        => KernelRows.Of<reconstruction_object_motion>([.. objects.OrderBy(static moved => moved.First).Select(static moved => new reconstruction_object_motion {
             previous_from_current = moved.PreviousFromCurrent, first = moved.First, count = moved.Count, reactivity = moved.Reactivity,
         })]);
 
     // --- [SETTINGS]
 
     [Description("How the mean of a stream goes on from the frame drawn so many seconds before")]
-    internal static metal_accumulation Averaged(Accumulation settings, double seconds)
+    internal static reconstruction_accumulation Averaged(Accumulation settings, double seconds)
         => new() {
             interval = (float)seconds, half_life = settings.HalfLife.Map(static time => (float)time.TotalSeconds).IfNone(float.PositiveInfinity),
             response = (float)settings.Response.TotalSeconds, clip = settings.Clip, certainty = settings.Certainty, separation = settings.Separation,
             turn = (float)settings.Turn.Radians, exposure = 1f,
         };
 
-    private static Frame_history Record(ViewReconstruction.Accumulated layer) {
+    private static reconstruction_frame_history Record(ViewReconstruction.Accumulated layer) {
         Accumulation settings = layer.Settings;
-        return new Frame_history {
+        return new reconstruction_frame_history {
             accumulation = Averaged(settings, layer.Interval.TotalSeconds) with { exposure = layer.Exposure },
             view = layer.Motion switch {
-                Picture => new Frame_motion { current = new shading_camera_view { depth = ShaderTypes.Metered } },
-                CameraMotion cameras => new Frame_motion {
+                Picture => new reconstruction_frame_motion { current = new shading_camera_view { depth = ShaderTypes.Metered } },
+                CameraMotion cameras => new reconstruction_frame_motion {
                     current = cameras.Current.Metric() with { jitter = cameras.Jitter }, previous = cameras.Previous.Parameters(),
                     objects = cameras.Moved.Map(static moved => (uint)moved.Objects.Count).IfNone(0u),
                 },

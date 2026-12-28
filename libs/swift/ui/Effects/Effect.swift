@@ -303,16 +303,16 @@ public struct ImageEffectChain: ComputeEffect, EffectGroup {
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try encode(textures, encodedAs: metal_pixel_encoding(space: frame.context.destination), in: frame, into: &graph)
+        try encode(textures, encodedAs: shading_color_pixel(space: frame.context.destination), in: frame, into: &graph)
     }
 
     public func encode(
-        _ textures: EffectTextures, encodedAs sourceColor: metal_pixel_encoding, highlights: HighlightMapping? = nil, in frame: EffectFrame, into graph: inout PassGraph
+        _ textures: EffectTextures, encodedAs sourceColor: shading_color_pixel, highlights: HighlightMapping? = nil, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) {
         let source = try textures.content()
         let active = stages(in: frame)
-        let finalColor = metal_pixel_encoding(space: frame.context.destination)
-        let workingColor = metal_pixel_encoding(space: frame.context.destination.linear)
+        let finalColor = shading_color_pixel(space: frame.context.destination)
+        let workingColor = shading_color_pixel(space: frame.context.destination.linear)
         let input = sourceColor.stored(in: source.pixelFormat)
         let output = finalColor.stored(in: textures.destination.pixelFormat)
         let aliases = StorageIdentity.overlaps(source, textures.destination)
@@ -381,7 +381,7 @@ extension ImageEffectChain: SweptEffect {
                     let working = frame.with { working in working.context.destination = frame.context.destination.linear }
                     let pace = { @Sendable (time: Double) in stage.effect.sourceTime(at: stage.pace(time)) }
                     try Self(Array(effects.prefix(stage.offset))).encode(
-                        textures.with { held in (held.destination, held.session) = (picture, textures.session.paced(pace)) }, encodedAs: metal_pixel_encoding(space: frame.context.destination),
+                        textures.with { held in (held.destination, held.session) = (picture, textures.session.paced(pace)) }, encodedAs: shading_color_pixel(space: frame.context.destination),
                         in: working.at(pace(working.context.time)), into: &graph)
                     try sweep.encode(
                         textures.with { held in (held.source, held.destination, held.session) = (picture, picture, stage.session(textures.session)) }, stage.frame(working), window, &graph)

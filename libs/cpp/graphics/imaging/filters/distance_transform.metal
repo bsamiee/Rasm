@@ -226,7 +226,7 @@ MEANING("Distance to the piece of edge that runs through a texel, times the sens
         column.walk([&](const uint row, const uint held, const uint) {
             const auto found = [&] {
                 const uint from = column.site(held - 1U).x;
-                const int across = wrapped_index(metal_wrap_mode_code_periodic, int(line.x) - column.offset(from), int(extent.x));
+                const int across = wrapped_index(shading_texture_wrap_periodic, int(line.x) - column.offset(from), int(extent.x));
                 return ushort2(uint2(uint(across), start + column.folded(from)));
             };
             const ushort2 site = held > 0U ? found() : ushort2(USHRT_MAX);

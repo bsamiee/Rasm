@@ -24,8 +24,8 @@ using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto planned(const Imaging_pyramid& pyramid, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    constexpr auto longest = pixel_maximum_texture_side;
+auto planned(const imaging_pyramid& pyramid, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    constexpr auto longest = imaging_pixel_maximum_texture_side;
     const auto region = region_of(pyramid.region, request.width, request.height);
     const auto [width, height] = region_extent(region);
     return every(within("region.left", region.left, 0, longest),
@@ -37,7 +37,7 @@ auto planned(const Imaging_pyramid& pyramid, const scheduling_request& request) 
             Plan plan{request, imaging_pyramid_role_level};
             const auto content = plane(scheduling_format_any, width, height);
             const auto picture = plan.required(imaging_pyramid_role_picture, plan.picture(scheduling_format_any));
-            const auto wanted = std::views::indices(std::uint32_t{pyramid_level_slots})
+            const auto wanted = std::views::indices(std::uint32_t{imaging_pyramid_level_slots})
                                 | std::views::filter([&](std::uint32_t halvings) { return plan.wants(imaging_pyramid_role_level + halvings); })
                                 | std::ranges::to<std::vector>();
             const auto levels = wanted | std::views::transform([&](std::uint32_t halvings) {
@@ -52,7 +52,7 @@ auto planned(const Imaging_pyramid& pyramid, const scheduling_request& request) 
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_pyramid_plan(const Imaging_pyramid* pyramid, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+extern "C" auto imaging_pyramid_plan(const imaging_pyramid* pyramid, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return planned(*pyramid, *request); }, storage, size, refusal);
 }
 

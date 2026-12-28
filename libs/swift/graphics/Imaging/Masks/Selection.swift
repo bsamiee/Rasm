@@ -22,16 +22,16 @@ extension Field {
 
     public func keyed(
         by measure: imaging_measure, within bounds: ClosedRange<Float> = -.infinity...(.infinity), softness: Float = 0, inStops: Bool = false, answer: imaging_key_answer = .window,
-        alpha: metal_pixel_alpha = .premultiplied, light: SIMD3<Float> = Gamut.sRGB.luminanceWeights
+        alpha: shading_color_alpha = .premultiplied, light: SIMD3<Float> = Gamut.sRGB.luminanceWeights
     ) -> Self {
         Self(
             imaging_key(
-                source: 0, measure: measure, alpha: alpha, light: Light_weights(light), stops: inStops ? 1 : 0, answer: answer, low: bounds.lowerBound, high: bounds.upperBound, softness: softness),
+                source: 0, measure: measure, alpha: alpha, light: imaging_light_weights(light), stops: inStops ? 1 : 0, answer: answer, low: bounds.lowerBound, high: bounds.upperBound, softness: softness),
             .field(self, at: \.source))
     }
 
     public func keyed(
-        near color: PerceptualColor, hue width: Float, chroma: Float = .infinity, lightness: Float = .infinity, softness: Float = 0.25, alpha: metal_pixel_alpha = .premultiplied
+        near color: PerceptualColor, hue width: Float, chroma: Float = .infinity, lightness: Float = .infinity, softness: Float = 0.25, alpha: shading_color_alpha = .premultiplied
     ) -> Self {
         let picked = color.oklab
         let (depth, across, up) = (Float(picked.x), Float(picked.y), Float(picked.z))

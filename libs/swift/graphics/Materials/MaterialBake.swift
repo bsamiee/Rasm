@@ -30,11 +30,11 @@ public enum MaterialLanes: Sendable {
     public struct Plane: @unsafe LibraryRecord, Sendable {
         public var texture: any MTLTexture
         public var lanes: MaterialLanes
-        public var light: Viewing_lamp?
+        public var light: shading_viewing_lamp?
 
-        public init(_ lanes: MaterialLanes, into texture: any MTLTexture, under light: Viewing_lamp? = nil) { (self.texture, self.lanes, self.light) = (texture, lanes, light) }
+        public init(_ lanes: MaterialLanes, into texture: any MTLTexture, under light: shading_viewing_lamp? = nil) { (self.texture, self.lanes, self.light) = (texture, lanes, light) }
 
-        public init(_ property: material_property, into texture: any MTLTexture, range: ClosedRange<Float> = 0...0, under light: Viewing_lamp? = nil) {
+        public init(_ property: material_property, into texture: any MTLTexture, range: ClosedRange<Float> = 0...0, under light: shading_viewing_lamp? = nil) {
             self.init(.every(property, in: range), into: texture, under: light)
         }
 
@@ -48,7 +48,7 @@ public enum MaterialLanes: Sendable {
         public var planes: [Plane] = []
         public var rows: (any MTLTexture)? = nil
         public var rowMask: UInt64 = MaterialMaps.allRows
-        public var first: metal_grid_origin = .init()
+        public var first: shading_kernel_origin = .init()
         public var reduction: UInt32 = 1
 
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_window {

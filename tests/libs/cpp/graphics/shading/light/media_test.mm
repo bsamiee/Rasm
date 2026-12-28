@@ -34,15 +34,15 @@ constexpr auto over_sphere = [](std::size_t samples, auto value) static {
     return std::ranges::fold_left(rings, 0.0, std::plus{}) * 2 * std::numbers::pi * std::numbers::pi / static_cast<double>(samples);
 };
 
-auto droplets(float diameter) -> metal_medium_parameters {
+auto droplets(float diameter) -> shading_medium_settings {
     return {
-        .code = metal_medium_code_droplets, .phase = {}, .emission = {}, .droplets = {.diameter = diameter, .content = 3e-4F, .liquid_density = 1000, .liquid_ior = 1.333F, .liquid_absorption = {}}
+        .code = shading_medium_form_droplets, .phase = {}, .emission = {}, .droplets = {.diameter = diameter, .content = 3e-4F, .liquid_density = 1000, .liquid_ior = 1.333F, .liquid_absorption = {}}
     };
 }
 
-auto lobes(metal_phase_lobe first, metal_phase_lobe second, float share, float albedo) -> metal_medium_parameters {
+auto lobes(shading_medium_phase_lobe first, shading_medium_phase_lobe second, float share, float albedo) -> shading_medium_settings {
     const packed_float3 scattered{.x = albedo, .y = albedo, .z = albedo};
-    return {.code = metal_medium_code_free_path, .phase = {.first = first, .second = second, .share = share}, .emission = {}, .free_path = {.length = {.x = 1, .y = 1, .z = 1}, .albedo = scattered}};
+    return {.code = shading_medium_form_free_path, .phase = {.first = first, .second = second, .share = share}, .emission = {}, .free_path = {.length = {.x = 1, .y = 1, .z = 1}, .albedo = scattered}};
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -130,8 +130,8 @@ TEST_CASE_METHOD(shading::Probes, "Samples toward a lamp average to its scattere
     constexpr std::uint32_t draws = 65'536;
     constexpr float radius = 0.01F;
     constexpr float radiance = 1 / (std::numbers::pi_v<float> * radius * radius);
-    metal_light light{};
-    light.shape = metal_light_shape_sphere;
+    shading_light light{};
+    light.shape = shading_light_shape_sphere;
     light.center = {.x = 0.3F, .y = 0, .z = 4};
     light.across = {.x = radius, .y = 0, .z = 0};
     light.radiance = {.x = radiance, .y = radiance, .z = radiance};

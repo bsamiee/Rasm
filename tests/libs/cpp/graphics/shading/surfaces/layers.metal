@@ -14,7 +14,7 @@ constexpr constant uint paths_per_thread = 64U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto seen(const metal_surface_properties surface, const float3 view) {
+[[gnu::always_inline]] static inline auto seen(const shading_surface_properties surface, const float3 view) {
     return shading::viewed(shading::layered(surface, metal::float3x3(1.0F), metal::float3x3(1.0F)), {view});
 }
 
@@ -36,7 +36,7 @@ template <typename Response>
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void albedo_probe(device packed_float4* output [[buffer(0)]],
-    const device metal_surface_properties* surfaces [[buffer(1)]],
+    const device shading_surface_properties* surfaces [[buffer(1)]],
     const device packed_float4* views [[buffer(2)]],
     constant uint2& runs [[buffer(3)]],
     const uint count [[threads_per_grid]],
@@ -63,20 +63,20 @@ template <typename Response>
 }
 
 [[kernel]] void lamp_probe(device packed_float2* output [[buffer(0)]],
-    const device metal_surface_properties* surfaces [[buffer(1)]],
+    const device shading_surface_properties* surfaces [[buffer(1)]],
     const device packed_float4* views [[buffer(2)]],
-    const device metal_light* lamps [[buffer(3)]],
+    const device shading_light* lamps [[buffer(3)]],
     constant uint& repeats [[buffer(4)]],
     const uint index [[thread_position_in_grid]]) {
     const uint item = index / repeats;
     const auto response = seen(surfaces[item], float4(views[item]).xyz);
-    const shading::Surroundings around{shading::Studio{}, shading::Lamps<1U, const device metal_light*>{lamps + item, 1U}, float3(0.0F)};
+    const shading::Surroundings around{shading::Studio{}, shading::Lamps<1U, const device shading_light*>{lamps + item, 1U}, float3(0.0F)};
     const float3 sampled = sampled_light(response, shading::Light{lamps[item]}, index);
     output[index] = packed_float2(response.lobes.lit(around).radiance.x, sampled.x);
 }
 
 [[kernel]] void divided_probe(device packed_float2* output [[buffer(0)]],
-    const device metal_surface_properties* surfaces [[buffer(1)]],
+    const device shading_surface_properties* surfaces [[buffer(1)]],
     const device packed_float4* views [[buffer(2)]],
     const device packed_float4* sides [[buffer(3)]],
     constant uint& repeats [[buffer(4)]],
@@ -102,33 +102,33 @@ template <typename Response>
 }
 
 [[kernel]] void window_probe(device packed_float2* output [[buffer(0)]],
-    constant metal_surface_properties& surface [[buffer(1)]],
+    constant shading_surface_properties& surface [[buffer(1)]],
     constant packed_float4& view [[buffer(2)]],
-    const device metal_light* windows [[buffer(3)]],
+    const device shading_light* windows [[buffer(3)]],
     constant uint& repeats [[buffer(4)]],
     const metal::texture2d<float> panes [[texture(0)]],
     const uint index [[thread_position_in_grid]]) {
-    const metal_surface_properties held = surface;
+    const shading_surface_properties held = surface;
     const auto response = seen(held, float4(view).xyz);
-    const metal_light window = with<&metal_light::picture>(metal_light(windows[index / repeats]), panes);
-    const shading::Surroundings around{shading::Studio{}, shading::Lamps<1U, const thread metal_light*>{&window, 1U}, float3(0.0F)};
+    const shading_light window = with<&shading_light::picture>(shading_light(windows[index / repeats]), panes);
+    const shading::Surroundings around{shading::Studio{}, shading::Lamps<1U, const thread shading_light*>{&window, 1U}, float3(0.0F)};
     const float3 sampled = sampled_light(response, shading::Light{window}, index);
     output[index] = packed_float2(response.lobes.lit(around).radiance.x, sampled.x);
 }
 
 [[kernel]] void wall_probe(device packed_float2* output [[buffer(0)]],
-    constant metal_surface_properties& surface [[buffer(1)]],
+    constant shading_surface_properties& surface [[buffer(1)]],
     const device packed_float4* walls [[buffer(2)]],
     constant packed_float4& view [[buffer(3)]],
     const uint index [[thread_position_in_grid]]) {
     const float4 wall(walls[index]);
-    const metal_surface_properties held = surface;
+    const shading_surface_properties held = surface;
     const float3 toward = float3(1.0F, 1.0F, wall.z) * float4(view).xyz;
     const shading::Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), float3(0.0F, 0.0F, 1.0F)};
     const auto at = shading::Lit_surface::facing(held, {.wall = float4(-wall.x, 0.0F, 0.0F, 0.0F), .wall_depth = wall.y}, plane, toward, {}, wall.w > 0.0F);
     const auto seen_along = [&](const float3 leaving) {
-        const metal_light lamp{.shape = metal_light_shape_distant, .center = packed_float3(leaving), .angular_radius = 0.04F, .radiance = packed_float3(1.0F)};
-        const shading::Surroundings around{shading::Studio{}, shading::Lamps<1U, const thread metal_light*>{&lamp, 1U}, float3(0.0F)};
+        const shading_light lamp{.shape = shading_light_shape_distant, .center = packed_float3(leaving), .angular_radius = 0.04F, .radiance = packed_float3(1.0F)};
+        const shading::Surroundings around{shading::Studio{}, shading::Lamps<1U, const thread shading_light*>{&lamp, 1U}, float3(0.0F)};
         return at.walks ? at.viewed_from(toward, 1.0F).evaluate(refracted(leaving, float3(0.0F, 0.0F, 1.0F), held.ior)).value.x : at.lit(around, toward, 1.0F, 1.0F).radiance.x;
     };
     output[index] = packed_float2(seen_along(-toward), seen_along(float3(1.0F, 1.0F, -1.0F) * toward));
@@ -147,7 +147,7 @@ template <typename Response>
 }
 
 [[kernel]] void fiber_probe(device packed_float2* output [[buffer(0)]],
-    const device metal_fiber* fibers [[buffer(1)]],
+    const device shading_surface_fiber* fibers [[buffer(1)]],
     const device packed_float2* strikes [[buffer(2)]],
     constant uint& repeats [[buffer(3)]],
     const uint index [[thread_position_in_grid]]) {
@@ -167,7 +167,7 @@ template <typename Response>
 }
 
 [[kernel]] void reciprocity_probe(device packed_float4* output [[buffer(0)]],
-    const device metal_surface_properties* surfaces [[buffer(1)]],
+    const device shading_surface_properties* surfaces [[buffer(1)]],
     const device packed_float4* views [[buffer(2)]],
     const device packed_float4* lights [[buffer(3)]],
     const uint index [[thread_position_in_grid]]) {

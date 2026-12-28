@@ -43,7 +43,7 @@ typedef struct ROLE(finish, 3.0F) SUBJECT(joints) material_lifts {
     material_roughness folds MEANING("Those folds, along the seam in the direction 0");
     uint32_t seed SEED("Draw of the lifts");
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{{float2(0.0F, height), float2(0.0F), 0.0F}}}; }
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{{float2(0.0F, height), float2(0.0F), 0.0F}}}; }
 
     auto laid(const Surface_location at, const Pattern_period period = {}) const -> struct Lift;
 #endif
@@ -73,7 +73,7 @@ typedef struct SUBJECT(pattern) material_ties {
     float plug_rise PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Height of the plug over the cast face, below 0 for a recessed one") USUAL(-0.01F, 0.002F);
     float plugged PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the holes it closes");
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{fixings.steps()}}; }
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{fixings.steps()}}; }
 
     auto laid() const -> bool { return metal::all(float2(fixings.spacing) > 0.0F) && radius > 0.0F; }
 
@@ -243,7 +243,7 @@ inline auto material_lift_joints::operator()(const Field_site at, const Read rea
             const Dual<2> standing = joint.recess < 0.0F ? parted * crumbled : parted;
             return pointed(wall, joint.bedded(wall).raised((1.0F - standing) * joint.recess));
         };
-        const thread metal_surface_properties& sheet = lining.surface;
+        const thread shading_surface_properties& sheet = lining.surface;
         const float shine = 1.0F - metal::mix(sheet.roughness, sheet.coat_roughness, sheet.coat.a);
         return {
             .state = broken_off((divided ? closed() : wall).with<&Surface_state::bed>(Dual<2>(-INFINITY)), Chipped{fallen, broken}),

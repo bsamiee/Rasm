@@ -55,11 +55,11 @@ internal static class Restoration {
 
     private static imaging_noise Settings(ImageFilter.NoiseReduction filter)
         => new() {
-            reduction = new Noise_reduction {
-                noise = filter.Profile.Map(static held => new Noise_profile { shot = held.Shot, read = held.Read }).IfNone(default(Noise_profile)),
+            reduction = new imaging_noise_reduction {
+                noise = filter.Profile.Map(static held => new imaging_noise_profile { shot = held.Shot, read = held.Read }).IfNone(default(imaging_noise_profile)),
                 measured = filter.Profile.IsNone.Flag, luminance = filter.Luminance, chroma = filter.Chroma,
             },
-            measurement = new Noise_measurement { share = filter.SmoothShare, clipping = filter.Clipping },
+            measurement = new imaging_noise_measurement { share = filter.SmoothShare, clipping = filter.Clipping },
             levels = (uint)Known(filter).Fold(filter.Levels, static (levels, held) => int.Min(levels, held.Sizes.Count)),
         };
 
@@ -83,28 +83,28 @@ internal static class Restoration {
                 (imaging_repair_role.noise, noise),
             ]) with { Size = size.Fitted(s_widest) });
 
-    private static Picture_repair Settings(ImageFilter.Repair repair) {
+    private static imaging_picture_repair Settings(ImageFilter.Repair repair) {
         PatchSearch search = repair.Patches.IfNone(static () => new PatchSearch(Reach: 0f));
-        Imaging_repair stated = new() {
-            stage = repair.Stage.Map(light: Repair_stage.light, photons: Repair_stage.photons, density: Repair_stage.density), black = repair.Black,
+        imaging_repair stated = new() {
+            stage = repair.Stage.Map(light: imaging_repair_stage.light, photons: imaging_repair_stage.photons, density: imaging_repair_stage.density), black = repair.Black,
             sampling = repair.Sampling, donors = (uint)repair.Donors.Count,
         };
         return new() {
-            repair = repair.Donors.Take(InternalMetalTypes.repair_most_donors).Fold((Stated: stated, Slot: 0), static (state, donor) => {
-                Imaging_repair held = state.Stated;
-                held.donor[state.Slot] = new Repair_donor {
-                    motion = donor.Motion.Map(static motion => motion.Field).IfNone(default(motion_field)), seconds = donor.Motion.Map(static motion => motion.Seconds).IfNone(1f),
-                    offset = donor.Offset, evidence = donor.Recorded ? Repair_evidence.recorded : Repair_evidence.copied,
+            repair = repair.Donors.Take(InternalMetalTypes.imaging_repair_most_donors).Fold((Stated: stated, Slot: 0), static (state, donor) => {
+                imaging_repair held = state.Stated;
+                held.donor[state.Slot] = new imaging_repair_donor {
+                    motion = donor.Motion.Map(static motion => motion.Field).IfNone(default(shading_motion_field)), seconds = donor.Motion.Map(static motion => motion.Seconds).IfNone(1f),
+                    offset = donor.Offset, evidence = donor.Recorded ? imaging_repair_evidence.recorded : imaging_repair_evidence.copied,
                 };
                 return (held, state.Slot + 1);
             }).Stated,
-            search = new Patch_search {
+            search = new imaging_patch_search {
                 along = new Vector2(float.Cos((float)search.Course.Radians), float.Sin((float)search.Course.Radians)), aside = search.Aside.IfNone(search.Reach), reach = search.Reach,
                 radius = (uint)search.Radius, faith = search.Faith, spread = search.Spread, seed = search.Seed,
             },
             searches = repair.Patches.IsSome.Flag, widest = repair.Widest.IfNone(0f), rounds = (uint)search.Rounds, origin = repair.Origin.Parameters(),
-            grain = new Repair_grain {
-                amount = repair.Grain, sizes = (uint)repair.Noise.Map(static held => held.Sizes.Count).IfNone(0), measurement = new Noise_measurement { share = 0.1f, clipping = 0.95f },
+            grain = new imaging_repair_grain {
+                amount = repair.Grain, sizes = (uint)repair.Noise.Map(static held => held.Sizes.Count).IfNone(0), measurement = new imaging_noise_measurement { share = 0.1f, clipping = 0.95f },
             },
         };
     }

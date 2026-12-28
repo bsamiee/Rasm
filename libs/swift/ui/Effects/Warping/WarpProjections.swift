@@ -38,13 +38,13 @@ extension Warp {
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let extent = frame.bounds.size.extent
-            func corners(_ first: UnitPoint, _ second: UnitPoint, _ third: UnitPoint, _ fourth: UnitPoint) -> Warp_corners {
-                Warp_corners(places: (first.vector * extent, second.vector * extent, third.vector * extent, fourth.vector * extent))
+            func corners(_ first: UnitPoint, _ second: UnitPoint, _ third: UnitPoint, _ fourth: UnitPoint) -> imaging_warp_corners {
+                imaging_warp_corners(places: (first.vector * extent, second.vector * extent, third.vector * extent, fourth.vector * extent))
             }
             let pinned = corners(topLeft, topRight, bottomRight, bottomLeft)
             let whole = corners(.topLeading, .topTrailing, .bottomTrailing, .bottomLeading)
-            let view = inverse ? warp_pinned(whole, pinned) : warp_pinned(pinned, whole)
-            return view.fits != 0 ? [WarpMap(Warp_homography(map: .init(), matrix: view.matrix))] : []
+            let view = inverse ? imaging_warp_corners_pinned(whole, pinned) : imaging_warp_corners_pinned(pinned, whole)
+            return view.fits != 0 ? [WarpMap(imaging_warp_homography(map: .init(), matrix: view.matrix))] : []
         }
     }
 
@@ -83,10 +83,10 @@ extension Warp {
         public var drivers: EffectDriver { sway != 0 || tremor != 0 ? .clock : [] }
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
-            let record = Warp_shake(
+            let record = imaging_warp_shake(
                 amplitude: travel, rotation: Float(turn.radians), zoom: zoom, sway: sway, tremor: tremor, tremble: tremble, coupling: coupling, roughness: roughness, lacunarity: lacunarity,
                 octaves: octaves, seed: seed)
-            return [WarpMap(Warp_homography(map: .init(), matrix: warp_shake_at(record.held, frame.context.time, frame.bounds.size.extent)), refusals: record.refusals)]
+            return [WarpMap(imaging_warp_homography(map: .init(), matrix: imaging_warp_shake_at(record.held, frame.context.time, frame.bounds.size.extent)), refusals: record.refusals)]
         }
     }
 }
@@ -153,7 +153,7 @@ extension Warp {
             let about = { (angle: Angle, axis: SIMD3<Float>) in simd_quatf(angle: Float(angle.radians), axis: axis) }
             let turn = about(roll, SIMD3(0, 0, 1)) * about(elevation, SIMD3(1, 0, 0)) * about(-heading, SIMD3(0, 1, 0))
             return switch (output.layout(extent: extent), input.layout(extent: extent)) {
-            case (let shown?, let held?): [WarpMap(Warp_lens(map: .init(), output: shown, input: held, turn: turn.inverse.vector))]
+            case (let shown?, let held?): [WarpMap(imaging_warp_lens(map: .init(), output: shown, input: held, turn: turn.inverse.vector))]
             case (nil, _), (_, nil): []
             }
         }
@@ -187,7 +187,7 @@ extension Warp {
             }
             let shown = projection(center: window.center, scale: window.scale, isBent: direction == .correct)
             let held = projection(center: .zero, scale: .one, isBent: direction == .distort)
-            return [WarpMap(Warp_lens(map: .init(), output: shown, input: held, turn: SIMD4(0, 0, 0, 1)))]
+            return [WarpMap(imaging_warp_lens(map: .init(), output: shown, input: held, turn: SIMD4(0, 0, 0, 1)))]
         }
 
         private func window(of lens: shading_camera_distortion, extent: SIMD2<Float>) -> (center: SIMD2<Float>, scale: SIMD2<Float>) {
@@ -228,6 +228,6 @@ extension WarpMap {
     internal init(unit matrix: simd_float3x3, in frame: EffectFrame) {
         let extent = frame.bounds.size.extent
         let layer = simd_float3x3(diagonal: SIMD3(extent, 1)) * matrix * simd_float3x3(diagonal: SIMD3(1 / extent, 1))
-        self.init(Warp_homography(map: .init(), matrix: metal_packed_float4x4(layer)))
+        self.init(imaging_warp_homography(map: .init(), matrix: packed_float4x4(layer)))
     }
 }

@@ -13,20 +13,20 @@ extension packed_float3 {
     public init(oklab color: PerceptualColor) { self.init(SIMD3<Float>(color.oklab)) }
 }
 
-extension Light_weights { public init(_ weights: SIMD3<Float>) { self.init(rgb: .init(weights)) } }
+extension imaging_light_weights { public init(_ weights: SIMD3<Float>) { self.init(rgb: .init(weights)) } }
 
 extension imaging_edge_source { public init(_ measure: imaging_measure) { self.init(measure: measure, light: .init(rgb: .luminance)) } }
 
-extension metal_working_gamut {
+extension shading_color_gamut {
     public init(_ gamut: Gamut) {
-        func packed(_ matrix: simd_double3x3) -> metal_packed_float3x3 { .init(c0: .init(SIMD3<Float>(matrix[0])), c1: .init(SIMD3<Float>(matrix[1])), c2: .init(SIMD3<Float>(matrix[2]))) }
+        func packed(_ matrix: simd_double3x3) -> packed_float3x3 { .init(c0: .init(SIMD3<Float>(matrix[0])), c1: .init(SIMD3<Float>(matrix[1])), c2: .init(SIMD3<Float>(matrix[2]))) }
         self.init(to_xyz: packed(gamut.toXYZ), from_xyz: packed(gamut.fromXYZ))
     }
 }
 
 // --- [GRADING] -------------------------------------------------------------------------
 
-extension Affine_parameters {
+extension imaging_affine {
     public init(_ matrix: simd_double3x3, offset: SIMD3<Float> = .zero) {
         func column(_ index: Int) -> SIMD4<Float> { SIMD4(SIMD3<Float>(matrix[index]), 0) }
         self.init(matrix: .init(rows: (column(0), column(1), column(2), SIMD4(offset, 1))))
@@ -34,8 +34,8 @@ extension Affine_parameters {
 
     public init(from source: Gamut, to target: Gamut) { self.init(source.conversion(to: target)) }
 
-    public init(from source: metal_working_gamut, to target: metal_working_gamut, scale: Float = 1) {
-        func wide(_ matrix: metal_packed_float3x3) -> simd_double3x3 {
+    public init(from source: shading_color_gamut, to target: shading_color_gamut, scale: Float = 1) {
+        func wide(_ matrix: packed_float3x3) -> simd_double3x3 {
             let columns = [matrix.c0, matrix.c1, matrix.c2].map { column in SIMD3(Double(column.x), Double(column.y), Double(column.z)) }
             return simd_double3x3(columns)
         }
@@ -43,15 +43,15 @@ extension Affine_parameters {
     }
 }
 
-extension Cube_parameters {
-    internal init(size: Int, minimum: SIMD3<Float>, maximum: SIMD3<Float>, interpolation: Lut_interpolation_code, keptTone: Float, keptColor: Float, isExtended: Bool) {
+extension imaging_cube {
+    internal init(size: Int, minimum: SIMD3<Float>, maximum: SIMD3<Float>, interpolation: imaging_lut_interpolation, keptTone: Float, keptColor: Float, isExtended: Bool) {
         self.init(
             interpolation: interpolation, size: UInt32(size), domain_minimum: .init(minimum), domain_maximum: .init(maximum), lattice: .init(), volume: .init(), kept_tone: keptTone,
             kept_color: keptColor, extended: isExtended ? 1 : 0, reserved: 0)
     }
 }
 
-extension Gamut_compression_parameters {
+extension imaging_gamut_compression {
     public init(threshold: SIMD3<Float>, limit: SIMD3<Float>, power: Float, inverted: Bool = false) {
         let start = SIMD3<Double>(threshold)
         let span = SIMD3<Double>(limit) - start
@@ -62,16 +62,16 @@ extension Gamut_compression_parameters {
     }
 }
 
-extension Quantized { public static let standard = Self(max_code: 255, amount: 1, evenness: 1, kept_hue: 0, curve: .linear, mixture: 0, dither: .init(.threshold_code_sequence)) }
+extension imaging_quantized { public static let standard = Self(max_code: 255, amount: 1, evenness: 1, kept_hue: 0, curve: .linear, mixture: 0, dither: .init(.imaging_threshold_sequence)) }
 
-extension Photoreceptor_parameters {
+extension imaging_photoreceptor {
     public static let standard = Self(
         intensity: 0, has_contrast: 0, contrast: 0, light: 0, chromatic: 0, luminance: .luminance, log_mean: .init(), log_maximum: .init(), log_minimum: .init(), mean_color: .init())
 }
 
 // --- [TRANSFERS] -----------------------------------------------------------------------
 
-extension Log_curve_parameters {
+extension shading_log_curve {
     public init(log2Slope: Float, logSideOffset: Float, linearSideSlope: Float = 1, linearSideOffset: Float = 0, below knee: Float? = nil) {
         let slope = knee.map { (knee: Float) -> Float in
             let light: Float = linearSideSlope * knee + linearSideOffset
@@ -84,7 +84,7 @@ extension Log_curve_parameters {
     }
 }
 
-extension Dynamic_range_parameters { public static let standard = Self(white: 203, peak: 1000) }
+extension shading_dynamic_range { public static let standard = Self(white: 203, peak: 1000) }
 
 extension shading_transfer {
     public static let linear = Self()
@@ -96,19 +96,19 @@ extension shading_transfer {
         return curve
     }
 
-    public static func logarithmic(_ logarithm: Log_curve_parameters, below: shading_transfer_below = .continued) -> Self {
+    public static func logarithmic(_ logarithm: shading_log_curve, below: shading_transfer_below = .continued) -> Self {
         var curve = Self()
         (curve.law, curve.below, curve.logarithm) = (.logarithmic, below, logarithm)
         return curve
     }
 
-    public static func pq(_ range: Dynamic_range_parameters = .standard) -> Self {
+    public static func pq(_ range: shading_dynamic_range = .standard) -> Self {
         var curve = Self()
         (curve.law, curve.range) = (.pq, range)
         return curve
     }
 
-    public static func hlg(_ range: Dynamic_range_parameters = .standard, black: Float = 0) -> Self {
+    public static func hlg(_ range: shading_dynamic_range = .standard, black: Float = 0) -> Self {
         var curve = Self()
         (curve.law, curve.range, curve.black, curve.luminance) = (.hlg, range, black, .init(Gamut.rec2020.luminanceWeights))
         return curve
@@ -117,7 +117,7 @@ extension shading_transfer {
 
 // --- [OVERLAYS] ------------------------------------------------------------------------
 
-extension Difference_parameters {
+extension imaging_difference_settings {
     public static let standard = Self(reference: .init(), reach: .init(), gain: 1, low: 0, high: 0, floor: 0, midpoint: 0.5, alpha_base: 1, alpha_limit: 1, alpha_slope: 0, scaled: 0, pad: 0)
 }
 

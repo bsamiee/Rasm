@@ -14,7 +14,7 @@
 constant uint resizing_filter [[function_constant(resizing_constant_filter)]];
 constant bool reads_color [[function_constant(resizing_constant_reads_color)]];
 constant bool writes_color [[function_constant(resizing_constant_writes_color)]];
-constexpr constant uint most_taps = 2U * uint(metal_sampling_limit_reach) * uint(pixel_maximum_texture_side) + 2U;
+constexpr constant uint most_taps = 2U * uint(shading_sampling_limit_reach) * uint(imaging_pixel_maximum_texture_side) + 2U;
 
 namespace {
 
@@ -63,7 +63,7 @@ struct Resampler {
     const auto light = [&](const int tap) {
         const int at = wrapped_index(axis.beyond, center + tap, int(axis.texels));
         const int held = axis.first + at;
-        const bool lies = at >= 0 && (axis.beyond != metal_wrap_mode_code_black || (held >= 0 && held <= last));
+        const bool lies = at >= 0 && (axis.beyond != shading_texture_wrap_black || (held >= 0 && held <= last));
         const auto read = [&] {
             const uint2 place = position * along.yx + uint(metal::clamp(held, 0, last)) * along;
             return picture.read(axis.transposed != 0U ? place.yx : place);

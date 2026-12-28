@@ -16,7 +16,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { measured_columns = 7 };
+enum { imaging_measured_columns = 7 };
 
 enum : uint32_t { imaging_ranks_limit = 1U << 8U, imaging_palette_limit = 1U << 8U, imaging_palette_turn_limit = 1U << 6U };
 
@@ -34,7 +34,7 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_measurement_role 
     imaging_measurement_role_selection MEANING("Share of each pixel that counts, in red, from a picture of any size"),
     imaging_measurement_role_quantities
     MEANING("The first three lanes of the first reading, and its weight in alpha, at each pixel or at as many as the measurement samples. Ranks in lanes and palettes are taken from it"),
-    imaging_measurement_role_readings MEANING("A row for each reading, with the columns of Measured_column"),
+    imaging_measurement_role_readings MEANING("A row for each reading, with the columns of imaging_measured_column"),
     imaging_measurement_role_followed MEANING("The same table, held steady over time"),
     imaging_measurement_role_ranks
     MEANING("A texel for each share: the value or the lanes found there, and the number of pixels ranked in alpha. A band takes its limits from it, found in the picture where the caller holds none"),
@@ -71,35 +71,35 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_reading : uint3
     imaging_reading_errors MEANING("Error of each channel against the second picture, then the greatest amount of a channel in either")
 } imaging_reading;
 
-typedef enum __attribute__((enum_extensibility(closed))) Measured_band : uint32_t {
-    measured_band_none,
-    measured_band_limits MEANING("The ranged measure from the low limit to the high one, or all but what lies between them where the low one is above"),
-    measured_band_ranks MEANING("The same with both limits read from the first row of the table of ranks")
-} Measured_band;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_measured_band : uint32_t {
+    imaging_measured_band_none,
+    imaging_measured_band_limits MEANING("The ranged measure from the low limit to the high one, or all but what lies between them where the low one is above"),
+    imaging_measured_band_ranks MEANING("The same with both limits read from the first row of the table of ranks")
+} imaging_measured_band;
 
-typedef enum __attribute__((enum_extensibility(closed))) Measured_column : uint32_t {
-    measured_column_mean,
-    measured_column_deviation MEANING("Standard deviation of each lane"),
-    measured_column_least,
-    measured_column_greatest,
-    measured_column_amount MEANING("Weight, pixels with any weight, the share of the region's pixels they are, and the share of the region read so far, 1 once every part of a picture was"),
-    measured_column_place MEANING("Middle of the weight across and down, then its deviation across and down, in shares of the picture"),
-    measured_column_peak MEANING("Place across and down of the greatest first lane, in shares of the picture, its value and its weight")
-} Measured_column;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_measured_column : uint32_t {
+    imaging_measured_column_mean,
+    imaging_measured_column_deviation MEANING("Standard deviation of each lane"),
+    imaging_measured_column_least,
+    imaging_measured_column_greatest,
+    imaging_measured_column_amount MEANING("Weight, pixels with any weight, the share of the region's pixels they are, and the share of the region read so far, 1 once every part of a picture was"),
+    imaging_measured_column_place MEANING("Middle of the weight across and down, then its deviation across and down, in shares of the picture"),
+    imaging_measured_column_peak MEANING("Place across and down of the greatest first lane, in shares of the picture, its value and its weight")
+} imaging_measured_column;
 
-typedef struct Imaging_measured {
+typedef struct imaging_measured {
     imaging_reading reading;
     imaging_measures measures;
     imaging_measure ranged MEANING("Measure a band and the power of the weight are taken of. A pixel that lacks it is left out");
-    metal_pixel_alpha alpha MEANING("How the pictures hold color. Every measure is taken from straight color");
-    Light_weights light;
+    shading_color_alpha alpha MEANING("How the pictures hold color. Every measure is taken from straight color");
+    imaging_light_weights light;
     uint32_t stops MEANING("1 for the base-2 logarithm of every lane that is no cosine or sine");
     float floor MEANING("Least value a logarithm is taken of");
     packed_float2 limits MEANING("A channel is clipped below the first and from the second on");
-    Sample_region region MEANING("Pixels measured, counted over the whole picture, all 0 for every one");
-    Sample_region center MEANING("Pixels that keep their whole weight, all 0 for every one");
+    shading_sample_region region MEANING("Pixels measured, counted over the whole picture, all 0 for every one");
+    shading_sample_region center MEANING("Pixels that keep their whole weight, all 0 for every one");
     float surround MEANING("Share of the weight taken from the rest of the region");
-    Measured_band band;
+    imaging_measured_band band;
     float low;
     float high;
     uint32_t low_rank MEANING("Texel of the table that holds the low limit");
@@ -110,17 +110,17 @@ typedef struct Imaging_measured {
     float chroma_power MEANING("Exponent of the spread between the channels, 0 to leave it out");
     float offset MEANING("Weight added to every pixel. A sum below 0 counts as 0");
     uint32_t coverage MEANING("1 to weigh a pixel by its coverage, 0 to count alike every pixel with any");
-    Measured_column column MEANING("Column written alone, its last lane replaced by the weight, where the table is one texel wide");
-} Imaging_measured;
+    imaging_measured_column column MEANING("Column written alone, its last lane replaced by the weight, where the table is one texel wide");
+} imaging_measured;
 
-typedef struct Imaging_followed {
+typedef struct imaging_followed {
     float elapsed MEANING("Seconds since the last frame, 0 or less to take the new readings at once");
     float rise MEANING("Seconds to cover 63% of a rise");
     float fall MEANING("Seconds to cover 63% of a fall");
     float least MEANING("Least value held");
     float most MEANING("Greatest value held");
     uint32_t picture MEANING("1 for a picture of any size whose alpha is its weight, 0 for a table of readings");
-} Imaging_followed;
+} imaging_followed;
 
 // --- [RANKS]
 
@@ -140,7 +140,7 @@ typedef struct imaging_palette {
         "Times each color moves to the mean of the pixels nearest it. It starts from the pixels at even steps of light, and where no pixel is nearest it, it goes to the one farthest from them all")
         USUAL(8U, 24U);
     uint32_t perceived MEANING("1 to compare colors as they are seen, in Oklab, 0 to compare them as they are stored");
-    metal_working_gamut gamut MEANING("Primaries of the linear light the colors are seen in");
+    shading_color_gamut gamut MEANING("Primaries of the linear light the colors are seen in");
 } imaging_palette;
 
 // --- [SCOPES]
@@ -164,9 +164,9 @@ typedef struct imaging_scope {
     uint32_t rows PARAMETER(parameter_unit_one, 1, imaging_scope_most_bins, "Bins up, 1 for a histogram") USUAL(1, 1024);
     uint32_t planes PARAMETER(parameter_unit_one, 1, imaging_scope_planes, "Lanes counted, from the first on. 1 for a map");
     imaging_scope_levels levels;
-    metal_packed_float4x4 to_plane MEANING("Red, green, blue and 1 to a place on the plane, across and up from 0 to 1 after division by the last component");
+    packed_float4x4 to_plane MEANING("Red, green, blue and 1 to a place on the plane, across and up from 0 to 1 after division by the last component");
     uint32_t seed SEED("Draw that rounds the weight of each pixel to whole counts, up or down by chance, so that the sum stays right");
-    Imaging_measured pixels MEANING("Pixels counted, what each plane counts of them and how often a pixel counts. A lane a pixel lacks leaves it out of that plane alone");
+    imaging_measured pixels MEANING("Pixels counted, what each plane counts of them and how often a pixel counts. A lane a pixel lacks leaves it out of that plane alone");
 } imaging_scope;
 
 typedef struct imaging_scope_mark {
@@ -193,8 +193,8 @@ typedef struct imaging_scope_drawing {
 // --- [CELLS]
 
 typedef struct imaging_tiles {
-    uint32_t columns PARAMETER(parameter_unit_one, 1, pixel_maximum_texture_side, "Tiles across the region of the first reading") USUAL(4, 32);
-    uint32_t rows PARAMETER(parameter_unit_one, 1, pixel_maximum_texture_side, "Tiles down that region") USUAL(4, 32);
+    uint32_t columns PARAMETER(parameter_unit_one, 1, imaging_pixel_maximum_texture_side, "Tiles across the region of the first reading") USUAL(4, 32);
+    uint32_t rows PARAMETER(parameter_unit_one, 1, imaging_pixel_maximum_texture_side, "Tiles down that region") USUAL(4, 32);
     float low PARAMETER(parameter_unit_one,
         0.0F,
         1.0F,
@@ -204,9 +204,9 @@ typedef struct imaging_tiles {
 } imaging_tiles;
 
 typedef struct imaging_patches {
-    metal_packed_float4x4 homography MEANING("Place on the chart, from 0 to 1 across and down, to pixels");
-    uint32_t columns PARAMETER(parameter_unit_one, 1, pixel_maximum_texture_side, "Patches along a row of the chart") USUAL(6, 14);
-    uint32_t rows PARAMETER(parameter_unit_one, 1, pixel_maximum_texture_side, "Rows of patches") USUAL(4, 10);
+    packed_float4x4 homography MEANING("Place on the chart, from 0 to 1 across and down, to pixels");
+    uint32_t columns PARAMETER(parameter_unit_one, 1, imaging_pixel_maximum_texture_side, "Patches along a row of the chart") USUAL(6, 14);
+    uint32_t rows PARAMETER(parameter_unit_one, 1, imaging_pixel_maximum_texture_side, "Rows of patches") USUAL(4, 10);
     int32_t taps_across MEANING("Pixels read across the middle of a patch, at most 64");
     int32_t taps_down;
     packed_float2 sides MEANING("Pixels along the sides of the chart, right and down");
@@ -223,9 +223,9 @@ typedef struct imaging_running_sum {
 // --- [MEASUREMENT]
 
 typedef struct imaging_part {
-    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of the one given");
-    metal_grid_origin whole SUPPLIED("Pixels of the whole picture, 0 where the one given is all of it");
-    Sample_region counted SUPPLIED("Pixels of the whole this part answers for, all 0 for every one given. A slope needs its neighbors, so parts then overlap by a pixel "
+    shading_kernel_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of the one given");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture, 0 where the one given is all of it");
+    shading_sample_region counted SUPPLIED("Pixels of the whole this part answers for, all 0 for every one given. A slope needs its neighbors, so parts then overlap by a pixel "
                                    "at least and each counts its own");
 } imaging_part;
 
@@ -246,10 +246,10 @@ typedef struct imaging_scope_view {
 } imaging_scope_view;
 
 typedef struct imaging_measurement {
-    const Imaging_measured* _Nonnull rows MEANING("Readings of one picture, each into the row of its place in this list. Ranks, scores, palettes, tiles and patches are taken of the first");
+    const imaging_measured* _Nonnull rows MEANING("Readings of one picture, each into the row of its place in this list. Ranks, scores, palettes, tiles and patches are taken of the first");
     size_t row_count;
     uint32_t single MEANING("1 for a table one texel wide, which holds the column each reading names with its weight in alpha. 0 for every column");
-    const Imaging_followed* _Nullable followed;
+    const imaging_followed* _Nullable followed;
     const imaging_ranks* _Nullable ranks;
     const imaging_palette* _Nullable palette;
     const imaging_scope_view* _Nullable scopes MEANING("Scopes of the picture, all counted as each pixel is read once");
@@ -257,14 +257,14 @@ typedef struct imaging_measurement {
     const imaging_tiles* _Nullable tiles;
     const imaging_patches* _Nullable patches;
     const imaging_running_sum* _Nullable sum;
-    metal_packed_float3x2 alignment MEANING("Place in the picture to place in the other one, both from 0 to 1, for differences and errors of what lies elsewhere there. All 0 for the same pixel");
+    packed_float3x2 alignment MEANING("Place in the picture to place in the other one, both from 0 to 1, for differences and errors of what lies elsewhere there. All 0 for the same pixel");
     uint32_t samples MEANING("Most pixels the quantities, a palette and ranks in lanes are taken of, spread evenly over the picture, 0 for all. A picture and its parts take the same ones");
     imaging_part part MEANING("Place of a part of a picture too large to hold. Its stream holds one picture. Each part, in any order, is asked for the same and answers for all of them so far");
 } imaging_measurement;
 #endif
 
-static_assert(sizeof(Imaging_measured) == 140U && alignof(Imaging_measured) == 4U);
-static_assert(sizeof(Imaging_followed) == 24U && alignof(Imaging_followed) == 4U);
+static_assert(sizeof(imaging_measured) == 140U && alignof(imaging_measured) == 4U);
+static_assert(sizeof(imaging_followed) == 24U && alignof(imaging_followed) == 4U);
 static_assert(__builtin_offsetof(imaging_palette, gamut) == 12U && sizeof(imaging_tiles) == 16U && sizeof(imaging_patches) == 88U && alignof(imaging_patches) == 4U);
 static_assert(sizeof(imaging_running_sum) == 12U && alignof(imaging_running_sum) == 4U && sizeof(imaging_part) == 32U);
 static_assert(sizeof(imaging_scope_levels) == 16U && sizeof(imaging_scope) == 240U && alignof(imaging_scope) == 4U && __builtin_offsetof(imaging_scope, pixels) == 100U);

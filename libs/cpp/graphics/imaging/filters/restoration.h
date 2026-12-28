@@ -24,36 +24,36 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { edge_search_limit = 255U, noise_most_sizes = 12U };
+enum : uint32_t { imaging_edge_search_limit = 255U, imaging_noise_most_sizes = 12U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Noise_profile {
+typedef struct imaging_noise_profile {
     float shot PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Variance added for each unit of light, from counting photons") USUAL(0.0001F, 0.01F);
     float read PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Variance without light, from the electronics") USUAL(0.0F, 0.0001F);
-} Noise_profile;
+} imaging_noise_profile;
 
-typedef struct Noise_measurement {
+typedef struct imaging_noise_measurement {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture smooth enough to show noise alone");
     float clipping PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light at which a channel stops recording") USUAL(1.0F, 16.0F);
-} Noise_measurement;
+} imaging_noise_measurement;
 
-typedef struct Noise_reduction {
-    Noise_profile noise MEANING("Noise of the picture, unless a measurement is bound");
+typedef struct imaging_noise_reduction {
+    imaging_noise_profile noise MEANING("Noise of the picture, unless a measurement is bound");
     uint32_t measured MEANING("1 reads the noise a measurement found");
     float luminance PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Strength on light and dark in deviations of the noise, 0 leaves it alone") USUAL(0.0F, 2.0F);
     float chroma PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Strength on color in deviations of the noise, 0 leaves it alone") USUAL(0.0F, 4.0F);
-} Noise_reduction;
+} imaging_noise_reduction;
 
-typedef struct Defect_search {
-    Light_weights light;
+typedef struct imaging_defect_search {
+    imaging_light_weights light;
     float threshold PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "How far a defect stands beyond its bounds before it counts") USUAL(0.05F, 1.0F);
     float softness PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Rise over which a mark comes in") USUAL(0.0F, 0.5F);
     float reach PARAMETER(parameter_unit_pixel, 0.0F, __FLT_MAX__, "Pixels around a defect whose texture it is compared with") USUAL(4.0F, 32.0F);
     float isolation PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Times the surrounding texture a defect has to stand out, where 0 takes every spot") USUAL(0.0F, 4.0F);
     float dark PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which dark defects are marked, dust and dirt on a print");
     float bright PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which bright defects are marked, scratches and dirt on a negative");
-} Defect_search;
+} imaging_defect_search;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_role : uint32_t {
     imaging_noise_role_picture MEANING("Picture in linear light, premultiplied"),
@@ -65,9 +65,9 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_role : ui
 } imaging_noise_role;
 
 typedef struct SUBJECT(quality) imaging_noise {
-    Noise_reduction reduction;
-    Noise_measurement measurement;
-    uint32_t levels PARAMETER(parameter_unit_one, 1, noise_most_sizes, "Sizes of grain treated, each twice as coarse as the one before") USUAL(3, 6);
+    imaging_noise_reduction reduction;
+    imaging_noise_measurement measurement;
+    uint32_t levels PARAMETER(parameter_unit_one, 1, imaging_noise_most_sizes, "Sizes of grain treated, each twice as coarse as the one before") USUAL(3, 6);
 } imaging_noise;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_defects_role : uint32_t {
@@ -82,7 +82,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_defects_role : 
 } imaging_defects_role;
 
 typedef struct SUBJECT(quality) imaging_defects {
-    Defect_search search;
+    imaging_defect_search search;
     float spots PARAMETER(parameter_unit_pixel, 0.0F, 16384.0F, "Radius of the widest spot found in a picture alone") USUAL(1.0F, 6.0F);
     float growth PARAMETER(parameter_unit_pixel, 0.0F, 16384.0F, "Width by which each mark is widened") USUAL(1.0F, 3.0F);
 } imaging_defects;
@@ -92,14 +92,14 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_restoration_rol
     imaging_restoration_role_restored
 } imaging_restoration_role;
 
-typedef struct Fringe_removal {
-    Light_weights light;
+typedef struct imaging_fringe_removal {
+    imaging_light_weights light;
     float radius PARAMETER(parameter_unit_pixel, 0x1p-126F, __FLT_MAX__, "Reach of the fringe in pixels") USUAL(1.0F, 8.0F);
     float contrast PARAMETER(parameter_unit_stop, 0x1p-126F, __FLT_MAX__, "Stops across an edge that count as a full edge") USUAL(0.5F, 4.0F);
     float amount PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the fringe removed");
     float hue PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Center of the hues removed in turns, where 0 is red") USUAL(0.0F, 1.0F);
     float width PARAMETER(parameter_unit_one, 0x1p-126F, 0.5F, "Hues removed on each side in turns. 0.5 takes every hue") USUAL(0.05F, 0.5F);
-} Fringe_removal;
+} imaging_fringe_removal;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_flicker_role : uint32_t {
     imaging_flicker_role_picture MEANING("Picture in linear light, premultiplied"),
@@ -108,12 +108,12 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_flicker_role : 
     imaging_flicker_role_restored
 } imaging_flicker_role;
 
-typedef struct Flicker_removal {
+typedef struct imaging_flicker_removal {
     float amount PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the difference to the steady level removed");
     float limit PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Greatest correction in stops") USUAL(0.0F, 2.0F);
-    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
-    metal_grid_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it");
-} Flicker_removal;
+    shading_kernel_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it");
+} imaging_flicker_removal;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_antialiasing_role : uint32_t {
     imaging_antialiasing_role_picture,
@@ -121,37 +121,37 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_antialiasing_ro
     imaging_antialiasing_role_smooth
 } imaging_antialiasing_role;
 
-typedef struct Antialias {
-    Light_weights light MEANING("Shares of the channels in the light whose steps are edges");
+typedef struct imaging_antialias {
+    imaging_light_weights light MEANING("Shares of the channels in the light whose steps are edges");
     float threshold PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Contrast of display codes above which a step is an edge") USUAL(0.02F, 0.25F);
-    uint32_t search PARAMETER(parameter_unit_one, 0, edge_search_limit, "Pixels walked along an edge to find its ends") USUAL(4, 32);
+    uint32_t search PARAMETER(parameter_unit_one, 0, imaging_edge_search_limit, "Pixels walked along an edge to find its ends") USUAL(4, 32);
     uint32_t encoded MEANING("1 for a picture in display codes, 0 for linear light");
-} Antialias;
+} imaging_antialias;
 
-typedef struct Deband {
+typedef struct imaging_deband {
     float radius PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Pixels over which a step between two codes is spread") USUAL(4.0F, 64.0F);
     float threshold PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Relative contrast above which a step is an edge and stays") USUAL(0.0F, 0.05F);
     float dither PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Grain added in steps of the code, 0 for none") USUAL(0.0F, 2.0F);
     float step PARAMETER(parameter_unit_one, 0.0F, 1.0F, "One step of the code the picture is stored in, as a share of its whole range: 1 / 255 for 8 bits, 1 / 1023 for 10") USUAL(0.0F, 0.04F);
-} Deband;
+} imaging_deband;
 
 typedef struct imaging_debanding {
-    Deband deband;
+    imaging_deband deband;
     shading_transfer output MEANING("Curve from light to the code the picture is stored in. Contrast and grain are counted in that code. The linear one is for a picture that holds codes already");
-    metal_grid_origin origin MEANING("Pixel of the whole picture at the first pixel of this one, so that a part of it takes the grain of the whole");
+    shading_kernel_origin origin MEANING("Pixel of the whole picture at the first pixel of this one, so that a part of it takes the grain of the whole");
 } imaging_debanding;
 
-static_assert(sizeof(Antialias) == 24U && alignof(Antialias) == 4U);
-static_assert(sizeof(Deband) == 16U && alignof(Deband) == 4U);
+static_assert(sizeof(imaging_antialias) == 24U && alignof(imaging_antialias) == 4U);
+static_assert(sizeof(imaging_deband) == 16U && alignof(imaging_deband) == 4U);
 static_assert(sizeof(imaging_debanding) == 256U && alignof(imaging_debanding) == 4U);
-static_assert(sizeof(Noise_profile) == 8U && alignof(Noise_profile) == 4U);
-static_assert(sizeof(Noise_measurement) == 8U && alignof(Noise_measurement) == 4U);
-static_assert(sizeof(Noise_reduction) == 20U && alignof(Noise_reduction) == 4U);
-static_assert(sizeof(Defect_search) == 36U && alignof(Defect_search) == 4U);
+static_assert(sizeof(imaging_noise_profile) == 8U && alignof(imaging_noise_profile) == 4U);
+static_assert(sizeof(imaging_noise_measurement) == 8U && alignof(imaging_noise_measurement) == 4U);
+static_assert(sizeof(imaging_noise_reduction) == 20U && alignof(imaging_noise_reduction) == 4U);
+static_assert(sizeof(imaging_defect_search) == 36U && alignof(imaging_defect_search) == 4U);
 static_assert(sizeof(imaging_noise) == 32U && alignof(imaging_noise) == 4U);
 static_assert(sizeof(imaging_defects) == 44U && alignof(imaging_defects) == 4U);
-static_assert(sizeof(Fringe_removal) == 32U && alignof(Fringe_removal) == 4U);
-static_assert(sizeof(Flicker_removal) == 24U && alignof(Flicker_removal) == 4U);
+static_assert(sizeof(imaging_fringe_removal) == 32U && alignof(imaging_fringe_removal) == 4U);
+static_assert(sizeof(imaging_flicker_removal) == 24U && alignof(imaging_flicker_removal) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -163,16 +163,16 @@ static_assert(sizeof(Flicker_removal) == 24U && alignof(Flicker_removal) == 4U);
     const imaging_defects* _Nonnull defects, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Passes that blend the stairs along edges by the length of each step") size_t imaging_antialiasing_plan(
-    const Antialias* _Nonnull edges, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const imaging_antialias* _Nonnull edges, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Pass that evens the steps a code leaves in smooth light") RECORD(imaging_restoration_role) size_t
     imaging_debanding_plan(const imaging_debanding* _Nonnull debanding, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Pass that takes the colored fringe of a lens off the edges") RECORD(imaging_restoration_role) size_t
-    imaging_fringe_removal_plan(const Fringe_removal* _Nonnull fringes, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    imaging_fringe_removal_plan(const imaging_fringe_removal* _Nonnull fringes, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Pass that brings the areas of a picture to the exposure they hold over time") size_t imaging_flicker_plan(
-    const Flicker_removal* _Nonnull flicker, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const imaging_flicker_removal* _Nonnull flicker, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }
@@ -185,22 +185,22 @@ constexpr constant metal::float3x3 rgb_to_opponent(float3(1.0F / 3.0F, 0.5F, 0.2
 constexpr constant metal::float3x3 opponent_to_rgb(float3(1.0F), float3(1.0F, 0.0F, -1.0F), float3(2.0F / 3.0F, -4.0F / 3.0F, 2.0F / 3.0F));
 constexpr constant float3 opponent_variance(1.0F / 3.0F, 1.0F / 2.0F, 3.0F / 8.0F);
 
-static inline auto noise_bounded(const float2 found) -> Noise_profile { return {metal::max(found.x, 0.0F), metal::max(found.y, FLT_EPSILON * FLT_EPSILON)}; }
+static inline auto noise_bounded(const float2 found) -> imaging_noise_profile { return {metal::max(found.x, 0.0F), metal::max(found.y, FLT_EPSILON * FLT_EPSILON)}; }
 
-static inline auto stabilized(const float3 light, const Noise_profile noise) -> float3 { return 2.0F * light / (metal::sqrt(noise.shot * metal::abs(light) + noise.read) + metal::sqrt(noise.read)); }
+static inline auto stabilized(const float3 light, const imaging_noise_profile noise) -> float3 { return 2.0F * light / (metal::sqrt(noise.shot * metal::abs(light) + noise.read) + metal::sqrt(noise.read)); }
 
-static inline auto unstabilized(const float3 level, const Noise_profile noise) -> float3 { return level * (0.25F * noise.shot * metal::abs(level) + metal::sqrt(noise.read)); }
+static inline auto unstabilized(const float3 level, const imaging_noise_profile noise) -> float3 { return level * (0.25F * noise.shot * metal::abs(level) + metal::sqrt(noise.read)); }
 
 // --- [ALIASING]
 
-static inline auto edge_signal(const float4 color, const Antialias record) -> float2 {
+static inline auto edge_signal(const float4 color, const imaging_antialias record) -> float2 {
     const float coverage = association(color.a);
     const float3 straight = color.rgb / coverage;
     return float2(record.light(record.encoded != 0U ? straight : srgb_encoded(straight)) * coverage, color.a);
 }
 
 template <typename Signal, typename Color, typename Protection>
-static inline auto antialiased(const Signal signal, const Color color, const Protection protection, const float2 point, const float pixel, const Antialias record) -> float4 {
+static inline auto antialiased(const Signal signal, const Color color, const Protection protection, const float2 point, const float pixel, const imaging_antialias record) -> float4 {
     const float2 x(pixel, 0.0F);
     const float2 y = x.yx;
     const float2 middle = signal(point);
@@ -223,7 +223,7 @@ static inline auto antialiased(const Signal signal, const Color color, const Pro
     const auto blended = [&] {
         const float span = 1.0F / ((upright ? beyond.x : beyond.y) - mid);
         const auto crossed = [&](const float2 at) { return (signal(at)[opaque ? 0 : 1] - mid) * span; };
-        const Steps<edge_search_limit> search(metal::max(record.search, 1U));
+        const Steps<imaging_edge_search_limit> search(metal::max(record.search, 1U));
         struct Edge_end {
             float distance;
             float shift;
@@ -279,7 +279,7 @@ static inline auto antialiased(const Signal signal, const Color color, const Pro
 // --- [BANDING]
 
 template <typename Tap>
-static inline auto debanded(const Tap tap, const float2 position, const int2 pixel, const Deband record) -> float4 {
+static inline auto debanded(const Tap tap, const float2 position, const int2 pixel, const imaging_deband record) -> float4 {
     const float4 center = tap(position);
     const bool smooth = record.radius > 0.0F && record.threshold > 0.0F;
     const auto restored = [&] {

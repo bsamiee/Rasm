@@ -44,15 +44,15 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_video_pair : ui
 
 typedef struct imaging_video {
     double seconds SUPPLIED("Seconds since the clip began and the display was switched on. A stream takes one picture for each frame of the path, and a picture without a stream can be of any time");
-    Video_path path MEANING("Camera, links and set. With no lines in its raster the picture goes to the display as it is given");
+    imaging_video_path path MEANING("Camera, links and set. With no lines in its raster the picture goes to the display as it is given");
     imaging_display display MEANING("Display that shows it. With no height the light of the set is the finished picture");
-    Display_view view MEANING("Eye or camera before the display. With no distance it is the view imaging_display_view gives");
+    imaging_display_viewing view MEANING("Eye or camera before the display. With no distance it is the view imaging_display_view gives");
     float interval SUPPLIED("Seconds since the frame before, 0 for cells that follow at once");
     float wear PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time this frame stands on the face, which wears it") USUAL(0.0F, 1.0F);
     uint32_t width SUPPLIED("Pixels of a picture given to the display, 0 where it has the size of the view");
     uint32_t height SUPPLIED("Rows of them");
-    metal_grid_origin origin SUPPLIED("First pixel of the finished picture in the whole one, for a part of it");
-    metal_grid_origin whole SUPPLIED("Pixels of the whole one, 0 where the finished picture is all of it");
+    shading_kernel_origin origin SUPPLIED("First pixel of the finished picture in the whole one, for a part of it");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole one, 0 where the finished picture is all of it");
 } imaging_video;
 
 static_assert(sizeof(imaging_video) == 3952U && alignof(imaging_video) == 8U);

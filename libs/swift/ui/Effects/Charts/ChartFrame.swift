@@ -10,18 +10,18 @@ public import SwiftUI
 
 public struct ChartAxis: Equatable, Sendable {
     public let origin: Double
-    public var scale: value_scale
+    public var scale: shading_value_scale
 
-    public init(from lowest: Double, to highest: Double, transfer: value_transfer = .linear) {
+    public init(from lowest: Double, to highest: Double, transfer: shading_value_transfer = .linear) {
         let span = abs(highest - lowest)
         let step = exp2(log2(span).rounded(.up))
         let isFar = max(abs(lowest), abs(highest)) > 0x1p10 * span
         origin = transfer == .linear && span > 0 && isFar ? (min(lowest, highest) / step).rounded(.down) * step : 0
-        scale = value_scale(from: Float(lowest - origin), to: Float(highest - origin))
+        scale = shading_value_scale(from: Float(lowest - origin), to: Float(highest - origin))
         scale.transfer = transfer
     }
 
-    public init(_ scale: value_scale) { (origin, self.scale) = (0, scale) }
+    public init(_ scale: shading_value_scale) { (origin, self.scale) = (0, scale) }
 
     public var lowest: Double { origin + Double(scale.lowest) }
     public var highest: Double { origin + Double(scale.highest) }

@@ -32,7 +32,7 @@ typedef struct effect_transition_shard_pose {
     packed_float3 position MEANING("Point it turns about, in meters from the middle of the frame");
     packed_float3 velocity MEANING("Meters a second");
     packed_float3 spin MEANING("Radians a second");
-    metal_packed_quaternion attitude;
+    packed_quaternion attitude;
 } effect_transition_shard_pose;
 
 typedef struct effect_transition_shard_layer {
@@ -68,7 +68,7 @@ static inline auto flown(const effect_transition_shard_pose pose, const float fa
     const float3 pull(0.0F, fall * time, 0.0F);
     const float4 turned = shading::quaternion_product(quaternion_about(time * float3(pose.spin)), float4(pose.attitude));
     return {
-        packed_float3(float3(pose.position) + time * (float3(pose.velocity) + 0.5F * pull)), packed_float3(float3(pose.velocity) + pull), pose.spin, metal_packed_quaternion(metal::normalize(turned))
+        packed_float3(float3(pose.position) + time * (float3(pose.velocity) + 0.5F * pull)), packed_float3(float3(pose.velocity) + pull), pose.spin, packed_quaternion(metal::normalize(turned))
     };
 }
 

@@ -20,7 +20,7 @@ internal import ShadingLayout
     @TaggedCodable(tag: "kind") public enum Donor: Sendable {
         case frame(_ offset: Int)
         case place(_ offset: SIMD2<Float>)
-        case picture(_ picture: FieldPicture, as: Repair_donor = .init(.repair_evidence_recorded), motion: FieldPicture? = nil)
+        case picture(_ picture: FieldPicture, as: imaging_repair_donor = .init(.imaging_repair_evidence_recorded), motion: FieldPicture? = nil)
     }
 
     private struct Shot {
@@ -31,9 +31,9 @@ internal import ShadingLayout
 
     @Init(label: "_") public var holes: Holes
     public var donors: [Donor] = []
-    public var repair: Picture_repair = .init(donors: [])
+    public var repair: imaging_picture_repair = .init(donors: [])
     public var source: Following? = nil
-    public var flow: Imaging_flow = .footage
+    public var flow: imaging_flow = .footage
     public var span: EffectLength = .share(1.0 / 1080)
     public var clock: SimulationClock = SimulationClock(stepsPerSecond: 24)
 }
@@ -88,7 +88,7 @@ extension Retouch {
 
     private func scale(in frame: EffectFrame) -> Float { Float(frame.points(span) / Double(frame.context.pixelLength)) }
 
-    private func filling(by scale: Float) -> Picture_repair {
+    private func filling(by scale: Float) -> imaging_picture_repair {
         let spot = search.map { search in isCompared ? 0 : 2 * (search.spots + search.growth) } ?? 0
         return repair.with { filling in
             (filling.search.reach, filling.search.aside) = (scale * repair.search.reach, scale * repair.search.aside)
@@ -148,10 +148,10 @@ extension Retouch {
         default: marks = shown.holes
         }
 
-        let given = try donors.map { donor throws(RenderingError) -> (record: Repair_donor, picture: any MTLTexture, motion: (any MTLTexture)?)? in
+        let given = try donors.map { donor throws(RenderingError) -> (record: imaging_repair_donor, picture: any MTLTexture, motion: (any MTLTexture)?)? in
             switch donor {
-            case .frame(let offset): return frames[offset].map { frame in (Repair_donor(.repair_evidence_recorded, motion: motion_field_displacement(1)), frame.donor, frame.motion) }
-            case .place(let offset): return (Repair_donor(.repair_evidence_copied, offset: (scale * offset).rounded(.toNearestOrAwayFromZero)), shown.picture, nil)
+            case .frame(let offset): return frames[offset].map { frame in (imaging_repair_donor(.imaging_repair_evidence_recorded, motion: shading_motion_field_displacement(1)), frame.donor, frame.motion) }
+            case .place(let offset): return (imaging_repair_donor(.imaging_repair_evidence_copied, offset: (scale * offset).rounded(.toNearestOrAwayFromZero)), shown.picture, nil)
             case .picture(let picture, let record, let motion):
                 let moved = try graph.texture(laying: motion?.holding(.data), over: textures, in: frame)
                 return try graph.texture(laying: picture, as: encoding, over: textures, in: frame).map { picture in (record, picture, moved) }
@@ -167,7 +167,7 @@ extension Retouch {
     }
 
     private func showing(
-        _ picture: any MTLTexture, as encoding: metal_pixel_encoding, _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
+        _ picture: any MTLTexture, as encoding: shading_color_pixel, _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> EffectTextures {
         switch textures.limit {
         case nil: return textures
@@ -221,14 +221,14 @@ extension Retouch {
 extension imaging_defects {
     fileprivate func scaled(by scale: Float, light: SIMD3<Float>? = nil) -> Self {
         with { defects in
-            defects.search.light = light.map { weights in Light_weights(weights) } ?? search.light
+            defects.search.light = light.map { weights in imaging_light_weights(weights) } ?? search.light
             (defects.search.reach, defects.spots, defects.growth) = (scale * search.reach, scale * spots, scale * growth)
         }
     }
 }
 
-extension Picture_repair {
-    fileprivate func taking(_ donors: [Repair_donor], matching isMatching: Bool = true) -> Self {
+extension imaging_picture_repair {
+    fileprivate func taking(_ donors: [imaging_repair_donor], matching isMatching: Bool = true) -> Self {
         with { taken in
             (taken.repair.donors, taken.repair.donor) = (UInt32(clamping: donors.count), (donors.first ?? .init(), donors.dropFirst().first ?? .init()))
             (taken.searches, taken.grain.amount) = isMatching ? (searches, grain.amount) : (0, 0)

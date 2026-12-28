@@ -10,7 +10,7 @@ public import ShadingLayout
     public var flare: imaging_flare = .init()
     public var lamps: [imaging_lamp] = []
     public var elements: [imaging_flare_element] = []
-    public var glass = Lens_prescription()
+    public var glass = imaging_lens_prescription()
     public var ghosts = imaging_ghost_copies()
     public var shafts = imaging_shafts()
     public var threshold: Float = 0
@@ -50,7 +50,7 @@ public import ShadingLayout
     }
 
     public func plan(
-        size: SIMD2<Int>? = nil, reading: [imaging_flare_role: Pass.Plan.Resource?], halved halvings: Int = 0, from origin: metal_grid_origin = .init(), in whole: metal_grid_origin = .init(),
+        size: SIMD2<Int>? = nil, reading: [imaging_flare_role: Pass.Plan.Resource?], halved halvings: Int = 0, from origin: shading_kernel_origin = .init(), in whole: shading_kernel_origin = .init(),
         writing: [imaging_flare_role: Pass.Plan.Resource] = [:], making: Set<imaging_flare_role> = []
     ) -> Pass.Plan {
         Pass.Plan(size: size, reading: reading, writing: writing, making: making, library: .imaging) { request, storage, size, refusal in

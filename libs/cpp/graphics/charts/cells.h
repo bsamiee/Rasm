@@ -46,8 +46,8 @@ typedef enum __attribute__((enum_extensibility(closed))) chart_cell : uint32_t {
 } chart_cell;
 
 typedef struct chart_lattice {
-    value_scale across MEANING("Values at the first and last edge of the cells. The cells between them are even on this scale, whatever scale the chart draws them on");
-    value_scale up;
+    shading_value_scale across MEANING("Values at the first and last edge of the cells. The cells between them are even on this scale, whatever scale the chart draws them on");
+    shading_value_scale up;
     uint32_t columns;
     uint32_t rows;
     uint32_t first MEANING("Column of the picture that holds the lowest cells. Columns run on from its last to its first, as in a ring");
@@ -67,11 +67,11 @@ typedef struct SUBJECT(form) chart_isolines {
 typedef struct SUBJECT(form) chart_scaled {
     chart_frame frame;
     chart_lattice lattice;
-    value_scale scale;
+    shading_value_scale scale;
     chart_isolines lines;
     chart_edge edge;
     shading_color_encoding encoding MEANING("Encoding of the target");
-    metal_table_texture ranks MEANING("Values in rising order, for a ranked scale");
+    shading_texture_table ranks MEANING("Values in rising order, for a ranked scale");
     field_response colors MEANING("Straight linear color at each share of the scale. Its knots are bound beside this record");
     packed_float4 missing MEANING("Straight linear color of a cell without a value");
     packed_float4 hatch_ink MEANING("Straight linear color of the hatch over it");
@@ -83,7 +83,7 @@ typedef struct SUBJECT(form) chart_scaled {
     field_lane weight MEANING("Lane the values are divided by");
     field_lane tone MEANING("Lane of the tones");
     uint32_t weighted PARAMETER(parameter_unit_one, 0U, 1U, "1 divides the values by their weight");
-    hatch_family hatch;
+    shading_hatch_family hatch;
 } chart_scaled;
 
 typedef struct SUBJECT(form) chart_cells {
@@ -168,7 +168,7 @@ MEANING("Number of the cell a pair of values falls into, counted row after row. 
     const chart_lattice lattice, const float across, const float up) {
     const float columns = STATIC_CAST(float, lattice.columns);
     const float rows = STATIC_CAST(float, lattice.rows);
-    const packed_float2 cell = chart_lattice_cell(lattice, columns * value_scale_share(lattice.across, across), rows * value_scale_share(lattice.up, up));
+    const packed_float2 cell = chart_lattice_cell(lattice, columns * shading_value_scale_share(lattice.across, across), rows * shading_value_scale_share(lattice.up, up));
     const bool inside = cell.x >= 0.0F && cell.x < columns && cell.y >= 0.0F && cell.y < rows;
     const uint32_t column = inside ? STATIC_CAST(uint32_t, cell.x) : 0U;
     const uint32_t row = inside ? STATIC_CAST(uint32_t, cell.y) : 0U;
@@ -178,7 +178,7 @@ MEANING("Number of the cell a pair of values falls into, counted row after row. 
 MEANING("Share by which a cell of so many rows stands in for its marks") static inline float chart_handover_share(const chart_crowding crowding, const float rows) {
     const float start = crowding.handover.x;
     const float width = crowding.handover.y - start;
-    const float share = width > 0.0F ? value_scale_clipped((rows - start) / width) : rows > start ? 1.0F : 0.0F;
+    const float share = width > 0.0F ? shading_value_scale_clipped((rows - start) / width) : rows > start ? 1.0F : 0.0F;
     return crowding.handover.y > 0.0F ? share * share * (3.0F - 2.0F * share) : 0.0F;
 }
 
@@ -192,16 +192,16 @@ MEANING("Bytes the bins of all cells take, with their categories") static inline
 }
 
 typedef struct chart_run {
-    value_scale scale;
+    shading_value_scale scale;
     uint32_t count;
     float merged;
     float share;
 } chart_run;
 
 MEANING("A picture stretched over a page, its first row at the top, colored without lines, gaps or relief") static inline chart_scaled chart_scaled_over(
-    const value_scale scale, const uint32_t columns, const uint32_t rows, const float width, const float height) {
-    const value_scale across = value_scale_between(0.0F, STATIC_CAST(float, columns));
-    const value_scale up = value_scale_between(0.0F, STATIC_CAST(float, rows));
+    const shading_value_scale scale, const uint32_t columns, const uint32_t rows, const float width, const float height) {
+    const shading_value_scale across = shading_value_scale_between(0.0F, STATIC_CAST(float, columns));
+    const shading_value_scale up = shading_value_scale_between(0.0F, STATIC_CAST(float, rows));
     const chart_scaled scaled = {
         .frame = {.across = across, .up = up, .origin = {0.0F, 0.0F}, .extent = {width, height}, .sweep = 1.0F},
         .lattice = {.across = across, .up = up, .columns = columns, .rows = rows},
@@ -216,22 +216,22 @@ MEANING("A picture stretched over a page, its first row at the top, colored with
 MEANING("Cells along one scale, from half a wanted size to all of it. Their edges lie at whole numbers of a power of 2, so they keep their values while a chart pans and zooms, and when its origin "
         "moves by such a power. Where a zoom doubles them, square cells have become one with their pair before, and hexagons change at once. A scale of one value lies inside a cell as wide as that "
         "value asks") static inline chart_run
-chart_run_over(const value_scale scale, const float length, const float size, const chart_cell cell) {
+chart_run_over(const shading_value_scale scale, const float length, const float size, const chart_cell cell) {
     const bool square = cell == chart_cell_rectangular;
-    const float low = value_scale_coordinate(scale, scale.lowest);
-    const float high = value_scale_coordinate(scale, scale.highest);
+    const float low = shading_value_scale_coordinate(scale, scale.lowest);
+    const float high = shading_value_scale_coordinate(scale, scale.highest);
     const bool spread = low < high || low > high;
     const float alone = __builtin_isnormal(low) ? __builtin_fabsf(low) : 1.0F;
     const float level = __builtin_log2f((spread ? __builtin_fabsf(high - low) : alone) * size / length);
     const float whole = __builtin_floorf(level + 0x1p-10F);
-    const float risen = value_scale_clipped(level - whole);
-    const float joined = value_scale_clipped(2.0F * risen - 0.5F);
+    const float risen = shading_value_scale_clipped(level - whole);
+    const float joined = shading_value_scale_clipped(2.0F * risen - 0.5F);
     const float pair = 2.0F * __builtin_exp2f(whole);
     const float beyond = square && spread ? 0.0F : 1.0F;
     const float first = __builtin_floorf(__builtin_fminf(low, high) / pair) - beyond;
     const float last = __builtin_ceilf(__builtin_fmaxf(low, high) / pair) + beyond;
-    const float start = value_scale_at_coordinate(scale, (low < high ? first : last) * pair);
-    const float end = value_scale_at_coordinate(scale, (low < high ? last : first) * pair);
+    const float start = shading_value_scale_at_coordinate(scale, (low < high ? first : last) * pair);
+    const float end = shading_value_scale_at_coordinate(scale, (low < high ? last : first) * pair);
     const chart_run run = {
         .scale = {start, end, start, 0.0F, scale.strength, start, 0.0F, 0.0F, scale.transfer},
         .count = 2U * STATIC_CAST(uint32_t, last - first),
@@ -298,12 +298,12 @@ struct Lattice {
         : held(lattice), counts(float2(uint2(lattice.columns, lattice.rows))) {}
 
     [[gnu::always_inline]] auto place(const chart_frame frame, const float2 shares) const thread -> float2 {
-        return counts * float2(value_scale_share_from(held.across, frame.across, shares.x), value_scale_share_from(held.up, frame.up, shares.y));
+        return counts * float2(shading_value_scale_share_from(held.across, frame.across, shares.x), shading_value_scale_share_from(held.up, frame.up, shares.y));
     }
 
     [[gnu::always_inline]] auto shares(const chart_frame frame, const float2 place) const thread -> float2 {
         const float2 share = place / counts;
-        return float2(value_scale_share_from(frame.across, held.across, share.x), value_scale_share_from(frame.up, held.up, share.y));
+        return float2(shading_value_scale_share_from(frame.across, held.across, share.x), shading_value_scale_share_from(frame.up, held.up, share.y));
     }
 
     auto cell(const float2 place) const thread -> int2 { return int2(float2(chart_lattice_cell(held, place.x, place.y))); }
@@ -366,10 +366,10 @@ struct Reading {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto isoline_ink(const chart_isolines lines, const value_scale scale, const float value, const float2 slope) -> float {
+static inline auto isoline_ink(const chart_isolines lines, const shading_value_scale scale, const float value, const float2 slope) -> float {
     constexpr float2 crowded(0.35F, 0.75F);
     const float steep = metal::length(slope);
-    const float rise = value_scale_coordinate(scale, value) - value_scale_coordinate(scale, lines.origin);
+    const float rise = shading_value_scale_coordinate(scale, value) - shading_value_scale_coordinate(scale, lines.origin);
     const auto drawn = [&](const float interval, const float width) {
         const float open = 1.0F - metal::smoothstep(crowded.x, crowded.y, steep / interval);
         const float away = periodic_distance(rise / interval) * interval / steep;

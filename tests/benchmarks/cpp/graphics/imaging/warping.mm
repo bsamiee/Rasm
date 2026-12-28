@@ -32,8 +32,8 @@ constexpr std::array scans{frames.front(), Extent{.width = 16'384U, .height = 16
 
 auto brushed(const benchmark::State& state) -> Work {
     struct Brushing {
-        std::vector<Warp_stroke> strokes;
-        Warp_brushing brushing;
+        std::vector<imaging_warp_stroke> strokes;
+        imaging_warp_brushing brushing;
     };
 
     const auto [width, height] = extent_of(state);
@@ -41,16 +41,16 @@ auto brushed(const benchmark::State& state) -> Work {
     const auto laid = [count](std::uint32_t stroke) {
         const float along = (static_cast<float>(stroke) + 0.5F) / static_cast<float>(count);
         const float angle = 2.3999632F * static_cast<float>(stroke);
-        return Warp_stroke{
+        return imaging_warp_stroke{
             .center = {0.5F + (0.45F * std::sqrt(along) * std::cos(angle)), 0.5F + (0.45F * std::sqrt(along) * std::sin(angle))}, .travel = {0.01F, -0.01F}, .radius = 0.05F, .falloff = 2.0F
         };
     };
     const auto made = std::make_shared<Brushing>(Brushing{.strokes = std::views::indices(count) | std::views::transform(laid) | std::ranges::to<std::vector>()});
     made->brushing = {.work = {.width = width, .height = height, .count = count, .kept = 1.0F}, .strokes = made->strokes.data()};
     return {
-        .plan = {imaging_warp_strokes_plan, std::shared_ptr<const Warp_brushing>{made, &made->brushing}},
+        .plan = {imaging_warp_strokes_plan, std::shared_ptr<const imaging_warp_brushing>{made, &made->brushing}},
         .given = {},
-        .wanted = warp_strokes_role_offsets,
+        .wanted = imaging_warp_strokes_role_offsets,
         .expected = [](std::span<const Texel> texels) static {
             return float{texels.front().lanes[0]} == 0.0F && std::ranges::any_of(texels, [](const Texel& texel) static { return std::abs(float{texel.lanes[0]}) > 0.001F; });
         }

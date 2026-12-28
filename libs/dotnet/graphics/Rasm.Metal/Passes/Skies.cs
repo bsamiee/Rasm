@@ -69,7 +69,7 @@ internal static class Atmospheres {
             clouds = (effect_cloud_drawing*)Some(sky.Settings.Clouds).Filter(static decks => !decks.IsEmpty).Map(decks => (nint)pins.Of<effect_cloud_drawing>(new[] {
                 sky.Drawing.Parameters(
                     count: (uint)decks.Count, lamp_count: (uint)sky.Settings.Lamps.Count, frame: unchecked((uint)long.CreateTruncating(double.Round(240d * sky.Time, MidpointRounding.ToEven))), interval: (float)interval) with {
-                    lamps = pins.Of<metal_light>(sky.Settings.Lamps.Map(Upright).ToArray()),
+                    lamps = pins.Of<shading_light>(sky.Settings.Lamps.Map(Upright).ToArray()),
                     decks = pins.Of<effect_cloud_deck>(decks.Map(deck => {
                         Option<VolumeGrid> grid = deck.Grid.Map(number => sky.Volumes[(int)number - 1]);
                         field_picture reading = grid.Map(static held => held.Reading).IfNone(default(field_picture));
@@ -104,14 +104,14 @@ internal static class Atmospheres {
             view = Upright(camera), most = float.MaxValue,
         };
 
-    private static metal_seed_parameters Seeded(ProceduralField.SkyView sky, int seed) => new HashSeed(seed, 0u, sky.Stream).Parameters();
+    private static shading_random_seed Seeded(ProceduralField.SkyView sky, int seed) => new HashSeed(seed, 0u, sky.Stream).Parameters();
 
     internal static Vector3 Upright(Vector3 direction) => Vector3.TransformNormal(direction, s_upright);
 
     [Description("The lamp as a plan reads it in a world with y up")]
-    internal static metal_light Upright(EffectLamp lamp) => lamp.Placed(s_upright).Parameters();
+    internal static shading_light Upright(EffectLamp lamp) => lamp.Placed(s_upright).Parameters();
 
-    internal static light_mask Upright(LampMask mask) => mask.Placed(s_upright).Parameters();
+    internal static shading_light_mask Upright(LampMask mask) => mask.Placed(s_upright).Parameters();
 
     [Description("The same camera in a world with y up")]
     internal static shading_camera_view Upright(Camera camera) => (camera with { ViewToWorld = camera.ViewToWorld * s_upright }).Metric();
@@ -121,12 +121,12 @@ internal static class Atmospheres {
         => window.Whole(Upright(camera));
 
     [Description("The light around a scene for a plan with y up, which takes its map apart from it")]
-    internal static metal_environment Around(Option<metal_environment> given)
+    internal static shading_light_environment Around(Option<shading_light_environment> given)
         => given.Map(static held => held with {
             radiance = default,
             filtered = default,
             turn = Quaternion.Concatenate(Quaternion.CreateFromRotationMatrix(Matrix4x4.Transpose(s_upright)), held.turn),
-        }).IfNone(new metal_environment { turn = Quaternion.Identity });
+        }).IfNone(new shading_light_environment { turn = Quaternion.Identity });
 
     [Description("Turn from the axes of a sky, y up, to those of the world")]
     internal static Vector3 Level(Vector3 direction) => Vector3.TransformNormal(direction, Matrix4x4.Transpose(s_upright));
@@ -192,23 +192,23 @@ internal static class Starfields {
         double aperture = telescope.Aperture.Meters.ToDouble();
         imaging_diffraction star = new() {
             iris = ((telescope.Edges is 0 ? Iris.Round : Iris.Round with { Blades = telescope.Edges, Roundness = 0f, Rotation = telescope.EdgeAngle }) with { Obstruction = telescope.Obstruction }).Parameters(),
-            glass = new Lens_glass { vanes = (uint)telescope.Vanes, vane_width = (float)(telescope.VaneWidth.Meters.ToDouble() / aperture), vane_turn = (float)telescope.VaneAngle.Radians },
+            glass = new imaging_lens_glass { vanes = (uint)telescope.Vanes, vane_width = (float)(telescope.VaneWidth.Meters.ToDouble() / aperture), vane_turn = (float)telescope.VaneAngle.Radians },
             radius = (float)telescope.Airy, dispersion = 1f, bands = 1e-3f * telescope.Bands, bandwidth = telescope.Bandwidth, samples = (uint)telescope.Samples, gamut = Gamut.StandardRgb.Parameters(),
         };
         return PlannedOperation.Of(nameof(Planners.imaging_diffraction_plan), _ => star, [imaging_diffraction_role.picture, imaging_diffraction_role.reach])
             .Run(tile, Some(XxHash128.HashToUInt128(MemoryMarshal.AsBytes<imaging_diffraction>([star]))), new KernelOutput.Picture(tile), new KernelOutput.Picture(rings, Channels: 1));
     }
 
-    private static effect_star_field Record(ProceduralField.Starfield field, PixelExtent extent, Func<Picture, metal_table_texture> bind) {
+    private static effect_star_field Record(ProceduralField.Starfield field, PixelExtent extent, Func<Picture, shading_texture_table> bind) {
         Starfield sky = field.Settings;
         Option<KernelRun> opened = sky.Instrument.Map(Opened);
         float shutter = (float)sky.Shutter.TotalSeconds;
-        metal_population_parameters population = Populations.Downward(
+        effect_population_scatter population = Populations.Downward(
             field.Stars.Parameters(bind), Vector2.Transform(Center(sky, extent), Matrix3x2.CreateRotation((float)sky.Placement.Rotation.Radians)) * s_down);
         return new() {
             stars = population.elements, clusters = population.clusters, cluster = population.cluster,
             spread = new effect_star_spread {
-                instrument = opened.Map(run => bind(run.Picture())).IfNone(default(metal_table_texture)), reach = opened.Map(run => bind(run.Picture(1))).IfNone(default(metal_table_texture)), instrument_radius = sky.Instrument.Map(held => (float)(held.Field / sky.View)).IfNone(0f),
+                instrument = opened.Map(run => bind(run.Picture())).IfNone(default(shading_texture_table)), reach = opened.Map(run => bind(run.Picture(1))).IfNone(default(shading_texture_table)), instrument_radius = sky.Instrument.Map(held => (float)(held.Field / sky.View)).IfNone(0f),
                 halo = sky.Halo, halo_radius = sky.HaloRadius, halo_falloff = sky.HaloFalloff, spikes = sky.Spikes, spike_length = sky.SpikeLength, spike_width = sky.SpikeWidth,
                 spike_count = sky.Points, spike_angle = -(float)double.Ieee754Remainder(sky.SpikeRotation.Radians.ToDouble(), double.Tau), floor = sky.Floor,
             },

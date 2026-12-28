@@ -409,7 +409,7 @@ MEANING("Shows it wherever wear went through the layer over it, or a grinder tha
         const Strand_sample bundles = fibers.sampled<4U * material_strand_visits>(straight_guide(grown.stock, 0.0F, grown.period));
         const float fibrous = float(fibers.active());
         const auto matter =
-            with<&metal_surface_properties::diffuse_roughness, &metal_surface_properties::fuzz>(body.surface(grown.surface), body.roughness, float4(metal::sqrt(float3(body.color)), fuzz));
+            with<&shading_surface_properties::diffuse_roughness, &shading_surface_properties::fuzz>(body.surface(grown.surface), body.roughness, float4(metal::sqrt(float3(body.color)), fuzz));
         return grown.replaced(matter, gone, grown.constituent, fibrous)
             .raised(bundles.height * gone)
             .with<&Surface_state::wear, &Surface_state::local_visibility>(

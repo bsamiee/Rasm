@@ -68,8 +68,8 @@ typedef struct viewport_texturing {
     viewport_texture texture;
     viewport_sheet sheet MEANING("Plane in the world the picture starts on, upright along its up. It lies on the planes square to that one as well");
     double scene MEANING("Place in the world that positions and the camera are measured from")[3];
-    uint32_t columns PARAMETER(parameter_unit_one, 1U, grid_longest_side, "Texels across the picture");
-    uint32_t rows PARAMETER(parameter_unit_one, 1U, grid_longest_side, "Texels down the picture");
+    uint32_t columns PARAMETER(parameter_unit_one, 1U, shading_grid_longest_side, "Texels across the picture");
+    uint32_t rows PARAMETER(parameter_unit_one, 1U, shading_grid_longest_side, "Texels down the picture");
 } viewport_texturing;
 #endif
 

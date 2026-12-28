@@ -26,8 +26,8 @@ enum : uint32_t {
 
 typedef struct viewport_occlusion {
     shading_camera_view camera;
-    metal_occlusion_parameters occlusion;
-    metal_occlusion_filter filter;
+    shading_visibility_occlusion occlusion;
+    shading_visibility_filter filter;
 } viewport_occlusion;
 
 typedef enum __attribute__((enum_extensibility(closed))) viewport_occlusion_role : uint32_t {
@@ -41,7 +41,7 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_occlusion_role
 
 typedef struct SUBJECT(light) viewport_shadow {
     shading_camera_view camera;
-    metal_contact_parameters contact;
+    shading_visibility_contact contact;
     packed_float3 sun MEANING("Unit direction toward the middle of the light");
     float sun_cosine PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Cosine of the angle from the middle of the light to its rim. 1 casts a hard edge");
     packed_float3 up MEANING("Unit direction away from the ground, below which the light is down. Zero for a light that is always up");

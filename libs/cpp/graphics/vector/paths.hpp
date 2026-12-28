@@ -49,7 +49,7 @@ inline auto wide(packed_float2 point) -> simd_double2 { return simd_double(simd_
 
 inline auto seed_at(packed_float2 place) -> std::uint32_t {
     const auto [across, down] = std::bit_cast<std::array<std::uint32_t, 2>>(place);
-    return mixed_word(mixed_word(across) ^ down);
+    return shading_mixed_word(shading_mixed_word(across) ^ down);
 }
 
 MEANING("Seed of a path with these curves. One that states none keeps the draws of the place it starts at") inline auto seed_of(const vector_path& path, std::span<const vector_curve> curves)
@@ -151,11 +151,11 @@ struct Projective {
     shading::Vector3 down{.x = 0, .y = 1, .z = 0};
     shading::Vector3 origin{.x = 0, .y = 0, .z = 1};
 
-    static auto of(const metal_packed_float3x2& matrix) -> Projective {
+    static auto of(const packed_float3x2& matrix) -> Projective {
         return {.across = shading::Vector3::of(wide(matrix.rows[0]), 0), .down = shading::Vector3::of(wide(matrix.rows[1]), 0), .origin = shading::Vector3::of(wide(matrix.rows[2]), 1)};
     }
 
-    static auto of(const metal_packed_float3x3& matrix) -> Projective {
+    static auto of(const packed_float3x3& matrix) -> Projective {
         return {.across = shading::Vector3::of(matrix.c0), .down = shading::Vector3::of(matrix.c1), .origin = shading::Vector3::of(matrix.c2)};
     }
 
@@ -198,9 +198,9 @@ struct Projective {
         return *this * shading::Vector3::of(missing > 0 && steepness > 0 ? at + depths.xy() * (missing / steepness) : at, 1);
     }
 
-    auto packed() const -> metal_packed_float3x3 { return {.c0 = across.packed(), .c1 = down.packed(), .c2 = origin.packed()}; }
+    auto packed() const -> packed_float3x3 { return {.c0 = across.packed(), .c1 = down.packed(), .c2 = origin.packed()}; }
 
-    auto plane() const -> metal_packed_float3x2 {
+    auto plane() const -> packed_float3x2 {
         const auto row = [](const shading::Vector3& held) static { return packed_float2{static_cast<float>(held.x), static_cast<float>(held.y)}; };
         return {{row(across), row(down), row(origin)}};
     }
@@ -366,7 +366,7 @@ struct Cubic {
 struct Draws {
     std::uint32_t seed;
 
-    auto word(std::uint32_t index, auto lane) const -> std::uint32_t { return mixed_word(mixed_word(seed ^ mixed_word(std::to_underlying(lane) + 1U)) + index); }
+    auto word(std::uint32_t index, auto lane) const -> std::uint32_t { return shading_mixed_word(shading_mixed_word(seed ^ shading_mixed_word(std::to_underlying(lane) + 1U)) + index); }
 
     auto unit(std::uint32_t index, auto lane) const -> double { return word(index, lane) * 0x1p-32; }
 

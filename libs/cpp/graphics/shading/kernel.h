@@ -8,21 +8,21 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { grid_origin_slot = 30, grid_longest_side = 16384 };
+enum { shading_grid_origin_slot = 30, shading_grid_longest_side = 16384 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct metal_grid_origin {
+typedef struct shading_kernel_origin {
     uint32_t x;
     uint32_t y;
-} metal_grid_origin;
+} shading_kernel_origin;
 
-static_assert(sizeof(metal_grid_origin) == 8U && alignof(metal_grid_origin) == 4U);
+static_assert(sizeof(shading_kernel_origin) == 8U && alignof(shading_kernel_origin) == 4U);
 
 #ifdef __METAL_VERSION__
 
 uint3 grid_thread [[thread_position_in_grid]];
-constant metal::packed_uint3* constant grid_origin [[buffer(grid_origin_slot)]];
+constant metal::packed_uint3* constant grid_origin [[buffer(shading_grid_origin_slot)]];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

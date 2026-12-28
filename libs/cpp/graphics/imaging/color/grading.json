@@ -1,5 +1,5 @@
 {
-    "Grading_style_parameters": {
+    "imaging_grading_settings": {
         "log": { "title": "Logarithmic codes", "source": "OpenColorIO, logarithmic style", "saturation_scale": 4, "style": "log" },
         "video": { "title": "Video codes", "source": "OpenColorIO, video style", "saturation_scale": 1.25, "style": "video" },
         "linear": {

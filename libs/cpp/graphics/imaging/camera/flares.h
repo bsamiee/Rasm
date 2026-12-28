@@ -25,7 +25,7 @@ extern "C" {
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum {
-    imaging_reflection_limit = lens_face_limit * (lens_face_limit - 1) / 2,
+    imaging_reflection_limit = imaging_lens_face_limit * (imaging_lens_face_limit - 1) / 2,
     imaging_reflection_columns = 13,
     imaging_lamp_limit = 64,
     imaging_lamp_taps = 512,
@@ -44,17 +44,17 @@ typedef enum __attribute__((flag_enum)) imaging_anchor_flags : uint32_t {
     imaging_anchor_flags_foremost MEANING("In front of the scene, so that nothing hides it") = 1U << 1U
 } imaging_anchor_flags;
 
-typedef struct Anchor_parameters {
+typedef struct imaging_anchor {
     shading_camera_pose camera;
     packed_float4 target;
     packed_float2 position;
     imaging_anchor_flags flags;
-} Anchor_parameters;
+} imaging_anchor;
 
 // --- [LAMP]
 
 typedef struct SUBJECT(light) imaging_lamp {
-    Anchor_parameters anchor SUPPLIED("Place on the picture, or a target the camera sees");
+    imaging_anchor anchor SUPPLIED("Place on the picture, or a target the camera sees");
     packed_float3 light PARAMETER(parameter_unit_one, 0.0F, 1.0e+9F, "Light of its disc, in the scale of the picture") USUAL(0.0F, 1000.0F);
     float radius PARAMETER(
         parameter_unit_short_side, 0.0F, __FLT_MAX__, "Radius of its disc in short sides of the picture, which lights the ghosts, softens their edges and widens the spikes of a star")
@@ -133,7 +133,7 @@ typedef struct SUBJECT(light) imaging_flare_element {
 } imaging_flare_element;
 
 typedef struct SUBJECT(light) imaging_flare {
-    Lens lens;
+    imaging_lens lens;
     field_noise dust MEANING("Noise of the rays of a star, one length to a ray");
     float reflected PARAMETER(parameter_unit_one, 0.0F, 1.0e+6F, "Factor on the light the faces of the glass reflect, 1 as in nature") USUAL(0.0F, 4.0F);
     float seconds SUPPLIED("Time that moves the rays of a star");
@@ -162,7 +162,7 @@ typedef struct SUBJECT(light) imaging_shafts {
     float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a step by which samples stray, which trades bands for noise");
     uint32_t samples PARAMETER(parameter_unit_one, 1, imaging_shafts_sample_limit, "Most samples along a shaft");
     float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture held back where the lamp is hidden, which draws dark bands among the bright. 0 adds light alone") USUAL(0.0F, 0.5F);
-    metal_seed_parameters seed;
+    shading_random_seed seed;
 } imaging_shafts;
 
 typedef struct imaging_flare_part {
@@ -177,12 +177,12 @@ typedef struct imaging_flare_part {
 } imaging_flare_part;
 
 static_assert(sizeof(imaging_flare_part) == 16U && alignof(imaging_flare_part) == 4U);
-static_assert(sizeof(Anchor_parameters) == 164U && alignof(Anchor_parameters) == 4U && sizeof(imaging_lamp) == 184U && alignof(imaging_lamp) == 4U);
+static_assert(sizeof(imaging_anchor) == 164U && alignof(imaging_anchor) == 4U && sizeof(imaging_lamp) == 184U && alignof(imaging_lamp) == 4U);
 static_assert(sizeof(imaging_flare_answer) == 40U && sizeof(imaging_flare_element) == 352U && alignof(imaging_flare_element) == 4U);
 static_assert(
-    sizeof(imaging_flare) == sizeof(field_noise) + sizeof(Lens) + 12U && alignof(imaging_flare) == 4U && sizeof(imaging_ghost_copies) == 28U && sizeof(imaging_shafts) == 232U && alignof(imaging_shafts) == 4U);
-static_assert(__builtin_offsetof(Anchor_parameters, target) == 136U && __builtin_offsetof(Anchor_parameters, flags) == 160U);
-static_assert(__builtin_offsetof(imaging_flare, dust) == sizeof(Lens) && __builtin_offsetof(imaging_flare, reflected) == sizeof(field_noise) + sizeof(Lens));
+    sizeof(imaging_flare) == sizeof(field_noise) + sizeof(imaging_lens) + 12U && alignof(imaging_flare) == 4U && sizeof(imaging_ghost_copies) == 28U && sizeof(imaging_shafts) == 232U && alignof(imaging_shafts) == 4U);
+static_assert(__builtin_offsetof(imaging_anchor, target) == 136U && __builtin_offsetof(imaging_anchor, flags) == 160U);
+static_assert(__builtin_offsetof(imaging_flare, dust) == sizeof(imaging_lens) && __builtin_offsetof(imaging_flare, reflected) == sizeof(field_noise) + sizeof(imaging_lens));
 static_assert(__builtin_offsetof(imaging_flare_element, first) == 20U && __builtin_offsetof(imaging_flare_element, answer) == 112U && __builtin_offsetof(imaging_flare_element, colors) == 152U);
 static_assert(__builtin_offsetof(imaging_shafts, reach) == 196U && __builtin_offsetof(imaging_shafts, seed) == 220U);
 
@@ -216,7 +216,7 @@ typedef struct SUBJECT(light) imaging_flare_scene {
     imaging_flare flare;
     imaging_lamp_rows lamps SUPPLIED("Lamps seen through the lens");
     imaging_flare_element_rows elements MEANING("Elements drawn about each lamp");
-    Lens_prescription glass
+    imaging_lens_prescription glass
         MEANING("Faces whose reflections of the lamps are traced, with a focal length of their own. None traces nothing. A lamp as white as the picture leaves no ghost one could see, the sun does");
     imaging_ghost_copies ghosts MEANING("Images of the whole picture in the glass");
     imaging_shafts shafts MEANING("Shafts around what stands before each lamp");
@@ -224,8 +224,8 @@ typedef struct SUBJECT(light) imaging_flare_scene {
     float threshold PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light at which the scene starts to cast shafts and to show in the glass, 0 for all of it") USUAL(0.0F, 4.0F);
     float knee PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light around that threshold over which it eases in") USUAL(0.0F, 1.0F);
     uint32_t halvings SUPPLIED("Times the whole picture was halved to the scene, its light, its depth and its coverage, which a part of a large picture reads so");
-    metal_grid_origin origin SUPPLIED("First pixel drawn in the whole picture, for a part of it. A lamp stands where it does in the part");
-    metal_grid_origin whole SUPPLIED("Pixels of the whole picture. 0 where all of it is drawn");
+    shading_kernel_origin origin SUPPLIED("First pixel drawn in the whole picture, for a part of it. A lamp stands where it does in the part");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture. 0 where all of it is drawn");
 } imaging_flare_scene;
 
 [[gnu::nothrow]] MEANING("Passes that draw the light a lens and the air add to a picture. Each part left out costs nothing") size_t imaging_flare_plan(
@@ -242,7 +242,7 @@ typedef struct SUBJECT(light) imaging_flare_scene {
 
 // --- [SOURCES]
 
-[[gnu::always_inline]] static inline auto anchor_point(const Anchor_parameters anchor) -> float3 {
+[[gnu::always_inline]] static inline auto anchor_point(const imaging_anchor anchor) -> float3 {
     const float4 target = float4(anchor.target);
     const auto stated = [&](const imaging_anchor_flags flag) { return (uint(anchor.flags) & uint(flag)) != 0U; };
     const Projected source = stated(imaging_anchor_flags_target) ? camera_pixel(anchor.camera, float4(target.xyz, target.w == 0.0F ? 0.0F : 1.0F)) : Projected{float2(anchor.position), INFINITY};
@@ -254,7 +254,7 @@ static inline auto falloff_power(const float share, const float power) -> float 
 // --- [ELEMENTS]
 
 struct Flare_view {
-    Lens_pupil pupil;
+    imaging_lens_pupil pupil;
     field_noise dust;
     float seconds;
     float2 half_size;
@@ -328,7 +328,7 @@ static inline auto flare_star(const thread Flare_view& view, const thread imagin
     const float distance = metal::length(copy.offset);
     const float2 heading = distance > 0.0F ? copy.offset / distance : float2(1.0F, 0.0F);
     const float seen = metal::min(safe_div(view.footprint(float2(-heading.y, heading.x)), distance, M_PI_F), M_PI_F);
-    const metal_iris_parameters iris = view.pupil.iris;
+    const imaging_iris iris = view.pupil.iris;
     const auto rays = [&] {
         const float turns = element.rays / math_tau;
         const float resolved = metal::saturate(1.0F - seen * turns);
@@ -378,7 +378,7 @@ static inline auto flare_ring(const thread Flare_view& view, const Flare_copy co
 
 template <typename Glass>
 static inline auto flare_opening(const thread Flare_view& view, const thread imaging_flare_element& element, const Flare_copy copy, const Glass glass) -> Flare_shade {
-    const metal_iris_parameters iris = view.pupil.iris;
+    const imaging_iris iris = view.pupil.iris;
     const float radius = copy.size * view.side;
     const float whole = radius / copy.scale;
     const float2 delta = copy.offset * view.side;
@@ -390,7 +390,7 @@ static inline auto flare_opening(const thread Flare_view& view, const thread ima
         const float gathered = metal::max(1.0F + element.lean * metal::dot(inside, safe_normalize(view.lamp)), 0.0F) * metal::mix(1.0F, 2.0F * metal::length_squared(inside), element.rim);
         return iris_area(iris) * whole * whole * gathered * opening(copy.sign * delta, float4(radius), 1.0F, softness).rgb;
     };
-    const bool near = radius > 0.0F && metal::length(delta) <= lens_reach(view.pupil) * radius + 0.5F * (softness + 1.0F);
+    const bool near = radius > 0.0F && metal::length(delta) <= imaging_lens_reach(view.pupil) * radius + 0.5F * (softness + 1.0F);
     return {near ? lit() : float3(0.0F), metal::saturate(metal::length(inside))};
 }
 

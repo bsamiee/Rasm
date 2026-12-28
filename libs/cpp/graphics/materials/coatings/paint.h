@@ -67,8 +67,8 @@ typedef struct SUBJECT(light) material_film {
 } material_film;
 
 typedef struct SUBJECT(color) material_pigmentation {
-    metal_colorant_rows colorants MEANING("Substances dispersed in the film, a clear binder taking the rest");
-    metal_dissolved_colorant_rows dyes MEANING("Substances dissolved in that binder, each by its weight, as a dye in shellac or a metal oxide in glass");
+    shading_pigment_share_rows colorants MEANING("Substances dispersed in the film, a clear binder taking the rest");
+    shading_dissolved_colorant_rows dyes MEANING("Substances dissolved in that binder, each by its weight, as a dye in shellac or a metal oxide in glass");
     float hunger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Gloss lost where open pores drink the binder of a thin film");
     float chalking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the binder weather took from a face under open sky, which leaves loose pigment");
 #ifdef __METAL_VERSION__
@@ -333,17 +333,17 @@ inline auto material_pigmentation::mixture(const float ior, const Dual<2> thickn
     const float thickness,
     const float clear,
     const float chalked,
-    const float3 tone) -> metal_surface_properties {
+    const float3 tone) -> shading_surface_properties {
     const float bound = 1.0F - chalked;
     const float outer = metal::mix(1.0F, film.ior, bound);
     const Band_spectrum body = layer.upper.over(layer.pigment.over(ground)).mapped([&](const float4 within) { return saunderson_external(within, outer); });
-    const auto face = with<&metal_surface_properties::metamerism>(dielectric_surface(metal::saturate(body.color() * tone), 1.0F - (1.0F - film.roughness) * bound), body.metamerism());
-    const auto veil = hazed(with<&metal_surface_properties::diffuse_roughness,
-                                &metal_surface_properties::specular,
-                                &metal_surface_properties::ior,
-                                &metal_surface_properties::opacity,
-                                &metal_surface_properties::thickness,
-                                &metal_surface_properties::thin_wall>(face, chalked, float4(float3(1.0F), bound), film.ior, bare.surface.opacity, bare.surface.thickness, bare.surface.thin_wall),
+    const auto face = with<&shading_surface_properties::metamerism>(dielectric_surface(metal::saturate(body.color() * tone), 1.0F - (1.0F - film.roughness) * bound), body.metamerism());
+    const auto veil = hazed(with<&shading_surface_properties::diffuse_roughness,
+                                &shading_surface_properties::specular,
+                                &shading_surface_properties::ior,
+                                &shading_surface_properties::opacity,
+                                &shading_surface_properties::thickness,
+                                &shading_surface_properties::thin_wall>(face, chalked, float4(float3(1.0F), bound), film.ior, bare.surface.opacity, bare.surface.thickness, bare.surface.thin_wall),
         film.haze * bound,
         film.haze_spread);
     const auto lit_behind = [&] {
@@ -355,7 +355,7 @@ inline auto material_pigmentation::mixture(const float ior, const Dual<2> thickn
     const auto seen_through = [&] {
         const auto absorbed = layer.pigment.absorption + layer.upper.absorption;
         const float3 passed = metal::max(absorbed.mapped([](const float4 depth) { return metal::exp(-2.0F * depth); }).color(), 0.0F);
-        return with<&metal_surface_properties::coat_darkening>(overlaid(bare.surface, cover, passed, clear, film.ior, face.roughness, thickness), bound * (1.0F - closed));
+        return with<&shading_surface_properties::coat_darkening>(overlaid(bare.surface, cover, passed, clear, film.ior, face.roughness, thickness), bound * (1.0F - closed));
     };
     return clear > 0.0F ? seen_through() : cover;
 }
@@ -506,7 +506,7 @@ template <typename Body, typename Top>
     const auto seamed = [&] {
         const Filled seen = dry.shown(crazed * attached);
         const Dual<2> packed = gap * attached * uncut.thickness * (seen.opacity * (1.0F - cracks.pattern.filling.open));
-        const auto stained = with<&metal_surface_properties::coat>(painted.surface, painted.surface.coat * float4(seen.kept, 1.0F));
+        const auto stained = with<&shading_surface_properties::coat>(painted.surface, painted.surface.coat * float4(seen.kept, 1.0F));
         return mineralized(painted.with<&Surface_state::surface, &Surface_state::pieces>(stained, dry.plates), seen, painted.constituent + uint2(1U, 2U)).raised(packed);
     };
 

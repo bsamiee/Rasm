@@ -52,7 +52,7 @@ extension Renderer {
         of picture: RasterRevision, by matte: RasterRevision, before scene: RasterRevision? = nil, parting foreground: imaging_foreground = .hair
     ) async throws(RenderingError) -> RasterRevision {
         let queue = try imageContext(color: PixelContract(keeping: picture.layout))
-        func laid(_ revision: RasterRevision, fit: picture_fit, role: ColorRole) async throws(RenderingError) -> any MTLTexture {
+        func laid(_ revision: RasterRevision, fit: shading_picture_fit, role: ColorRole) async throws(RenderingError) -> any MTLTexture {
             try await queue.picture(of: revision.edited { image in image.placed(in: picture.bounds, fit: fit) }, role: role).texture
         }
         let mask = try await laid(matte, fit: .stretched, role: .mask)

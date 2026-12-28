@@ -150,7 +150,7 @@ struct Plaster_sample {
         const auto covering = [&](const Dual<2> area, const Dual<2> depth) {
             const auto veiled = [&] {
                 const material_constituent paste{.color = shown.surface.base.rgb, .free_path = path, .ior = 1.0F};
-                return recolored(shown.surface, paste.over(surface_color(ground.surface), depth.value));
+                return recolored(shown.surface, paste.over(shading_surface_color(ground.surface), depth.value));
             };
             const Dual<2> edge = metal::isfinite(gone.inside.value) ? -gone.inside : Dual<2>(material_texel_unformed().edge_distance);
             const Surface_state coat =

@@ -11,7 +11,7 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @DefaultedCodable @MemberwiseInit(.public) public struct BlockGlitch: DrawnEffect {
-    public var damage: Glitch = .shifted
+    public var damage: imaging_glitch_settings = .shifted
     public var blocks: Scatter = Scatter(spacing: 0.035, size: 0.0175, density: Varying(0.18, follows: .clusters(), least: 0.2), evenness: 0.75, levels: 3, growth: 1)
     public var tearsPerSecond: Double = 12
     public var motion: FieldPicture? = nil

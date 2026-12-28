@@ -52,7 +52,7 @@ internal import ShadingLayout
         let held = record.held
         let widest = Float(frame.bounds.height) * held.limit * imaging_defocus_spread(held.lens.pupil, held.channel_scale)
         let members = Varying(1, follows: amount.meters).members(at: \effect_defocus.depth, reach: .element)
-        let readsTextures = opening != nil || behind != nil || grain != nil || !lens_glass_clear(record.lens.glass)
+        let readsTextures = opening != nil || behind != nil || grain != nil || !imaging_lens_glass_clear(record.lens.glass)
         return EffectDraw(
             effect_defocus(defocus: record, depth: members.isEmpty ? -1 : 0), members: members, reach: .square(widest), spread: .zero, dithers: true, refusal: readsTextures ? .textureInputs : nil)
     }
@@ -128,7 +128,7 @@ extension Defocus: SweptEffect {
         let drawn = try far.mapValues { whole throws(RenderingError) in try graph.effectTexture(like: whole, size: small.size, label: "Effects.Defocus.Far") }
         let read = measures.merging([.scene: light]) { _, light in light }
         let gathering = record.plan(
-            size: window.size, reading: read.mapValues { texture in .texture(texture) }, halved: halvings, from: window.origin, in: metal_grid_origin(frame.pixels),
+            size: window.size, reading: read.mapValues { texture in .texture(texture) }, halved: halvings, from: window.origin, in: shading_kernel_origin(frame.pixels),
             writing: drawn.mapValues { texture in .texture(texture) })
         let laid: [Pass] = far.compactMap { role, whole in drawn[role].map { part in Pass.copy(from: part, region: small.shown, to: whole, at: small.place) } }
         let passes: [Pass] = [.plan(gathering)] + laid

@@ -107,7 +107,7 @@ TEST_CASE("Each curve gives light the code its standard publishes and takes it b
     std::ranges::for_each(curves, [&](const Published& published) {
         const auto agrees = [&](std::uint32_t inverted, auto given, auto wanted) {
             const auto input = lights | std::views::transform([&](double light) { return std::array{float(given(light)), absent, float(given(light)), 1.0F}; }) | std::ranges::to<std::vector>();
-            const auto actual = transform_row("imaging_transfer", Imaging_transfer{.curve = published.curve, .inverted = inverted}, input);
+            const auto actual = transform_row("imaging_transfer", imaging_transfer{.curve = published.curve, .inverted = inverted}, input);
             std::ranges::for_each(std::views::zip(lights, actual), [&](const auto& row) {
                 const auto& [light, pixel] = row;
                 CAPTURE(published.name, inverted, light);
@@ -141,7 +141,7 @@ TEST_CASE("HLG follows the luminance of the scene by the gamma BT.2100 gives the
         return std::array{float(shown * light[0]), float(shown * light[1]), float(shown * light[2]), signal[3]};
     }) | std::ranges::to<std::vector>();
     const auto step = [&](std::uint32_t inverted) {
-        return Imaging_transfer{.curve = {.law = shading_transfer_law_hlg, .range = {.white = white, .peak = peak}, .black = black, .luminance = luma}, .inverted = inverted};
+        return imaging_transfer{.curve = {.law = shading_transfer_law_hlg, .range = {.white = white, .peak = peak}, .black = black, .luminance = luma}, .inverted = inverted};
     };
     constexpr test::Tolerance within{2e-6, 2e-5};
     CHECK_THAT(transform_row("imaging_transfer", step(0U), display) | std::views::join, Catch::Matchers::RangeEquals(signals | std::views::join, within));
@@ -152,7 +152,7 @@ TEST_CASE("A code past either end of a display signal shows black or the peak in
     constexpr float beyond = std::numeric_limits<float>::infinity();
     constexpr shading_transfer hlg{.law = shading_transfer_law_hlg, .range = {.white = 200, .peak = 1000}, .luminance = {.x = 0.2627F, .y = 0.6780F, .z = 0.0593F}};
     const auto shown = [](const shading_transfer& curve, const std::array<float, 4>& code) static {
-        return transform_row("imaging_transfer", Imaging_transfer{.curve = curve, .inverted = 1U}, std::views::single(code)).front();
+        return transform_row("imaging_transfer", imaging_transfer{.curve = curve, .inverted = 1U}, std::views::single(code)).front();
     };
     CHECK_THAT(shown(pq(200), {-0.1F, 2.5F, beyond, 1}), Catch::Matchers::RangeEquals(std::array{0.0F, 50.0F, 50.0F, 1.0F}, test::Tolerance{1e-9, 2e-4}));
     constexpr double scene = 0.5 * 0.5 / 3;

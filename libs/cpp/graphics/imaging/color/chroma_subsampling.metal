@@ -9,8 +9,8 @@
 [[kernel]] void imaging_color_planes_joined(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> luma [[texture(1)]],
     metal::texture2d<float, metal::access::sample> chroma [[texture(2)]],
-    constant Color_planes& settings [[buffer(0)]]) {
-    const Color_planes planes = settings;
+    constant imaging_color_planes& settings [[buffer(0)]]) {
+    const imaging_color_planes planes = settings;
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 position = grid_position();
     const float2 samples = float2(texture_extent(chroma));
@@ -21,12 +21,12 @@
 [[kernel]] void imaging_color_planes_split(metal::texture2d<float, metal::access::write> luma [[texture(0)]],
     metal::texture2d<float, metal::access::write> chroma [[texture(1)]],
     metal::texture2d<float, metal::access::read> picture [[texture(2)]],
-    constant Color_planes& settings [[buffer(0)]]) {
-    const Color_planes planes = settings;
+    constant imaging_color_planes& settings [[buffer(0)]]) {
+    const imaging_color_planes planes = settings;
     constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
-    constexpr uint most = 2U * color_planes_limit_ratio;
+    constexpr uint most = 2U * imaging_color_planes_limit_ratio;
     const uint2 position = grid_position();
-    const uint2 ratio = metal::clamp(texture_extent(picture) / texture_extent(chroma), 1U, uint(color_planes_limit_ratio));
+    const uint2 ratio = metal::clamp(texture_extent(picture) / texture_extent(chroma), 1U, uint(imaging_color_planes_limit_ratio));
     const auto stored = [&](const int2 at) { return planes.split(unpremultiply(picture.read(edge, at)).rgb); };
     luma.write(float4(stored(int2(position)).x), position);
     each(Steps<1U>(uint(metal::all(position % ratio == 0U))), [&](const uint) {

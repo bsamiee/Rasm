@@ -55,19 +55,19 @@ auto accepted(const imaging_relief& asked, const scheduling_request& request) ->
     const auto [left, top, right, bottom] = region_of(asked.region, request.width, request.height);
     const bool carries = request.wanted >> std::uint32_t{imaging_relief_role_carried} != 0U;
     const bool integrates = includes(request.held, imaging_relief_role_normals) && !includes(request.held, imaging_relief_role_heights) && !includes(request.held, imaging_relief_role_levels);
-    return every(sized(request, relief_side),
+    return every(sized(request, imaging_relief_side),
         within_limits(asked, asked.domain, asked.cycles, asked.channel, asked.sky_view.slices, asked.sky_view.steps),
-        within("cycles", asked.cycles, 0U, integrates && std::max(request.width, request.height) > grid_longest_side ? 0U : std::uint32_t{imaging_poisson_cycles}),
+        within("cycles", asked.cycles, 0U, integrates && std::max(request.width, request.height) > shading_grid_longest_side ? 0U : std::uint32_t{imaging_poisson_cycles}),
         within("region.left", left, 0.0, right - 1.0),
         within("region.top", top, 0.0, bottom - 1.0),
         within("region.right", right, 1.0, request.width),
         within("region.bottom", bottom, 1.0, request.height),
-        within("transport.steps", asked.transport.steps, carries ? 1.0 : 0.0, relief_steps));
+        within("transport.steps", asked.transport.steps, carries ? 1.0 : 0.0, imaging_relief_steps));
 }
 
 // --- [HEIGHTS]
 
-constexpr auto edge_of(metal_wrap_mode_code wrap) -> imaging_poisson_edge { return wrap == metal_wrap_mode_code_periodic ? imaging_poisson_edge_joined : imaging_poisson_edge_closed; }
+constexpr auto edge_of(shading_texture_wrap wrap) -> imaging_poisson_edge { return wrap == shading_texture_wrap_periodic ? imaging_poisson_edge_joined : imaging_poisson_edge_closed; }
 
 auto integrated(Plan& plan, const imaging_relief& asked, const scheduling_request& request) -> Resource {
     constexpr auto opacity = 3U;
@@ -139,12 +139,12 @@ auto reduce_normals(Plan& plan, Resource normals, const imaging_relief& asked, c
 
 auto horizon_reads(const imaging_relief& asked) -> double {
     const auto& [radius, slices, steps] = asked.sky_view;
-    const auto samples = steps > 0U ? std::max(steps, 2U) : std::uint32_t{relief_directions};
-    const auto reach = std::min(double{relief_side}, double{radius} / double{std::min(asked.domain.texel_size.x, asked.domain.texel_size.y)});
+    const auto samples = steps > 0U ? std::max(steps, 2U) : std::uint32_t{imaging_relief_directions};
+    const auto reach = std::min(double{imaging_relief_side}, double{radius} / double{std::min(asked.domain.texel_size.x, asked.domain.texel_size.y)});
     const auto spacing = std::log2(std::max(reach, 1.0)) / (samples - 1U);
     const auto refined = std::min<double>(std::numeric_limits<float>::digits, std::ceil(std::log2(std::max(reach * spacing * std::numbers::ln2, 1.0))));
     const auto along = reach < 1.0 ? 0.0 : samples + 2.0 * refined;
-    return (slices > 0U ? slices : std::uint32_t{relief_directions}) * (1.0 + 2.0 * along);
+    return (slices > 0U ? slices : std::uint32_t{imaging_relief_directions}) * (1.0 + 2.0 * along);
 }
 
 auto measured(const imaging_relief& asked, const scheduling_request& request) -> Plan {
@@ -198,7 +198,7 @@ auto measured(const imaging_relief& asked, const scheduling_request& request) ->
 
     // --- [MEASURES]
 
-    const auto planes = std::views::indices(std::uint32_t{relief_planes});
+    const auto planes = std::views::indices(std::uint32_t{imaging_relief_planes});
     const auto wanted = [&](std::uint32_t index) { return plan.wants(imaging_relief_role_carried + index); };
     const bool carries = std::ranges::any_of(planes, wanted);
     const auto way = plan.picture(scheduling_format_rg16_float);
@@ -208,9 +208,9 @@ auto measured(const imaging_relief& asked, const scheduling_request& request) ->
     const auto measure = [&](const scheduling_pass& pass, Resource target, const auto& settings, bool whole = false) {
         plan.update(pass, target, {.resources = {levels, positions, charts}, .records = {Record{settings}, Record{asked.domain}}}, writes(whole));
     };
-    measure(over("relief_sky_view", false, horizon_reads(asked)), plan.result(imaging_relief_role_sky, plan.picture(scheduling_format_rgba16_float)), asked.sky_view);
-    measure(over("relief_curvature"), plan.result(imaging_relief_role_curvature, plan.picture(scheduling_format_rgba32_float)), asked.curvature);
-    measure(over("relief_downslope", carries), downhill, asked.downslope, carries);
+    measure(over("imaging_relief_sky_view", false, horizon_reads(asked)), plan.result(imaging_relief_role_sky, plan.picture(scheduling_format_rgba16_float)), asked.sky_view);
+    measure(over("imaging_relief_curvature"), plan.result(imaging_relief_role_curvature, plan.picture(scheduling_format_rgba32_float)), asked.curvature);
+    measure(over("imaging_relief_downslope", carries), downhill, asked.downslope, carries);
 
     // --- [TRANSPORT]
 
@@ -219,11 +219,11 @@ auto measured(const imaging_relief& asked, const scheduling_request& request) ->
         return texture(index, wanted(index) ? plan.result(imaging_relief_role_carried + index, plan.picture(scheduling_format_any)) : Resource::none, writes());
     });
     std::ranges::transform(planes, std::back_inserter(arguments), [&](std::uint32_t index) {
-        return texture(relief_planes + index, wanted(index) || index == 0U ? plan.required(imaging_relief_role_planes + index, plan.picture(scheduling_format_any)) : Resource::none);
+        return texture(imaging_relief_planes + index, wanted(index) || index == 0U ? plan.required(imaging_relief_role_planes + index, plan.picture(scheduling_format_any)) : Resource::none);
     });
-    arguments.push_back(texture(2U * relief_planes, plan.holds(imaging_relief_role_flow) ? plan.supplied(imaging_relief_role_flow, way) : downhill));
-    arguments.push_back(texture(2U * relief_planes + 1U, plan.supplied(imaging_relief_role_controls)));
-    plan.add(over("relief_transport", false, asked.transport.steps), std::move(arguments), {.records = {Record{asked.transport}, Record{asked.domain}}});
+    arguments.push_back(texture(2U * imaging_relief_planes, plan.holds(imaging_relief_role_flow) ? plan.supplied(imaging_relief_role_flow, way) : downhill));
+    arguments.push_back(texture(2U * imaging_relief_planes + 1U, plan.supplied(imaging_relief_role_controls)));
+    plan.add(over("imaging_relief_transport", false, asked.transport.steps), std::move(arguments), {.records = {Record{asked.transport}, Record{asked.domain}}});
     return plan;
 }
 

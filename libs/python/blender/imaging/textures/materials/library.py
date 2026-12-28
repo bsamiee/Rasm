@@ -43,7 +43,7 @@ class _Memory(msgspec.Struct, frozen=True, eq=False):
 
     def upload(self, values: Pixels, /) -> Outcome[Texture]:
         rows, columns, lanes = values.shape
-        record = self.records.record("texture_memory", {"first": values.ctypes.data, "width": columns, "height": rows, "lanes": lanes, "scalar": values.dtype.name})
+        record = self.records.record("shading_texture_memory", {"first": values.ctypes.data, "width": columns, "height": rows, "lanes": lanes, "scalar": values.dtype.name})
         return record.map(lambda view: Texture(native=ctypes.addressof(view), backing=(view, values), shape=values.shape, read=lambda: values))
 
     def create(self, shape: tuple[int, ...], scalar: "numpy.typing.DTypeLike", /) -> Outcome[Texture]:

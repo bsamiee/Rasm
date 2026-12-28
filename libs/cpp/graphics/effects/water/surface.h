@@ -55,7 +55,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_water_role : uin
     effect_water_role_waves MEANING("Two planes for each band, as simulation_ocean_role_waves holds them. Without them the water is level"),
     effect_water_role_foam MEANING("A plane for each ring of the window. Age of the foam on the water, as simulation_foam_role_age holds it"),
     effect_water_role_sunlight MEANING("Share of the light of the distant lamps, the sun or the moon, that reaches each pixel, as effect_sky_role_sunlight holds it"),
-    effect_water_role_surroundings MEANING("Light around the scene past the edges of the picture, as metal_environment.radiance holds it. A photographic studio without it"),
+    effect_water_role_surroundings MEANING("Light around the scene past the edges of the picture, as shading_light_environment.radiance holds it. A photographic studio without it"),
     effect_water_role_whole MEANING("Light of the whole picture at any size, which the water in a tile of it mirrors. Smaller levels make it finer and cheaper"),
     effect_water_role_whole_depth MEANING("Depth of the whole picture, for the same. Where the scene has a depth, the water mirrors the tile alone until this is given as well"),
     effect_water_role_ripples
@@ -85,11 +85,11 @@ typedef struct SUBJECT(light) effect_water_scene {
     effect_water_ripples ripples MEANING("Region the ripples given cover");
     shading_camera_view view MEANING("Camera with y up, in meters. An eye under the level looks from under water");
     shading_camera_view whole MEANING("Camera of the whole picture where this one is a tile of it, as shading_camera_part makes them. A width of 0 where it is whole");
-    metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
+    shading_light_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
 #ifdef __METAL_VERSION__
-    constant metal_light* lamps;
+    constant shading_light* lamps;
 #else
-    const metal_light* _Nullable lamps MEANING("Sun, moon and lamps");
+    const shading_light* _Nullable lamps MEANING("Sun, moon and lamps");
 #endif
     uint32_t lamp_count COUNTS("lamps");
     float level PARAMETER(parameter_unit_meter, -100000.0F, 100000.0F, "Height of the still water");

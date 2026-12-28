@@ -13,7 +13,7 @@ namespace graphics::imaging {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto motion_choices(scheduling::Plan& plan, const motion_field& field, const imaging_motion_tiles& tiles, scheduling::Resource motion) -> scheduling::Resource {
+inline auto motion_choices(scheduling::Plan& plan, const shading_motion_field& field, const imaging_motion_tiles& tiles, scheduling::Resource motion) -> scheduling::Resource {
     const auto cells = [side = tiles.tile](std::uint32_t first, std::uint32_t length) { return (first % side + length + side - 1U) / side; };
     const auto grid = scheduling::plane(scheduling_format_rgba32_float, cells(tiles.origin.x, tiles.width), cells(tiles.origin.y, tiles.height));
     const auto side = static_cast<float>(tiles.tile);

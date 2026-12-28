@@ -52,7 +52,7 @@ struct Mirror {
 
 struct Moved {
     Resource picture{};
-    motion_field field{frame_motion_field};
+    shading_motion_field field{reconstruction_frame_motion_field};
 };
 
 struct Drawn {
@@ -69,51 +69,51 @@ struct Gathered {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto reaching_rounds(const Frame_history& history, const scheduling_request& request) -> std::uint32_t {
+auto reaching_rounds(const reconstruction_frame_history& history, const scheduling_request& request) -> std::uint32_t {
     return std::min(history.rounds, static_cast<std::uint32_t>(std::bit_width(std::max({request.width, request.height, 1U}) - 1U)));
 }
 
-auto carried(const Frame_history& history, std::uint32_t rounds) -> std::expected<void, scheduling_refusal> {
+auto carried(const reconstruction_frame_history& history, std::uint32_t rounds) -> std::expected<void, scheduling_refusal> {
     const auto least = rounds == 0U ? 0.0 : double{std::numeric_limits<float>::min()};
     return every(within_limits(history, history.frames, history.antialiasing), within("settled", double{history.settled}, least, greatest_finite));
 }
 
-auto rests(const Frame_motion& view) -> bool {
+auto rests(const reconstruction_frame_motion& view) -> bool {
     const auto bytes = [](const shading_camera_pose& camera) static { return std::as_bytes(std::span{&camera, 1UZ}); };
     return view.objects == 0U && std::ranges::equal(bytes(view.current.camera), bytes(view.previous));
 }
 
-auto weighed(metal_accumulation settings, float half_life, float frames) -> metal_accumulation {
+auto weighed(reconstruction_accumulation settings, float half_life, float frames) -> reconstruction_accumulation {
     const auto longest = settings.interval > 0.0F ? settings.interval * std::numbers::ln2_v<float> * frames : half_life;
     settings.half_life = std::min({settings.half_life, half_life, longest});
     return settings;
 }
 
-auto planned(const Frame_history& history, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+auto planned(const reconstruction_frame_history& history, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto rounds = reaching_rounds(history, request);
     return carried(history, rounds).transform([&] {
-        Plan plan{request, history_role_picture};
+        Plan plan{request, reconstruction_history_role_picture};
         const auto image = [&](scheduling_format format, std::uint32_t role = 0U) {
             auto content = plan.picture(format);
             content.role = role;
             return content;
         };
-        const auto supplied = [&](history_role role) { return plan.supplied(role, image(scheduling_format_any)); };
-        const auto kept = [&](history_role pair, history_role role) {
+        const auto supplied = [&](reconstruction_history_role role) { return plan.supplied(role, image(scheduling_format_any)); };
+        const auto kept = [&](reconstruction_history_role pair, reconstruction_history_role role) {
             const auto stored = history.frames > 64.0F ? scheduling_format_rgba32_float : scheduling_format_rgba16_float;
             return plan.kept(pair, image(stored, role), any_size(image(scheduling_format_any, role)));
         };
-        const auto outlines = image(scheduling_format_rg32_uint, history_role_surface);
-        const auto surface = plan.kept(history_role_surface, outlines, any_size(outlines));
-        const auto light = plan.required(history_role_light, image(scheduling_format_any));
-        const auto depth = plan.required(history_role_depth, image(scheduling_format_any));
-        const auto normal = supplied(history_role_normal);
-        const auto reflected = supplied(history_role_reflected);
-        const Albedos albedos{.diffuse = supplied(history_role_diffuse_albedo), .specular = supplied(history_role_specular_albedo)};
-        const auto identifiers = supplied(history_role_identifiers);
-        const auto objects = plan.supplied(history_role_objects, buffer(sizeof(Object_motion) * std::uint64_t{history.view.objects}));
-        const auto changes = supplied(history_role_changes);
-        const Mirror mirror{.roughness = supplied(history_role_roughness), .reflections = supplied(history_role_reflections)};
+        const auto outlines = image(scheduling_format_rg32_uint, reconstruction_history_role_surface);
+        const auto surface = plan.kept(reconstruction_history_role_surface, outlines, any_size(outlines));
+        const auto light = plan.required(reconstruction_history_role_light, image(scheduling_format_any));
+        const auto depth = plan.required(reconstruction_history_role_depth, image(scheduling_format_any));
+        const auto normal = supplied(reconstruction_history_role_normal);
+        const auto reflected = supplied(reconstruction_history_role_reflected);
+        const Albedos albedos{.diffuse = supplied(reconstruction_history_role_diffuse_albedo), .specular = supplied(reconstruction_history_role_specular_albedo)};
+        const auto identifiers = supplied(reconstruction_history_role_identifiers);
+        const auto objects = plan.supplied(reconstruction_history_role_objects, buffer(sizeof(reconstruction_object_motion) * std::uint64_t{history.view.objects}));
+        const auto changes = supplied(reconstruction_history_role_changes);
+        const Mirror mirror{.roughness = supplied(reconstruction_history_role_roughness), .reflections = supplied(reconstruction_history_role_reflections)};
         const bool parts = reflected != Resource::none;
         const auto between = image(scheduling_format_rgba16_float);
 
@@ -128,21 +128,21 @@ auto planned(const Frame_history& history, const scheduling_request& request) ->
                 arguments.push_back(plan.bound(arguments, picture, written ? scheduling_access_written : scheduling_access_read));
             });
             arguments.insert(arguments.end(), stated ? 1UZ : 0UZ, storage(1U, objects));
-            plan.add({.function = "frame_motion", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
+            plan.add({.function = "reconstruction_frame_motion", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
                 std::move(arguments),
-                {.records = {Record{history.view}}, .constants = {constant(frame_motion_constant_objects, stated)}});
+                {.records = {Record{history.view}}, .constants = {constant(reconstruction_frame_motion_constant_objects, stated)}});
             return Moved{.picture = output};
         };
         const bool compares = !parts && albedos.diffuse != Resource::none && albedos.specular != Resource::none;
-        const bool still = rests(history.view) && changes == Resource::none && !plan.holds(history_role_motion);
-        const auto reactive = plan.wants(history_role_reactive) ? plan.result(history_role_reactive, image(scheduling_format_r16_float)) : Resource::none;
-        const auto found = moved(compares ? mirror : Mirror{}, albedos, plan.result(history_role_motion, between), reactive);
-        const auto motion = plan.holds(history_role_motion) ? Moved{.picture = supplied(history_role_motion), .field = history.motion} : still ? Moved{} : found;
+        const bool still = rests(history.view) && changes == Resource::none && !plan.holds(reconstruction_history_role_motion);
+        const auto reactive = plan.wants(reconstruction_history_role_reactive) ? plan.result(reconstruction_history_role_reactive, image(scheduling_format_r16_float)) : Resource::none;
+        const auto found = moved(compares ? mirror : Mirror{}, albedos, plan.result(reconstruction_history_role_motion, between), reactive);
+        const auto motion = plan.holds(reconstruction_history_role_motion) ? Moved{.picture = supplied(reconstruction_history_role_motion), .field = history.motion} : still ? Moved{} : found;
 
         // --- [GATHERING]
 
         const auto accumulation = weighed(history.accumulation, history.accumulation.half_life, history.frames);
-        const auto gathered = [&](const metal_accumulation& settings, const Drawn& drawn, const Kept& mean, const Kept& state, Resource outline) {
+        const auto gathered = [&](const reconstruction_accumulation& settings, const Drawn& drawn, const Kept& mean, const Kept& state, Resource outline) {
             auto stated = history;
             stated.accumulation = settings;
             stated.motion = drawn.motion.field;
@@ -165,7 +165,7 @@ auto planned(const Frame_history& history, const scheduling_request& request) ->
                 return Gathered{.light = made.front(), .state = made.back()};
             }).light;
         };
-        const auto cleaned = [&](const Drawn& drawn, std::array<history_role, 2> pairs, Resource outline, const scheduling_resource& finished) {
+        const auto cleaned = [&](const Drawn& drawn, std::array<reconstruction_history_role, 2> pairs, Resource outline, const scheduling_resource& finished) {
             return smoothed(gathered(accumulation, drawn, kept(pairs[0], pairs[0]), kept(pairs[1], pairs[1]), outline), finished);
         };
 
@@ -173,7 +173,7 @@ auto planned(const Frame_history& history, const scheduling_request& request) ->
 
         const bool averages = history.antialiasing > 0.0F;
         const bool composes = parts || albedos.diffuse != Resource::none || albedos.specular != Resource::none || (rounds == 0U && !averages);
-        const auto finished = as_role(history_role_picture, image(scheduling_format_any));
+        const auto finished = as_role(reconstruction_history_role_picture, image(scheduling_format_any));
         const auto shown = averages ? between : finished;
         const auto divided = parts ? Albedos{.diffuse = albedos.diffuse} : albedos;
         const auto composed = [&](const scheduling_resource& output, Resource cleared, const Albedos& multiplied, Resource images, Resource mirroring) {
@@ -182,19 +182,19 @@ auto planned(const Frame_history& history, const scheduling_request& request) ->
         const auto mirrored = [&] {
             const bool seen = history.view.current.camera.lens.width != 0U;
             const Drawn drawn{.light = reflected, .motion = !seen ? motion : still ? Moved{} : moved(mirror, {}, plan.scratch(between), Resource::none), .albedos = {.specular = albedos.specular}};
-            return cleaned(drawn, {history_role_reflected_mean, history_role_reflected_state}, Resource::none, between);
+            return cleaned(drawn, {reconstruction_history_role_reflected_mean, reconstruction_history_role_reflected_state}, Resource::none, between);
         };
-        const auto lit = cleaned({.light = light, .motion = motion, .albedos = divided, .reflected = reflected}, {history_role_mean, history_role_state}, surface.next, composes ? between : shown);
+        const auto lit = cleaned({.light = light, .motion = motion, .albedos = divided, .reflected = reflected}, {reconstruction_history_role_mean, reconstruction_history_role_state}, surface.next, composes ? between : shown);
         const auto images = parts ? mirrored() : Resource::none;
         const auto drawn = composes ? composed(shown, lit, divided, images, parts ? albedos.specular : Resource::none) : lit;
         const auto averaged = [&] {
             auto settings = weighed(accumulation, history.antialiasing, history.frames);
             settings.certainty = std::numeric_limits<float>::infinity();
-            settings.clip = std::min(settings.clip, frame_history_live.accumulation.clip);
+            settings.clip = std::min(settings.clip, reconstruction_frame_history_live.accumulation.clip);
             const auto mean = gathered(settings,
                 {.light = drawn, .motion = motion},
-                kept(history_role_antialiased, history_role_antialiased),
-                kept(history_role_antialiased_state, history_role_antialiased_state),
+                kept(reconstruction_history_role_antialiased, reconstruction_history_role_antialiased),
+                kept(reconstruction_history_role_antialiased_state, reconstruction_history_role_antialiased_state),
                 Resource::none);
             return composed(finished, mean.light, {}, Resource::none, Resource::none);
         };
@@ -208,14 +208,14 @@ auto refined(reconstruction_refinement refinement, const scheduling_request& req
     part = part.width != 0U && part.height != 0U ? part : reconstruction_region{.x = 0U, .y = 0U, .width = request.width, .height = request.height};
     const auto inside = [](Control_name control, std::uint32_t first, std::uint32_t length, std::uint32_t whole) static { return within(control, std::uint64_t{first} + length, 1.0, whole); };
     return every(within_limits(refinement), inside("part.width", part.x, part.width, request.width), inside("part.height", part.y, part.height, request.height)).transform([&] {
-        Plan plan{request, refinement_role_picture};
+        Plan plan{request, reconstruction_refinement_role_picture};
         const auto drawn = any_size(plan.picture(scheduling_format_any));
-        const auto light = plan.supplied(refinement_role_light, drawn);
-        const auto moving = plan.required(refinement_role_moving, drawn);
-        const auto held = as_role(refinement_role_gathered, scheduling::plane(scheduling_format_rgba32_uint, part.width, part.height));
-        const auto gathered = light != Resource::none ? plan.kept(refinement_role_gathered, held) : Kept{};
+        const auto light = plan.supplied(reconstruction_refinement_role_light, drawn);
+        const auto moving = plan.required(reconstruction_refinement_role_moving, drawn);
+        const auto held = as_role(reconstruction_refinement_role_gathered, scheduling::plane(scheduling_format_rgba32_uint, part.width, part.height));
+        const auto gathered = light != Resource::none ? plan.kept(reconstruction_refinement_role_gathered, held) : Kept{};
         plan.update({.function = "reconstruction_refine", .grid = {part.width, part.height, 1U}, .origin = {part.x, part.y, 0U}, .cut = scheduling_axis_flags_all},
-            std::array{plan.result(refinement_role_picture, plan.picture(scheduling_format_any)), gathered.next},
+            std::array{plan.result(reconstruction_refinement_role_picture, plan.picture(scheduling_format_any)), gathered.next},
             {.resources = {moving, light, gathered.previous}, .records = {Record{refinement}}},
             scheduling_access_written);
         return plan;
@@ -224,7 +224,7 @@ auto refined(reconstruction_refinement refinement, const scheduling_request& req
 
 }
 
-extern "C" auto reconstruction_history_plan(const Frame_history* history, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+extern "C" auto reconstruction_history_plan(const reconstruction_frame_history* history, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return planned(*history, *request); }, storage, size, refusal);
 }
 

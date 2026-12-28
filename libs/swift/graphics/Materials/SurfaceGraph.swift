@@ -88,7 +88,7 @@ extension OrderedDictionary<String, String> {
 
 extension String { var identifier: Self { Self(map { letter in letter.isASCII && (letter.isLetter || letter.isNumber) ? letter : "_" }) } }
 
-extension metal_wrap_mode_code {
+extension shading_texture_wrap {
     var names: (address: String, usd: String, materialX: String, gltf: Int128) {
         switch self {
         case .periodic: ("periodic", "repeat", "periodic", 10497)

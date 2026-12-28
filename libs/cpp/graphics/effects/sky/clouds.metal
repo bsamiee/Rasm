@@ -53,15 +53,15 @@
     metal::texture2d<float> scattered [[texture(3)]],
     metal::texture2d<float, metal::access::read> surfaces [[texture(4)]],
     const metal::array<metal::texture3d<float>, effect_cloud_most_decks> stored [[texture(5)]],
-    const metal::array<metal_table_texture, effect_cloud_most_decks> droplets [[texture(13)]],
+    const metal::array<shading_texture_table, effect_cloud_most_decks> droplets [[texture(13)]],
     const metal::array<metal::texture2d<float>, effect_cloud_most_decks> crystals [[texture(21)]],
-    metal_table_texture rainbow [[texture(29)]],
+    shading_texture_table rainbow [[texture(29)]],
     const device Cloud_row* const rows [[buffer(0)]],
     constant Cloud_march& march [[buffer(1)]],
     constant effect_sky_medium& medium [[buffer(2)]],
     constant effect_sky_sight& sight [[buffer(3)]],
     constant Cloud_frame& frame [[buffer(4)]],
-    constant metal_light* lamps [[buffer(5)]]) {
+    constant shading_light* lamps [[buffer(5)]]) {
     constexpr float growth = 2.0F;
     constexpr float faintest = 0.005F;
     constexpr float least_transport = 0.11F;
@@ -124,7 +124,7 @@
                     return shading::Optical_depths<>{taken(from, toward, clouds.path(from, toward, distance)), float3(metal::min(upright.x, upright.y))};
                 };
                 const float2 drawn(golden_sequence(index, draws.x), golden_sequence(index, draws.y));
-                return shading::in_scattering(shading::Light{metal_light(lamps[index])}, phase_of(here, 1U), march.octaves, view, drawn, buried)(here.medium, segment);
+                return shading::in_scattering(shading::Light{shading_light(lamps[index])}, phase_of(here, 1U), march.octaves, view, drawn, buried)(here.medium, segment);
             };
             const float3 lamplight = fold(Steps<effect_cloud_most_lamps>(march.lamps), float3(0.0F), [&](const uint index, const float3 held) { return held + struck(index); });
             return lamplight + here.medium.scattering * fold(Steps<effect_sky_most_bodies>(sight.count), float3(0.0F), [&](const uint body, const float3 held) { return held + shone(body); });
@@ -137,7 +137,7 @@
         view,
         clouds.path(view.origin, view.direction, farthest),
         Steps<effect_cloud_most_steps>(march.samples),
-        shading::reaching(metal_march_parameters{.samples = march.samples, .octaves = march.octaves, .growth = growth, .cutoff = faintest}, float3(least_transport)),
+        shading::reaching(shading_medium_march{.samples = march.samples, .octaves = march.octaves, .growth = growth, .cutoff = faintest}, float3(least_transport)),
         draws,
         source);
     const bool covered = shading::channel_mean(seen.transmission) < 1.0F || metal::any(seen.radiance > 0.0F);
@@ -174,7 +174,7 @@
     metal::texture2d<float, metal::access::read> moments [[texture(3)]],
     metal::texture2d<float, metal::access::read> previous_moments [[texture(4)]],
     const device Cloud_frame& previous [[buffer(0)]],
-    constant metal_accumulation& settings [[buffer(1)]],
+    constant reconstruction_accumulation& settings [[buffer(1)]],
     constant Cloud_frame& frame [[buffer(2)]]) {
     const uint2 pixel = grid_position();
     const float3 observed = moments.read(pixel).xyz;

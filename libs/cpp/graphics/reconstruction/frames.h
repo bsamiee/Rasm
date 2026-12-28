@@ -69,7 +69,7 @@ typedef struct reconstruction_frame {
     shading_camera_view view
         MEANING("How depth is stored and how many pixels of color the picture is moved in this frame, both read with motion. Guides and an interval read the camera too, whose lens has to be one a "
                 "matrix states. shading_camera_view_of makes a view of two matrices");
-    motion_field vectors MEANING("How motion is stored, all 0 for what frame_motion writes. Vectors stand on this frame, lead to the previous one and run along the sides of the picture");
+    shading_motion_field vectors MEANING("How motion is stored, all 0 for what frame_motion writes. Vectors stand on this frame, lead to the previous one and run along the sides of the picture");
     reconstruction_region content MEANING("Pixels the renderer filled in color, depth, motion and the reactive share, all 0 for the whole. Without noise guides its size may change from frame to "
                                           "frame and the history stays, as long as it has the shape of the output");
     float pre_exposure MEANING("Factor color was already multiplied by, 0 for none");

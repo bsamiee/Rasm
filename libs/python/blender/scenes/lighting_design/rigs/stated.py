@@ -80,7 +80,7 @@ class StatedLamp(_Standing, frozen=True, kw_only=True):
         spread = max(2.0 / sharpness - 2.0 / _MATTE, 0.0) if sharpness else 1.0
         size = min(max(math.pi * math.sqrt(spread), _SUN.size), math.radians(70.0))
         return msgspec.structs.replace(
-            msgspec.convert(laid("light_rig_lamp", "softbox"), cls),
+            msgspec.convert(laid("shading_light_rig_lamp", "softbox"), cls),
             role=LightRole.ACCENT,
             azimuth=math.atan2(side * x, math.cos(turn)),
             elevation=math.asin(min(max(side * y, -1.0), 1.0)),
@@ -143,7 +143,7 @@ class StatedRig(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields
         dapples, rim = picture.dapples, picture.rim
         return msgspec.structs.replace(
             msgspec.convert(_UNLIT, cls),
-            sky=msgspec.convert(laid("light_sky", "even") | {"level": whole * picture.level, "gel": Gel.of(numpy.asarray(picture.tint.color))[0]}, StatedSky),
+            sky=msgspec.convert(laid("shading_light_sky", "even") | {"level": whole * picture.level, "gel": Gel.of(numpy.asarray(picture.tint.color))[0]}, StatedSky),
             lamps=tuple(StatedLamp.glowing(lamp.center, lamp.sharpness, light) for lamp, light in lamps),
             gradient=(whole * picture.gradient[0], whole * picture.gradient[1]),
             rim=None if rim is None else msgspec.structs.replace(rim, amount=rim.amount * float(numpy.asarray(rim.gel.color) @ _LUMINANCE)),
@@ -237,7 +237,7 @@ def read_rig(path: Path, /) -> Outcome[tuple[str, StatedRig]]:
     def named(saved: object) -> Outcome[tuple[str, StatedRig]]:
         name, look = (saved["Name"], saved["Value"]) if is_look(saved) and saved.keys() >= {"Name", "Value"} else (path.stem, saved)
         stated = {key: value for key, value in look.items() if key != "name"} if is_look(look) else look
-        whole = catch(laid, exception=KeyError)("light_rig", stated, _UNLIT).map_error(lambda error: Fault.of(Reason.ABSENT, path, member=error.args[0]))
+        whole = catch(laid, exception=KeyError)("shading_light_rig", stated, _UNLIT).map_error(lambda error: Fault.of(Reason.ABSENT, path, member=error.args[0]))
         return whole.bind(lambda held: converted_value(tuple[str, StatedRig], path, (name, {**_DARK, **held})))
 
     return read_bytes(path).bind(lambda data: catch(msgspec.json.decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.UNREADABLE, path))).bind(named)
@@ -250,12 +250,12 @@ def write_rig(path: Path, rig: StatedRig, /) -> Outcome[Path]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_SUN: Final = msgspec.convert(laid("light_rig_lamp", "sun"), StatedLamp)
-_UNLIT: Final = laid("light_rig", {"base": "unlit", "sky": "none"})
+_SUN: Final = msgspec.convert(laid("shading_light_rig_lamp", "sun"), StatedLamp)
+_UNLIT: Final = laid("shading_light_rig", {"base": "unlit", "sky": "none"})
 _DARK: Final[Mapping[str, object]] = {"illuminance": 0.0, "sky": _UNLIT["sky"]}
 """What a stock look that leaves its exposure or its sky out stands for."""
 
-RIGS: Final[Mapping[str, StatedRig]] = MappingProxyType(named_looks("light_rig", lambda look: msgspec.convert({**_DARK, **look}, StatedRig)))
+RIGS: Final[Mapping[str, StatedRig]] = MappingProxyType(named_looks("shading_light_rig", lambda look: msgspec.convert({**_DARK, **look}, StatedRig)))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

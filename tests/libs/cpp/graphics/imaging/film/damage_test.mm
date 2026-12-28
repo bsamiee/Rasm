@@ -27,8 +27,8 @@ TEST_CASE("Marks of the strip move by one pitch a frame, up or sideways, before 
     constexpr float pixel = 50.0F;
 
     struct Marked {
-        Film_damage damage;
-        Film_marks marks;
+        imaging_film_damage damage;
+        imaging_film_marks marks;
     };
 
     const auto first = GENERATE(-3, 0, 100'000);
@@ -41,15 +41,15 @@ TEST_CASE("Marks of the strip move by one pitch a frame, up or sideways, before 
                     {.marking =
                             {.frame =
                                     {.gauge = {.picture = {pixel * side, pixel * side}, .pitch = pixel * step, .travel = travel, .rate = 24.0F},
-                                        .stage = film_stage_code_print,
+                                        .stage = imaging_film_stage_kind_print,
                                         .index = index,
                                         .reel = 3U,
                                         .pixel = pixel},
                                 .amount = 1.0F,
                                 .marks = 1U},
-                        .depths = film_dye_depths(film_stock_vision_2383),
+                        .depths = imaging_film_dye_depths(film_stock_vision_2383),
                         .pictured = 1U},
-                .marks = {.shape = film_mark_code_particle, .density = 60.0F, .size = 250.0F, .opacity = 2.0F}
+                .marks = {.shape = imaging_film_mark_particle, .density = 60.0F, .size = 250.0F, .opacity = 2.0F}
             };
             return image.pass("imaging_film_damage", {image.solid({1.0F, 1.0F, 1.0F, 1.0F}, side, side)}, {image.uniform(record)});
         };

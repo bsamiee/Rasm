@@ -39,7 +39,7 @@ using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr metal_packed_float4x4 still_camera{.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}};
+constexpr packed_float4x4 still_camera{.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,7 +51,7 @@ auto accepted(const imaging_motion_blur_scene& scene, const scheduling_request& 
         within("blur.poses", blur.poses, 0.0, scene.poses != nullptr ? greatest_finite : 0.0));
 }
 
-auto turned_away(const metal_packed_float4x4& pose, const imaging_motion_tiles& tiles) -> float {
+auto turned_away(const packed_float4x4& pose, const imaging_motion_tiles& tiles) -> float {
     constexpr auto places = 5U;
     const auto& [right, down, forward, corner] = pose.rows;
     const auto moved = [&](std::uint32_t index) {
@@ -67,7 +67,7 @@ auto turned_away(const metal_packed_float4x4& pose, const imaging_motion_tiles& 
 auto read_around(const imaging_motion_blur_scene& scene, const imaging_motion_tiles& tiles) -> std::vector<Reach> {
     constexpr float filter = 2.0F;
     const auto away =
-        std::ranges::fold_left(borrowed(scene.poses, scene.blur.poses) | std::views::transform([&](const metal_packed_float4x4& pose) { return turned_away(pose, tiles); }), 0.0F, std::ranges::max);
+        std::ranges::fold_left(borrowed(scene.poses, scene.blur.poses) | std::views::transform([&](const packed_float4x4& pose) { return turned_away(pose, tiles); }), 0.0F, std::ranges::max);
     const auto followed = around(texels(away + tiles.reach + filter));
     return scene.blur.motion.moment == 0.0F ? std::vector{followed, followed, around(texels(away + static_cast<float>(tiles.tile))), followed} : std::vector<Reach>{};
 }

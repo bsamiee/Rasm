@@ -4,7 +4,7 @@ include "declarations";
 
 def claimed: ["chains", "deliveries", "file_names", "models", "packed_letters", "profiles", "weights"];
 
-def exported: {functions: ["material_"], records: ["texture_memory"]};
+def exported: {functions: ["material_"], records: ["shading_texture_memory"]};
 
 def joined: .notes.role[0].symbol? == "material_role_field";
 

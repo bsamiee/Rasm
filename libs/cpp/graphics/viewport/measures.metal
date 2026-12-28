@@ -85,10 +85,10 @@ inline auto turn_about(const float3 direction, const float3 axis, const float3 s
 
 // --- [LIGHT]
 
-[[gnu::always_inline]] inline auto received(constant metal_light* const lamps, const uint count, const float3 point, const float3 normal, const float3 ground, const float aspect) -> float {
+[[gnu::always_inline]] inline auto received(constant shading_light* const lamps, const uint count, const float3 point, const float3 normal, const float3 ground, const float aspect) -> float {
     const auto level = [&](const float3 direction) { return safe_normalize(direction - metal::dot(direction, ground) * ground); };
     const float3 downhill = level(normal);
-    return fold(Steps<metal_most_lamps>(count), 0.0F, [&](const uint index, const float held) {
+    return fold(Steps<shading_most_lamps>(count), 0.0F, [&](const uint index, const float held) {
         const shading::Light lamp{lamps[index]};
         const float3 heading = level(float3(lamp.held.center) - float(!lamp.distant()) * point);
         const bool directed = metal::any(ground != 0.0F) && metal::any(downhill != 0.0F) && metal::any(heading != 0.0F);
@@ -106,7 +106,7 @@ inline auto turn_about(const float3 direction, const float3 axis, const float3 s
     const metal::texture2d<float, metal::access::read> scene_positions [[texture(5)]],
     const metal::texture2d<float, metal::access::read> scene_depths [[texture(6)]],
     const constant viewport_measure& settings [[buffer(0)]],
-    constant metal_light* const lamps [[buffer(1)]]) {
+    constant shading_light* const lamps [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const viewport_measure measure = settings;
     const viewport::Surfaces<viewport::View> surfaces = given.surfaces(measure.camera);

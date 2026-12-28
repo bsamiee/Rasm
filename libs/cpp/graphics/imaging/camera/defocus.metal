@@ -42,12 +42,12 @@ struct Blur_level {
     float2 support;
     float2 detail;
     float stops;
-    metal_wrap_mode_code border;
+    shading_texture_wrap border;
 
     static auto of(
         const metal::texture2d<float, metal::access::read> light, const metal::texture2d<float, metal::access::read> blur, constant imaging_defocus& record, const imaging_defocus_level level)
         -> Blur_level {
-        const Lens_pupil pupil = record.lens.pupil;
+        const imaging_lens_pupil pupil = record.lens.pupil;
         const float2 stretch(1.0F / pupil.iris.squeeze, 1.0F);
         const float2 axes = pupil.swirl == 0.0F ? stretch : float2(metal::max(stretch.x, stretch.y));
         return {
@@ -67,7 +67,7 @@ struct Blur_level {
     static auto widest_of(const float4 channels) -> float { return metal::max(metal::max3(channels.r, channels.g, channels.b), channels.a); }
 
     auto at(const int2 place) const -> Blurred_texel {
-        const auto edge = border == metal_wrap_mode_code_black ? metal_wrap_mode_code_clamp : border;
+        const auto edge = border == shading_texture_wrap_black ? shading_texture_wrap_clamp : border;
         const float4 stored = metal::is_null_texture(blur) ? float4(level.radius, 0.0F, 0.0F, 1.0F) : texel(blur, place, edge, edge);
         const float radius = metal::isfinite(stored.r) ? stored.r : 0.0F;
         const bool counted = (radius < 0.0F) == (level.side < 0.0F);
@@ -152,7 +152,7 @@ struct Blurred_levels {
 // --- [OPENING]
 
 [[gnu::always_inline]] inline auto opening_at(constant imaging_defocus& record, const metal::texture2d<float, metal::access::sample> glass, const imaging_defocus_level level, const float2 place) {
-    const Lens lens = record.lens;
+    const imaging_lens lens = record.lens;
     const float2 extent = level.extent(uint(level.level));
     return lens_opening(lens.pupil, lens.field(place * extent, extent), opening_glass(glass, lens.pupil.iris.circumradius));
 }
@@ -299,7 +299,7 @@ template <typename Opening>
     constexpr float smoothing = 2.0F;
     const uint2 position = grid_position();
     const Blur_level plane = Blur_level::of(tiles, tiles, record, level);
-    const float past = smoothing + (plane.border == metal_wrap_mode_code_periodic ? float(tile_side) : 0.0F);
+    const float past = smoothing + (plane.border == shading_texture_wrap_periodic ? float(tile_side) : 0.0F);
     const float widest = fold(Steps<side * side>(), 0.0F, [&](const uint index, const float held) {
         const int2 at = int2(uint2(index % side, index / side)) - int(most);
         const float radius = texel(tiles, int2(position) + at, plane.border, plane.border).r;
@@ -382,7 +382,7 @@ template <typename Opening>
     constant imaging_defocus& record [[buffer(0)]],
     constant imaging_defocus_shapes& sheet [[buffer(1)]]) {
     const uint2 position = grid_position();
-    const Lens_pupil pupil = record.lens.pupil;
+    const imaging_lens_pupil pupil = record.lens.pupil;
     const uint2 cells(sheet.columns, sheet.rows);
     const uint2 side = texture_extent(output) / cells;
     const uint2 cell = position / side;

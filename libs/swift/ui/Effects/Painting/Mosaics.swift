@@ -57,7 +57,7 @@ internal import Synchronization
             case .detail: .map(atAnySize: true)
             case .edges: .map()
             case .drawing, .pieces: .integers
-            case .glasses, .borders, .colors: .swatch(metal_pixel_encoding(space: working, alpha: .straight))
+            case .glasses, .borders, .colors: .swatch(shading_color_pixel(space: working, alpha: .straight))
             default: .table
             }
         }
@@ -136,7 +136,7 @@ internal import Synchronization
         var placed = page
         (placed.text, placed.inking) = (.init(x: inks[0].x, y: inks[0].y, z: inks[0].z), inks[0].w)
         (placed.paper, placed.covering) = (.init(x: inks[1].x, y: inks[1].y, z: inks[1].z), inks[1].w)
-        (placed.size, placed.coloring) = (size(over: frame), text == nil ? page.coloring : .glyph_coloring_code_text)
+        (placed.size, placed.coloring) = (size(over: frame), text == nil ? page.coloring : .imaging_glyph_coloring_text)
         (placed.side, placed.count, placed.weights) = (UInt32(sheet.side), UInt32(sheet.drawn?.count ?? 0), UInt32(sheet.drawn?.weights ?? 0))
         placed.letters = glyphs.reading.isEmpty ? page.letters : UInt32(glyphs.reading.count)
         return placed
@@ -147,7 +147,7 @@ internal import Synchronization
         let placed = placed(in: inks, setting: sheet, over: frame)
         let isStraight = [placed.course.following, placed.rows.turn, placed.rows.stagger].allSatisfy { share in share == 0 }
         let isGrid = laid.isEmpty && placed.letters == 0 && placed.rows.finest <= 1 && isStraight
-        let isRanked = isGrid && placed.shaping == 0 && placed.evenness == 1 && placed.jitter == 0 && placed.coloring != .glyph_coloring_code_per_cell
+        let isRanked = isGrid && placed.shaping == 0 && placed.evenness == 1 && placed.jitter == 0 && placed.coloring != .imaging_glyph_coloring_per_cell
         return EffectDraw(
             placed, colors: inks, picture: sheet.drawn.map { drawn in .image(drawn.image) }, reach: frame.reach(of: placed.held.size, proportion: placed.held.aspect, turned: placed.follow > 0),
             refusal: isRanked ? nil : .textureInputs)
@@ -175,7 +175,7 @@ internal import Synchronization
         let held = try graph.textures(of: self.laid, over: textures, in: frame) { role in
             switch role {
             case .detail: .map(atAnySize: true)
-            case .inks: .swatch(metal_pixel_encoding(space: working, alpha: .straight))
+            case .inks: .swatch(shading_color_pixel(space: working, alpha: .straight))
             default: .table
             }
         }

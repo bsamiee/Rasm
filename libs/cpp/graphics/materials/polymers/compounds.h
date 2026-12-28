@@ -26,7 +26,7 @@
 
 typedef struct ROLE(substance, 0.1F) SUBJECT(color) material_compound {
     material_constituent body MEANING("Resin or rubber with its fillers and pigment, its roughness what a polished mold leaves");
-    metal_colorant_rows pigments MEANING("Pigments stirred into it, each by its share of the volume");
+    shading_pigment_share_rows pigments MEANING("Pigments stirred into it, each by its share of the volume");
     float haze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the reflection a wider lobe takes, as fillers and crystallites below the face scatter it");
     float haze_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of that lobe between the roughness and 1");
     float diffuse_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flattening of the body's falloff, as fillers at a matte face turn light back");
@@ -85,13 +85,13 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
 // --- [COMPOUND]
 
 [[gnu::always_inline]] inline auto material_compound::operator()(const Surface_state held) const -> Surface_state {
-    const auto face = hazed(with<&metal_surface_properties::diffuse_roughness>(body.pigmented(pigments).surface(held.surface), diffuse_roughness), haze, haze_spread);
+    const auto face = hazed(with<&shading_surface_properties::diffuse_roughness>(body.pigmented(pigments).surface(held.surface), diffuse_roughness), haze, haze_spread);
     const Surface_state plain = held.with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::soaked, &Surface_state::conductor, &Surface_state::hardness>(
         face, pigments.count > 0U ? body.index() : 1.0F, shading::Soaked_face{}, Band_spectrum(), body.resistance(held.hardness));
     const auto flaked = [&] {
         const Surface_state laden = flakes.over(plain, held.stock, 1.0F);
         return laden.with<&Surface_state::surface>(
-            with<&metal_surface_properties::haze>(overlaid(laden.surface, float3(1.0F), body.index(), body.roughness, 0.0F), metal_surface_properties_dielectric.haze));
+            with<&shading_surface_properties::haze>(overlaid(laden.surface, float3(1.0F), body.index(), body.roughness, 0.0F), shading_surface_properties_dielectric.haze));
     };
     return flakes.cover > 0.0F ? flaked() : plain;
 }
@@ -129,7 +129,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
         const Dual<2> buried = saturate(sunk / (size * metal::abs(depth)));
         const auto deepened = [&](const auto reflected) { return metal::powr(metal::max(reflected, 0.0F), 1.0F + glow * buried.value); };
         const auto shaded =
-            with<&metal_surface_properties::conductor>(recolored(held.surface, deepened(held.surface.base.rgb)), float4(deepened(held.surface.conductor.rgb), held.surface.conductor.a));
+            with<&shading_surface_properties::conductor>(recolored(held.surface, deepened(held.surface.base.rgb)), float4(deepened(held.surface.conductor.rgb), held.surface.conductor.a));
         return held.raised(-sunk).with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::pores, &Surface_state::pore_depth>(
             shaded, held.conductor.mapped(deepened), max(held.pores, buried), max(held.pore_depth, safe_div(sunk, buried)));
     };
@@ -156,8 +156,8 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
 [[gnu::always_inline]] inline auto material_bloom::operator()(const Surface_state held) const -> Surface_state {
     const auto risen = [&] {
         const float share = metal::saturate(cover * uneven(held.site, patch, contrast, seed).value) * (1.0F - held.wear);
-        const metal_surface_properties host = held.surface;
-        const auto dull = with<&metal_surface_properties::roughness, &metal_surface_properties::haze_roughness, &metal_surface_properties::coat_roughness>(
+        const shading_surface_properties host = held.surface;
+        const auto dull = with<&shading_surface_properties::roughness, &shading_surface_properties::haze_roughness, &shading_surface_properties::coat_roughness>(
             host, mixed_roughness(roughness, host.roughness, host.coat.a), metal::max(host.haze_roughness, roughness), roughness);
         return held.replaced(phase_mixed(dull, dielectric_surface(float3(color), roughness), hiding), share, held.constituent, 0.0F, held.color_ior_beside(1.0F, 0.0F, hiding))
             .with<&Surface_state::deposit>(metal::max(held.deposit, share * hiding));

@@ -32,8 +32,8 @@ auto planned(const imaging_peak_key& key, const scheduling_request& request) -> 
         const auto content = plan.picture(scheduling_format_rg16_float);
         const auto longest = std::max(content.extent[0], content.extent[1]);
         const auto widest = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::min(std::ceil(key.size), static_cast<float>(longest))), 1U, longest);
-        Imaging_pyramid greatest{};
-        greatest.reduction = pyramid_reduction_greatest;
+        imaging_pyramid greatest{};
+        greatest.reduction = imaging_pyramid_reduction_greatest;
         const auto light = plan.run({.function = "imaging_peak_key"}, content, {.resources = {plan.supplied(imaging_peak_key_role_picture)}, .records = {Record{key}}});
         const auto levels = downsampled(plan, light, content, static_cast<std::uint32_t>(std::bit_width(widest)) + 1U);
         const auto brightest = reduced(plan, light, content, most_levels(content) - 1U, greatest);

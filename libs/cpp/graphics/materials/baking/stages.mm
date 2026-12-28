@@ -109,14 +109,14 @@ auto workload_of(const Catalog& catalog, const Node& node, float texel) -> std::
 // --- [TILES]
 
 struct Stages::Tile_run {
-    Tile_run(Stages& formed, const Tile& over, metal_grid_origin copy, std::size_t surface, Kept_tile kept = {})
+    Tile_run(Stages& formed, const Tile& over, shading_kernel_origin copy, std::size_t surface, Kept_tile kept = {})
         : stages{formed}, tile{over}, continued{copy}, count{surface}, held{std::move(kept)} {}
 
     Tile_run(const Tile_run&) = delete;
 
     Stages& stages;
     const Tile& tile;
-    metal_grid_origin continued;
+    shading_kernel_origin continued;
     std::size_t count;
     Kept_tile held;
     const Forming_plan& plan{stages.plans[count]};
@@ -144,7 +144,7 @@ struct Stages::Tile_run {
 
     auto depths() const -> id<MTLBuffer> _Nullable { return held.history[0] != nil ? held.history[0] : scratch("depths", stages.most(&Forming_plan::depths), depth_size); }
 
-    auto losses() const -> id<MTLBuffer> _Nullable { return held.history[1] != nil ? held.history[1] : scratch("losses", stages.most(&Forming_plan::losses), sizeof(Stored_loss)); }
+    auto losses() const -> id<MTLBuffer> _Nullable { return held.history[1] != nil ? held.history[1] : scratch("losses", stages.most(&Forming_plan::losses), sizeof(material_stored_loss)); }
 
     auto places() const -> id<MTLBuffer> _Nullable { return held.history[2] != nil ? held.history[2] : scratch("places", stages.most(&Forming_plan::places), stages.place_size); }
 
@@ -166,9 +166,9 @@ struct Stages::Tile_run {
         std::ranges::for_each(found, [&](const Range& range) { pass.arguments.push_back({.slot = slot, .value = range}); });
     }
 
-    auto region() const -> Material_region { return stages.domain.region(tile, stages.side, continued); }
+    auto region() const -> material_region { return stages.domain.region(tile, stages.side, continued); }
 
-    auto standing(const Forming_step& step, Material_region settings) const -> Material_region {
+    auto standing(const Forming_step& step, material_region settings) const -> material_region {
         settings.moved = tile.points != nullptr || ((step.place != 0U || step.spanned > 0.0F) && stages.domain.bounds.positions == nullptr) ? 1U : 0U;
         settings.spanned = step.spanned;
         return settings;
@@ -176,7 +176,7 @@ struct Stages::Tile_run {
 
     // --- [HISTORY]
 
-    auto remember(Pass& pass, const Material_history& history) const -> void {
+    auto remember(Pass& pass, const material_history& history) const -> void {
         std::ranges::for_each(std::views::indices(stages.losing ? 1 : 0), [&](int) {
             pass.arguments.push_back({.slot = material_history_slot, .value = bytes(history)});
             const auto reach = [](std::vector<id<MTLAllocation>>& into, id<MTLBuffer> _Nullable buffer) static {
@@ -193,8 +193,8 @@ struct Stages::Tile_run {
 
     auto sunk(const Forming_step& step) const -> float { return step.worn == 0U && plan.shown != 0U ? stages.sunken[step.node] : 0.0F; }
 
-    auto below(const Forming_step& step) const -> Material_history {
-        Material_history history{};
+    auto below(const Forming_step& step) const -> material_history {
+        material_history history{};
         history.worn = address(worn(), step.worn, depth_size);
         history.reached = address(reached(), step.worn != 0U ? 1U : 0U, sizeof(float));
         history.sunk = sunk(step);
@@ -255,7 +255,7 @@ struct Stages::Tile_run {
                 return surface == before && step.found == 0U ? ground : state(value(surface));
             });
             pass.workload = work_of(step, stages.field_workloads[evaluation]);
-            remember(pass, follows ? below(step) : Material_history{});
+            remember(pass, follows ? below(step) : material_history{});
             pass = tile.placed(std::move(pass));
             recorder.enqueue(stated.measured.empty() ? pass : stages.supplied(pass));
         });
@@ -301,7 +301,7 @@ struct Stages::Tile_run {
     auto lose(const Forming_step& step) -> void {
         const id<MTLBuffer> ground = ground_of(step);
         auto measuring = called(step, ground, {{3U, ground}});
-        bind(measuring, 4U, range(losses(), step.taken, sizeof(Stored_loss)));
+        bind(measuring, 4U, range(losses(), step.taken, sizeof(material_stored_loss)));
         bind(measuring, 5U, range(places(), step.moved, stages.place_size));
         recorder.enqueue(measuring);
     }
@@ -315,7 +315,7 @@ struct Stages::Tile_run {
         history.kept = address(depths(), step.kept, depth_size);
         history.top = address(depths(), step.top, depth_size);
         history.base = address(depths(), step.base, depth_size);
-        history.taken = address(losses(), step.taken, sizeof(Stored_loss));
+        history.taken = address(losses(), step.taken, sizeof(material_stored_loss));
         history.found = address(read[0], 1U, 1U);
         history.risen = address(risen(), step.worn, sizeof(float));
         history.level = address(read[1], 1U, 1U);
@@ -327,7 +327,7 @@ struct Stages::Tile_run {
         recorder.enqueue(forming);
         std::ranges::for_each(std::views::indices(stages.restates(step) ? 1 : 0), [&](int) {
             auto finishing = stages.supplied(Recorder::pass(stage_kernel("material_finished", false, stages.losing), tile, {}, {{4U, after}}, standing(step, region())));
-            Material_history kept{};
+            material_history kept{};
             kept.kept = history.kept;
             remember(finishing, kept);
             recorder.enqueue(finishing);
@@ -337,7 +337,7 @@ struct Stages::Tile_run {
 
     auto read_depths(const Forming_step& step) const -> void {
         auto reading = Recorder::pass({.name = "material_depths"}, tile, {}, {{3U, depths()}, {4U, worn()}, {5U, reached()}, {6U, losses()}}, region());
-        bind(reading, 0U, filled(stages.reading_rows[count]).transform([&](id<MTLBuffer> found) { return Range{.buffer = found, .offset = step.first * sizeof(Material_reading)}; }));
+        bind(reading, 0U, filled(stages.reading_rows[count]).transform([&](id<MTLBuffer> found) { return Range{.buffer = found, .offset = step.first * sizeof(material_loss_reading)}; }));
         reading.arguments.push_back({.slot = 1U, .value = bytes(static_cast<std::uint32_t>(step.count))});
         reading.arguments.push_back({.slot = 7U, .value = std::as_bytes(std::span{stages.sunken}) | std::ranges::to<std::vector>()});
         reading.arguments.push_back({.slot = 8U, .value = bytes(static_cast<std::uint32_t>(step.mark))});
@@ -435,7 +435,7 @@ auto Stages::most(std::size_t Forming_plan::* part) const -> std::size_t {
 }
 
 auto Stages::history_bytes(std::size_t depths, std::size_t losses, std::size_t places) const -> std::array<std::size_t, 3U> {
-    return {depths * depth_size, losses * sizeof(Stored_loss), places * place_size};
+    return {depths * depth_size, losses * sizeof(material_stored_loss), places * place_size};
 }
 
 auto Stages::tile_bytes() const -> std::size_t {
@@ -570,16 +570,16 @@ auto Stages::sample() -> void {
     const auto across = static_cast<std::uint32_t>(std::min({sample_size.x, std::int64_t{side}, domain.extent.x, domain.extent.y}));
     const Tile middle{.first = {.x = (domain.bounds.width - across) / 2U, .y = (domain.bounds.height - across) / 2U}, .width = across, .height = across};
     const auto measured = [&] {
-        const id<MTLBuffer> into = recorder.storing.copy(std::vector(plans[shown].rows, Sampled_depth{.least = std::numeric_limits<float>::infinity()}));
+        const id<MTLBuffer> into = recorder.storing.copy(std::vector(plans[shown].rows, material_sampled_depth{.least = std::numeric_limits<float>::infinity()}));
         std::ranges::fill(sunken, 0.0F);
         sampling = true;
         form(middle, {}, shown);
         Tile_run{*this, middle, {}, shown}.read_sample(into);
         sampling = false;
         scratched.erase("risen");
-        return recorder.landed<Sampled_depth>(into) | std::ranges::to<std::vector>();
+        return recorder.landed<material_sampled_depth>(into) | std::ranges::to<std::vector>();
     };
-    const auto depths = recorder.land ? measured() : std::vector<Sampled_depth>{};
+    const auto depths = recorder.land ? measured() : std::vector<material_sampled_depth>{};
     const auto found = std::views::zip(readings, depths);
     const auto strays = [&](const auto& row) {
         const auto& [surface, own] = row;
@@ -608,7 +608,7 @@ auto Stages::revert() -> void {
 
 // --- [FORMING]
 
-auto Stages::region_within(const Tile& tile, metal_grid_origin continued, const Relief_survey& survey) const -> Material_region {
+auto Stages::region_within(const Tile& tile, shading_kernel_origin continued, const Relief_survey& survey) const -> material_region {
     auto settings = domain.region(tile, side, continued);
     const auto place = [&](int axis, std::uint32_t first) { return survey.mapped.spans(axis, domain.extent) ? first : static_cast<std::uint32_t>(tile.lattice[axis] - survey.mapped.first[axis]); };
     settings.mapped = {.x = place(0, tile.first.x), .y = place(1, tile.first.y)};
@@ -632,7 +632,7 @@ auto Stages::passes_over(const Window& window, std::size_t count) -> std::vector
     return made;
 }
 
-auto Stages::form(const Tile& tile, metal_grid_origin continued, std::size_t count) -> id<MTLBuffer> {
+auto Stages::form(const Tile& tile, shading_kernel_origin continued, std::size_t count) -> id<MTLBuffer> {
     const auto& plan = plans[count];
     const std::array key{tile.first.x, tile.first.y, tile.width, tile.height, continued.x, continued.y};
     const bool finishes = keeping && count + 1U == plans.size();

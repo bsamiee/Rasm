@@ -54,7 +54,7 @@ typedef struct SUBJECT(form) shading_camera_lens {
 } shading_camera_lens;
 
 typedef struct shading_camera_pose {
-    metal_packed_float4x4 view_to_world MEANING("Directions to the right, up and backward, and the eye");
+    packed_float4x4 view_to_world MEANING("Directions to the right, up and backward, and the eye");
     shading_camera_lens lens;
 } shading_camera_pose;
 
@@ -90,8 +90,8 @@ typedef struct SUBJECT(form) shading_camera_view {
 } shading_camera_view;
 
 typedef struct shading_camera_matrices {
-    metal_packed_float4x4 world_to_view MEANING("Columns");
-    metal_packed_float4x4 view_to_clip
+    packed_float4x4 world_to_view MEANING("Columns");
+    packed_float4x4 view_to_clip
         MEANING("Columns, without the jitter. Depth as the view stores it where a matrix can state that, else one over the meters of a perspective view and the meters of a parallel one");
     uint32_t exact MEANING("0 for a lens no matrix can state, whose matrices are zeros");
     uint32_t stores_depth MEANING("1 where view_to_clip gives depth as the view stores it");
@@ -456,7 +456,7 @@ MEANING("Matrices of a view for a system that takes no other camera") static inl
 }
 
 MEANING("View of a system that states its camera by two matrices of columns, the first a rotation and a shift. Its lens has no size in pixels") static inline shading_camera_view
-shading_camera_view_of(const metal_packed_float4x4 world_to_view, const metal_packed_float4x4 view_to_clip) {
+shading_camera_view_of(const packed_float4x4 world_to_view, const packed_float4x4 view_to_clip) {
     const packed_float4 first = world_to_view.rows[0];
     const packed_float4 second = world_to_view.rows[1];
     const packed_float4 third = world_to_view.rows[2];

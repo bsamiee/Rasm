@@ -56,7 +56,7 @@ public sealed record ErosionGround(
 
 [Description("Storms that wear a surface, carry what they wore and lay it down, for a picture of heights as for a material")]
 public sealed record ReliefErosion(ErosionStorm Storm, ErosionGround Ground) {
-    public Relief_erosion Parameters() => new() {
+    public imaging_relief_erosion Parameters() => new() {
         storm = new() {
             up = Storm.Up.IfNone(Vector3.Zero), slant = Storm.Slant, push = new Vector2((float)Storm.Push.Right.Meters, (float)Storm.Push.Down.Meters), scatter = Storm.Scatter, wake = Storm.Wake,
             rain = (float)Storm.Rain.Meters, film = (float)Storm.Film.InverseMeters, storms = Storm.Storms, behind = Storm.Behind, fall = Storm.Fall.Map(static fallen => (float)fallen.Depth.Meters).IfNone(0f),

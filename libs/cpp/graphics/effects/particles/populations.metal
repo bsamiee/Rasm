@@ -35,17 +35,17 @@ struct Population_fields {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Use>
-[[gnu::always_inline]] static inline auto followed(const device uchar* const fields, const population_emission emission, const Use use) {
+[[gnu::always_inline]] static inline auto followed(const device uchar* const fields, const effect_population_emission emission, const Use use) {
     const Population_fields host{Field_textures::behind(fields, float2(1.0F)), transform(emission.within)};
     const Field_site origin(Surface_location{float3(0.0F), float3(0.0F), float3(0.0F)}, emission.population.elements.time);
     const auto read = [&](const uint first) __attribute__((always_inline)) {
         return Scatter_fields{static_cast<const device void*>(fields), shared_fields(fields_form), host, origin, metal::float2x3(float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F)), first};
     };
-    return use(read(__builtin_offsetof(metal_population_parameters, elements)), read(__builtin_offsetof(metal_population_parameters, clusters)));
+    return use(read(__builtin_offsetof(effect_population_scatter, elements)), read(__builtin_offsetof(effect_population_scatter, clusters)));
 }
 
 template <typename Store>
-[[gnu::always_inline]] static inline auto emitted(const population_emission emission, const device uchar* const fields, const uint3 cell, const Store store) -> uint {
+[[gnu::always_inline]] static inline auto emitted(const effect_population_emission emission, const device uchar* const fields, const uint3 cell, const Store store) -> uint {
     const float across = 0.5F * emission.tile;
     const Population_view view{.at = float2(emission.origin) + (float2(cell.xy) + 0.5F) * emission.tile, .stratum = int(cell.z)};
     const auto reach = [&](const float, const float, const Scatter_lattice) { return M_SQRT2_F * across; };
@@ -65,28 +65,28 @@ static inline auto packed_turn(const float4 turn) -> uint {
     return (metal::pack_float_to_snorm10a2(float4(rest * metal::copysign(M_SQRT2_F, turn[widest]), 0.0F)) & 0x3FFFFFFFU) | (widest << 30U);
 }
 
-static inline auto thread_place(constant population_emission& emission, const uint3 cell) -> uint { return (cell.z * emission.tiles + cell.y) * emission.tiles + cell.x; }
+static inline auto thread_place(constant effect_population_emission& emission, const uint3 cell) -> uint { return (cell.z * emission.tiles + cell.y) * emission.tiles + cell.x; }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE_EFFECT(effect_population_layer);
 
-[[kernel]] void population_count(device uint* const counts [[buffer(0)]], constant population_emission& emission [[buffer(1)]], const device uchar* const fields [[buffer(2)]]) {
+[[kernel]] void population_count(device uint* const counts [[buffer(0)]], constant effect_population_emission& emission [[buffer(1)]], const device uchar* const fields [[buffer(2)]]) {
     const uint3 cell = grid_index();
     counts[thread_place(emission, cell)] = emitted(emission, fields, cell, [](const auto...) {});
 }
 
 [[kernel]] void population_found(device uint& count [[buffer(0)]], const device uint& total [[buffer(1)]]) { count = total; }
 
-[[kernel]] void population_emit(device population_element* const elements [[buffer(0)]],
+[[kernel]] void population_emit(device effect_population_element* const elements [[buffer(0)]],
     const device uint* const starts [[buffer(1)]],
-    constant population_emission& emission [[buffer(2)]],
+    constant effect_population_emission& emission [[buffer(2)]],
     const device uchar* const fields [[buffer(3)]]) {
     const uint3 cell = grid_index();
     const Scatter scatter(emission.population.elements);
     const uint first = starts[thread_place(emission, cell)];
     emitted(emission, fields, cell, [&](const uint rank, const Scatter_element element, const Scatter_lattice lattice, const auto read) {
-        const auto stored = [&]() -> population_element {
+        const auto stored = [&]() -> effect_population_element {
             return {
                 {metal::pack_float_to_unorm2x16(element.draw.xy), metal::pack_float_to_unorm2x16(element.draw.zw)},
                 packed_turn(scatter.attitude(element, read)),
@@ -105,13 +105,13 @@ INSTANTIATE_EFFECT(effect_population_layer);
     });
 }
 
-[[kernel]] void population_part(device population_element* const elements [[buffer(0)]],
+[[kernel]] void population_part(device effect_population_element* const elements [[buffer(0)]],
     const device uint& count [[buffer(1)]],
-    constant population_emission& emission [[buffer(2)]],
+    constant effect_population_emission& emission [[buffer(2)]],
     const device uchar* const fields [[buffer(3)]]) {
     const uint index = grid_index().x;
     const auto crowded = [&] {
-        const population_element held = elements[index];
+        const effect_population_element held = elements[index];
         const Scatter_element element{.site = float2(held.site), .size = held.size, .key = held.key};
         return followed(fields, emission, [&](const auto beside, const auto clusters) __attribute__((always_inline)) {
             return Population{emission.population}.crowds(element, emission.clearance, emission.contact, beside, clusters);
@@ -121,7 +121,7 @@ INSTANTIATE_EFFECT(effect_population_layer);
 }
 
 [[kernel]] void population_relax(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> sites [[texture(1)]], constant population_relaxation& relaxation [[buffer(0)]]) {
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> sites [[texture(1)]], constant effect_population_relaxation& relaxation [[buffer(0)]]) {
     const uint2 position = grid_position();
     constexpr int around = 2;
     constexpr uint span = 2U * uint(around) + 1U;
@@ -133,7 +133,7 @@ INSTANTIATE_EFFECT(effect_population_layer);
         const float4 held = sites.read(position);
         const float2 push = fold(Steps<span * span>(), float2(0.0F), [&](const uint index, const float2 sum) {
             const int2 step = int2(int(index % span), int(index / span)) - around;
-            const float2 apart = held.xy - (float2(step) + texel(sites, int2(position) + step, metal_wrap_mode_code_periodic, metal_wrap_mode_code_periodic).xy);
+            const float2 apart = held.xy - (float2(step) + texel(sites, int2(position) + step, shading_texture_wrap_periodic, shading_texture_wrap_periodic).xy);
             const float distance = metal::length(apart);
             const float near = metal::max(1.0F - distance / relaxation.reach, 0.0F);
             return metal::all(step == 0) || distance == 0.0F ? sum : sum + apart * (near * near / distance);

@@ -35,7 +35,7 @@ internal import SwiftUI
         let shafts = imaging_shafts(
             lamp: imaging_lamp(at: place, light: .one, radius: lampRadius), light: .init(intensity * color.w * SIMD3(color.x, color.y, color.z)),
             reach: Float(longest / Double(max(1, min(size.width, size.height)))), density: density, falloff: falloff, jitter: jitter,
-            samples: UInt32(min(frame.reads(), Int(imaging_shafts_sample_limit))), shade: shade, seed: metal_seed_parameters(seed: seed, stream: "light-rays"))
+            samples: UInt32(min(frame.reads(), Int(imaging_shafts_sample_limit))), shade: shade, seed: shading_random_seed(seed: seed, stream: "light-rays"))
         let span = CGFloat(shafts.held.density)
         let reach = CGSize(width: max(abs(place.x), abs(size.width - place.x)) * span, height: max(abs(place.y), abs(size.height - place.y)) * span)
         return EffectDraw(

@@ -25,7 +25,7 @@ constexpr std::array subject{0.75F, 0.25F, 0.5F, 1.0F};
 constexpr std::array red{1.0F, 0.0F, 0.0F, 1.0F};
 constexpr std::array blue{0.0F, 0.0F, 1.0F, 1.0F};
 constexpr std::array green{0.0F, 1.0F, 0.0F, 1.0F};
-constexpr Light_weights even_light{.rgb = {.x = 0.25F, .y = 0.25F, .z = 0.5F}};
+constexpr imaging_light_weights even_light{.rgb = {.x = 0.25F, .y = 0.25F, .z = 0.5F}};
 
 constexpr float hatch_pitch = 4;
 constexpr float hatch_duty = 0.5F;
@@ -56,10 +56,10 @@ TEST_CASE("Quarter-size light places a signed isoline at the interpolated stop a
         const auto below = image.solid(blue);
         const auto burn = image.solid(green);
         const imaging_overlay settings{
-            .field = std::bit_cast<metal_table_texture>(light.gpuResourceID),
-            .above = std::bit_cast<metal_table_texture>(above.gpuResourceID),
-            .below = std::bit_cast<metal_table_texture>(below.gpuResourceID),
-            .hatch = std::bit_cast<metal_table_texture>(burn.gpuResourceID),
+            .field = std::bit_cast<shading_texture_table>(light.gpuResourceID),
+            .above = std::bit_cast<shading_texture_table>(above.gpuResourceID),
+            .below = std::bit_cast<shading_texture_table>(below.gpuResourceID),
+            .hatch = std::bit_cast<shading_texture_table>(burn.gpuResourceID),
             .measure = imaging_measure_light,
             .light = even_light,
             .reference = reference,
@@ -100,9 +100,9 @@ TEST_CASE("Isolation outlines hard and soft masks alike with exactly the stated 
         const auto outline = image.solid(red);
         const auto hatch = image.solid(blue);
         const imaging_overlay settings{
-            .field = std::bit_cast<metal_table_texture>(mask.gpuResourceID),
-            .below = std::bit_cast<metal_table_texture>(outline.gpuResourceID),
-            .hatch = std::bit_cast<metal_table_texture>(hatch.gpuResourceID),
+            .field = std::bit_cast<shading_texture_table>(mask.gpuResourceID),
+            .below = std::bit_cast<shading_texture_table>(outline.gpuResourceID),
+            .hatch = std::bit_cast<shading_texture_table>(hatch.gpuResourceID),
             .measure = imaging_measure_red,
             .light = even_light,
             .origin = boundary,

@@ -31,7 +31,7 @@ namespace jpeg {
 
 constexpr constant uint side = 8U;
 constexpr constant uint block_samples = side * side;
-constexpr constant uint tile_texels = uint(jpeg_limit_tile_width) * uint(jpeg_limit_tile_height);
+constexpr constant uint tile_texels = uint(imaging_jpeg_limit_tile_width) * uint(imaging_jpeg_limit_tile_height);
 constexpr constant uint tile_blocks = tile_texels / block_samples;
 constexpr constant uint tile_samples = 4U * tile_texels;
 constexpr constant float level = 128.0F;
@@ -80,12 +80,12 @@ constexpr constant metal::array<float, side * side> waves = waves_of(metal::make
 namespace jpeg {
 
 struct Coding {
-    Jpeg_parameters record;
+    imaging_jpeg record;
     uint planes;
     bool differences;
     uint2 shift;
 
-    [[gnu::always_inline]] explicit Coding(const Jpeg_parameters parameters)
+    [[gnu::always_inline]] explicit Coding(const imaging_jpeg parameters)
         : record(parameters), planes(uint(parameters.color) & 7U), differences((uint(parameters.color) >> 4U & 1U) != 0U), shift(uint2(uint(parameters.color)) >> uint2(8U, 12U) & 3U) {}
 
     auto encoded(const float3 straight) const -> float4 {
@@ -114,7 +114,7 @@ struct Coding {
 
     auto first_block(const uint plane) const -> uint { return plane == 0U ? 0U : tile_blocks + (plane - 1U) * color_blocks(); }
 
-    auto columns(const uint plane) const -> uint { return (uint(jpeg_limit_tile_width) / side) >> halvings(plane).x; }
+    auto columns(const uint plane) const -> uint { return (uint(imaging_jpeg_limit_tile_width) / side) >> halvings(plane).x; }
 
     auto slot(const uint plane, const uint2 sample) const -> uint {
         const uint2 block = sample / side;
@@ -214,7 +214,7 @@ namespace jpeg {
     texels[tile_thread] = codes;
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each_share<tile_samples>(coding.blocks() * block_samples, {tile_thread, tile_texels}, [&](const uint at) {
-        samples[at] = coding.pooled(at, [&](const uint2 texel) { return texels[texel.y * uint(jpeg_limit_tile_width) + texel.x]; });
+        samples[at] = coding.pooled(at, [&](const uint2 texel) { return texels[texel.y * uint(imaging_jpeg_limit_tile_width) + texel.x]; });
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     threadgroup float* const basis = reinterpret_cast<threadgroup float*>(texels);
@@ -263,7 +263,7 @@ template <typename Read>
     const device imaging_codec_block* before [[buffer(1)]],
     constant imaging_codec_stream& parameters [[buffer(2)]],
     const device uchar* fields [[buffer(3)]],
-    constant metal_pixel_encoding& pixels [[buffer(4)]],
+    constant shading_color_pixel& pixels [[buffer(4)]],
     metal::texture2d<float> picture [[texture(0)]],
     metal::texture2d<float> motion [[texture(1)]],
     metal::texture2d<float> drag [[texture(2)]],
@@ -391,7 +391,7 @@ template <typename Read>
     };
 }
 
-[[kernel, required_threads_per_threadgroup(jpeg_limit_tile_width, jpeg_limit_tile_height, 1)]] void imaging_codec_prediction(metal::texture2d<float, metal::access::write> shown [[texture(0)]],
+[[kernel, required_threads_per_threadgroup(imaging_jpeg_limit_tile_width, imaging_jpeg_limit_tile_height, 1)]] void imaging_codec_prediction(metal::texture2d<float, metal::access::write> shown [[texture(0)]],
     metal::texture2d<float, metal::access::write> clean [[texture(1)]],
     metal::texture2d<float, metal::access::read> picture [[texture(2)]],
     metal::texture2d<float, metal::access::read> shown_before [[texture(3)]],
@@ -399,10 +399,10 @@ template <typename Read>
     metal::texture2d_array<float, metal::access::read> older [[texture(5)]],
     const device imaging_codec_block* blocks [[buffer(0)]],
     constant imaging_codec_stream& parameters [[buffer(1)]],
-    constant metal_pixel_encoding& pixels [[buffer(2)]]) {
+    constant shading_color_pixel& pixels [[buffer(2)]]) {
     threadgroup float4 texels[jpeg::tile_texels];
     threadgroup float samples[jpeg::tile_samples];
-    constexpr Texture_filter cubic{metal_sampling_code_cubic, 2, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp};
+    constexpr Texture_filter cubic{shading_texture_filter_cubic, 2, shading_texture_wrap_clamp, shading_texture_wrap_clamp};
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(picture);
     const float2 point = shading::sample_position(position);
@@ -497,14 +497,14 @@ template <typename Read>
 
 // --- [JPEG]
 
-[[kernel, required_threads_per_threadgroup(jpeg_limit_tile_width, jpeg_limit_tile_height, 1)]] void imaging_jpeg_generation(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel, required_threads_per_threadgroup(imaging_jpeg_limit_tile_width, imaging_jpeg_limit_tile_height, 1)]] void imaging_jpeg_generation(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     constant imaging_jpeg_copy& copy [[buffer(0)]],
-    constant metal_pixel_encoding* pixels [[buffer(1)]]) {
+    constant shading_color_pixel* pixels [[buffer(1)]]) {
     threadgroup float4 texels[jpeg::tile_texels];
     threadgroup float samples[jpeg::tile_samples];
     const jpeg::Coding coding(copy.coding);
-    const int2 position = int2(grid_position()) - int2(int(imaging_jpeg_lead(copy.left, jpeg_limit_tile_width)), int(imaging_jpeg_lead(copy.top, jpeg_limit_tile_height)));
+    const int2 position = int2(grid_position()) - int2(int(imaging_jpeg_lead(copy.left, imaging_jpeg_limit_tile_width)), int(imaging_jpeg_lead(copy.top, imaging_jpeg_limit_tile_height)));
     const float4 shade = unpremultiply(display_codes(clamped(input, position), pixels[0]));
     const float4 codes = jpeg::recoded(coding, shade.a > 0.0F ? coding.encoded(shade.rgb) : float4(NAN), texels, samples);
     const float3 color = coding.decoded(metal::clamp(codes, 0.0F, jpeg::white));

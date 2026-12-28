@@ -22,13 +22,13 @@ CONSTANT float imaging_aces_hues = 360.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Aces_rendering {
-    metal_packed_float3x3 aab_from_cone;
-    metal_packed_float3x3 cone_from_aab;
-    metal_packed_float3x3 reach_to_cone;
-    metal_packed_float3x3 reach_from_cone;
-    metal_packed_float3x3 limit_to_cone;
-    metal_packed_float3x3 limit_from_cone;
+typedef struct imaging_aces_rendering {
+    packed_float3x3 aab_from_cone;
+    packed_float3x3 cone_from_aab;
+    packed_float3x3 reach_to_cone;
+    packed_float3x3 reach_from_cone;
+    packed_float3x3 limit_to_cone;
+    packed_float3x3 limit_from_cone;
     float adaptation;
     float white;
     float gamma;
@@ -90,9 +90,9 @@ private:
         return metal::copysign(metal::fast::powr(imaging_aces_cone_offset * limited / (1.0F - limited), 1.0F / imaging_aces_cone_exponent), value);
     }
 
-    auto to_rgb(const metal_packed_float3x3 from_cone, const float3 aab) const -> float3 { return transform(from_cone) * cone_light(transform(cone_from_aab) * aab); }
+    auto to_rgb(const packed_float3x3 from_cone, const float3 aab) const -> float3 { return transform(from_cone) * cone_light(transform(cone_from_aab) * aab); }
 
-    auto to_jmh(const metal_packed_float3x3 to_cone, const float3 rgb) const -> float3 {
+    auto to_jmh(const packed_float3x3 to_cone, const float3 rgb) const -> float3 {
         const float3 aab = transform(aab_from_cone) * cone_response(transform(to_cone) * rgb);
         const float hue = metal::any(aab.yz != 0.0F) ? metal::precise::atan2(aab.z, aab.y) * (imaging_aces_hues / (2.0F * M_PI_F)) : 0.0F;
         const float3 jmh = float3(imaging_aces_reference * metal::fast::powr(metal::max(aab.x, 0.0F), gamma), metal::fast::length(aab.yz), hue < 0.0F ? hue + imaging_aces_hues : hue);
@@ -296,16 +296,16 @@ private:
         return float3(cusp, hull_gamma_inverse(cusp, hue_axis(hue)));
     }
 #endif
-} Aces_rendering;
+} imaging_aces_rendering;
 
-typedef struct Aces_parameters {
-    metal_table_texture tables MEANING("Reach of chroma and cusps of the display by hue, as imaging_aces_table writes them, imaging_aces_table_width texels wide. None reads them behind the record");
-    Aces_rendering rendering;
+typedef struct imaging_aces {
+    shading_texture_table tables MEANING("Reach of chroma and cusps of the display by hue, as imaging_aces_table writes them, imaging_aces_table_width texels wide. None reads them behind the record");
+    imaging_aces_rendering rendering;
     uint32_t inverted MEANING("1 returns the light a display shows to the scene");
-} Aces_parameters;
+} imaging_aces;
 
-static_assert(sizeof(Aces_rendering) == 380U && alignof(Aces_rendering) == 4U);
-static_assert(sizeof(Aces_parameters) == 392U && alignof(Aces_parameters) == 8U);
+static_assert(sizeof(imaging_aces_rendering) == 380U && alignof(imaging_aces_rendering) == 4U);
+static_assert(sizeof(imaging_aces) == 392U && alignof(imaging_aces) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -316,14 +316,14 @@ extern "C" {
 
 [[gnu::nothrow]]
 MEANING("Rendering for a display whose brightest light is peak in cd/m2 and whose primaries are those of limit under D65. The light it takes is ACEScg. The light it gives has the primaries of "
-        "limit, 1 for 100 cd/m2") Aces_rendering imaging_aces_rendering_for(float peak, metal_working_gamut limit);
+        "limit, 1 for 100 cd/m2") imaging_aces_rendering imaging_aces_rendering_for(float peak, shading_color_gamut limit);
 
 #ifdef __cplusplus
 }
 #endif
 
 #else
-[[gnu::always_inline]] inline auto aces_applied(const float3 color, const Aces_parameters parameters, const Step_payload payload) -> float3 {
+[[gnu::always_inline]] inline auto aces_applied(const float3 color, const imaging_aces parameters, const Step_payload payload) -> float3 {
     const Step_texels tables = payload.texels(parameters.tables);
     return parameters.inverted != 0U ? parameters.rendering.rendered<true>(tables, color) : parameters.rendering.rendered<false>(tables, color);
 }

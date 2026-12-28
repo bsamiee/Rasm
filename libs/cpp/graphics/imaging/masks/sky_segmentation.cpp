@@ -60,13 +60,13 @@ auto planned(const imaging_sky& sky, const scheduling_request& request) -> std::
         const auto content = plan.picture(scheduling_format_rgba16_float);
         const auto picture = plan.supplied(imaging_sky_role_picture);
         const auto matte = plan.supplied(imaging_sky_role_matte, plane(scheduling_format_any, 0U, 0U));
-        const auto profile = plan.run({.function = "imaging_sky_profile", .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {sky_profile_threads, 1U, 1U}},
+        const auto profile = plan.run({.function = "imaging_sky_profile", .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {imaging_sky_profile_threads, 1U, 1U}},
             as_role(imaging_sky_role_profile, plane(scheduling_format_rgba32_float, profile_texels, 1U)),
             {.resources = {picture, matte}, .records = {Record{sky}}});
         const auto halvings = static_cast<std::uint32_t>(std::bit_width((std::max(std::min(request.width, request.height), 1U) - 1U) / analysis_side));
         const auto small = level_of(content, halvings);
-        const auto cells = plane(content.format, (small.extent[0] + sky_coarse_stride - 1U) / sky_coarse_stride, (small.extent[1] + sky_coarse_stride - 1U) / sky_coarse_stride);
-        const auto source = reduced(plan, picture, content, halvings, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture});
+        const auto cells = plane(content.format, (small.extent[0] + imaging_sky_coarse_stride - 1U) / imaging_sky_coarse_stride, (small.extent[1] + imaging_sky_coarse_stride - 1U) / imaging_sky_coarse_stride);
+        const auto source = reduced(plan, picture, content, halvings, {.reduction = imaging_pyramid_reduction_mean, .reading = imaging_pyramid_reading_picture});
         const auto key = plan.run({.function = "imaging_sky_key"}, small, {.resources = {source, profile, matte}});
         const auto coarse = plan.run({.function = "imaging_sky_coarse"}, cells, {.resources = {key}});
         const auto rough = plan.run({.function = "imaging_sky_matte"}, plane(scheduling_format_r16_float, small.extent[0], small.extent[1]), {.resources = {key, swept(plan, coarse, cells, sky)}});

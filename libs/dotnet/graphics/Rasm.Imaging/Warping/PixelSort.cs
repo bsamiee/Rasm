@@ -57,7 +57,7 @@ public closed record SortOrder {
         public Option<Picture> Weight { get; init; }
 
         [Description("Vectors the runs follow in place of straight lines, and how they read")]
-        public Option<(Picture Vectors, motion_field Field)> Motion { get; init; }
+        public Option<(Picture Vectors, shading_motion_field Field)> Motion { get; init; }
 
         [Description("Time over which runs give way to those of a new picture, through a cut as well, and the time since the frame before")]
         public Option<(NodaTime.Duration Time, NodaTime.Duration Interval)> Hold { get; init; }

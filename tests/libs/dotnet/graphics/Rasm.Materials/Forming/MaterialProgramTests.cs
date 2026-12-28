@@ -30,7 +30,7 @@ public sealed class MaterialProgramTests : IDisposable {
             MaterialProperty.Conductor, MaterialProperty.SpecularRoughness, MaterialProperty.SpecularIor, MaterialProperty.ThinFilmThickness, MaterialProperty.ThinFilmIor,
         ]).RunAsync(token);
 
-        metal_surface_properties left = Surface(maps, new(5, 2));
+        shading_surface_properties left = Surface(maps, new(5, 2));
         Expect.Close([0.375f, 0.375f, 1.75f, 0.5f, 1.375f], [left.conductor[3], left.roughness, left.ior, left.film_thickness, left.film_ior], 1e-5f);
         Assert.Equal(0.625f, Surface(maps, new(27, 13)).roughness, 1e-5f);
 
@@ -49,6 +49,6 @@ public sealed class MaterialProgramTests : IDisposable {
             sheet.Control("sheet", static (ref material_texture stage) => ref stage.roughness).Follow("halves", (0d, 0.25f), (1d, 0.75f))).ThrowIfFail();
     }
 
-    private static metal_surface_properties Surface(MaterialMaps maps, System.Drawing.Point texel)
+    private static shading_surface_properties Surface(MaterialMaps maps, System.Drawing.Point texel)
         => maps.Sample(texel).IfNone(static () => throw new InvalidOperationException(nameof(MaterialMaps.Sample))).surface;
 }

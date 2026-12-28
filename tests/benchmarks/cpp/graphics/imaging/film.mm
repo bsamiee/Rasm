@@ -30,14 +30,14 @@ constexpr std::array<std::int64_t, 3> moments{4, 11, 20};
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-auto photographed(const benchmark::State&, float wear, const std::vector<Film_marks>& marks) -> Work {
+auto photographed(const benchmark::State&, float wear, const std::vector<imaging_film_marks>& marks) -> Work {
     struct Shot {
-        std::vector<Film_marks> marks;
-        std::array<Film_marks, 2> dirt{film_marks_gate_hair, film_marks_gate_dust};
-        Film_damage damage{film_damage_print};
-        Film_gate gate{film_gate_projector};
-        Light_leak leak{light_leak_camera_back};
-        Film_photograph photograph{.process = film_process_daylight, .gauge = film_gauge_super35, .camera = {.grain = {1.0F, 1.0F, 1.0F}}, .print = {.grain = {1.0F, 1.0F, 1.0F}}};
+        std::vector<imaging_film_marks> marks;
+        std::array<imaging_film_marks, 2> dirt{film_marks_gate_hair, film_marks_gate_dust};
+        imaging_film_damage damage{film_damage_print};
+        imaging_film_gate gate{film_gate_projector};
+        imaging_light_leak leak{light_leak_camera_back};
+        imaging_film_photograph photograph{.process = film_process_daylight, .gauge = film_gauge_super35, .camera = {.grain = {1.0F, 1.0F, 1.0F}}, .print = {.grain = {1.0F, 1.0F, 1.0F}}};
     };
 
     const auto shot = std::make_shared<Shot>(Shot{.marks = marks});
@@ -46,11 +46,11 @@ auto photographed(const benchmark::State&, float wear, const std::vector<Film_ma
     shot->damage.marking.amount = wear;
     photograph.print.damage = old ? &shot->damage : nullptr;
     photograph.print.wear = {.marks = shot->marks.data(), .mark_count = shot->marks.size()};
-    photograph.showing = old ? Film_passage{.gate = &shot->gate, .wear = {.marks = shot->dirt.data(), .mark_count = shot->dirt.size()}} : Film_passage{};
+    photograph.showing = old ? imaging_film_passage{.gate = &shot->gate, .wear = {.marks = shot->dirt.data(), .mark_count = shot->dirt.size()}} : imaging_film_passage{};
     photograph.leaks = &shot->leak;
     photograph.leak_count = old ? 1U : 0U;
     return {
-        .plan = {imaging_film_plan, std::shared_ptr<const Film_photograph>{shot, &shot->photograph}},
+        .plan = {imaging_film_plan, std::shared_ptr<const imaging_film_photograph>{shot, &shot->photograph}},
         .given = {{.role = imaging_film_role_scene, .content = evenly(Texel::of(0.18F, 0.18F, 0.18F))}},
         .wanted = imaging_film_role_picture,
         .expected = [](std::span<const Texel> texels) static {
@@ -78,7 +78,7 @@ auto burnt(const benchmark::State& state) -> Work {
 auto register_film() -> void {
     const auto frame = std::span{frames}.first(1U);
     const std::vector scattered{film_marks_dust, film_marks_lint, film_marks_scratches, film_marks_abrasion};
-    const auto add = [frame](const char* name, float wear, const std::vector<Film_marks>& marks) { register_plan(name, std::bind_back(photographed, wear, marks), frame); };
+    const auto add = [frame](const char* name, float wear, const std::vector<imaging_film_marks>& marks) { register_plan(name, std::bind_back(photographed, wear, marks), frame); };
     add("imaging/film/clean", 0.0F, {});
     add("imaging/film/worn", 1.0F, scattered);
     add("imaging/film/crowded", 10.0F, scattered);

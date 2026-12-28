@@ -25,9 +25,9 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum { population_most_painted = 2048, metal_population_budget = 4096, metal_cluster_knots = 16 };
+enum { effect_population_most_painted = 2048, effect_population_budget = 4096, effect_cluster_knots = 16 };
 
-typedef struct SUBJECT(pattern) metal_cluster_parameters {
+typedef struct SUBJECT(pattern) effect_cluster {
     float core PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of the dense center as a share of the cluster's");
     float falloff PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Exponent of density beyond the core. 0 is even, 1 a globular halo, 2 a Plummer sphere") USUAL(0.0F, 4.0F);
     float flattening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest shortening of one axis");
@@ -35,16 +35,16 @@ typedef struct SUBJECT(pattern) metal_cluster_parameters {
     float knots PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of members held in smaller clusters inside");
     float knot_radius PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of those as a share of the cluster's");
     float edge PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Outer share of the radius over which members thin to none");
-    uint32_t knot_count PARAMETER(parameter_unit_one, 0, metal_cluster_knots, "Smaller clusters inside each cluster");
-} metal_cluster_parameters;
+    uint32_t knot_count PARAMETER(parameter_unit_one, 0, effect_cluster_knots, "Smaller clusters inside each cluster");
+} effect_cluster;
 
-typedef struct metal_population_parameters {
-    metal_scatter_parameters elements;
-    metal_scatter_parameters clusters MEANING("Places of the clusters. Size is their radius and gain their count of members");
-    metal_cluster_parameters cluster;
-} metal_population_parameters;
+typedef struct effect_population_scatter {
+    shading_scatter_settings elements;
+    shading_scatter_settings clusters MEANING("Places of the clusters. Size is their radius and gain their count of members");
+    effect_cluster cluster;
+} effect_population_scatter;
 
-typedef struct population_element {
+typedef struct effect_population_element {
     uint32_t draw MEANING("Four uniform draws of 16 bits. The first two follow rank as far as the population ties tint and phase to it")[2];
     uint32_t attitude MEANING("Rotation out of the plane facing the viewer. Three smallest parts of a quaternion over the root of a half in 10 bits each, index of the largest in the top 2");
     packed_float2 site;
@@ -56,11 +56,11 @@ typedef struct population_element {
     float depth MEANING("Level of cells that holds it");
     float scale MEANING("Size of its layer over the nearest one");
     uint32_t key MEANING("Identity that stays while it lives");
-} population_element;
+} effect_population_element;
 
-typedef struct SUBJECT(motion) population_emission {
-    metal_population_parameters population;
-    metal_packed_float3x2 within MEANING("Places of the elements to shares of the whole picture, for fields and directions laid by a share of it");
+typedef struct SUBJECT(motion) effect_population_emission {
+    effect_population_scatter population;
+    packed_float3x2 within MEANING("Places of the elements to shares of the whole picture, for fields and directions laid by a share of it");
     packed_float2 origin MEANING("Corner of the first tile");
     float tile PARAMETER(parameter_unit_drawing, 0x1p-126F, __FLT_MAX__, "Side of the square whose elements one thread emits. About 8 cells of the finest level keep a thread short");
     float clearance PARAMETER(
@@ -69,11 +69,11 @@ typedef struct SUBJECT(motion) population_emission {
     uint32_t tiles MEANING("Tiles across, and as many down. Threads span them, and in depth each stratum with a last one for clusters");
     uint32_t capacity MEANING("Most elements the buffer holds. Those beyond it are counted and left out");
     uint32_t reserved;
-} population_emission;
+} effect_population_emission;
 
 #ifndef __METAL_VERSION__
 typedef struct effect_population {
-    population_emission emission;
+    effect_population_emission emission;
     const void* _Nullable fields MEANING("Chain of the fields its elements and clusters follow, as field_graph_lower writes it for the population alone. They are read at the place of each element, "
                                          "in the lengths of the population");
 } effect_population;
@@ -84,44 +84,44 @@ static_assert(sizeof(effect_population) == 608U && alignof(effect_population) ==
 typedef enum __attribute__((enum_extensibility(open))) effect_population_role : uint32_t {
     effect_population_role_starts MEANING("Place of the first element of each thread, and their number after the last one. Hold it to emit again without a new count"),
     effect_population_role_count MEANING("Elements found, whether or not they fit, as one uint32_t. It is known before any is emitted, for a buffer of exact room"),
-    effect_population_role_elements MEANING("population_element for each one found, farther layers first. One that stood too close to a larger one has a share of 0"),
+    effect_population_role_elements MEANING("effect_population_element for each one found, farther layers first. One that stood too close to a larger one has a share of 0"),
     effect_population_role_followed MEANING("First picture the fields read. The others take the roles after it, by their number in the chain")
 } effect_population_role;
 
-typedef struct SUBJECT(motion) population_relaxation {
+typedef struct SUBJECT(motion) effect_population_relaxation {
     uint32_t seed;
     uint32_t round MEANING("Rounds run so far. The first one draws the sites");
     float reach PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Distance over which sites push each other apart");
     float step PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest a site moves in one round");
-} population_relaxation;
+} effect_population_relaxation;
 
-typedef struct SUBJECT(light) population_lens {
+typedef struct SUBJECT(light) effect_population_lens {
     effect_bokeh bokeh MEANING("What the light of an element spreads over. An opening with a circumradius of 0 leaves elements in focus");
     float defocus PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Radius an element gains for each unit its scale departs from the focal one");
     float focus PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Scale of elements in focus, 1 for the nearest layer");
     float spread PARAMETER(parameter_unit_one, 1.0F, __FLT_MAX__, "Distance of the farthest element of a layer over the nearest one");
-} population_lens;
+} effect_population_lens;
 
-typedef struct SUBJECT(motion) population_wind {
+typedef struct SUBJECT(motion) effect_population_wind {
     float strength PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Farthest an eddy carries an element from its place");
     float eddy PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Size of the eddies that carry neighbors together");
     float evolution MEANING("Turns the eddies have taken");
-} population_wind;
+} effect_population_wind;
 
-typedef struct SUBJECT(form) population_style {
+typedef struct SUBJECT(form) effect_population_style {
     field_noise edge MEANING("Noise that tears the edge, in the lengths of the shape. It stands still, and its origin moves it");
     float band PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Width over which the edge fades, a pixel at least");
     float outline_offset PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Way from the edge to the side of the outline that faces the element, above 0 outward");
     float outline_width PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Width of the outline, 0 for none");
     float roughness PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Farthest the noise carries the edge from its line");
     uint32_t inverted PARAMETER(parameter_unit_one, 0, 1, "1 to cut the elements out of the fill");
-} population_style;
+} effect_population_style;
 
-typedef struct SUBJECT(form) population_sprite {
-    metal_field_program_parameters program MEANING("Outline of an element, empty for a disc");
-    population_style style MEANING("Feather, outline and rough edge of an element, and whether the elements cut holes into the fill");
-    population_lens lens;
-    population_wind wind;
+typedef struct SUBJECT(form) effect_population_sprite {
+    field_program program MEANING("Outline of an element, empty for a disc");
+    effect_population_style style MEANING("Feather, outline and rough edge of an element, and whether the elements cut holes into the fill");
+    effect_population_lens lens;
+    effect_population_wind wind;
     float radius PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Radius of that outline in its own units");
     float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a disc's radius over which its rim fades");
     float thinness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Thickness over width, the least an element narrows to when edge-on");
@@ -129,40 +129,40 @@ typedef struct SUBJECT(form) population_sprite {
     float crowding PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Elements of a level a pixel holds before it takes their mean, 0 for never");
     uint32_t colors MEANING("Entries of the color ramp. The entry after them is the outline's");
     uint32_t whole MEANING("Leave out elements the frame would cut");
-} population_sprite;
+} effect_population_sprite;
 
 typedef struct SUBJECT(form) effect_population_layer {
-    metal_population_parameters population MEANING("Elements over the picture and the clusters more of them gather in, in short sides of it from its middle");
-    population_sprite sprite MEANING("How each is drawn");
+    effect_population_scatter population MEANING("Elements over the picture and the clusters more of them gather in, in short sides of it from its middle");
+    effect_population_sprite sprite MEANING("How each is drawn");
     float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the elements, their clusters and the way they move about the middle of the picture. The opening of a lens stays upright")
         USUAL(-3.1415927F, 3.1415927F);
     uint32_t reserved;
 } effect_population_layer;
 
-static_assert(sizeof(metal_cluster_parameters) == 32U && alignof(metal_cluster_parameters) == 4U);
-static_assert(sizeof(metal_population_parameters) == 544U && alignof(metal_population_parameters) == 8U);
-static_assert(sizeof(population_element) == 52U && alignof(population_element) == 4U);
-static_assert(sizeof(population_emission) == 600U && alignof(population_emission) == 8U);
-static_assert(sizeof(population_relaxation) == 16U && alignof(population_relaxation) == 4U);
-static_assert(sizeof(population_lens) == 64U && alignof(population_lens) == 4U);
-static_assert(sizeof(population_style) == sizeof(field_noise) + 20U && alignof(population_style) == 4U);
-static_assert(sizeof(population_sprite) == sizeof(population_style) + 112U && alignof(population_sprite) == 4U);
-static_assert(sizeof(effect_population_layer) == sizeof(population_sprite) + 552U && alignof(effect_population_layer) == 8U);
+static_assert(sizeof(effect_cluster) == 32U && alignof(effect_cluster) == 4U);
+static_assert(sizeof(effect_population_scatter) == 544U && alignof(effect_population_scatter) == 8U);
+static_assert(sizeof(effect_population_element) == 52U && alignof(effect_population_element) == 4U);
+static_assert(sizeof(effect_population_emission) == 600U && alignof(effect_population_emission) == 8U);
+static_assert(sizeof(effect_population_relaxation) == 16U && alignof(effect_population_relaxation) == 4U);
+static_assert(sizeof(effect_population_lens) == 64U && alignof(effect_population_lens) == 4U);
+static_assert(sizeof(effect_population_style) == sizeof(field_noise) + 20U && alignof(effect_population_style) == 4U);
+static_assert(sizeof(effect_population_sprite) == sizeof(effect_population_style) + 112U && alignof(effect_population_sprite) == 4U);
+static_assert(sizeof(effect_population_layer) == sizeof(effect_population_sprite) + 552U && alignof(effect_population_layer) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline float metal_cluster_grown(const float core, const float falloff, const float radius) {
+static inline float effect_cluster_grown(const float core, const float falloff, const float radius) {
     const float extent = __builtin_logf(1.0F + radius * radius / (core * core));
     const float turn = (falloff - 1.0F) * extent;
     return __builtin_fabsf(turn) < __builtin_sqrtf(__FLT_EPSILON__) ? extent : (1.0F - __builtin_expf(-turn)) / (falloff - 1.0F);
 }
 
-[[gnu::always_inline]] static inline bool population_sprite_plain(const population_sprite sprite) {
+[[gnu::always_inline]] static inline bool effect_population_sprite_plain(const effect_population_sprite sprite) {
     return sprite.program.count == 0U && sprite.style.outline_width <= 0.0F && __builtin_fabsf(sprite.style.roughness) <= 0.0F && sprite.style.inverted == 0U;
 }
 
-MEANING("Farthest an element shows from its place, by its size and the scale of its layer") [[gnu::always_inline]] static inline float population_sprite_reach(
-    const population_sprite sprite, const float size, const float scale, const float pixel) {
+MEANING("Farthest an element shows from its place, by its size and the scale of its layer") [[gnu::always_inline]] static inline float effect_population_sprite_reach(
+    const effect_population_sprite sprite, const float size, const float scale, const float pixel) {
     const float nearer = __builtin_fabsf(scale - sprite.lens.focus);
     const float farther = __builtin_fabsf(scale / __builtin_fmaxf(sprite.lens.spread, 1.0F) - sprite.lens.focus);
     const float radius = size + sprite.lens.defocus * __builtin_fmaxf(nearer, farther);
@@ -170,7 +170,7 @@ MEANING("Farthest an element shows from its place, by its size and the scale of 
                          / __builtin_fminf(1.0F, sprite.lens.bokeh.iris.squeeze);
     const float outer = sprite.style.inverted != 0U ? -sprite.style.outline_offset : sprite.style.outline_offset + sprite.style.outline_width;
     const float rim = __builtin_fmaxf(outer, 0.0F) + __builtin_fabsf(sprite.style.roughness) + 0.5F * sprite.style.band;
-    return pixel + sprite.wind.strength + (sprite.lens.bokeh.iris.circumradius > 0.0F ? opened : size + (population_sprite_plain(sprite) ? 0.0F : rim));
+    return pixel + sprite.wind.strength + (sprite.lens.bokeh.iris.circumradius > 0.0F ? opened : size + (effect_population_sprite_plain(sprite) ? 0.0F : rim));
 }
 
 #ifdef __METAL_VERSION__
@@ -197,14 +197,14 @@ private:
         float scale;
         uint key;
 
-        static auto of(const metal_cluster_parameters shape, const Scatter_element parent, const float scale) -> Cluster {
+        static auto of(const effect_cluster shape, const Scatter_element parent, const float scale) -> Cluster {
             const metal::float2x2 turn = rotation(M_PI_F * parent.draw.w);
             const metal::float2x2 axes(turn[0] * parent.size, turn[1] * (parent.size * (1.0F - shape.flattening * parent.draw.z)));
             const Cluster whole{parent.site, axes, metal::max(shape.core, metal::sqrt(FLT_EPSILON)), shape.falloff - 1.0F, shape.edge, parent.gain, parent.share, scale, parent.key};
             return with<&Cluster::members>(whole, whole.members / whole.kept());
         }
 
-        auto held(const metal_cluster_parameters shape, const uint knots, const uint index) const -> Cluster {
+        auto held(const effect_cluster shape, const uint knots, const uint index) const -> Cluster {
             const uint3 drawn = pcg(uint3(key, index - 1U, 0U));
             const auto knot = [&] {
                 return with<&Cluster::center, &Cluster::axes, &Cluster::members, &Cluster::key>(
@@ -215,7 +215,7 @@ private:
 
         auto slimmest() const -> float { return metal::length(axes[1]); }
 
-        auto grown(const float radius) const -> float { return metal_cluster_grown(core, bend + 1.0F, radius); }
+        auto grown(const float radius) const -> float { return effect_cluster_grown(core, bend + 1.0F, radius); }
 
         auto enclosed(const float radius) const -> float { return metal::sqrt(metal::saturate(grown(radius) / grown(1.0F))); }
 
@@ -285,7 +285,7 @@ private:
 
     template <typename Mean>
     struct Levels {
-        static constexpr constant uint count = 2U * metal_scatter_levels + 1U;
+        static constexpr constant uint count = 2U * shading_scatter_levels + 1U;
         metal::array<float2, count> bounds;
         metal::array<Mean, count> means;
     };
@@ -304,9 +304,9 @@ private:
     };
 
 public:
-    metal_population_parameters settings;
+    effect_population_scatter settings;
 
-    template <uint Most = metal_population_budget,
+    template <uint Most = effect_population_budget,
         typename T,
         typename Reach,
         typename Read,
@@ -324,12 +324,12 @@ public:
         const Mean mean = {},
         const Average averaged = {},
         const Sweep sweep = {}) const -> T {
-        const metal_cluster_parameters shape = settings.cluster;
+        const effect_cluster shape = settings.cluster;
         const Scatter field(settings.elements);
         const Scatter centers(settings.clusters);
         const uint levels = field.levels();
         const uint strata = field.strata();
-        const uint knots = Steps<metal_cluster_knots>(shape.knots > 0.0F ? shape.knot_count : 0U).count;
+        const uint knots = Steps<effect_cluster_knots>(shape.knots > 0.0F ? shape.knot_count : 0U).count;
         const float rim = knots > 0U ? 1.0F + shape.knot_radius : 1.0F;
         const float dense = field.present(read(field.settings, view.at).density);
         const uint groups = strata > 0U ? centers.strata() : 0U;
@@ -439,7 +439,7 @@ struct Stamp {
 };
 
 struct Sprite {
-    population_sprite drawn;
+    effect_population_sprite drawn;
     const device uchar* outline;
     float pixel;
     metal::float2x2 turn MEANING("From the axes of the field to those of the picture");
@@ -447,9 +447,9 @@ struct Sprite {
 
     auto lensed() const -> bool { return drawn.lens.bokeh.iris.circumradius > 0.0F; }
 
-    auto plain() const -> bool { return population_sprite_plain(drawn); }
+    auto plain() const -> bool { return effect_population_sprite_plain(drawn); }
 
-    auto reach(const float size, const float scale) const -> float { return population_sprite_reach(drawn, size, scale, pixel); }
+    auto reach(const float size, const float scale) const -> float { return effect_population_sprite_reach(drawn, size, scale, pixel); }
 
     auto carried(const Stamp stamp) const -> Stamp {
         const auto swayed = [&] {
@@ -478,7 +478,7 @@ struct Sprite {
     }
 
     MEANING("Shares its fill and its outline cover") auto outlined(const Stamp stamp) const -> float2 {
-        const population_style style = drawn.style;
+        const effect_population_style style = drawn.style;
         const Facing facing(stamp.attitude, drawn.thinness);
         const float size = metal::max(stamp.element.size, pixel);
         const float scale = size / drawn.radius;
@@ -507,7 +507,7 @@ struct Sprite {
     // --- [LIGHT]
 
     auto blurred(const Stamp stamp, const float4 fill) const -> float4 {
-        const population_lens lens = drawn.lens;
+        const effect_population_lens lens = drawn.lens;
         const float nearer = metal::powr(metal::max(lens.spread, 1.0F), -stamp.element.draw.y);
         const float core = stamp.element.size * nearer;
         const float radius = core + lens.defocus * metal::abs(stamp.scale * nearer - lens.focus);
@@ -572,7 +572,7 @@ template <typename Layer, typename Element>
             const auto met = [&]() __attribute__((always_inline)) { return paint(held, Stamp{element, scattered.attitude(element, read), offset, lattice.scale}); };
             return metal::length(offset) < limit && sprite.framed(element, limit) ? met() : held;
         };
-        return Population{layer.population}.fold<population_most_painted>(
+        return Population{layer.population}.fold<effect_population_most_painted>(
             view, reach, read, followed(__builtin_offsetof(effect_population_layer, population.clusters)), float4(0.0F), near, mean, averaged);
     };
     const auto rounded = [&]() __attribute__((always_inline)) {

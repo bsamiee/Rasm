@@ -18,13 +18,13 @@ constexpr constant float normal_steps = 1024.0F;
 constexpr constant uint region_numbered = 1U << 30U;
 constexpr constant uint region_linked = 1U << 31U;
 constexpr constant uint region_continued = region_linked | region_numbered;
-constexpr constant uint region_side = uint(relief_side);
+constexpr constant uint region_side = uint(imaging_relief_side);
 
 static_assert(region_side * region_side == region_numbered);
 
 // --- [RESOURCES]
 
-constant Relief_domain* constant domain [[buffer(1)]];
+constant imaging_relief_domain* constant domain [[buffer(1)]];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -103,7 +103,7 @@ struct Region_piece {
     uint endless MEANING("Axes along which the piece was found to meet itself");
 };
 
-static_assert(sizeof(Region_link) == sizeof(uint) * region_link_words && sizeof(Region_piece) == sizeof(uint) * region_piece_words);
+static_assert(sizeof(Region_link) == sizeof(uint) * imaging_region_link_words && sizeof(Region_piece) == sizeof(uint) * imaging_region_piece_words);
 
 template <uint Count>
 struct Moments {
@@ -114,13 +114,13 @@ struct Moments {
 
 // --- [LABELS]
 
-inline auto inside(const Region_rule rule, const Member at) -> bool { return at.value >= rule.low && at.value <= rule.high; }
+inline auto inside(const imaging_region_rule rule, const Member at) -> bool { return at.value >= rule.low && at.value <= rule.high; }
 
-inline auto goes_on(const Region_rule rule, const Member a, const Member b) -> bool {
+inline auto goes_on(const imaging_region_rule rule, const Member a, const Member b) -> bool {
     return inside(rule, a) && inside(rule, b) && metal::abs(a.value - b.value) <= rule.step && a.element == b.element;
 }
 
-inline auto joined(const Region_rule rule, const Member a, const Member b) -> bool { return goes_on(rule, a, b) && a.chart == b.chart; }
+inline auto joined(const imaging_region_rule rule, const Member a, const Member b) -> bool { return goes_on(rule, a, b) && a.chart == b.chart; }
 
 inline auto reading_order(const uint2 at) -> uint { return at.y * region_side + at.x; }
 
@@ -178,7 +178,7 @@ inline auto region_place(const device Region_piece* const pieces, const uint num
 
 template <uint Count, typename Term>
 inline auto add_moments(device uint (&words)[Count][2], const uint2 first, const uint length, const Term term) -> void {
-    const auto sums = fold(Steps<relief_side>(length), metal::array<long, Count>{}, [&](const uint step, const metal::array<long, Count> held) {
+    const auto sums = fold(Steps<imaging_relief_side>(length), metal::array<long, Count>{}, [&](const uint step, const metal::array<long, Count> held) {
         const metal::array<long, Count> own = term(uint2(first.x + step, first.y));
         return collected<Count>([&](const uint index) { return held[index] + own[index]; });
     });
@@ -186,7 +186,7 @@ inline auto add_moments(device uint (&words)[Count][2], const uint2 first, const
 }
 
 MEANING("The mean place and the mean normal of a region, set on the surface where that normal meets it, with axes any chart gives alike") inline auto rolled_about(
-    const device Moments<region_middle_sums>& middle, const float pitch) -> Region {
+    const device Moments<imaging_region_middle_sums>& middle, const float pitch) -> imaging_region {
     const auto sum = [&](const uint index) { return wide_sum(middle.sums[index]); };
     const long weight = sum(0U);
     const long3 places(sum(1U), sum(2U), sum(3U));
@@ -214,7 +214,7 @@ inline auto gram_determinant(const long3 moments) -> float {
 // --- [LABELS]
 
 [[kernel]] void region_runs(
-    const Region_textures seen, metal::texture2d<uint, metal::access::write> labels [[texture(2)]], constant Region_rule& rule [[buffer(0)]], device uint* counts [[buffer(2)]]) {
+    const Region_textures seen, metal::texture2d<uint, metal::access::write> labels [[texture(2)]], constant imaging_region_rule& rule [[buffer(0)]], device uint* counts [[buffer(2)]]) {
     struct Run {
         Member last;
         uint start;
@@ -222,7 +222,7 @@ inline auto gram_determinant(const long3 moments) -> float {
 
     const uint row = grid_position().x;
     counts[row] = 0U;
-    fold(Steps<relief_side>(seen.values.get_width()), Run{{NAN, 0U, 0U}, region_numbered}, [&](const uint column, const Run run) {
+    fold(Steps<imaging_relief_side>(seen.values.get_width()), Run{{NAN, 0U, 0U}, region_numbered}, [&](const uint column, const Run run) {
         const uint2 at(column, row);
         const Member member = seen.member(at, rule.channel);
         const bool continued = joined(rule, run.last, member);
@@ -232,7 +232,7 @@ inline auto gram_determinant(const long3 moments) -> float {
     });
 }
 
-[[kernel]] void region_joins(const Region_textures seen, metal::texture2d<uint, metal::access::read_write> labels [[texture(2)]], constant Region_rule& rule [[buffer(0)]]) {
+[[kernel]] void region_joins(const Region_textures seen, metal::texture2d<uint, metal::access::read_write> labels [[texture(2)]], constant imaging_region_rule& rule [[buffer(0)]]) {
     const uint2 at = grid_position();
     const auto own = seen.members(at, int2(-1, 0), rule.channel);
     const auto above = seen.members(at, int2(-1, -1), rule.channel);
@@ -252,7 +252,7 @@ inline auto gram_determinant(const long3 moments) -> float {
 
 [[kernel]] void region_continuations(const Region_textures seen,
     metal::texture2d<uint, metal::access::read_write> labels [[texture(2)]],
-    constant Region_rule& rule [[buffer(0)]],
+    constant imaging_region_rule& rule [[buffer(0)]],
     const device packed_ushort2* sites [[buffer(2)]],
     const device imaging_continuation* rows [[buffer(3)]]) {
     const uint2 line = grid_position();
@@ -294,18 +294,18 @@ inline auto gram_determinant(const long3 moments) -> float {
 }
 
 [[kernel]] void region_numbers(metal::texture2d<uint, metal::access::read_write> labels [[texture(2)]],
-    constant Region_rule& rule [[buffer(0)]],
+    constant imaging_region_rule& rule [[buffer(0)]],
     const device uint* above [[buffer(2)]],
     device Region_piece* pieces [[buffer(3)]],
-    device Region* regions [[buffer(5)]]) {
+    device imaging_region* regions [[buffer(5)]]) {
     const uint row = grid_position().x;
-    fold(Steps<relief_side>(labels.get_width()), above[row] + 1U, [&](const uint column, const uint next) {
+    fold(Steps<imaging_relief_side>(labels.get_width()), above[row] + 1U, [&](const uint column, const uint next) {
         const uint2 at(column, row);
         const uint own = labels.atomic_load(at).x;
         const uint2 root = own >= region_linked ? linked_texel(own) : at;
         const auto opened = [&] {
             pieces[next] = Region_piece{{next, 0, 0}, 0U, 0U};
-            regions[next] = Region{.key = as_type<uint>(ushort2(at))};
+            regions[next] = imaging_region{.key = as_type<uint>(ushort2(at))};
             return next;
         };
         const auto numbered = [&] {
@@ -321,7 +321,7 @@ inline auto gram_determinant(const long3 moments) -> float {
 [[kernel]] void region_seams(const Region_textures seen,
     metal::texture2d<uint, metal::access::read> labels [[texture(2)]],
     metal::texture2d<float, metal::access::read> positions [[texture(5)]],
-    constant Region_rule& rule [[buffer(0)]],
+    constant imaging_region_rule& rule [[buffer(0)]],
     coherent(device) device Region_piece* pieces [[buffer(3)]],
     coherent(device) device Region_link* links [[buffer(4)]]) {
     struct Meeting {
@@ -363,7 +363,7 @@ inline auto gram_determinant(const long3 moments) -> float {
         const Region_link second = crossed(links, seams.y, Region_link{held.pieces.y, 0, 0});
         return Meeting{uint2(first.piece, second.piece), int2(first.across - second.across, first.down - second.down)};
     };
-    const bool meets = metal::all(from < extent) && (at.y < 2U || rule.diagonal != 0U) && metal::all(turn == 0 || wraps(*domain, metal_wrap_mode_code_periodic))
+    const bool meets = metal::all(from < extent) && (at.y < 2U || rule.diagonal != 0U) && metal::all(turn == 0 || wraps(*domain, shading_texture_wrap_periodic))
                        && joined(rule, seen.member(uint2(from), rule.channel), seen.member(uint2(to), rule.channel));
     fold(
         Steps<region_numbered>(),
@@ -380,8 +380,8 @@ inline auto gram_determinant(const long3 moments) -> float {
     metal::texture2d<float, metal::access::read> positions [[texture(5)]],
     device Region_piece* pieces [[buffer(3)]],
     const device Region_link* links [[buffer(4)]],
-    device Region* regions [[buffer(5)]],
-    device Moments<region_middle_sums>* middles [[buffer(6)]]) {
+    device imaging_region* regions [[buffer(5)]],
+    device Moments<imaging_region_middle_sums>* middles [[buffer(6)]]) {
     const Region_seat seat{positions, charts, texture_extent(labels)};
     const float pitch = seat.pitch().x;
     const auto word = [](device uint& held) { return reinterpret_cast<device metal::atomic_uint*>(&held); };
@@ -403,7 +403,7 @@ inline auto gram_determinant(const long3 moments) -> float {
             const long3 normal = long3(metal::rint(own.normal() * (float(weight) * normal_steps)));
             const long3 moment = weight * place;
             const long3 leaning = place * normal;
-            return metal::array<long, region_middle_sums>{{weight, moment.x, moment.y, moment.z, normal.x, normal.y, normal.z, leaning.x + leaning.y + leaning.z}};
+            return metal::array<long, imaging_region_middle_sums>{{weight, moment.x, moment.y, moment.z, normal.x, normal.y, normal.z, leaning.x + leaning.y + leaning.z}};
         };
         (region.piece != number && regions[number].key == as_type<uint>(ushort2(first))) ? placed() : void();
         seat.meshed() ? add_moments(middles[region.piece].sums, first, length, summed) : void();
@@ -416,19 +416,19 @@ inline auto gram_determinant(const long3 moments) -> float {
     metal::texture2d<uint, metal::access::read> charts [[texture(4)]],
     metal::texture2d<float, metal::access::read> positions [[texture(5)]],
     const device Region_piece* pieces [[buffer(3)]],
-    const device Moments<region_middle_sums>* middles [[buffer(6)]],
-    device Moments<region_spread_sums>* spreads [[buffer(7)]]) {
+    const device Moments<imaging_region_middle_sums>* middles [[buffer(6)]],
+    device Moments<imaging_region_spread_sums>* spreads [[buffer(7)]]) {
     const Region_seat seat{positions, charts, texture_extent(labels)};
     const float2 pitch = seat.pitch();
     each_piece(labels, grid_position().x, [&](const uint number, const uint2 first, const uint length) {
         const Region_link region = region_place(pieces, number);
-        const Region about = seat.meshed() ? rolled_about(middles[region.piece], pitch.x) : Region{};
+        const imaging_region about = seat.meshed() ? rolled_about(middles[region.piece], pitch.x) : imaging_region{};
         add_moments(spreads[region.piece].sums, first, length, [&](const uint2 texel) {
             const Surface_location own = seat.place(texel, int2(region.across, region.down));
             const long weight = seat.weight(own);
             const long2 place = long2(metal::floor((seat.meshed() ? about.laid(own) : own).point.xy / pitch));
             const long2 moment = weight * place;
-            return metal::array<long, region_spread_sums>{{weight, moment.x, moment.y, moment.x * place.x, moment.x * place.y, moment.y * place.y}};
+            return metal::array<long, imaging_region_spread_sums>{{weight, moment.x, moment.y, moment.x * place.x, moment.x * place.y, moment.y * place.y}};
         });
     });
 }
@@ -437,9 +437,9 @@ inline auto gram_determinant(const long3 moments) -> float {
     metal::texture2d<float, metal::access::read> positions [[texture(5)]],
     const device uint& found [[buffer(2)]],
     const device Region_piece* pieces [[buffer(3)]],
-    device Region* regions [[buffer(5)]],
-    const device Moments<region_middle_sums>* middles [[buffer(6)]],
-    const device Moments<region_spread_sums>* spreads [[buffer(7)]]) {
+    device imaging_region* regions [[buffer(5)]],
+    const device Moments<imaging_region_middle_sums>* middles [[buffer(6)]],
+    const device Moments<imaging_region_spread_sums>* spreads [[buffer(7)]]) {
     const uint number = grid_position().x;
     const Region_seat seat{positions, {}, texture_extent(labels)};
     const auto shaped = [&] {
@@ -461,9 +461,9 @@ inline auto gram_determinant(const long3 moments) -> float {
         const float longest = 0.5F * (covariance.x + covariance.z) + metal::length(difference);
         const float shortest = metal::max(determinant * metal::powr(pitch.x * pitch.y, 2.0F) / longest, metal::powr(metal::min(texel.x, texel.y), 2.0F) / 12.0F);
         const float2 along = bearing(metal::any(difference != 0.0F) ? 0.5F * metal::precise::atan2(difference.y, difference.x) : 0.0F);
-        const Region about = seat.meshed() ? rolled_about(middles[number], pitch.x) : Region{.axis = packed_float3(1.0F, 0.0F, 0.0F), .across = packed_float3(0.0F, 1.0F, 0.0F)};
+        const imaging_region about = seat.meshed() ? rolled_about(middles[number], pitch.x) : imaging_region{.axis = packed_float3(1.0F, 0.0F, 0.0F), .across = packed_float3(0.0F, 1.0F, 0.0F)};
         const auto lifted = [&](const float2 way) { return float3(about.axis) * way.x + float3(about.across) * way.y; };
-        regions[number] = Region{
+        regions[number] = imaging_region{
             packed_float3(float3(about.centroid) + lifted((float2(middle) + share + 0.5F) * pitch)),
             packed_float3(lifted(along)),
             packed_float3(lifted(float2(-along.y, along.x))),
@@ -479,7 +479,7 @@ inline auto gram_determinant(const long3 moments) -> float {
 [[kernel]] void imaging_region_texels(metal::texture2d<uint, metal::access::write> output [[texture(0)]],
     metal::texture2d<uint, metal::access::read> labels [[texture(2)]],
     const device Region_piece* pieces [[buffer(3)]],
-    const device Region* regions [[buffer(5)]],
+    const device imaging_region* regions [[buffer(5)]],
     const device packed_ushort2* sites [[buffer(6)]]) {
     const uint2 pixel = grid_position();
     const uint number = piece_number(labels, labels.read(Covered_sites{sites, texture_extent(labels)}.nearest(pixel)).x);
@@ -497,13 +497,13 @@ inline auto gram_determinant(const long3 moments) -> float {
     metal::texture2d<uint, metal::access::read> numbers [[texture(4)]],
     metal::texture2d<uint, metal::access::read> charts [[texture(5)]],
     metal::texture2d<float, metal::access::read> positions [[texture(6)]],
-    const device Region* regions [[buffer(0)]],
-    constant Region_stock& stock [[buffer(2)]]) {
+    const device imaging_region* regions [[buffer(0)]],
+    constant imaging_region_stock& stock [[buffer(2)]]) {
     const uint2 pixel = grid_position();
     const uint4 entry = numbers.read(pixel);
     const Region_seat seat{positions, charts, texture_extent(numbers)};
     const bool held = regions != nullptr && entry.x != 0U && read_or(positions, pixel, float4(1.0F)).a != 0.0F;
-    const Region region = held ? regions[entry.x] : Region{};
+    const imaging_region region = held ? regions[entry.x] : imaging_region{};
     const Surface_location at = held ? region.laid(seat.place(pixel, as_type<int2>(entry.yz))) : Surface_location{};
     const float2 local = at.point.xy;
     const float4 draws = normal_draws(int4(int(region.key), 0, 0, 0), stock.seed);

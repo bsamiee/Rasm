@@ -93,7 +93,7 @@ inline auto pixel_under(const float2 place, const uint2 extent) -> uint2 { retur
     };
     const auto carried = [&] {
         const float4 held = before.read(at);
-        const motion_field field = stipple.motion;
+        const shading_motion_field field = stipple.motion;
         const auto movement = shading::Motion_reader::over(motion, field, float2(extent));
         const float elapsed = field.span < 0.0F ? -field.span : stipple.interval;
         const shading::Motion moved = movement(held.xy, elapsed, -elapsed);

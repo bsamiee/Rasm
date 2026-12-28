@@ -35,7 +35,7 @@ public sealed record PropertyFidelity(Fidelity Fidelity) {
     internal Option<FidelityCondition> When { get; init; }
 
     [Description("Whether a person sees it, apart from what only tells pieces and places from each other")]
-    public bool IsSeen => (int)Property * sizeof(float) < Unsafe.SizeOf<metal_surface_properties>() || Property is (>= MaterialProperty.Wall and <= MaterialProperty.WallShare)
+    public bool IsSeen => (int)Property * sizeof(float) < Unsafe.SizeOf<shading_surface_properties>() || Property is (>= MaterialProperty.Wall and <= MaterialProperty.WallShare)
         or MaterialProperty.Height or MaterialProperty.Slope or MaterialProperty.SlopeVariance or MaterialProperty.SlopeCovariance or MaterialProperty.SpreadSlope
         or MaterialProperty.CoatHeight or MaterialProperty.CoatSlope or MaterialProperty.CoatSlopeVariance or MaterialProperty.CoatSlopeCovariance or MaterialProperty.Displacement
         or MaterialProperty.Visibility or MaterialProperty.GlintDensity or MaterialProperty.GlintRoughness or MaterialProperty.CoarseGlintDensity or MaterialProperty.CoarseGlintRoughness

@@ -38,7 +38,7 @@ typedef struct SUBJECT(pattern) material_shapes {
 #ifdef __METAL_VERSION__
     auto alternated() const -> float2 { return 1.0F + float2(float2(alternate) != 0.0F); }
 
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{rows.steps(alternated())}}; }
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{rows.steps(alternated())}}; }
 
     auto united(const Surface_state held) const -> bool { return ground == material_shape_ground_unit && present(float3(held.unit.half_extent).xy); }
 
@@ -239,7 +239,7 @@ struct Nearest_shape {
                                                          : held;
         return laid.raised(risen + shapes.located(held).hidden(gauge * section.energy() * shape.measure.y, visible))
             .with<&Surface_state::surface, &Surface_state::recess, &Surface_state::edge, &Surface_state::contact, &Surface_state::element, &Surface_state::constituent, &Surface_state::wear>(
-                with<&metal_surface_properties::opacity>(laid.surface, laid.surface.opacity * (1.0F - open * cover.value)),
+                with<&shading_surface_properties::opacity>(laid.surface, laid.surface.opacity * (1.0F - open * cover.value)),
                 held.recess - risen,
                 open > 0.0F || set ? max(held.edge, set ? -abs(shape.outside) : -shape.outside) : held.edge,
                 set ? metal::min(held.contact, metal::abs(shape.outside.value)) : held.contact,
@@ -267,7 +267,7 @@ struct Nearest_shape {
 
 [[gnu::always_inline]] inline auto material_etching::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
     const Dual<2> open = bitten(held);
-    const auto worked = with<&metal_surface_properties::roughness>(held.surface, face.roughness > 0.0F ? face.roughness : held.surface.roughness);
+    const auto worked = with<&shading_surface_properties::roughness>(held.surface, face.roughness > 0.0F ? face.roughness : held.surface.roughness);
     return held.replaced(worked, open, held.constituent, held.pores, held.color_ior).raised(open * (face(held.stock, face.seed) + metal::max(-depth, 0.0F)));
 }
 
@@ -309,7 +309,7 @@ struct Nearest_shape {
     const auto cleared = [&] { return shading::repigmented(dyed, [&](const Pigment own) { return Pigment{own.absorption, own.scattering * (1.0F - shut)}; }); };
     const float standing_fibers = 1.0F - pressure * borne;
     const auto finished =
-        with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness, &metal_surface_properties::fuzz, &metal_surface_properties::thickness>(shut > 0.0F ? cleared() : dyed,
+        with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness, &shading_surface_properties::fuzz, &shading_surface_properties::thickness>(shut > 0.0F ? cleared() : dyed,
             dyed.roughness * (1.0F - glazing * borne),
             dyed.diffuse_roughness * standing_fibers,
             dyed.fuzz * float4(float3(1.0F), standing_fibers),

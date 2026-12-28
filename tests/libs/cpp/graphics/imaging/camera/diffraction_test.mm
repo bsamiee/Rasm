@@ -19,16 +19,16 @@ namespace imaging {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("White light keeps its whole energy and stays white in the star of any opening, which a clear picture hung there leaves as it is", "[gpu][lens]") {
-    const auto iris = GENERATE(metal_iris_parameters{.blades = 5, .rotation = 0.2F, .obstruction = 0.3F, .squeeze = 1.33F},
-        metal_iris_parameters{.blades = 6, .rotation = 0.2F, .roundness = 1.0F, .obstruction = 0.3F, .squeeze = 1.33F},
-        metal_iris_parameters{.blades = 11, .rotation = 0.2F, .roundness = -0.5F, .squeeze = 1.0F},
-        metal_iris_parameters{.blades = 10, .rotation = 0.9F, .squeeze = 1.0F, .skew = 0.03F, .play = 0.08F, .seed = 3U},
-        metal_iris_parameters{.blades = 9, .rotation = -0.4F, .roundness = 0.7F, .squeeze = 1.33F, .skew = 0.03F, .play = 0.08F, .seed = 7U});
+    const auto iris = GENERATE(imaging_iris{.blades = 5, .rotation = 0.2F, .obstruction = 0.3F, .squeeze = 1.33F},
+        imaging_iris{.blades = 6, .rotation = 0.2F, .roundness = 1.0F, .obstruction = 0.3F, .squeeze = 1.33F},
+        imaging_iris{.blades = 11, .rotation = 0.2F, .roundness = -0.5F, .squeeze = 1.0F},
+        imaging_iris{.blades = 10, .rotation = 0.9F, .squeeze = 1.0F, .skew = 0.03F, .play = 0.08F, .seed = 3U},
+        imaging_iris{.blades = 9, .rotation = -0.4F, .roundness = 0.7F, .squeeze = 1.33F, .skew = 0.03F, .play = 0.08F, .seed = 7U});
     const auto dispersion = GENERATE(0.0F, 1.0F);
     CAPTURE(iris.blades, iris.roundness, iris.seed, dispersion);
     @autoreleasepool {
         const test::metal::Operation_stage stage{129U, 97U};
-        const imaging_diffraction diffraction{.iris = iris, .radius = 0.003F, .scale = 1000.0F, .dispersion = dispersion, .gamut = rec709_gamut};
+        const imaging_diffraction diffraction{.iris = iris, .radius = 0.003F, .scale = 1000.0F, .dispersion = dispersion, .gamut = shading_rec709_gamut};
         const auto clear = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{1.0F, 1.0F, 1.0F, 1.0F}; });
         const auto alone = stage.picture(imaging_diffraction_plan, diffraction, imaging_diffraction_role_picture);
         const auto hung = stage.picture(imaging_diffraction_plan, diffraction, imaging_diffraction_role_picture, {{.role = imaging_diffraction_role_aperture, .object = clear}});

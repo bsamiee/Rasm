@@ -101,11 +101,11 @@ struct material_part {
     packed_float2 extent MEANING("Meters the maps cover");
     uint32_t material MEANING("Number of the material in the identity plane");
     material_part_flags flags;
-    metal_fiber fiber MEANING("How light crosses each strand, unused by triangles");
+    shading_surface_fiber fiber MEANING("How light crosses each strand, unused by triangles");
 };
 
 struct material_frame {
-    metal_packed_float3x3 axes MEANING("Meters in the scene for one unit along each axis of the shape");
+    packed_float3x3 axes MEANING("Meters in the scene for one unit along each axis of the shape");
     packed_float3 origin;
 
 #ifdef __METAL_VERSION__
@@ -173,10 +173,10 @@ struct material_path {
 };
 
 struct material_path_view {
-    metal_environment environment;
+    shading_light_environment environment;
     shading_camera_view view MEANING("Camera, whose lens holds the size of one picture");
     shading_camera_pose previous MEANING("Camera of the picture before, for motion");
-    metal_grid_origin corner MEANING("Texel of the target the picture starts at");
+    shading_kernel_origin corner MEANING("Texel of the target the picture starts at");
     uint32_t light_count;
     uint32_t centered;
     uint32_t frame;
@@ -192,9 +192,9 @@ struct material_path_view {
     uint32_t rounds MEANING("Dispatches the sample may take");
     uint32_t mask_count;
     uint32_t surfaces MEANING("1 to gather what the picture shows in place of its light, its color and its normal");
-    Lens_focus focus;
+    imaging_lens_focus focus;
     uint64_t formed MEANING("Bit of every row formed at the pixels of this picture, 0 to read all from the maps");
-    DEVICE_POINTER(light_mask) masks MEANING("Masks of the rig, which hide the surroundings behind them");
+    DEVICE_POINTER(shading_light_mask) masks MEANING("Masks of the rig, which hide the surroundings behind them");
 };
 
 static_assert(sizeof(material_part) == sizeof(material_texel) + 112U && alignof(material_part) == 16U && sizeof(material_shape_instance) == 120U && sizeof(material_triangles) == 64U);

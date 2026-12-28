@@ -12,11 +12,11 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constant uint sort_path [[function_constant(sort_constant_path)]];
+constant uint sort_path [[function_constant(imaging_sort_constant_path)]];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto taken_part(const metal_table_texture mask, const float2 share) -> bool { return metal::is_null_texture(mask) || coverage_read(mask, share) > 0.5F; }
+static inline auto taken_part(const shading_texture_table mask, const float2 share) -> bool { return metal::is_null_texture(mask) || coverage_read(mask, share) > 0.5F; }
 
 static inline auto sort_level(const sorting::Spans spans, const metal::texture2d<float, metal::access::read> scene, const uint2 pixel, const float moved) -> float {
     return spans.level(display_decoded(scene.read(pixel), spans.record.encoding), moved);
@@ -29,12 +29,12 @@ static inline auto sort_level(const sorting::Spans spans, const metal::texture2d
 [[kernel]] void imaging_sort_headings(metal::texture2d<float, metal::access::write> headings [[texture(0)]],
     metal::texture2d<float> motion [[texture(1)]],
     metal::texture2d<float, metal::access::read> previous [[texture(2)]],
-    constant motion_field& path [[buffer(0)]],
+    constant shading_motion_field& path [[buffer(0)]],
     constant imaging_sort_frame& frame [[buffer(1)]]) {
     const uint2 position = grid_position();
     const auto field = shading::Motion_reader::over(motion, path, float2(frame.width, frame.height));
     const float2 seen = 0.25F * fold(Steps<4U>(), float2(0.0F), [&](const uint tap, const float2 held) {
-        const shading::Motion there = field.velocity((float2(position) + 0.25F + 0.5F * float2(uint2(tap & 1U, tap >> 1U))) * float(sort_heading_cell));
+        const shading::Motion there = field.velocity((float2(position) + 0.25F + 0.5F * float2(uint2(tap & 1U, tap >> 1U))) * float(imaging_sort_heading_cell));
         const float2 way = metal::saturate(there.confidence) * safe_normalize(there.offset);
         return metal::dot(way, held) < 0.0F ? held - way : held + way;
     });
@@ -50,9 +50,9 @@ static inline auto sort_level(const sorting::Spans spans, const metal::texture2d
     metal::texture2d<float, metal::access::read> mask [[texture(2)]],
     metal::texture2d<float> previous [[texture(3)]],
     metal::texture2d<float> motion [[texture(4)]],
-    constant Spans_parameters& parameters [[buffer(0)]],
+    constant imaging_spans& parameters [[buffer(0)]],
     constant imaging_sort_frame& frame [[buffer(1)]],
-    constant motion_field& path [[buffer(2)]]) {
+    constant shading_motion_field& path [[buffer(2)]]) {
     const uint2 position = grid_position();
     const uint2 size = texture_extent(scene);
     const float2 extent(size);
@@ -83,7 +83,7 @@ static inline auto sort_level(const sorting::Spans spans, const metal::texture2d
     metal::texture2d<float, metal::access::read> levels [[texture(1)]],
     metal::texture2d<float, metal::access::read> scene [[texture(2)]],
     metal::texture2d<float, metal::access::read> mask [[texture(3)]],
-    constant Spans_parameters& parameters [[buffer(0)]],
+    constant imaging_spans& parameters [[buffer(0)]],
     constant imaging_sort_frame& frame [[buffer(1)]]) {
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(scene);
@@ -98,7 +98,7 @@ static inline auto sort_level(const sorting::Spans spans, const metal::texture2d
     };
     const float4 key = spans.key(metal::is_null_texture(levels) ? measured_there() : levels.read(pixel).xy);
     const bool starts = at.x > 0 && (own.y != lines.counted(at - int2(1, 0)).y || spans.starts(own));
-    keys.write(float4(key.x, key.y != float(span_place_outside) && starts ? float(span_place_start) : key.y, key.z, float(at.x)), position);
+    keys.write(float4(key.x, key.y != float(imaging_span_place_outside) && starts ? float(imaging_span_place_start) : key.y, key.z, float(at.x)), position);
 }
 
 // --- [MOVES]
@@ -109,7 +109,7 @@ static inline auto sort_level(const sorting::Spans spans, const metal::texture2d
     metal::texture2d<float, metal::access::read> found [[texture(3)]],
     metal::texture2d<float> headings [[texture(4)]],
     metal::texture2d<float, metal::access::read> shares [[texture(5)]],
-    constant Spans_parameters& parameters [[buffer(0)]],
+    constant imaging_spans& parameters [[buffer(0)]],
     constant imaging_sort_frame& frame [[buffer(1)]]) {
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(scene);
@@ -124,7 +124,7 @@ static inline auto sort_level(const sorting::Spans spans, const metal::texture2d
             return spans.order(level.x, level.y > 0.5F);
         };
         const auto heading = [&](const float2 place) {
-            const float2 way = headings.sample(edge_linear, place / float(sort_heading_cell)).xy;
+            const float2 way = headings.sample(edge_linear, place / float(imaging_sort_heading_cell)).xy;
             return shading::Motion{way, metal::length(way), 0.0F};
         };
         return spans.walked(center, ordered, heading);

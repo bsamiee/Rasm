@@ -1,5 +1,5 @@
 {
-    "metal_cluster_parameters": {
+    "effect_cluster": {
         "plummer": { "source": "Falloff 2 is a Plummer sphere. Core and edge estimated", "core": 0.2, "falloff": 2.0, "edge": 0.25, "knot_radius": 0.2 },
         "globular": { "source": "Estimated", "base": "plummer", "core": 0.08, "falloff": 1.1, "segregation": 0.15, "edge": 0.35 },
         "open": { "source": "Estimated", "base": "plummer", "core": 0.4, "falloff": 1.0, "edge": 0.5, "flattening": 0.4, "knots": 0.35, "knot_count": 4, "knot_radius": 0.22 },

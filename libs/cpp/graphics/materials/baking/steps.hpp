@@ -81,7 +81,7 @@ struct Recorder {
     // --- [PASSES]
 
     static auto pass(
-        scheduling::Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers, const Material_region& constants)
+        scheduling::Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers, const material_region& constants)
         -> scheduling::Pass;
 
     auto enqueue(const scheduling::Pass& pass) -> void;

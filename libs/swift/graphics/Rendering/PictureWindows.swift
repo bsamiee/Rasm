@@ -27,7 +27,7 @@ public struct PictureWindows: Equatable, Sendable {
         let shownStart: SIMD2<Int>
         let shownEnd: SIMD2<Int>
 
-        public var origin: metal_grid_origin { metal_grid_origin(start) }
+        public var origin: shading_kernel_origin { shading_kernel_origin(start) }
         public var size: SIMD2<Int> { end &- start }
         public var drawn: MTLRegion { MTLRegion(start, end) }
         public var shown: MTLRegion { MTLRegion(shownStart &- start, shownEnd &- start) }
@@ -44,7 +44,7 @@ public struct PictureWindows: Equatable, Sendable {
     private let step: SIMD2<Int>
     private let cell: SIMD2<Int>
 
-    public var whole: metal_grid_origin { metal_grid_origin(size) }
+    public var whole: shading_kernel_origin { shading_kernel_origin(size) }
 
     private init(over size: SIMD2<Int>, beside margin: SIMD2<Int>, step: Int, side: Int) {
         (self.size, self.margin, self.step) = (size, margin, SIMD2(repeating: step))
@@ -97,4 +97,4 @@ public struct PictureWindows: Equatable, Sendable {
 
 extension MTLRegion { fileprivate init(_ start: SIMD2<Int>, _ end: SIMD2<Int>) { self = MTLRegionMake2D(start.x, start.y, end.x - start.x, end.y - start.y) } }
 
-extension metal_grid_origin { package init(_ place: SIMD2<Int>) { self.init(x: UInt32(clamping: place.x), y: UInt32(clamping: place.y)) } }
+extension shading_kernel_origin { package init(_ place: SIMD2<Int>) { self.init(x: UInt32(clamping: place.x), y: UInt32(clamping: place.y)) } }

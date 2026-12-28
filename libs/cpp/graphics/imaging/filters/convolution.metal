@@ -11,11 +11,11 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constant uint tile_side [[function_constant(convolution_constant_side)]];
-constant uint correlation_joining [[function_constant(convolution_constant_joining)]];
-constant uint residual_denoised [[function_constant(residual_constant_denoised)]];
+constant uint tile_side [[function_constant(imaging_convolution_constant_side)]];
+constant uint correlation_joining [[function_constant(imaging_convolution_constant_joining)]];
+constant uint residual_denoised [[function_constant(imaging_residual_constant_denoised)]];
 constexpr metal::sampler linear_uv(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-constexpr constant uint tile_texels = uint(convolution_tile_bytes) / sizeof(float4);
+constexpr constant uint tile_texels = uint(imaging_convolution_tile_bytes) / sizeof(float4);
 
 namespace {
 
@@ -28,7 +28,7 @@ struct Laid {
 
     auto spreading(const float4 color) const -> float4 {
         const float4 held = present(color) ? color : float4(0.0F);
-        return record.lanes == convolution_lanes_all ? held : float4(bright_light(held.rgb, record.threshold * held.a, 0.0F), held.a);
+        return record.lanes == imaging_convolution_lanes_all ? held : float4(bright_light(held.rgb, record.threshold * held.a, 0.0F), held.a);
     }
 
     template <typename Picture>
@@ -37,7 +37,7 @@ struct Laid {
     }
 
     auto joined(const float4 center, const float4 spread) const -> float4 {
-        const bool light = record.lanes == convolution_lanes_light;
+        const bool light = record.lanes == imaging_convolution_lanes_light;
         const float4 landed = light ? metal::max(spread, 0.0F) : spread;
         const float4 color = metal::fma(record.share, landed, center - record.share * spreading(center));
         return light ? float4(center.a > 0.0F ? color.rgb : float3(0.0F), center.a) : color;
@@ -53,12 +53,12 @@ struct Line {
 
     template <typename Load>
     auto transformed(const float sense, const Load load) const -> Line {
-        return {side, local, Fourier_line{side, Worker{local.x, side / uint(convolution_lane_samples)}}(waves, sense, load)};
+        return {side, local, Fourier_line{side, Worker{local.x, side / uint(imaging_convolution_lane_samples)}}(waves, sense, load)};
     }
 
     template <typename Store>
     auto stored(const Store store) const -> void {
-        each_share<uint(convolution_line_samples)>(side, Worker{local.x, side / uint(convolution_lane_samples)}, [&](const uint at) { store(at, waves(at)); });
+        each_share<uint(imaging_convolution_line_samples)>(side, Worker{local.x, side / uint(imaging_convolution_lane_samples)}, [&](const uint at) { store(at, waves(at)); });
     }
 };
 
@@ -130,7 +130,7 @@ private:
     template <typename Sum, typename Landed>
     auto gathered(const Landed landed) const -> Sum {
         const uint2 extent(record.filter.width, record.filter.height);
-        return fold(Steps<uint(convolution_tap_limit)>(extent.x * extent.y), Sum(0.0F), [&](const uint index, const Sum held) {
+        return fold(Steps<uint(imaging_convolution_tap_limit)>(extent.x * extent.y), Sum(0.0F), [&](const uint index, const Sum held) {
             const uint2 tap(index % extent.x, index / extent.x);
             return held + landed(int2(tap) - int2(extent / 2U), tap);
         });
@@ -186,7 +186,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     const bool summed = correlation_joining == uint(imaging_correlation_joining_sum);
     const bool strongest = correlation_joining == uint(imaging_correlation_joining_strongest);
     const auto answered = [&](const auto read) {
-        const Answers all = fold(Steps<uint(convolution_tap_limit)>(window.count * taps), Answers{float4(0.0F), float3(0.0F)}, [&](const uint index, const Answers state) {
+        const Answers all = fold(Steps<uint(imaging_convolution_tap_limit)>(window.count * taps), Answers{float4(0.0F), float3(0.0F)}, [&](const uint index, const Answers state) {
             const uint tap = index % taps;
             const float4 sum = metal::fma(read(uint2(tap % width, tap / width)), float4(weights[index]), state.sum);
             const auto joined = [&] { return Answers{float4(0.0F), strongest ? metal::max(state.held, metal::abs(sum.rgb)) : metal::fma(sum.rgb, sum.rgb, state.held)}; };
@@ -194,7 +194,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
         });
         return summed ? window.gain * all.sum : float4(window.gain * (strongest ? all.held : metal::fast::sqrt(all.held)), 1.0F);
     };
-    const bool clamp = window.across == metal_wrap_mode_code_clamp && window.down == metal_wrap_mode_code_clamp;
+    const bool clamp = window.across == shading_texture_wrap_clamp && window.down == shading_texture_wrap_clamp;
     const auto seen = [&](const uint2 origin) {
         return [&, first = int2(origin) + int2(window.filter.left, window.filter.top)](
                    const uint2 tap) { return clamp ? clamped(input, first + int2(tap)) : texel(input, first + int2(tap), window.across, window.down); };
@@ -248,7 +248,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     const uint2 position = grid_position();
     const Laid laid{record};
     const int2 first = int2(position) + laid.middle();
-    const Landed landed = fold(Steps<uint(convolution_direct_taps)>(laid.record.width * laid.record.height), Landed{float4(0.0F), float4(0.0F)}, [&](const uint index, const Landed held) {
+    const Landed landed = fold(Steps<uint(imaging_convolution_direct_taps)>(laid.record.width * laid.record.height), Landed{float4(0.0F), float4(0.0F)}, [&](const uint index, const Landed held) {
         const uint2 tap(index % laid.record.width, index / laid.record.width);
         const float4 share = weighed(spread.read(tap).rgb);
         return Landed{metal::fma(share, laid.light(picture, first - int2(tap)), held.light), held.total + share};
@@ -261,7 +261,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     const uint2 group [[threadgroup_position_in_grid]],
     const uint2 size [[threads_per_threadgroup]],
     const uint2 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 scratch[2U * uint(convolution_line_samples)];
+    threadgroup float4 scratch[2U * uint(imaging_convolution_line_samples)];
     const uint line = record.first + grid_group(group, size).x * size.y + local.y;
     device float4* const held = lines + ulong(line) * tile_side;
     Line::of(scratch, tile_side, local).transformed(record.sense, [&](const uint at) { return held[at]; }).stored([&](const uint at, const float4 wave) { held[at] = wave; });
@@ -273,7 +273,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     const uint2 group [[threadgroup_position_in_grid]],
     const uint2 size [[threads_per_threadgroup]],
     const uint2 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 scratch[2U * uint(convolution_line_samples)];
+    threadgroup float4 scratch[2U * uint(imaging_convolution_line_samples)];
     const Tiles tiles{record, tile_side};
     const uint2 at = grid_group(group, size);
     const uint index = at.x / 2U;
@@ -290,7 +290,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
 
 [[kernel]] void imaging_convolution_total(device float4* const spectrum [[buffer(0)]], constant imaging_convolution_tiles& record [[buffer(1)]]) {
     const Tiles tiles{record, tile_side};
-    spectrum[tiles.spread_total()] = fold(Steps<uint(convolution_block_limit)>(record.blocks_across * record.blocks_down), float4(0.0F), [&](const uint index, const float4 sum) {
+    spectrum[tiles.spread_total()] = fold(Steps<uint(imaging_convolution_block_limit)>(record.blocks_across * record.blocks_down), float4(0.0F), [&](const uint index, const float4 sum) {
         return sum + float4(spectrum[tiles.line(index, 0U, 0U)].xz, spectrum[tiles.line(index, 1U, 0U)].xz);
     });
 }
@@ -302,7 +302,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     const uint2 group [[threadgroup_position_in_grid]],
     const uint2 size [[threads_per_threadgroup]],
     const uint2 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 scratch[2U * uint(convolution_line_samples)];
+    threadgroup float4 scratch[2U * uint(imaging_convolution_line_samples)];
     const Laid laid{stated};
     const Tiles tiles{record, tile_side};
     const uint2 at = grid_group(group, size);
@@ -328,7 +328,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     const uint2 group [[threadgroup_position_in_grid]],
     const uint2 size [[threads_per_threadgroup]],
     const uint2 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 scratch[2U * uint(convolution_line_samples)];
+    threadgroup float4 scratch[2U * uint(imaging_convolution_line_samples)];
     const Tiles tiles{record, tile_side};
     const uint2 at = grid_group(group, size);
     const uint column = at.x * size.y + local.y;
@@ -339,7 +339,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     const float4 total = spread[tiles.spread_total()];
     const float4 gain = safe_div(float4(1.0F), plane == 0U ? total.xxyy : total.zzww) / float(tile_side * tile_side);
     const auto product = [&](const uint row) {
-        return fold(Steps<uint(convolution_block_limit)>(record.blocks_across * record.blocks_down), float4(0.0F), [&](const uint index, const float4 sum) {
+        return fold(Steps<uint(imaging_convolution_block_limit)>(record.blocks_across * record.blocks_down), float4(0.0F), [&](const uint index, const float4 sum) {
             const uint2 block(index % record.blocks_across, index / record.blocks_across);
             return sum + complex_product(spectrum[tiles.line(tiles.place(past - block), plane, column) + row], gain * spread[tiles.line(index, plane, column) + row]);
         });
@@ -393,8 +393,8 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     const uint2 group [[threadgroup_position_in_grid]],
     const uint2 size [[threads_per_threadgroup]],
     const uint2 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 scratch[2U * uint(convolution_line_samples)];
-    threadgroup float2 warm[uint(convolution_line_samples)];
+    threadgroup float4 scratch[2U * uint(imaging_convolution_line_samples)];
+    threadgroup float2 warm[uint(imaging_convolution_line_samples)];
     const int side = int(tile_side);
     const int reach = int(output.get_width() / 2U);
     const int2 middle = int2(uint2(record.width, record.height) / 2U);
@@ -459,7 +459,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> spreads [[texture(1)]], constant imaging_deconvolution& record [[buffer(0)]]) {
     const uint2 area = grid_position();
     const uint2 extent(record.filter.width, record.filter.height);
-    const float3 total = fold(Steps<uint(convolution_tap_limit)>(extent.x * extent.y), float3(0.0F), [&](const uint index, const float3 held) {
+    const float3 total = fold(Steps<uint(imaging_convolution_tap_limit)>(extent.x * extent.y), float3(0.0F), [&](const uint index, const float3 held) {
         return held + spreads.read(area * extent + uint2(index % extent.x, index / extent.x)).rgb;
     });
     output.write(float4(total, 1.0F), area);

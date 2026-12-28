@@ -30,7 +30,7 @@ MEANING("Choices of a pipeline. One left out is false") typedef enum vector_ribb
     vector_ribbon_constant_inked MEANING("Lines are laid by their medium on the page, their arrowheads even. Without it all is even"),
     vector_ribbon_constant_moves
     MEANING("Lines are drawn as a picture of motion in place of color, without gathering or blending: the unit way each was drawn, right and down, then coverage times pressure. A "
-            "motion_field reads it with confident at 1, and its across and down say how many pixels a stroke pushes. The surer stroke stays on top"),
+            "shading_motion_field reads it with confident at 1, and its across and down say how many pixels a stroke pushes. The surer stroke stays on top"),
     vector_ribbon_constant_sketched MEANING("Lines are drawn by hand, as their vector_sketch says")
 } vector_ribbon_constant;
 
@@ -69,7 +69,7 @@ typedef struct SUBJECT(variation) vector_sketch {
 } vector_sketch;
 
 typedef struct vector_ribbon_view {
-    metal_packed_float4x4 transform MEANING("Space of the joints to clip space");
+    packed_float4x4 transform MEANING("Space of the joints to clip space");
     packed_float2 extent MEANING("Pixels of the target");
     float scale MEANING("Pixels a unit of the joints takes where the clip distance is 1");
     float nearest MEANING("Least clip distance drawn. A line that passes the eye is cut there");

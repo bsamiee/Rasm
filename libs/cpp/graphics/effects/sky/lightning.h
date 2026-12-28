@@ -112,7 +112,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_lightning_role :
 size_t effect_lightning_write(const effect_lightning* _Nonnull lightning, void* _Nullable block, size_t size);
 
 [[gnu::nothrow]] MEANING("Tubes that light a scene as the bolt does now, in as few or many as fit: the channel in even lengths, then its largest forks. Gives how many it wrote") size_t
-effect_lightning_lamps_read(const effect_lightning* _Nonnull lightning, metal_light* _Nullable lamps, size_t capacity);
+effect_lightning_lamps_read(const effect_lightning* _Nonnull lightning, shading_light* _Nullable lamps, size_t capacity);
 
 [[gnu::nothrow]] size_t effect_lightning_plan(
     const effect_lightning* _Nonnull lightning, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

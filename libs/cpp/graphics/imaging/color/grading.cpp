@@ -37,7 +37,7 @@ struct Knot {
 struct Curve {
     std::array<packed_float4, imaging_tone_table_width> texels{};
 
-    auto forward() const -> bool { return static_cast<Zone_curve_code>(texels[0].w) == zone_curve_code_forward; }
+    auto forward() const -> bool { return static_cast<imaging_zone_curve>(texels[0].w) == imaging_zone_curve_forward; }
 
     auto knots() const -> std::span<const packed_float4> { return std::span{texels}.subspan(1UZ, static_cast<std::size_t>(texels[0].x)); }
 };
@@ -50,8 +50,8 @@ struct Zone {
 
 constexpr auto least = 0.01F;
 
-constexpr auto span_of(const Grading_style_code style) -> Span {
-    return style == grading_style_code_linear ? Span{.bottom = -5.5F, .pivot = 0.0F, .steepest = 6.5F, .top = 7.5F} : Span{.bottom = 0.0F, .pivot = 0.4F, .steepest = 1.0F, .top = 1.0F};
+constexpr auto span_of(const imaging_grading_style style) -> Span {
+    return style == imaging_grading_style_linear ? Span{.bottom = -5.5F, .pivot = 0.0F, .steepest = 6.5F, .top = 7.5F} : Span{.bottom = 0.0F, .pivot = 0.4F, .steepest = 1.0F, .top = 1.0F};
 }
 
 constexpr auto slope_of(const float value) -> float { return std::max(std::min(value, 2.0F - value), least); }
@@ -59,9 +59,9 @@ constexpr auto slope_of(const float value) -> float { return std::max(std::min(v
 // --- [CURVES]
 
 template <std::size_t Count>
-auto curved(const Zone_curve_code mode, std::array<Knot, Count> knots, const float anchor = 0.0F, const float gain = 1.0F, const packed_float4 tail = {}) -> Curve {
+auto curved(const imaging_zone_curve mode, std::array<Knot, Count> knots, const float anchor = 0.0F, const float gain = 1.0F, const packed_float4 tail = {}) -> Curve {
     static_assert(Count + 2UZ <= imaging_tone_table_width);
-    const bool forward = mode == zone_curve_code_forward;
+    const bool forward = mode == imaging_zone_curve_forward;
     std::partial_sum(knots.begin(), knots.end(), knots.begin(), [](const Knot before, const Knot next) {
         return Knot{.x = next.x, .slope = next.slope, .y = before.y + (0.5F * (before.slope + next.slope) * (next.x - before.x))};
     });
@@ -70,7 +70,7 @@ auto curved(const Zone_curve_code mode, std::array<Knot, Count> knots, const flo
     return curve;
 }
 
-auto eased(const Zone_curve_code mode, const float low, const float high, const float low_slope, const float high_slope) -> Curve {
+auto eased(const imaging_zone_curve mode, const float low, const float high, const float low_slope, const float high_slope) -> Curve {
     return curved(mode, std::array{Knot{low, low_slope, low}, Knot{std::midpoint(low, high), 2.0F - (0.5F * (low_slope + high_slope))}, Knot{high, high_slope}});
 }
 
@@ -100,12 +100,12 @@ auto zoned(const imaging_tone_zone& zone, const Make make) -> Zone {
 
 auto shadows_of(const imaging_tone_zone& zone) -> Zone {
     return zoned(
-        zone, [&](const float value) { return eased(value < 1.0F ? zone_curve_code_forward : zone_curve_code_inverse, zone.width, std::max(zone.start, zone.width + least), slope_of(value), 1.0F); });
+        zone, [&](const float value) { return eased(value < 1.0F ? imaging_zone_curve_forward : imaging_zone_curve_inverse, zone.width, std::max(zone.start, zone.width + least), slope_of(value), 1.0F); });
 }
 
 auto highlights_of(const imaging_tone_zone& zone) -> Zone {
     return zoned(
-        zone, [&](const float value) { return eased(value > 1.0F ? zone_curve_code_forward : zone_curve_code_inverse, std::min(zone.start, zone.width - least), zone.width, 1.0F, slope_of(value)); });
+        zone, [&](const float value) { return eased(value > 1.0F ? imaging_zone_curve_forward : imaging_zone_curve_inverse, std::min(zone.start, zone.width - least), zone.width, 1.0F, slope_of(value)); });
 }
 
 auto midtones_of(const imaging_tone_zone& zone, const Span span) -> Zone {
@@ -114,7 +114,7 @@ auto midtones_of(const imaging_tone_zone& zone, const Span span) -> Zone {
     const float balance = (center - (0.25F * width) - span.bottom) / (span.top - center - (0.25F * width));
     return zoned(zone, [&](const float value) {
         const float lean = 0.9F * (std::clamp(value, least, 2.0F - least) - 1.0F);
-        return curved(zone_curve_code_forward,
+        return curved(imaging_zone_curve_forward,
             std::array{
                 Knot{span.bottom, 1.0F, span.bottom},
                 Knot{center - (0.5F * width), 1.0F + (0.4F * lean * std::min(1.0F, 1.0F / balance))},
@@ -136,7 +136,7 @@ auto whites_of(const imaging_tone_zone& zone, const Curve& highlights) -> Zone {
         const float quadratic = 0.5F * (1.0F - slope) / (slope * (least + ((1.0F - least) * slope)) * (high - low));
         const float linear = (1.0F / slope) - (2.0F * quadratic * high);
         const packed_float4 tail{high, quadratic, linear, ((high - low) / gain) + low - (high * (linear + (quadratic * high)))};
-        return value < 1.0F ? curved(zone_curve_code_forward, knots) : curved(zone_curve_code_tailed, knots, low, gain, tail);
+        return value < 1.0F ? curved(imaging_zone_curve_forward, knots) : curved(imaging_zone_curve_tailed, knots, low, gain, tail);
     });
 }
 
@@ -146,7 +146,7 @@ auto blacks_of(const imaging_tone_zone& zone, const Curve& shadows) -> Zone {
     return zoned(zone, [&](const float value) {
         const float slope = slope_of(value);
         const float gain = 0.5F * (1.0F + slope);
-        return curved(value > 1.0F ? zone_curve_code_forward : zone_curve_code_inverse, std::array{Knot{low, slope, high - (gain * (high - low))}, Knot{high, 1.0F}}, high, gain);
+        return curved(value > 1.0F ? imaging_zone_curve_forward : imaging_zone_curve_inverse, std::array{Knot{low, slope, high - (gain * (high - low))}, Knot{high, 1.0F}}, high, gain);
     });
 }
 
@@ -158,7 +158,7 @@ auto contrast_of(const float value, const Span span) -> Zone {
     const float below = span.pivot - span.bottom;
     const float above = span.steepest - span.pivot;
     return zoned({.red = 1.0F, .green = 1.0F, .blue = 1.0F, .master = value, .start = 0.0F, .width = 0.0F}, [&](const float) {
-        return curved(zone_curve_code_forward,
+        return curved(imaging_zone_curve_forward,
             std::array{
                 Knot{span.pivot - (below * far), end, span.pivot - (below * (1.0F - (end * (1.0F - far))))},
                 Knot{span.pivot - (below * near), steep},
@@ -178,7 +178,7 @@ auto zones_of(const imaging_tone_zones& zones, const Span span) -> std::array<Zo
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_tone_zones_table(const imaging_tone_zones zones, const Grading_style_code style, packed_float4* const texels) noexcept -> std::uint32_t {
+extern "C" auto imaging_tone_zones_table(const imaging_tone_zones zones, const imaging_grading_style style, packed_float4* const texels) noexcept -> std::uint32_t {
     const auto stated = zones_of(zones, span_of(style));
     const auto acts = [](const Zone& zone) { return std::ranges::any_of(zone.lanes, [](const Curve& curve) { return !curve.knots().empty(); }); };
     const auto rows =

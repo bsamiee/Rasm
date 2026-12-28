@@ -18,7 +18,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constant bool charging [[function_constant(scan_constant_charging)]];
+constant bool charging [[function_constant(imaging_scan_constant_charging)]];
 
 namespace {
 
@@ -73,8 +73,8 @@ static inline auto softened(const metal::texture2d<float, metal::access::sample>
     return blurs::softened(blurs::Overlapping_levels{picture, extent}, uv * extent, float3(variance, variance, 0.0F), reads, imaging_blur_edge_clamp);
 }
 
-static inline auto settled_debris(const Scan_debris debris, const float2 point, const float texel, const uint field) -> float {
-    const auto settled = [&](const Scattered_marks marks, const uint stream) { return scattered(marks, point, texel, branch(field, stream)).covered; };
+static inline auto settled_debris(const imaging_scan_debris debris, const float2 point, const float texel, const uint field) -> float {
+    const auto settled = [&](const imaging_scattered_marks marks, const uint stream) { return scattered(marks, point, texel, branch(field, stream)).covered; };
     return metal::max3(settled(debris.dust, 9U), settled(debris.hairs, 10U), settled(debris.flakes, 17U));
 }
 
@@ -84,9 +84,9 @@ static inline auto page_picture(const metal::texture2d<float, metal::access::sam
     return metal::all(past < 4.0F * width) ? softened(picture, uv, deviation) * (normal_survival(past.x / width) * normal_survival(past.y / width)) : float4(0.0F);
 }
 
-static inline auto machine_field(const metal_seed_parameters seed) -> uint { return seeded(with<&metal_seed_parameters::draw, &metal_seed_parameters::stream>(seed, 0U, 0U)); }
+static inline auto machine_field(const shading_random_seed seed) -> uint { return seeded(with<&shading_random_seed::draw, &shading_random_seed::stream>(seed, 0U, 0U)); }
 
-static inline auto glass_field(const metal_seed_parameters seed) -> uint { return seeded(with<&metal_seed_parameters::draw>(seed, 0U)); }
+static inline auto glass_field(const shading_random_seed seed) -> uint { return seeded(with<&shading_random_seed::draw>(seed, 0U)); }
 
 }
 
@@ -94,10 +94,10 @@ static inline auto glass_field(const metal_seed_parameters seed) -> uint { retur
 
 // --- [SCANNER]
 
-[[kernel]] void imaging_scan(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_scan")]] [[kernel]] void scan(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> sheet [[texture(1)]],
     metal::texture2d<float, metal::access::sample> relief [[texture(2)]],
-    const device Imaging_scan& scan [[buffer(0)]]) {
+    const device imaging_scan& scan [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float texel = scan.texel_size / scan.enlargement;
     const float2 point = pixel_offset(position, float2(texture_extent(output))) * texel;
@@ -107,9 +107,9 @@ static inline auto glass_field(const metal_seed_parameters seed) -> uint { retur
     const float4 stray = normal_draws(int4(0), branch(field, 0U));
     const float2 beside = point - float2(scan.shift) - scan.shift_spread * stray.xy;
     const auto keyed = [&](const float row) {
-        const device Scan_key* const keys = reinterpret_cast<const device Scan_key*>(&scan + 1);
+        const device imaging_scan_key* const keys = reinterpret_cast<const device imaging_scan_key*>(&scan + 1);
         const auto posed = [&](const uint index) { return float4(float2(keys[index].slip), keys[index].turn, keys[index].travel); };
-        return fold(Steps<scan_key_limit>(scan.key_count), float3(0.0F), [&](const uint index, const float3 held) {
+        return fold(Steps<imaging_scan_key_limit>(scan.key_count), float3(0.0F), [&](const uint index, const float3 held) {
             const float4 next = posed(index);
             const float4 last = posed(metal::max(index, 1U) - 1U);
             return index == 0U || row >= last.w ? metal::mix(last.xyz, next.xyz, metal::smoothstep(0.0F, 1.0F, safe_div(row - last.w, next.w - last.w))) : held;
@@ -163,7 +163,7 @@ static inline auto glass_field(const metal_seed_parameters seed) -> uint { retur
     const float gain = metal::exp(scan.streaks * line(point.x, scan.streak_width, 1U) + scan.banding * line(point.y, scan.drag_length, 5U));
     const float dirt = settled_debris(scan.debris, point, texel, glass);
     const auto smeared = [&] {
-        const Film_variation wipes = scan.wipes;
+        const imaging_film_variation wipes = scan.wipes;
         const float2 arc = 0.25F * wipes.length * swell(point, float2(wipes.length), 0.0F, branch(glass, 14U)).slope * wipes.length;
         const float patch = metal::saturate(swell(point, float2(0.5F * wipes.length), 0.0F, branch(glass, 16U)).value);
         return wipes.amount * patch * metal::max(0.0F, varied(wipes, point + arc, texel, branch(glass, 15U)));
@@ -176,19 +176,19 @@ static inline auto glass_field(const metal_seed_parameters seed) -> uint { retur
 
 // --- [PHOTOGRAPH]
 
-[[kernel]] void imaging_page_photograph(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_page_photograph")]] [[kernel]] void page_photograph(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> sheet [[texture(1)]],
     metal::texture2d<float, metal::access::sample> relief [[texture(2)]],
     metal::texture2d<float, metal::access::sample> specular [[texture(3)]],
     metal::texture2d<float, metal::access::sample> transmission [[texture(4)]],
     metal::texture2d<float, metal::access::read> highest [[texture(5)]],
-    constant Imaging_page_photograph& photograph [[buffer(0)]]) {
+    constant imaging_page_photograph& photograph [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float2 spot = shading::sample_position(position);
     const Open_page page{photograph.spine * float2(photograph.size).x, photograph.rise, metal::max(photograph.reach, FLT_EPSILON)};
-    const Sheet_light light = photograph.light;
-    const Page_shadow shade = photograph.shadow;
-    const Lens glass{photograph.projection, photograph.focus, {}, {}, {}, 0.0F, {}};
+    const imaging_sheet_light light = photograph.light;
+    const imaging_page_shadow shade = photograph.shadow;
+    const imaging_lens glass{photograph.projection, photograph.focus, {}, {}, {}, 0.0F, {}};
 
     constexpr float3 downward(1.0F, -1.0F, 1.0F);
     const float2 lean = metal::sin(photograph.tilt) * bearing(photograph.turn);
@@ -225,7 +225,7 @@ static inline auto glass_field(const metal_seed_parameters seed) -> uint { retur
     const float2 swept = safe_normalize(float2(metal::dot(ray, across), ray.y));
     const float pixel = parallel ? float2(glass.projection.size).y / float(glass.projection.height) : traveled * angle;
     const float depth = traveled * view_depth(glass.projection, sight.direction);
-    const float blur = 0.5F * lens_spread(glass.focus) * metal::abs(glass.sharp(spot) - 1.0F / depth) * float(glass.projection.height);
+    const float blur = 0.5F * imaging_lens_spread(glass.focus) * metal::abs(glass.sharp(spot) - 1.0F / depth) * float(glass.projection.height);
     const float width = pixel * metal::length(float2(pixel_deviation, blur));
     const float2 finest = float2(texture_extent(sheet)) / size;
     const float base = metal::max(finest.x, finest.y);
@@ -270,8 +270,8 @@ static inline auto glass_field(const metal_seed_parameters seed) -> uint { retur
 
 [[kernel]] void imaging_copy_toner(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> charge [[texture(1)]],
-    constant Photocopier& copier [[buffer(0)]],
-    constant Imaging_scan& scan [[buffer(1)]]) {
+    constant imaging_photocopier& copier [[buffer(0)]],
+    constant imaging_scan& scan [[buffer(1)]]) {
     const uint2 position = grid_position();
     const float2 extent = float2(texture_extent(charge));
     const float texel = scan.texel_size;
@@ -284,13 +284,13 @@ static inline auto glass_field(const metal_seed_parameters seed) -> uint { retur
     const float wide = copier.starvation > 0.0F ? spread(copier.starvation_reach) : 0.0F;
     const float held = near * (1.0F - copier.starvation * wide);
     const float clumps = gradient_noise(branch(field, 1U))(point / copier.grain_size, texel / copier.grain_size).value;
-    const Film_variation fading = copier.fading;
+    const imaging_film_variation fading = copier.fading;
     const float supplied = copier.supply + fading.amount * varied(fading, point, texel, branch(field, 2U));
     const float toner = metal::saturate(0.5F + copier.contrast * (held * supplied - copier.exposure + copier.grain * clumps * metal::smoothstep(0.0F, copier.exposure, near)));
 
     const float stray = scattered(copier.stray, point, texel, branch(field, 3U)).covered;
     const auto thrown = [&] {
-        const Scattered_marks thick = with<&Scattered_marks::spacing>(copier.stray, 0.5F * copier.stray.spacing);
+        const imaging_scattered_marks thick = with<&imaging_scattered_marks::spacing>(copier.stray, 0.5F * copier.stray.spacing);
         return scattered(thick, point, texel, branch(field, 4U)).covered * metal::smoothstep(0.04F, 0.2F, spread(copier.stray_reach));
     };
     const float gathered = copier.stray.spacing > 0.0F && copier.stray_reach > 0.0F ? thrown() : 0.0F;

@@ -8,7 +8,7 @@ public import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct MaterialTile: Equatable, Sendable {
-    public let surface: metal_surface_properties
+    public let surface: shading_surface_properties
     public let bytes: Data
     public let extent: SIMD2<Float>
 
@@ -34,7 +34,7 @@ private struct TileCells {
 
     static var rowMask: UInt64 {
         let hidden: [material_property] = highlights.flatMap { held in [held.variance, held.covariance] } + [.slope]
-        let rows: [Int] = Array(0..<(metal_surface_tile_slope / 4)) + hidden.map { property in Int(property.rawValue) / 4 }
+        let rows: [Int] = Array(0..<(shading_surface_tile_slope / 4)) + hidden.map { property in Int(property.rawValue) / 4 }
         return rows.reduce(into: UInt64(0)) { mask, row in mask |= UInt64(1) << UInt64(row) }
     }
 
@@ -46,7 +46,7 @@ private struct TileCells {
 
     func lanes(scaling lengths: Set<Int>, by scale: Float) -> [[Float]] {
         let resolved = Dictionary(uniqueKeysWithValues: Self.highlights.flatMap(resolved))
-        let own = (0..<metal_surface_tile_slope).map { lane in (resolved[lane] ?? values(lane)).map { value in lengths.contains(lane) ? value * scale : value } }
+        let own = (0..<shading_surface_tile_slope).map { lane in (resolved[lane] ?? values(lane)).map { value in lengths.contains(lane) ? value * scale : value } }
         return own + [values(place(.slope)), values(place(.slope) + 1)]
     }
 
@@ -80,9 +80,9 @@ extension MaterialProgram {
         let measured = library.channels.values.filter { channel in channel.unit == parameter_unit_meter }
         let lengths = Set(measured.flatMap { channel -> [Int] in (0..<channel.lanes).map { lane in Int(channel.property.rawValue) + lane } })
         let lanes = TileCells(maps).lanes(scaling: lengths, by: points)
-        let (own, across, down) = (lanes.prefix(metal_surface_tile_slope), lanes[metal_surface_tile_slope], lanes[metal_surface_tile_slope + 1])
+        let (own, across, down) = (lanes.prefix(shading_surface_tile_slope), lanes[shading_surface_tile_slope], lanes[shading_surface_tile_slope + 1])
         let varying = lanes.enumerated().filter { place, values -> Bool in
-            let usual: Float = place < metal_surface_tile_slope ? values[0] : 0
+            let usual: Float = place < shading_surface_tile_slope ? values[0] : 0
             return values.contains { value in value != usual }
         }
         let farthest: [Float] = own.map { values in values.max { one, other in abs(one) < abs(other) } ?? 0 }
@@ -91,13 +91,13 @@ extension MaterialProgram {
             return max(most, (slope * slope).sum())
         }
         let extent = maps.extent * points
-        let tile = metal_surface_tile(origin: .init(), extent: packed_float2(x: extent.x, y: extent.y), columns: UInt32(side), rows: UInt32(side), lanes: UInt32(varying.count), steepest: steepest.squareRoot())
+        let tile = shading_surface_tile(origin: .init(), extent: packed_float2(x: extent.x, y: extent.y), columns: UInt32(side), rows: UInt32(side), lanes: UInt32(varying.count), steepest: steepest.squareRoot())
         return MaterialTile(
-            surface: farthest.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: metal_surface_properties.self) },
+            surface: farthest.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_surface_properties.self) },
             bytes: varying.isEmpty ? Data() : Self.bytes(of: tile, holding: varying.map { place, values in (UInt32(place), values) }), extent: extent)
     }
 
-    private static func bytes(of tile: metal_surface_tile, holding lanes: [(place: UInt32, values: [Float])]) -> Data {
+    private static func bytes(of tile: shading_surface_tile, holding lanes: [(place: UInt32, values: [Float])]) -> Data {
         let (cells, count) = (Int(tile.columns * tile.rows), lanes.count)
         let held = unsafe [Float16](unsafeUninitializedCapacity: cells * count) { held, filled in
             lanes.enumerated().forEach { index, lane in (0..<cells).forEach { cell in unsafe held[cell * count + index] = Float16(lane.values[min(cell, lane.values.count - 1)]) } }

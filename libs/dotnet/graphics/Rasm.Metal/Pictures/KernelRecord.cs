@@ -75,7 +75,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
 
     internal static KernelRecord Of<T>(T record) where T : unmanaged => new(Shaders, PixelKernel.Named(typeof(T)), BoundRecord.Of<T>(record));
 
-    internal static KernelRecord Of<T>(Func<Func<KernelResource, metal_table_texture>, T> record) where T : unmanaged
+    internal static KernelRecord Of<T>(Func<Func<KernelResource, shading_texture_table>, T> record) where T : unmanaged
         => new(Shaders, PixelKernel.Named(typeof(T)), BoundRecord.Of<T>(bind => record(source => bind(source))));
 
     internal static KernelRecord Of(PixelKernel kernel) => new(kernel.Library == typeof(PixelKernel).Assembly ? Shaders : kernel.Library, kernel.Entry, kernel.Record) { Constants = kernel.Constants };
@@ -83,7 +83,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
     internal static KernelBuffer Rows<T>(params ReadOnlySpan<T> rows) where T : unmanaged => new BoundRecord(MemoryMarshal.AsBytes(rows).ToArray(), []);
 
     [Description("Works over a shape, whose header stands in the record and whose steps stand behind it")]
-    internal static Fin<KernelRecord> Shaped(DistanceField field, Matrix3x2 frame, Func<metal_field_program_parameters, KernelRecord> record)
+    internal static Fin<KernelRecord> Shaped(DistanceField field, Matrix3x2 frame, Func<field_program, KernelRecord> record)
         => Plain(field, frame).Map(shape => (Head: record(shape.Header), Steps: Walked(shape))).Map(static drawn => drawn.Head with { Record = drawn.Head.Record.Followed(drawn.Steps) });
 
     [Description("Steps of a shape for a kernel that binds no picture of distances")]
@@ -212,7 +212,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
     }
 
     private Fin<Unit> Issued(
-        CommandStream stream, WorkKey work, IMTLComputePipelineState pipeline, Seq<(metal_grid_origin Origin, MTLSize Grid, MTLSize Group, bool Grouped)> pieces,
+        CommandStream stream, WorkKey work, IMTLComputePipelineState pipeline, Seq<(shading_kernel_origin Origin, MTLSize Grid, MTLSize Group, bool Grouped)> pieces,
         Seq<(nuint Slot, IMTLTexture Held)> textures, Seq<IMTLTexture> handles, (IMTLResource Resource, bool Written)[] touched, Seq<Action<ArgumentSlots>> arguments) {
         using NSAutoreleasePool pool = new();
         return pieces.FoldM(unit, (_, piece) => stream.Dispatching(work, Threads(piece.Grid) * (piece.Grouped ? Threads(piece.Group) : 1d), touched).Map(pass => {
@@ -220,7 +220,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
             pass.SetComputePipelineState(pipeline);
             ArgumentSlots slots = ArgumentSlots.Of(pass);
             arguments.Iter(argument => argument(slots));
-            slots.Inline([piece.Origin.x, piece.Origin.y, 0u], ShadingTypes.grid_origin_slot);
+            slots.Inline([piece.Origin.x, piece.Origin.y, 0u], ShadingTypes.shading_grid_origin_slot);
             ignore(GroupBytes > 0 ? fun(() => pass.SetThreadgroupMemoryLength((nuint)((GroupBytes + 15) / 16 * 16), 0))() : unit);
             textures.Iter(bound => pass.SetTexture(bound.Held, bound.Slot));
             handles.Iter(resource => pass.UseResource(resource, MTLResourceUsage.Read));
@@ -238,7 +238,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
             held.Integer((ulong)(16 * image.Width / images[0].Width)).Integer((ulong)(16 * image.Height / images[0].Height))).GetCurrentHashAsUInt128());
     }
 
-    private Fin<Seq<(metal_grid_origin Origin, MTLSize Grid, MTLSize Group, bool Grouped)>> Pieces(CommandStream stream, ComputeProgram program, WorkKey work, MTLRegion coverage) {
+    private Fin<Seq<(shading_kernel_origin Origin, MTLSize Grid, MTLSize Group, bool Grouped)>> Pieces(CommandStream stream, ComputeProgram program, WorkKey work, MTLRegion coverage) {
         MTLSize size = coverage.Size;
         MTLSize one = new(1, 1, 1);
         bool collective = Grid.Exists(static stated => stated.Grouped);
@@ -250,13 +250,13 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
         MTLSize scale = grouped ? threadgroup : one;
         double threads = (double)grid.Depth * (grouped ? Threads(threadgroup) : 1d);
         return size is not { Width: > 0, Height: > 0, Depth: > 0 }
-            ? Seq<(metal_grid_origin, MTLSize, MTLSize, bool)>()
+            ? Seq<(shading_kernel_origin, MTLSize, MTLSize, bool)>()
             : from origin in Fault.Unless(coverage.Origin.Z is 0 && (program.ReadsOrigin || (coverage.Origin.X, coverage.Origin.Y) == (0, 0)), MetalReason.Unsupported, (Name, coverage.Origin))
               from regions in program.ReadsOrigin
                   ? Fin.Succ(stream.Regions(work, (nuint)grid.Width, (nuint)grid.Height, grouped ? one : threadgroup, threads))
                   : stream.Fits(work, (double)grid.Width * grid.Height * threads).Map(_ => Seq(MTLRegion.Create2D(0, 0, grid.Width, grid.Height)))
               select regions.Map(region => (
-                  Origin: new metal_grid_origin {
+                  Origin: new shading_kernel_origin {
                       x = (uint)(coverage.Origin.X + region.Origin.X * scale.Width), y = (uint)(coverage.Origin.Y + region.Origin.Y * scale.Height),
                   },
                   Grid: new MTLSize(region.Size.Width, region.Size.Height, grid.Depth), Group: threadgroup, Grouped: grouped));

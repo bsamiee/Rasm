@@ -8,70 +8,70 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) Blending_mode_code : uint32_t {
-    blending_mode_code_normal,
-    blending_mode_code_multiply,
-    blending_mode_code_screen,
-    blending_mode_code_overlay,
-    blending_mode_code_darken,
-    blending_mode_code_lighten,
-    blending_mode_code_color_dodge,
-    blending_mode_code_color_burn,
-    blending_mode_code_hard_light,
-    blending_mode_code_soft_light,
-    blending_mode_code_difference,
-    blending_mode_code_exclusion,
-    blending_mode_code_hue,
-    blending_mode_code_saturation,
-    blending_mode_code_color,
-    blending_mode_code_luminosity,
-    blending_mode_code_add,
-    blending_mode_code_subtract,
-    blending_mode_code_divide,
-    blending_mode_code_linear_light,
-    blending_mode_code_dissolve,
-    blending_mode_code_linear_burn,
-    blending_mode_code_darker_color,
-    blending_mode_code_lighter_color,
-    blending_mode_code_vivid_light,
-    blending_mode_code_pin_light,
-    blending_mode_code_hard_mix
-} Blending_mode_code;
+typedef enum __attribute__((enum_extensibility(closed))) shading_blend_mode : uint32_t {
+    shading_blend_mode_normal,
+    shading_blend_mode_multiply,
+    shading_blend_mode_screen,
+    shading_blend_mode_overlay,
+    shading_blend_mode_darken,
+    shading_blend_mode_lighten,
+    shading_blend_mode_color_dodge,
+    shading_blend_mode_color_burn,
+    shading_blend_mode_hard_light,
+    shading_blend_mode_soft_light,
+    shading_blend_mode_difference,
+    shading_blend_mode_exclusion,
+    shading_blend_mode_hue,
+    shading_blend_mode_saturation,
+    shading_blend_mode_color,
+    shading_blend_mode_luminosity,
+    shading_blend_mode_add,
+    shading_blend_mode_subtract,
+    shading_blend_mode_divide,
+    shading_blend_mode_linear_light,
+    shading_blend_mode_dissolve,
+    shading_blend_mode_linear_burn,
+    shading_blend_mode_darker_color,
+    shading_blend_mode_lighter_color,
+    shading_blend_mode_vivid_light,
+    shading_blend_mode_pin_light,
+    shading_blend_mode_hard_mix
+} shading_blend_mode;
 
-typedef enum __attribute__((enum_extensibility(closed))) Blending_space_code : uint32_t {
-    blending_space_code_scene_linear,
-    blending_space_code_logarithmic,
-    blending_space_code_display,
-    blending_space_code_signal
-} Blending_space_code;
+typedef enum __attribute__((enum_extensibility(closed))) shading_blend_space : uint32_t {
+    shading_blend_space_scene_linear,
+    shading_blend_space_logarithmic,
+    shading_blend_space_display,
+    shading_blend_space_signal
+} shading_blend_space;
 
-typedef enum __attribute__((enum_extensibility(closed))) Pixel_alpha_composition_mode_code : uint32_t {
-    pixel_alpha_composition_mode_code_src_over,
-    pixel_alpha_composition_mode_code_src,
-    pixel_alpha_composition_mode_code_src_atop,
-    pixel_alpha_composition_mode_code_src_in,
-    pixel_alpha_composition_mode_code_src_out,
-    pixel_alpha_composition_mode_code_dest,
-    pixel_alpha_composition_mode_code_dest_atop,
-    pixel_alpha_composition_mode_code_dest_over,
-    pixel_alpha_composition_mode_code_dest_in,
-    pixel_alpha_composition_mode_code_dest_out,
-    pixel_alpha_composition_mode_code_clear,
-    pixel_alpha_composition_mode_code_xor,
-    pixel_alpha_composition_mode_code_plus,
-    pixel_alpha_composition_mode_code_light
-} Pixel_alpha_composition_mode_code;
+typedef enum __attribute__((enum_extensibility(closed))) shading_blend_operator : uint32_t {
+    shading_blend_operator_src_over,
+    shading_blend_operator_src,
+    shading_blend_operator_src_atop,
+    shading_blend_operator_src_in,
+    shading_blend_operator_src_out,
+    shading_blend_operator_dest,
+    shading_blend_operator_dest_atop,
+    shading_blend_operator_dest_over,
+    shading_blend_operator_dest_in,
+    shading_blend_operator_dest_out,
+    shading_blend_operator_clear,
+    shading_blend_operator_xor,
+    shading_blend_operator_plus,
+    shading_blend_operator_light
+} shading_blend_operator;
 
-typedef struct Blending_parameters {
-    Blending_mode_code mode;
-    Blending_space_code space;
+typedef struct shading_blend_settings {
+    shading_blend_mode mode;
+    shading_blend_space space;
     float white;
     float grey;
     float latitude;
     packed_float3 luminance;
-} Blending_parameters;
+} shading_blend_settings;
 
-static_assert(sizeof(Blending_parameters) == 32U && alignof(Blending_parameters) == 4U);
+static_assert(sizeof(shading_blend_settings) == 32U && alignof(shading_blend_settings) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -213,93 +213,93 @@ static inline auto lit_over(const float4 base, const float3 light) -> float4 { r
 // --- [MODES]
 
 template <typename Laws>
-[[gnu::always_inline]] static inline auto blend(const Blending_mode_code mode, const Laws laws, const float3 backdrop, const float3 source) -> float3 {
+[[gnu::always_inline]] static inline auto blend(const shading_blend_mode mode, const Laws laws, const float3 backdrop, const float3 source) -> float3 {
     switch (mode) {
-    case blending_mode_code_normal:
-    case blending_mode_code_dissolve:
+    case shading_blend_mode_normal:
+    case shading_blend_mode_dissolve:
         return source;
-    case blending_mode_code_multiply:
+    case shading_blend_mode_multiply:
         return backdrop * source;
-    case blending_mode_code_screen:
+    case shading_blend_mode_screen:
         return laws.screen(backdrop, source);
-    case blending_mode_code_overlay:
+    case shading_blend_mode_overlay:
         return laws.hard_light(source, backdrop);
-    case blending_mode_code_darken:
+    case shading_blend_mode_darken:
         return metal::min(backdrop, source);
-    case blending_mode_code_lighten:
+    case shading_blend_mode_lighten:
         return metal::max(backdrop, source);
-    case blending_mode_code_color_dodge:
+    case shading_blend_mode_color_dodge:
         return laws.color_dodge(backdrop, source);
-    case blending_mode_code_color_burn:
+    case shading_blend_mode_color_burn:
         return laws.color_burn(backdrop, source);
-    case blending_mode_code_hard_light:
+    case shading_blend_mode_hard_light:
         return laws.hard_light(backdrop, source);
-    case blending_mode_code_soft_light:
+    case shading_blend_mode_soft_light:
         return laws.soft_light(backdrop, source);
-    case blending_mode_code_difference:
+    case shading_blend_mode_difference:
         return metal::abs(backdrop - source);
-    case blending_mode_code_exclusion:
+    case shading_blend_mode_exclusion:
         return laws.exclusion(backdrop, source);
-    case blending_mode_code_hue:
+    case shading_blend_mode_hue:
         return laws.toned(source, backdrop, backdrop);
-    case blending_mode_code_saturation:
+    case shading_blend_mode_saturation:
         return laws.toned(backdrop, source, backdrop);
-    case blending_mode_code_color:
+    case shading_blend_mode_color:
         return laws.toned(source, source, backdrop);
-    case blending_mode_code_luminosity:
+    case shading_blend_mode_luminosity:
         return laws.toned(backdrop, backdrop, source);
-    case blending_mode_code_add:
+    case shading_blend_mode_add:
         return backdrop + source;
-    case blending_mode_code_subtract:
+    case shading_blend_mode_subtract:
         return backdrop - source;
-    case blending_mode_code_divide:
+    case shading_blend_mode_divide:
         return safe_div(backdrop, source, backdrop);
-    case blending_mode_code_linear_light:
+    case shading_blend_mode_linear_light:
         return laws.linear_light(backdrop, source);
-    case blending_mode_code_linear_burn:
+    case shading_blend_mode_linear_burn:
         return backdrop + source - 1.0F;
-    case blending_mode_code_darker_color:
+    case shading_blend_mode_darker_color:
         return laws.level(source) < laws.level(backdrop) ? source : backdrop;
-    case blending_mode_code_lighter_color:
+    case shading_blend_mode_lighter_color:
         return laws.level(source) > laws.level(backdrop) ? source : backdrop;
-    case blending_mode_code_vivid_light:
+    case shading_blend_mode_vivid_light:
         return laws.vivid_light(backdrop, source);
-    case blending_mode_code_pin_light:
+    case shading_blend_mode_pin_light:
         return laws.pin_light(backdrop, source);
-    case blending_mode_code_hard_mix:
+    case shading_blend_mode_hard_mix:
         return metal::step(float3(1.0F), backdrop + source);
     }
 }
 
-static inline auto signal_blending(const Blending_mode_code mode, const float white = 1.0F) -> Blending_parameters { return {.mode = mode, .space = blending_space_code_signal, .white = white}; }
+static inline auto signal_blending(const shading_blend_mode mode, const float white = 1.0F) -> shading_blend_settings { return {.mode = mode, .space = shading_blend_space_signal, .white = white}; }
 
-static inline auto blend(const Blending_parameters blending, const float3 backdrop, const float3 source) -> float3 {
+static inline auto blend(const shading_blend_settings blending, const float3 backdrop, const float3 source) -> float3 {
     constexpr float brightest = 0x1p48F;
     const auto curved = [&](const float3 level, const bool encodes) -> float3 {
         switch (blending.space) {
-        case blending_space_code_scene_linear:
-        case blending_space_code_signal:
+        case shading_blend_space_scene_linear:
+        case shading_blend_space_signal:
             return level;
-        case blending_space_code_logarithmic: {
+        case shading_blend_space_logarithmic: {
             const float range = metal::max(metal::exp2(blending.latitude) - 2.0F, 0x1p-10F);
             const float slope = range / blending.grey;
             const float octaves = 2.0F * metal::log2(1.0F + range);
             const float3 magnitude = metal::abs(level);
             return metal::copysign(encodes ? metal::log2(1.0F + magnitude * slope) / octaves : (metal::exp2(magnitude * octaves) - 1.0F) / slope, level);
         }
-        case blending_space_code_display:
+        case shading_blend_space_display:
             return encodes ? srgb_encoded(level) : srgb_decoded(level);
         }
     };
     const auto entered = [&](const float3 light) { return curved(metal::clamp(light / blending.white, -brightest, brightest), true); };
     const float3 under = entered(backdrop);
     const float3 over = entered(source);
-    const float3 joined = blending.space == blending_space_code_scene_linear ? blend(blending.mode, Light_laws{blending.grey, float3(blending.luminance)}, under, over)
+    const float3 joined = blending.space == shading_blend_space_scene_linear ? blend(blending.mode, Light_laws{blending.grey, float3(blending.luminance)}, under, over)
                                                                              : blend(blending.mode, Signal_laws{}, under, over);
     return blending.white * curved(joined, false);
 }
 
-static inline auto replaces(const Blending_mode_code mode) -> bool { return mode == blending_mode_code_normal || mode == blending_mode_code_dissolve; }
+static inline auto replaces(const shading_blend_mode mode) -> bool { return mode == shading_blend_mode_normal || mode == shading_blend_mode_dissolve; }
 
 // --- [COMPOSITING]
 
@@ -308,7 +308,7 @@ static inline auto source_over(const metal::vec<T, 4> backdrop, const metal::vec
     return source.a == T(1) ? source : metal::fma(backdrop, metal::vec<T, 4>(T(1) - source.a), source);
 }
 
-static inline auto blended_emission(const Blending_parameters blending, const float4 backdrop, const Light_layer layer) -> float3 {
+static inline auto blended_emission(const shading_blend_settings blending, const float4 backdrop, const Light_layer layer) -> float3 {
     const auto mixed = [&] {
         const float3 overlap = layer.coverage * blend(blending, unpremultiply(backdrop).rgb, layer.matter().emission);
         return backdrop.a == 1.0F ? overlap : metal::fma(float3(backdrop.a), overlap, (1.0F - backdrop.a) * layer.emission);
@@ -316,24 +316,24 @@ static inline auto blended_emission(const Blending_parameters blending, const fl
     return replaces(blending.mode) || backdrop.a <= 0.0F || layer.coverage <= 0.0F ? layer.emission : mixed();
 }
 
-static inline auto composite(const Blending_parameters blending, const Pixel_alpha_composition_mode_code mode, const float4 backdrop, const Light_layer layer, const float share) -> float4 {
+static inline auto composite(const shading_blend_settings blending, const shading_blend_operator mode, const float4 backdrop, const Light_layer layer, const float share) -> float4 {
     const auto lit = [&] {
         return replaces(blending.mode) ? backdrop.rgb + attenuated(layer.emission, float3(share)) : crossfaded(backdrop.rgb, blend(blending, backdrop.rgb, layer.emission), share);
     };
     const auto matted = [&] {
-        constexpr ulong codes = (0b11'01UL << (4U * pixel_alpha_composition_mode_code_src_over))
-                                | (0b00'01UL << (4U * pixel_alpha_composition_mode_code_src))
-                                | (0b11'10UL << (4U * pixel_alpha_composition_mode_code_src_atop))
-                                | (0b00'10UL << (4U * pixel_alpha_composition_mode_code_src_in))
-                                | (0b00'11UL << (4U * pixel_alpha_composition_mode_code_src_out))
-                                | (0b01'00UL << (4U * pixel_alpha_composition_mode_code_dest))
-                                | (0b10'11UL << (4U * pixel_alpha_composition_mode_code_dest_atop))
-                                | (0b01'11UL << (4U * pixel_alpha_composition_mode_code_dest_over))
-                                | (0b10'00UL << (4U * pixel_alpha_composition_mode_code_dest_in))
-                                | (0b11'00UL << (4U * pixel_alpha_composition_mode_code_dest_out))
-                                | (0b00'00UL << (4U * pixel_alpha_composition_mode_code_clear))
-                                | (0b11'11UL << (4U * pixel_alpha_composition_mode_code_xor))
-                                | (0b01'01UL << (4U * pixel_alpha_composition_mode_code_plus));
+        constexpr ulong codes = (0b11'01UL << (4U * shading_blend_operator_src_over))
+                                | (0b00'01UL << (4U * shading_blend_operator_src))
+                                | (0b11'10UL << (4U * shading_blend_operator_src_atop))
+                                | (0b00'10UL << (4U * shading_blend_operator_src_in))
+                                | (0b00'11UL << (4U * shading_blend_operator_src_out))
+                                | (0b01'00UL << (4U * shading_blend_operator_dest))
+                                | (0b10'11UL << (4U * shading_blend_operator_dest_atop))
+                                | (0b01'11UL << (4U * shading_blend_operator_dest_over))
+                                | (0b10'00UL << (4U * shading_blend_operator_dest_in))
+                                | (0b11'00UL << (4U * shading_blend_operator_dest_out))
+                                | (0b00'00UL << (4U * shading_blend_operator_clear))
+                                | (0b11'11UL << (4U * shading_blend_operator_xor))
+                                | (0b01'01UL << (4U * shading_blend_operator_plus));
         const Light_layer over = layer.weighted(share);
         const auto factor = [&](const uint slot, const float covered, const float4 bare) {
             const uint code = uint(codes >> (4U * uint(mode) + slot)) & 3U;
@@ -343,13 +343,13 @@ static inline auto composite(const Blending_parameters blending, const Pixel_alp
         const float4 total = attenuated(source, share * factor(0U, backdrop.a, float4(1.0F - backdrop.a))) + attenuated(backdrop, factor(2U, over.coverage, over.transmission));
         return float4(total.rgb, metal::min(total.a, 1.0F));
     };
-    return mode == pixel_alpha_composition_mode_code_light ? float4(lit(), backdrop.a) : matted();
+    return mode == shading_blend_operator_light ? float4(lit(), backdrop.a) : matted();
 }
 
 template <typename Threshold>
 static inline auto composite(
-    const Blending_parameters blending, const Pixel_alpha_composition_mode_code mode, const float4 backdrop, const Light_layer layer, const float share, const Threshold threshold) -> float4 {
-    const bool dissolves = blending.mode == blending_mode_code_dissolve;
+    const shading_blend_settings blending, const shading_blend_operator mode, const float4 backdrop, const Light_layer layer, const float share, const Threshold threshold) -> float4 {
+    const bool dissolves = blending.mode == shading_blend_mode_dissolve;
     return composite(blending, mode, backdrop, dissolves ? layer.weighted(share).dissolved(threshold()) : layer, dissolves ? 1.0F : share);
 }
 

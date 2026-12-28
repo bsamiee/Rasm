@@ -55,7 +55,7 @@ struct Directions {
 
 struct Moving {
     Resource motion;
-    motion_field field;
+    shading_motion_field field;
 
     auto read_after(float seconds) const -> Moving {
         auto later = *this;
@@ -66,15 +66,15 @@ struct Moving {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto accepted(const Imaging_flow& flow) -> std::expected<void, scheduling_refusal> { return within_limits(flow, flow.steps, flow.reach, flow.halvings); }
+auto accepted(const imaging_flow& flow) -> std::expected<void, scheduling_refusal> { return within_limits(flow, flow.steps, flow.reach, flow.halvings); }
 
 // --- [LEVELS]
 
-auto levels_of(const Imaging_flow& flow, const scheduling_request& request) -> Levels {
+auto levels_of(const imaging_flow& flow, const scheduling_request& request) -> Levels {
     constexpr std::uint32_t least_side_bits = 3U;
     const auto side = std::min(request.width, request.height);
     const auto side_bits = static_cast<std::uint32_t>(std::bit_width(side));
-    const auto most = std::min(side_bits > least_side_bits ? side_bits - least_side_bits : 1U, std::uint32_t{pyramid_level_slots} - 1U);
+    const auto most = std::min(side_bits > least_side_bits ? side_bits - least_side_bits : 1U, std::uint32_t{imaging_pyramid_level_slots} - 1U);
     const auto finest = std::min(flow.halvings, most);
     const auto wanted = static_cast<std::uint32_t>(std::ceil(std::log2(std::max(flow.reach * static_cast<float>(side), 2.0F))));
     return {.finest = finest, .coarsest = std::clamp(wanted, finest, most)};
@@ -91,7 +91,7 @@ auto level_read(std::uint32_t slot, const Leveled& picture, std::uint32_t halvin
 
 // --- [FLOW]
 
-auto descended(Plan& plan, const Imaging_flow& flow, Levels levels, const Leveled& reference, const Leveled& target) -> Resource {
+auto descended(Plan& plan, const imaging_flow& flow, Levels levels, const Leveled& reference, const Leveled& target) -> Resource {
     const auto matched = [&](Resource coarse, std::uint32_t sweep) {
         const auto halvings = levels.coarsest - (sweep / 2U);
         const auto content = level_of(plan.picture(scheduling_format_rgba32_float), halvings);
@@ -104,7 +104,7 @@ auto descended(Plan& plan, const Imaging_flow& flow, Levels levels, const Levele
     return std::ranges::fold_left(std::views::indices((2U * (levels.coarsest - levels.finest)) + 1U), Resource::none, matched);
 }
 
-auto found(Plan& plan, const Imaging_flow& flow, const std::array<Resource, 2>& pictures, const scheduling_request& request) -> Directions {
+auto found(Plan& plan, const imaging_flow& flow, const std::array<Resource, 2>& pictures, const scheduling_request& request) -> Directions {
     const auto levels = levels_of(flow, request);
     const auto first = pyramid_of(plan, pictures[0], levels);
     const auto second = pyramid_of(plan, pictures[1], levels);
@@ -124,7 +124,7 @@ auto found(Plan& plan, const Imaging_flow& flow, const std::array<Resource, 2>& 
     return {.forward = agreed(imaging_flow_role_forward, raw.forward, raw.backward), .backward = agreed(imaging_flow_role_backward, raw.backward, raw.forward)};
 }
 
-auto planned(const Imaging_flow& flow, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+auto planned(const imaging_flow& flow, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return accepted(flow).transform([&] {
         Plan plan{request, imaging_flow_role_forward};
         const auto any = plan.picture(scheduling_format_any);
@@ -137,20 +137,20 @@ auto planned(const Imaging_flow& flow, const scheduling_request& request) -> std
 
 // --- [FRAMES]
 
-auto moving(Plan& plan, const Imaging_frame_between& between, const std::array<Resource, 2>& pictures, const scheduling_request& request) -> std::array<Moving, 2> {
+auto moving(Plan& plan, const imaging_frame_between& between, const std::array<Resource, 2>& pictures, const scheduling_request& request) -> std::array<Moving, 2> {
     const auto any = any_size(plan.picture(scheduling_format_any));
     const auto forward = Moving{.motion = plan.supplied(imaging_flow_role_forward, any), .field = between.forward};
     const auto backward = Moving{.motion = plan.supplied(imaging_flow_role_backward, any), .field = between.backward};
     const auto measured = [&] {
         const auto flow = found(plan, between.flow, pictures, request);
-        return std::array{Moving{.motion = flow.forward, .field = motion_field_displacement(between.interval)}, Moving{.motion = flow.backward, .field = motion_field_displacement(-between.interval)}};
+        return std::array{Moving{.motion = flow.forward, .field = shading_motion_field_displacement(between.interval)}, Moving{.motion = flow.backward, .field = shading_motion_field_displacement(-between.interval)}};
     };
     return forward.motion != Resource::none    ? std::array{forward, backward.motion != Resource::none ? backward : forward.read_after(between.interval)}
            : backward.motion != Resource::none ? std::array{backward.read_after(-between.interval), backward}
                                                : measured();
 }
 
-auto planned(const Imaging_frame_between& between, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+auto planned(const imaging_frame_between& between, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return accepted(between.flow).and_then([&] { return within_limits(between, between.moment, between.interval); }).transform([&] {
         Plan plan{request, imaging_flow_role_picture};
         const auto any = plan.picture(scheduling_format_any);
@@ -191,11 +191,11 @@ auto planned(const imaging_motion_stack& stack, const scheduling_request& reques
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_flow_plan(const Imaging_flow* flow, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+extern "C" auto imaging_flow_plan(const imaging_flow* flow, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return planned(*flow, *request); }, storage, size, refusal);
 }
 
-extern "C" auto imaging_frame_between_plan(const Imaging_frame_between* between, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
+extern "C" auto imaging_frame_between_plan(const imaging_frame_between* between, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
     return scheduling::stated([&] { return planned(*between, *request); }, storage, size, refusal);
 }

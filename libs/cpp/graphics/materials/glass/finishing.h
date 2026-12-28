@@ -39,7 +39,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_temper {
     uint32_t seed SEED("Draw of the quench");
     STAGE
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 2> {
+    auto spacings() const -> metal::array<shading_pattern_steps, 2> {
         return {{{float2(wave > 0.0F ? wavelength : 0.0F, 0.0F), float2(0.0F), travel}, grid_steps(retardation > 0.0F ? float2(jets) : float2(0.0F), travel + M_PI_2_F)}};
     }
 #endif
@@ -131,7 +131,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         const float cooled = (1.0F - between(place.x, jets.x)) * (1.0F - between(place.y, jets.y));
         const float3 crossed = metal::sinpi(retardation * (1.0F - cooled) * uneven(at, grouped * metal::max(jets.x, jets.y), drift, seed).value / rgb_wavelengths);
         const float3 seen = 1.0F - polarized * crossed * crossed;
-        return with<&metal_surface_properties::specular>(shading::stained_through(surface, seen), float4(surface.specular.rgb * seen, surface.specular.a));
+        return with<&shading_surface_properties::specular>(shading::stained_through(surface, seen), float4(surface.specular.rgb * seen, surface.specular.a));
     };
     const Surface_state waved = wave * wavelength > 0.0F ? held.raised(rolled()) : held;
     return retardation * polarized > 0.0F ? waved.with<&Surface_state::surface>(strained()) : waved;
@@ -150,7 +150,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         const float gone = lost.share.value;
         const float bitten = lost.beside(halo).value;
         const auto matter = [&](const material_constituent made) {
-            return with<&metal_surface_properties::fluorescence>(made.surface(held.surface), held.surface.fluorescence * float4(float3(1.0F), depth));
+            return with<&shading_surface_properties::fluorescence>(made.surface(held.surface), held.surface.fluorescence * float4(float3(1.0F), depth));
         };
         const auto painted = [&] {
             const auto aged = spoiled.stated() ? phase_mixed(matter(body), matter(spoiled), bitten) : matter(body);
@@ -164,7 +164,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         const Surface_state laid = share <= 0.0F ? held : side > 0U ? held.replaced(matter(backing), area * share, material_glass_constituent_backing) : painted();
         const auto filmed = [&] {
             const Dual<2> grown = uneven(held.stock, film_reach, film_drift, seed) * film - worn * (1.0F / micrometer);
-            const auto colored = with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
+            const auto colored = with<&shading_surface_properties::film_weight, &shading_surface_properties::film_thickness, &shading_surface_properties::film_ior>(
                 laid.surface, 1.0F, metal::max(grown.value, 0.0F), film_ior);
             return laid.replaced(colored, open * (1.0F - lost.share) * shape_coverage(-grown), laid.constituent, laid.pores, laid.color_ior);
         };
@@ -181,10 +181,10 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         const float width = bevel.section.width;
         const float inside = unit_coverage(cut.edge).value;
         const float ground = width > 0.0F ? inside * unit_coverage(-(cut.edge + width)).value * (1.0F - cut.wear) : 0.0F;
-        const auto milled = phase_mixed(cut.surface, with<&metal_surface_properties::roughness>(cut.surface, roughness), ground);
+        const auto milled = phase_mixed(cut.surface, with<&shading_surface_properties::roughness>(cut.surface, roughness), ground);
         const Surface_wall wall = Surface_wall{max(-cut.edge, 0.0F), lean, roughness}.nearer(cut.pieces.through.wall);
         return cut.with<&Surface_state::surface, &Surface_state::pieces>(
-            with<&metal_surface_properties::opacity>(milled, milled.opacity * inside), with<&Surface_pieces::through>(cut.pieces, with<&Surface_piece::wall>(cut.pieces.through, wall)));
+            with<&shading_surface_properties::opacity>(milled, milled.opacity * inside), with<&Surface_pieces::through>(cut.pieces, with<&Surface_piece::wall>(cut.pieces.through, wall)));
     };
     return bevel.section.width > 0.0F || bevel.section.chips.share > 0.0F || roughness > 0.0F || lean != 0.0F ? worked() : held;
 }

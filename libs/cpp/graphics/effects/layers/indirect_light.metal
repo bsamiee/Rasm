@@ -13,7 +13,7 @@ namespace {
 
 constexpr constant uint tile_halvings = effect_indirect_light_tile_halvings;
 constexpr constant uint most_tiles = 3U;
-constexpr constant uint most_cells = 2U * grid_longest_side;
+constexpr constant uint most_cells = 2U * shading_grid_longest_side;
 constexpr constant float least_open = 1e-4F;
 constexpr constant float4 clear_way(0.0F, 0.0F, 0.0F, 1.0F);
 

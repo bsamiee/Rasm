@@ -6,30 +6,30 @@ public import ShadingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Repair_donor {
-    public init(_ evidence: Repair_evidence, offset: SIMD2<Float> = .zero, motion: motion_field = .init(), seconds: Float = 1) {
+extension imaging_repair_donor {
+    public init(_ evidence: imaging_repair_evidence, offset: SIMD2<Float> = .zero, motion: shading_motion_field = .init(), seconds: Float = 1) {
         self.init(motion: motion, seconds: seconds, offset: .init(x: offset.x, y: offset.y), evidence: evidence)
     }
 }
 
-extension Patch_search {
+extension imaging_patch_search {
     public init(within reach: Float, along course: SIMD2<Float> = SIMD2(1, 0), aside: Float? = nil, radius: UInt32 = 3, faith: Float = 0.2, spread: Float = 0.5, seed: UInt32 = 0) {
         self.init(along: .init(x: course.x, y: course.y), aside: aside ?? reach, reach: reach, radius: radius, faith: faith, spread: spread, seed: seed)
     }
 }
 
-extension Repair_grain {
+extension imaging_repair_grain {
     public init(amount: Float, sizes: UInt32 = 5, smoothShare: Float = 0.1, clipping: Float = 0.95) {
         self.init(amount: amount, sizes: sizes, measurement: .init(share: smoothShare, clipping: clipping))
     }
 }
 
-extension Picture_repair {
+extension imaging_picture_repair {
     public init(
-        donors: [Repair_donor], matching patches: Patch_search? = nil, widest: Float? = nil, rounds: UInt32 = 3, stage: Repair_stage = .repair_stage_density, black: Float = 0.002,
-        sampling: metal_sampling_code = .nearest, grain: Repair_grain = .init(amount: 0), origin: metal_grid_origin = .init()
+        donors: [imaging_repair_donor], matching patches: imaging_patch_search? = nil, widest: Float? = nil, rounds: UInt32 = 3, stage: imaging_repair_stage = .imaging_repair_stage_density, black: Float = 0.002,
+        sampling: shading_texture_filter = .nearest, grain: imaging_repair_grain = .init(amount: 0), origin: shading_kernel_origin = .init()
     ) {
-        let repair = Imaging_repair(
+        let repair = imaging_repair(
             stage: stage, black: black, sampling: sampling, donors: UInt32(clamping: donors.count), donor: (donors.first ?? .init(), donors.dropFirst().first ?? .init()))
         self.init(repair: repair, search: patches ?? .init(within: 0), searches: patches == nil ? 0 : 1, widest: widest ?? 0, rounds: rounds, origin: origin, grain: grain)
     }
@@ -51,7 +51,7 @@ extension Picture_repair {
 extension imaging_defects {
     public static let standard = Self(.init(light: .init(Gamut.sRGB.luminanceWeights), threshold: 0.3, softness: 0.25, reach: 20, isolation: 6, dark: 1, bright: 1), spots: 4, growth: 2)
 
-    public init(_ search: Defect_search, spots: Float = 3, growth: Float = 1) { self.init(search: search, spots: spots, growth: growth) }
+    public init(_ search: imaging_defect_search, spots: Float = 3, growth: Float = 1) { self.init(search: search, spots: spots, growth: growth) }
 
     public func plan(
         of picture: any MTLTexture, between frames: (before: (picture: any MTLTexture, motion: (any MTLTexture)?), after: (picture: any MTLTexture, motion: (any MTLTexture)?))? = nil,

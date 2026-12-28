@@ -10,18 +10,18 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { warp_most_cells = 4096 };
+enum { imaging_warp_most_cells = 4096 };
 
 #ifndef __METAL_VERSION__
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Warp_mesh {
+typedef struct imaging_warp_mesh {
     const simd_float4* _Nonnull nodes MEANING("Crossings of lines ruled evenly over the picture from edge to edge, row by row: where each lands, right and down as shares of the width and height, how "
                                               "high the sheet lies there, and its coverage");
     uint32_t columns MEANING("Crossings along a row, at least 2");
     uint32_t rows MEANING("Rows of them, at least 2");
-} Warp_mesh;
+} imaging_warp_mesh;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -30,7 +30,7 @@ extern "C" {
 #endif
 
 [[gnu::nothrow]] MEANING("Writes the plane a mesh is read from: the nodes, and under them the bounds of each cell. It has the columns of the mesh and twice its rows less one. Answers the farthest "
-                         "the mesh moves a point of the picture, as shares of its width and height") packed_float2 imaging_warp_mesh_plane(const Warp_mesh* _Nonnull mesh, simd_float4* _Nonnull plane);
+                         "the mesh moves a point of the picture, as shares of its width and height") packed_float2 imaging_warp_mesh_plane(const imaging_warp_mesh* _Nonnull mesh, simd_float4* _Nonnull plane);
 
 #ifdef __cplusplus
 }
@@ -114,7 +114,7 @@ template <typename Plane>
         const bool within = metal::all(share >= metal::min(bounds.xy, bounds.zw)) && metal::all(share <= metal::max(bounds.xy, bounds.zw));
         return within ? sought(cell, bounds.x > bounds.z, highest) : highest;
     };
-    return fold(Steps<uint(warp_most_cells)>(cells.x * cells.y), Landing{float2(-INFINITY), float3(share, 0.0F), false}, covered).place;
+    return fold(Steps<uint(imaging_warp_most_cells)>(cells.x * cells.y), Landing{float2(-INFINITY), float3(share, 0.0F), false}, covered).place;
 }
 
 #endif

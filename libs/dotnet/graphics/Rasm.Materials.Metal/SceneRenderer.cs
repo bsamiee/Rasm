@@ -141,7 +141,7 @@ public sealed class SceneRenderer : IDisposable {
             select frame).Bracket();
 
     [Description("Surroundings of a rig as a scene is lit by them, for kernels of the caller. The maps leave out the sun of a panorama, which comes beside them as a lamp, dark where none stands out")]
-    public IO<(metal_environment Environment, metal_light Sun, IMTLTexture Radiance, IMTLTexture Filtered)> Surroundings(SceneLighting light)
+    public IO<(shading_light_environment Environment, shading_light Sun, IMTLTexture Radiance, IMTLTexture Filtered)> Surroundings(SceneLighting light)
         => Apart(Lit(light, static (_, lighting) => IO.lift(() => lighting.Environment)));
 
     private static IO<T> Apart<T>(IO<T> body) => IO.liftAsync(environment => Task.Run(() => body.RunAsync(environment).AsTask(), environment.Token));
@@ -304,7 +304,7 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
         (uint goal, bool moves) = (sampling.Samples, sampling.Method is SceneMethod.Denoised);
         (MaterialScene Scene, SceneSampling Sampling, NativeHandle Texture) drawing = (request.Scene, sampling.Gathering, aim.Picture.Radiance.Handle);
         Seq<material_shot> shots = aim.Views.Map(view => sampling.Shot(view.Camera.Metric() with { depth = view.Depth.Parameters(view.Camera.Lens) }, request.Scene.Light.White) with {
-            focus = view.Camera.Focus.Map(static focus => focus.Parameters()).IfNone(default(Lens_focus)),
+            focus = view.Camera.Focus.Map(static focus => focus.Parameters()).IfNone(default(imaging_lens_focus)),
         }).Strict();
         return from start in IO.lift(() => {
             bool follows = !aim.Picture.Restarts && _drawn == Some(drawing);

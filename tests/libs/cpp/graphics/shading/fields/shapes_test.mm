@@ -37,21 +37,21 @@ constexpr float inf = std::numeric_limits<float>::infinity();
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 struct Field_record {
-    metal_step_header header;
-    metal_field_instruction_parameters instruction;
+    parameter_step header;
+    field_instruction instruction;
     std::uint32_t reserved;
 };
 
 static_assert(sizeof(Field_record) == 80 && offsetof(Field_record, instruction) == 16 && offsetof(Field_record, reserved) == 76);
 
 constexpr auto primitive =
-    [](metal_distance_field_code operation, std::array<float, 4> first = {}, std::array<float, 4> second = {}, std::array<std::array<float, 2>, 3> frame = {{{1, 0}, {0, 1}, {0, 0}}}) static {
-        return metal_field_instruction_parameters{
-            .operation = operation, .frame = std::bit_cast<metal_packed_float3x2>(frame), .first = std::bit_cast<packed_float4>(first), .second = std::bit_cast<packed_float4>(second)
+    [](shading_distance_field operation, std::array<float, 4> first = {}, std::array<float, 4> second = {}, std::array<std::array<float, 2>, 3> frame = {{{1, 0}, {0, 1}, {0, 0}}}) static {
+        return field_instruction{
+            .operation = operation, .frame = std::bit_cast<packed_float3x2>(frame), .first = std::bit_cast<packed_float4>(first), .second = std::bit_cast<packed_float4>(second)
         };
     };
 
-constexpr auto record = [](metal_field_instruction_parameters instruction) static {
+constexpr auto record = [](field_instruction instruction) static {
     return Field_record{.header = {.stride = sizeof(Field_record), .reserved = {}}, .instruction = instruction, .reserved = 0};
 };
 
@@ -63,34 +63,34 @@ TEST_CASE_METHOD(shading::Probes, "Signed-distance primitives agree with hand-co
     const float squircle_diagonal = 2.0F * std::pow(0.5F, 0.25F);
     const float triangle_inradius = 8.0F / (4.0F + std::sqrt(13.0F) + std::sqrt(5.0F));
     const float rounded_corner_gap = 0.5F * triangle_inradius * ((1.0F / std::sin(std::atan(2.0F / 3.0F) / 2.0F)) - 1.0F);
-    const auto cases = std::to_array<std::tuple<metal_field_instruction_parameters, std::array<float, 2>, std::array<float, 2>>>(
-        {{primitive(metal_distance_field_code_ellipse, {2, 2, 2, 0}), {3, 0}, {1, 4}},
-            {primitive(metal_distance_field_code_ellipse, {2, 2, 2, 0}), {0, 0}, {-2, 4}},
-            {primitive(metal_distance_field_code_ellipse, {2, 2, 1, 0}), {1.5F, 1.5F}, {float(1 / std::numbers::sqrt2), 4}},
-            {primitive(metal_distance_field_code_ellipse, {2, 3, 0.5F, 0}), {2, 0}, {0, 4}},
-            {primitive(metal_distance_field_code_ellipse, {2, 3, 4, 0}), {0, 3}, {0, 4}},
-            {primitive(metal_distance_field_code_ellipse, {2, 2, 0.5F, 0}), {0.5F, 0.5F}, {0, 4}},
-            {primitive(metal_distance_field_code_ellipse, {2, 2, 4, 0}), {squircle_diagonal, squircle_diagonal}, {0, 4}},
-            {primitive(metal_distance_field_code_box, {3, 2, 0, 0}), {4, 3}, {std::numbers::sqrt2_v<float>, 4}},
-            {primitive(metal_distance_field_code_box, {3, 2, 0.5F, 0}), {3, 2}, {float(std::numbers::sqrt2 - 1), 4}},
-            {primitive(metal_distance_field_code_polygon, {2, 2, 4, 0}), {0, 2}, {0, float(2 + std::numbers::sqrt2)}},
-            {primitive(metal_distance_field_code_polygon, {2, 2, 4, 0.5F}), {0.5F, 0.5F}, {0, float(2 + (std::numbers::sqrt2 / 2))}},
-            {primitive(metal_distance_field_code_polygon, {2, 2, 4, 0}, {0.25F, 0, 0, 0}), {0, 0}, {float(-0.5 - (1.5 / std::numbers::sqrt2)), float(2 + std::numbers::sqrt2)}},
-            {primitive(metal_distance_field_code_ellipse, {2, 2, 2, 0.5F}), {1.5F, 0}, {-0.5F, 1}},
-            {primitive(metal_distance_field_code_ellipse, {2, 2, 2, 0.5F}), {0, 0}, {1, 1}},
-            {primitive(metal_distance_field_code_cross, {3, 2, 0.5F, 0}), {2, 0}, {-1, 2}},
-            {primitive(metal_distance_field_code_cross, {3, 2, 0.5F, 0}), {2, 2}, {1, 2}},
-            {primitive(metal_distance_field_code_heart, {2, 2, 0, 0}), {0, -heart_middle}, {0, float(std::numbers::sqrt2 / 2) * heart_scale}},
-            {primitive(metal_distance_field_code_heart, {2, 2, 0, 0}),
+    const auto cases = std::to_array<std::tuple<field_instruction, std::array<float, 2>, std::array<float, 2>>>(
+        {{primitive(shading_distance_field_ellipse, {2, 2, 2, 0}), {3, 0}, {1, 4}},
+            {primitive(shading_distance_field_ellipse, {2, 2, 2, 0}), {0, 0}, {-2, 4}},
+            {primitive(shading_distance_field_ellipse, {2, 2, 1, 0}), {1.5F, 1.5F}, {float(1 / std::numbers::sqrt2), 4}},
+            {primitive(shading_distance_field_ellipse, {2, 3, 0.5F, 0}), {2, 0}, {0, 4}},
+            {primitive(shading_distance_field_ellipse, {2, 3, 4, 0}), {0, 3}, {0, 4}},
+            {primitive(shading_distance_field_ellipse, {2, 2, 0.5F, 0}), {0.5F, 0.5F}, {0, 4}},
+            {primitive(shading_distance_field_ellipse, {2, 2, 4, 0}), {squircle_diagonal, squircle_diagonal}, {0, 4}},
+            {primitive(shading_distance_field_box, {3, 2, 0, 0}), {4, 3}, {std::numbers::sqrt2_v<float>, 4}},
+            {primitive(shading_distance_field_box, {3, 2, 0.5F, 0}), {3, 2}, {float(std::numbers::sqrt2 - 1), 4}},
+            {primitive(shading_distance_field_polygon, {2, 2, 4, 0}), {0, 2}, {0, float(2 + std::numbers::sqrt2)}},
+            {primitive(shading_distance_field_polygon, {2, 2, 4, 0.5F}), {0.5F, 0.5F}, {0, float(2 + (std::numbers::sqrt2 / 2))}},
+            {primitive(shading_distance_field_polygon, {2, 2, 4, 0}, {0.25F, 0, 0, 0}), {0, 0}, {float(-0.5 - (1.5 / std::numbers::sqrt2)), float(2 + std::numbers::sqrt2)}},
+            {primitive(shading_distance_field_ellipse, {2, 2, 2, 0.5F}), {1.5F, 0}, {-0.5F, 1}},
+            {primitive(shading_distance_field_ellipse, {2, 2, 2, 0.5F}), {0, 0}, {1, 1}},
+            {primitive(shading_distance_field_cross, {3, 2, 0.5F, 0}), {2, 0}, {-1, 2}},
+            {primitive(shading_distance_field_cross, {3, 2, 0.5F, 0}), {2, 2}, {1, 2}},
+            {primitive(shading_distance_field_heart, {2, 2, 0, 0}), {0, -heart_middle}, {0, float(std::numbers::sqrt2 / 2) * heart_scale}},
+            {primitive(shading_distance_field_heart, {2, 2, 0, 0}),
                 {0, -heart_middle + (0.25F * heart_scale)},
                 {-0.25F * heart_scale / std::numbers::sqrt2_v<float>, float(std::numbers::sqrt2 / 2) * heart_scale}},
-            {primitive(metal_distance_field_code_triangle, {2, 1, 0.5F, 0}), {0, -1.25F}, {0.25F, 2}},
-            {primitive(metal_distance_field_code_triangle, {2, 1, 0.5F, 0.5F}), {-2, -1}, {rounded_corner_gap, 2}},
-            {primitive(metal_distance_field_code_capsule, {-2, 0, 2, 0}, {1, 1, 0, 0}), {0, 2}, {1, 2}},
-            {primitive(metal_distance_field_code_capsule, {-2, 0, 2, 0}, {2, 1, 0, 0}), {-5, 0}, {1, 4}},
-            {primitive(metal_distance_field_code_capsule, {-2, 0, 2, 0}, {2, 1, 0, 0}), {0, 2}, {float((0.5 * std::sqrt(15.0)) - 1.5), float(3 + (1 / std::sqrt(15.0)))}},
-            {primitive(metal_distance_field_code_capsule, {0, 0, 0, 0}, {2, 1, 0, 0}), {0, 3}, {1, 4}}});
-    const auto instructions = std::ranges::to<std::vector<metal_field_instruction_parameters>>(cases | std::views::elements<0>);
+            {primitive(shading_distance_field_triangle, {2, 1, 0.5F, 0}), {0, -1.25F}, {0.25F, 2}},
+            {primitive(shading_distance_field_triangle, {2, 1, 0.5F, 0.5F}), {-2, -1}, {rounded_corner_gap, 2}},
+            {primitive(shading_distance_field_capsule, {-2, 0, 2, 0}, {1, 1, 0, 0}), {0, 2}, {1, 2}},
+            {primitive(shading_distance_field_capsule, {-2, 0, 2, 0}, {2, 1, 0, 0}), {-5, 0}, {1, 4}},
+            {primitive(shading_distance_field_capsule, {-2, 0, 2, 0}, {2, 1, 0, 0}), {0, 2}, {float((0.5 * std::sqrt(15.0)) - 1.5), float(3 + (1 / std::sqrt(15.0)))}},
+            {primitive(shading_distance_field_capsule, {0, 0, 0, 0}, {2, 1, 0, 0}), {0, 3}, {1, 4}}});
+    const auto instructions = std::ranges::to<std::vector<field_instruction>>(cases | std::views::elements<0>);
     const auto points = std::ranges::to<std::vector<std::array<float, 2>>>(cases | std::views::elements<1>);
     const auto actual = probe<std::array<float, 2>>("primitive_probe", cases.size(), instructions, points);
     std::ranges::for_each(std::views::zip(cases, actual), [](const auto& entry) static {
@@ -107,7 +107,7 @@ TEST_CASE_METHOD(shading::Probes, "Smoothed field boundaries minimize the weight
     const auto fields = rows | std::views::transform([](const auto& row) static { return std::array{row[0], 2.0F, row[1], 4.0F}; }) | std::ranges::to<std::vector>();
     const auto amounts = rows | std::views::elements<2> | std::ranges::to<std::vector<float>>();
     constexpr std::array steps{
-        metal_distance_field_code_inverted, metal_distance_field_code_union, metal_distance_field_code_difference, metal_distance_field_code_intersection, metal_distance_field_code_morph
+        shading_distance_field_inverted, shading_distance_field_union, shading_distance_field_difference, shading_distance_field_intersection, shading_distance_field_morph
     };
     const auto actual = probe<std::array<float, 2>, steps>("csg_probe", fields.size(), fields, amounts);
     std::ranges::for_each(actual.zip(rows), [](const auto& observation) static {
@@ -131,7 +131,7 @@ TEST_CASE_METHOD(shading::Probes, "Smoothed field boundaries minimize the weight
 TEST_CASE_METHOD(shading::Probes, "A morph from an empty field reaches a finite surface only at the final endpoint", "[gpu][shading][fields]") {
     constexpr std::array field{inf, 0.0F, -1.0F, 2.0F};
     constexpr std::array amounts{0.0F, 0.5F, 1.0F};
-    const auto results = probe<std::array<float, 2>, std::array{metal_distance_field_code_morph}>("csg_probe", amounts.size(), std::array{field, field, field}, amounts);
+    const auto results = probe<std::array<float, 2>, std::array{shading_distance_field_morph}>("csg_probe", amounts.size(), std::array{field, field, field}, amounts);
     std::ranges::for_each(std::views::zip(amounts, results), [](const auto& row) static {
         const auto [amount, result] = row;
         CAPTURE(amount);
@@ -140,15 +140,15 @@ TEST_CASE_METHOD(shading::Probes, "A morph from an empty field reaches a finite 
 }
 
 TEST_CASE_METHOD(shading::Probes, "At full stack depth every translated disc contributes to the signed distance of the union", "[gpu][shading][fields]") {
-    constexpr auto depth = static_cast<int>(metal_field_limit_stack);
+    constexpr auto depth = static_cast<int>(field_limit_stack);
     constexpr int spacing = 3;
     constexpr int stretch = 2;
     constexpr int subdivisions = 4;
     const auto leaves = std::views::indices(depth) | std::views::transform([](int leaf) static {
-        return record(primitive(metal_distance_field_code_ellipse, {1, 1, 2, 0}, {}, {{{stretch, 0}, {0, 1}, {float(-spacing * leaf), 0}}}));
+        return record(primitive(shading_distance_field_ellipse, {1, 1, 2, 0}, {}, {{{stretch, 0}, {0, 1}, {float(-spacing * leaf), 0}}}));
     });
-    const auto records = std::views::concat(leaves, std::views::repeat(record(primitive(metal_distance_field_code_union)), depth - 1)) | std::ranges::to<std::vector>();
-    const std::array program{metal_field_program_parameters{.count = static_cast<std::uint32_t>(records.size()), .depth = depth}};
+    const auto records = std::views::concat(leaves, std::views::repeat(record(primitive(shading_distance_field_union)), depth - 1)) | std::ranges::to<std::vector>();
+    const std::array program{field_program{.count = static_cast<std::uint32_t>(records.size()), .depth = depth}};
     const auto points = std::views::iota(-subdivisions, (depth - 1) * spacing * subdivisions / stretch + subdivisions + 1)
                         | std::views::transform([](int x) static { return std::views::iota(-2, 3) | std::views::transform([x](int y) { return std::array{float(x) / subdivisions, float(y)}; }); })
                         | std::views::join
@@ -212,16 +212,16 @@ TEST_CASE_METHOD(shading::Probes, "Outlines that run together stay where they ar
 
 TEST_CASE_METHOD(shading::Probes, "A repeat inside a repeat stands in each copy, and the steps after it return to that copy", "[gpu][shading][fields]") {
     const auto disc = [](std::array<float, 2> middle, float radius) {
-        return record(primitive(metal_distance_field_code_ellipse, {radius, radius, 2, 0}, {}, {{{1, 0}, {0, 1}, {-middle[0], -middle[1]}}}));
+        return record(primitive(shading_distance_field_ellipse, {radius, radius, 2, 0}, {}, {{{1, 0}, {0, 1}, {-middle[0], -middle[1]}}}));
     };
     const std::array records{
-        record(primitive(metal_distance_field_code_repeated, {}, {1, 0, 4, 0}, {{{20, 0}, {0, 20}, {0, 0}}})),
-        record(primitive(metal_distance_field_code_repeated, {}, {4, 0, 1, 0}, {{{0, 0}, {0, 0}, {5, 0}}})),
+        record(primitive(shading_distance_field_repeated, {}, {1, 0, 4, 0}, {{{20, 0}, {0, 20}, {0, 0}}})),
+        record(primitive(shading_distance_field_repeated, {}, {4, 0, 1, 0}, {{{0, 0}, {0, 0}, {5, 0}}})),
         disc({5, 0}, 1),
         disc({0, 0}, 2),
-        record(primitive(metal_distance_field_code_union))
+        record(primitive(shading_distance_field_union))
     };
-    const std::array program{metal_field_program_parameters{.count = static_cast<std::uint32_t>(records.size()), .depth = 2}};
+    const std::array program{field_program{.count = static_cast<std::uint32_t>(records.size()), .depth = 2}};
     constexpr std::array<std::array<float, 2>, 5> points{{{5, 0}, {0, 5}, {20, 25}, {40, 20}, {-23.5F, 0}}};
     constexpr std::array distances{-1.0, -1.0, -1.0, -2.0, 0.5};
     const auto actual = probe<std::array<float, 3>>("field_vm_probe", points.size(), records, program, points);
@@ -235,11 +235,11 @@ TEST_CASE_METHOD(shading::Probes, "A repeat inside a repeat stands in each copy,
 TEST_CASE_METHOD(shading::Probes, "A cut thinner than a pixel takes away its own width of ink", "[gpu][shading][fields]") {
     constexpr float half_width = 0.05F;
     const std::array records{
-        record(primitive(metal_distance_field_code_box, {20, 20, 0, 0})),
-        record(primitive(metal_distance_field_code_box, {half_width, 30, 0, 0})),
-        record(primitive(metal_distance_field_code_difference))
+        record(primitive(shading_distance_field_box, {20, 20, 0, 0})),
+        record(primitive(shading_distance_field_box, {half_width, 30, 0, 0})),
+        record(primitive(shading_distance_field_difference))
     };
-    const std::array program{metal_field_program_parameters{.count = static_cast<std::uint32_t>(records.size()), .depth = 2}};
+    const std::array program{field_program{.count = static_cast<std::uint32_t>(records.size()), .depth = 2}};
     constexpr std::array<std::array<float, 2>, 3> points{{{0, 0}, {0.25F, 0}, {3, 0}}};
     const auto actual = probe<std::array<float, 3>>("field_vm_probe", points.size(), records, program, points);
     CHECK_THAT(double(actual[0][2]), WithinAbs(1.0 - (2.0 * half_width), 1e-4));
@@ -250,7 +250,7 @@ TEST_CASE_METHOD(shading::Probes, "A cut thinner than a pixel takes away its own
 TEST_CASE_METHOD(shading::Probes, "A limb traced into a picture covers its share of a pixel, near and far, and leaves the rest of the plate it is cut from", "[gpu][shading][fields]") {
     constexpr float limb = 3.0F;
     const std::array steps{
-        primitive(metal_distance_field_code_box, {0.4F, 0.4F, 0, 0}), primitive(metal_distance_field_code_picture, {0.5F, 0.5F, 0, 0}), primitive(metal_distance_field_code_difference)
+        primitive(shading_distance_field_box, {0.4F, 0.4F, 0, 0}), primitive(shading_distance_field_picture, {0.5F, 0.5F, 0, 0}), primitive(shading_distance_field_difference)
     };
     constexpr std::array<std::array<float, 2>, 10> rows{{{0.25F, 1}, {1, 2}, {1.5F, 2}, {0.25F, 6}, {0.25F, 12}, {0.25F, 24}, {4, 1}, {4, 6}, {4, 12}, {4, 24}}};
     const auto actual = probe<std::array<float, 2>>("traced_probe", rows.size(), steps, rows, std::array{limb});

@@ -52,8 +52,8 @@ typedef struct field_picture {
     packed_float3 extent PARAMETER(
         parameter_unit_drawing, 0.0F, INFINITY, "Width and height of the whole picture in the lengths of its basis, and the depth of a volume. 0 lays a picture over the whole of what it is laid on")
         LANES("width", "height", "depth") SUBJECT(pattern) PER_PIECE;
-    metal_wrap_mode_code sides MEANING("What lies past its edges along each axis") SUBJECT(pattern)[3];
-    picture_fit fit MEANING("How a picture of another shape lies on the whole");
+    shading_texture_wrap sides MEANING("What lies past its edges along each axis") SUBJECT(pattern)[3];
+    shading_picture_fit fit MEANING("How a picture of another shape lies on the whole");
     field_sampling sampling SUBJECT(quality);
     packed_float2 texel PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Column and row of a fixed texel, counted from 0");
     float layer PARAMETER(parameter_unit_one,
@@ -181,7 +181,7 @@ template <typename Texture>
 struct Filtered_picture {
     Texture texture;
     field_sampling sampling;
-    metal::array<metal_wrap_mode_code, 2> sides MEANING("What lies past its edges across and down");
+    metal::array<shading_texture_wrap, 2> sides MEANING("What lies past its edges across and down");
 
     MEANING("Mean of the picture over a pixel, laid by shares of its width and height, with its slope and what the pixel hides") [[gnu::always_inline]] auto operator()(
         const float2 at, const metal::float2x2 steps) const -> Field_sample {
@@ -249,7 +249,7 @@ private:
 };
 
 template <typename Texture>
-Filtered_picture(Texture, field_sampling, metal::array<metal_wrap_mode_code, 2>) -> Filtered_picture<Texture>;
+Filtered_picture(Texture, field_sampling, metal::array<shading_texture_wrap, 2>) -> Filtered_picture<Texture>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -279,7 +279,7 @@ template <typename Read>
     const float2 stated = float3(extent).xy;
     const bool whole = metal::any(stated <= 0.0F);
     const Field_site within = place(read.placed(at, whole ? field_basis_frame : place.basis));
-    const float2 stretch = whole ? float2(picture_fitted_scale(fit, packed_float2(read.extent()), packed_float2(size))) : 1.0F / stated;
+    const float2 stretch = whole ? float2(shading_picture_fitted_scale(fit, packed_float2(read.extent()), packed_float2(size))) : 1.0F / stated;
     const float2 middle = whole ? 0.5F * (1.0F - stretch) : float2(0.0F);
     return {within.point.xy * stretch + middle, metal::float2x2(within.dx.xy * stretch, within.dy.xy * stretch)};
 }
@@ -325,7 +325,7 @@ template <typename Read>
     const Field_site within = place(read.placed(at, place.basis));
     const metal::float2x3 steps(within.dx / box, within.dy / box);
     const auto sampled = [&] {
-        const metal::array<metal_wrap_mode_code, 3> past{{sides[0], sides[1], sides[2]}};
+        const metal::array<shading_texture_wrap, 3> past{{sides[0], sides[1], sides[2]}};
         const float widest = metal::max(metal::length_squared(steps[0] * size), metal::length_squared(steps[1] * size));
         const uint level = uint(metal::clamp(0.5F * metal::log2(metal::max(widest, 1.0F)) + 0.5F, 0.0F, float(metal::max(source.levels(), 1U) - 1U)));
         const auto stood = [&](const float3 middle) __attribute__((always_inline)) {

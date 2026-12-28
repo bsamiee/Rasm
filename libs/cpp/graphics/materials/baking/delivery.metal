@@ -12,9 +12,9 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto source_pixel(const constant Material_region& region, const uint2 local) -> uint2 { return uint2(region.continued.x, region.continued.y) + local; }
+auto source_pixel(const constant material_region& region, const uint2 local) -> uint2 { return uint2(region.continued.x, region.continued.y) + local; }
 
-auto write_rows(metal::texture2d_array<float, metal::access::write> rows, const constant Material_region& region, const uint2 stored, const material_texel formed, const float stated) -> void {
+auto write_rows(metal::texture2d_array<float, metal::access::write> rows, const constant material_region& region, const uint2 stored, const material_texel formed, const float stated) -> void {
     const auto held = with<&material_texel::coverage>(formed, region.whole != 0U ? metal::max(stated, 0.0F) : stated);
     each_row(held, [&](const uint row, const float4 value) {
         (region.rows >> row & 1UL) != 0UL ? rows.write(value, stored, material_row_slice(region.rows, row)) : void();
@@ -28,10 +28,10 @@ auto write_rows(metal::texture2d_array<float, metal::access::write> rows, const 
 
 [[kernel]] void material_rows_measured(metal::texture2d<float, metal::access::read> positions [[texture(0)]],
     metal::texture2d<uint, metal::access::read> slots [[texture(1)]],
-    device Texel_range& range [[buffer(0)]],
-    constant Material_region& region [[buffer(2)]],
+    device material_texel_range& range [[buffer(0)]],
+    constant material_region& region [[buffer(2)]],
     const device Surface_state* state [[buffer(3)]],
-    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]]) {
+    const device material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]]) {
     const Bake_pixel texel{region};
     const float coverage = material_has_points() ? points[texel.index].coverage : coverage_at(positions, slots, region, texel.pixel);
     const bool covered = coverage > 0.0F;
@@ -39,12 +39,12 @@ auto write_rows(metal::texture2d_array<float, metal::access::write> rows, const 
     note_range(range, held, covered);
 }
 
-[[kernel]] void material_rows(metal::texture2d_array<float, metal::access::write> rows [[texture(0)]],
+[[host_name("material_rows")]] [[kernel]] void rows_kernel(metal::texture2d_array<float, metal::access::write> rows [[texture(0)]],
     metal::texture2d<float, metal::access::read> positions [[texture(1)]],
     metal::texture2d<uint, metal::access::read> slots [[texture(2)]],
-    constant Material_region& region [[buffer(2)]],
+    constant material_region& region [[buffer(2)]],
     const device Surface_state* state [[buffer(3)]],
-    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]]) {
+    const device material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]]) {
     const Bake_pixel texel{region};
     const float stated = material_has_points() ? points[texel.index].coverage : coverage_at(positions, slots, region, source_pixel(region, texel.pixel - uint2(region.first.x, region.first.y)));
     const uint2 stored = material_has_points() && region.whole != 0U ? unpacked_texel(points[texel.index].target) : texel.stored;
@@ -54,7 +54,7 @@ auto write_rows(metal::texture2d_array<float, metal::access::write> rows, const 
 [[kernel]] void material_reduce(metal::texture2d_array<float, metal::access::write> rows [[texture(0)]],
     metal::texture2d<float, metal::access::read> positions [[texture(1)]],
     metal::texture2d<uint, metal::access::read> slots [[texture(2)]],
-    constant Material_region& region [[buffer(2)]],
+    constant material_region& region [[buffer(2)]],
     const device Surface_state* state [[buffer(3)]],
     device Reduced_area* partials [[buffer(4)]]) {
     const Bake_pixel texel{region};
@@ -77,9 +77,9 @@ auto write_rows(metal::texture2d_array<float, metal::access::write> rows, const 
 template <typename Channel>
 [[kernel]] void material_export(metal::texture2d<Channel, metal::access::write> output [[texture(0)]],
     metal::texture2d_array<float, metal::access::read> rows [[texture(1)]],
-    constant Delivery_lanes& lanes [[buffer(0)]],
-    constant Material_region& region [[buffer(2)]],
-    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]]) {
+    constant material_delivery_lanes& lanes [[buffer(0)]],
+    constant material_region& region [[buffer(2)]],
+    const device material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]]) {
     const Bake_pixel texel{region};
     const uint2 target = material_has_points() ? unpacked_texel(points[texel.index].target) : texel.pixel;
     output.write(delivered<Channel>(lanes, [&](const uint row) { return rows.read(texel.stored, material_row_slice(region.rows, row)); }), target);

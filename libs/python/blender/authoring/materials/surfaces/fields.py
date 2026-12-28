@@ -466,7 +466,7 @@ def _measured(maps: MaterialMaps, /) -> dict[str, Plane]:
         One index and extinction in three bands and the area they cover, or nothing for an unmatched finish.
     """
     metal, edge = maps["conductor"], maps["edge_tint"]
-    part = maps.listing.parts.get("metal_conductor")
+    part = maps.listing.parts.get("shading_conductor")
     if part is None or not (metal[..., 3] == 1.0).any():
         return {}
     plain = (maps["coat_color"][..., 3] == 0.0) & (maps["fuzz_color"][..., 3] == 0.0) & (maps["conductor_weight"][..., 0] == 1.0)

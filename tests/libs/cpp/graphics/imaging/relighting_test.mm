@@ -32,9 +32,9 @@ TEST_CASE("Relighting sums the first and last lamps of a full table, reads one l
         const auto relit = [&](std::uint32_t count, std::regular_invocable<std::uint32_t> auto share, float retained = 1.0F) {
             const auto lamps = std::views::indices(count) | std::views::transform([&](std::uint32_t row) {
                 const float held = std::invoke(share, row);
-                return Relighting_lamp{.light = metal_light_facing(metal_light_shape_distant, {.x = 0.3F, .y = 0.2F, .z = 1.0F}, 0.0F, {.x = 0.8F * held, .y = 0.6F * held, .z = 0.4F * held})};
+                return imaging_relighting_lamp{.light = shading_light_facing(shading_light_shape_distant, {.x = 0.3F, .y = 0.2F, .z = 1.0F}, 0.0F, {.x = 0.8F * held, .y = 0.6F * held, .z = 0.4F * held})};
             }) | std::ranges::to<std::vector>();
-            const Relit_scene asked{
+            const imaging_relit_scene asked{
                 .relighting =
                     {.view =
                             {.camera =
@@ -53,10 +53,10 @@ TEST_CASE("Relighting sums the first and last lamps of a full table, reads one l
             };
             return stage.picture(imaging_relight_plan,
                 asked,
-                relighting_role_picture,
-                {{relighting_role_scene, scene}, {relighting_role_depth, depth}, {relighting_role_normals, normals}, {relighting_role_albedo, albedo}});
+                imaging_relighting_role_picture,
+                {{imaging_relighting_role_scene, scene}, {imaging_relighting_role_depth, depth}, {imaging_relighting_role_normals, normals}, {imaging_relighting_role_albedo, albedo}});
         };
-        constexpr std::uint32_t most = metal_most_lamps;
+        constexpr std::uint32_t most = shading_most_lamps;
         const auto single = relit(1U, [](std::uint32_t) static { return 1.0F; });
         CHECK(relit(most, [](std::uint32_t row) static { return row == 0U || row + 1U == most ? 0.5F : 0.0F; }) == single);
         CHECK(relit(most, [](std::uint32_t row) static { return row == most / 2U ? 1.0F : 0.0F; }) == single);

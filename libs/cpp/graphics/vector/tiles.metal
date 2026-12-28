@@ -401,7 +401,7 @@ struct Clip_cover {
     const auto stored = [&] {
         const uint first_span = measured();
         const vector_tile_range none{uint2(0U), uint2(0U)};
-        const metal_packed_float3x3 matrix{packed_float3(space.matrix[0]), packed_float3(space.matrix[1]), packed_float3(space.matrix[2])};
+        const packed_float3x3 matrix{packed_float3(space.matrix[0]), packed_float3(space.matrix[1]), packed_float3(space.matrix[2])};
         const uint stroke = item.stroke;
         const bool scaled = stroke != vector_none && arrangement.drawing.strokes()[stroke].space == vector_width_space_pixels && first_span == vector_none;
         placed[at] = {
@@ -834,7 +834,7 @@ struct Clip_cover {
         const vector_level_flags flags = level != vector_none ? levels[level].flags : static_cast<vector_level_flags>(vector_level_flags_opaque | vector_level_flags_linear);
         const auto solid = [&] {
             const device vector_paint& paint = block.paints()[item.paint];
-            return paint.kind == vector_paint_kind_solid && paint.tint[3] == 1.0F && placed[shape].tint[3] == 1.0F && item.blend_mode == blending_mode_code_normal;
+            return paint.kind == vector_paint_kind_solid && paint.tint[3] == 1.0F && placed[shape].tint[3] == 1.0F && item.blend_mode == shading_blend_mode_normal;
         };
         const bool hides = here.covered && clip.whole && (flags & vector_level_flags_opaque) != 0 && solid();
         const uint slot = hides ? 0U : before.count;

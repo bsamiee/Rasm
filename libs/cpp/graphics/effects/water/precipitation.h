@@ -37,7 +37,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_precipitation_ro
     MEANING("Light of the whole picture at any size, which the caller gives for a tile. Smaller levels make it finer and cheaper. Without it drops show the tile alone"),
     effect_precipitation_role_cover MEANING("Share of the rain that shows at each place, in red, which the caller gives"),
     effect_precipitation_role_shelter MEANING("Depth seen along the fall from above, coded as the shelter view states. What lies behind it stays dry"),
-    effect_precipitation_role_surroundings MEANING("Light around the scene past the edges of the picture, as metal_environment.radiance holds it")
+    effect_precipitation_role_surroundings MEANING("Light around the scene past the edges of the picture, as shading_light_environment.radiance holds it")
 } effect_precipitation_role;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_precipitation_kind : uint32_t {
@@ -96,12 +96,12 @@ typedef struct effect_precipitation_population {
 typedef struct SUBJECT(form) effect_precipitation_scene {
 #ifdef __METAL_VERSION__
     ulong time;
-    constant metal_light* lamps;
+    constant shading_light* lamps;
 #else
     double time PARAMETER(parameter_unit_second, -__FLT_MAX__, __FLT_MAX__, "Moment at the middle of the exposure, from the start of the storm. The same moment gives the same drops");
-    const metal_light* _Nullable lamps MEANING("Lamps and suns that light the drops, beside what the picture shows");
+    const shading_light* _Nullable lamps MEANING("Lamps and suns that light the drops, beside what the picture shows");
 #endif
-    metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
+    shading_light_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
     shading_weather_storm storm;
     effect_precipitation look;
     packed_float3 travel PARAMETER(parameter_unit_meter_per_second, -1000.0F, 1000.0F, "Velocity of the eye. Snow streams toward a moving car");

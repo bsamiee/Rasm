@@ -177,7 +177,7 @@ typedef enum material_transform : uint32_t {
 #define TEXEL_ROW(name, number, lanes, ...) TEXEL_##lanes name;
 
 typedef struct material_texel {
-    metal_surface_properties surface;
+    shading_surface_properties surface;
     MATERIAL_PROPERTIES(TEXEL_ROW, TEXEL_ROW, TEXEL_ROW)
 } material_texel;
 
@@ -203,7 +203,7 @@ struct Material_area {
 };
 #endif
 
-#define SURFACE_ROW(name, number, lanes, member, ...) material_property_##name CHANNEL(number, lanes) STATED_BY(metal_surface_properties, member) __VA_ARGS__ = number,
+#define SURFACE_ROW(name, number, lanes, member, ...) material_property_##name CHANNEL(number, lanes) STATED_BY(shading_surface_properties, member) __VA_ARGS__ = number,
 #define HELD_ROW(name, number, lanes, start, weight, type, member, ...) material_property_##name CHANNEL(number, lanes) __VA_ARGS__ = number,
 #define SEEN_ROW(name, number, lanes, start, weight, source, ...) material_property_##name CHANNEL(number, lanes) __VA_ARGS__ = number,
 #define DERIVED_ROW(name, number, lanes, source, sources, expression, ...) \
@@ -214,7 +214,7 @@ typedef enum material_property : uint32_t { MATERIAL_SURFACE(SURFACE_ROW) MATERI
 
 enum { material_texel_rows = sizeof(material_texel) / sizeof(packed_float4) };
 
-#define SURFACE_PLACE(name, number, lanes, member, ...) static_assert(__builtin_offsetof(metal_surface_properties, member) <= number * sizeof(float) && number % 4U + lanes <= 4U);
+#define SURFACE_PLACE(name, number, lanes, member, ...) static_assert(__builtin_offsetof(shading_surface_properties, member) <= number * sizeof(float) && number % 4U + lanes <= 4U);
 #define TEXEL_PLACE(name, number, lanes, ...) static_assert(__builtin_offsetof(material_texel, name) == number * sizeof(float) && number % 4U + lanes <= 4U);
 
 MATERIAL_SURFACE(SURFACE_PLACE)
@@ -322,7 +322,7 @@ static inline uint32_t material_row_slice(const uint64_t rows, const uint32_t ro
 #define START_ROW(name, number, lanes, start, ...) .name = START_##lanes start,
 
 static inline material_texel material_texel_unformed(void) {
-    const material_texel texel = {.surface = metal_surface_properties_dielectric, MATERIAL_PROPERTIES(START_ROW, START_ROW, START_ROW)};
+    const material_texel texel = {.surface = shading_surface_properties_dielectric, MATERIAL_PROPERTIES(START_ROW, START_ROW, START_ROW)};
     return texel;
 }
 
@@ -356,7 +356,7 @@ static inline auto property_value(const Row row, const uint property) -> float4 
     };
     const auto sent_back = [&] {
         const auto whole = [&](const uint named) { return packed_float4(held(named)); };
-        return float3(surface_color(
+        return float3(shading_surface_color(
             whole(material_property_base), whole(material_property_conductor), held(material_property_conductor_weight).x, whole(material_property_haze), held(material_property_haze_within).x));
     };
     const auto width = [](const material_highlight seen) { return float4(seen.roughness, 0.0F, 0.0F, 0.0F); };
@@ -395,7 +395,7 @@ static inline auto flakes_of(const material_texel& texel) -> shading::Flakes {
     const float hot = visible * float(next.heat > 0.0F);
     const auto alone = [&] {
         const auto& shown = retained > 0.0F ? mean : next;
-        const auto surface = with<&metal_surface_properties::opacity>(shown.surface, (retained + visible) / covered);
+        const auto surface = with<&shading_surface_properties::opacity>(shown.surface, (retained + visible) / covered);
         return with<&material_texel::surface, &material_texel::coverage>(shown, surface, covered);
     };
     const auto together = [&]() -> material_texel {

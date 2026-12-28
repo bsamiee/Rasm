@@ -23,8 +23,8 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(form) imaging_density_transfer {
-    metal_table_texture colors MEANING("Color and opacity, straight, from the lowest tone to the highest");
-    metal_table_texture glow MEANING("Light by opacity in place of the color, none to keep the color");
+    shading_texture_table colors MEANING("Color and opacity, straight, from the lowest tone to the highest");
+    shading_texture_table glow MEANING("Light by opacity in place of the color, none to keep the color");
     packed_float3 extinction PARAMETER(parameter_unit_one, -1.0F, INFINITY, "Optical depth of full density in red, green and blue. Below 0 takes density as opacity") USUAL(0.5F, 8.0F);
     float absorbed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light behind it the matter takes, 0 for matter that only shines");
     packed_float3 toward PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Step toward the light over which shade is read, in the lengths of the matter, up along y");
@@ -64,7 +64,7 @@ typedef struct imaging_density_picture {
     imaging_density_transfer paint;
     float cover PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the matter over the picture");
     imaging_noise_density matter;
-    metal_packed_float3x2 frame MEANING("Pixels to places of the matter, up along the second axis");
+    packed_float3x2 frame MEANING("Pixels to places of the matter, up along the second axis");
     packed_float3 sun MEANING("Place of a sun behind the matter, then how far the eye stands before it in the same places, 0 for no sun. The light added around it falls off from there");
 } imaging_density_picture;
 
@@ -159,7 +159,7 @@ template <typename Table>
     const float held = covered * ink.a;
     const auto shone = [&] {
         const float3 light = table_missing(shine) ? ink.rgb : ramp_sample(shine, 0U, shine.get_width(), 0.0F, ink.a).rgb;
-        const float around = forward > 0.0F ? metal::fma(forward, metal_phase_lobe{lean, 0.0F}(tone.cosine) / shading::isotropic_phase, 1.0F) : 1.0F;
+        const float around = forward > 0.0F ? metal::fma(forward, shading_medium_phase_lobe{lean, 0.0F}(tone.cosine) / shading::isotropic_phase, 1.0F) : 1.0F;
         return light * (around * metal::exp2(level - shadow * tone.shaded));
     };
     return {held > 0.0F ? shone() : float3(0.0F), held, float3(extinction)};

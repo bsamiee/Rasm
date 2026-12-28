@@ -13,19 +13,19 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { neighbor_grid_most_in_row = 128, neighbor_grid_most_shells = 4 };
+enum { simulation_neighbor_grid_most_in_row = 128, simulation_neighbor_grid_most_shells = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct neighbor_grid {
+typedef struct simulation_neighbor_grid {
     packed_float3 lower PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "First corner of the grid. Points beyond it join the nearest cell");
     float reach PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Side of a cell, the farthest two neighbors can be apart");
     uint32_t cells MEANING("Cells along each axis, one deep for a plane")[3];
     uint32_t stride MEANING("Floats from one point to the next. Nonfinite points follow the last cell in the order");
-} neighbor_grid;
+} simulation_neighbor_grid;
 
 typedef struct simulation_neighbors {
-    neighbor_grid grid;
+    simulation_neighbor_grid grid;
     uint32_t capacity MEANING("Most points");
 } simulation_neighbors;
 
@@ -37,7 +37,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_neighbors_ro
 } simulation_neighbors_role;
 
 static_assert(sizeof(simulation_neighbors) == 36U && alignof(simulation_neighbors) == 4U);
-static_assert(sizeof(neighbor_grid) == 32U && alignof(neighbor_grid) == 4U && __builtin_offsetof(neighbor_grid, cells) == 16U);
+static_assert(sizeof(simulation_neighbor_grid) == 32U && alignof(simulation_neighbor_grid) == 4U && __builtin_offsetof(simulation_neighbor_grid, cells) == 16U);
 
 #ifdef __METAL_VERSION__
 
@@ -69,7 +69,7 @@ struct Nearest_points {
 };
 
 struct Neighbor_cells {
-    neighbor_grid grid;
+    simulation_neighbor_grid grid;
 
     auto last() const -> uint3 { return uint3(grid.cells[0], grid.cells[1], grid.cells[2]) - 1U; }
 
@@ -95,9 +95,9 @@ struct Neighbor_cells {
     template <typename State, typename Step>
     [[gnu::always_inline]] static auto drawn(const uint start, const uint end, const uint seed, const State initial, const Step step) -> State {
         const uint count = metal::subsat(end, start);
-        const uint width = count / neighbor_grid_most_in_row;
-        const uint extra = count % neighbor_grid_most_in_row;
-        return fold(Steps<neighbor_grid_most_in_row>(metal::min(count, uint(neighbor_grid_most_in_row))), initial, [&](const uint at, const State seen) __attribute__((always_inline)) {
+        const uint width = count / simulation_neighbor_grid_most_in_row;
+        const uint extra = count % simulation_neighbor_grid_most_in_row;
+        return fold(Steps<simulation_neighbor_grid_most_in_row>(metal::min(count, uint(simulation_neighbor_grid_most_in_row))), initial, [&](const uint at, const State seen) __attribute__((always_inline)) {
             const uint first = start + at * width + metal::min(at, extra);
             const uint span = width + uint(at < extra);
             const uint chosen = span > 1U ? branch(seed, at) % span : 0U;
@@ -110,14 +110,14 @@ struct Neighbor_cells {
         return rows(offsets, point, initial, [&](const uint row, const uint start, const uint end, const State held) { return drawn(start, end, branch(draw, row), held, step); });
     }
 
-    MEANING("Nearest points within a reach of up to neighbor_grid_most_shells cells, by a distance squared that is infinite for one left out. Shells of cells are read until no nearer point can "
+    MEANING("Nearest points within a reach of up to simulation_neighbor_grid_most_shells cells, by a distance squared that is infinite for one left out. Shells of cells are read until no nearer point can "
             "follow, and a random part of a row too full to read") template <uint Most, typename Distance>
     [[gnu::always_inline]] auto nearest(const device uint* const offsets, const float3 point, const float reach, const uint wanted, const uint draw, const Distance squared) const
         -> Nearest_points<Most> {
-        constexpr uint widest = 2U * neighbor_grid_most_shells + 1U;
+        constexpr uint widest = 2U * simulation_neighbor_grid_most_shells + 1U;
         const int3 center = int3(at(point));
         const int3 beyond = int3(last());
-        const Steps<neighbor_grid_most_shells + 1U> shells(metal::ceil(reach / grid.reach) + 1.0F);
+        const Steps<simulation_neighbor_grid_most_shells + 1U> shells(metal::ceil(reach / grid.reach) + 1.0F);
         return fold(
             shells,
             Nearest_points<Most>{},

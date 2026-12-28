@@ -51,7 +51,7 @@ internal sealed record ComputeProgram(IMTLComputePipelineState State, string Nam
                 return null;
         }
 
-        static bool Origin(ProgramBinding binding) => binding.Type is MTLBindingType.Buffer && binding.Slot == ShadingTypes.grid_origin_slot;
+        static bool Origin(ProgramBinding binding) => binding.Type is MTLBindingType.Buffer && binding.Slot == ShadingTypes.shading_grid_origin_slot;
 
         static Seq<ProgramBinding> Slots(IMTLBinding binding) {
             Option<IMTLTextureBinding> texture = binding.Type is MTLBindingType.Texture ? Optional(Runtime.GetINativeObject<IMTLTextureBinding>(binding.Handle, owns: false)) : None;

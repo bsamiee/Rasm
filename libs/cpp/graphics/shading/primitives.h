@@ -22,7 +22,7 @@ constexpr constant float math_golden_angle = 2.39996323F;
 #define CONSTANT static constexpr
 #endif
 
-CONSTANT float standard_gravity = 9.80665F;
+CONSTANT float shading_standard_gravity = 9.80665F;
 
 #if defined(__cplusplus) || defined(__METAL_VERSION__)
 #define STATIC_CAST(type, value) static_cast<type>(value)
@@ -37,31 +37,31 @@ extern "C" {
 #endif
 
 #ifdef __METAL_VERSION__
-typedef metal::texture2d<float, metal::access::read> metal_table_texture;
-typedef metal::texture3d<float, metal::access::sample> metal_table_texture_3d;
+typedef metal::texture2d<float, metal::access::read> shading_texture_table;
+typedef metal::texture3d<float, metal::access::sample> shading_texture_volume;
 #define DEVICE_POINTER(type) const device type*
 #else
-typedef struct metal_table_texture {
+typedef struct shading_texture_table {
     uint64_t handle;
-} metal_table_texture;
+} shading_texture_table;
 
-typedef struct metal_table_texture_3d {
+typedef struct shading_texture_volume {
     uint64_t handle;
-} metal_table_texture_3d;
+} shading_texture_volume;
 
 #define DEVICE_POINTER(type) uint64_t
 #endif
 
-typedef struct Sample_region {
+typedef struct shading_sample_region {
     int32_t left;
     int32_t top;
     int32_t right;
     int32_t bottom;
-} Sample_region;
+} shading_sample_region;
 
-static_assert(sizeof(Sample_region) == 16U && alignof(Sample_region) == 4U);
-static_assert(sizeof(metal_table_texture) == 8U && alignof(metal_table_texture) == 8U);
-static_assert(sizeof(metal_table_texture_3d) == 8U && alignof(metal_table_texture_3d) == 8U);
+static_assert(sizeof(shading_sample_region) == 16U && alignof(shading_sample_region) == 4U);
+static_assert(sizeof(shading_texture_table) == 8U && alignof(shading_texture_table) == 8U);
+static_assert(sizeof(shading_texture_volume) == 8U && alignof(shading_texture_volume) == 8U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
@@ -78,7 +78,7 @@ struct Pixel_bounds {
     uint2 first;
     uint2 end;
 
-    static auto of(const Sample_region region, const uint2 extent) -> Pixel_bounds {
+    static auto of(const shading_sample_region region, const uint2 extent) -> Pixel_bounds {
         const auto inside = [&](const int2 corner) { return metal::min(uint2(metal::max(corner, int2(0))), extent); };
         const uint2 start = inside(int2(region.left, region.top));
         return {start, metal::max(inside(int2(region.right, region.bottom)), start)};
@@ -186,13 +186,13 @@ static inline auto rotated(const float4 turn, const float3 vector) -> float3 {
     return vector + turn.w * twice + metal::cross(turn.xyz, twice);
 }
 
-static inline auto transform(const metal_packed_float4x4 matrix) -> metal::float4x4 {
+static inline auto transform(const packed_float4x4 matrix) -> metal::float4x4 {
     return metal::float4x4(float4(matrix.rows[0]), float4(matrix.rows[1]), float4(matrix.rows[2]), float4(matrix.rows[3]));
 }
 
-static inline auto transform(const metal_packed_float3x2 matrix) -> metal::float3x2 { return metal::float3x2(float2(matrix.rows[0]), float2(matrix.rows[1]), float2(matrix.rows[2])); }
+static inline auto transform(const packed_float3x2 matrix) -> metal::float3x2 { return metal::float3x2(float2(matrix.rows[0]), float2(matrix.rows[1]), float2(matrix.rows[2])); }
 
-static inline auto transform(const metal_packed_float3x3 matrix) -> metal::float3x3 { return metal::float3x3(float3(matrix.c0), float3(matrix.c1), float3(matrix.c2)); }
+static inline auto transform(const packed_float3x3 matrix) -> metal::float3x3 { return metal::float3x3(float3(matrix.c0), float3(matrix.c1), float3(matrix.c2)); }
 
 static inline auto wedge(const float2 first, const float2 second) -> float { return first.x * second.y - first.y * second.x; }
 

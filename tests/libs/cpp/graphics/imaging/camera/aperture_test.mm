@@ -22,7 +22,7 @@ namespace imaging {
 
 TEST_CASE("Points drawn over an opening fall in each box inside it by the area of the box, and in none beside it", "[gpu][iris]") {
     constexpr auto shaped = [](int blades, float roundness, float obstruction, float squeeze) static {
-        return metal_iris_parameters{.blades = blades, .rotation = 0.23F, .roundness = roundness, .obstruction = obstruction, .squeeze = squeeze, .circumradius = 1.0F};
+        return imaging_iris{.blades = blades, .rotation = 0.23F, .roundness = roundness, .obstruction = obstruction, .squeeze = squeeze, .circumradius = 1.0F};
     };
     const auto iris = GENERATE_COPY(shaped(5, 0.0F, 0.0F, 1.0F), shaped(6, 0.0F, 0.3F, 1.5F), shaped(7, 1.0F, 0.4F, 2.0F), shaped(5, 0.5F, 0.2F, 1.3F), shaped(5, 1.0F, 0.0F, 1.0F));
     CAPTURE(iris.blades, iris.roundness, iris.obstruction, iris.squeeze);

@@ -42,8 +42,8 @@ struct Gathering {
     scheduling_resource output;
     imaging_glare glare;
     Resource far;
-    metal_grid_origin origin;
-    metal_grid_origin whole;
+    shading_kernel_origin origin;
+    shading_kernel_origin whole;
     std::uint32_t first;
     std::uint32_t joined;
     std::uint32_t reached;
@@ -122,10 +122,10 @@ auto gathered(Plan& plan, const Gathering& way, Resource finer, const scheduling
     const auto joins = level >= way.joined;
     const auto reduced = [&] {
         return plan.run(
-            {.function = "imaging_downsample"}, half, {.resources = {finer}, .records = {Record{Imaging_downsample{.restraint = level < way.glare.restraint ? 1.0F : 0.0F}}}, .reach = {halving}});
+            {.function = "imaging_downsample"}, half, {.resources = {finer}, .records = {Record{imaging_downsample{.restraint = level < way.glare.restraint ? 1.0F : 0.0F}}}, .reach = {halving}});
     };
     const auto wider = afar ? way.far : widest ? reduced() : gathered(plan, way, reduced(), half, level + 1U);
-    const auto in_texels = [texel](const metal_grid_origin& pixels) { return packed_float2{static_cast<float>(pixels.x) / texel, static_cast<float>(pixels.y) / texel}; };
+    const auto in_texels = [texel](const shading_kernel_origin& pixels) { return packed_float2{static_cast<float>(pixels.x) / texel, static_cast<float>(pixels.y) / texel}; };
     const imaging_glare_level step{
         .texel = texel,
         .widest = widest && !afar ? 1U : 0U,

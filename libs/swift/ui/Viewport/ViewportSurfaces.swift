@@ -106,7 +106,7 @@ extension Camera {
 // --- [MEASURES] ------------------------------------------------------------------------
 
 extension ViewportSurfaces {
-    public func measured(_ measure: viewport_measure, under lamps: [metal_light] = [], behind scene: Points? = nil, into values: any MTLTexture) throws(RenderingError) -> Pass.Plan {
+    public func measured(_ measure: viewport_measure, under lamps: [shading_light] = [], behind scene: Points? = nil, into values: any MTLTexture) throws(RenderingError) -> Pass.Plan {
         var record = measure
         let isFree = measure.reading == .light && measure.axis.vector == .zero
         record.axis = try isFree ? measure.axis : measure.axis.unit()
@@ -160,12 +160,12 @@ extension ViewportSurfaces {
     }
 
     public func bounced(
-        _ light: any MTLTexture, by occlusion: viewport_occlusion = .standard, over history: Frame_history = .live, after previous: Camera? = nil, identifiers: (any MTLTexture)? = nil,
-        moved objects: [Object_motion] = [], seconds: Float? = nil, into picture: any MTLTexture, following stream: Pass.Plan.Stream, graph: inout PassGraph
+        _ light: any MTLTexture, by occlusion: viewport_occlusion = .standard, over history: reconstruction_frame_history = .live, after previous: Camera? = nil, identifiers: (any MTLTexture)? = nil,
+        moved objects: [reconstruction_object_motion] = [], seconds: Float? = nil, into picture: any MTLTexture, following stream: Pass.Plan.Stream, graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
         let arriving = try Self.plane(.rgba16Float, SIMD2(picture.width, picture.height), label: "Viewport.Bounced", graph: &graph)
         let gathered = history.plan(
-            seeing: try Frame_motion(camera, after: previous, covering: picture),
+            seeing: try reconstruction_frame_motion(camera, after: previous, covering: picture),
             reading: [.light: arriving, .depth: try depths(graph: &graph), .normal: normals, .identifiers: identifiers], moved: objects, writing: [.picture: picture], seconds: seconds, following: stream)
         return [.plan(try occluded(occlusion, bouncing: light, writing: [.bounced: arriving])), .plan(gathered)]
     }
@@ -208,7 +208,7 @@ extension ColorScale {
                 return Stop(share: acos(height) / .pi, color: side.stripe.isMultiple(of: 2) ? dark : light)
             }
         }
-        return Self(scale: value_scale(from: 0, to: .pi), stops: stops, blend: .linear)
+        return Self(scale: shading_value_scale(from: 0, to: .pi), stops: stops, blend: .linear)
     }
 }
 

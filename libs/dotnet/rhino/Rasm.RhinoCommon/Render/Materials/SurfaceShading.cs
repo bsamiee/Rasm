@@ -64,7 +64,7 @@ internal sealed unsafe class SurfaceShading {
             }
         });
 
-    internal IO<Unit> Light(Option<(metal_environment Environment, metal_light Sun, IMTLTexture Radiance, IMTLTexture Filtered)> around)
+    internal IO<Unit> Light(Option<(shading_light_environment Environment, shading_light Sun, IMTLTexture Radiance, IMTLTexture Filtered)> around)
         => Native.Call<Unit>(nameof(Light), (session, _) => {
             rhino_status status = Native.Sent(around.Map(Row), row => {
                 rhino_shading_edit edit = new() { environment = row, replaces_environment = true };
@@ -74,7 +74,7 @@ internal sealed unsafe class SurfaceShading {
             return status;
         });
 
-    private static rhino_shading_environment Row((metal_environment Environment, metal_light Sun, IMTLTexture Radiance, IMTLTexture Filtered) around) {
+    private static rhino_shading_environment Row((shading_light_environment Environment, shading_light Sun, IMTLTexture Radiance, IMTLTexture Filtered) around) {
         rhino_shading_environment row = new() { radiance_texture = (void*)(nint)around.Radiance.Handle, filtered_texture = (void*)(nint)around.Filtered.Handle, white_nits = 100f };
         new Vector4(around.Environment.turn.X, around.Environment.turn.Y, around.Environment.turn.Z, around.Environment.turn.W).CopyTo(row.document_to_map_quaternion);
         around.Environment.gain.CopyTo(row.gain_rgb);

@@ -18,8 +18,8 @@ public static class SkyLamps {
         [Description("The suns and moons as they light a place in the world, after the air and before any cloud. Dark once they have set. A panorama without discs lights the same scene beside them")]
         public unsafe Seq<EffectLamp.Distant> Lamps(Vector3 place = default) {
             effect_sky_scene seen = Atmospheres.Lit(sky, new Camera(Matrix4x4.CreateTranslation(place), new LensProjection.Equirectangular(PixelExtent.Reference), None));
-            metal_light[] lights = new metal_light[sky.Lights.Count];
-            fixed (metal_light* first = lights)
+            shading_light[] lights = new shading_light[sky.Lights.Count];
+            fixed (shading_light* first = lights)
                 return toSeq(lights).Take((int)NativeMethods.effect_sky_lights_read(&seen, first))
                     .Map(static light => new EffectLamp.Distant(Atmospheres.Level(light.center), light.radiance) { Radius = Angle.FromRadians(light.angular_radius) }).Strict();
         }
@@ -31,8 +31,8 @@ public static class SkyLamps {
             => lightning.Seen(context).Map(bolt => {
                 using PinnedMemory pins = new();
                 effect_lightning stated = Bolts.Parameters(bolt, pins);
-                metal_light[] lights = new metal_light[most];
-                fixed (metal_light* first = lights)
+                shading_light[] lights = new shading_light[most];
+                fixed (shading_light* first = lights)
                     return toSeq(lights).Take((int)NativeMethods.effect_lightning_lamps_read(&stated, first, (nuint)most))
                         .Map(static light => new EffectLamp.Tube(light.center - light.across, light.center + light.across, UnitsNet.Length.FromMeters(light.up.Length()), light.radiance)).Strict();
             });

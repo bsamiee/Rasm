@@ -80,7 +80,7 @@ internal static class Flares {
         FlareScene settings = flare.Settings;
         shading_camera_pose camera = flare.Camera.Map(static held => held.Parameters()).IfNone(default(shading_camera_pose));
         imaging_lamp[] lamps = [.. flare.Lamps.Map(lamp => {
-            Anchor_parameters seen = new() { camera = camera, flags = lamp.Foremost ? imaging_anchor_flags.foremost : imaging_anchor_flags.none };
+            imaging_anchor seen = new() { camera = camera, flags = lamp.Foremost ? imaging_anchor_flags.foremost : imaging_anchor_flags.none };
             return lamp.Lamp.Parameters(anchor: lamp.Place.Match(
                 Left: pixel => seen with { position = pixel }, Right: target => seen with { target = target, flags = seen.flags | imaging_anchor_flags.target }));
         })];
@@ -103,10 +103,10 @@ internal static class Sensors {
 
 internal static class PictureWindows {
     extension(Option<(PixelExtent Extent, Point Origin)> window) {
-        internal metal_grid_origin Corner => window.Map(static held => new metal_grid_origin { x = (uint)held.Origin.X, y = (uint)held.Origin.Y }).IfNone(default(metal_grid_origin));
+        internal shading_kernel_origin Corner => window.Map(static held => new shading_kernel_origin { x = (uint)held.Origin.X, y = (uint)held.Origin.Y }).IfNone(default(shading_kernel_origin));
 
         [Description("Size of the whole picture, 0 where all of it is drawn")]
-        internal metal_grid_origin Size => window.Map(static held => new metal_grid_origin { x = (uint)held.Extent.Width, y = (uint)held.Extent.Height }).IfNone(default(metal_grid_origin));
+        internal shading_kernel_origin Size => window.Map(static held => new shading_kernel_origin { x = (uint)held.Extent.Width, y = (uint)held.Extent.Height }).IfNone(default(shading_kernel_origin));
 
         [Description("Camera of the whole picture that a view shows this window of. One without a size where all of it is drawn")]
         internal shading_camera_view Whole(shading_camera_view seen)

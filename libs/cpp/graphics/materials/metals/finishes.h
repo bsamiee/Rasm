@@ -30,7 +30,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
     float etch PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the grain relief the pass leaves open, 0 smearing the grains under");
     uint32_t seed SEED("Draw of the pass");
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{tool.steps()}}; }
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{tool.steps()}}; }
 #endif
     WEAR
 } material_metal_finish;
@@ -63,7 +63,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
     constexpr float patch_stretch = 3.0F;
     const auto worked = [&] {
         const Surface_location at = held.stock;
-        const metal_surface_properties surface = held.surface;
+        const shading_surface_properties surface = held.surface;
         const float metallic = surface.conductor.a;
         const float film = micrometer * surface.film_thickness;
         const Worked_relief met = Worked_relief::found(held);
@@ -103,13 +103,13 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
         const float uncoated = 1.0F - surface.coat.a;
         const float3 clean = held.conductor.total() > 0.0F ? held.conductor.color() : float3(surface.conductor.rgb);
         const float3 bare = metal::max(metal::mix(clean, surface.conductor.rgb, metal::saturate(metal::max(surface.film_weight, held.oxide)) * (1.0F - opened)), 0.0F);
-        const auto tooled = with<&metal_surface_properties::conductor,
-            &metal_surface_properties::conductor_weight,
-            &metal_surface_properties::roughness,
-            &metal_surface_properties::anisotropy,
-            &metal_surface_properties::coat_roughness,
-            &metal_surface_properties::coat_anisotropy,
-            &metal_surface_properties::film_weight>(surface,
+        const auto tooled = with<&shading_surface_properties::conductor,
+            &shading_surface_properties::conductor_weight,
+            &shading_surface_properties::roughness,
+            &shading_surface_properties::anisotropy,
+            &shading_surface_properties::coat_roughness,
+            &shading_surface_properties::coat_anisotropy,
+            &shading_surface_properties::film_weight>(surface,
             float4(metal::mix(surface.conductor.rgb, metal::powr(bare, 1.0F + rebound * trapped), uncoated), metallic),
             metallic > 0.0F ? metal::mix(surface.conductor_weight, 1.0F - loss * trapped, uncoated) : surface.conductor_weight,
             mixed_roughness(surface.roughness, smooth, uncoated),
@@ -129,7 +129,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
         const float removed = metallic > 0.0F ? (1.0F - intact) * metal::min(held.oxide, 1.0F - metallic) : 0.0F;
         return made.left(held)
             .with<&Surface_state::surface, &Surface_state::oxide, &Surface_state::taken, &Surface_state::leveled, &Surface_state::flakes>(
-                with<&metal_surface_properties::conductor>(shown, float4(shown.conductor.rgb, metallic + removed)),
+                with<&shading_surface_properties::conductor>(shown, float4(shown.conductor.rgb, metallic + removed)),
                 held.oxide - removed,
                 held.taken.field() + min(met.height - contact.relief.height, 0.0F),
                 held.leveled.field() - contact.relief.crest,

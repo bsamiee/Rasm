@@ -13,7 +13,7 @@ namespace graphics::materials {
 
 auto Seams::strip(std::uint32_t axis) const -> float {
     const auto& bounds = stages.domain.bounds;
-    const bool repeats = (axis == 0U ? bounds.across : bounds.down) == metal_wrap_mode_code_periodic && bounds.positions == nullptr;
+    const bool repeats = (axis == 0U ? bounds.across : bounds.down) == shading_texture_wrap_periodic && bounds.positions == nullptr;
     return repeats ? std::min(bounds.overlap, 0.5F * stages.domain.size()[axis]) : 0.0F;
 }
 
@@ -30,7 +30,7 @@ auto Seams::feather(std::uint32_t axis) const -> float {
     return std::max(texel, std::min(bounds.feather, texel * std::floor(0.5F * (widest - float{clearance}))));
 }
 
-auto Seams::extents() const -> std::array<metal_grid_origin, 2U> {
+auto Seams::extents() const -> std::array<shading_kernel_origin, 2U> {
     const auto& bounds = stages.domain.bounds;
     const auto columns = [&](std::uint32_t axis, std::uint32_t length) {
         const auto texel = stages.domain.relief.texel_size[axis];
@@ -40,11 +40,11 @@ auto Seams::extents() const -> std::array<metal_grid_origin, 2U> {
         return stated > 0.0F && most >= narrowest ? std::clamp(static_cast<std::uint32_t>(stated), narrowest, most) : 0U;
     };
     const auto height = columns(1U, bounds.height);
-    return {metal_grid_origin{.x = columns(0U, bounds.width), .y = bounds.height + height}, metal_grid_origin{.x = height, .y = bounds.width}};
+    return {shading_kernel_origin{.x = columns(0U, bounds.width), .y = bounds.height + height}, shading_kernel_origin{.x = height, .y = bounds.width}};
 }
 
 auto Seams::held_bytes() const -> Held_bytes {
-    return std::ranges::fold_left(extents() | std::views::filter([](metal_grid_origin cut) static { return cut.x > 0U; }), Held_bytes{}, [](Held_bytes held, metal_grid_origin cut) static {
+    return std::ranges::fold_left(extents() | std::views::filter([](shading_kernel_origin cut) static { return cut.x > 0U; }), Held_bytes{}, [](Held_bytes held, shading_kernel_origin cut) static {
         return held.beside({.kept = static_cast<double>(cut.y) * sizeof(float), .working = static_cast<double>(cut.x) * cut.y * (sizeof(float) + sizeof(std::byte))});
     });
 }
@@ -96,7 +96,7 @@ auto Seams::form(const Tile& tile, std::size_t count) -> id<MTLBuffer> {
 
 // --- [SEARCHING]
 
-auto Seams::find(std::uint32_t axis, metal_grid_origin cut) -> void {
+auto Seams::find(std::uint32_t axis, shading_kernel_origin cut) -> void {
     auto& storing = stages.recorder.storing;
     const auto count = std::size_t{cut.x} * cut.y;
     const Texels strip{.x = axis == 0U ? cut.x : cut.y, .y = axis == 0U ? cut.y : cut.x};

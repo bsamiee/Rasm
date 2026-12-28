@@ -34,13 +34,13 @@ public struct ImageFrame: Sendable {
 
     // --- [DRAWING]
 
-    @discardableResult public func draw(_ image: CIImage, fit: picture_fit = .covering) async throws(RenderingError) -> GPUSubmission? {
+    @discardableResult public func draw(_ image: CIImage, fit: shading_picture_fit = .covering) async throws(RenderingError) -> GPUSubmission? {
         let area = CGRect(x: 0, y: 0, width: texture.width, height: texture.height)
         try await queue.render(image.placed(in: area, fit: fit), to: texture, bounds: area)
         return nil
     }
 
-    @discardableResult public func draw(_ picture: ImageTexture, fit: picture_fit = .covering) async throws(RenderingError) -> GPUSubmission? { try await draw(picture.image(), fit: fit) }
+    @discardableResult public func draw(_ picture: ImageTexture, fit: shading_picture_fit = .covering) async throws(RenderingError) -> GPUSubmission? { try await draw(picture.image(), fit: fit) }
 
     @discardableResult public func draw(
         bundle: ShaderBundle? = nil, @ListBuilder<Pass> _ passes: (Frame) throws(RenderingError) -> [Pass]
@@ -56,14 +56,14 @@ public struct ImageFrame: Sendable {
 extension ImagingQueue {
     // --- [PICTURES]
 
-    public func picture(of image: CIImage, width: Int, height: Int, fit: picture_fit = .covering) async throws(RenderingError) -> ImageTexture {
+    public func picture(of image: CIImage, width: Int, height: Int, fit: shading_picture_fit = .covering) async throws(RenderingError) -> ImageTexture {
         let texture = try makeTexture(width: width, height: height)
         let area = CGRect(x: 0, y: 0, width: width, height: height)
         try await render(image.placed(in: area, fit: fit), to: texture, bounds: area)
         return try picture(rendered: texture)
     }
 
-    public func picture(_ picture: ImageTexture, width: Int, height: Int, fit: picture_fit = .covering) async throws(RenderingError) -> ImageTexture {
+    public func picture(_ picture: ImageTexture, width: Int, height: Int, fit: shading_picture_fit = .covering) async throws(RenderingError) -> ImageTexture {
         let texture = picture.texture
         let drawn = try self.picture(rendered: texture)
         let isStored = texture.device === device && texture.width == width && texture.height == height && picture.alpha == .premultiplied
@@ -145,7 +145,7 @@ extension URL {
 }
 
 extension CIImage {
-    func placed(in area: CGRect, fit: picture_fit) -> CIImage {
+    func placed(in area: CGRect, fit: shading_picture_fit) -> CIImage {
         let scale = SIMD2(area.width / extent.width, area.height / extent.height)
         let side =
             switch fit {

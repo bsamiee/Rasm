@@ -33,8 +33,8 @@ typedef struct SUBJECT(tone) imaging_gain_map {
     packed_float3 luminance MEANING("Shares of red, green and blue in the light that one gain for all of them is taken from. 0 for a gain of each");
     float weight PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Way from the standard picture to the alternate one, by what the display can show now");
     uint32_t applied MEANING("1 to turn the standard picture into the alternate one by its map, 0 to measure the map from both");
-    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one, where a map is applied to a part of it");
-    metal_grid_origin whole SUPPLIED("Pixels of the whole picture, which the map lies over, 0 where this one is all of it");
+    shading_kernel_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one, where a map is applied to a part of it");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture, which the map lies over, 0 where this one is all of it");
 
 #ifdef __METAL_VERSION__
     auto measured(const float4 standard, const float4 alternate) const -> float4 {

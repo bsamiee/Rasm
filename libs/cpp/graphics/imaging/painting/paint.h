@@ -37,7 +37,7 @@ typedef enum imaging_paint_table : uint32_t { imaging_paint_table_side = 33U, im
 // --- [PAINT]
 
 typedef struct SUBJECT(color) imaging_paint_pigment {
-    metal_pigment body;
+    shading_pigment body;
     float share PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Volume of its grains in a volume of the dry paint") USUAL(0.1F, 0.7F);
     float grain PARAMETER(parameter_unit_micrometer,
         0.01F,
@@ -58,7 +58,7 @@ typedef struct SUBJECT(color) imaging_paint_palette {
 typedef struct SUBJECT(relief) imaging_paint_sheet {
     packed_float3 color COLOR("Color of the bare sheet, linear Rec.709");
     float pixel SUPPLIED("Side of a pixel on the sheet, meters");
-    paper_tooth tooth MEANING("Height of the bare sheet, unless its relief is handed over in meters");
+    shading_paper_tooth tooth MEANING("Height of the bare sheet, unless its relief is handed over in meters");
     float grain PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of that tooth on the painting") USUAL(-3.1415927F, 3.1415927F);
     float sizing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its pores the size closes. A sheet with little drinks a wash, lets it bleed past its edge and dries without a rim")
         USUAL(0.6F, 1.0F);
@@ -230,10 +230,10 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_paint_role : uint
             "two colors in micrometers")
 } imaging_paint_role;
 
-static_assert(sizeof(imaging_paint_pigment) == sizeof(metal_pigment) + 16U && sizeof(imaging_paint_palette) == imaging_paint_limit_pigments * sizeof(imaging_paint_pigment) + 16U
+static_assert(sizeof(imaging_paint_pigment) == sizeof(shading_pigment) + 16U && sizeof(imaging_paint_palette) == imaging_paint_limit_pigments * sizeof(imaging_paint_pigment) + 16U
               && alignof(imaging_paint_palette) == 4U);
 static_assert(imaging_paint_limit_pigments == 4U * imaging_paint_limit_planes && imaging_paint_table_rows == imaging_paint_limit_pigments + imaging_paint_limit_planes + 1U);
-static_assert(sizeof(imaging_paint_sheet) == 24U + sizeof(paper_tooth) && sizeof(imaging_paint_water) == 48U && sizeof(imaging_paint_lanes) == 24U && sizeof(imaging_paint_round) == 20U
+static_assert(sizeof(imaging_paint_sheet) == 24U + sizeof(shading_paper_tooth) && sizeof(imaging_paint_water) == 48U && sizeof(imaging_paint_lanes) == 24U && sizeof(imaging_paint_round) == 20U
               && sizeof(imaging_paint_wash) == 36U + 4U * imaging_paint_limit_pigments && sizeof(imaging_paint_brush) == 124U + 8U * imaging_paint_limit_pigments);
 static_assert(sizeof(imaging_paint_medium) == sizeof(imaging_paint_palette) + sizeof(imaging_paint_water)
               && sizeof(imaging_paint_step) == 16U + sizeof(imaging_paint_wash) + sizeof(imaging_paint_brush) + sizeof(imaging_paint_spray)
@@ -244,11 +244,11 @@ static_assert(imaging_paint_role_drawings + 2U * imaging_paint_limit_drawings + 
 
 typedef struct SUBJECT(form) imaging_paint_work {
     imaging_paint_sheet sheet;
-    Sheet_light light MEANING("Lamp over the finished sheet, all ambient for its color alone");
+    imaging_sheet_light light MEANING("Lamp over the finished sheet, all ambient for its color alone");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Deepest water still on a painting it goes on from");
     uint32_t before PARAMETER(parameter_unit_one, 0, imaging_paint_limit_media, "Medium that painting was left in, counted from 1. 0 counts as 1");
     float interval SUPPLIED("Seconds since the frame before, for strokes that stay on what moves");
-    motion_field motion SUPPLIED("What the picture of motion holds");
+    shading_motion_field motion SUPPLIED("What the picture of motion holds");
     const imaging_paint_medium* _Nullable media MEANING("Paints it is made with, the first one for steps that name none");
     uint32_t medium_count;
     const imaging_paint_step* _Nullable steps MEANING("What is done to the sheet, in order");

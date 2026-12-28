@@ -42,9 +42,9 @@ public sealed partial record LightGel {
     public Vector3 Light => Gamut.StandardRgb.Linear(Color).AsVector3();
 
     [Description("Gel no brighter than white that lets a light through, in linear Rec.709, and white for none")]
-    public static LightGel Of(Vector3 light) => Of(ShadingTypes.light_gel_of(light));
+    public static LightGel Of(Vector3 light) => Of(ShadingTypes.shading_light_gel_of(light));
 
-    public static LightGel Of(light_gel gel) => new() { Color = new(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, gel.color.X, gel.color.Y, gel.color.Z) };
+    public static LightGel Of(shading_light_gel gel) => new() { Color = new(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, gel.color.X, gel.color.Y, gel.color.Z) };
 }
 
 // --- [LAMPS]
@@ -63,7 +63,7 @@ public sealed partial record LightRigLamp {
     public LightRigLamp Placed(Vector3 toward)
         => this with { Azimuth = Angle.FromRadians(float.Atan2(toward.X, toward.Z)), Elevation = Angle.FromRadians(float.Asin(float.Clamp(toward.Y, -1f, 1f))) };
 
-    public static LightRigLamp Of(light_rig_lamp lamp)
+    public static LightRigLamp Of(shading_light_rig_lamp lamp)
         => new() {
             Role = (LightRigRole)lamp.role, Shape = (LampShape)lamp.shape, Azimuth = Angle.FromRadians(lamp.azimuth), Elevation = Angle.FromRadians(lamp.elevation),
             Distance = lamp.distance, Size = Angle.FromRadians(lamp.size), Aspect = lamp.aspect, Edge = lamp.edge, Fade = lamp.fade, Focus = lamp.focus,
@@ -80,7 +80,7 @@ public sealed partial record LightSky {
     [Description("Light on a level card, as that of a lamp. A clear sky multiplies that of its day by it")]
     public Vector3 Light => Lamplight.Of(Temperature, Gel, Level);
 
-    public static LightSky Of(light_sky sky)
+    public static LightSky Of(shading_light_sky sky)
         => new() {
             Kind = (LightSkyKind)sky.kind, Level = sky.level, Horizon = sky.horizon, Ground = sky.ground, Azimuth = Angle.FromRadians(sky.azimuth), Elevation = Angle.FromRadians(sky.elevation),
             Haze = sky.haze, Altitude = UnitsNet.Length.FromMeters(sky.altitude), Sun = sky.sun, Temperature = UnitsNet.Temperature.FromKelvins(sky.temperature), Gel = LightGel.Of(sky.gel),
@@ -88,14 +88,14 @@ public sealed partial record LightSky {
 }
 
 public sealed partial record Studio {
-    public static Studio Of(metal_studio room)
+    public static Studio Of(shading_light_studio room)
         => new() {
             Sky = room.sky, Ground = room.ground, Horizon = room.horizon, HorizonHeight = room.horizon_height, HorizonWidth = room.horizon_width,
             Softbox = room.softbox, SoftboxSide = room.softbox_side, SoftboxWidth = room.softbox_width, Gradation = room.gradation,
         };
 
     [Description("The room as every shader of the library reads one")]
-    public metal_studio Parameters()
+    public shading_light_studio Parameters()
         => new() {
             sky = Sky, ground = Ground, horizon = Horizon, horizon_height = HorizonHeight, horizon_width = HorizonWidth,
             softbox = Softbox, softbox_side = SoftboxSide, softbox_width = SoftboxWidth, gradation = Gradation,

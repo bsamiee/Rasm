@@ -54,7 +54,7 @@ auto channels_of(const chart_rows& rows, const chart_rows& earlier) -> std::arra
 
 auto ranked_by_tables(std::span<const chart_channel> channels) -> std::expected<void, scheduling_refusal> {
     return each_row(channels, [](const chart_channel& channel, std::uint32_t row) static {
-        return within("channels.scale.transfer", channel.scale.transfer, 0.0, channel.ranks.handle != 0U ? value_transfer_ranked : value_transfer_power, row);
+        return within("channels.scale.transfer", channel.scale.transfer, 0.0, channel.ranks.handle != 0U ? shading_value_transfer_ranked : shading_value_transfer_power, row);
     });
 }
 
@@ -91,7 +91,7 @@ auto planned(const chart_scaled_drawing& drawing, const scheduling_request& requ
     const auto& scaled = drawing.scaled;
     constexpr auto taps = 5.0F;
     const auto side = double{UINT16_MAX};
-    const auto needs_ranks = scaled.scale.transfer == value_transfer_ranked;
+    const auto needs_ranks = scaled.scale.transfer == shading_value_transfer_ranked;
     return every(within("scaled.lattice.columns", scaled.lattice.columns, 1.0, side),
         within("scaled.lattice.rows", scaled.lattice.rows, 1.0, side),
         within("ranks", drawing.ranks, needs_ranks ? 2.0 : 0.0, chart_most_ranks))

@@ -19,8 +19,8 @@ constexpr constant uint wavelength_lanes = sizeof(float4) / sizeof(float);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-static inline auto wavelength_bundle(const float offset = 0.5F, const float averaging = 1.0F) -> metal_spectral_quadrature {
-    return {.shortest = visible_light.shortest, .longest = visible_light.longest, .count = wavelength_lanes, .offset = offset, .averaging = averaging};
+static inline auto wavelength_bundle(const float offset = 0.5F, const float averaging = 1.0F) -> shading_spectrum_samples {
+    return {.shortest = shading_visible_light.shortest, .longest = shading_visible_light.longest, .count = wavelength_lanes, .offset = offset, .averaging = averaging};
 }
 
 struct Inner_wall {
@@ -51,7 +51,7 @@ struct Passage {
     Glints glints = {};
     float3 softened = float3(0.0F);
     Inner_wall inner = {};
-    metal_spectral_quadrature spectrum = wavelength_bundle();
+    shading_spectrum_samples spectrum = wavelength_bundle();
     uint lane = wavelength_lanes;
 
     auto observer() const -> Seen_bundle {
@@ -108,7 +108,7 @@ static inline auto slant(const float index, const float cosine) -> float { retur
 
 static inline auto slant(const float index) -> float { return slant(metal::max(index, 1.0F), Visible_facets::at(0.0F).cosine); }
 
-MEANING("Thickness of a film inside the body, whose index it has, 0 for one on its face") static inline auto inner_film(const metal_surface_properties& surface) -> float {
+MEANING("Thickness of a film inside the body, whose index it has, 0 for one on its face") static inline auto inner_film(const shading_surface_properties& surface) -> float {
     return surface.film_thickness * float(surface.film_weight > 0.0F && metal::abs(surface.film_ior - surface.ior) < 0.01F);
 }
 
@@ -126,10 +126,10 @@ struct Interface {
         return 1.0F + metal::copysign(metal::max(metal::abs(ratio - 1.0F), least_contrast), ratio - 1.0F);
     }
 
-    [[gnu::always_inline]] static auto of(const metal_surface_properties surface, const Passage passage, const bool within, const bool dispersed) -> Interface {
+    [[gnu::always_inline]] static auto of(const shading_surface_properties surface, const Passage passage, const bool within, const bool dispersed) -> Interface {
         constexpr float strongest = 1.0F - 0x1p-12F;
         const float ratio = surface.ior / passage.ior;
-        const float amplitude = metal::copysign(metal::sqrt(metal::min(surface.specular.a * surface_index_reflect(ratio), strongest)), ratio - 1.0F);
+        const float amplitude = metal::copysign(metal::sqrt(metal::min(surface.specular.a * shading_surface_index_reflect(ratio), strongest)), ratio - 1.0F);
         const float weighted = (1.0F + amplitude) / (1.0F - amplitude);
         const float inner = passage.ior * metal::mix(metal::max(weighted, 1.0F / weighted), weighted, metal::max(surface.transmission.a, float(within)));
         const Film film{surface.film_weight * float(inner_film(surface) == 0.0F), {.thickness = surface.film_thickness, .index = surface.film_ior}};
@@ -394,7 +394,7 @@ struct Base_lobes {
     float3 spread;
     float3 entered;
     float4 metamerism;
-    fluorescence glow;
+    shading_fluorescence glow;
     float glow_passed;
     Energy outgoing;
 
@@ -579,12 +579,12 @@ private:
     }
 };
 
-static inline auto glow_of(const metal_surface_properties& surface) -> fluorescence {
+static inline auto glow_of(const shading_surface_properties& surface) -> shading_fluorescence {
     return {surface.fluorescence.rgb, surface.fluorescence.a, surface.fluorescence_band.x, surface.fluorescence_band.y * metal::rsqrt(half_height_variance)};
 }
 
 struct Base {
-    metal_surface_properties surface;
+    shading_surface_properties surface;
     metal::float3x3 frame;
     float3 hidden = 0.0F;
 
@@ -800,7 +800,7 @@ struct Over_lobes {
         Around around;
 
         template <typename Response>
-        [[gnu::always_inline]] auto received(const Mirror_lobe lobe, const Response response, const fluorescence body = {}) const -> Received {
+        [[gnu::always_inline]] auto received(const Mirror_lobe lobe, const Response response, const shading_fluorescence body = {}) const -> Received {
             const float3 normal = over.top.frame[2];
             const bool rises = metal::dot(lobe.axis, normal) > 0.0F;
             const auto leaving = [&] {
@@ -935,7 +935,7 @@ Response(Lobes, metal::float3x3, float) -> Response<Lobes>;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] static inline auto layered(
-    const metal_surface_properties surface, const metal::float3x3 frame, const metal::float3x3 coat_frame, const float3 base_detail = float3(0.0F), const float3 coat_detail = float3(0.0F)) {
+    const shading_surface_properties surface, const metal::float3x3 frame, const metal::float3x3 coat_frame, const float3 base_detail = float3(0.0F), const float3 coat_detail = float3(0.0F)) {
     const Layer<Lacquer> coat{
         .lobe = {Microfacets::rough(surface.coat_roughness, surface.coat_anisotropy, coat_detail), {.beneath = surface.coat_ior}},
         .frame = coat_frame,

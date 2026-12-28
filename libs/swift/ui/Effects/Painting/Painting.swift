@@ -62,7 +62,7 @@ internal import ShadingLayout
                     step, picture, stream, read, _ throws(RenderingError) in
                     let led: [imaging_paint_role: any MTLTexture] = read ?? pictures.mapValues { _ in input }.merging([.motion: input]) { _, input in input }
                     return try painting.plan(
-                        of: input, reading: led, along: drawings, wet: depth, left: medium, moving: motion.reading(over: input) ?? motion_field(), interval: Float(step.seconds),
+                        of: input, reading: led, along: drawings, wet: depth, left: medium, moving: motion.reading(over: input) ?? shading_motion_field(), interval: Float(step.seconds),
                         into: [.shown: picture], on: stream, step: step.index)
                 }
                 return try ImagePresentation.copy(drawn.picture, into: output)

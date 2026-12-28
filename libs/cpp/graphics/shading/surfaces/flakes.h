@@ -80,7 +80,7 @@ struct Glints {
                 const float2 size = metal::exp2(scale.x) * float2(metal::exp2(scale.y), 1.0F);
                 const float4 position(place * rotation(float(heading) * M_PI_F / float(orientations)) / size - 0.5F, slope);
                 const uint4 cell = wrap_hash_cell<uint4>(metal::floor(position));
-                const uint4 salt(mixed_word(as_type<uint2>(scale.xy) ^ heading), kind, 0U);
+                const uint4 salt(shading_mixed_word(as_type<uint2>(scale.xy) ^ heading), kind, 0U);
                 const float4 part = metal::saturate(smootherstep(metal::fract(position)));
                 const float2 upper = metal::max(part.xy, part.zw);
                 const float2 lower = metal::min(part.xy, part.zw);

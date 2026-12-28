@@ -1,5 +1,5 @@
 {
-    "Sheet_stiffness": {
+    "shading_sheet_stiffness": {
         "copy_paper": { "source": "Caliper of 80 g/m2 copy paper. Softness estimated", "thickness": 0.000106, "relaxation": 0.012, "softness": 0.45, "crossing": 0.003 },
         "tissue": { "thickness": 4e-5, "relaxation": 0.005, "softness": 0.35, "crossing": 0.002 },
         "kraft": { "thickness": 0.00012, "relaxation": 0.014, "softness": 0.5, "crossing": 0.004 },
@@ -38,7 +38,7 @@
         "drape_creases": { "length": 1.2, "length_spread": 0.6, "width": 0.05, "width_spread": 0.6, "depth": 0.004, "depth_spread": 0.6, "curvature_spread": 0.1, "orientation": 1.5708, "orientation_spread": 0.05, "density": 0.5, "density_spread": 0.6, "taper": 0.8, "seed": 5 },
         "pressed_creases": { "length": 0.24, "length_spread": 0.6, "width": 0.006, "width_spread": 0.35, "depth": -0.00085, "depth_spread": 0.4, "curvature_spread": 0.24, "orientation": 1.5708, "orientation_spread": 0.14, "density": 0.18, "taper": 0.35, "displaced": 0.78, "asymmetry": 0.62, "seed": 6 }
     },
-    "Sheet_crushing": {
+    "shading_sheet_crushing": {
         "crushed": { "source": "Slopes, facets and smooth places estimated for a sheet 210 mm wide. Ridges end and meet as in Blair and Kudrolli, arXiv cond-mat/0412678", "size": 0.055, "ratio": 0.62, "count": 6, "slope": 0.085, "evenness": 0.15, "patch": 0.1, "width": 0.0002, "wear": 0.12, "seed": 1 },
         "crushed_foil": { "source": "Slope and facets estimated for a sheet 210 mm wide", "size": 0.045, "ratio": 0.62, "count": 8, "slope": 0.28, "evenness": 0.7, "patch": 0.12, "width": 8e-5, "seed": 2 },
         "kneaded": { "base": "crushed", "size": 0.09, "ratio": 0.6, "slope": 0.2, "evenness": 0.35, "patch": 0.16, "width": 0.0004, "wear": 0.18, "seed": 5 },
@@ -51,7 +51,7 @@
         "crumpled_cloth": { "size": 0.055, "ratio": 0.6, "count": 4, "slope": 0.15, "evenness": 0.6, "patch": 0.12, "width": 0.0015, "wear": 0.12, "seed": 4 },
         "packed_cloth": { "size": 0.1, "ratio": 0.6, "count": 4, "slope": 0.3, "evenness": 0.4, "patch": 0.16, "width": 0.0018, "seed": 11 }
     },
-    "Sheet_crease": {
+    "shading_sheet_crease": {
         "letter_first": { "source": "Face and ink break along a line of 0.1 to 0.2 mm, on 0.19 to 0.45 of its length, on a map of 1918, Library of Congress 2008620446 (public domain)", "from": [0.0, 0.099], "to": [0.21, 0.099], "angle": -3.1416, "radius": 0.0002, "wear": 0.1, "band": 0.00015 },
         "letter_second": { "base": "letter_first", "from": [0.0, 0.198], "to": [0.21, 0.198] },
         "letter_corner": { "base": "letter_first", "from": [0.115, 0.125], "to": [0.175, 0.06], "angle": 2.4, "radius": 0.0003, "taper": 0.03, "wear": 0.25 },

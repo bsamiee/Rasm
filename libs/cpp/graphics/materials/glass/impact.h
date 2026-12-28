@@ -327,8 +327,8 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
         const float left = metal::max(struck_pane.body - taken.value - all.spalled.value, 0.0F);
         const Dual<2> moved = all.rise * (1.0F - all.crushed);
         const Surface_state glass = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::age, &Surface_state::pieces>(
-            laid ? with<&metal_surface_properties::coat_thickness, &metal_surface_properties::coat_roughness>(body, left, flaked ? roughness : body.coat_roughness)
-                 : with<&metal_surface_properties::thickness, &metal_surface_properties::roughness>(body, left, flaked ? roughness : body.roughness),
+            laid ? with<&shading_surface_properties::coat_thickness, &shading_surface_properties::coat_roughness>(body, left, flaked ? roughness : body.coat_roughness)
+                 : with<&shading_surface_properties::thickness, &shading_surface_properties::roughness>(body, left, flaked ? roughness : body.roughness),
             laid ? held.height : held.height + moved,
             held.coat + moved,
             flaked ? 0.0F : held.age,
@@ -336,7 +336,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
         const float hollow = all.spalled.value > 0.0F ? Gas_wall{struck_pane.index}.mirrored(metal::rsqrt(1.0F + metal::length_squared(metric_relief(struck_pane.at, all.spalled).slope))) : 0.0F;
         const Surface_state seen = Embedded_body{}.clouded(float3(1.0F), hollow, left).behind(float3(0.0F), all.beneath.value, left).seen_in(glass, held.constituent);
         const Dual<2> white = laid ? either(all.crushed, all.open * Gas_wall{struck_pane.index}.turned()) : all.crushed;
-        const auto powder = with<&metal_surface_properties::roughness, &metal_surface_properties::coat>(beneath(seen.surface, float3(1.0F)), 1.0F, float4(1.0F, 1.0F, 1.0F, 0.0F));
+        const auto powder = with<&shading_surface_properties::roughness, &shading_surface_properties::coat>(beneath(seen.surface, float3(1.0F)), 1.0F, float4(1.0F, 1.0F, 1.0F, 0.0F));
         const Surface_state crushed = seen.replaced(shading::lying_on(seen.surface, powder, shading::grain_light(float3(1.0F), shading::grains_behind(all.crushed.value))), white, held.constituent)
                                           .with<&Surface_state::height>(select(seen.height, seen.coat, white.value > 0.5F))
                                           .raised(all.crumbs);
@@ -344,7 +344,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
         const auto& remains = crushed.surface;
         const float2 kept = laid ? float2(1.0F, standing) : float2(standing, 1.0F);
         return crushed.with<&Surface_state::surface, &Surface_state::coat, &Surface_state::edge>(
-            with<&metal_surface_properties::opacity, &metal_surface_properties::coat>(remains, remains.opacity * kept.x, float4(remains.coat.rgb, remains.coat.a * kept.y)),
+            with<&shading_surface_properties::opacity, &shading_surface_properties::coat>(remains, remains.opacity * kept.x, float4(remains.coat.rgb, remains.coat.a * kept.y)),
             laid ? mix(held.height, crushed.coat, standing) : crushed.coat,
             laid ? held.edge : max(held.edge, -all.rim));
     };

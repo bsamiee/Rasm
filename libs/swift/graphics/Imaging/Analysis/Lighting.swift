@@ -15,7 +15,7 @@ public struct LightReadings: Sendable {
             try ImageGPU.texture(on: device, width: width, height: height, format: .rgba32Float, storage: .shared, usage: [.shaderRead, .shaderWrite])
         }
         let side = Int(imaging_light_facing_side)
-        table = try target(Int(measured_columns), Int(imaging_light_row.count.rawValue))
+        table = try target(Int(imaging_measured_columns), Int(imaging_light_row.count.rawValue))
         facings = isShaped ? try target(side, side) : nil
     }
 
@@ -37,9 +37,9 @@ public struct LightReadings: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_lighting {
-    public init(in gamut: Gamut, seen view: shading_camera_view = .init(), likeness: Float = 0.06, height: Float = 0.7, elapsed: Float = 0, settling: Float = 0, region: Sample_region = .init()) {
+    public init(in gamut: Gamut, seen view: shading_camera_view = .init(), likeness: Float = 0.06, height: Float = 0.7, elapsed: Float = 0, settling: Float = 0, region: shading_sample_region = .init()) {
         self.init(
-            light: .init(gamut.luminanceWeights), to_xyz: metal_working_gamut(gamut).to_xyz, view: view, likeness: likeness, height: height, elapsed: elapsed, settling: settling, region: region)
+            light: .init(gamut.luminanceWeights), to_xyz: shading_color_gamut(gamut).to_xyz, view: view, likeness: likeness, height: height, elapsed: elapsed, settling: settling, region: region)
     }
 
     public func plan(
@@ -61,12 +61,12 @@ extension imaging_lighting {
 }
 
 extension imaging_light {
-    public func lamp(seen view: shading_camera_view, albedo: Float = 0.18) -> metal_light { imaging_light_lamp(self, view.camera, albedo) }
+    public func lamp(seen view: shading_camera_view, albedo: Float = 0.18) -> shading_light { imaging_light_lamp(self, view.camera, albedo) }
 
     public func followed<Result>(
-        by rig: light_rig, under daylight: light_daylight = .measured, accents: [imaging_light_accent] = [], most: Int = 3, _ body: (light_rig) -> Result
+        by rig: shading_light_rig, under daylight: shading_light_daylight = .measured, accents: [imaging_light_accent] = [], most: Int = 3, _ body: (shading_light_rig) -> Result
     ) -> Result {
-        var (lamps, cards) = unsafe (Array(repeating: light_rig_lamp(), count: most), Array(repeating: light_rig_card(), count: Int(rig.cards.count)))
+        var (lamps, cards) = unsafe (Array(repeating: shading_light_rig_lamp(), count: most), Array(repeating: shading_light_rig_card(), count: Int(rig.cards.count)))
         return lamps.withUnsafeMutableBufferPointer { lamps in
             cards.withUnsafeMutableBufferPointer { cards in
                 withUnsafePointer(to: rig) { rig in

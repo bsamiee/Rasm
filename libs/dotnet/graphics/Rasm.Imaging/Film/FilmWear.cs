@@ -37,7 +37,7 @@ public sealed partial record FilmGauge {
     internal bool Runs => Rate != Frequency.Zero;
 
     [Description("Number of the frame that shows once the film has run for a time")]
-    internal int Shown(NodaTime.Duration running) => FilmTypes.film_frame_index(new Film_gauge { rate = (float)Rate.Hertz }, running.TotalSeconds);
+    internal int Shown(NodaTime.Duration running) => FilmTypes.imaging_film_frame_index(new imaging_film_gauge { rate = (float)Rate.Hertz }, running.TotalSeconds);
 
     [Description("What finding the scene in the gate reads")]
     internal EffectNeeds Needs(EffectClock clock, Option<FilmStop> stop) => clock.Needs + new EffectNeeds { Time = stop.IsSome, Shot = stop.IsSome || Runs };

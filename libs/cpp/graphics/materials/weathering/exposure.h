@@ -7,8 +7,8 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_weathering {
-    Relief_sky_view sky MEANING("Horizon of the surface at this point in its history");
-    Relief_erosion weather MEANING("Storms of this exposure and how the ground answers them. No storms leave the surface intact");
+    imaging_relief_sky_view sky MEANING("Horizon of the surface at this point in its history");
+    imaging_relief_erosion weather MEANING("Storms of this exposure and how the ground answers them. No storms leave the surface intact");
     float finest PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Smallest edge or crevice that wears by itself, then three of 4 times the last. 0 keeps those measured before") USUAL(0.0002F, 0.01F);
     float burnish PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Erosion depth that polishes a surface by half. Zero leaves its finish intact");
     float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Way its water carries what earlier stages deposited until 1/e is left, for a leak to lay down. 0 for none") USUAL(0.01F, 0.5F);
@@ -39,7 +39,7 @@ static_assert(sizeof(material_eaves) == 12U);
     constexpr float loose_pores = 0.4F;
     const float polish = burnish > 0.0F ? taken.value / (taken.value + burnish) : 0.0F;
     const auto face =
-        with<&metal_surface_properties::roughness, &metal_surface_properties::coat_roughness>(held.surface, held.surface.roughness * (1.0F - polish), held.surface.coat_roughness * (1.0F - polish));
+        with<&shading_surface_properties::roughness, &shading_surface_properties::coat_roughness>(held.surface, held.surface.roughness * (1.0F - polish), held.surface.coat_roughness * (1.0F - polish));
     const auto standing = [&] {
         const float kept = 1.0F - weather.ground.yielding(held.hardness.value) / weather.ground.yielding(held.body_hardness);
         const Dual<2> proud = min(max(taken * kept, -0.5F * held.constituent_breadth), 0.5F * held.constituent_breadth);

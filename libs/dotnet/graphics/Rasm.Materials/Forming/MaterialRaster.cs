@@ -33,7 +33,7 @@ public sealed record MaterialPlane(SurfaceTexture Texture, params Seq<TextureLan
     internal unsafe material_plane Parameters(MaterialLibrary library, PinnedMemory pins) {
         material_plane plane = new() {
             texture = library.Address(Texture, pins), lane_count = (uint)Lanes.Count,
-            light = (Viewing_lamp*)Lamp.Map(lamp => (nint)pins.Of<Viewing_lamp>(new[] { new Viewing_lamp { emitter = lamp.Emitter.Parameters, adaptation = lamp.Adaptation } })).IfNone(0),
+            light = (shading_viewing_lamp*)Lamp.Map(lamp => (nint)pins.Of<shading_viewing_lamp>(new[] { new shading_viewing_lamp { emitter = lamp.Emitter.Parameters, adaptation = lamp.Adaptation } })).IfNone(0),
         };
         Code(Lanes, plane.lanes);
         return plane;
@@ -383,7 +383,7 @@ public static class LampEmitters {
     extension(LampEmitter lamp) {
         [Description("A lamp by its power at even steps from the shortest wavelength, in any unit and any number of steps")]
         public static LampEmitter Measured(UnitsNet.Length shortest, UnitsNet.Length interval, Seq<float> power) {
-            int bins = int.Min(power.Count, Unsafe.SizeOf<metal_sampled_spectrum>() / sizeof(float) - 2);
+            int bins = int.Min(power.Count, Unsafe.SizeOf<shading_spectrum_table>() / sizeof(float) - 2);
             float step = float.Max(power.Count - 1, 1) / float.Max(bins - 1, 1);
             return new() {
                 Spectrum = LampSpectrum.Sampled, Sampled = new() { Shortest = shortest, Interval = interval * step, Values = toSeq(Range(0, bins)).Map(Between).Strict() },
@@ -396,8 +396,8 @@ public static class LampEmitters {
             }
         }
 
-        internal lamp_emitter Parameters => new() {
-            spectrum = (lamp_spectrum)lamp.Spectrum, temperature = (float)lamp.Temperature.Kelvins, sampled = new() {
+        internal shading_lamp Parameters => new() {
+            spectrum = (shading_lamp_spectrum)lamp.Spectrum, temperature = (float)lamp.Temperature.Kelvins, sampled = new() {
                 shortest = (float)lamp.Sampled.Shortest.Micrometers, interval = (float)lamp.Sampled.Interval.Micrometers, values = lamp.Sampled.Values.ToArray(),
             },
         };

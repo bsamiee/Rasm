@@ -14,7 +14,7 @@ extension imaging_structure {
 
 extension imaging_course {
     public static func form(hand: Float = 0, following: Float = 1, smoothing: Float = 0.006, contrast: Float = 0) -> Self {
-        Self(hand: hand, following: following, bordering: 0, smoothing: smoothing, faint: imaging_structure_faint, contrast: contrast, slack: 0.5, interval: 0, motion: motion_field())
+        Self(hand: hand, following: following, bordering: 0, smoothing: smoothing, faint: imaging_structure_faint, contrast: contrast, slack: 0.5, interval: 0, motion: shading_motion_field())
     }
 }
 
@@ -24,7 +24,7 @@ extension [imaging_guide: any MTLTexture] {
     }
 }
 
-extension Stripes {
+extension imaging_stripes {
     public func solved(
         over size: SIMD2<Int>, led guides: [imaging_guide: any MTLTexture] = [:], tone: (any MTLTexture)? = nil, stream: Pass.Plan.Stream? = nil,
         into surface: (SIMD2<Int>) throws(RenderingError) -> any MTLTexture

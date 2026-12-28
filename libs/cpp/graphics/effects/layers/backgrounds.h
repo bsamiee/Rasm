@@ -60,7 +60,7 @@ typedef struct SUBJECT(pattern) effect_background_points {
 
 typedef struct SUBJECT(pattern) effect_background_ornament {
     shading_ornament_strap strap MEANING("Look of the straps, or of the joints between cells");
-    metal_packed_float3x2 frame MEANING("Points right and down from the corner of the layer to sides of a tile, up along the second axis");
+    packed_float3x2 frame MEANING("Points right and down from the corner of the layer to sides of a tile, up along the second axis");
     int32_t repeats MEANING("Repeats of the pattern taken out of that frame along and up, so that a place far from its origin stays exact")[2];
     float behind PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the layer that stays beneath the pattern, 0 to take its place");
     float kinds PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light of a piece it takes for its kind, as in a checker") SUBJECT(color);
@@ -105,7 +105,7 @@ typedef struct SUBJECT(pattern) effect_background_curtains {
     float ray_depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the gaps between rays lose");
     uint32_t curtains PARAMETER(parameter_unit_one, 1, effect_background_most_curtains, "Curtains behind each other");
     shading_color_mixing mixing;
-    metal_octaves_parameters octaves;
+    shading_octaves octaves;
 } effect_background_curtains;
 
 typedef struct SUBJECT(pattern) effect_background_bend {
@@ -309,7 +309,7 @@ static inline auto drawn(const thread effect_background_curtains& record, const 
         const float3 normal = slope_normal(gradient);
         const auto threads = shading::basis(normal, safe_normalize(float3(fiber, metal::dot(gradient, fiber))));
         const auto woven =
-            with<&metal_surface_properties::anisotropy>(dielectric_surface(color.rgb, record.roughness), slope_moment(metal::abs(record.anisotropy), record.anisotropy < 0.0F ? M_PI_2_F : 0.0F));
+            with<&shading_surface_properties::anisotropy>(dielectric_surface(color.rgb, record.roughness), slope_moment(metal::abs(record.anisotropy), record.anisotropy < 0.0F ? M_PI_2_F : 0.0F));
         const shading::Layer<shading::Microflakes> sheen{.lobe = shading::Microflakes::upright(record.roughness), .frame = threads, .weight = record.sheen, .underside = metal::sqrt(color.rgb)};
         return shading::viewed(shading::Over{sheen, shading::Base{woven, threads}}, {float3(0.0F, 0.0F, 1.0F)}).evaluate(float4(record.lamp).xyz, record.lamp.w).value;
     };
@@ -353,7 +353,7 @@ static inline auto drawn(const thread effect_background_strands& record, const S
         const float2 place((uv.x * rate + record.travel / rate) * record.frequency, float(index));
         const float height =
             perlin_noise(branch(record.seed, index))
-                .octaves(Octaves<metal_fractal_code_ridged_multifractal>{.spectrum = {.detail = 2.0F, .roughness = record.roughness, .lacunarity = 2.0F}, .offset = 1.0F, .gain = 1.0F})(place)
+                .octaves(Octaves<shading_fractal_ridged_multifractal>{.spectrum = {.detail = 2.0F, .roughness = record.roughness, .lacunarity = 2.0F}, .offset = 1.0F, .gain = 1.0F})(place)
                 .value;
         const float ridge = record.horizon - depth * record.rise - record.relief * height;
         const float coverage = shape_coverage(ridge - uv.y, band);

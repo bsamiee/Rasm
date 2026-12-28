@@ -154,7 +154,7 @@ auto lost_by(const effect_sky_matter& matter) -> packed_float4 {
     constexpr auto reference = 0.55F;
     const auto& stated = matter.spectrum;
     const bool follows = std::ranges::all_of(std::array{stated.x, stated.y, stated.z, stated.w}, [](float share) static { return share == 0.0F; });
-    return each_wavelength([&](float share, float wavelength) { return matter.extinction * (follows ? std::pow(wavelength / reference, -matter.power) : share); }, stated, daylit_air.wavelengths);
+    return each_wavelength([&](float share, float wavelength) { return matter.extinction * (follows ? std::pow(wavelength / reference, -matter.power) : share); }, stated, shading_daylit_air.wavelengths);
 }
 
 // --- [COEFFICIENTS]
@@ -198,7 +198,7 @@ auto source_of(const effect_sky_body& body) -> effect_sky_source {
     return {
         .direction = {.x = body.direction.x / length, .y = body.direction.y / length, .z = body.direction.z / length},
         .angular_radius = body.angular_radius,
-        .irradiance = each_wavelength(std::multiplies{}, daylit_air.irradiance, shading_air_shares(body.light)),
+        .irradiance = each_wavelength(std::multiplies{}, shading_daylit_air.irradiance, shading_air_shares(body.light)),
         .limb = body.limb,
         .lit = body.lit,
         .north = body.north
@@ -332,7 +332,7 @@ auto range_of(const Seen_sky& sky, std::size_t deck, float stated, std::size_t c
 auto is_dark(const effect_sky_sight& sight) -> bool {
     constexpr auto brightest_moon = 1.0e-3F;
     return std::ranges::none_of(
-        std::span{sight.bodies}.first(sight.count), [](const effect_sky_source& body) static { return body.share > 0.0F && summed(body.irradiance) > brightest_moon * summed(daylit_air.irradiance); });
+        std::span{sight.bodies}.first(sight.count), [](const effect_sky_source& body) static { return body.share > 0.0F && summed(body.irradiance) > brightest_moon * summed(shading_daylit_air.irradiance); });
 }
 
 // --- [REFUSALS]
@@ -391,7 +391,7 @@ auto shaped(const Seen_sky& sky, const scheduling_request& request, std::uint32_
 
 auto drawable(const Seen_sky& sky, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& clouds = sky.clouds;
-    const auto bare = [](const metal_light& lamp, std::uint32_t row) static {
+    const auto bare = [](const shading_light& lamp, std::uint32_t row) static {
         return every(within("clouds.lamps.picture", lamp.picture.handle, 0.0, 0.0, row),
             within("clouds.lamps.profile", lamp.profile.handle, 0.0, 0.0, row),
             within("clouds.lamps.mask_count", lamp.mask_count, 0.0, 0.0, row));
@@ -508,7 +508,7 @@ auto each_deck(std::span<const Cloud_row> rows, auto make) -> std::vector<Resour
 
 auto lift_of(const effect_cloud_edge& edge) -> float {
     const auto gain = std::exp2(-edge.billows.roughness);
-    return edge.billows.turbulence * edge.billows.protrusion * (billow_widest - billow_datum) / (1.0F - gain);
+    return edge.billows.turbulence * edge.billows.protrusion * (effect_billow_widest - effect_billow_datum) / (1.0F - gain);
 }
 
 auto strayed(const effect_cloud_edge& edge) -> float {
@@ -655,9 +655,9 @@ auto listed_rows(std::vector<Cloud_row> rows) -> Record {
     return Record{rows, stations, inks};
 }
 
-auto cloud_lamps(const Seen_sky& sky) -> std::vector<metal_light> {
-    return borrowed(sky.clouds.lamps, sky.clouds.lamp_count) | std::views::transform([&](metal_light lamp) {
-        const auto under = lamp.shape == metal_light_shape_distant ? packed_float2{} : sky.eye;
+auto cloud_lamps(const Seen_sky& sky) -> std::vector<shading_light> {
+    return borrowed(sky.clouds.lamps, sky.clouds.lamp_count) | std::views::transform([&](shading_light lamp) {
+        const auto under = lamp.shape == shading_light_shape_distant ? packed_float2{} : sky.eye;
         lamp.center = {.x = lamp.center.x - under.x, .y = lamp.center.y, .z = lamp.center.z - under.y};
         return lamp;
     }) | std::ranges::to<std::vector>();
@@ -761,7 +761,7 @@ auto clouds_of(Plan& plan, const Seen_sky& sky, const std::vector<Cloud_row>& ro
     const Record frames{frame};
     const Reads reads{
         .resources = read,
-        .records = {listed_rows(rows), Record{march}, Record{sky.medium}, Record{sky.sight}, frames, listed(cloud_lamps(sky), metal_light{})},
+        .records = {listed_rows(rows), Record{march}, Record{sky.medium}, Record{sky.sight}, frames, listed(cloud_lamps(sky), shading_light{})},
         .handles = textures_of(plan, sky, rows, 0U),
         .reach = {Reach{}, Reach{}, around(sky.spacing())}
     };
@@ -792,7 +792,7 @@ auto clouds_of(Plan& plan, const Seen_sky& sky, const std::vector<Cloud_row>& ro
         const bool started = earlier != Resource::none && earlier_moments != Resource::none && earlier_frame != Resource::none;
         const auto current = started ? plan.scratch(light) : picture;
         const std::vector joined{current, earlier, moments, earlier_moments, earlier_frame};
-        const metal_accumulation settings{
+        const reconstruction_accumulation settings{
             .interval = sky.clouds.interval,
             .half_life = sky.clouds.half_life,
             .clip = sky.clouds.deviations,
@@ -841,16 +841,16 @@ auto starry(Plan& plan, const Seen_sky& above, const effect_sky_night& night, co
 
 // --- [LAMPS]
 
-auto lamp_of(const effect_sky_medium& medium, const effect_sky_body& body, double altitude, float exposure) -> metal_light {
+auto lamp_of(const effect_sky_medium& medium, const effect_sky_body& body, double altitude, float exposure) -> shading_light {
     constexpr auto least_angle = 1.0e-4F;
     const auto source = source_of(body);
     const auto angle = std::max(source.angular_radius, least_angle);
     const auto spread = exposure / (std::numbers::pi_v<float> * std::sin(angle) * std::sin(angle));
     const auto seen = shading_air_seen(arriving(medium, source, altitude));
-    return {.shape = metal_light_shape_distant, .center = source.direction, .angular_radius = angle, .radiance = {.x = seen.x * spread, .y = seen.y * spread, .z = seen.z * spread}};
+    return {.shape = shading_light_shape_distant, .center = source.direction, .angular_radius = angle, .radiance = {.x = seen.x * spread, .y = seen.y * spread, .z = seen.z * spread}};
 }
 
-auto lamps_of(const effect_sky_scene& scene) -> std::vector<metal_light> {
+auto lamps_of(const effect_sky_scene& scene) -> std::vector<shading_light> {
     return bodies(scene)
            | std::views::transform([&, medium = medium_of(scene.air)](const effect_sky_body& body) { return lamp_of(medium, body, double{altitude_of(scene)}, scene.exposure); })
            | std::ranges::to<std::vector>();
@@ -941,9 +941,9 @@ auto planned(const effect_sky_scene& scene, const Seen_sky& above, const schedul
     std::ranges::for_each(std::views::repeat(plan.picture(scheduling_format_rgba16_float), plan.wants(effect_sky_role_sunlight) ? 1 : 0), [&](const scheduling_resource& sunlight) {
         plan.output(whole("effect_sky_ground"), as_role(effect_sky_role_sunlight, sunlight), {.resources = lighting, .records = lit_by, .reach = {Reach{}, Reach{}, Reach{}}});
     });
-    std::ranges::for_each(std::views::repeat(lamps_of(scene), plan.wants(effect_sky_role_lights) && scene.count > 0U ? 1 : 0), [&](const std::vector<metal_light>& lights) {
+    std::ranges::for_each(std::views::repeat(lamps_of(scene), plan.wants(effect_sky_role_lights) && scene.count > 0U ? 1 : 0), [&](const std::vector<shading_light>& lights) {
         plan.output({.function = "effect_sky_lights", .grid = {scene.count, 1U, 1U}},
-            as_role(effect_sky_role_lights, buffer(lights.size() * sizeof(metal_light))),
+            as_role(effect_sky_role_lights, buffer(lights.size() * sizeof(shading_light))),
             {.resources = std::vector(std::from_range, std::span{lighting}.subspan(3U, effect_cloud_most_decks)), .records = {Record{lights}, matter, seen, Record{march}, listed_rows(rows)}});
     });
     const auto output = [&](effect_sky_role role, scheduling_format format, bool joins) { return joins || plan.wants(role) ? as_role(role, plan.picture(format)) : scheduling_resource{}; };
@@ -1025,7 +1025,7 @@ extern "C" auto effect_sky_plan(const effect_sky_scene* scene, const scheduling_
     return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
 }
 
-extern "C" auto effect_sky_lights_read(const effect_sky_scene* scene, metal_light* lights) noexcept -> std::uint32_t {
+extern "C" auto effect_sky_lights_read(const effect_sky_scene* scene, shading_light* lights) noexcept -> std::uint32_t {
     const auto written = drawable(*scene).transform([&] { return std::ranges::copy(lamps_of(*scene), borrowed(lights, scene->count).begin()); });
     return written ? scene->count : 0U;
 }

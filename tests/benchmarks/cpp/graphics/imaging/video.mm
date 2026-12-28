@@ -21,14 +21,14 @@ namespace {
 
 constexpr std::array<std::int64_t, 2> copy_counts{1, 4};
 constexpr std::array<std::int64_t, 2> block_forms{0, 1};
-constexpr metal_pixel_encoding codes{.encoding = {.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_srgb}, .alpha = metal_pixel_alpha_premultiplied};
+constexpr shading_color_pixel codes{.encoding = {.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_srgb}, .alpha = shading_color_alpha_premultiplied};
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto taped(const benchmark::State& state) -> Work {
     constexpr auto light = 0.25F;
     imaging_video video{.path = {.standard = video_standard_ntsc, .receiver = video_receiver_comb, .seed = 1U}};
-    video.path.links[0] = {.channel = {.wiring = video_wiring_composite}, .tape = video_tape_vhs, .copies = static_cast<std::uint32_t>(state.range(2))};
+    video.path.links[0] = {.channel = {.wiring = imaging_video_wiring_composite}, .tape = video_tape_vhs, .copies = static_cast<std::uint32_t>(state.range(2))};
     video.path.receiver.gamma = video_standard_ntsc.gamma;
     return {
         .plan = {imaging_video_plan, video},
@@ -44,7 +44,7 @@ auto saved(const benchmark::State& state) -> Work {
         imaging_jpeg_history history;
     };
 
-    const auto made = std::make_shared<History>(History{.copy = {.coding = {.quality = 25, .color = jpeg_color_code_ratio420}}});
+    const auto made = std::make_shared<History>(History{.copy = {.coding = {.quality = 25, .color = imaging_jpeg_color_ratio420}}});
     made->history = {.copies = &made->copy, .copy_count = 1U, .pixels = codes};
     return {
         .plan = {imaging_jpeg_plan, std::shared_ptr<const imaging_jpeg_history>{made, &made->history}},
@@ -61,7 +61,7 @@ auto streamed(const benchmark::State& state) -> Work {
     stream.frame = 1U;
     stream.partition = imaging_codec_partition_quadtree;
     stream.partition.form = static_cast<float>(state.range(2));
-    stream.drag.field = {.across = {4.0F, 0.0F}, .down = {0.0F, 4.0F}, .span = -stream.interval, .fit = picture_fit_covering};
+    stream.drag.field = {.across = {4.0F, 0.0F}, .down = {0.0F, 4.0F}, .span = -stream.interval, .fit = shading_picture_fit_covering};
     return {
         .plan = {imaging_codec_plan, imaging_codec{.stream = stream, .fields = nullptr, .pixels = codes}},
         .given =
@@ -98,7 +98,7 @@ auto torn(const benchmark::State& state) -> Work {
                             .smear = 0.5F,
                             .chroma = 1.0F,
                             .stops = 3.0F,
-                            .wrap = metal_wrap_mode_code_periodic},
+                            .wrap = shading_texture_wrap_periodic},
                     .fields = nullptr,
                     .pixels = codes
                 }},

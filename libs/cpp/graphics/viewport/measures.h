@@ -43,7 +43,7 @@ typedef struct viewport_measure {
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance over which a surface bends, so a wide one passes over fine relief") USUAL(0.001F, 1.0F);
     float ambient PARAMETER(parameter_unit_watt_per_square_meter, 0.0F, INFINITY, "Light that reaches every side alike");
     float aspect PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight a lamp keeps on a slope that runs across it. 1 lights every slope alike") USUAL(0.0F, 1.0F);
-    uint32_t lamps PARAMETER(parameter_unit_one, 0U, metal_most_lamps, "Lamps bound");
+    uint32_t lamps PARAMETER(parameter_unit_one, 0U, shading_most_lamps, "Lamps bound");
 } viewport_measure;
 
 typedef enum __attribute__((enum_extensibility(closed))) viewport_normal_role : uint32_t { viewport_normal_role_picture = viewport_surface_roles } viewport_normal_role;
@@ -59,7 +59,7 @@ typedef struct viewport_normal_fit {
 #ifndef __METAL_VERSION__
 typedef struct viewport_measuring {
     viewport_measure measure;
-    const metal_light* _Nullable lamps;
+    const shading_light* _Nullable lamps;
 } viewport_measuring;
 #endif
 

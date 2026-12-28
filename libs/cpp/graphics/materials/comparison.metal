@@ -17,12 +17,12 @@ auto relative(const float a, const float b) -> float { return safe_div(metal::ab
 auto color_step(const float3 a, const float3 b) -> float { return metal::distance(rgb_to_oklab(a), rgb_to_oklab(b)); }
 
 template <auto... Layer>
-auto layer_steps(const thread metal_surface_properties& a, const thread metal_surface_properties& b) -> float {
+auto layer_steps(const thread shading_surface_properties& a, const thread shading_surface_properties& b) -> float {
     return (... + color_step((a.*Layer).a * (a.*Layer).rgb, (b.*Layer).a * (b.*Layer).rgb));
 }
 
 template <auto Layer, auto... Depth>
-auto depth_steps(const thread metal_surface_properties& a, const thread metal_surface_properties& b) -> float {
+auto depth_steps(const thread shading_surface_properties& a, const thread shading_surface_properties& b) -> float {
     return metal::min((a.*Layer).a, (b.*Layer).a) * (... + relative(a.*Depth, b.*Depth));
 }
 
@@ -30,26 +30,26 @@ auto lobe_step(const float weight, const float2 roughness, const float2 a, const
 
 // --- [APPEARANCE]
 
-auto body_color(const thread metal_surface_properties& held) -> float3 { return held.opacity * surface_color(held) * metal::mix(float3(1.0F), held.coat.rgb, held.coat.a); }
+auto body_color(const thread shading_surface_properties& held) -> float3 { return held.opacity * shading_surface_color(held) * metal::mix(float3(1.0F), held.coat.rgb, held.coat.a); }
 
-auto mirror_color(const thread metal_surface_properties& held) -> float3 {
-    return held.specular.a * held.specular.rgb * surface_index_reflect(held.ior) + held.coat.a * surface_index_reflect(held.coat_ior);
+auto mirror_color(const thread shading_surface_properties& held) -> float3 {
+    return held.specular.a * held.specular.rgb * shading_surface_index_reflect(held.ior) + held.coat.a * shading_surface_index_reflect(held.coat_ior);
 }
 
-auto shine(const thread metal_surface_properties& held) -> float { return metal::max(held.specular.a, held.conductor.a); }
+auto shine(const thread shading_surface_properties& held) -> float { return metal::max(held.specular.a, held.conductor.a); }
 
-auto color_steps(const thread metal_surface_properties& a, const thread metal_surface_properties& b) -> float {
+auto color_steps(const thread shading_surface_properties& a, const thread shading_surface_properties& b) -> float {
     return color_step(body_color(a), body_color(b)) + color_step(mirror_color(a), mirror_color(b)) + color_step(a.conductor.a * float3(a.edge), b.conductor.a * float3(b.edge))
            + color_step(a.transmission.a * a.scattering.rgb, b.transmission.a * b.scattering.rgb)
-           + layer_steps<&metal_surface_properties::transmission,
-               &metal_surface_properties::subsurface,
-               &metal_surface_properties::fuzz,
-               &metal_surface_properties::emission,
-               &metal_surface_properties::haze,
-               &metal_surface_properties::fluorescence>(a, b);
+           + layer_steps<&shading_surface_properties::transmission,
+               &shading_surface_properties::subsurface,
+               &shading_surface_properties::fuzz,
+               &shading_surface_properties::emission,
+               &shading_surface_properties::haze,
+               &shading_surface_properties::fluorescence>(a, b);
 }
 
-auto gloss_steps(const thread metal_surface_properties& a, const thread metal_surface_properties& b) -> float {
+auto gloss_steps(const thread shading_surface_properties& a, const thread shading_surface_properties& b) -> float {
     const float shining = metal::min(shine(a), shine(b));
     return lobe_step(shining, float2(a.roughness, b.roughness), a.anisotropy, b.anisotropy)
            + lobe_step(metal::min(a.coat.a, b.coat.a), float2(a.coat_roughness, b.coat_roughness), a.coat_anisotropy, b.coat_anisotropy)
@@ -64,15 +64,15 @@ auto slope_steps(const thread material_texel& a, const thread material_texel& b,
     return safe_div(moved, width) + metal::distance(float2(a.coat_slope), float2(b.coat_slope));
 }
 
-auto share_steps(const thread metal_surface_properties& a, const thread metal_surface_properties& b) -> float {
+auto share_steps(const thread shading_surface_properties& a, const thread shading_surface_properties& b) -> float {
     const float3 spread(a.subsurface_radius.rgb);
     const float3 other(b.subsurface_radius.rgb);
     const float widest = metal::max(metal::length(spread), metal::length(other));
     return metal::abs(a.opacity - b.opacity) + metal::abs(a.film_weight - b.film_weight) + metal::abs(a.thin_wall - b.thin_wall)
            + metal::min(a.film_weight, b.film_weight) * (relative(a.film_thickness, b.film_thickness) + relative(a.film_ior, b.film_ior))
            + metal::min(a.subsurface.a, b.subsurface.a) * safe_div(metal::distance(spread, other), widest)
-           + depth_steps<&metal_surface_properties::transmission, &metal_surface_properties::transmission_depth, &metal_surface_properties::thickness, &metal_surface_properties::dispersion>(a, b)
-           + depth_steps<&metal_surface_properties::coat, &metal_surface_properties::coat_thickness, &metal_surface_properties::coat_darkening>(a, b);
+           + depth_steps<&shading_surface_properties::transmission, &shading_surface_properties::transmission_depth, &shading_surface_properties::thickness, &shading_surface_properties::dispersion>(a, b)
+           + depth_steps<&shading_surface_properties::coat, &shading_surface_properties::coat_thickness, &shading_surface_properties::coat_darkening>(a, b);
 }
 
 auto glint_steps(const thread material_texel& a, const thread material_texel& b) -> float {
@@ -104,7 +104,7 @@ auto counter(device Value& value) -> device metal::atomic_uint* {
     metal::texture2d<uint, metal::access::read> slots [[texture(2)]],
     device material_difference& found [[buffer(0)]],
     constant material_threshold& least [[buffer(1)]],
-    constant Material_region& region [[buffer(2)]],
+    constant material_region& region [[buffer(2)]],
     const device Surface_state* state [[buffer(3)]],
     const device Surface_state* other [[buffer(4)]],
     constant uint& stride [[buffer(5)]]) {

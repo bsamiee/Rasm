@@ -20,7 +20,7 @@ internal static class Painting {
         internal Seq<(imaging_guide Kind, PlannedSource Source)> Guides
             => [(imaging_guide.outlines, lead.Outlines), (imaging_guide.motion, lead.Motion.Map(static motion => motion.Vectors)), (imaging_guide.form, lead.Form)];
 
-        internal (float Seconds, motion_field Field) Moved => lead.Motion.Map(static motion => (motion.Seconds, motion.Field)).IfNone((0f, default(motion_field)));
+        internal (float Seconds, shading_motion_field Field) Moved => lead.Motion.Map(static motion => (motion.Seconds, motion.Field)).IfNone((0f, default(shading_motion_field)));
     }
 
     internal static Fin<PlannedOperation> Stated(ImageFilter.Hatched hatched, Picture input, PixelExtent size)
@@ -34,7 +34,7 @@ internal static class Painting {
 
     private static unsafe imaging_hatching_work Rows(ImageFilter.Hatched hatched, PixelExtent size, PinnedMemory pins)
         => new() {
-            hatching = new Hatching {
+            hatching = new imaging_hatching {
                 ink = hatched.Ink, paper = hatched.Paper, luminance = hatched.Working.Luminance, toning = hatched.Toning,
                 bend = hatched.Relief.Map(static held => held.Bend).IfNone(0f), relief = hatched.Relief.Map(static held => held.Kind).IfNone(HatchRelief.None), seed = hatched.Seed,
                 course = new imaging_course {
@@ -42,7 +42,7 @@ internal static class Painting {
                     contrast = hatched.Contrast, slack = hatched.Slack, interval = hatched.Lead.Moved.Seconds, motion = hatched.Lead.Moved.Field,
                 },
             },
-            layers = pins.Of<Hatch_layer>(hatched.Layers.Map(static layer => layer.Parameters()).ToArray()), layer_count = (uint)hatched.Layers.Count,
+            layers = pins.Of<imaging_hatch_layer>(hatched.Layers.Map(static layer => layer.Parameters()).ToArray()), layer_count = (uint)hatched.Layers.Count,
         };
 
     internal static Fin<PlannedOperation> Stated(ImageFilter.Flattened flattened, Picture input, Func<Picture, Fin<IMTLTexture>> textures)

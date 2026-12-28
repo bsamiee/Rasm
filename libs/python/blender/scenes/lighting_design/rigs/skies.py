@@ -25,7 +25,7 @@ from rasm.records.structs import ArrayRecord, Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-CLEAR_HAZE: Final = msgspec.convert(laid("light_sky", "clear")["haze"], float)
+CLEAR_HAZE: Final = msgspec.convert(laid("shading_light_sky", "clear")["haze"], float)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -39,7 +39,7 @@ class _Daylight(msgspec.Struct, frozen=True, kw_only=True):
     sky: tuple[float, ...]
 
 
-_DAYLIGHT: Final = msgspec.convert(laid("light_daylight", "measured"), _Daylight)
+_DAYLIGHT: Final = msgspec.convert(laid("shading_light_daylight", "measured"), _Daylight)
 _KNOTS: Final = (numpy.array(_DAYLIGHT.elevations), numpy.array(_DAYLIGHT.depths))
 _LIGHT: Final = numpy.log(numpy.array((_DAYLIGHT.sun, _DAYLIGHT.sky))).reshape(2, len(_DAYLIGHT.elevations), len(_DAYLIGHT.depths), 3)
 
@@ -55,7 +55,7 @@ class OvercastSky(Case, frozen=True, kw_only=True):
 
     file: ClassVar[None] = None
     sun: ClassVar[None] = None
-    horizon: Positive = msgspec.convert(laid("light_sky", "overcast")["horizon"], float)
+    horizon: Positive = msgspec.convert(laid("shading_light_sky", "overcast")["horizon"], float)
     ground: Rgb | None = None
     temperature: Positive | None = None
     color: Rgb = (1.0, 1.0, 1.0)

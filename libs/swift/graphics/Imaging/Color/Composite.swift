@@ -16,13 +16,13 @@ public import ShadingLayout
     case display(white: Float = 1)
     case signal
 
-    public func parameters(_ mode: Blending_mode_code, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights) throws(RenderingError) -> Blending_parameters {
-        let stated: (space: Blending_space_code, white: Float, grey: Float, latitude: Float) =
+    public func parameters(_ mode: shading_blend_mode, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights) throws(RenderingError) -> shading_blend_settings {
+        let stated: (space: shading_blend_space, white: Float, grey: Float, latitude: Float) =
             switch self {
-            case .sceneLinear(let white, let grey): (.blending_space_code_scene_linear, white, grey, 0)
-            case .logarithmic(let white, let grey, let latitude): (.blending_space_code_logarithmic, white, grey, latitude)
-            case .display(let white): (.blending_space_code_display, white, 0, 0)
-            case .signal: (.blending_space_code_signal, 1, 0, 0)
+            case .sceneLinear(let white, let grey): (.shading_blend_space_scene_linear, white, grey, 0)
+            case .logarithmic(let white, let grey, let latitude): (.shading_blend_space_logarithmic, white, grey, latitude)
+            case .display(let white): (.shading_blend_space_display, white, 0, 0)
+            case .signal: (.shading_blend_space_signal, 1, 0, 0)
             }
         let isPivoted =
             switch self {
@@ -31,13 +31,13 @@ public import ShadingLayout
             case .display, .signal: true
             }
         try RenderingError.require(stated.white > 0 && stated.white.isFinite && isPivoted, .parameters)
-        return Blending_parameters(mode: mode, space: stated.space, white: stated.white, grey: stated.grey, latitude: stated.latitude, luminance: .init(luminance))
+        return shading_blend_settings(mode: mode, space: stated.space, white: stated.white, grey: stated.grey, latitude: stated.latitude, luminance: .init(luminance))
     }
 
-    package func blending(_ mode: Blending_mode_code) -> Blending_parameters {
+    package func blending(_ mode: shading_blend_mode) -> shading_blend_settings {
         switch Result(catching: { () throws(RenderingError) in try parameters(mode) }) {
         case .success(let stated): stated
-        case .failure: Blending_parameters(mode: mode, space: .blending_space_code_display, white: 1, grey: 0, latitude: 0, luminance: .luminance)
+        case .failure: shading_blend_settings(mode: mode, space: .shading_blend_space_display, white: 1, grey: 0, latitude: 0, luminance: .luminance)
         }
     }
 }
@@ -45,7 +45,7 @@ public import ShadingLayout
 @MemberwiseInit(.public) public struct ImageComposite: Sendable {
     @MemberwiseInit(.public) public struct Placement: Sendable {
         public var picture: any MTLTexture
-        public var frame: metal_packed_float3x2? = nil
+        public var frame: packed_float3x2? = nil
         public var crop: (middle: SIMD2<Float>, size: SIMD2<Float>) = (SIMD2(repeating: 0.5), .one)
         public var corner: Float = 0
         public var composite: ImageComposite = ImageComposite()
@@ -53,9 +53,9 @@ public import ShadingLayout
         fileprivate var named: [any MTLTexture] { [picture, composite.transmission, composite.selection?.matte].compactMap(\.self) }
         fileprivate var chosen: Field? { composite.selection.flatMap { selection in selection.matte == nil ? selection.stated : nil } }
 
-        fileprivate func record(numbering number: (any MTLTexture) -> UInt64, chain: Int?) throws(RenderingError) -> Layer_parameters {
+        fileprivate func record(numbering number: (any MTLTexture) -> UInt64, chain: Int?) throws(RenderingError) -> imaging_layer {
             try RenderingError.require((0...1).contains(composite.opacity) && crop.size.x > 0 && crop.size.y > 0 && corner.isFinite && corner >= 0, .parameters)
-            return Layer_parameters(
+            return imaging_layer(
                 picture: .init(handle: number(picture)), transmission: .init(handle: composite.transmission.map(number) ?? 0), mask: .init(handle: composite.selection?.matte.map(number) ?? 0),
                 blending: try composite.space.parameters(composite.mode, luminance: composite.luminance), opacity: composite.opacity, alpha: composite.alpha,
                 fields: chain.map { index in UInt32(index + 1) } ?? 0, seed: composite.seed, placed: frame == nil ? 0 : 1, corner: corner, frame: frame ?? .init(), crop_middle: crop.middle,
@@ -63,10 +63,10 @@ public import ShadingLayout
         }
     }
 
-    public var mode: Blending_mode_code = .blending_mode_code_normal
+    public var mode: shading_blend_mode = .shading_blend_mode_normal
     public var space: BlendingSpace = .sceneLinear()
     public var opacity: Float = 1
-    public var alpha: Pixel_alpha_composition_mode_code = .sourceOver
+    public var alpha: shading_blend_operator = .sourceOver
     public var selection: Following? = nil
     public var transmission: (any MTLTexture)? = nil
     public var luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights

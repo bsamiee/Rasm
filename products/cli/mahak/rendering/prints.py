@@ -123,7 +123,7 @@ class Picture(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
 
 
 class Sheet(msgspec.Struct, frozen=True, kw_only=True):
-    """A printed sheet: a look of `Print_proof`, its size in meters, its number in the edition, and the places in a design, counted from 1, of the sheet it lies on and of the print on its back."""
+    """A printed sheet: a look of `imaging_print_proof`, its size in meters, its number in the edition, and the places in a design, counted from 1, of the sheet it lies on and of the print on its back."""
 
     look: Mapping[str, object]
     pictures: tuple[Picture, ...]
@@ -155,7 +155,7 @@ def printed(design: Print, source: Shaders, subject: str, /) -> Outcome[Drawing]
         with tempfile.TemporaryDirectory(dir=source.folder) as scratch:
             header, out = Path(scratch, "design.h"), Path(scratch, "looks.h")
             header.write_bytes(b'#include "graphics/imaging/print/proof.h"\n')
-            header.with_suffix(".json").write_bytes(msgspec.json.encode({"Print_proof": {f"sheet{at}": sheet.look for at, sheet in enumerate(held)}}))
+            header.with_suffix(".json").write_bytes(msgspec.json.encode({"imaging_print_proof": {f"sheet{at}": sheet.look for at, sheet in enumerate(held)}}))
             return source.listed(out, header).map(lambda _: re.sub(r"^#(?:pragma|include) .*\n", "", out.read_text(encoding="utf-8"), flags=re.MULTILINE))
 
     def given(picture: Picture, /) -> Outcome[tuple[str, NDArray[numpy.float16]]]:

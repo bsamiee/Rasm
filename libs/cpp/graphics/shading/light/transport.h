@@ -12,7 +12,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { metal_march_most_samples = 256, metal_march_most_octaves = 8 };
+enum { shading_march_most_samples = 256, shading_march_most_octaves = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,25 +20,25 @@ enum { metal_march_most_samples = 256, metal_march_most_octaves = 8 };
 extern "C" {
 #endif
 
-typedef struct SUBJECT(light) metal_march_parameters {
-    uint32_t samples PARAMETER(parameter_unit_one, 1, metal_march_most_samples, "Steps along a ray. Fewer add noise that averages out over frames") USUAL(8, 128);
-    uint32_t octaves PARAMETER(parameter_unit_one, 0, metal_march_most_octaves, "Stages over which scattered light spreads. 0 keeps single scattering alone") USUAL(2, 5);
+typedef struct SUBJECT(light) shading_medium_march {
+    uint32_t samples PARAMETER(parameter_unit_one, 1, shading_march_most_samples, "Steps along a ray. Fewer add noise that averages out over frames") USUAL(8, 128);
+    uint32_t octaves PARAMETER(parameter_unit_one, 0, shading_march_most_octaves, "Stages over which scattered light spreads. 0 keeps single scattering alone") USUAL(2, 5);
     float growth PARAMETER(parameter_unit_one, 0.125F, 8.0F, "Exponent of distance over steps. 1 keeps steps even, 2 lengthens each by the same amount") USUAL(1.0F, 3.0F);
     float cutoff PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Transmittance below which a ray stops") USUAL(0.0F, 0.01F);
-} metal_march_parameters;
+} shading_medium_march;
 
-typedef struct SUBJECT(light) metal_distant_light {
+typedef struct SUBJECT(light) shading_distant_light {
     packed_float3 direction PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit direction toward the light");
     packed_float3 irradiance PARAMETER(parameter_unit_watt_per_square_meter, 0.0F, INFINITY, "Light on a surface facing the source");
-} metal_distant_light;
+} shading_distant_light;
 
-typedef struct SUBJECT(light) metal_dome_light {
+typedef struct SUBJECT(light) shading_dome_light {
     packed_float3 above PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Mean radiance of the upper hemisphere");
     packed_float3 below PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Mean radiance of the lower hemisphere");
-} metal_dome_light;
+} shading_dome_light;
 
-static_assert(sizeof(metal_march_parameters) == 16U && alignof(metal_march_parameters) == 4U);
-static_assert(sizeof(metal_distant_light) == 24U && sizeof(metal_dome_light) == 24U);
+static_assert(sizeof(shading_medium_march) == 16U && alignof(shading_medium_march) == 4U);
+static_assert(sizeof(shading_distant_light) == 24U && sizeof(shading_dome_light) == 24U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
@@ -209,7 +209,7 @@ struct Slab {
         return metal::max(3.0F * cosine * cosine * diffusion.albedo / separation * (metal::exp(-front / cosine) - leaving), 0.0F);
     }
 
-    auto lit(const metal_dome_light dome) const -> metal::vec<float, N> { return float3(dome.above) * above + float3(dome.below) * below; }
+    auto lit(const shading_dome_light dome) const -> metal::vec<float, N> { return float3(dome.above) * above + float3(dome.below) * below; }
 };
 
 template <int N, typename Asymmetry>
@@ -259,7 +259,7 @@ static inline auto scattered_toward(
     const auto carried = [&](const metal::vec<float, N> rate) { return segment.attenuated(rate, depths.toward); };
     const metal::vec<float, N> direct = carried(metal::vec<float, N>(1.0F));
     const metal::matrix<float, 3, N> once(direct, direct * phase(cosine), metal::vec<float, N>(1.0F));
-    const Steps<metal_march_most_octaves> steps(octaves);
+    const Steps<shading_march_most_octaves> steps(octaves);
     const auto diffused = [&] {
         const metal::vec<float, N> asymmetry = metal::max(metal::vec<float, N>(phase.asymmetry()), 0.0F);
         const metal::vec<float, N> ratio = metal::powr(diffusion.transport, metal::vec<float, N>(1.0F / float(steps.count)));
@@ -290,7 +290,7 @@ struct Closest_approach {
 };
 
 template <typename Phase, typename Shadow>
-static inline auto dome_scattering(const metal_dome_light dome, const float3 up, const Phase phase, const float3 origin, const float3 ray, const Shadow shadow) {
+static inline auto dome_scattering(const shading_dome_light dome, const float3 up, const Phase phase, const float3 origin, const float3 ray, const Shadow shadow) {
     return [=](const Medium<> medium, const Segment<> segment) {
         const bool shining = metal::any(medium.scattering * (float3(dome.above) + float3(dome.below)) > 0.0F);
         return shining ? medium.scattering * slab_of(diffusion_of(medium, phase.asymmetry()), shadow(origin + ray * segment.place, up, INFINITY)).lit(dome) * segment.attenuated() : float3(0.0F);
@@ -319,7 +319,7 @@ static inline auto in_scattering(const Light light, const Phase phase, const uin
         const auto local = [&] {
             const float across = metal::length(float3(light.held.across));
             const float up = metal::length(float3(light.held.up));
-            const float breadth = light.flat() ? across * up : light.held.shape == metal_light_shape_tube ? up * up : across * across;
+            const float breadth = light.flat() ? across * up : light.held.shape == shading_light_shape_tube ? up * up : across * across;
             const auto [before, squared, angle] = Closest_approach::of(float3(light.held.center), breadth, sight, segment);
             const float reach = metal::sqrt(squared);
             const float mean_depth = channel_mean(segment.depth);
@@ -362,7 +362,7 @@ static inline auto optical_depth(const Ray_path path, const Steps<Most> steps, c
     return marched(path, steps, growth, offset, none, [&](const uint, const auto held, const float, const float place, const float width) { return held + media(place, width).extinction() * width; });
 }
 
-static inline auto reaching(const metal_march_parameters march, const float3 transport) -> metal_march_parameters {
+static inline auto reaching(const shading_medium_march march, const float3 transport) -> shading_medium_march {
     const float slowest = metal::min3(transport.x, transport.y, transport.z);
     return {march.samples, march.octaves, march.growth, march.octaves > 0U ? metal::powr(march.cutoff, 1.0F / slowest) : march.cutoff};
 }
@@ -372,16 +372,16 @@ static inline auto unfinished(const float cutoff) {
 }
 
 template <typename Media, typename Source, typename... Record>
-static inline auto transported(const Ray_path path, const metal_march_parameters march, const float2 draws, const Media media, const Source source, const Record... record) {
+static inline auto transported(const Ray_path path, const shading_medium_march march, const float2 draws, const Media media, const Source source, const Record... record) {
     const auto advance = [&](const uint index, const auto held, const float first, const float place, const float width) {
         const auto passed = held.through(media(place, width), first, place, width, golden_sequence(index, draws.y), source);
         return (record(index, passed.light), ..., passed);
     };
-    return marched(path, Steps<metal_march_most_samples>(march.samples), march.growth, draws.x, Traversal<decltype(media(0.0F, 0.0F))::lanes>{}, advance, unfinished(march.cutoff)).light;
+    return marched(path, Steps<shading_march_most_samples>(march.samples), march.growth, draws.x, Traversal<decltype(media(0.0F, 0.0F))::lanes>{}, advance, unfinished(march.cutoff)).light;
 }
 
 template <uint Most, typename Field, typename Source>
-static inline auto traced(const Field field, const Ray view, const Ray_path path, const Steps<Most> steps, const metal_march_parameters march, const float2 draws, const Source source) {
+static inline auto traced(const Field field, const Ray view, const Ray_path path, const Steps<Most> steps, const shading_medium_march march, const float2 draws, const Source source) {
     constexpr float least_stride = 0.6F;
 
     struct Traveller {

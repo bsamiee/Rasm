@@ -17,72 +17,72 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET float metal_noise_peak_one = 1.06F;
-PRESET float metal_noise_peak_two = 1.36F;
-PRESET float metal_noise_peak_three = 1.92F;
-PRESET float metal_noise_peak_four = 2.16F;
+PRESET float shading_noise_peak_one = 1.06F;
+PRESET float shading_noise_peak_two = 1.36F;
+PRESET float shading_noise_peak_three = 1.92F;
+PRESET float shading_noise_peak_four = 2.16F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) metal_noise_basis_code {
-    metal_noise_basis_code_perlin,
-    metal_noise_basis_code_voronoi,
-    metal_noise_basis_code_gabor,
-    metal_noise_basis_code_magic,
-    metal_noise_basis_code_wave,
-    metal_noise_basis_code_white,
-    metal_noise_basis_code_shard
-} metal_noise_basis_code;
+typedef enum __attribute__((enum_extensibility(closed))) shading_noise_basis {
+    shading_noise_basis_perlin,
+    shading_noise_basis_voronoi,
+    shading_noise_basis_gabor,
+    shading_noise_basis_magic,
+    shading_noise_basis_wave,
+    shading_noise_basis_white,
+    shading_noise_basis_shard
+} shading_noise_basis;
 
-typedef enum __attribute__((enum_extensibility(closed))) metal_fractal_code {
-    metal_fractal_code_fbm,
-    metal_fractal_code_multifractal,
-    metal_fractal_code_hetero_terrain,
-    metal_fractal_code_hybrid_multifractal,
-    metal_fractal_code_ridged_multifractal,
-    metal_fractal_code_turbulence
-} metal_fractal_code;
+typedef enum __attribute__((enum_extensibility(closed))) shading_fractal {
+    shading_fractal_fbm,
+    shading_fractal_multifractal,
+    shading_fractal_hetero_terrain,
+    shading_fractal_hybrid_multifractal,
+    shading_fractal_ridged_multifractal,
+    shading_fractal_turbulence
+} shading_fractal;
 
-typedef enum __attribute__((enum_extensibility(closed))) metal_voronoi_feature_code {
-    metal_voronoi_feature_code_f1,
-    metal_voronoi_feature_code_f2,
-    metal_voronoi_feature_code_distance_to_edge,
-    metal_voronoi_feature_code_n_sphere_radius,
-    metal_voronoi_feature_code_walls
+typedef enum __attribute__((enum_extensibility(closed))) shading_voronoi_feature {
+    shading_voronoi_feature_f1,
+    shading_voronoi_feature_f2,
+    shading_voronoi_feature_distance_to_edge,
+    shading_voronoi_feature_n_sphere_radius,
+    shading_voronoi_feature_walls
     MEANING("Walls with a body: 1 in them and 0 in the cells, then in the second lane the distance to their face over the wavelength, below 0 inside, and in the fourth the draw of the cell. Detail "
             "of 1 to 3 stands as many further sets of cells in those walls, each smaller by the lacunarity")
-} metal_voronoi_feature_code;
+} shading_voronoi_feature;
 
-typedef enum __attribute__((enum_extensibility(closed))) metal_wave_type_code { metal_wave_type_code_bands, metal_wave_type_code_rings } metal_wave_type_code;
+typedef enum __attribute__((enum_extensibility(closed))) shading_wave_type { shading_wave_type_bands, shading_wave_type_rings } shading_wave_type;
 
-typedef enum __attribute__((enum_extensibility(closed))) metal_wave_profile_code {
-    metal_wave_profile_code_sine,
-    metal_wave_profile_code_saw,
-    metal_wave_profile_code_triangle,
-    metal_wave_profile_code_square
-} metal_wave_profile_code;
+typedef enum __attribute__((enum_extensibility(closed))) shading_wave_profile {
+    shading_wave_profile_sine,
+    shading_wave_profile_saw,
+    shading_wave_profile_triangle,
+    shading_wave_profile_square
+} shading_wave_profile;
 
-typedef enum metal_octaves_limit : uint32_t { metal_octaves_limit_count = 24U, metal_octaves_limit_cells = 12U } metal_octaves_limit;
+typedef enum shading_octaves_limit : uint32_t { shading_octaves_limit_count = 24U, shading_octaves_limit_cells = 12U } shading_octaves_limit;
 
-typedef enum metal_noise_limit : uint32_t { metal_noise_limit_stages = 4U, metal_noise_limit_shards = 8U } metal_noise_limit;
+typedef enum shading_noise_limit : uint32_t { shading_noise_limit_stages = 4U, shading_noise_limit_shards = 8U } shading_noise_limit;
 
-typedef struct SUBJECT(pattern) metal_octaves_parameters {
-    float detail PARAMETER(parameter_unit_one, 0.0F, metal_octaves_limit_count - 1U, "Octaves over the first, the last of them faded in by its fraction") USUAL(0.0F, 8.0F);
+typedef struct SUBJECT(pattern) shading_octaves {
+    float detail PARAMETER(parameter_unit_one, 0.0F, shading_octaves_limit_count - 1U, "Octaves over the first, the last of them faded in by its fraction") USUAL(0.0F, 8.0F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height of an octave over the one below it") USUAL(0.3F, 0.7F);
     float lacunarity PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Frequency of an octave over the one below it") USUAL(1.8F, 2.2F) PER_PIECE;
     float damping PARAMETER(parameter_unit_one, 0.0F, 100.0F, "How far steep ground below flattens an octave, which leaves ridges crisp and valleys smooth") USUAL(0.0F, 2.0F);
     float advection PARAMETER(parameter_unit_one, -10.0F, 10.0F, "How far an octave slides along the slope below it") USUAL(-0.5F, 0.5F);
     float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of an octave against the one below it") USUAL(-3.1415927F, 3.1415927F) PER_PIECE;
-} metal_octaves_parameters;
+} shading_octaves;
 
-typedef struct SUBJECT(pattern) metal_perlin_parameters {
-    metal_fractal_code fractal;
+typedef struct SUBJECT(pattern) shading_perlin {
+    shading_fractal fractal;
     float offset PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Level added to each octave before the next multiplies it, for the kinds that multiply. It raises the valleys") USUAL(0.0F, 2.0F);
     float gain PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Weight a high octave gives the one above it, for ridges and hybrids") USUAL(0.0F, 4.0F);
-} metal_perlin_parameters;
+} shading_perlin;
 
-typedef struct SUBJECT(pattern) metal_voronoi_parameters {
-    metal_voronoi_feature_code feature;
+typedef struct SUBJECT(pattern) shading_voronoi {
+    shading_voronoi_feature feature;
     float exponent PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Exponent of the distance: 1 for diamonds, 2 for round cells, more toward squares") USUAL(0.5F, 8.0F);
     float randomness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the points stray from a square grid");
     float smoothness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How softly neighboring cells run together");
@@ -90,29 +90,29 @@ typedef struct SUBJECT(pattern) metal_voronoi_parameters {
     float wall PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean width of a wall over the wavelength") USUAL(0.02F, 0.3F);
     float wall_spread PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Farthest a wall departs from that width, over it. Past 1 some walls are missing and their cells run together") USUAL(0.0F, 1.0F);
     float corner PARAMETER(parameter_unit_one, 0.0F, 0.6F, "Radius of the corners of a cell over the wavelength, which thickens walls where they meet") USUAL(0.0F, 0.5F);
-} metal_voronoi_parameters;
+} shading_voronoi;
 
-typedef struct SUBJECT(pattern) metal_gabor_parameters {
+typedef struct SUBJECT(pattern) shading_gabor {
     float frequency PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Waves in one cell") USUAL(1.0F, 8.0F);
     float anisotropy PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How closely the waves keep to one heading, 0 for every heading");
     float orientation PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading of the waves") USUAL(-3.1415927F, 3.1415927F);
-} metal_gabor_parameters;
+} shading_gabor;
 
-typedef struct SUBJECT(pattern) metal_shard_parameters {
+typedef struct SUBJECT(pattern) shading_shard {
     float sharpness PARAMETER(parameter_unit_one, 0.015625F, 1000.0F, "Steepness of a break over that of the ground around it") USUAL(2.0F, 30.0F);
-    uint32_t count PARAMETER(parameter_unit_one, 1, metal_noise_limit_shards, "Breaks that start in a cell");
-} metal_shard_parameters;
+    uint32_t count PARAMETER(parameter_unit_one, 1, shading_noise_limit_shards, "Breaks that start in a cell");
+} shading_shard;
 
-typedef struct SUBJECT(pattern) metal_magic_parameters {
+typedef struct SUBJECT(pattern) shading_magic {
     uint32_t depth PARAMETER(parameter_unit_one, 0, 10, "Times its turns are bent by each other");
-} metal_magic_parameters;
+} shading_magic;
 
-typedef struct SUBJECT(pattern) metal_wave_noise_parameters {
-    metal_wave_type_code type;
-    metal_wave_profile_code profile;
+typedef struct SUBJECT(pattern) shading_wave_noise {
+    shading_wave_type type;
+    shading_wave_profile profile;
     float phase PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Place along a wave at which the pattern starts") USUAL(-3.1416F, 3.1416F);
     float detail_scale PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Frequency of the noise that bends the waves, over theirs") USUAL(0.0F, 4.0F) PER_PIECE;
-} metal_wave_noise_parameters;
+} shading_wave_noise;
 
 typedef struct LANES("level", "rank", "phase", "draw") SUBJECT(pattern) field_noise {
     field_placement place;
@@ -129,21 +129,21 @@ typedef struct LANES("level", "rank", "phase", "draw") SUBJECT(pattern) field_no
     float distortion PARAMETER(
         parameter_unit_one, 0.0F, INFINITY, "How far another noise pulls it out of place, as a standard deviation in wavelengths. Magic noise bends each of its turns by it instead") USUAL(0.0F, 1.0F)
         SUBJECT(pattern);
-    uint32_t stages PARAMETER(parameter_unit_one, 0, metal_noise_limit_stages, "Times the pull is bent by itself. 0 and 1 bend once") SUBJECT(pattern);
-    metal_noise_basis_code basis MEANING("Perlin, Gabor and shards answer with a level in standard deviations about 0 and its rank, the share of the area that lies below it");
-    metal_octaves_parameters octaves;
-    metal_perlin_parameters perlin;
-    metal_voronoi_parameters voronoi;
+    uint32_t stages PARAMETER(parameter_unit_one, 0, shading_noise_limit_stages, "Times the pull is bent by itself. 0 and 1 bend once") SUBJECT(pattern);
+    shading_noise_basis basis MEANING("Perlin, Gabor and shards answer with a level in standard deviations about 0 and its rank, the share of the area that lies below it");
+    shading_octaves octaves;
+    shading_perlin perlin;
+    shading_voronoi voronoi;
     uint32_t drawn MEANING("1 for the draw of the nearest Voronoi cell in the fourth lane too, which takes a second search");
-    metal_gabor_parameters gabor;
+    shading_gabor gabor;
     uint32_t impulses PARAMETER(parameter_unit_one, 1, 8, "Gabor wavelets in a cell, few leave it patchy") SUBJECT(quality);
-    metal_magic_parameters magic;
-    metal_wave_noise_parameters wave;
-    metal_shard_parameters shard;
+    shading_magic magic;
+    shading_wave_noise wave;
+    shading_shard shard;
 #ifdef __METAL_VERSION__
     template <typename Read>
     auto placed(Field_site at, Read read) const -> struct Noise_place;
-    template <metal_noise_basis_code Basis, typename At>
+    template <shading_noise_basis Basis, typename At>
     auto answered(At at, uint field) const -> Field_sample;
     template <typename Read>
     auto operator()(Field_site at, Read read) const -> Field_sample;
@@ -152,13 +152,13 @@ typedef struct LANES("level", "rank", "phase", "draw") SUBJECT(pattern) field_no
 #endif
 } field_noise;
 
-static_assert(sizeof(metal_octaves_parameters) == 24U && alignof(metal_octaves_parameters) == 4U);
-static_assert(sizeof(metal_perlin_parameters) == 12U && alignof(metal_perlin_parameters) == 4U);
-static_assert(sizeof(metal_voronoi_parameters) == 32U && alignof(metal_voronoi_parameters) == 4U);
-static_assert(sizeof(metal_gabor_parameters) == 12U && alignof(metal_gabor_parameters) == 4U);
-static_assert(sizeof(metal_shard_parameters) == 8U && alignof(metal_shard_parameters) == 4U);
-static_assert(sizeof(metal_magic_parameters) == 4U && alignof(metal_magic_parameters) == 4U);
-static_assert(sizeof(metal_wave_noise_parameters) == 16U && alignof(metal_wave_noise_parameters) == 4U);
+static_assert(sizeof(shading_octaves) == 24U && alignof(shading_octaves) == 4U);
+static_assert(sizeof(shading_perlin) == 12U && alignof(shading_perlin) == 4U);
+static_assert(sizeof(shading_voronoi) == 32U && alignof(shading_voronoi) == 4U);
+static_assert(sizeof(shading_gabor) == 12U && alignof(shading_gabor) == 4U);
+static_assert(sizeof(shading_shard) == 8U && alignof(shading_shard) == 4U);
+static_assert(sizeof(shading_magic) == 4U && alignof(shading_magic) == 4U);
+static_assert(sizeof(shading_wave_noise) == 16U && alignof(shading_wave_noise) == 4U);
 static_assert(sizeof(field_noise) == 196U && alignof(field_noise) == 4U && __builtin_offsetof(field_noise, clock) == 60U);
 
 #ifdef __METAL_VERSION__
@@ -244,16 +244,16 @@ struct Steady_heading {
     auto operator()(const float2) const -> float { return angle; }
 };
 
-template <metal_wave_profile_code Code>
+template <shading_wave_profile Code>
 struct Wave_profile {
-    static constexpr constant bool square = Code == metal_wave_profile_code_square;
+    static constexpr constant bool square = Code == shading_wave_profile_square;
 
     static auto profile() {
-        if constexpr (Code == metal_wave_profile_code_sine) {
+        if constexpr (Code == shading_wave_profile_sine) {
             return Repeated<Profile<Sine_shape>>{};
         } else {
-            constexpr float rise = Code == metal_wave_profile_code_saw ? 1.0F : square ? 0.0F : 0.5F;
-            return wave_form(rise, square ? 0.5F : 0.0F, Code == metal_wave_profile_code_triangle ? 0.5F : 0.0F);
+            constexpr float rise = Code == shading_wave_profile_saw ? 1.0F : square ? 0.0F : 0.5F;
+            return wave_form(rise, square ? 0.5F : 0.0F, Code == shading_wave_profile_triangle ? 0.5F : 0.0F);
         }
     }
 
@@ -342,12 +342,12 @@ struct Gradient_lattice {
         if constexpr (Rank == 2 && metal::is_same_v<Value, float>) {
             const uint4 columns = [&] {
                 if constexpr (leaning) {
-                    return mixed_word(cell_root(field) + across);
+                    return shading_mixed_word(cell_root(field) + across);
                 } else {
-                    return mixed_word(cell_root(field) + across.xy).xyxy;
+                    return shading_mixed_word(cell_root(field) + across.xy).xyxy;
                 }
             }();
-            const uint4 words = cell_word(mixed_word(columns + uint2(cells[0].y, cells[1].y).xxyy), 0);
+            const uint4 words = cell_word(shading_mixed_word(columns + uint2(cells[0].y, cells[1].y).xxyy), 0);
             const float4 level = height(float4(as_type<int4>(words)));
             const float4 turn = 0x1p-31F * float4(as_type<int4>(words + phase));
             const float4 x = lattice.local.x - float4(0.0F, 1.0F, 0.0F, 1.0F);
@@ -364,8 +364,8 @@ struct Gradient_lattice {
                 if constexpr (leaning && Own == 0) {
                     return held;
                 } else {
-                    const uint begun = leaning && Own == 1 ? mixed_word(held + across[Met & 3]) : held;
-                    return mixed_word(begun + cells[uint(Met >> Own & 1)][Own]);
+                    const uint begun = leaning && Own == 1 ? shading_mixed_word(held + across[Met & 3]) : held;
+                    return shading_mixed_word(begun + cells[uint(Met >> Own & 1)][Own]);
                 }
             };
             return blended<Rank>(reached, cell_root(field), named, blend);
@@ -495,8 +495,8 @@ static inline auto period_product(const float left, const float right) -> float 
 
 // --- [CASCADES]
 
-template <uint Most = metal_octaves_limit_count, typename T, typename Step>
-[[gnu::always_inline]] static inline auto octave_fold(const T initial, const metal_octaves_parameters spectrum, const Step step) -> T {
+template <uint Most = shading_octaves_limit_count, typename T, typename Step>
+[[gnu::always_inline]] static inline auto octave_fold(const T initial, const shading_octaves spectrum, const Step step) -> T {
 #pragma METAL fp math_mode(safe)
     const float requested = spectrum.roughness == 0.0F ? 0.0F : spectrum.detail;
     const float detail = metal::isfinite(requested) ? metal::min(requested, float(Most - 1U)) : -1.0F;
@@ -515,17 +515,17 @@ template <uint Most = metal_octaves_limit_count, typename T, typename Step>
     return fold(Steps<Most>(metal::ceil(detail) + 1.0F), Held{initial, 1.0F, 1.0F}, stepped, [](const Held held) { return held.amplitude != 0.0F; }).value;
 }
 
-template <metal_fractal_code Law = metal_fractal_code_fbm, uint Most = metal_octaves_limit_count>
+template <shading_fractal Law = shading_fractal_fbm, uint Most = shading_octaves_limit_count>
 struct Octaves {
-    metal_octaves_parameters spectrum;
+    shading_octaves spectrum;
     float offset = 0.0F;
     float gain = 0.0F;
 
     template <typename Source, int Rank, int L, bool Filtered, bool Tiled>
     [[gnu::always_inline]] auto operator()(const Field<Source> source, const Place<Rank, L, Filtered, Tiled> at) const -> Dual<L> {
-        constexpr bool ridged = Law == metal_fractal_code_ridged_multifractal;
-        constexpr bool feeding = ridged || Law == metal_fractal_code_hybrid_multifractal;
-        constexpr bool multiplying = Law == metal_fractal_code_multifractal || Law == metal_fractal_code_hetero_terrain;
+        constexpr bool ridged = Law == shading_fractal_ridged_multifractal;
+        constexpr bool feeding = ridged || Law == shading_fractal_hybrid_multifractal;
+        constexpr bool multiplying = Law == shading_fractal_multifractal || Law == shading_fractal_hetero_terrain;
 
         struct Terrain {
             Dual<L> level;
@@ -556,20 +556,20 @@ struct Octaves {
             } else if constexpr (multiplying) {
                 return Terrain{held.level * (held.control + (noise + offset) * share), 1.0F, relief};
             } else {
-                const Dual<L> own = Law == metal_fractal_code_turbulence ? aimed.magnitude(noise) : noise;
-                return Terrain{held.level + own * share, held.control + octave.share() * (Law == metal_fractal_code_fbm ? octave.share() : 1.0F), relief};
+                const Dual<L> own = Law == shading_fractal_turbulence ? aimed.magnitude(noise) : noise;
+                return Terrain{held.level + own * share, held.control + octave.share() * (Law == shading_fractal_fbm ? octave.share() : 1.0F), relief};
             }
         };
-        const Terrain start{float(multiplying), float(feeding || Law == metal_fractal_code_multifractal), 0.0F};
+        const Terrain start{float(multiplying), float(feeding || Law == shading_fractal_multifractal), 0.0F};
         const Terrain formed = octave_fold<Most>(start, spectrum, raised);
         const float total = formed.control.value;
-        return feeding || multiplying ? formed.level : formed.level * safe_div(1.0F, Law == metal_fractal_code_fbm ? metal::sqrt(total) : total);
+        return feeding || multiplying ? formed.level : formed.level * safe_div(1.0F, Law == shading_fractal_fbm ? metal::sqrt(total) : total);
     }
 };
 
-template <uint Most = metal_octaves_limit_count>
+template <uint Most = shading_octaves_limit_count>
 struct Minimum_octaves {
-    metal_octaves_parameters spectrum;
+    shading_octaves spectrum;
 
     auto highest(const float first) const -> float {
         const auto joined = [&](const float held, const Octave octave) { return octave.index > 0U ? metal::mix(held, safe_div(first, octave.frequency, held), octave.share()) : first; };
@@ -587,35 +587,35 @@ struct Minimum_octaves {
 };
 
 struct Cascade {
-    metal_octaves_parameters spectrum;
-    metal_perlin_parameters law;
+    shading_octaves spectrum;
+    shading_perlin law;
 
     template <typename Source, typename At>
     [[gnu::always_inline]] auto operator()(const Field<Source> source, const At at) const {
-        return chosen<metal_fractal_code_fbm,
-            metal_fractal_code_multifractal,
-            metal_fractal_code_hetero_terrain,
-            metal_fractal_code_hybrid_multifractal,
-            metal_fractal_code_ridged_multifractal,
-            metal_fractal_code_turbulence>(law.fractal, [&](const auto known) __attribute__((always_inline)) { return Octaves<decltype(known)::value>{spectrum, law.offset, law.gain}(source, at); });
+        return chosen<shading_fractal_fbm,
+            shading_fractal_multifractal,
+            shading_fractal_hetero_terrain,
+            shading_fractal_hybrid_multifractal,
+            shading_fractal_ridged_multifractal,
+            shading_fractal_turbulence>(law.fractal, [&](const auto known) __attribute__((always_inline)) { return Octaves<decltype(known)::value>{spectrum, law.offset, law.gain}(source, at); });
     }
 };
 
-static inline auto fbm(const uint seed, const metal_octaves_parameters spectrum) { return gradient_noise(seed).octaves(Octaves<>{spectrum}); }
+static inline auto fbm(const uint seed, const shading_octaves spectrum) { return gradient_noise(seed).octaves(Octaves<>{spectrum}); }
 
-template <uint Most = metal_octaves_limit_count>
-static inline auto normalized_deviation(const metal_octaves_parameters spectrum) -> float {
+template <uint Most = shading_octaves_limit_count>
+static inline auto normalized_deviation(const shading_octaves spectrum) -> float {
     const float2 summed = octave_fold<Most>(float2(0.0F), spectrum, [](const float2 sum, const Octave octave) { return sum + octave.share() * float2(1.0F, octave.share()); });
     return safe_div(metal::sqrt(summed.y), summed.x);
 }
 
-static inline auto perlin_noise(const uint seed, const metal_octaves_parameters spectrum) {
+static inline auto perlin_noise(const uint seed, const shading_octaves spectrum) {
     const float scale = normalized_deviation(spectrum) / noise_reach;
     return fbm(seed, spectrum).then([scale](const auto level, const auto) __attribute__((always_inline)) { return level * scale; });
 }
 
 template <typename Point>
-static inline auto fbm(const Point point, const metal_octaves_parameters spectrum, const uint field, const float footprint = 0.0F) -> float {
+static inline auto fbm(const Point point, const shading_octaves spectrum, const uint field, const float footprint = 0.0F) -> float {
     const auto drawn = fbm(field, spectrum);
     return footprint > 0.0F ? drawn(placed(point, footprint)).value : drawn(placed(point)).value;
 }
@@ -705,7 +705,7 @@ static inline auto phasor_noise(const Wavelets<Heading, Most> wavelets, const ui
 // --- [SHARDS]
 
 static inline auto shard_noise(const float sharpness, const uint seed, const uint count = 1U) {
-    const Steps<metal_noise_limit_shards> shards(metal::max(count, 1U));
+    const Steps<shading_noise_limit_shards> shards(metal::max(count, 1U));
     return field_of([sharpness, shards](const auto at) __attribute__((always_inline)) {
         constexpr int rank = decltype(at)::rank;
         constexpr Impulse_kernel envelope = Impulse_kernel::over(rank);
@@ -781,27 +781,27 @@ static inline auto stochastic_tiling(
 
 // --- [CELLULAR_NOISE]
 
-static inline auto voronoi_noise(const metal_voronoi_parameters record, const metal_octaves_parameters octaves, const uint seed) {
+static inline auto voronoi_noise(const shading_voronoi record, const shading_octaves octaves, const uint seed) {
     return field_of([record, octaves](const auto at) __attribute__((always_inline)) {
         constexpr int rank = decltype(at)::rank;
-        constexpr uint most = metal_octaves_limit_cells;
+        constexpr uint most = shading_octaves_limit_cells;
         constexpr float least_exponent = 0x1p-5F;
         const float extent = 0.5F + 0.5F * record.randomness;
         const float exponent = metal::max(record.exponent, least_exponent);
         const float scale = metal::powr(float(rank), -1.0F / exponent) / extent * normalized_deviation<most>(octaves);
         const Cells<Euclidean_norm, 1U> polygons{{}, record.randomness, record.sizes};
         const Cells<Minkowski_norm> cells{{exponent}, record.randomness, 0.0F};
-        const Octaves<metal_fractal_code_fbm, most> summed{octaves};
+        const Octaves<shading_fractal_fbm, most> summed{octaves};
         const Minimum_octaves<most> nearest{octaves};
         const auto cornered = [&](const auto field) __attribute__((always_inline)) { return field.shifted(0.5F * (1.0F - record.randomness)); };
-        return chosen<metal_voronoi_feature_code_f1, metal_voronoi_feature_code_f2, metal_voronoi_feature_code_distance_to_edge, metal_voronoi_feature_code_n_sphere_radius>(
+        return chosen<shading_voronoi_feature_f1, shading_voronoi_feature_f2, shading_voronoi_feature_distance_to_edge, shading_voronoi_feature_n_sphere_radius>(
             record.feature, [&](const auto known) __attribute__((always_inline)) {
                 constexpr auto feature = decltype(known)::value;
-                if constexpr (feature == metal_voronoi_feature_code_distance_to_edge) {
+                if constexpr (feature == shading_voronoi_feature_distance_to_edge) {
                     return cornered(polygons.border()).octaves(nearest)(at) * (1.0F / nearest.highest(extent));
-                } else if constexpr (feature == metal_voronoi_feature_code_n_sphere_radius) {
+                } else if constexpr (feature == shading_voronoi_feature_n_sphere_radius) {
                     return cornered(polygons.radius())(at);
-                } else if constexpr (feature == metal_voronoi_feature_code_f2) {
+                } else if constexpr (feature == shading_voronoi_feature_f2) {
                     return cornered(cells.second()).octaves(summed)(at) * (0.5F * scale);
                 } else {
                     const auto smooth = [&]() __attribute__((always_inline)) { return cornered(cells.softened(0.125F * record.smoothness / M_LN2_F)).octaves(summed)(at) * scale; };
@@ -823,7 +823,7 @@ static inline auto magic_noise(const uint depth, const float distortion) {
         constexpr float period = math_tau / 5.0F;
         const auto wrapped = [](const Dual<N> phase, const float whole) { return with<&Dual<N>::value>(phase, coordinate_remainder(phase.value, whole)); };
         const auto wave = [&](const Dual<N> phase, const bool rising)
-                              __attribute__((always_inline)) { return 1.0F - 2.0F * at.averaged(Wave_profile<metal_wave_profile_code_sine>{}, wrapped(phase, 1.0F) - 0.25F * float(rising)); };
+                              __attribute__((always_inline)) { return 1.0F - 2.0F * at.averaged(Wave_profile<shading_wave_profile_sine>{}, wrapped(phase, 1.0F) - 0.25F * float(rising)); };
         const auto place = Dual_vector<3, N>::made([&](const int axis) { return axis < decltype(at)::rank ? wrapped(at.at[axis], period) * (1.0F / period) : Dual<N>(); });
         const Dual_vector<3, N> seed{{{wave(dot(place, float3(1.0F)), true), wave(dot(place, float3(-1.0F, 1.0F, -1.0F)), false), -wave(dot(place, float3(-1.0F, -1.0F, 1.0F)), false)}}};
         const auto turned = [&](const uint index, const Dual_vector<3, N>& held) __attribute__((always_inline)) {
@@ -840,20 +840,20 @@ static inline auto magic_noise(const uint depth, const float distortion) {
 // --- [WAVE_NOISE]
 
 template <typename Then>
-static inline auto with_profile(const metal_wave_profile_code profile, const Then then) {
-    return chosen<metal_wave_profile_code_sine, metal_wave_profile_code_saw, metal_wave_profile_code_triangle, metal_wave_profile_code_square>(
+static inline auto with_profile(const shading_wave_profile profile, const Then then) {
+    return chosen<shading_wave_profile_sine, shading_wave_profile_saw, shading_wave_profile_triangle, shading_wave_profile_square>(
         profile, [&](const auto known) { return then(Wave_profile<decltype(known)::value>{}); });
 }
 
-static inline auto wave_level(const metal_wave_profile_code profile, const float periods, const float span = 0.0F) -> float {
+static inline auto wave_level(const shading_wave_profile profile, const float periods, const float span = 0.0F) -> float {
     return with_profile(profile, [&](const auto wave) { return span > 0.0F ? wave.averaged(periods, Blur{span, 0.0F}).level : wave.level(periods); });
 }
 
-static inline auto wave_noise(const metal_wave_noise_parameters record, const metal_octaves_parameters octaves, const float distortion, const uint seed) {
+static inline auto wave_noise(const shading_wave_noise record, const shading_octaves octaves, const float distortion, const uint seed) {
     return field_of([=](const auto at) __attribute__((always_inline)) {
         constexpr float turns_per_unit = math_tau / 20.0F;
         constexpr int rank = decltype(at)::rank;
-        const bool ringed = record.type == metal_wave_type_code_rings && rank > 1;
+        const bool ringed = record.type == shading_wave_type_rings && rank > 1;
         const auto place = at.at.value();
         const float2 beyond = lanes_of<2, float>([&](const int axis) { return axis + 2 < rank ? place[axis + 2] : 0.0F; });
         const float3 turns(ringed ? metal::length(place.xy) : place.x, beyond);
@@ -969,7 +969,7 @@ template <uint Most, int N, typename Noise>
     return {drawn.level * scale + Dual<N>(0.0F, 0.0F, metal::matrix<float, N, N>(0.0F), lost, unresolved), drawn.support.without_unresolved_variance() * scale};
 }
 
-template <uint Most = metal_octaves_limit_count>
+template <uint Most = shading_octaves_limit_count>
 static inline auto self_affine(const Dual_vector<3, 2> at,
     const float3 wavelength,
     const float hurst,
@@ -980,7 +980,7 @@ static inline auto self_affine(const Dual_vector<3, 2> at,
     return self_affine<Most>(Place<3, 2, true>{at, metal::float2x2(1.0F), int3(0), 0U, 0U}, sides, wavelength, hurst, finest, span, gradient_steepness, gradient_noise(seed));
 }
 
-template <uint Most = metal_octaves_limit_count>
+template <uint Most = shading_octaves_limit_count>
 static inline auto self_affine(const Surface_location at, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief, const float span = 0.0F) -> Relief_bands<> {
     return self_affine<Most>(at.coordinates(), wavelength, hurst, seed, finest, span, at.tile());
 }
@@ -1058,7 +1058,7 @@ template <typename Read>
     const float4 rate(safe_div(float3(1.0F), float3(wavelength)), evolution);
     const float4 whole(laid.period(), period);
     const float4 laps = whole * rate;
-    const float4 cells = lanes_of<4, float>([&](const int axis) { return pattern_repeat_count(laps[axis]); });
+    const float4 cells = lanes_of<4, float>([&](const int axis) { return shading_pattern_repeat_count(laps[axis]); });
     const float4 fitted = metal::select(rate, safe_div(cells, whole), cells > 0.0F);
     const uint4 varying = uint4(fitted > 0.0F);
     const uint4 before(0U, varying.x, varying.x + varying.y, varying.x + varying.y + varying.z);
@@ -1074,19 +1074,19 @@ template <typename Read>
     };
 }
 
-template <metal_noise_basis_code Basis, typename At>
+template <shading_noise_basis Basis, typename At>
 [[gnu::always_inline]] inline auto field_noise::answered(const At at, const uint field) const -> Field_sample {
     const auto ranked_level = [](const Dual<2> level) { return Field_sample(beyond_slope(level), beyond_slope(ranked(level))); };
-    if constexpr (Basis == metal_noise_basis_code_perlin) {
+    if constexpr (Basis == shading_noise_basis_perlin) {
         return ranked_level(gradient_noise(field).octaves(Cascade{octaves, perlin})(at));
-    } else if constexpr (Basis == metal_noise_basis_code_gabor) {
+    } else if constexpr (Basis == shading_noise_basis_gabor) {
         const Wavelets<> wavelets{.frequency = gabor.frequency, .spread = 1.0F - gabor.anisotropy, .impulses = impulses, .heading = {gabor.orientation}};
         const auto waves = wavelets(at.branched(field));
         return Field_sample(beyond_slope(waves[1]), beyond_slope(ranked(waves[1])), beyond_slope(phase_of(waves)));
-    } else if constexpr (Basis == metal_noise_basis_code_shard) {
+    } else if constexpr (Basis == shading_noise_basis_shard) {
         constexpr float dullest = 0x1p-6F;
-        return ranked_level(shard_noise(metal::max(shard.sharpness, dullest), field, shard.count).octaves(Octaves<metal_fractal_code_fbm, metal_octaves_limit_cells>{octaves})(at));
-    } else if constexpr (Basis == metal_noise_basis_code_voronoi) {
+        return ranked_level(shard_noise(metal::max(shard.sharpness, dullest), field, shard.count).octaves(Octaves<shading_fractal_fbm, shading_octaves_limit_cells>{octaves})(at));
+    } else if constexpr (Basis == shading_noise_basis_voronoi) {
         const auto cornered = at.branched(field).branched(0U).moved(at.at + 0.5F * (1.0F - voronoi.randomness));
         const auto bodied = [&]() -> Field_sample {
             const Cells<Euclidean_norm, 1U> polygons{{}, voronoi.randomness, voronoi.sizes};
@@ -1094,15 +1094,15 @@ template <metal_noise_basis_code Basis, typename At>
             return Field_sample(beyond_slope(found.covered), beyond_slope(found.face), Dual<2>(), found.draw);
         };
         const auto measured = [&]() -> Field_sample {
-            const bool straight = voronoi.feature == metal_voronoi_feature_code_distance_to_edge || voronoi.feature == metal_voronoi_feature_code_n_sphere_radius;
+            const bool straight = voronoi.feature == shading_voronoi_feature_distance_to_edge || voronoi.feature == shading_voronoi_feature_n_sphere_radius;
             const auto own = [&] { return Cells<Minkowski_norm, 1U>{{straight ? 2.0F : voronoi.exponent}, voronoi.randomness, straight ? voronoi.sizes : 0.0F}(cornered).level(); };
             return Field_sample(beyond_slope(voronoi_noise(voronoi, octaves, field)(at)), Dual<2>(), Dual<2>(), drawn != 0U ? own() : Dual<2>());
         };
-        return voronoi.feature == metal_voronoi_feature_code_walls ? bodied() : measured();
-    } else if constexpr (Basis == metal_noise_basis_code_wave) {
+        return voronoi.feature == shading_voronoi_feature_walls ? bodied() : measured();
+    } else if constexpr (Basis == shading_noise_basis_wave) {
         const float bending = safe_div(distortion * math_tau * noise_reach, normalized_deviation(octaves));
         return beyond_slope(wave_noise(wave, octaves, bending, field)(at));
-    } else if constexpr (Basis == metal_noise_basis_code_magic) {
+    } else if constexpr (Basis == shading_noise_basis_magic) {
         constexpr float repeat = math_tau / 5.0F;
         return beyond_slope(magic_noise(magic.depth, distortion)(at.moved(at.at * repeat)));
     } else {
@@ -1110,14 +1110,14 @@ template <metal_noise_basis_code Basis, typename At>
     }
 }
 
-template <metal_noise_basis_code Basis, int Rank>
+template <shading_noise_basis Basis, int Rank>
 [[gnu::noinline]] static inline auto noise_answer(const thread field_noise& noise, const thread Noise_place& laid) -> Field_sample {
-    constexpr bool bends = Basis != metal_noise_basis_code_wave && Basis != metal_noise_basis_code_magic;
+    constexpr bool bends = Basis != shading_noise_basis_wave && Basis != shading_noise_basis_magic;
     constexpr uint streams = 16U;
     const uint field = branch(noise.seed, 0U);
     const float pull = bends ? noise.distortion : 0.0F;
     const auto still = laid.template place<Rank>();
-    const auto warped = fold(Steps<metal_noise_limit_stages>(pull != 0.0F ? metal::max(noise.stages, 1U) : 0U), still, [&](const uint stage, const auto& held) __attribute__((always_inline)) {
+    const auto warped = fold(Steps<shading_noise_limit_stages>(pull != 0.0F ? metal::max(noise.stages, 1U) : 0U), still, [&](const uint stage, const auto& held) __attribute__((always_inline)) {
         return still.moved(still.at + gradient_noise(branch(field, streams * stage)).vector(pull)(held));
     });
     return noise.template answered<Basis>(warped, branch(field, 1U));
@@ -1127,29 +1127,29 @@ template <typename Read>
 [[gnu::always_inline]] inline auto field_noise::operator()(const Field_site at, const Read read) const -> Field_sample {
     const field_noise own = *this;
     const Noise_place laid = placed(at, read);
-    return chosen<metal_noise_basis_code_perlin,
-        metal_noise_basis_code_voronoi,
-        metal_noise_basis_code_gabor,
-        metal_noise_basis_code_magic,
-        metal_noise_basis_code_wave,
-        metal_noise_basis_code_shard,
-        metal_noise_basis_code_white>(
+    return chosen<shading_noise_basis_perlin,
+        shading_noise_basis_voronoi,
+        shading_noise_basis_gabor,
+        shading_noise_basis_magic,
+        shading_noise_basis_wave,
+        shading_noise_basis_shard,
+        shading_noise_basis_white>(
         basis, [&](const auto known) { return chosen<1, 2, 3, 4>(laid.rank, [&](const auto rank) { return noise_answer<decltype(known)::value, decltype(rank)::value>(own, laid); }); });
 }
 
 inline auto field_noise::swing() const -> float {
     constexpr float farthest = 0.5F / noise_reach;
     switch (basis) {
-    case metal_noise_basis_code_perlin:
+    case shading_noise_basis_perlin:
         return farthest * normalized_deviation(octaves);
-    case metal_noise_basis_code_shard:
-        return farthest * normalized_deviation<metal_octaves_limit_cells>(octaves);
-    case metal_noise_basis_code_gabor:
+    case shading_noise_basis_shard:
+        return farthest * normalized_deviation<shading_octaves_limit_cells>(octaves);
+    case shading_noise_basis_gabor:
         return farthest;
-    case metal_noise_basis_code_voronoi:
-    case metal_noise_basis_code_magic:
-    case metal_noise_basis_code_wave:
-    case metal_noise_basis_code_white:
+    case shading_noise_basis_voronoi:
+    case shading_noise_basis_magic:
+    case shading_noise_basis_wave:
+    case shading_noise_basis_white:
         return 0.0F;
     }
 }

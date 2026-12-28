@@ -736,7 +736,7 @@ inline constexpr auto everywhere = around(std::numeric_limits<std::uint16_t>::ma
 
 // --- [REFUSALS]
 
-inline auto sized(const scheduling_request& request, double most = grid_longest_side) -> std::expected<void, scheduling_refusal> {
+inline auto sized(const scheduling_request& request, double most = shading_grid_longest_side) -> std::expected<void, scheduling_refusal> {
     return every(within("width", request.width, 1.0, most), within("height", request.height, 1.0, most));
 }
 
@@ -744,8 +744,8 @@ inline auto supplies(const scheduling_request& request, std::uint32_t role, Cont
     return within(control, includes(request.held, role) ? 1.0 : 0.0, needed ? 1.0 : 0.0, 1.0, row);
 }
 
-constexpr auto whole_of(const auto& shown, const scheduling_request& request) -> metal_grid_origin {
-    return shown.whole.x > 0U && shown.whole.y > 0U ? shown.whole : metal_grid_origin{.x = request.width, .y = request.height};
+constexpr auto whole_of(const auto& shown, const scheduling_request& request) -> shading_kernel_origin {
+    return shown.whole.x > 0U && shown.whole.y > 0U ? shown.whole : shading_kernel_origin{.x = request.width, .y = request.height};
 }
 
 auto inside_whole(const auto& shown, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {

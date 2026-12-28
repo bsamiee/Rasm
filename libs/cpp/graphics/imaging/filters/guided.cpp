@@ -57,7 +57,7 @@ struct Averages {
         return plan.run({.function = function},
             output,
             {.resources = reads,
-                .records = {Record{Imaging_guided{.guide = filter.guide, .tolerance = filter.tolerance * filter.tolerance, .radius = static_cast<float>(cells())}}},
+                .records = {Record{imaging_guided{.guide = filter.guide, .tolerance = filter.tolerance * filter.tolerance, .radius = static_cast<float>(cells())}}},
                 .constants =
                     {constant(imaging_guided_constant_scalar, scalar),
                         constant(imaging_guided_constant_colored, colored),

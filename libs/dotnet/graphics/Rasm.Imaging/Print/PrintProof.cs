@@ -47,11 +47,11 @@ public sealed partial record PrintScreen {
 
     [Description("Angle to a second screen like this one at which their figure repeats after this distance")]
     public Option<Angle> TurnFor(UnitsNet.Length figure)
-        => Straight.Map(static screen => Seq(0u, 1u, 2u).Map(which => ScreenTypes.screen_wave(screen, which).Length()).Min(float.PositiveInfinity))
+        => Straight.Map(static screen => Seq(0u, 1u, 2u).Map(which => ScreenTypes.imaging_screen_wave_vector(screen, which).Length()).Min(float.PositiveInfinity))
             .Map(marks => Angle.FromRadians(ScreenTypes.imaging_screen_turn(marks * (float)UnitsNet.Length.FromInches(1m).Meters, (float)figure.Meters)));
 
-    private Option<Print_screen> Straight
-        => this is { Layout: ScreenLayout.Rows, Ruling: > 0f } ? Some(new Print_screen {
+    private Option<imaging_print_screen> Straight
+        => this is { Layout: ScreenLayout.Rows, Ruling: > 0f } ? Some(new imaging_print_screen {
             ruling = Ruling,
             angle = (float)Angle.Radians,
             run = Run,
@@ -209,7 +209,7 @@ public sealed partial record PrintProof {
     [Description("Rows of every screen along the form of what is drawn. Plates of one ruling share their rows and so begin and end them together. The leading plate runs along the form, and each other plate keeps its angle to it as nearly as whole steps of those rows allow, so the rosette holds where they bend")]
     public PrintProof AlongForm(int lead = 0) {
         HashMap<float, int> fields = toHashMap(Plates.Map(static plate => plate.Screen).Filter(Straight).Map(static screen => screen.Ruling).Distinct()
-            .Map(static (ruling, index) => (ruling, int.Min(index, (int)Screen_tile.fields - 1))));
+            .Map(static (ruling, index) => (ruling, int.Min(index, (int)imaging_screen_tile.fields - 1))));
         Angle leading = Plates.Skip(lead).Map(static plate => plate.Screen).Find(Straight).Map(static screen => screen.Angle).IfNone(Angle.Zero);
         return EachPlate(plate => Straight(plate.Screen) ? plate with { Screen = Followed(plate.Screen) } : plate);
 

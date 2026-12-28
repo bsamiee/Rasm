@@ -65,7 +65,7 @@ auto ceilings_over(Plan& plan, const viewport_terrain_view& view, const scheduli
         const auto each_level = std::views::indices(levels.levels)
                                 | std::views::transform([target](std::uint32_t level) { return imaging::Pyramid_level{.halvings = level, .target = target, .mip = level}; })
                                 | std::ranges::to<std::vector>();
-        imaging::fill_levels(made, highest(made), peaks, each_level, {.reduction = pyramid_reduction_greatest});
+        imaging::fill_levels(made, highest(made), peaks, each_level, {.reduction = imaging_pyramid_reduction_greatest});
         return target;
     });
 }

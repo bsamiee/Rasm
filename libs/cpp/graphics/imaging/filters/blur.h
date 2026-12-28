@@ -61,7 +61,7 @@ typedef struct SUBJECT(form) imaging_blur {
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the axis") USUAL(-3.1415927F, 3.1415927F);
     imaging_blur_opening opening;
     float softness PARAMETER(parameter_unit_one, 0.2F, 16.0F, "Standard deviation of an even falloff as a share of the reach. 0.42 falls off as a Gaussian does, 16 is a flat disc") USUAL(0.3F, 0.6F);
-    Lens_pupil pupil MEANING("Blades, colors and barrel of a lens opening");
+    imaging_lens_pupil pupil MEANING("Blades, colors and barrel of a lens opening");
     float highlights PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Stops of weight white light gains over black, which stands in for clipped highlights");
     float steadiness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its own light by which a place weighs less, which stops a single bright pixel from flickering and dims it");
     imaging_blur_edge edge;
@@ -104,7 +104,7 @@ typedef struct imaging_blur_work {
 
 typedef struct imaging_path_blur_work {
     imaging_path_blur blur;
-    motion_field motion MEANING("How the picture of motion states it, read where the exposure is above 0");
+    shading_motion_field motion MEANING("How the picture of motion states it, read where the exposure is above 0");
     imaging_blur_frame frame;
 } imaging_path_blur_work;
 
@@ -115,12 +115,12 @@ typedef struct imaging_blur_walk {
     float reach MEANING("Exposures the pass covers, 1 for the whole path");
 } imaging_blur_walk;
 
-static_assert(sizeof(imaging_blur) == 32U + sizeof(Lens_pupil) && alignof(imaging_blur) == 4U);
-static_assert(__builtin_offsetof(imaging_blur, pupil) == 20U && __builtin_offsetof(imaging_blur, highlights) == 20U + sizeof(Lens_pupil));
+static_assert(sizeof(imaging_blur) == 32U + sizeof(imaging_lens_pupil) && alignof(imaging_blur) == 4U);
+static_assert(__builtin_offsetof(imaging_blur, pupil) == 20U && __builtin_offsetof(imaging_blur, highlights) == 20U + sizeof(imaging_lens_pupil));
 static_assert(sizeof(imaging_path_blur) == 76U && alignof(imaging_path_blur) == 4U);
 static_assert(__builtin_offsetof(imaging_path_blur, shutter) == 32U && __builtin_offsetof(imaging_path_blur, softness) == 60U && __builtin_offsetof(imaging_path_blur, edge) == 72U);
 static_assert(sizeof(imaging_blur_frame) == 12U && sizeof(imaging_blur_walk) == 16U);
-static_assert(sizeof(imaging_blur_work) == 44U + sizeof(Lens_pupil) && sizeof(imaging_path_blur_work) == 120U);
+static_assert(sizeof(imaging_blur_work) == 44U + sizeof(imaging_lens_pupil) && sizeof(imaging_path_blur_work) == 120U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -208,25 +208,25 @@ struct Corners {
     float4 tint = float4(1.0F);
 };
 
-static inline auto wrap_of(const imaging_blur_edge edge) -> metal_wrap_mode_code {
+static inline auto wrap_of(const imaging_blur_edge edge) -> shading_texture_wrap {
     switch (edge) {
     case imaging_blur_edge_transparent:
     case imaging_blur_edge_normalize:
     case imaging_blur_edge_layer:
-        return metal_wrap_mode_code_black;
+        return shading_texture_wrap_black;
     case imaging_blur_edge_clamp:
-        return metal_wrap_mode_code_clamp;
+        return shading_texture_wrap_clamp;
     case imaging_blur_edge_periodic:
-        return metal_wrap_mode_code_periodic;
+        return shading_texture_wrap_periodic;
     case imaging_blur_edge_mirror:
-        return metal_wrap_mode_code_mirror;
+        return shading_texture_wrap_mirror;
     }
 }
 
-static inline auto bounded(const imaging_blur_edge edge) -> bool { return wrap_of(edge) == metal_wrap_mode_code_black; }
+static inline auto bounded(const imaging_blur_edge edge) -> bool { return wrap_of(edge) == shading_texture_wrap_black; }
 
 static inline auto read_wrapped(const metal::texture2d<float> picture, const float2 share, const float level, const imaging_blur_edge edge) -> float4 {
-    const metal_wrap_mode_code wrap = bounded(edge) ? metal_wrap_mode_code_clamp : wrap_of(edge);
+    const shading_texture_wrap wrap = bounded(edge) ? shading_texture_wrap_clamp : wrap_of(edge);
     return trilinear(picture, share * float2(texture_extent(picture)), level, wrap, wrap);
 }
 
@@ -445,7 +445,7 @@ template <typename Place, typename Levels, typename Shape>
     };
     const auto bladed = [&] {
         const auto opening = lens_opening(record.pupil, field_offset(at - 0.5F * site.bounds.zw, site.bounds.zw));
-        return gathered(lens_reach(record.pupil), [&](const float4 x, const float4 y, const float2 cell) {
+        return gathered(imaging_lens_reach(record.pupil), [&](const float4 x, const float4 y, const float2 cell) {
             const float texels = metal::max(radius.x, radius.y) / metal::max(cell.x, cell.y);
             const metal::float4x4 passed = [&](const auto... corner) { return metal::float4x4(opening(-texels * (inverse * float2(x[corner], y[corner])), float4(texels))...); }(0, 1, 2, 3);
             const float4 lit = metal::max(float4(0.25F) * passed, 0.0F);
@@ -484,7 +484,7 @@ template <typename Place, typename Moved>
 
 template <typename Place, typename Picture, typename Flow>
 [[gnu::always_inline]] static inline auto along(
-    const imaging_path_blur record, const Place site, const Picture picture, const Flow flow, const imaging_blur_walk walk, const float share, const metal_working_gamut gamut) -> float4 {
+    const imaging_path_blur record, const Place site, const Picture picture, const Flow flow, const imaging_blur_walk walk, const float share, const shading_color_gamut gamut) -> float4 {
     const float length = metal::max(share * walk.reach, 1e-3F * walk.gap);
     const float middle = record.middle((site.position - site.bounds.xy) / site.bounds.zw);
     const float2 span = length * (middle + float2(-0.5F, 0.5F));
@@ -510,13 +510,13 @@ template <typename Place, typename Picture, typename Flow>
         return safe_div(float4(sum[0]), float4(sum[1]));
     };
     const auto parted = [&] {
-        const float half_band = 0.5F * (visible_light.longest - visible_light.shortest);
-        const float center = visible_light.shortest + half_band;
+        const float half_band = 0.5F * (shading_visible_light.longest - shading_visible_light.shortest);
+        const float center = shading_visible_light.shortest + half_band;
         const auto wavelength = [&](const float time) { return center - 2.0F * half_band * (time / length - middle); };
         const float2 ends(metal::floor(span.x / gap - shift), metal::ceil(span.y / gap - shift));
         const float count = 4.0F * metal::ceil(0.25F * (ends.y - ends.x));
         const float first = ends.x - metal::floor(0.5F * (count - (ends.y - ends.x)));
-        const metal_spectral_quadrature band{wavelength((first + count + shift) * gap), wavelength((first + shift) * gap), uint(count), 0.5F, 1.0F};
+        const shading_spectrum_samples band{wavelength((first + count + shift) * gap), wavelength((first + shift) * gap), uint(count), 0.5F, 1.0F};
         return dispersed<most_reads>(uint(count), [&](const float seen) { return read(length * (middle + (center - seen) / (2.0F * half_band))); }, gamut, band);
     };
     const float parting = metal::saturate(record.dispersion) * metal::saturate(0.5F * length / gap - 1.0F);
@@ -527,7 +527,7 @@ template <typename Place, typename Picture, typename Flow>
 
 template <typename Place, typename Picture, typename Flow>
 [[gnu::always_inline]] static inline auto view(
-    const imaging_path_blur record, const Place site, const Picture picture, const Flow flow, const float share, const metal_working_gamut gamut = rec709_gamut) -> float4 {
+    const imaging_path_blur record, const Place site, const Picture picture, const Flow flow, const float share, const shading_color_gamut gamut = shading_rec709_gamut) -> float4 {
     const float farthest = metal::isfinite(record.reach) ? record.reach : metal::length(site.bounds.zw);
     const float length = imaging_path_blur_length(record, record.shutter.seconds > 0.0F ? farthest : 0.0F);
     const imaging_blur_walk walk{.gap = site.pixel / metal::max(length, site.pixel), .tents = 1U, .stages = 0U, .reach = 1.0F};

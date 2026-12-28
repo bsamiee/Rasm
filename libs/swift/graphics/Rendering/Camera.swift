@@ -221,7 +221,7 @@ public struct Camera: Codable, Equatable, Sendable {
     ) {
         let (right, up, backward, eye) = (SIMD3<Float>(right), SIMD3<Float>(up), SIMD3<Float>(-forward), SIMD3<Float>(eye))
         let camera = Self(
-            origin: origin, placement: shading_camera_pose(view_to_world: metal_packed_float4x4(rows: (SIMD4(right, 0), SIMD4(up, 0), SIMD4(backward, 0), SIMD4(eye, 1))), lens: lens), depth: depth,
+            origin: origin, placement: shading_camera_pose(view_to_world: packed_float4x4(rows: (SIMD4(right, 0), SIMD4(up, 0), SIMD4(backward, 0), SIMD4(eye, 1))), lens: lens), depth: depth,
             visibleHeight: visibleHeight)
         switch camera.drawable {
         case let camera?: self = camera

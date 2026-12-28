@@ -80,19 +80,19 @@ auto carried(const Cascade& cascade) -> std::expected<void, scheduling_refusal> 
         const auto rays = cascade.rays(level);
         return std::max({held, rays.extent[0], rays.extent[1]});
     });
-    const auto least = std::ceil(static_cast<double>(cascade.spacing) * widest / static_cast<double>(grid_longest_side));
-    return widest <= grid_longest_side ? std::expected<void, scheduling_refusal>{} : within("spacing", cascade.spacing, least, 64.0);
+    const auto least = std::ceil(static_cast<double>(cascade.spacing) * widest / static_cast<double>(shading_grid_longest_side));
+    return widest <= shading_grid_longest_side ? std::expected<void, scheduling_refusal>{} : within("spacing", cascade.spacing, least, 64.0);
 }
 
 auto occupancy(Plan& plan, const Cascade& cascade, Resource matter) -> Resource {
     const auto [width, height] = std::pair{cascade.request.width, cascade.request.height};
     auto tiles = standing_whole(imaging::level_of(plane(scheduling_format_rgba16_float, width, height), tile_halvings));
-    tiles.levels = std::min(imaging::most_levels(tiles), pyramid_tile_levels - tile_halvings + 1U);
+    tiles.levels = std::min(imaging::most_levels(tiles), imaging_pyramid_tile_levels - tile_halvings + 1U);
     const auto greatest = plan.scratch(tiles);
     const auto written = std::views::indices((tiles.levels + tile_halvings - 1U) / tile_halvings)
                          | std::views::transform([&](std::uint32_t step) { return imaging::Pyramid_level{.halvings = (step + 1U) * tile_halvings, .target = greatest, .mip = step * tile_halvings}; })
                          | std::ranges::to<std::vector>();
-    imaging::fill_levels(plan, matter, plane(scheduling_format_rgba16_float, width, height), written, {.reduction = pyramid_reduction_greatest, .reading = pyramid_reading_picture, .restraint = 0.0F});
+    imaging::fill_levels(plan, matter, plane(scheduling_format_rgba16_float, width, height), written, {.reduction = imaging_pyramid_reduction_greatest, .reading = imaging_pyramid_reading_picture, .restraint = 0.0F});
     return greatest;
 }
 

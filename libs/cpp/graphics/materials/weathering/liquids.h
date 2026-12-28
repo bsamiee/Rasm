@@ -275,7 +275,7 @@ struct material_run::Course {
         const float cover = metal::max(float(coating > 0.0F), shape_coverage(-depth).value);
         const material_constituent matter = body.solved();
         const float3 own = matter.over(float3(0.0F), depth.value) * (1.0F - matter.transmitted(2.0F * depth.value).a);
-        const float met = metal::saturate(1.0F - metal::dot(safe_div(own, surface_color(liquid) * liquid.coat.rgb), float3(1.0F / 3.0F)));
+        const float met = metal::saturate(1.0F - metal::dot(safe_div(own, shading_surface_color(liquid) * liquid.coat.rgb), float3(1.0F / 3.0F)));
         const Surface_state wet = soaked.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::coat, &Surface_state::pores>(
             phase_mixed(soaked.surface, liquid, cover), flooded ? uint(material_liquid_constituent_liquid) : held.constituent, top, soaked.pores * metal::mix(1.0F, met, cover));
         return foam(wet, standing);
@@ -313,7 +313,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
         const Dual<2> area = shape_coverage(sqrt(square) - 1.0F);
         const Dual<2> rise = sqrt(max(1.0F - square, 0.0F)) * radius;
         const float open = 1.0F - held.surface.opacity;
-        const auto solid = with<&metal_surface_properties::opacity>(held.surface, 1.0F);
+        const auto solid = with<&shading_surface_properties::opacity>(held.surface, 1.0F);
         const auto drop = phase_mixed(liquid.over(solid, 2.0F * rise.value, 0.0F), liquid.filling(dielectric_surface(float3(1.0F), 0.0F), 2.0F * rise.value), open);
         return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(phase_mixed(held.surface, drop, area.value), held.height + rise * open, held.coat + rise);
     };
@@ -607,7 +607,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
         return elapsed.value > 0.0F ? saturate(1.0F - waiting - delayed) * breadth * (started * metal::sqrt(M_PI_F) * run.length / (field.cell.x * field.cell.y)) : Dual<2>();
     };
     const uint generations = retention == 0.0F || field.sites.speed > 0.0F ? metal::max(field.sites.generations, 1U) : 0U;
-    return fold(Steps<nucleation_generations>(generations), Dual<2>(), [&](const uint generation, const Dual<2> whole) {
+    return fold(Steps<material_nucleation_generations>(generations), Dual<2>(), [&](const uint generation, const Dual<2> whole) {
         const float size = metal::ldexp(1.0F, -int(generation));
         const Dual<2> mean = average_load(size * mean_speed);
         const Dual<2> visible = frequency_clamp(pixel / size);

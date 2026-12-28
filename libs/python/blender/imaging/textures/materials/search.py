@@ -71,7 +71,7 @@ class Appearance(msgspec.Struct, frozen=True):
 
         def measured(weighed: Plane, /) -> Outcome[Self]:
             pixels, structure, (rows, columns, _) = unassociated(rgba(weighed)), native.records.types.structure, weighed.shape
-            held, texels = structure("Appearance_measurement")(), pixels.ctypes.data_as(ctypes.POINTER(structure("packed_float4")))
+            held, texels = structure("imaging_appearance_measurement")(), pixels.ctypes.data_as(ctypes.POINTER(structure("packed_float4")))
             answer = native.call("material_appearance_measure", "picture", texels, columns, rows, 0.0 if width is None else width, held)
             return answer.map(lambda _: cls(_lanes(held.colors, held.color_count), _lanes(held.octaves, held.octave_count), held.finest, held.width))
 
@@ -390,7 +390,7 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
             return Error(Fault.of(Reason.ABSENT, "The library", "`rasm-material-pictures` installs them, and a search takes them as `looks`", member="pictures to compare with"))
 
         def ranked(matches: Handle, measured: Mapping[tuple[int, str, str], ctypes.Structure], likeness: ctypes.Structure, /) -> Outcome[Handle]:
-            listed, kind = native.read("material_matches_read", matches), ctypes.POINTER(native.records.types.structure("Appearance_measurement"))
+            listed, kind = native.read("material_matches_read", matches), ctypes.POINTER(native.records.types.structure("imaging_appearance_measurement"))
             looks = (measured.get(_place(held)) for held in listed.matches[: listed.count])
             seen = (kind * listed.count)(*(None if look is None else ctypes.pointer(look) for look in looks))
             return native.create("material_matches_rank", "search", matches, seen, likeness=likeness, least=least)
@@ -476,7 +476,7 @@ def _averaged[P: (numpy.uint8, numpy.float32)](plane: NDArray[P], /) -> Outcome[
 
 def _recorded(library: MaterialLibrary, look: Appearance, /) -> Outcome[ctypes.Structure]:
     """Fills the record a comparison reads, or tells that a look holds more than one takes."""
-    held = library.native.records.types.structure("Appearance_measurement")()
+    held = library.native.records.types.structure("imaging_appearance_measurement")()
     colors, octaves = (numpy.frombuffer(rows, numpy.float32).reshape(len(rows), -1) for rows in (held.colors, held.octaves))
     if len(look.colors) > colors.size or len(look.octaves) > octaves.size:
         return Error(Fault.of(Reason.OUTSIDE, "appearance", len(look.palette), member=f"at most {len(colors)} colors and {len(octaves)} sizes of pattern"))

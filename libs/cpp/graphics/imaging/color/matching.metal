@@ -67,7 +67,7 @@ static inline auto correction(const uint bin, const uint bins, const Cumulative 
     return metal::all(totals > 0.0F) ? between() : 0.0F;
 }
 
-static inline auto limited(const float3 lab, const float3 displacement, const Color_match settings) -> float3 {
+static inline auto limited(const float3 lab, const float3 displacement, const imaging_color_match settings) -> float3 {
     const float chroma = metal::length(lab.yz) / settings.neutral_reach;
     const float gray = settings.neutral_protection / (1.0F + chroma * chroma);
     const float held = settings.protection * gaussian_weight(metal::distance_squared(lab, float3(settings.protected_color)), settings.protected_reach);
@@ -88,16 +88,16 @@ static inline auto limited(const float3 lab, const float3 displacement, const Co
     const uint index [[thread_index_in_threadgroup]],
     const uint stride [[threads_per_threadgroup]],
     const uint wave [[simdgroup_index_in_threadgroup]]) {
-    threadgroup metal::atomic_uint counts[match_bins];
-    threadgroup uint before[match_bins];
-    threadgroup uint after[match_bins];
+    threadgroup metal::atomic_uint counts[imaging_match_bins];
+    threadgroup uint before[imaging_match_bins];
+    threadgroup uint after[imaging_match_bins];
     const Worker worker{index, stride};
     constexpr uint across = 96U;
     constexpr uint across_part = 256U;
     constexpr float whole = 255.0F;
     const imaging_match_fit fit = round.fit;
     const float3 along = direction(round.round, fit.seed);
-    const auto counted = [&](threadgroup uint(&cumulative)[match_bins], const metal::texture2d<float> picture, const metal::texture2d<float> matte, const bool displaced) {
+    const auto counted = [&](threadgroup uint(&cumulative)[imaging_match_bins], const metal::texture2d<float> picture, const metal::texture2d<float> matte, const bool displaced) {
         const uint side = metal::is_null_texture(matte) ? across : across_part;
         cumulative_histogram(counts, cumulative, worker, wave, [&](const auto vote) {
             return each_share<across_part * across_part>(side * side, worker, [&](const uint tap) {
@@ -108,14 +108,14 @@ static inline auto limited(const float3 lab, const float3 displacement, const Co
                 const float place = metal::saturate(0.5F + 0.5F * metal::dot(lab, along) / fit.span);
                 const float share = metal::saturate(color.a) * (metal::is_null_texture(matte) ? 1.0F : part_at(matte, uv));
                 const bool recorded = metal::max3(color.r, color.g, color.b) < fit.clipping;
-                return vote(metal::min(uint(place * float(match_bins)), match_bins - 1U), recorded ? uint(metal::rint(whole * share)) : 0U);
+                return vote(metal::min(uint(place * float(imaging_match_bins)), imaging_match_bins - 1U), recorded ? uint(metal::rint(whole * share)) : 0U);
             });
         });
     };
     counted(before, pictures[0], mattes[0], !metal::is_null_texture(changes));
     counted(after, pictures[1], mattes[1], false);
-    each_share<match_bins>(match_bins, worker, [&](const uint bin) {
-        const float change = correction(bin, match_bins, [&](const uint at) { return float2(before[at], after[at]); });
+    each_share<imaging_match_bins>(imaging_match_bins, worker, [&](const uint bin) {
+        const float change = correction(bin, imaging_match_bins, [&](const uint at) { return float2(before[at], after[at]); });
         curve.write(float4(2.0F * fit.span * fit.adaptation * change), uint2(bin, 0U));
     });
 }
@@ -142,15 +142,15 @@ static inline auto limited(const float3 lab, const float3 displacement, const Co
     output.write(float4(0.5F * displacement.at(node) + (pair(int3(1, 0, 0)) + pair(int3(0, 1, 0)) + pair(int3(0, 0, 1))) / 12.0F, 1.0F), position);
 }
 
-[[kernel]] void imaging_match_anchored(device Imaging_color_move* const moves [[buffer(0)]],
+[[kernel]] void imaging_match_anchored(device imaging_color_move* const moves [[buffer(0)]],
     const metal::array<metal::texture2d<float>, imaging_match_regions> changes [[texture(0)]],
     constant imaging_match_pass& pass [[buffer(1)]],
-    constant Imaging_color_move* const anchors [[buffer(2)]]) {
+    constant imaging_color_move* const anchors [[buffer(2)]]) {
     const uint at = grid_position().x;
     constant imaging_match_row* const rows = reinterpret_cast<constant imaging_match_row*>(&pass + 1);
     const uint region = fold(Steps<imaging_match_regions>(pass.regions), 0U, [&](const uint row, const uint held) { return at >= rows[row].first_anchor ? row : held; });
-    const Color_match change = rows[region].change;
-    const Imaging_color_move anchor = anchors[at];
+    const imaging_color_match change = rows[region].change;
+    const imaging_color_move anchor = anchors[at];
     const float3 from(anchor.from);
     const float3 displacement = Displacement_lattice(changes[region])(oklab_to_rgb(from) / pass.peak);
     moves[at] = {packed_float3(from + limited(from, displacement, change)), packed_float3(metal::mix(from, float3(anchor.to), change.strength)), anchor.reach};
@@ -161,7 +161,7 @@ static inline auto limited(const float3 lab, const float3 displacement, const Co
     metal::texture2d<float> kept [[texture(2)]],
     const metal::array<metal::texture2d<float>, imaging_match_regions> mattes [[texture(3)]],
     const metal::array<metal::texture2d<float>, imaging_match_regions> changes [[texture(3 + imaging_match_regions)]],
-    const device Imaging_color_move* const moves [[buffer(0)]],
+    const device imaging_color_move* const moves [[buffer(0)]],
     constant imaging_match_pass& pass [[buffer(1)]]) {
     const uint2 position = grid_position();
     const float4 color = scene.read(position);

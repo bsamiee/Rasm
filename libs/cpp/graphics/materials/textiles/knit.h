@@ -135,11 +135,11 @@ typedef struct ROLE(substance, 0.05F) SUBJECT(pattern) material_knit {
         });
     }
 
-    auto spacings() const -> metal::array<Pattern_steps, 3> {
+    auto spacings() const -> metal::array<shading_pattern_steps, 3> {
         const auto stood = [&](const float height) { return height * float2(-loop.skew, 1.0F); };
         const float2 repeat = chart_repeat();
         const float2 across(repeat.x * loop.gauge.x, 0.0F);
-        const Pattern_steps dyed = yarn.dyeing.steps(loop.gauge.y);
+        const shading_pattern_steps dyed = yarn.dyeing.steps(loop.gauge.y);
         const float drawn = loop.gauge.x / loop_length();
         const float cabled = float(returning() > 1U);
         return {{

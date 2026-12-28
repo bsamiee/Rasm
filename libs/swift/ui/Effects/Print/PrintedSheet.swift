@@ -12,8 +12,8 @@ internal import ShadingLayout
 @DefaultedCodable @MemberwiseInit(.public) public struct PrintedSheet: ComputeEffect {
     @TaggedCodable(tag: "kind") public enum Step: Sendable {
         case print(_ print: ImagePrint, reading: [imaging_print_role: FieldPicture] = [:])
-        case scan(_ scan: Imaging_scan, moved: [Scan_key] = [], printing: Photocopier? = nil, times: Int = 1, onto: ImagePrint? = nil)
-        case photograph(_ photograph: Imaging_page_photograph)
+        case scan(_ scan: imaging_scan, moved: [imaging_scan_key] = [], printing: imaging_photocopier? = nil, times: Int = 1, onto: ImagePrint? = nil)
+        case photograph(_ photograph: imaging_page_photograph)
 
         fileprivate var refusals: [RenderingError.Refusal] {
             switch self {
@@ -38,7 +38,7 @@ internal import ShadingLayout
             }
         }
 
-        fileprivate var planes: [Imaging_scan_role: imaging_print_role] {
+        fileprivate var planes: [imaging_scan_role: imaging_print_role] {
             switch self {
             case .print: [:]
             case .scan: [.imaging_scan_role_relief: .surface]
@@ -50,7 +50,7 @@ internal import ShadingLayout
     public enum Draw: String, CaseIterable, Codable, Sendable {
         case paper, sheet, registration, screen, press
 
-        fileprivate var seed: WritableKeyPath<ImagePrint, metal_seed_parameters> {
+        fileprivate var seed: WritableKeyPath<ImagePrint, shading_random_seed> {
             switch self {
             case .paper: \.process.paper
             case .sheet: \.sheet.paper.seed
@@ -63,7 +63,7 @@ internal import ShadingLayout
 
     private struct Page {
         let picture: any MTLTexture
-        var planes: [Imaging_scan_role: any MTLTexture] = [:]
+        var planes: [imaging_scan_role: any MTLTexture] = [:]
     }
 
     private struct Run {
@@ -104,10 +104,10 @@ internal import ShadingLayout
         try textures.present(pages.last?.picture ?? picture, as: encoding, in: frame, into: &graph)
     }
 
-    private func reads(after index: Int) -> [Imaging_scan_role: imaging_print_role] { steps[index].isSheet ? steps.dropFirst(index + 1).first?.planes ?? [:] : [:] }
+    private func reads(after index: Int) -> [imaging_scan_role: imaging_print_role] { steps[index].isSheet ? steps.dropFirst(index + 1).first?.planes ?? [:] : [:] }
 
     private func pictures(
-        of step: Step, as encoding: metal_pixel_encoding, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
+        of step: Step, as encoding: shading_color_pixel, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> [imaging_print_role: any MTLTexture] {
         let held = try graph.textures(of: step.pictures, over: textures, in: frame) { role in
             switch role {
@@ -155,7 +155,7 @@ internal import ShadingLayout
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let gamut = frame.context.working(for: source).gamut
-        let steps: [ImageColorStep] = [.init(Affine_parameters(from: gamut, to: .sRGB)), .halftone(screens, corner: corner), .init(Affine_parameters(from: .sRGB, to: gamut))]
+        let steps: [ImageColorStep] = [.init(imaging_affine(from: gamut, to: .sRGB)), .halftone(screens, corner: corner), .init(imaging_affine(from: .sRGB, to: gamut))]
         let program = try ImageColorProgram(steps, on: textures.session.device)
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in try program.passes(from: input, into: output)

@@ -55,8 +55,8 @@ auto planned(const imaging_poisson_problem& problem, const scheduling_request& r
 // --- [REFUSALS]
 
 auto Potential::accepted() const -> std::expected<void, scheduling_refusal> {
-    return every(within("width", extent[0], 1U, +grid_longest_side),
-        within("height", extent[1], 1U, +grid_longest_side),
+    return every(within("width", extent[0], 1U, +shading_grid_longest_side),
+        within("height", extent[1], 1U, +shading_grid_longest_side),
         within_limits(problem),
         within("across", problem.across, +imaging_poisson_edge_closed, +imaging_poisson_edge_joined),
         within("down", problem.down, +imaging_poisson_edge_closed, +imaging_poisson_edge_joined),

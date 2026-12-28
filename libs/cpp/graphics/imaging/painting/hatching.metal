@@ -15,15 +15,15 @@ constexpr metal::sampler relief_uv(metal::coord::normalized, metal::address::cla
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void imaging_hatching(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_hatching")]] [[kernel]] void hatching(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float> relief [[texture(2)]],
-    metal::array<metal::texture2d<float, metal::access::read>, hatch_most_layers> stripes [[texture(3)]],
-    metal::array<metal::texture2d<float, metal::access::read>, hatch_most_layers> waves [[texture(19)]],
+    metal::array<metal::texture2d<float, metal::access::read>, imaging_hatch_most_layers> stripes [[texture(3)]],
+    metal::array<metal::texture2d<float, metal::access::read>, imaging_hatch_most_layers> waves [[texture(19)]],
     metal::texture2d<float, metal::access::read> outlines [[texture(35)]],
-    metal::array<metal::texture2d<float, metal::access::read>, hatch_most_layers> areas [[texture(36)]],
-    const constant Hatching& record [[buffer(0)]],
-    const constant Hatch_layer* const layers [[buffer(1)]]) {
+    metal::array<metal::texture2d<float, metal::access::read>, imaging_hatch_most_layers> areas [[texture(36)]],
+    const constant imaging_hatching& record [[buffer(0)]],
+    const constant imaging_hatch_layer* const layers [[buffer(1)]]) {
     const uint2 position = grid_position();
     const float2 point = shading::sample_position(position);
     const float2 pixel = 1.0F / float2(texture_extent(output));
@@ -31,8 +31,8 @@ constexpr metal::sampler relief_uv(metal::coord::normalized, metal::address::cla
     const auto drawn = [&] {
         const float darkness = 1.0F - metal::saturate(luminance(color, float3(record.luminance)));
         const float2 shift = relief_shift(point, record, [&](const float2 at) { return relief.sample(relief_uv, at * pixel); });
-        const auto rows = [&](const uint index, const Hatch_layer layer) {
-            const Dual<2> stray = row_stray(layer, point, 1.0F, branch(record.seed, 3U * uint(hatch_most_layers) + index));
+        const auto rows = [&](const uint index, const imaging_hatch_layer layer) {
+            const Dual<2> stray = row_stray(layer, point, 1.0F, branch(record.seed, 3U * uint(imaging_hatch_most_layers) + index));
             const auto led = [&](const float2 middle) {
                 const float4 form = bilinear(waves[index], middle * pixel * float2(texture_extent(waves[index])));
                 const float2 along = Orientation::led(form.xyz, record.course.hand, record.course.following).along;
@@ -47,13 +47,13 @@ constexpr metal::sampler relief_uv(metal::coord::normalized, metal::address::cla
             const float2 moved(metal::dot(place.along, shift), metal::dot(place.across, shift) - layer.phase + stray.value);
             return Hatched_rows<Stripe_numbers>{{place, own.rows.strayed}, {stripes[index], waves[index], own.rows.place, moved, point * pixel, pixel, layer.stagger}, own.length};
         };
-        const auto ground = [&](const uint index, const Hatch_layer layer) {
+        const auto ground = [&](const uint index, const imaging_hatch_layer layer) {
             const float2 area = metal::is_null_texture(areas[index]) ? float2(1.0F) : metal::saturate(bilinear(areas[index], point * pixel * float2(texture_extent(areas[index]))).xy);
             const float swell = layer.spacing * layer.tremor_length;
-            const auto trembled = [&] { return layer.tremor * area.y * gradient_noise(branch(record.seed, hatch_most_layers + index))(float2(point / swell), 1.0F / swell).value; };
+            const auto trembled = [&] { return layer.tremor * area.y * gradient_noise(branch(record.seed, imaging_hatch_most_layers + index))(float2(point / swell), 1.0F / swell).value; };
             return float2(area.x, layer.tremor > 0.0F ? 1.0F + trembled() : 1.0F);
         };
-        const float ink = hatched(record, [&](const uint index) { return Hatch_layer(layers[index]); }, rows, shift, darkness, ground);
+        const float ink = hatched(record, [&](const uint index) { return imaging_hatch_layer(layers[index]); }, rows, shift, darkness, ground);
         return metal::mix(float4(record.paper), float4(record.ink), ink) * color.a;
     };
     output.write(color.a > 0.0F ? drawn() : color, position);

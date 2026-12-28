@@ -63,8 +63,8 @@ auto mirrored(std::span<const float> levels, double period) -> std::expected<voi
 
 auto traceable(const vector_contours& contours, const scheduling_request& request, bool ruled) -> std::expected<void, scheduling_refusal> {
     const auto levels = data::outcomes::borrowed(contours.levels, contours.level_count);
-    return every(within("width", request.width, 2, grid_longest_side),
-        within("height", request.height, 2, grid_longest_side),
+    return every(within("width", request.width, 2, shading_grid_longest_side),
+        within("height", request.height, 2, shading_grid_longest_side),
         within_limits(contours),
         within("level_count", levels.size(), 1, vector_level_limit),
         within("period", contours.period, ruled ? least_normal : 0, greatest_finite))

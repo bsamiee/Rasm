@@ -21,11 +21,11 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto spans(imaging_measure measure, float low, float high) -> Spans_parameters {
+constexpr auto spans(imaging_measure measure, float low, float high) -> imaging_spans {
     return {.measure = measure, .light = {.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}}, .low = low, .high = high, .share = 1.0F};
 }
 
-auto line_keys(std::span<const std::array<float, 4>> line, const Spans_parameters& settings) -> std::vector<std::array<float, 4>> {
+auto line_keys(std::span<const std::array<float, 4>> line, const imaging_spans& settings) -> std::vector<std::array<float, 4>> {
     return with_image(line.size(), 1, [&](const Image& image) {
         const imaging_sort_frame frame{.width = static_cast<std::uint32_t>(line.size()), .height = 1U};
         return image.pass("imaging_sort_keys", {nil, image.plane(line, image.extent.width), nil}, {image.uniform(settings), image.uniform(frame)});

@@ -11,8 +11,8 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constant uint neural_width [[function_constant(neural_constant_width)]];
-constant bool neural_weighs [[function_constant(neural_constant_weighs)]];
+constant uint neural_width [[function_constant(imaging_neural_constant_width)]];
+constant bool neural_weighs [[function_constant(imaging_neural_constant_weighs)]];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,11 +27,11 @@ inline auto widened(const float4 value, const float gain) -> float4 { return gai
 
 template <int Width>
 inline auto evaluated(const thread imaging_neural_pass& pass, device half* const weights, threadgroup half4* const features, threadgroup half4* const results) -> void {
-    constexpr int rows = neural_rows;
+    constexpr int rows = imaging_neural_rows;
     constexpr auto layout = mpp::tensor_ops::matmul2d_descriptor(rows, Width, Width, false, true, true, mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate);
     const mpp::tensor_ops::matmul2d<layout, metal::execution_simdgroup> operation;
     const int inputs = int(pass.inputs);
-    const int columns = int(neural_row_weights(pass));
+    const int columns = int(imaging_neural_row_weights(pass));
     const auto matrix = metal::tensor<device half, metal::dextents<int, 2>, metal::tensor_inline>(weights, metal::dextents<int, 2>(columns, int(pass.layer.width)), metal::array<int, 2>{{1, columns}});
     const auto input = metal::tensor<threadgroup half, metal::dextents<int, 2>, metal::tensor_inline>(
         reinterpret_cast<threadgroup half*>(features), metal::dextents<int, 2>(inputs, rows), metal::array<int, 2>{{1, inputs}});
@@ -60,13 +60,13 @@ inline auto evaluated(const thread imaging_neural_pass& pass, device half* const
         return operation.template is_compatible_as_left_input<half, half, half>(sums) ? operation.template get_left_input_cooperative_tensor<half, half, half>(sums) : reloaded();
     };
     const auto first = product(0U, [&](thread auto& sums) {
-        each(Steps<neural_inputs / uint(Width)>(pass.inputs / uint(Width)), [&](const uint bank) {
+        each(Steps<imaging_neural_inputs / uint(Width)>(pass.inputs / uint(Width)), [&](const uint bank) {
             auto left = input.template slice<Width, rows>(int(bank) * Width, 0);
             auto right = matrix.template slice<Width, Width>(int(bank) * Width, 0);
             operation.run(left, right, sums);
         });
     });
-    const auto last = fold(Steps<neural_products - 1U>(pass.layer.hidden), first, [&](const uint index, const thread auto& held) {
+    const auto last = fold(Steps<imaging_neural_products - 1U>(pass.layer.hidden), first, [&](const uint index, const thread auto& held) {
         auto left = handed(held);
         auto right = matrix.template slice<Width, Width>(inputs + int(index) * Width, 0);
         return product(index + 1U, [&](thread auto& sums) { operation.run(left, right, sums); });
@@ -81,16 +81,16 @@ inline auto evaluated(const thread imaging_neural_pass& pass, device half* const
 
 [[kernel]] void imaging_neural_weights(
     device half* stored [[buffer(0)]], const device float* source [[buffer(1)]], constant imaging_neural_pass& pass [[buffer(2)]], const uint index [[thread_position_in_grid]]) {
-    const uint columns = neural_columns(pass);
-    const uint padded = neural_row_weights(pass);
+    const uint columns = imaging_neural_columns(pass);
+    const uint padded = imaging_neural_row_weights(pass);
     const uint width = pass.layer.width;
     const uint row = index / columns;
     stored[row < width ? row * padded + index % columns : (padded - columns) * width + index] = half(source[index]);
 }
 
-[[kernel, host_name("imaging_neural_pass"), required_threads_per_threadgroup(neural_group_width, neural_group_height, 1)]] void neural_pass(
-    metal::array<metal::texture2d<float, metal::access::write>, neural_pictures> targets [[texture(0)]],
-    metal::array<metal::texture2d<float, metal::access::sample>, neural_pictures> pictures [[texture(neural_pictures)]],
+[[kernel, host_name("imaging_neural_pass"), required_threads_per_threadgroup(imaging_neural_group_width, imaging_neural_group_height, 1)]] void neural_pass(
+    metal::array<metal::texture2d<float, metal::access::write>, imaging_neural_pictures> targets [[texture(0)]],
+    metal::array<metal::texture2d<float, metal::access::sample>, imaging_neural_pictures> pictures [[texture(imaging_neural_pictures)]],
     constant imaging_neural_pass& stated [[buffer(0)]],
     device half* weights [[buffer(1)]],
     threadgroup half4* scratch [[threadgroup(0)]],
@@ -100,7 +100,7 @@ inline auto evaluated(const thread imaging_neural_pass& pass, device half* const
     const uint2 at = grid_position();
     const uint2 extent = texture_extent(targets[0]);
     const uint taps = settings.side * settings.side;
-    const uint planes = metal::min(pass.pictures, uint(neural_pictures));
+    const uint planes = metal::min(pass.pictures, uint(imaging_neural_pictures));
     const uint fours = pass.inputs / 4U;
     const float2 place = shading::sample_position(at) / float2(extent);
     const auto near = [&](const uint picture, const uint tap) {
@@ -115,18 +115,18 @@ inline auto evaluated(const thread imaging_neural_pass& pass, device half* const
         const float4 value = narrowed(near(picture, index / planes), picture == 0U ? settings.narrowing : 0.0F);
         return half4(metal::clamp(value, -float(HALF_MAX), float(HALF_MAX)));
     };
-    each(Steps<neural_inputs / 4U>(fours), [&](const uint index) {
+    each(Steps<imaging_neural_inputs / 4U>(fours), [&](const uint index) {
         scratch[row * fours + index] = index < taps * planes ? feature(index) : index == taps * planes ? half4(half2(place), half2(0.0H)) : half4(0.0H);
     });
     metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
-    threadgroup half4* const results = scratch + fours * neural_rows;
+    threadgroup half4* const results = scratch + fours * imaging_neural_rows;
     neural_width == 64U ? evaluated<64>(pass, weights, scratch, results) : evaluated<32>(pass, weights, scratch, results);
 
     const threadgroup half4* const result = results + row * neural_width / 4U;
     const float4 center = near(0U, taps / 2U);
     const auto weighed = [&] {
         const auto score = [&](const uint tap) { return float(result[tap / 4U][tap % 4U]); };
-        const Steps<2U * neural_rows> steps(metal::min(taps, neural_width));
+        const Steps<2U * imaging_neural_rows> steps(metal::min(taps, neural_width));
         const float peak = fold(steps, -INFINITY, [&](const uint tap, const float held) { return metal::max(held, score(tap)); });
         const auto [sum, total] = fold(steps, metal::float2x4(0.0F), [&](const uint tap, const metal::float2x4 held) {
             const float4 color = near(0U, tap);
@@ -138,7 +138,7 @@ inline auto evaluated(const thread imaging_neural_pass& pass, device half* const
     };
     const auto written = [&] {
         const float4 carried = settings.kept * narrowed(center, settings.narrowing);
-        each(Steps<neural_pictures>(metal::min(settings.targets, neural_width / 4U)), [&](const uint four) {
+        each(Steps<imaging_neural_pictures>(metal::min(settings.targets, neural_width / 4U)), [&](const uint four) {
             const bool leading = four == 0U;
             targets[four].write(widened(float4(result[four]) + (leading ? carried : 0.0F), leading ? settings.widening : 0.0F), at);
         });

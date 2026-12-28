@@ -120,7 +120,7 @@ extension SimulationRow.Place {
         let center = corner + SIMD3(Float(region.midX), Float(region.midY), 0.5) * size
         let placed = record.setting(\simulation_shape.center, to: packed_float3(center)).setting(\simulation_shape.extent, to: packed_float3(half)).setting(\simulation_shape.radius, to: Float.zero)
         func cut(open share: Float) -> AuthoredRecord {
-            let figure = metal_field_instruction_parameters(operation: .ellipse, frame: .identity, first: SIMD4(half.x, half.y, 2, share), second: .zero)
+            let figure = field_instruction(operation: .ellipse, frame: .identity, first: SIMD4(half.x, half.y, 2, share), second: .zero)
             let shape = Field.shape([field_figure(shape: figure, carried: 0)], at: field_placement(basis: .site, origin: packed_float3(center), turn: .init()))
             return placed.setting(\simulation_shape.measure, to: .distance).adding(FieldMember.field(shape, at: \simulation_shape.field))
         }

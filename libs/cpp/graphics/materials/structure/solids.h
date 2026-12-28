@@ -62,7 +62,7 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_face {
     MEANING("The body with its face that much higher, and thicker by it where light passes through") [[gnu::always_inline]] static auto thickened(const Surface_state held, const Dual<2> rise)
         -> Surface_state {
         const float thickness = held.surface.thickness;
-        return held.with<&Surface_state::surface>(with<&metal_surface_properties::thickness>(held.surface, metal::max(thickness + rise.value, 0.0F) * float(thickness > 0.0F))).raised(rise);
+        return held.with<&Surface_state::surface>(with<&shading_surface_properties::thickness>(held.surface, metal::max(thickness + rise.value, 0.0F) * float(thickness > 0.0F))).raised(rise);
     }
 #endif
 } material_face;
@@ -126,7 +126,7 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(form) material_backing {
 typedef struct ROLE(substance, 0.2F) SUBJECT(light) material_solid {
     material_constituent matrix;
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness between the faces") USUAL(0.002F, 0.1F);
-    metal_colorant_rows pigments MEANING("Pigments stirred into it, each by its share of the volume");
+    shading_pigment_share_rows pigments MEANING("Pigments stirred into it, each by its share of the volume");
     material_zoning zoning;
     material_inclusions inclusions MEANING("What hangs in it: bubbles, stones, matter it swallowed")[material_solid_inclusions];
     material_clefts clefts MEANING("Cracks seen through it")[material_solid_clefts];
@@ -196,7 +196,7 @@ template <typename Stage, uint Count>
 }
 
 [[gnu::always_inline]] inline auto material_face::operator()(const Surface_state held) const -> Surface_state {
-    return thickened(held.with<&Surface_state::surface>(with<&metal_surface_properties::roughness>(held.surface, roughness)), (*this)(held.site, seed));
+    return thickened(held.with<&Surface_state::surface>(with<&shading_surface_properties::roughness>(held.surface, roughness)), (*this)(held.site, seed));
 }
 
 // --- [INTERNAL_STRUCTURE]
@@ -308,7 +308,7 @@ template <typename Older>
     const material_constituent medium = zoning.active(whole) ? zoning.dispersed(held, stirred, whole) : stirred.solved();
     const auto through = [&] {
         const float3 passed = metal::exp(-whole * (float3(medium.absorption) + float3(medium.scattering)));
-        const auto sheet = shading::Sheet::clear(float3(surface_index_reflect(medium.ior)), passed);
+        const auto sheet = shading::Sheet::clear(float3(shading_surface_index_reflect(medium.ior)), passed);
         const float returned = luminance(sheet.transmitted * passed);
         return returned / (1.0F + returned);
     };

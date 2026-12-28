@@ -392,7 +392,7 @@ extension WindowProxyStyle {
         let length = Double(isUpright ? travel.from.height : travel.from.width)
         let reach = min(2 * Double(edgePeekExtent), length / 2)
         var line = effect_layer_line.solid
-        (line.wave.turns, line.wave.offset, line.wave.pulse) = (SIMD4(0, 0, 0, 1), 0.5, periodic_pulse(rise: 1, hold: 0, fall: 0))
+        (line.wave.turns, line.wave.offset, line.wave.pulse) = (SIMD4(0, 0, 0, 1), 0.5, effect_periodic_pulse(rise: 1, hold: 0, fall: 0))
         line.opacity = SIMD2(0, 1)
         line.part = OverlayOutline(size: travel.from.size, radii: travel.cornerRadii).part(of: travel.edge, over: (length / 2 - reach)...(length / 2 + reach))
         return .stroke(RegionLine(line, thickness: CGFloat(edgePeekExtent), side: -1), color: .stated(Color(cgColor: burnColor.cgColor)), opacity: 0.45)

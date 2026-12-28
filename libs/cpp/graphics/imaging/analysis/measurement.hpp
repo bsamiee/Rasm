@@ -29,20 +29,20 @@ CONSTANT uint32_t palette_slots MEANING("Pixels kept to find the one farthest fr
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Measured_place {
-    metal_grid_origin origin MEANING("Pixel of the whole picture at the first pixel of the one given");
-    metal_grid_origin whole;
+    shading_kernel_origin origin MEANING("Pixel of the whole picture at the first pixel of the one given");
+    shading_kernel_origin whole;
     uint32_t pixels MEANING("Pixels of the region in the whole picture");
-    Sample_region region MEANING("Pixels of the whole picture the reading takes, in whichever part they lie");
-    metal_packed_float3x2 alignment MEANING("Place in the whole picture to place in the second one, both from 0 to 1. All 0 for the same pixel");
+    shading_sample_region region MEANING("Pixels of the whole picture the reading takes, in whichever part they lie");
+    packed_float3x2 alignment MEANING("Place in the whole picture to place in the second one, both from 0 to 1. All 0 for the same pixel");
 };
 
 struct Placed_reading {
-    Imaging_measured settings MEANING("Its region holds those pixels of the picture given that count, its center those of the whole");
+    imaging_measured settings MEANING("Its region holds those pixels of the picture given that count, its center those of the whole");
     Measured_place place;
 };
 
 struct Measured_batch {
-    Sample_region region MEANING("Pixels any of the readings takes");
+    shading_sample_region region MEANING("Pixels any of the readings takes");
     uint32_t count MEANING("Readings one pass takes from the picture");
     uint32_t first MEANING("Row of the table the first of them goes to, the others below it");
 };
@@ -98,7 +98,7 @@ struct Measured_source {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto placed(const Imaging_measured& reading, std::uint32_t width, std::uint32_t height, const imaging_part& part = {}) -> Placed_reading;
+auto placed(const imaging_measured& reading, std::uint32_t width, std::uint32_t height, const imaging_part& part = {}) -> Placed_reading;
 
 inline auto rank_table(const imaging_ranks& ranks) -> scheduling_resource { return scheduling::plane(scheduling_format_rgba32_float, static_cast<std::uint32_t>(ranks.count), 1U); }
 
@@ -106,7 +106,7 @@ auto measured_rows(
     scheduling::Plan& plan, const Measured_pictures& pictures, std::span<const Placed_reading> rows, scheduling::Resource table, std::uint32_t first = 0U, const scheduling::Kept& earlier = {})
     -> scheduling::Resource;
 
-auto followed(scheduling::Plan& plan, scheduling::Resource table, const scheduling_resource& content, std::uint32_t pair, const Imaging_followed& settings) -> scheduling::Resource;
+auto followed(scheduling::Plan& plan, scheduling::Resource table, const scheduling_resource& content, std::uint32_t pair, const imaging_followed& settings) -> scheduling::Resource;
 
 auto ranked(scheduling::Plan& plan, const Measured_source& source, const scheduling_resource& content, const imaging_ranks& ranks, const scheduling_resource& table, bool parted = false)
     -> scheduling::Resource;

@@ -17,9 +17,9 @@ public import VectorLayout
     }
 
     @Init(label: "_") public var content: Content
-    public var transform: metal_packed_float3x2 = .unplaced
+    public var transform: packed_float3x2 = .unplaced
     public var opacity: Float = 1
-    public var blendMode: Blending_mode_code = .blending_mode_code_normal
+    public var blendMode: shading_blend_mode = .shading_blend_mode_normal
     public var id: UInt32 = 0
 }
 
@@ -52,7 +52,7 @@ public import VectorLayout
 
 @MemberwiseInit(.public) public struct VectorInstances: Sendable {
     public var placements: [vector_placement] = []
-    public var step: metal_packed_float3x2 = .unplaced
+    public var step: packed_float3x2 = .unplaced
     public var stepCount: UInt32 = 0
     public var column: SIMD2<Float> = .zero
     public var row: SIMD2<Float> = .zero
@@ -61,11 +61,11 @@ public import VectorLayout
 
 extension VectorNode {
     public static func fill(
-        _ path: VectorPath, with paint: VectorPaint, rule: vector_fill_rule = .nonzero, opacity: Float = 1, blendMode: Blending_mode_code = .blending_mode_code_normal, id: UInt32 = 0
+        _ path: VectorPath, with paint: VectorPaint, rule: vector_fill_rule = .nonzero, opacity: Float = 1, blendMode: shading_blend_mode = .shading_blend_mode_normal, id: UInt32 = 0
     ) -> Self { Self(.shape(VectorShape(path, paint: paint, fillRule: rule)), opacity: opacity, blendMode: blendMode, id: id) }
 
     public static func stroke(
-        _ path: VectorPath, with paint: VectorPaint, width: Float, style: VectorStrokeStyle = .standard, opacity: Float = 1, blendMode: Blending_mode_code = .blending_mode_code_normal,
+        _ path: VectorPath, with paint: VectorPaint, width: Float, style: VectorStrokeStyle = .standard, opacity: Float = 1, blendMode: shading_blend_mode = .shading_blend_mode_normal,
         id: UInt32 = 0
     ) -> Self { Self(.shape(VectorShape(path, stroke: VectorStroke(width: width, style: style), paint: paint)), opacity: opacity, blendMode: blendMode, id: id) }
 }

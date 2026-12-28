@@ -24,7 +24,7 @@ public struct TransitionPair: Sendable {
     public let output: any MTLTexture
     public let stage: TransitionStage
     public let maps: TransitionMaps
-    public let pixels: (source: metal_pixel_encoding, destination: metal_pixel_encoding, output: metal_pixel_encoding)
+    public let pixels: (source: shading_color_pixel, destination: shading_color_pixel, output: shading_color_pixel)
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -34,11 +34,11 @@ extension RenderedTransition {
 
     public func encode(
         from source: any MTLTexture, progress: Double, rate: Double? = nil, into output: any MTLTexture, graph: inout PassGraph, to destination: (any MTLTexture)? = nil,
-        reading maps: TransitionMaps = TransitionMaps(), pixels: (source: metal_pixel_encoding?, destination: metal_pixel_encoding?, output: metal_pixel_encoding?) = (nil, nil, nil),
+        reading maps: TransitionMaps = TransitionMaps(), pixels: (source: shading_color_pixel?, destination: shading_color_pixel?, output: shading_color_pixel?) = (nil, nil, nil),
         in frame: EffectFrame? = nil
     ) throws(RenderingError) {
         let stage = TransitionStage(progress: progress, rate: rate, frame: frame ?? EffectFrame(covering: output))
-        let arriving = destination.map { image in metal_pixel_encoding.stated(pixels.destination, in: image.pixelFormat) } ?? .init()
+        let arriving = destination.map { image in shading_color_pixel.stated(pixels.destination, in: image.pixelFormat) } ?? .init()
         let pair = TransitionPair(
             source: source, destination: destination, output: output, stage: stage, maps: maps,
             pixels: (.stated(pixels.source, in: source.pixelFormat), arriving, .stated(pixels.output, in: output.pixelFormat)))
@@ -46,7 +46,7 @@ extension RenderedTransition {
     }
 }
 
-extension metal_pixel_encoding {
+extension shading_color_pixel {
     fileprivate static func stated(_ encoding: Self?, in format: MTLPixelFormat) -> Self {
         switch (encoding, format) {
         case (let value?, _): value.stored(in: format)
@@ -92,7 +92,7 @@ extension PictureTransition: RenderedTransition {
         let extent = SIMD2(Float(output.width), Float(output.height)) * (stage.frame.window?.highHalf ?? .one)
         let footprint = withUnsafePointer(to: record) { transition in unsafe effect_transition_footprint(transition, extent) }
         let shrinks = stage.changes && (footprint > 1 || record.scene.frame.taps > 1)
-        let filtered = { (image: any MTLTexture, pixels: metal_pixel_encoding, graph: inout PassGraph) throws(RenderingError) in
+        let filtered = { (image: any MTLTexture, pixels: shading_color_pixel, graph: inout PassGraph) throws(RenderingError) in
             try shrinks ? pyramid(image, pixels: pixels, footprint: footprint, graph: &graph) : (texture: image, pixels: pixels)
         }
         let first = try filtered(pair.source, pair.pixels.source, &graph)
@@ -129,7 +129,7 @@ extension PictureTransition: RenderedTransition {
     }
 }
 
-private func pyramid(_ source: any MTLTexture, pixels: metal_pixel_encoding, footprint: Float, graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, pixels: metal_pixel_encoding)
+private func pyramid(_ source: any MTLTexture, pixels: shading_color_pixel, footprint: Float, graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, pixels: shading_color_pixel)
 {
     let levels = Int(log2(min(max(1, footprint), Float(max(source.width, source.height)))).rounded(.up)) + 1
     let needsFilterableFormat = !source.device.supports32BitFloatFiltering && [.r32Float, .rg32Float, .rgba32Float].contains(source.pixelFormat)
@@ -149,6 +149,6 @@ private func pyramid(_ source: any MTLTexture, pixels: metal_pixel_encoding, foo
             }
         }
         try EffectLibrary.encode(passes, into: &graph)
-        return (pyramid.texture, linearize ? metal_pixel_encoding() : pixels)
+        return (pyramid.texture, linearize ? shading_color_pixel() : pixels)
     }
 }

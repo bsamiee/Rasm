@@ -213,8 +213,8 @@ inline auto free_place(const device simulation_particle_births& births, const de
 }
 
 inline auto glowing(const float temperature) -> float3 {
-    const metal_thermal_emitter hot{.temperature = temperature, .optical_depth = 100.0F, .absorption_exponent = 0.0F};
-    return temperature > 0.0F ? observed(metal_spectral_quadrature(glowing_light), hot).light() : float3(0.0F);
+    const shading_spectrum_thermal hot{.temperature = temperature, .optical_depth = 100.0F, .absorption_exponent = 0.0F};
+    return temperature > 0.0F ? observed(shading_spectrum_samples(shading_glowing_light), hot).light() : float3(0.0F);
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

@@ -53,9 +53,9 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bed {
     const auto laid = [&] {
         const float worn = metal::max(held.surroundings.worn.value, 0.0F);
         const auto finished = [&](const Particle_mineral& mineral, const Aggregate_sample& found) {
-            const metal_surface_properties fresh = mineral.surface;
+            const shading_surface_properties fresh = mineral.surface;
             const float spread = metal::length(float2(fresh.roughness * fresh.roughness, roughness * roughness));
-            const auto dry = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(fresh, metal::sqrt(metal::saturate(spread)), roughness);
+            const auto dry = with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(fresh, metal::sqrt(metal::saturate(spread)), roughness);
             const bool distinct = found.share.value > 0.0F;
             const float2 draw = unit_draws(found.element, aggregate.packing.seed, 8U).xy;
             const float coat = metal::max(film * (distinct ? lognormal(adhesion, normal_quantile(draw.x)) : 1.0F) - worn, 0.0F) * float(!distinct || draw.y >= stripping);

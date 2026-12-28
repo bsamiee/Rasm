@@ -130,7 +130,7 @@ auto leaded(Plan& plan, const Commission& order) -> Laid {
     const auto& work = order.work;
     const auto& leading = work.leading;
     const auto [width, height] = work.texels.x != 0U && work.texels.y != 0U ? work.texels : work.whole;
-    const auto continued = [](std::uint32_t repeats) static { return repeats != 0U ? metal_wrap_mode_code_periodic : metal_wrap_mode_code_clamp; };
+    const auto continued = [](std::uint32_t repeats) static { return repeats != 0U ? shading_texture_wrap_periodic : shading_texture_wrap_clamp; };
     const auto regions = standing_whole(plane(scheduling_format_any, width, height));
     const auto drawing = plan.supplied(imaging_mosaic_role_drawing, regions);
     const Record record{work};
@@ -180,7 +180,7 @@ auto carried(const imaging_mosaic& work, const scheduling_request& request) -> s
         supplies(request, imaging_mosaic_role_tesserae, "tesserae", part && cuts),
         supplies(request, imaging_mosaic_role_drawing, "drawing", !brought && !measured),
         supplies(request, imaging_mosaic_role_points, "points", pointed),
-        within("numbers", work.numbers, measured ? 0.0 : 1.0, double{numbers_across} * double{grid_longest_side}),
+        within("numbers", work.numbers, measured ? 0.0 : 1.0, double{numbers_across} * double{shading_grid_longest_side}),
         within("texels", std::min(work.texels.x, work.texels.y), pointed || (cuts && stood) ? 1.0 : 0.0, widest),
         within("size", measured ? double{work.size} : pixel, pixel, scheduling::greatest_finite),
         within_limits(work, work.rounds, work.fitting, work.detailed),

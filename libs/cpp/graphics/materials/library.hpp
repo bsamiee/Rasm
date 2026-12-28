@@ -46,7 +46,7 @@ struct Library : std::enable_shared_from_this<Library> {
     std::shared_ptr<const Catalog> catalog;
     std::shared_ptr<scheduling::Queue> queue;
     std::size_t state_size;
-    std::map<std::string, Material_loss, std::less<>> losses;
+    std::map<std::string, material_loss, std::less<>> losses;
 
     auto device() const -> id<MTLDevice> { return queue->device(); }
 
@@ -60,11 +60,11 @@ struct Library : std::enable_shared_from_this<Library> {
 
     auto stride(const std::string& kernel, NSUInteger slot) const -> std::size_t;
 
-    auto loss_of(std::string_view stage) const -> Material_loss;
+    auto loss_of(std::string_view stage) const -> material_loss;
 
 private:
-    auto measured_loss(const std::string& stage) const -> Material_loss;
-    auto found_losses() const -> std::map<std::string, Material_loss, std::less<>>;
+    auto measured_loss(const std::string& stage) const -> material_loss;
+    auto found_losses() const -> std::map<std::string, material_loss, std::less<>>;
 };
 
 }

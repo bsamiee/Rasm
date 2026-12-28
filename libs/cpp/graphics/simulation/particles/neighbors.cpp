@@ -28,7 +28,7 @@ using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto counted(const neighbor_grid& grid) -> std::expected<double, scheduling_refusal> {
+auto counted(const simulation_neighbor_grid& grid) -> std::expected<double, scheduling_refusal> {
     constexpr auto most = std::numeric_limits<std::uint32_t>::max() - 1.0;
     return data::outcomes::fold(std::views::zip(std::views::iota(1U), std::span{grid.cells}), 1.0, [](double before, const auto& axis) static {
         const auto& [row, count] = axis;

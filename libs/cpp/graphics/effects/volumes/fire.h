@@ -49,7 +49,7 @@ static_assert(sizeof(effect_fire) == 56U && alignof(effect_fire) == 4U && __buil
 // --- [FLAME]
 
 typedef struct SUBJECT(form) effect_flame {
-    metal_seed_parameters seed;
+    shading_random_seed seed;
     float width PARAMETER(parameter_unit_meter, 1.0e-6F, INFINITY, "Width of the fuel at the root") USUAL(0.004F, 2.0F) SUBJECT(form);
     float height PARAMETER(parameter_unit_meter, 1.0e-6F, INFINITY, "Height at which still air has burned it") USUAL(0.02F, 6.0F) SUBJECT(form);
     float root PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the height over which the flame rounds in under itself") USUAL(0.05F, 0.3F) SUBJECT(form);
@@ -58,7 +58,7 @@ typedef struct SUBJECT(form) effect_flame {
     float churn PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns its folds have made since the start") SUBJECT(motion);
     float fold PARAMETER(parameter_unit_meter, 1.0e-6F, INFINITY, "Width of a fold") USUAL(0.004F, 1.0F) SUBJECT(form);
     float stretch PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Height of a fold over its width") USUAL(1.0F, 4.0F) SUBJECT(form);
-    metal_octaves_parameters octaves SUBJECT(form);
+    shading_octaves octaves SUBJECT(form);
     float turbulence PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Swing of the fuel around its mean, 0 for a still flame") USUAL(0.0F, 2.0F) SUBJECT(form);
     float sway PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Widths the tip is carried to the side") USUAL(0.0F, 1.0F) SUBJECT(motion);
     float sheet PARAMETER(parameter_unit_one, 0.001F, 1.0F, "Share of the fuel burning at once, which is the thickness of the glowing sheet") USUAL(0.05F, 0.3F) SUBJECT(form);
@@ -70,8 +70,8 @@ typedef struct SUBJECT(form) effect_flame {
 } effect_flame;
 
 typedef struct SUBJECT(form) effect_flame_picture {
-    metal_table_texture glow MEANING("Color of the sheet from its coolest to its hottest, which stands for the light of soot");
-    metal_packed_float3x2 frame MEANING("Pixels to meters from the root, up along the second axis");
+    shading_texture_table glow MEANING("Color of the sheet from its coolest to its hottest, which stands for the light of soot");
+    packed_float3x2 frame MEANING("Pixels to meters from the root, up along the second axis");
     float extinction PARAMETER(parameter_unit_square_meter_per_kilogram, 0.0F, INFINITY, "Light one kilogram of its soot takes away") USUAL(1000.0F, 10000.0F);
     uint32_t slices PARAMETER(parameter_unit_one, 1, effect_flame_most_slices, "Slices through its depth, which the sheet crosses in between") USUAL(4, 8);
     effect_flame flame MEANING("Its heat counts from 0 to 1 along the colors, so its temperature has no part here");
@@ -83,7 +83,7 @@ static_assert(sizeof(effect_flame) == 104U && alignof(effect_flame) == 4U && __b
 #ifdef __METAL_VERSION__
 
 struct Fire_glow {
-    metal_table_texture table;
+    shading_texture_table table;
     uint first;
     float hottest;
 

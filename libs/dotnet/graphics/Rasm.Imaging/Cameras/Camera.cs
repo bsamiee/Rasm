@@ -59,7 +59,7 @@ public sealed partial record LensFocus {
             .Map(_ => this);
 
     [Description("As a shader reads it")]
-    public Lens_focus Parameters() => new() {
+    public imaging_lens_focus Parameters() => new() {
         focal_length = (float)FocalLength.Meters, f_number = FNumber, sensor_height = (float)SensorHeight.Meters, distance = (float)Distance.Meters,
         tilt = new Vector2((float)TiltAcross.Radians, (float)TiltUp.Radians), curvature = (float)Curvature.InverseMeters,
     };
@@ -67,7 +67,7 @@ public sealed partial record LensFocus {
     [Description("Lens that blurs what is far away by this share of the picture's height")]
     public static Fin<LensFocus> Blurring(LensProjection view, UnitsNet.Length distance, double blur) {
         LensFocus open = new LensFocus { FocalLength = UnitsNet.Length.FromMeters(double.Min(0.05d, (double)distance.Meters / 8d)), Distance = distance, FNumber = 1f }.On(view);
-        return (open with { FNumber = CameraTypes.lens_f_number(open.Parameters(), (float)blur) }).Focusing;
+        return (open with { FNumber = CameraTypes.imaging_lens_f_number(open.Parameters(), (float)blur) }).Focusing;
     }
 
     [Description("The same focus over the sensor a view looks through")]
@@ -77,13 +77,13 @@ public sealed partial record LensFocus {
     [Description("The same focus with the lens turned until a plane is sharp, its normal toward the right, the top and the camera")]
     public LensFocus Facing(Vector3 normal)
         => this with {
-            TiltAcross = Angle.FromRadians(CameraTypes.lens_tilt(Parameters(), normal.X, normal.Z)),
-            TiltUp = Angle.FromRadians(CameraTypes.lens_tilt(Parameters(), normal.Y, normal.Z)),
+            TiltAcross = Angle.FromRadians(CameraTypes.imaging_lens_tilt(Parameters(), normal.X, normal.Z)),
+            TiltUp = Angle.FromRadians(CameraTypes.imaging_lens_tilt(Parameters(), normal.Y, normal.Z)),
         };
 
     [Description("Lens a share of the way through a pull, its distance even with the turn of the ring and its opening even in stops")]
     public LensFocus Pulled(LensFocus to, double share) {
-        Lens_focus pulled = CameraTypes.lens_pulled(Parameters(), to.Parameters(), (float)share);
+        imaging_lens_focus pulled = CameraTypes.imaging_lens_pulled(Parameters(), to.Parameters(), (float)share);
         return new() {
             FocalLength = UnitsNet.Length.FromMeters(pulled.focal_length), FNumber = pulled.f_number, SensorHeight = UnitsNet.Length.FromMeters(pulled.sensor_height),
             Distance = UnitsNet.Length.FromMeters(pulled.distance), TiltAcross = Angle.FromRadians(pulled.tilt.X), TiltUp = Angle.FromRadians(pulled.tilt.Y),
@@ -92,15 +92,15 @@ public sealed partial record LensFocus {
     }
 
     [Description("Width and height of the view at this focus over those at infinity. An anamorphic lens breathes less across")]
-    public Vector2 Breathing(double squeeze = 1d) => CameraTypes.lens_breathing(Parameters(), (float)squeeze);
+    public Vector2 Breathing(double squeeze = 1d) => CameraTypes.imaging_lens_breathing(Parameters(), (float)squeeze);
 
     [Description("Distance to the first dark ring of a star, for a picture so many of its shorter sides high. It grows as the lens closes")]
     public Fin<ShortSideLength> Ring(double height = 1d) => Focusing.Bind(focus => ShortSideLength.Validated(StarTypes.imaging_diffraction_radius(focus.Parameters(), (float)height)));
 
     [Description("Picture value of a surface of 1 cd/m2, where the metered gray is 0.18")]
     public double Exposed(Exposure exposure, double squeeze = 1d)
-        => CameraTypes.lens_exposed(new Shading.Lens {
-            focus = Parameters(), pupil = new Lens_pupil { iris = new metal_iris_parameters { squeeze = (float)squeeze } },
+        => CameraTypes.imaging_lens_exposed(new Shading.Lens {
+            focus = Parameters(), pupil = new imaging_lens_pupil { iris = new imaging_iris { squeeze = (float)squeeze } },
             exposure = new imaging_exposure {
                 shutter = new imaging_shutter { seconds = (float)exposure.Shutter.Seconds.TotalSeconds, opening = exposure.Shutter.Opening, closing = exposure.Shutter.Closing },
                 sensitivity = exposure.Sensitivity, transmission = exposure.Transmission,

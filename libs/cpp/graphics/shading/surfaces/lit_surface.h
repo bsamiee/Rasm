@@ -74,7 +74,7 @@ struct Interior {
 };
 
 struct Lit_surface {
-    metal_surface_properties surface;
+    shading_surface_properties surface;
     metal::float3x3 frame;
     metal::float3x3 coat_frame;
     float3 outward;
@@ -91,7 +91,7 @@ struct Lit_surface {
     static constexpr constant float grazing_cosine = 0x1p-7F;
 
     [[gnu::always_inline]] static auto facing(
-        const thread metal_surface_properties& surface, const Surface_relief relief, const Tangent_plane held, const float3 toward, const Glints glints = {}, const bool walks = false) -> Lit_surface {
+        const thread shading_surface_properties& surface, const Surface_relief relief, const Tangent_plane held, const float3 toward, const Glints glints = {}, const bool walks = false) -> Lit_surface {
         const Tangent_plane plane = is_opaque(surface.transmission.a, surface.conductor.a, surface.thin_wall) ? held.turned(toward) : held;
         const float pooled = surface.coat_thickness > 0.0F && relief.coat_depth > 0.0F ? relief.coat_depth / surface.coat_thickness : 1.0F;
         const float side = plane.is_behind(toward) ? -1.0F : 1.0F;
@@ -147,7 +147,7 @@ struct Lit_surface {
         const auto coat = framed(relief.coat.mean);
         return {
             .surface =
-                with<&metal_surface_properties::haze_lean, &metal_surface_properties::coat>(surface, side * surface.haze_lean, float4(metal::powr(surface.coat.rgb, float3(pooled)), surface.coat.a)),
+                with<&shading_surface_properties::haze_lean, &shading_surface_properties::coat>(surface, side * surface.haze_lean, float4(metal::powr(surface.coat.rgb, float3(pooled)), surface.coat.a)),
             .frame = base,
             .coat_frame = coat,
             .outward = outward,
@@ -228,10 +228,10 @@ struct Lit_surface {
 
     auto reflectances() const -> metal::float2x3 {
         const float3 opaque = metal::mix(surface.base.rgb * surface.base.a, surface.subsurface.rgb, surface.subsurface.a);
-        const float3 dielectric = surface_index_reflect(surface.ior) * surface.specular.a * surface.specular.rgb;
+        const float3 dielectric = shading_surface_index_reflect(surface.ior) * surface.specular.a * surface.specular.rgb;
         return {
             metal::mix(opaque, float3(1.0F), surface.transmission.a) * (1.0F - surface.conductor.a),
-            metal::mix(dielectric, surface.conductor_weight * surface.conductor.rgb, surface.conductor.a) + surface.coat.a * surface_index_reflect(surface.coat_ior)
+            metal::mix(dielectric, surface.conductor_weight * surface.conductor.rgb, surface.conductor.a) + surface.coat.a * shading_surface_index_reflect(surface.coat_ior)
         };
     }
 };

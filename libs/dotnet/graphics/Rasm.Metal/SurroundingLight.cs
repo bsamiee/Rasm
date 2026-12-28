@@ -37,7 +37,7 @@ public static class SurroundingLight {
                     return new SurroundingVolumes(run.Picture(0), run.Picture(1)) {
                         Slices = new VolumeSlices(run.Volume(2), run.Volume(3), UnitsNet.Length.FromMeters(cut.reach)) { Growth = cut.growth, Fluence = run.Volume(4) },
                         Behind = behind.Map(_ => run.Picture(5)),
-                        Drawn = new DrawnSlices(new Froxel_grid { camera = Atmospheres.Upright(camera).camera, reach = cut.reach, growth = cut.growth }, held.Time, last.Map(static light => light.Frame + 1u).IfNone(0u)),
+                        Drawn = new DrawnSlices(new reconstruction_froxel_grid { camera = Atmospheres.Upright(camera).camera, reach = cut.reach, growth = cut.growth }, held.Time, last.Map(static light => light.Frame + 1u).IfNone(0u)),
                     };
                 });
     }

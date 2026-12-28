@@ -28,7 +28,7 @@ struct Bare_surface {
 
     [[gnu::always_inline]] auto surface(const uint) const -> Surface_state { return unformed(at.location()).with<&Surface_state::period>(Pattern_period(at.period().xy, stretch)); }
 
-    auto measured(const metal_table_texture, const metal_table_texture, const uint property, const float) const -> Field_sample { return Field_sample(flat_relief(property)); }
+    auto measured(const shading_texture_table, const shading_texture_table, const uint property, const float) const -> Field_sample { return Field_sample(flat_relief(property)); }
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

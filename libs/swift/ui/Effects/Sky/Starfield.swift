@@ -15,9 +15,9 @@ internal import simd
         public var places: Scatter
         public var members: Double
         public var place: UnitPoint? = nil
-        public var shape: metal_cluster_parameters = .open
+        public var shape: effect_cluster = .open
 
-        public static func at(_ place: UnitPoint, radius: Double, members: Double, shape: metal_cluster_parameters = .globular) -> Self {
+        public static func at(_ place: UnitPoint, radius: Double, members: Double, shape: effect_cluster = .globular) -> Self {
             Self(places: Scatter(spacing: 16 * max(1, radius), size: Varying(radius), density: 1, evenness: 1), members: members, place: place, shape: shape)
         }
 
@@ -27,7 +27,7 @@ internal import simd
             return scatter
         }
 
-        fileprivate func record(in size: CGSize, at time: Double) -> metal_scatter_parameters {
+        fileprivate func record(in size: CGSize, at time: Double) -> shading_scatter_settings {
             let side = max(min(size.width, size.height), 1)
             let half = places.effectiveSpacing / 2
             let offset = place.map { place in SIMD2(Float(Double((place.x - 0.5) * size.width / side) - half), Float(Double((place.y - 0.5) * size.height / side) - half)) }
@@ -126,7 +126,7 @@ internal import simd
             noise.place = field_placement(basis: .site, origin: .init(x: Float(frame.bounds.width) / 2, y: Float(frame.bounds.height) / 2, z: 0), turn: .init())
             noise.wavelength = .init(x: wavelength, y: wavelength, z: 0)
             (noise.basis, noise.seed) = (.perlin, field.stars.seed.use(use).hashed)
-            noise.octaves = metal_octaves_parameters(detail: Float(cloudOctaves - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
+            noise.octaves = shading_octaves(detail: Float(cloudOctaves - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
             return Field(noise)
         }
         func gathered(_ clouds: Field, over range: ClosedRange<Float>, following alignment: Double, power: Double = 1) -> Following {
@@ -160,7 +160,7 @@ internal import simd
         expectedCount.map { count in
             let aspect = Double(max(size.width, size.height) / max(min(size.width, size.height), .leastNormalMagnitude))
             let strata = (4 - exp2(2 - 2 * Double(stars.effectiveLevels))) / 3
-            let layers = min(max(stars.layers, 1), Int(metal_scatter_layers))
+            let layers = min(max(stars.layers, 1), Int(shading_scatter_layers))
             let recession = max(1, stars.recession)
             let depth = (0..<layers).reduce(0.0) { total, layer in total + pow(recession, Double(2 * layer)) }
             let held = min(max(stars.density.value, 0), 1) * strata * depth * aspect / (stars.effectiveSpacing * stars.effectiveSpacing)
@@ -181,7 +181,7 @@ extension Scatter {
         let stops = decades * log2(10.0)
         let rise = 2 * decades / slope
         let levels = (stops * (range.upperBound - range.lowerBound) / rise).rounded(.up)
-        return Self(spacing: 1, size: 0.0007, brightness: Varying(stops * (reference - range.upperBound)), levels: Int(min(Double(metal_scatter_levels), max(1, levels))), rise: rise)
+        return Self(spacing: 1, size: 0.0007, brightness: Varying(stops * (reference - range.upperBound)), levels: Int(min(Double(shading_scatter_levels), max(1, levels))), rise: rise)
     }
 }
 

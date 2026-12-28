@@ -33,9 +33,9 @@ TEST_CASE("A spherical pit sees the sky through its opening alone, equally from 
             return std::array{static_cast<float>(texel * (radius - depth - std::sqrt((radius * radius) - (at * at)))), 0.0F, 0.0F, 1.0F};
         });
         const auto pitch = static_cast<float>(texel);
-        const Relief_domain domain{.texel_size = {pitch, pitch}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp};
-        const Relief_sky_view settings{.radius = 64.0F * pitch, .slices = 16U, .steps = 24U};
-        image.each_pixel(image.pass("relief_sky_view", {heights}, {image.uniform(settings), image.uniform(domain)}), [&](std::size_t x, std::size_t y, const auto& observed) {
+        const imaging_relief_domain domain{.texel_size = {pitch, pitch}, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp};
+        const imaging_relief_sky_view settings{.radius = 64.0F * pitch, .slices = 16U, .steps = 24U};
+        image.each_pixel(image.pass("imaging_relief_sky_view", {heights}, {image.uniform(settings), image.uniform(domain)}), [&](std::size_t x, std::size_t y, const auto& observed) {
             const double at = reach(x, y);
             const double inward = ((double{observed[0]} * ((0.5 * side) - 0.5 - static_cast<double>(x))) - (double{observed[1]} * ((0.5 * side) - 0.5 - static_cast<double>(y)))) / at;
             CAPTURE(depth, texel, x, y);
@@ -50,9 +50,9 @@ TEST_CASE("Sheets with nothing to hide the sky, no size or no height at a texel 
     const auto [texel, radius, slices] = GENERATE(table<float, float, std::uint32_t>({{1.0F, 8.0F, 4U}, {1.0F, 0.0F, 4U}, {0.0F, 8.0F, 4U}, {1.0F, 8.0F, 0U}}));
     with_image(8U, 8U, [&](const Image& image) {
         const auto sheet = image.plane(8U, 8U, [](std::size_t x, std::size_t y) static { return std::array{x == 3U && y == 4U ? std::numeric_limits<float>::quiet_NaN() : 0.25F, 0.0F, 0.0F, 1.0F}; });
-        const Relief_domain domain{.texel_size = {texel, texel}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_periodic};
-        const Relief_sky_view settings{.radius = radius, .slices = slices, .steps = 8U};
-        const auto sky = image.pass("relief_sky_view", {sheet}, {image.uniform(settings), image.uniform(domain)});
+        const imaging_relief_domain domain{.texel_size = {texel, texel}, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_periodic};
+        const imaging_relief_sky_view settings{.radius = radius, .slices = slices, .steps = 8U};
+        const auto sky = image.pass("imaging_relief_sky_view", {sheet}, {image.uniform(settings), image.uniform(domain)});
         image.each_pixel(sky, [&](std::size_t x, std::size_t y, const auto& observed) {
             CAPTURE(texel, radius, slices, x, y);
             CHECK_THAT(observed, Catch::Matchers::RangeEquals(std::array{0.0, 0.0, 1.0, 1.0}, test::Tolerance{1e-5}));
@@ -62,7 +62,7 @@ TEST_CASE("Sheets with nothing to hide the sky, no size or no height at a texel 
 
 TEST_CASE("Walls hide the sky through a periodic or mirrored edge and none stand past a clamped or empty one", "[gpu][relief]") {
     const auto [wrap, hidden] = GENERATE(
-        table<metal_wrap_mode_code, bool>({{metal_wrap_mode_code_black, false}, {metal_wrap_mode_code_clamp, false}, {metal_wrap_mode_code_periodic, true}, {metal_wrap_mode_code_mirror, true}}));
+        table<shading_texture_wrap, bool>({{shading_texture_wrap_black, false}, {shading_texture_wrap_clamp, false}, {shading_texture_wrap_periodic, true}, {shading_texture_wrap_mirror, true}}));
     const bool turned = GENERATE(false, true);
     constexpr auto side = 16U;
     const test::metal::Operation_stage stage{side, side};
@@ -71,7 +71,7 @@ TEST_CASE("Walls hide the sky through a periodic or mirrored edge and none stand
         return std::array{at == 1U || at == 13U ? 1000.0F : 0.0F, 0.0F, 0.0F, 1.0F};
     });
     const imaging_relief relief{
-        .domain = {.texel_size = {1.0F, 1.0F}, .across = turned ? metal_wrap_mode_code_clamp : wrap, .down = turned ? wrap : metal_wrap_mode_code_clamp}, .sky_view = {.radius = 4.0F}
+        .domain = {.texel_size = {1.0F, 1.0F}, .across = turned ? shading_texture_wrap_clamp : wrap, .down = turned ? wrap : shading_texture_wrap_clamp}, .sky_view = {.radius = 4.0F}
     };
     const auto sky = stage.picture(imaging_relief_plan, relief, imaging_relief_role_sky, {{.role = imaging_relief_role_heights, .object = walls}});
     const auto seen = sky[turned ? (side - 1U) * side + side / 2U : side / 2U * side + side - 1U][3];

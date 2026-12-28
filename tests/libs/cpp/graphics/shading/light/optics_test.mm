@@ -28,7 +28,7 @@ constexpr std::array spectral_cases{shading_spectral_case_indices, shading_spect
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Spectrum {
-    metal_refractive_index curve;
+    shading_optical_index curve;
     std::array<double, 3> indices;
 };
 

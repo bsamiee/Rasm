@@ -17,7 +17,7 @@ namespace Rasm.Metal.Passes;
 
 internal static class Videos {
     [Description("Display values, which an effect hands over in the transfer of its display. Native takes them as they stand")]
-    private static readonly metal_pixel_encoding s_codes = new() { encoding = new() { transfer = shading_color_transfer.srgb }, alpha = metal_pixel_alpha.premultiplied };
+    private static readonly shading_color_pixel s_codes = new() { encoding = new() { transfer = shading_color_transfer.srgb }, alpha = shading_color_alpha.premultiplied };
 
     // --- [PLAYBACK]
 
@@ -33,11 +33,11 @@ internal static class Videos {
 
     private static imaging_video Parameters(PlayedFrame played, PixelExtent given, double interval) {
         PlayedVideo video = played.Settings;
-        Display_view view = video.View.Map(static seen => seen.Parameters(refresh: 0u)).IfNone(default(Display_view));
+        imaging_display_viewing view = video.View.Map(static seen => seen.Parameters(refresh: 0u)).IfNone(default(imaging_display_viewing));
         (int width, int height) = Given(played) is imaging_video_role.shown ? (given.Width, given.Height) : (0, 0);
         return new() {
             seconds = played.Held.TotalSeconds, interval = (float)interval, wear = video.Wear,
-            path = video.Path.Map(static path => path.Parameters()).IfNone(default(Video_path)),
+            path = video.Path.Map(static path => path.Parameters()).IfNone(default(imaging_video_path)),
             display = video.Display.Map(static display => display.Parameters(Gamut.StandardRgb)).IfNone(default(imaging_display)),
             view = view with { opening = view.opening + (float)played.Since.TotalSeconds },
             width = (uint)width, height = (uint)height, origin = played.Window.Corner, whole = played.Window.Size,
@@ -49,8 +49,8 @@ internal static class Videos {
     internal static PlannedOperation Stated(CodedFrame coded, double interval)
         => PlannedOperation.Of(nameof(Planners.imaging_codec_plan), new imaging_codec {
             stream = (coded.Settings with { Drag = coded.Settings.Drag with { Pace = coded.Settings.Drag.Pace * coded.Drag.Map(static held => held.Pace).IfNone(0f) } }).Parameters(
-                motion_field: coded.Motion.Map(static held => held.Field).IfNone(default(motion_field)),
-                drag_field: coded.Drag.Map(static held => held.Field).IfNone(default(motion_field)),
+                shading_motion_field: coded.Motion.Map(static held => held.Field).IfNone(default(shading_motion_field)),
+                drag_field: coded.Drag.Map(static held => held.Field).IfNone(default(shading_motion_field)),
                 damage_seed: coded.Seed.Parameters(), interval: (float)interval, time: (float)coded.Time.TotalSeconds, frame: (uint)coded.Number),
             pixels = s_codes,
         }, imaging_codec_role.shown, [
@@ -81,10 +81,10 @@ internal static class Videos {
                     .. held.Chain.Pictures.Map(static (picture, number) => (imaging_glitch_role.followed + (uint)number, new PlannedSource(picture))),
                 ]) with { Reached = (sites.ToSeq() + stream.ToSeq()).Map(static texture => new PlannedSource(Some(texture))).Strict() }));
 
-    private static unsafe imaging_glitch Torn(FieldChain chain, metal_table_texture sites, metal_table_texture stream, PinnedMemory pins) {
+    private static unsafe imaging_glitch Torn(FieldChain chain, shading_texture_table sites, shading_texture_table stream, PinnedMemory pins) {
         imaging_glitch stated = MemoryMarshal.Read<imaging_glitch>(chain.Record.Span);
         return stated with { glitch = stated.glitch with { blocks = stated.glitch.blocks with { sites = sites, stream = stream } }, fields = pins.Of(chain.Bytes), pixels = s_codes };
     }
 
-    private static metal_table_texture Handle(Option<IMTLTexture> texture) => texture.Map(static held => new metal_table_texture { handle = held.GpuResourceId.Impl }).IfNone(default(metal_table_texture));
+    private static shading_texture_table Handle(Option<IMTLTexture> texture) => texture.Map(static held => new shading_texture_table { handle = held.GpuResourceId.Impl }).IfNone(default(shading_texture_table));
 }

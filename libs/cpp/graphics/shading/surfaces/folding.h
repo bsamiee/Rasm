@@ -14,11 +14,11 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { sheet_crushings_limit = 12 };
+enum { shading_sheet_crushings_limit = 12 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct SUBJECT(form) Sheet_stiffness {
+typedef struct SUBJECT(form) shading_sheet_stiffness {
     float thickness PARAMETER(parameter_unit_meter, 1.0e-8F, 0.02F, "Caliper of the sheet") USUAL(1.0e-5F, 5.0e-4F);
     float relaxation PARAMETER(parameter_unit_meter, 1.0e-5F, 10.0F, "Distance from a crease over which the sheet turns back to level, longer than a panel where panels stay flat")
         USUAL(0.002F, 0.05F);
@@ -26,15 +26,15 @@ typedef struct SUBJECT(form) Sheet_stiffness {
         parameter_unit_one, 0.0F, 4.0F, "Width of a ridge over the cube root of caliper times squared length, which a sheet that never yields reaches, 0 where every ridge creases sharp")
         USUAL(0.1F, 1.0F);
     float crossing PARAMETER(parameter_unit_meter, 1.0e-5F, 0.1F, "Distance from a fold within which a later one lies pressed flat and both lose their face") USUAL(0.001F, 0.01F);
-} Sheet_stiffness;
+} shading_sheet_stiffness;
 
-typedef enum __attribute__((enum_extensibility(closed))) Sheet_crossing : uint32_t {
-    sheet_crossing_apart MEANING("Drawn on the flat sheet and held to its own side"),
-    sheet_crossing_turning MEANING("Pressed through the layers folded before it, a mountain turning to a valley at each, as on a map"),
-    sheet_crossing_zigzag MEANING("Pressed through the layers and held to its own side, as the zigzags of a Miura fold")
-} Sheet_crossing;
+typedef enum __attribute__((enum_extensibility(closed))) shading_sheet_crossing : uint32_t {
+    shading_sheet_crossing_apart MEANING("Drawn on the flat sheet and held to its own side"),
+    shading_sheet_crossing_turning MEANING("Pressed through the layers folded before it, a mountain turning to a valley at each, as on a map"),
+    shading_sheet_crossing_zigzag MEANING("Pressed through the layers and held to its own side, as the zigzags of a Miura fold")
+} shading_sheet_crossing;
 
-typedef struct SUBJECT(form) Sheet_crease {
+typedef struct SUBJECT(form) shading_sheet_crease {
     packed_float2 from PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Point the crease starts at");
     packed_float2 to PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Point it ends at. The side to its right stays down while the other turns over");
     float angle PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Angle the sheet keeps at the crease, below 0 for a valley") USUAL(-0.6F, 0.6F);
@@ -43,24 +43,24 @@ typedef struct SUBJECT(form) Sheet_crease {
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance to the next crease beside it, turned the other way, 0 for one alone") USUAL(0.0F, 0.2F);
     float wear PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face broken along its middle") USUAL(0.05F, 0.7F);
     float band PARAMETER(parameter_unit_meter, 1.0e-6F, 0.1F, "Width of the broken line where half of that wear is left") USUAL(0.0001F, 0.0015F);
-    Sheet_crossing crossing;
-} Sheet_crease;
+    shading_sheet_crossing crossing;
+} shading_sheet_crease;
 
-ROWS(Sheet_crease);
+ROWS(shading_sheet_crease);
 
-typedef struct SUBJECT(form) Sheet_crushing {
+typedef struct SUBJECT(form) shading_sheet_crushing {
     float size PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Length of the ridges the first crushing left") USUAL(0.02F, 0.15F);
     float ratio PARAMETER(parameter_unit_one, 0.2F, 0.95F, "Length of the ridges of one crushing over that of the one before") USUAL(0.5F, 0.8F);
-    uint32_t count PARAMETER(parameter_unit_one, 0, sheet_crushings_limit, "Times the sheet gave way, each breaking the facets of the one before, 0 for a flat one");
+    uint32_t count PARAMETER(parameter_unit_one, 0, shading_sheet_crushings_limit, "Times the sheet gave way, each breaking the facets of the one before, 0 for a flat one");
     float slope PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Root mean square slope of the facets where every crushing reached") USUAL(0.03F, 0.4F);
     float evenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet the last crushing reached, the first having reached all of it") USUAL(0.05F, 0.8F);
     float patch PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between a battered place and a smooth one") USUAL(0.03F, 0.3F);
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the sharpest ridge") USUAL(5.0e-5F, 2.0e-3F);
     float wear PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face broken along the steepest ridges");
     uint32_t seed SEED("Draw of the crushing");
-} Sheet_crushing;
+} shading_sheet_crushing;
 
-static_assert(sizeof(Sheet_stiffness) == 16U && sizeof(Sheet_crease) == 44U && sizeof(Sheet_crushing) == 36U);
+static_assert(sizeof(shading_sheet_stiffness) == 16U && sizeof(shading_sheet_crease) == 44U && sizeof(shading_sheet_crushing) == 36U);
 
 #ifdef __METAL_VERSION__
 
@@ -104,7 +104,7 @@ struct Creased_sheet {
 
 // --- [FOLDS]
 
-[[gnu::always_inline]] static inline auto creased(const thread Creased_sheet& sheet, const Sheet_crease crease, const Sheet_stiffness stiffness, const Dual<2> strayed = 0.0F) -> Creased_sheet {
+[[gnu::always_inline]] static inline auto creased(const thread Creased_sheet& sheet, const shading_sheet_crease crease, const shading_sheet_stiffness stiffness, const Dual<2> strayed = 0.0F) -> Creased_sheet {
     constexpr float finest = 1.0e-7F;
     constexpr float alone = 1024.0F;
     const float2 from(crease.from);
@@ -112,7 +112,7 @@ struct Creased_sheet {
     const float extent = metal::length(span);
     const float2 along = extent > 0.0F ? span / extent : float2(1.0F, 0.0F);
     const float2 normal(-along.y, along.x);
-    const auto place = crease.crossing == sheet_crossing_apart ? sheet.flat : sheet.folded;
+    const auto place = crease.crossing == shading_sheet_crossing_apart ? sheet.flat : sheet.folded;
     const Dual<2> offset = dot(place, normal) - metal::dot(from, normal) + strayed;
     const Dual<2> run = dot(place, along) - metal::dot(from, along);
     const float pitch = crease.pitch > 0.0F ? crease.pitch : alone;
@@ -139,7 +139,7 @@ struct Creased_sheet {
     const float steady = (1.0F - returned.value) / (1.0F + returned.value);
     const float seen = frequency_clamp(pixel / pitch);
     const float power = tilt * tilt * 0.5F * (1.0F - steady * steady + steady * reach.value / half_pitch);
-    const Dual<2> facing = crease.crossing == sheet_crossing_turning ? sheet.facing : Dual<2>(1.0F);
+    const Dual<2> facing = crease.crossing == shading_sheet_crossing_turning ? sheet.facing : Dual<2>(1.0F);
     const Dual<2> rise = crest * kept * facing * (stiffness.relaxation * tilt * side * seen) + hidden(offset, power, seen);
 
     const float distance = metal::abs(beside.value);
@@ -154,7 +154,7 @@ struct Creased_sheet {
         const Dual<2> face = beside * side / length(beside, Dual<2>(stiffness.crossing));
         return with<&Creased_sheet::folded, &Creased_sheet::facing>(pressed, sheet.folded + Dual_vector<2, 2>{{{moved * normal.x, moved * normal.y}}}, sheet.facing * face);
     };
-    const bool folds_over = crease.taper <= 0.0F && crease.crossing != sheet_crossing_apart;
+    const bool folds_over = crease.taper <= 0.0F && crease.crossing != shading_sheet_crossing_apart;
     const uint count = sheet.count + 1U;
     const Creased_sheet raised = with<&Creased_sheet::height, &Creased_sheet::drawn, &Creased_sheet::count>(
         folds_over ? turned_over() : pressed, sheet.height + rise, sheet.drawn + safe_normalize(beside.slope) * drawn, count);
@@ -200,7 +200,7 @@ struct Creased_sheet {
     return inward.value < breadth.value ? rounded() : plane;
 }
 
-[[gnu::always_inline]] static inline auto crushed(const thread Creased_sheet& sheet, const Sheet_crushing crushing, const Sheet_stiffness stiffness, const Pattern_period period = {})
+[[gnu::always_inline]] static inline auto crushed(const thread Creased_sheet& sheet, const shading_sheet_crushing crushing, const shading_sheet_stiffness stiffness, const Pattern_period period = {})
     -> Creased_sheet {
     constexpr float sixty = M_PI_F / 3.0F;
     constexpr float height_of_triangle = 0.8660254F;
@@ -209,7 +209,7 @@ struct Creased_sheet {
     constexpr float irregular = 0.2F;
     constexpr float irregular_span = 2.1F;
     constexpr float border = 0.35F;
-    const Steps<sheet_crushings_limit> steps(crushing.count);
+    const Steps<shading_sheet_crushings_limit> steps(crushing.count);
     const float2 here = sheet.flat.value();
     const float pixel = Surface_location::of(Dual_vector<3, 2>{{{sheet.flat[0], sheet.flat[1], Dual<2>()}}}).footprint();
     const auto triangles = [&](const float span, const float angle) { return repeating(metal::float2x2(bearing(angle) * span, bearing(angle + sixty) * span), period.length); };

@@ -77,7 +77,7 @@ struct Packed {
 };
 
 struct Particle_mineral {
-    metal_surface_properties surface;
+    shading_surface_properties surface;
     Dual<2> relief;
     Dual<2> hardness MEANING("Mohs over 10, 0 where its substance states none");
     float wear MEANING("Share of its face worn bare") = 0.0F;
@@ -1452,7 +1452,7 @@ template <typename Rich, typename... Around>
     };
     const Dual<2> share = stone.pitch > 0.0F ? figured() : Dual<2>();
     const material_constituent drawn = mixed(stone.lying(host, own.z), stone.figure, share.value).toned(float3(lognormal(stone.variety, normal_quantile(draw.w))));
-    const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::film_weight, &metal_surface_properties::film_thickness>(
+    const auto face = with<&shading_surface_properties::roughness, &shading_surface_properties::film_weight, &shading_surface_properties::film_thickness>(
         drawn.filling(dielectric_surface(), found.breadth < INFINITY ? 0.5F * found.breadth : 0.0F),
         metal::saturate(drawn.roughness * lognormal(stone.roughness_variety, standard.x)),
         float(stone.nacre > 0.0F),
@@ -1505,7 +1505,7 @@ template <typename Finish, typename... Around>
         [&](const thread Surface_state& host, const thread Particle_mineral& stone, const thread Aggregate_sample& place, const Dual<2> share, const uint constituent) -> Filled_face {
         const Particle_mineral work = finish(stone, place);
         const auto patchy = [&] { return positive_share(undulation(place.stock, 0.5F * place.breadth, branch(place.element, 1U)) + normal_quantile(left)).value; };
-        const metal_surface_properties filmed = left > 0.0F ? phase_mixed(work.surface, binder.surface, left < 1.0F && place.share.value > 0.0F ? patchy() : left) : work.surface;
+        const shading_surface_properties filmed = left > 0.0F ? phase_mixed(work.surface, binder.surface, left < 1.0F && place.share.value > 0.0F ? patchy() : left) : work.surface;
         const bool named = place.share.value > 0.0F && host.dominated_by(filmed, share.value);
         const Dual<2> area = with<&Dual<2>::variance>(share, share.value * (1.0F - share.value));
         const Surface_state face = host.replaced(filmed, share, constituent, host.pores)

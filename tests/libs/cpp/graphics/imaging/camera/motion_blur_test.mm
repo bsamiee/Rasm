@@ -48,7 +48,7 @@ auto street(double x, double moment) -> Walker {
 auto exposing(const imaging_shutter& shutter) -> imaging_motion_blur {
     return {
         .shutter = shutter,
-        .motion = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = 1.0F, .moment = 0.0F, .confident = 0U, .fit = picture_fit_stretched},
+        .motion = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = 1.0F, .moment = 0.0F, .confident = 0U, .fit = shading_picture_fit_stretched},
         .depth = {.scale = 1.0F, .offset = 0.0F, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0U},
         .light = {0.0F, 1.0F},
         .discontinuity = 0.5F,

@@ -169,7 +169,7 @@ vector_hand_measured(vector_hand usual, vector_paths strokes, vector_smoothing s
 enum : uint32_t { vector_marks_width_count = 18U };
 
 typedef struct SUBJECT(pattern) vector_hatch {
-    hatch_family family MEANING("Direction, spacing and dashes of the lines. Unevenness moves a whole line and leaning turns it, dashed and solid ones too. The stroke that draws them states their "
+    shading_hatch_family family MEANING("Direction, spacing and dashes of the lines. Unevenness moves a whole line and leaning turns it, dashed and solid ones too. The stroke that draws them states their "
                                 "width, pressure and tone");
     float drift PARAMETER(parameter_unit_radian, 0.0F, 0.5F, "Deviation of a slow turn that builds over ten lines") USUAL(0.0F, 0.044F);
     packed_float2 clearance PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance by which a line stops short of the edge at its start and at its end");
@@ -183,7 +183,7 @@ typedef struct SUBJECT(pattern) vector_hatch {
     double start MEANING("Where the pattern truly starts, seen from the place the area is measured from, so a hatch on a large site matches its view")[2];
 } vector_hatch;
 
-static_assert(sizeof(vector_hatch) == sizeof(hatch_family) + 60U && alignof(vector_hatch) == 8U);
+static_assert(sizeof(vector_hatch) == sizeof(shading_hatch_family) + 60U && alignof(vector_hatch) == 8U);
 
 [[gnu::nothrow]] MEANING("Covers an area with ruled families and returns the bytes that takes. Storage of that size, aligned to 8 bytes, starts with the vector_paths made. Every line is a path that "
                          "ends on the outline, one contour for each of its dashes, and a dot is a contour without length. Dashes count from the origin of the family, so they line up from row to "
@@ -192,7 +192,7 @@ vector_paths_hatch(const vector_hatch* _Nullable hatches, size_t count, const ve
 
 [[gnu::nothrow]] MEANING("Fills vector_marks_width_count rows for the width_count of the stroke that draws a hatch, so each loose line presses and tapers as the marks of its family do where "
                          "they shade") void
-vector_marks_widths(Stroke_marks marks, vector_width* widths);
+vector_marks_widths(shading_stroke_marks marks, vector_width* widths);
 
 // --- [AREAS]
 

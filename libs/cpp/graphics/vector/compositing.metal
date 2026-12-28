@@ -47,7 +47,7 @@ struct Held_level {
 
     auto own() const -> float4 { return float4(color) - (1.0F - opacity) * float4(initial); }
 
-    auto under(const bool knockout, const Blending_mode_code mode, const float4 source, const float source_shape) const -> Held_level {
+    auto under(const bool knockout, const shading_blend_mode mode, const float4 source, const float source_shape) const -> Held_level {
         const float4 behind(knockout ? initial : color);
         const float4 mixed(blended_emission(signal_blending(mode), behind, packed_layer(source)), source.a);
         const float bare = source_shape - source.a;
@@ -156,10 +156,10 @@ struct Pixel_compositor {
         return color * premultiply(float4(shape.tint));
     }
 
-    auto dissolved(const Blending_mode_code mode, const float4 color, const uint seed) const -> float4 {
+    auto dissolved(const shading_blend_mode mode, const float4 color, const uint seed) const -> float4 {
         constant vector_window& window = region.outlines.window;
         const uint2 page = pixel + uint2(window.origin[0], window.origin[1]);
-        return mode == blending_mode_code_dissolve ? packed_layer(color).dissolved(dissolve_threshold(page, seed)).packed() : color;
+        return mode == shading_blend_mode_dissolve ? packed_layer(color).dissolved(dissolve_threshold(page, seed)).packed() : color;
     }
 
     // --- [STEPS]
@@ -172,7 +172,7 @@ struct Pixel_compositor {
             const auto composited = [&] {
                 const float share = level.opacity * top.mask;
                 const float shape = (level.flags & vector_level_flags_shaped) != 0 ? top.shape * share : top.shape;
-                const auto mode = static_cast<Blending_mode_code>(level.blend_mode);
+                const auto mode = static_cast<shading_blend_mode>(level.blend_mode);
                 return below.under(flagged(level.parent, vector_level_flags_knockout), mode, dissolved(mode, share * top.own(), level.id), shape);
             };
             held[at.depth - 1U] =
@@ -208,7 +208,7 @@ struct Pixel_compositor {
         const vector_reference reference = region.references[region.list.first + at.reference];
         const device vector_placed& shape = region.placed[reference.placed];
         const device vector_item& item = region.drawing.items()[shape.item];
-        const auto mode = static_cast<Blending_mode_code>(item.blend_mode);
+        const auto mode = static_cast<shading_blend_mode>(item.blend_mode);
         const float share = share_inside(reference.tile, item.fill_rule, at.reference + 1U >= region.list.linear, at.region);
         const auto laid = [&] {
             const Held_level below = held[at.depth];

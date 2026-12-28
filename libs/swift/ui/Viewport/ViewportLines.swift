@@ -138,7 +138,7 @@ extension ViewportLines {
             strokes: pens.map { pen in pen.stroke(across: pixel, in: medium) }, paints: pens.map(\.color),
             joined: VectorRibbons.Joined(paths: .buffer(paths), joints: .buffer(joints), distances: .buffer(distances)),
             view: vector_ribbon_view(
-                transform: metal_packed_float4x4(rows: (clip.0, clip.1, clip.2, clip.3)), extent: extent, scale: extent.y / view.camera.lens.size.y, nearest: 0x1p-20, moving: 1), page: page,
+                transform: packed_float4x4(rows: (clip.0, clip.1, clip.2, clip.3)), extent: extent, scale: extent.y / view.camera.lens.size.y, nearest: 0x1p-20, moving: 1), page: page,
             gathers: medium != nil || pens.contains { pen in pen.color.w < 1 })
         let grid = Pass.MeshGrid.indirect(arguments: counts.buffer, offset: counts.offset + (MemoryLayout<viewport_line_counts>.offset(of: \.drawn) ?? 0))
         return [.plan(found), try drawn.pass([(ribbons: .buffer(ribbons), grid: grid)], into: picture, load: load, label: "Viewport.Ink", graph: &graph)]

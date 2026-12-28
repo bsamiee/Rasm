@@ -44,10 +44,10 @@ static inline auto sample_at(const device chart_rows& series, const uint row) ->
 struct Bucket_line {
     const device chart_bucket* buckets;
     chart_buckets plan;
-    value_scale scale;
+    shading_value_scale scale;
     uint series;
 
-    auto place(const float across) const thread -> float { return value_scale_coordinate(scale, across) / plan.size - plan.first; }
+    auto place(const float across) const thread -> float { return shading_value_scale_coordinate(scale, across) / plan.size - plan.first; }
 
     auto bucket(const float index) const thread -> const device chart_bucket& { return buckets[size_t(series) * plan.count + uint(metal::clamp(index, 0.0F, float(plan.count - 1U)))]; }
 
@@ -100,7 +100,7 @@ struct Bucket_line {
     const chart_column up = own.up;
     const float edge = plan.first + float(group.x);
     const auto starting = [&](const float place) {
-        const float value = value_scale_at_coordinate(frame.across, place * plan.size);
+        const float value = shading_value_scale_at_coordinate(frame.across, place * plan.size);
         return partition_point(0U, own.count, [&](const uint row) { return charts::column_value(across, row) < value; });
     };
     const uint start = starting(edge);
@@ -255,19 +255,19 @@ struct Bucket_line {
     const float2 shares = charts::shares_at(frame, input.at);
     const metal::float2x2 change(charts::shares_beside(frame, shares, input.at + moved[0]) - shares, charts::shares_beside(frame, shares, input.at + moved[1]) - shares);
     const float2 span(metal::abs(change[0].x) + metal::abs(change[1].x), metal::abs(change[0].y) + metal::abs(change[1].y));
-    const float2 across(value_scale_value(frame.across, shares.x - 0.5F * span.x), value_scale_value(frame.across, shares.x + 0.5F * span.x));
+    const float2 across(shading_value_scale_value(frame.across, shares.x - 0.5F * span.x), shading_value_scale_value(frame.across, shares.x + 0.5F * span.x));
     const auto below = [&](const uint series) {
         const float2 reach = charts::Bucket_line{buckets, settings.buckets, frame.across, series}.reach(across);
-        const float2 ends(value_scale_share(frame.up, reach.x), value_scale_share(frame.up, reach.y));
+        const float2 ends(shading_value_scale_share(frame.up, reach.x), shading_value_scale_share(frame.up, reach.y));
         const float2 widths(span.y, metal::abs(ends.y - ends.x));
         return present(trapezoid_cdf(0.5F * (widths.x + widths.y) + shares.y - 0.5F * (ends.x + ends.y), widths), present(reach));
     };
-    const auto level = [&] { return trapezoid_cdf(0.5F * span.y + shares.y - value_scale_share(frame.up, settings.level), float2(span.y, 0.0F)); };
+    const auto level = [&] { return trapezoid_cdf(0.5F * span.y + shares.y - shading_value_scale_share(frame.up, settings.level), float2(span.y, 0.0F)); };
     const float area = metal::abs(below(settings.upper) - (settings.lower == chart_series_none ? level() : below(settings.lower)));
     const Value_colors colors = charts::channel_colors(settings.color, knots);
     const auto drawn = [&] {
-        const float share = value_scale_share_from(colors.scale, frame.up, shares.y);
-        const float beside = value_scale_share_from(colors.scale, frame.up, shares.y + span.y);
+        const float share = shading_value_scale_share_from(colors.scale, frame.up, shares.y);
+        const float beside = shading_value_scale_share_from(colors.scale, frame.up, shares.y + span.y);
         return charts::Page(settings.page).ink(colors.over(share, metal::abs(beside - share))) * (area * settings.opacity);
     };
     return metal::isfinite(area) && area > 0.0F ? drawn() : float4(0.0F);

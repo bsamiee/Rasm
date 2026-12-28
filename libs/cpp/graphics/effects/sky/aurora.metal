@@ -280,7 +280,7 @@ auto emitted(const float energy, const float kilometers) -> float3 {
     output.write(hung * float4(share, deeper, 1.0F, 1.0F), position);
 }
 
-[[kernel]] void effect_aurora(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("effect_aurora")]] [[kernel]] void aurora(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::write> light [[texture(1)]],
     metal::texture2d<float> footprint [[texture(2)]],
     metal::texture2d<float> heights [[texture(3)]],

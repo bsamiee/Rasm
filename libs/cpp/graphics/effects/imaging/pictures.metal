@@ -13,12 +13,12 @@ INSTANTIATE_EFFECT(effect_alpha_outline);
 INSTANTIATE_EFFECT(effect_grade);
 INSTANTIATE_EFFECT(effect_display);
 INSTANTIATE_EFFECT(imaging_gain_map);
-INSTANTIATE_EFFECT(Adaptive_sharpen_parameters);
-INSTANTIATE_EFFECT(Edge_matte);
-INSTANTIATE_EFFECT(Deband);
-INSTANTIATE_EFFECT(Antialias);
-INSTANTIATE_EFFECT(Hatching);
-INSTANTIATE_EFFECT(Glitch);
+INSTANTIATE_EFFECT(imaging_adaptive_sharpen);
+INSTANTIATE_EFFECT(imaging_edge_matte);
+INSTANTIATE_EFFECT(imaging_deband);
+INSTANTIATE_EFFECT(imaging_antialias);
+INSTANTIATE_EFFECT(imaging_hatching);
+INSTANTIATE_EFFECT(imaging_glitch_settings);
 
 // --- [CAMERA]
 

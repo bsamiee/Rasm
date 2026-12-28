@@ -44,7 +44,7 @@ TEST_CASE("The viewport intersects four crop edges with a directed half plane be
     const auto flipped = GENERATE(0U, 1U);
     constexpr auto side = 8UZ;
     with_image(side, side, [&](const Image& image) {
-        const Present_uniforms settings{
+        const imaging_present_uniforms settings{
             .opacity = 0.5F, .flipped = flipped, .software_linear = 1, .sections = 0, .half_plane = {.start = {0, 0.25F}, .end = {1, 0.75F}}, .clip = {0.125F, 0.125F, 0.875F, 0.625F}, .color = {}
         };
         const auto uniforms = image.uniform(settings);
@@ -76,7 +76,7 @@ TEST_CASE("A picture shown smaller keeps the light of a line between two samples
     constexpr auto side = 8UZ;
     constexpr auto scale = 8UZ;
     with_image(side, side, [&](const Image& image) {
-        const Present_uniforms settings{.opacity = 1, .flipped = flipped, .software_linear = software, .sections = 0, .half_plane = {}, .clip = {0, 0, 1, 1}, .color = {}};
+        const imaging_present_uniforms settings{.opacity = 1, .flipped = flipped, .software_linear = software, .sections = 0, .half_plane = {}, .clip = {0, 0, 1, 1}, .color = {}};
         const auto uniforms = image.uniform(settings);
         const auto source =
             image.plane(side * scale, side * scale, [](NSUInteger x, NSUInteger y) static { return std::array{x % scale == 0 ? 1.0F : 0.0F, static_cast<float>(y / scale) / side, 0.0F, 1.0F}; });
@@ -125,7 +125,7 @@ TEST_CASE("Projected sheets obey source clipping and scene depth while discardin
         const auto depths = std::views::indices(9UZ) | std::views::transform([&](std::size_t node) { return node == site ? corner : 2.0F; }) | std::ranges::to<std::vector>();
         const auto surface = checked(image.gpu.texture(MTLSizeMake(3, 3, 1), MTLPixelFormatR32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{depths})));
         const auto columns = worn + 1U;
-        const Present_projected_uniforms uniforms{
+        const imaging_present_projected_uniforms uniforms{
             .world_to_clip = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, -0.25F, 0}, {0, 0, 0, 1}}},
             .camera =
                 {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}},
@@ -140,7 +140,7 @@ TEST_CASE("Projected sheets obey source clipping and scene depth while discardin
                 .flipped = flipped,
                 .software_linear = software,
                 .sections = 0,
-                .half_plane = clipped ? Present_half_plane{.start = {0, 0.25F}, .end = {1, 0.875F}} : Present_half_plane{},
+                .half_plane = clipped ? imaging_present_half_plane{.start = {0, 0.25F}, .end = {1, 0.875F}} : imaging_present_half_plane{},
                 .clip = clipped ? packed_float4{0.125F, 0.125F, 0.875F, 0.625F} : packed_float4{0, 0, 1, 1},
                 .color = {}
             }

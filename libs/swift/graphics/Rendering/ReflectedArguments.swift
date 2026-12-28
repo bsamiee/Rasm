@@ -50,7 +50,7 @@ struct ReflectedArguments: Sendable {
     var gridOrigin: SIMD3<UInt32>? {
         bindings.firstNonNil { binding in
             switch binding.value {
-            case .bytes(let bytes, _, _, _) where binding.index == Int(grid_origin_slot): bytes.withUnsafeBytes { unsafe $0.loadUnaligned(as: SIMD3<UInt32>.self) }
+            case .bytes(let bytes, _, _, _) where binding.index == Int(shading_grid_origin_slot): bytes.withUnsafeBytes { unsafe $0.loadUnaligned(as: SIMD3<UInt32>.self) }
             default: nil
             }
         }
@@ -59,7 +59,7 @@ struct ReflectedArguments: Sendable {
     func moved(to origin: SIMD3<UInt32>) -> Self {
         var moved = self
         moved.bindings = bindings.map { binding in
-            binding.index == Int(grid_origin_slot) ? Binding(value: .value(origin), index: binding.index, alignment: binding.alignment, usages: binding.usages) : binding
+            binding.index == Int(shading_grid_origin_slot) ? Binding(value: .value(origin), index: binding.index, alignment: binding.alignment, usages: binding.usages) : binding
         }
         return moved
     }
@@ -114,7 +114,7 @@ struct ReflectedArguments: Sendable {
         }
     }
 
-    private static func implied(by binding: any MTLBinding) -> Pass.Argument? { binding.type == .buffer && binding.index == Int(grid_origin_slot) ? .value(SIMD3<UInt32>.zero) : nil }
+    private static func implied(by binding: any MTLBinding) -> Pass.Argument? { binding.type == .buffer && binding.index == Int(shading_grid_origin_slot) ? .value(SIMD3<UInt32>.zero) : nil }
 
     private static func bind(_ argument: Pass.Argument, to binding: any MTLBinding, stages: MTLStages, device: any MTLDevice) throws(RenderingError) -> Binding {
         func refusal() -> RenderingError.Requirement { .binding(name: binding.name, index: binding.index) }

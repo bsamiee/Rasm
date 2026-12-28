@@ -31,7 +31,7 @@ typedef struct rhino_shading_vertex {
 } rhino_shading_vertex;
 
 typedef struct rhino_shading_part {
-    metal_packed_float3x3 material_axes MEANING("Turns a position in the mesh, or the coordinates of its mapping, to meters in the material");
+    packed_float3x3 material_axes MEANING("Turns a position in the mesh, or the coordinates of its mapping, to meters in the material");
     packed_float3 material_origin;
     DEVICE_POINTER(rhino_shading_vertex) vertices;
     DEVICE_POINTER(packed_float3) coordinates MEANING("Coordinates of a mapping at each vertex, null where the position itself serves");
@@ -45,7 +45,7 @@ typedef struct rhino_shading_part {
 } rhino_shading_part;
 
 typedef struct rhino_shading_instance {
-    metal_packed_float3x3 axes MEANING("Axes of the mesh in the document, in meters");
+    packed_float3x3 axes MEANING("Axes of the mesh in the document, in meters");
     packed_float3 origin MEANING("Middle of the mesh in the document, in meters");
     packed_float3 rest MEANING("What a float leaves out of the origin, which keeps millimeters far from the middle of the document");
     uint32_t part;
@@ -108,8 +108,8 @@ typedef struct rhino_shading_light {
 } rhino_shading_light;
 
 typedef struct rhino_shading_lighting {
-    metal_light distant MEANING("Distant light each light becomes at the place it lights");
-    metal_environment environment;
+    shading_light distant MEANING("Distant light each light becomes at the place it lights");
+    shading_light_environment environment;
     packed_float3 ambient MEANING("Light from every direction");
     float white MEANING("Luminance drawn as white, in cd/m²");
     uint32_t light_count;

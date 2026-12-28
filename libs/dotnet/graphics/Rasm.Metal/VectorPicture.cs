@@ -311,7 +311,7 @@ internal sealed class VectorRows {
     internal unsafe (vector_drawing Drawing, vector_view View, UInt128 Digest) Stated(PinnedMemory pins, Seq<(Picture Paint, IMTLTexture Texture)> textures) {
         Matrix4x4 placement = Source.Placement;
         vector_view view = new() {
-            transform = new metal_packed_float3x3 {
+            transform = new packed_float3x3 {
                 c0 = new Vector3(placement.M11, placement.M12, placement.M14), c1 = new Vector3(placement.M21, placement.M22, placement.M24),
                 c2 = new Vector3(placement.M41, placement.M42, placement.M44),
             },
@@ -332,7 +332,7 @@ internal sealed class VectorRows {
             groups = Held(_groups), group_count = (nuint)_groups.Count, instances = Held(_instances), instances_count = (nuint)_instances.Count,
             placements = Held(_placements), placement_count = (nuint)_placements.Count, strokes = Held(_strokes), stroke_count = (nuint)_strokes.Count,
             dashes = Held(_dashes), dash_count = (nuint)_dashes.Count, widths = Held(_widths), width_count = (nuint)_widths.Count,
-            paints = Held(_paints.Select((paint, row) => paint with { image = new metal_table_texture { handle = Handle((uint)row) } })), paint_count = (nuint)_paints.Count,
+            paints = Held(_paints.Select((paint, row) => paint with { image = new shading_texture_table { handle = Handle((uint)row) } })), paint_count = (nuint)_paints.Count,
             stops = Held(_stops), stop_count = (nuint)_stops.Count, mesh_points = Held(_meshPoints), mesh_point_count = (nuint)_meshPoints.Count,
             levels = Held(_levels), level_count = (nuint)_levels.Count, images = (void**)Held(textures.Map(static row => (nint)row.Texture.Handle)), image_count = (nuint)textures.Count,
             encoding = encoding,

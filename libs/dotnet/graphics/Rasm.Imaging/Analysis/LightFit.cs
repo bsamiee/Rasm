@@ -23,7 +23,7 @@ public sealed partial record LightingSetup {
     internal static LightingSetup Lit((Vector3 Even, Seq<(Vector2 Center, float Sharpness, Vector3 Light)> Lamps) light)
         => Unlit with {
             Sky = LightSky.Even with { Level = Vector3.Dot(Gamut.StandardRgb.Luminance, light.Even), Gel = LightGel.Of(light.Even) },
-            Lamps = toSeq(light.Lamps.Map(static glow => LightRigLamp.Of(ShadingTypes.light_lamp_of(glow.Center, glow.Sharpness, glow.Light)))
+            Lamps = toSeq(light.Lamps.Map(static glow => LightRigLamp.Of(ShadingTypes.shading_light_lamp_of(glow.Center, glow.Sharpness, glow.Light)))
                     .Filter(static lamp => float.IsFinite(lamp.Stops)).OrderByDescending(static lamp => lamp.Stops))
                 .Map(static (lamp, index) => index is 0 ? lamp with { Role = LightRigRole.Key } : lamp).Strict(),
         };
@@ -32,7 +32,7 @@ public sealed partial record LightingSetup {
 public sealed partial record LightRigDistribution {
     [Description("Setup of a seed, the same in every host. Each choice has a draw of its own, so a changed range leaves the others as they fell")]
     public LightingSetup Drawn(uint seed) {
-        uint key = ShadingTypes.mixed_word(seed);
+        uint key = ShadingTypes.shading_mixed_word(seed);
         double reached = (double)Unit(0u) * Sets.Sum(static set => set.Share);
         Vector3 tint = Pick(Tints, 1u).Light;
         float held = Vector3.Dot(Gamut.StandardRgb.Luminance, tint);
@@ -50,7 +50,7 @@ public sealed partial record LightRigDistribution {
 
         LightDapples Dappled(LightDapples spots) => spots with { Seed = seed, Intensity = held * spots.Intensity, IntensitySpread = held * spots.IntensitySpread };
 
-        uint Word(uint at) => ShadingTypes.mixed_word(unchecked(key + at));
+        uint Word(uint at) => ShadingTypes.shading_mixed_word(unchecked(key + at));
 
         float Unit(uint at) => float.ScaleB(Word(at) >> 8, -24);
 

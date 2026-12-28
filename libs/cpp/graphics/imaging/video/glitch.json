@@ -1,5 +1,5 @@
 {
-    "Glitch": {
+    "imaging_glitch_settings": {
         "shifted": {
             "source": "Settings chosen by eye. Light by the shares of Rec. 709",
             "blocks": { "density": 0.18, "size": 0.0175, "gain": 1.0, "attractor": 1.0, "spacing": 0.035, "evenness": 0.75, "recession": 1.0, "levels": 3, "layers": 1 },

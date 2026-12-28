@@ -49,11 +49,11 @@ auto axis_of(double size, double wanted, bool repeats) -> Level_axis {
     return {.texel = static_cast<float>(repeats ? size / texels : wanted), .pages = static_cast<std::uint32_t>(std::ceil(texels / static_cast<double>(material_page_side)))};
 }
 
-auto level_of(const material_domain& domain, std::uint32_t level, std::uint32_t before) -> Material_level {
+auto level_of(const material_domain& domain, std::uint32_t level, std::uint32_t before) -> material_level {
     const auto finest = static_cast<double>(domain.placement.texel);
     const auto wanted = std::ldexp(finest, static_cast<int>(level));
-    const auto across = axis_of(finest * domain.width, wanted, domain.across == metal_wrap_mode_code_periodic);
-    const auto down = axis_of(finest * domain.height, wanted, domain.down == metal_wrap_mode_code_periodic);
+    const auto across = axis_of(finest * domain.width, wanted, domain.across == shading_texture_wrap_periodic);
+    const auto down = axis_of(finest * domain.height, wanted, domain.down == shading_texture_wrap_periodic);
     return {.texel = {across.texel, down.texel}, .pages = {.x = across.pages, .y = down.pages}, .before = before, .reserved = 0U};
 }
 
@@ -85,12 +85,12 @@ auto planned(const Surveys& measured, const Relief_survey& survey, float texel) 
         made.maps.insert(made.maps.end(), found == made.maps.end() ? 1U : 0U, wanted);
         return index;
     };
-    const auto opened = [&](const Relief_sky_view& search) {
+    const auto opened = [&](const imaging_relief_sky_view& search) {
         const imaging_relief asked{.domain = {.texel_size = {texel, texel}}, .sky_view = search, .complete = 1U};
         const auto weight = Recorder::weight<imaging_relief_plan>(asked, {imaging_relief_role_levels}, {imaging_relief_role_sky});
         return place({.format = MTLPixelFormatRGBA16Float, .kernel = "material_pages_opened", .settings = bytes(search), .weight = weight});
     };
-    const auto curved = [&](float radius) { return place({.format = MTLPixelFormatRGBA16Float, .kernel = "material_pages_curved", .settings = bytes(Relief_curvature{.radius = radius})}); };
+    const auto curved = [&](float radius) { return place({.format = MTLPixelFormatRGBA16Float, .kernel = "material_pages_curved", .settings = bytes(imaging_relief_curvature{.radius = radius})}); };
     made.sky = requests.opens ? opened(measured.search_of(requests.search)) : 0U;
     made.fields.assign_range(survey.fields | std::views::transform([&](const Relief_field& field) { return field.shelters ? opened(measured.search_of(requests, field)) : curved(field.radius); }));
     made.maps.resize(requests.finest > 0.0F || made.maps.size() > 1U ? made.maps.size() : 0U);
@@ -104,7 +104,7 @@ auto planned(const Surveys& measured, const Relief_survey& survey, float texel) 
 Page_levels::Page_levels(const material_domain& domain) {
     const auto& [origin, texel, turn] = domain.placement;
     const auto length = std::sqrt(turn.x * turn.x + turn.y * turn.y + turn.z * turn.z + turn.w * turn.w);
-    const auto levels = std::ranges::fold_left(std::views::indices(std::uint32_t{material_page_levels}), std::vector<Material_level>{}, [&](std::vector<Material_level> held, std::uint32_t level) {
+    const auto levels = std::ranges::fold_left(std::views::indices(std::uint32_t{material_page_levels}), std::vector<material_level>{}, [&](std::vector<material_level> held, std::uint32_t level) {
         const auto before = held.empty() ? 0U : held.back().before + held.back().pages.x * held.back().pages.y;
         const bool whole = !held.empty() && held.back().pages.x == 1U && held.back().pages.y == 1U;
         held.insert(held.end(), whole ? 0U : 1U, level_of(domain, level, before));
@@ -112,7 +112,7 @@ Page_levels::Page_levels(const material_domain& domain) {
     });
     const auto& last = levels.back();
     table = {
-        .turn = length > 0.0F ? metal_packed_quaternion{turn.x / length, turn.y / length, turn.z / length, turn.w / length} : metal_packed_quaternion{0.0F, 0.0F, 0.0F, 1.0F},
+        .turn = length > 0.0F ? packed_quaternion{turn.x / length, turn.y / length, turn.z / length, turn.w / length} : packed_quaternion{0.0F, 0.0F, 0.0F, 1.0F},
         .origin = origin,
         .texel = texel,
         .size = {texel * static_cast<float>(domain.width), texel * static_cast<float>(domain.height)},
@@ -241,7 +241,7 @@ auto Relief_pages::forget() -> void {
 // --- [RECORDS]
 
 auto Relief_pages::list(std::span<const std::uint32_t> objects) -> void {
-    std::vector<Material_listed> rows{};
+    std::vector<material_listed> rows{};
     std::vector<std::uint32_t> entries{};
     std::ranges::for_each(std::views::indices(objects.size() * levels.table.levels), [&](std::size_t index) {
         const auto object = objects[index / levels.table.levels];
@@ -271,7 +271,7 @@ auto Relief_pages::records(std::span<const Page> pages, std::span<const std::uin
     return recorder.storing.copy(pages | std::views::transform([&](const Page& page) {
         const auto slot = slot_of(page);
         const std::array corner{slot % levels.table.columns * material_page_slot, slot / levels.table.columns * material_page_slot};
-        return Material_page{
+        return material_page{
             .texel = levels.at(page.level).texel,
             .x = first(page.x),
             .y = first(page.y),

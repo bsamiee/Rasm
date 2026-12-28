@@ -106,11 +106,11 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
 
     auto fed() const -> float { return metal::max(2.0F * nap.length / tufts.pitch.y + tufts.reach, 1.0F); }
 
-    auto spacings() const -> metal::array<Pattern_steps, 3> {
+    auto spacings() const -> metal::array<shading_pattern_steps, 3> {
         const float2 drawn(1.0F, 1.0F / fed());
-        const Pattern_steps dyed = yarn.dyeing.steps(pitch().x, true);
-        const Pattern_steps bands{float2(nap.swaths.active() ? 2.0F * nap.swaths.width : 0.0F, 0.0F), float2(0.0F), nap.swaths.direction + M_PI_2_F};
-        return {{grid_steps(pitch() * repeat()), bands, Pattern_steps{float2(dyed.along) * drawn, float2(dyed.up) * drawn, 0.0F}}};
+        const shading_pattern_steps dyed = yarn.dyeing.steps(pitch().x, true);
+        const shading_pattern_steps bands{float2(nap.swaths.active() ? 2.0F * nap.swaths.width : 0.0F, 0.0F), float2(0.0F), nap.swaths.direction + M_PI_2_F};
+        return {{grid_steps(pitch() * repeat()), bands, shading_pattern_steps{float2(dyed.along) * drawn, float2(dyed.up) * drawn, 0.0F}}};
     }
 #endif
     STAGE
@@ -371,7 +371,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
     const float4 sheen = napped.surface.fuzz;
     const float leaning = metal::max(sheen.a, area.value * standing);
     const auto combing =
-        with<&metal_surface_properties::fuzz, &metal_surface_properties::thickness>(napped.surface, float4(sheen.rgb * safe_div(sheen.a, leaning), leaning), held.surface.thickness + knot.height);
+        with<&shading_surface_properties::fuzz, &shading_surface_properties::thickness>(napped.surface, float4(sheen.rgb * safe_div(sheen.a, leaning), leaning), held.surface.thickness + knot.height);
     return napped.with<&Surface_state::surface, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::moisture, &Surface_state::wear>(
         Nap_lie{tuft.lie.lean * standing}.combed(combing, held.stock),
         max(napped.pores, 1.0F - packing),

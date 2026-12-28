@@ -25,12 +25,12 @@ using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto carried(const Stripes& rows, bool moves) -> std::expected<void, scheduling_refusal> {
+auto carried(const imaging_stripes& rows, bool moves) -> std::expected<void, scheduling_refusal> {
     return every(
         within_limits(rows, rows.spacing, rows.pitch, rows.middle, rows.reach), within("course.motion.span", moves ? std::abs(double{rows.course.motion.span}) : 1.0, least_normal, greatest_finite));
 }
 
-auto planned(const Stripes& rows, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+auto planned(const imaging_stripes& rows, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto motion = std::uint32_t{imaging_stripes_role_guides} + imaging_guide_motion;
     Plan plan{request, imaging_stripes_role_stripes};
     return carried(rows, plan.holds(motion)).transform([&] {
@@ -48,7 +48,7 @@ auto planned(const Stripes& rows, const scheduling_request& request) -> std::exp
 
 // --- [INTERFACE]
 
-extern "C" auto imaging_stripes_plan(const Stripes* rows, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+extern "C" auto imaging_stripes_plan(const imaging_stripes* rows, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return planned(*rows, *request); }, storage, size, refusal);
 }
 

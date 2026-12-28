@@ -19,11 +19,11 @@ enum { imaging_glyph_areas = 4, imaging_glyph_side = 2048 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) Glyph_coloring_code : uint32_t {
-    glyph_coloring_code_input MEANING("Each character in the mean color of its cell"),
-    glyph_coloring_code_text MEANING("Every character in the color of the text"),
-    glyph_coloring_code_per_cell MEANING("A color drawn for each cell")
-} Glyph_coloring_code;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_glyph_coloring : uint32_t {
+    imaging_glyph_coloring_input MEANING("Each character in the mean color of its cell"),
+    imaging_glyph_coloring_text MEANING("Every character in the color of the text"),
+    imaging_glyph_coloring_per_cell MEANING("A color drawn for each cell")
+} imaging_glyph_coloring;
 
 typedef struct imaging_glyph_page {
     packed_float3 text COLOR("Linear color of the characters");
@@ -31,7 +31,7 @@ typedef struct imaging_glyph_page {
     packed_float3 paper COLOR("Linear color behind them");
     float covering PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the paper over the picture");
     packed_float3 luminance SUPPLIED("Share of each primary in the light of a color");
-    Glyph_coloring_code coloring;
+    imaging_glyph_coloring coloring;
     float saturation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Saturation of colors drawn for each cell, 0 for grays");
     float jitter PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Span of the draw added to the tone of a cell before it takes a character") USUAL(0.0F, 0.3F);
     float shaping PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Weight of where a character holds its ink beside how much it holds. 0 chooses by ink alone. An even cell chooses by ink at any weight")
@@ -46,12 +46,12 @@ typedef struct imaging_glyph_page {
         "Weights the sheet holds its characters in, all of them in one weight and then all in the next, from which a cell of a text takes the one its light asks for. 0 counts as 1");
     uint32_t letters SUPPLIED("Letters of the text");
     uint32_t areas PARAMETER(parameter_unit_one, 1.0F, 4.0F, "Parts along a side of a cell in which the ink of character and picture are compared");
-    metal_seed_parameters seed;
-    metal_grid_origin texels SUPPLIED(
+    shading_random_seed seed;
+    shading_kernel_origin texels SUPPLIED(
         "Texels across and down the picture of cells laid before. For a page without rows its cells across and down, which the plan counts where this is 0. A part states "
         "those of the whole, the size of its choices");
-    metal_grid_origin origin SUPPLIED("Pixel of the whole page at the first pixel of this one");
-    metal_grid_origin whole SUPPLIED(
+    shading_kernel_origin origin SUPPLIED("Pixel of the whole page at the first pixel of this one");
+    shading_kernel_origin whole SUPPLIED(
         "Pixels of the whole page where this one is a part of it, 0 where it is all of it. A part takes the characters and inks, and any cells and contours, that the whole was set in at any size");
     imaging_course course MEANING("What rows of characters follow. Without following, turn, stagger or detail they stand in a grid");
     imaging_rows rows MEANING("How rows lie on the form and close up over detail");

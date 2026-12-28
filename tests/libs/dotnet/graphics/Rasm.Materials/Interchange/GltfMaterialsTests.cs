@@ -70,7 +70,7 @@ public sealed class GltfMaterialsTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AMaterialThatStatesNothingIsRoughMetalAsTheFormatDefaultsIt() {
-        metal_surface_properties surface = (await ReadAsync("{}")).surface;
+        shading_surface_properties surface = (await ReadAsync("{}")).surface;
         Assert.Equal((1f, 1f), (surface.conductor[3], surface.roughness));
         Assert.Equal(0f, (await ReadAsync("""{ "extensions": { "KHR_materials_unlit": {} } }""")).surface.conductor[3]);
     }
@@ -79,7 +79,7 @@ public sealed class GltfMaterialsTests(Fixtures fixtures) {
     [InlineData("0.5, 0.25, 0.125", "0.04, 0.04, 0.04", 0f, 0.48f, 0.24f, 0.12f)]
     [InlineData("0, 0, 0", "0.95, 0.64, 0.54", 1f, 0.95f, 0.64f, 0.54f)]
     public async Task ColorsDividedIntoDiffuseAndSpecularReadAsBodyOrMetal(string diffuse, string specular, float metalness, params float[] color) {
-        metal_surface_properties surface = (await ReadAsync($$"""
+        shading_surface_properties surface = (await ReadAsync($$"""
             { "extensions": { "KHR_materials_pbrSpecularGlossiness": { "diffuseFactor": [{{diffuse}}, 1], "specularFactor": [{{specular}}], "glossinessFactor": 0.75 } } }
             """, "KHR_materials_pbrSpecularGlossiness")).surface;
 

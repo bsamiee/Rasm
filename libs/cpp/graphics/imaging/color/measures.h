@@ -10,7 +10,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Light_weights {
+typedef struct imaging_light_weights {
     packed_float3 rgb PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Shares of red, green and blue in light, which follow the primaries the picture is stored in")
         LANES("red", "green", "blue") USUAL(0.0F, 1.0F);
 
@@ -23,9 +23,9 @@ typedef struct Light_weights {
 
     auto stops(float4 color) const -> float;
 #endif
-} Light_weights;
+} imaging_light_weights;
 
-static_assert(sizeof(Light_weights) == 12U && alignof(Light_weights) == 4U);
+static_assert(sizeof(imaging_light_weights) == 12U && alignof(imaging_light_weights) == 4U);
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_measure : uint32_t {
     imaging_measure_light MEANING("Light by the shares of its channels, or the place of a stored point along an axis given as those shares"),
@@ -67,7 +67,7 @@ static inline auto light_stops(const T light) -> T {
     return metal::log2(metal::max(light, least_half));
 }
 
-inline auto Light_weights::stops(const float4 color) const -> float { return light_stops((*this)(color)); }
+inline auto imaging_light_weights::stops(const float4 color) const -> float { return light_stops((*this)(color)); }
 
 // --- [HUE]
 
@@ -114,7 +114,7 @@ struct Relative_colorfulness {
 
 // --- [MEASURES]
 
-static inline auto measured(const imaging_measure measure, const Light_weights light, const float4 color) -> float {
+static inline auto measured(const imaging_measure measure, const imaging_light_weights light, const float4 color) -> float {
     constexpr float least_chroma = 1e-4F;
     const float3 rgb = color.rgb;
     const float2 range = channel_range(rgb);
@@ -160,7 +160,7 @@ static inline auto measured(const imaging_measure measure, const Light_weights l
     }
 }
 
-static inline auto measured(const imaging_measures measures, const Light_weights light, const float4 color) -> float4 {
+static inline auto measured(const imaging_measures measures, const imaging_light_weights light, const float4 color) -> float4 {
     return float4(measured(measures.x, light, color), measured(measures.y, light, color), measured(measures.z, light, color), measured(measures.w, light, color));
 }
 

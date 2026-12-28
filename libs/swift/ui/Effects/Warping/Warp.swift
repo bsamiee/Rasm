@@ -27,8 +27,8 @@ public struct Warp: DrawnEffect {
         public static let mirrored = Self()
         public static let clamped = Self(across: .clamp, down: .clamp)
 
-        public var across: metal_wrap_mode_code = .mirror
-        public var down: metal_wrap_mode_code = .mirror
+        public var across: shading_texture_wrap = .mirror
+        public var down: shading_texture_wrap = .mirror
         public var feather: Double = 0
     }
 
@@ -36,8 +36,8 @@ public struct Warp: DrawnEffect {
         public static let open = Self()
         public static let empty = Self(across: .black, down: .black)
 
-        public var across: warp_edge = .open
-        public var down: warp_edge = .open
+        public var across: imaging_warp_edge = .open
+        public var down: imaging_warp_edge = .open
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Fringe: Hashable, Sendable {
@@ -75,13 +75,13 @@ public struct Warp: DrawnEffect {
     public var edges: Edges?
     public var fringe: Fringe
     public var exposure: Exposure
-    public var sides: warp_sides
-    public var sampling: metal_sampling_code
+    public var sides: imaging_warp_sides
+    public var sampling: shading_texture_filter
     public var taps: UInt32
     public var content: Content
 
     public init(
-        share: Varying = 1, edges: Edges? = nil, fringe: Fringe = .none, exposure: Exposure = .instant, sides: warp_sides = .both, sampling: metal_sampling_code = .cubic, taps: UInt32 = 64,
+        share: Varying = 1, edges: Edges? = nil, fringe: Fringe = .none, exposure: Exposure = .instant, sides: imaging_warp_sides = .both, sampling: shading_texture_filter = .cubic, taps: UInt32 = 64,
         content: Content = .light, @ListBuilder<any WarpStep> _ steps: () -> [any WarpStep]
     ) {
         self.steps = steps()
@@ -91,24 +91,24 @@ public struct Warp: DrawnEffect {
 
     public var drivers: EffectDriver { EffectDriver(steps.lazy.flatMap { step in [step.drivers, step.share.drivers] }).union(share.drivers) }
 
-    private func moments(in frame: EffectFrame, of sampling: Warp_sampling) -> [[(step: any WarpStep, map: WarpMap)]] {
+    private func moments(in frame: EffectFrame, of sampling: imaging_warp_sampling) -> [[(step: any WarpStep, map: WarpMap)]] {
         (0..<sampling.moments).map { index in
             let moment = frame.at(frame.context.time + Double(imaging_warp_moment(sampling, index)))
             return Array(steps.flatMap { step in step.maps(in: moment).map { map in (step: step, map: map) } }.reversed())
         }
     }
 
-    private func sampled(in frame: EffectFrame) -> Warp_sampling {
+    private func sampled(in frame: EffectFrame) -> imaging_warp_sampling {
         let edges = edges ?? steps.first?.edges ?? .mirrored
-        let moments = exposure.shutter.seconds > 0 || exposure.shutter.readout != .zero ? min(max(1, exposure.moments), Int(warp_most_moments)) : 1
-        return Warp_sampling(
+        let moments = exposure.shutter.seconds > 0 || exposure.shutter.readout != .zero ? min(max(1, exposure.moments), Int(imaging_warp_most_moments)) : 1
+        return imaging_warp_sampling(
             softened: .init(handle: 0), sampling: sampling, reach: 3, softness: 0, overshoot: 0.75, across: edges.across, down: edges.down, share: 1, fields: 0, feather: Float(edges.feather),
             dispersion: fringe.dispersion, axis: fringe.axis.vector, fringe: fringe.amount, fringe_power: fringe.power, sides: sides, taps: taps, shutter: exposure.shutter,
             moments: UInt32(moments), frames: 1, interval: 0, time: Float(frame.context.time), origin: .init(), whole: .init(), region: .init())
     }
 
-    private func reach(of stated: Warp_sampling, moments count: Int = 1, over moments: AuthoredRecord, extent: SIMD2<Float>) -> SIMD2<Float> {
-        let whole = Warp_box(low: .zero, high: extent)
+    private func reach(of stated: imaging_warp_sampling, moments count: Int = 1, over moments: AuthoredRecord, extent: SIMD2<Float>) -> SIMD2<Float> {
+        let whole = imaging_warp_box(low: .zero, high: extent)
         var (sampling, chains) = (stated, moments.bytes)
         (sampling.moments, chains.count) = (UInt32(count), RecordArena.aligned(chains.count))
         let farthest = withUnsafePointer(to: sampling) { sampling in
@@ -126,7 +126,7 @@ public struct Warp: DrawnEffect {
         let moments = moments(in: frame, of: sampling)
         let maps = Array(moments.joined())
         let shown = held == nil ? maps.map { entry in entry.map.picture }.shared : (picture: nil, refusal: nil)
-        let fits = moments.allSatisfy { maps in maps.count <= Int(warp_most_maps) } && maps.allSatisfy { entry in entry.map.rows <= Int(warp_most_rows) }
+        let fits = moments.allSatisfy { maps in maps.count <= Int(imaging_warp_most_maps) } && maps.allSatisfy { entry in entry.map.rows <= Int(imaging_warp_most_rows) }
         func chain(_ maps: some Collection<(step: any WarpStep, map: WarpMap)>) -> AuthoredRecord {
             .step(maps.map { entry in entry.map.step(share: entry.step.share, border: entry.step.border, holding: held ?? [:]) })
         }

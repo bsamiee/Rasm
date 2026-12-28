@@ -26,7 +26,7 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_paper : uint32
 } viewport_paper;
 
 typedef struct viewport_mark {
-    hatch_family family MEANING("Lines, dashes, dots or strokes, their lengths in units of the pattern and their pen in points");
+    shading_hatch_family family MEANING("Lines, dashes, dots or strokes, their lengths in units of the pattern and their pen in points");
     packed_float4 ink;
     uint32_t material MEANING("Material marked, viewport_every_surface for each");
     uint32_t cut MEANING("Cutting plane whose surfaces are marked, counted from 1, 0 for surfaces no plane opened, viewport_every_surface for all");

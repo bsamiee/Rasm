@@ -34,8 +34,8 @@
             "weft": { "yarn": { "color": [0.5, 0.43, 0.32], "diameter": 0.0005 }, "pitch": 0.000573, "crimp": 0.9 }
         }
     },
-    "Sheet_stiffness": { "velvet": { "thickness": 0.0005, "relaxation": 0.0014, "softness": 0.9, "crossing": 0.002 } },
-    "Sheet_crease": { "velvet_fold": { "source": "Folds of the CC0 velvet ikat of Bukhara, Cleveland Museum of Art 2006.153, which dip over 0.4 to 0.5 mm. The angle was fitted to that by strands drawn one by one", "angle": 0.8, "radius": 0.0002, "taper": 0.008, "band": 0.001 } },
+    "shading_sheet_stiffness": { "velvet": { "thickness": 0.0005, "relaxation": 0.0014, "softness": 0.9, "crossing": 0.002 } },
+    "shading_sheet_crease": { "velvet_fold": { "source": "Folds of the CC0 velvet ikat of Bukhara, Cleveland Museum of Art 2006.153, which dip over 0.4 to 0.5 mm. The angle was fitted to that by strands drawn one by one", "angle": 0.8, "radius": 0.0002, "taper": 0.008, "band": 0.001 } },
     "synonyms": { "material_pile": ["plush"] },
     "material_pile": {
         "velvet": {

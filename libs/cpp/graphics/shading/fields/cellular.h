@@ -440,7 +440,7 @@ struct Cellular {
         const float4 draw = unit_draws(words);
         const metal::vec<float, L> placed = lanes_of<L, float>([&](const int axis) { return axis < Rank ? 0.5F + cells.jitter * (draw[axis] - 0.5F) : 0.0F; });
         const metal::vec<float, L> from = metal::vec<float, L>(offset) + placed - lattice.local;
-        const float drawn = cells.weight * unit_draws(mixed_word(words.xy)).x;
+        const float drawn = cells.weight * unit_draws(shading_mixed_word(words.xy)).x;
         return {words, cell, offset, from, drawn, order(from, draw.w) - drawn};
     }
 
@@ -453,7 +453,7 @@ struct Cellular {
         };
         return {
             collected<uint(L)>([&](const uint axis) { return int(axis) < Rank ? placed(int(axis)) : float4(0.0F); }),
-            cells.weight * unit_draws(mixed_word(cell_word(mixed, 0))),
+            cells.weight * unit_draws(shading_mixed_word(cell_word(mixed, 0))),
             unit_draws(cell_word(mixed, 3)),
             mixed
         };

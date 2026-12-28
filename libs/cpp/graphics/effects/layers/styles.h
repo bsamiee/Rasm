@@ -75,7 +75,7 @@ typedef struct SUBJECT(light) effect_layer_style {
     effect_layer_style_measure measure;
     effect_layer_style_side side;
     effect_layer_style_copies copies MEANING("What is drawn of the shape and its copy");
-    Blending_parameters blending MEANING("How it mixes with what lies beneath it");
+    shading_blend_settings blending MEANING("How it mixes with what lies beneath it");
     effect_layer_ink ink;
     uint32_t first_color MEANING("First of the premultiplied colors the regions take in order");
     float pull PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Farthest the content of a region is carried into a joint") USUAL(0.0F, 64.0F);
@@ -89,9 +89,9 @@ static_assert(sizeof(effect_layer_style) == 128U && alignof(effect_layer_style) 
 #ifndef __METAL_VERSION__
 
 MEANING("Points by which the shadow of a lamp strays and softens for each point a shape stands above what it shades. The bounds are the place of the layer among the lamps, as origin and size in "
-        "points") static inline float effect_layer_lamp_lean(const metal_light lamp, const simd_float4 bounds) {
+        "points") static inline float effect_layer_lamp_lean(const shading_light lamp, const simd_float4 bounds) {
     const float steepest = 4.0F;
-    const bool distant = lamp.shape == metal_light_shape_distant;
+    const bool distant = lamp.shape == shading_light_shape_distant;
     const float left = __builtin_fabsf(lamp.center.x - (distant ? 0.0F : bounds.x));
     const float right = __builtin_fabsf(lamp.center.x - (distant ? 0.0F : bounds.x + bounds.z));
     const float top = __builtin_fabsf(lamp.center.y + (distant ? 0.0F : bounds.y));
@@ -128,14 +128,14 @@ struct Layer_rows {
     const device effect_layer_region* regions;
     const device effect_layer_style* styles;
     const device effect_layer_line* lines;
-    const device metal_light* lamps;
+    const device shading_light* lamps;
     const device field_knot* knots;
 
     static auto after(const device uchar* const payload, const uint regions, const uint styles, const uint lines, const uint lamps) -> Layer_rows {
         const device auto* const first = reinterpret_cast<const device effect_layer_region*>(payload);
         const device auto* const second = reinterpret_cast<const device effect_layer_style*>(first + regions);
         const device auto* const third = reinterpret_cast<const device effect_layer_line*>(second + styles);
-        const device auto* const fourth = reinterpret_cast<const device metal_light*>(third + lines);
+        const device auto* const fourth = reinterpret_cast<const device shading_light*>(third + lines);
         return {first, second, third, fourth, reinterpret_cast<const device field_knot*>(fourth + lamps)};
     }
 };
@@ -311,10 +311,10 @@ template <typename Layer>
 Styled_shape(Layer_site<Layer>, Layer_outline) -> Styled_shape<Layer>;
 
 struct Style_lamps {
-    const device metal_light* rows;
+    const device shading_light* rows;
     uint count;
     float3 point;
-    metal_studio room;
+    shading_light_studio room;
 
     auto casts(const thread effect_layer_style& style) const -> bool { return style.height > 0.0F && count > 0U && style.line == 0U && style.copies == effect_layer_style_copies_moved; }
 
@@ -349,7 +349,7 @@ struct Style_lamps {
             const float breadth = lamp.distant() ? metal::tan(lamp.held.angular_radius) : metal::length(float3(lamp.held.across)) / metal::max(distance, FLT_MIN);
             const auto thrown = [&]() __attribute__((always_inline)) -> Shade {
                 const float3 arriving = lamp.irradiance(point, upward);
-                const float3 whole = lamp.held.mask_count > 0U ? shading::Light{with<&metal_light::mask_count>(lamp.held, 0U)}.irradiance(point, upward) : arriving;
+                const float3 whole = lamp.held.mask_count > 0U ? shading::Light{with<&shading_light::mask_count>(lamp.held, 0U)}.irradiance(point, upward) : arriving;
                 const Hidden hidden = fold(Steps<effect_layer_most_styles>(cast), Hidden{0.0F, 0U}, [&](const uint row, const Hidden most) __attribute__((always_inline)) {
                     const effect_layer_style style = styles[row];
                     const float way = style.height / toward.z;
@@ -426,7 +426,7 @@ template <typename Shape>
             const auto over = [&](const float4 backdrop, const Light_layer layer) {
                 const float3 uneven = metal::max(layer.transmission.rgb - layer.transmission.a, 0.0F);
                 const Light_layer tinted = with<&Light_layer::emission>(layer, layer.emission + (likeliest_backdrop * (1.0F - backdrop.a)) * uneven);
-                return composite(style.blending, pixel_alpha_composition_mode_code_src_over, backdrop, tinted, 1.0F, threshold);
+                return composite(style.blending, shading_blend_operator_src_over, backdrop, tinted, 1.0F, threshold);
             };
             const auto beneath = [&](const float kept) -> Layer_stack {
                 return {over(held.ground, ink.matter.weighted(kept)), held.layer, held.cover, held.light + (kept * (1.0F - held.cover)) * ink.light};

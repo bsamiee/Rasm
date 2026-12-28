@@ -55,22 +55,22 @@ typedef struct material_lighting material_lighting;
 
 typedef struct material_scene material_scene;
 
-ROWS(metal_light);
+ROWS(shading_light);
 
-ROWS(light_mask);
+ROWS(shading_light_mask);
 
-ROWS(lamp_emitter);
+ROWS(shading_lamp);
 
 typedef struct MEANING("What lights a scene: lamps as they stand in it, what stands before them and what surrounds them. shading_rig_place gives it for a rig stated by angles") SUBJECT(light)
     material_light_sources {
-    metal_light_rows lights
+    shading_light_rows lights
         MEANING("Lights with positions in units of size. The handles of their picture and profile hold MTLTextures. Their own masks stay empty, as the masks below stand before them all");
-    light_mask_rows masks MEANING("Up to 8 windows, blinds, leaves and dark cards, with places in units of size and MTLTextures in the handles of their pictures. Each hides what lies behind it, "
+    shading_light_mask_rows masks MEANING("Up to 8 windows, blinds, leaves and dark cards, with places in units of size and MTLTextures in the handles of their pictures. Each hides what lies behind it, "
                                   "lights and surroundings alike, in shade and in mirrors, and is itself not in the picture");
-    lamp_emitter_rows emitters MEANING("Spectra the lights name by their place in this list, counted from 1");
+    shading_lamp_rows emitters MEANING("Spectra the lights name by their place in this list, counted from 1");
     void* _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, its middle row level, null for the backdrop");
-    metal_studio backdrop MEANING("Surroundings without a panorama");
-    metal_packed_quaternion turn PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rotation from the scene to the panorama, all 0 for none");
+    shading_light_studio backdrop MEANING("Surroundings without a panorama");
+    packed_quaternion turn PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rotation from the scene to the panorama, all 0 for none");
     packed_float3 gain PARAMETER(parameter_unit_one,
         0.0F,
         INFINITY,
@@ -115,7 +115,7 @@ typedef struct SUBJECT(form) material_shape {
         USUAL(0.0F, 0.1F);
     float rounding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of a cube's edges as a share of half its side, 0 for 0.1") USUAL(0.02F, 0.3F);
     packed_float3 center MEANING("Where the middle of a form, or the origin of a mesh, stands in the scene, in meters");
-    metal_packed_quaternion turn MEANING("Rotation about that place, all 0 for none");
+    packed_quaternion turn MEANING("Rotation about that place, all 0 for none");
     void* _Nullable positions MEANING("Texture of points in meters with coverage in alpha, for material_form_positions");
     const mesh_body* _Nullable mesh
         MEANING("Triangles of material_form_mesh, copied. One unit of its coordinates spans the maps, and a body without them takes the maps from the axis each triangle faces most");
@@ -125,7 +125,7 @@ typedef struct SUBJECT(form) material_shape {
     size_t segment_count;
     uint64_t contents MEANING("Number of what the pointers of this shape and its surfaces lead to, programs and instances aside, which are always compared. The same number means the same contents "
                               "wherever they lie, 0 compares the textures and lists by their places");
-    metal_fiber fiber MEANING("How light crosses each strand. The maps color it, say what glows in it and how open the pile is there. Scales open toward its last control point");
+    shading_surface_fiber fiber MEANING("How light crosses each strand. The maps color it, say what glows in it and how open the pile is there. Scales open toward its last control point");
     uint32_t object MEANING("Number the caller gives this object, to which the identity plane adds the part of a mesh");
     uint32_t cut PARAMETER(parameter_unit_one, 0U, 15U, "Cutting plane that opened this surface, counted from 1. 0 for a surface of the model");
 } material_shape;
@@ -174,7 +174,7 @@ typedef struct material_shot {
     material_sampling sampling;
     uint32_t centered MEANING("1 to send every ray through the shifted middle of its pixel, as an outside temporal scaler asks. 0 spreads them over the pixel");
     uint32_t restarts MEANING("1 to forget what the texture holds, as for one whose pixels came from elsewhere");
-    Lens_focus focus MEANING("Lens the light comes through, with a round opening as wide as its focal length over its f-number, in meters of the scene. An f-number of 0 is a pinhole, which draws "
+    imaging_lens_focus focus MEANING("Lens the light comes through, with a round opening as wide as its focal length over its f-number, in meters of the scene. An f-number of 0 is a pinhole, which draws "
                              "everything sharp. "
                              "The width of the picture stays that of the camera, and the planes beside the light stay those of the ray through the middle of the lens");
 } material_shot;
@@ -189,7 +189,7 @@ typedef struct material_picture {
     void* _Nullable diffuse MEANING("Share of light the surface scatters, after the panes before it");
     void* _Nullable specular MEANING("Share of light it mirrors straight on, after the panes before it");
     void* _Nullable depths MEANING("Distance along the view in the coding of the shot");
-    void* _Nullable motions MEANING("Pixels right and down from this picture to the one before in the same radiance texture. Two lanes more, as in frame_motion_field, hold the share of its history a "
+    void* _Nullable motions MEANING("Pixels right and down from this picture to the one before in the same radiance texture. Two lanes more, as in reconstruction_frame_motion_field, hold the share of its history a "
                                     "pixel keeps and the meters the surface stood farther away then");
     void* _Nullable roughness;
     void* _Nullable reflections MEANING("Meters from the surface to what the first surface met mirrors there, so a denoiser can follow a reflection past it. Below 0 where a pane mirrors something "
@@ -223,7 +223,7 @@ PRESET material_sampling material_sampling_quick = {
     OPERATION(lighting_create, \
         material_status, \
         (material_library * library, const material_light_sources* _Nullable sources, material_lighting* _Nullable* _Nonnull lighting, const material_error* _Nullable* _Nullable error), \
-        MEANING("Null takes the usual rig, the first look the listing gives a light_rig, at the size of the scene. The lighting retains its textures and makes the levels of any that has one alone. " \
+        MEANING("Null takes the usual rig, the first look the listing gives a shading_light_rig, at the size of the scene. The lighting retains its textures and makes the levels of any that has one alone. " \
                 "A " \
                 "refusal names its place, as lights[2].picture")) \
     OPERATION(lighting_edit, \
@@ -234,11 +234,11 @@ PRESET material_sampling material_sampling_quick = {
                 "costs nothing on the GPU. A picture under way keeps the light it began with, and a failure leaves the lighting as it was")) \
     OPERATION(lighting_sources_read, material_light_sources, (const material_lighting* lighting), MEANING("Sources a lighting stands at, whose lists live until its next edit")) \
     OPERATION(lighting_environment_read, \
-        metal_environment, \
+        shading_light_environment, \
         (const material_lighting* lighting, \
             void* _Nullable* _Nullable radiance, \
             void* _Nullable* _Nullable filtered, \
-            metal_light* _Nullable sun MEANING("Sun lifted out of the panorama, as it lights the scene. Dark where none stands out")), \
+            shading_light* _Nullable sun MEANING("Sun lifted out of the panorama, as it lights the scene. Dark where none stands out")), \
         MEANING("Maps of the surroundings without the sun of a panorama, which live until an edit replaces them")) \
     OPERATION(lighting_destroy, void, (material_lighting* _Nullable lighting)) \
     OPERATION(scene_create, \

@@ -31,7 +31,7 @@ typedef struct SUBJECT(pattern) material_slabs {
 #ifdef __METAL_VERSION__
     auto row() const -> float2 { return float2(match == material_match_box || match == material_match_book ? 2.0F : 1.0F, match == material_match_box ? 2.0F : 1.0F); }
 
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{grid_steps(row() * float2(extent))}}; }
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{grid_steps(row() * float2(extent))}}; }
 #endif
     STAGE
 } material_slabs;
@@ -354,7 +354,7 @@ struct Bed_reading {
     const float2 facing = parted ? piece.facing.yx : float2(1.0F);
     const float2 local = metal::select(point, facing * inside * lattice.pitch, cut && parted);
     const int number = match == material_match_box ? 0 : int(page.y);
-    const uint wall = (held.object.object | held.object.instance) != 0U ? mixed_word(mixed_word(held.object.object) + held.object.instance) : 0U;
+    const uint wall = (held.object.object | held.object.instance) != 0U ? shading_mixed_word(shading_mixed_word(held.object.object) + held.object.instance) : 0U;
     const float3 start = parted ? quarry * unit_draws(int4(int2(piece.block), number, 0), wall).xyz : float3(0.0F);
     const float side = facing.x * facing.y;
     const float depth = parted ? piece.depth(feed, kerf, side) : 0.0F;
@@ -625,7 +625,7 @@ struct Bed_reading {
 
 inline auto material_rock::operator()(const Surface_state held) const -> Surface_state {
     const Surface_state cut = slabs(held);
-    const Surface_state sawn = thickness > 0.0F ? cut.with<&Surface_state::surface>(with<&metal_surface_properties::thickness>(cut.surface, thickness)) : cut;
+    const Surface_state sawn = thickness > 0.0F ? cut.with<&Surface_state::surface>(with<&shading_surface_properties::thickness>(cut.surface, thickness)) : cut;
     const Rock_place at = veined(motions, veins, sawn, stain.vein);
     return at.above.open() ? beneath(at, sawn) : at.above.laid(sawn, uint(material_rock_minerals));
 }

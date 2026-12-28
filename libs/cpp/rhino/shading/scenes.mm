@@ -165,7 +165,7 @@ auto merged(std::vector<rhino_range> ranges) -> std::vector<rhino_range> {
 
 // --- [RECORDS]
 
-auto axes_of(const ON_Xform& xform, double scale = 1.0) -> metal_packed_float3x3 {
+auto axes_of(const ON_Xform& xform, double scale = 1.0) -> packed_float3x3 {
     const auto axis = [&](const ON_3dVector& along) { return packed(scale * (xform * along)); };
     return {.c0 = axis(ON_3dVector::XAxis), .c1 = axis(ON_3dVector::YAxis), .c2 = axis(ON_3dVector::ZAxis)};
 }

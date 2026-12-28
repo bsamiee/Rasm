@@ -36,7 +36,7 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t vector_seed = 0x5EC7'2026U;
-constexpr metal_packed_float3x2 in_place{.rows = {{1, 0}, {0, 1}, {0, 0}}};
+constexpr packed_float3x2 in_place{.rows = {{1, 0}, {0, 1}, {0, 0}}};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -70,7 +70,7 @@ struct Artwork {
     }
 
     auto node(vector_node_kind kind, std::size_t item) -> vector_node& {
-        return nodes.emplace_back(vector_node{.transform = in_place, .opacity = 1, .kind = kind, .blend_mode = blending_mode_code_normal, .item = static_cast<std::uint32_t>(item)});
+        return nodes.emplace_back(vector_node{.transform = in_place, .opacity = 1, .kind = kind, .blend_mode = shading_blend_mode_normal, .item = static_cast<std::uint32_t>(item)});
     }
 };
 
@@ -122,7 +122,7 @@ auto scattered(Extent extent, std::uint32_t count) -> Artwork {
         });
         const auto scale = size * (0.5F + share(draws));
         const auto turn = 2 * std::numbers::pi_v<float> * share(draws);
-        const metal_packed_float3x2 place{.rows = {{scale * std::cos(turn), scale * std::sin(turn)}, {-scale * std::sin(turn), scale * std::cos(turn)}, {width * share(draws), height * share(draws)}}};
+        const packed_float3x2 place{.rows = {{scale * std::cos(turn), scale * std::sin(turn)}, {-scale * std::sin(turn), scale * std::cos(turn)}, {width * share(draws), height * share(draws)}}};
         std::ranges::for_each(std::array{std::uint32_t{vector_none}, 0U}, [&](std::uint32_t stroke) {
             held.node(vector_node_kind_shape, held.shapes.size()).transform = place;
             held.shapes.push_back({.path = 0U, .stroke = stroke, .paint = static_cast<std::uint32_t>(draws() % inks), .fill_rule = vector_fill_rule_nonzero});
@@ -144,7 +144,7 @@ auto folded(Extent extent, std::uint32_t count) -> Artwork {
     held.node(vector_node_kind_instances, 0U).count = 1U;
     held.nodes.back().transform = {.rows = {{size, 0}, {0, size}, {static_cast<float>(extent.width) / 2, static_cast<float>(extent.height) / 2}}};
     held.instances = {{.step = {.rows = {{shrink * std::cos(turn), shrink * std::sin(turn)}, {-shrink * std::sin(turn), shrink * std::cos(turn)}, {0, 0}}}, .step_count = count}};
-    held.node(vector_node_kind_shape, 0U).blend_mode = blending_mode_code_screen;
+    held.node(vector_node_kind_shape, 0U).blend_mode = shading_blend_mode_screen;
     held.shapes = {{.path = 0U, .stroke = 0U, .paint = 0U, .fill_rule = vector_fill_rule_nonzero}};
     return held;
 }

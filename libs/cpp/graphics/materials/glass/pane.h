@@ -132,7 +132,7 @@ typedef struct ROLE(substance, 0.5F) SUBJECT(form) material_glass {
     material_glass_pane pane MEANING("How it stands in the model");
     float cavity PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Gas between a pane laid in front and what stands behind it, 0 where it lies on it") USUAL(0.0F, 0.02F);
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 3>;
+    auto spacings() const -> metal::array<shading_pattern_steps, 3>;
     auto dyed(const Surface_state held) const -> material_constituent;
     auto stacked(const Surface_state held, const float depth) const -> struct Glass_stack;
 #endif
@@ -149,7 +149,7 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(pattern) material_wires {
     float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of the net over the thickness");
     float stray PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Standard deviation of the distance the rollers dragged the net from its place");
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{net.step()}}; }
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{net.step()}}; }
 #endif
     STAGE
 } material_wires;
@@ -254,7 +254,7 @@ inline auto material_glass_forming::guide(const Surface_location at) const -> St
 
 // --- [PANE]
 
-inline auto material_glass::spacings() const -> metal::array<Pattern_steps, 3> {
+inline auto material_glass::spacings() const -> metal::array<shading_pattern_steps, 3> {
     return {
         {roller.figure.steps(),
             grid_steps(float2(0.0F, roller.joint != 0.0F ? roller.girth : 0.0F), roller.figure.turn),
@@ -316,7 +316,7 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
             .filling(pane.surface, whole);
     };
     const float clear = 1.0F - behind.opacity * (1.0F - (behind.transmission.a > 0.0F ? far.share : 0.0F));
-    const auto solid = with<&metal_surface_properties::transmission, &metal_surface_properties::opacity>(behind, float4(behind.transmission.rgb, 0.0F), 1.0F);
+    const auto solid = with<&shading_surface_properties::transmission, &shading_surface_properties::opacity>(behind, float4(behind.transmission.rgb, 0.0F), 1.0F);
     const auto over = near.medium.over(solid, near.thickness, near.roughness);
     const Dual<2> inside = unit_coverage(held.edge) * float(near.thickness > 0.0F);
     const Dual<2> top = max((metal::isfinite(held.bed.value) ? held.bed : Dual<2>()) + pane.coat + (near.thickness + cavity), held.coat);
@@ -368,7 +368,7 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
 
 // --- [IN_THE_SHEET]
 
-[[gnu::always_inline]] static inline auto behind_glass(const Surface_state held, const float depth, const metal_surface_properties body, const Dual<2> area, const uint kind) -> Surface_state {
+[[gnu::always_inline]] static inline auto behind_glass(const Surface_state held, const float depth, const shading_surface_properties body, const Dual<2> area, const uint kind) -> Surface_state {
     const float below = metal::max(metal::mix(-held.surroundings.worn.value, held.surface.thickness, depth), 0.0F);
     return immersed(held, body, Clear_matter::of(held.surface), below, area, kind);
 }
@@ -378,7 +378,7 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
         const float reach = 4.0F * net.ways.first[0].pitch;
         const Dual<2> dragged = material_roughness{.amplitude = stray, .wavelength = reach, .hurst = 2.0F, .ductility = 1.0F}(held.stock, net.seed);
         const Interlacing_sample seen = net(held.stock.moved(float3(1.0F, 1.0F, 0.0F), dragged), held.period);
-        const auto wire = with<&metal_surface_properties::anisotropy>(
+        const auto wire = with<&shading_surface_properties::anisotropy>(
             material_constituent{.color = color, .metalness = 1.0F, .roughness = roughness}.surface(held.surface), raster_moment(held.stock, seen.heading) * -anisotropy);
         return behind_glass(held, depth, wire, seen.area, material_glass_constituent_wire);
     };
@@ -397,7 +397,7 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
         const float edging = (1.0F - 2.0F * facing) * gathered * bordering(held, -min(held.edge, 0.0F), reach).value;
         const float strongest = metal::max3(color.x, color.y, color.z);
         const float returned = yield * band.x / emission * -expm1(-absorption * surface.thickness) * (facing + edging) * strongest;
-        return with<&metal_surface_properties::fluorescence, &metal_surface_properties::fluorescence_band>(surface, float4(float3(color) / strongest, metal::saturate(returned)), float2(band));
+        return with<&shading_surface_properties::fluorescence, &shading_surface_properties::fluorescence_band>(surface, float4(float3(color) / strongest, metal::saturate(returned)), float2(band));
     };
     return absorption * yield > 0.0F ? held.with<&Surface_state::surface>(glowing()) : held;
 }

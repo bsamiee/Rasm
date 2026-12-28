@@ -44,12 +44,12 @@ using test::metal::checked;
 constexpr Region first_square{.texel = 0x1p-9F, .width = 32U, .height = 32U};
 constexpr Region first_tile{.texel = 0x1p-9F, .width = 32U, .height = 32U, .overlap = 0x1p-6F, .tiles = true};
 
-constexpr Relief_erosion rates{
+constexpr imaging_relief_erosion rates{
     .storm = {.rain = 0.02F, .film = 0.1F, .fall = 0.002F, .storms = 4.0F},
     .ground = {.travel = 0x1p-5F, .soaking = 1.0F, .repose = 0.6F, .strength = 1.5F, .capacity = 0.1F, .abrasion = 10.0F, .settling = 40.0F}
 };
 
-constexpr Relief_sky_view sky{.radius = 0.05F, .slices = 8U, .steps = 16U};
+constexpr imaging_relief_sky_view sky{.radius = 0.05F, .slices = 8U, .steps = 16U};
 
 constexpr material_environment weather{.passes = {.exposure = &sky, .weathering = &rates, .finest = 0.005F}};
 

@@ -28,30 +28,30 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_codec_limit : u
 
 // --- [JPEG]
 
-typedef enum __attribute__((enum_extensibility(closed))) Jpeg_limit : uint32_t { jpeg_limit_tile_width = 32U, jpeg_limit_tile_height = 16U, jpeg_limit_steps = 192U } Jpeg_limit;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_jpeg_limit : uint32_t { imaging_jpeg_limit_tile_width = 32U, imaging_jpeg_limit_tile_height = 16U, imaging_jpeg_limit_steps = 192U } imaging_jpeg_limit;
 
-typedef enum __attribute__((enum_extensibility(closed))) Jpeg_color_code : uint32_t {
-    jpeg_color_code_luminance = 0x01U,
-    jpeg_color_code_rgb = 0x03U,
-    jpeg_color_code_cmyk = 0x04U,
-    jpeg_color_code_ratio444 = 0x13U,
-    jpeg_color_code_ycck = 0x14U,
-    jpeg_color_code_ratio422 = 0x113U,
-    jpeg_color_code_ratio411 = 0x213U,
-    jpeg_color_code_ratio420 = 0x1113U,
-    jpeg_color_code_ratio410 = 0x1213U
-} Jpeg_color_code;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_jpeg_color : uint32_t {
+    imaging_jpeg_color_luminance = 0x01U,
+    imaging_jpeg_color_rgb = 0x03U,
+    imaging_jpeg_color_cmyk = 0x04U,
+    imaging_jpeg_color_ratio444 = 0x13U,
+    imaging_jpeg_color_ycck = 0x14U,
+    imaging_jpeg_color_ratio422 = 0x113U,
+    imaging_jpeg_color_ratio411 = 0x213U,
+    imaging_jpeg_color_ratio420 = 0x1113U,
+    imaging_jpeg_color_ratio410 = 0x1213U
+} imaging_jpeg_color;
 
-typedef struct SUBJECT(quality) Jpeg_parameters {
+typedef struct SUBJECT(quality) imaging_jpeg {
     int32_t quality PARAMETER(parameter_unit_one, 1, 100, "Quality on the scale of the Independent JPEG Group, which scales the steps. 50 takes them as they stand") USUAL(5, 95);
-    Jpeg_color_code color MEANING("Planes from the lowest digit, then 1 for color differences, then halvings of their width and of their height");
+    imaging_jpeg_color color MEANING("Planes from the lowest digit, then 1 for color differences, then halvings of their width and of their height");
     uint8_t steps
         MEANING("Quantization steps of a camera or a file, row by row from the lowest frequencies: 64 for light, 64 for blue and 64 for red difference. 0 takes the step of the standard, and "
-                "red without its own takes that of blue")[jpeg_limit_steps];
-} Jpeg_parameters;
+                "red without its own takes that of blue")[imaging_jpeg_limit_steps];
+} imaging_jpeg;
 
 typedef struct imaging_jpeg_copy {
-    Jpeg_parameters coding;
+    imaging_jpeg coding;
     uint32_t left MEANING("Pixels cut from the left of the picture before it was saved, which moves the grid of its blocks. The picture keeps its size");
     uint32_t top MEANING("Pixels cut from its top");
     uint32_t width MEANING("Pixels it was saved at, 0 for those of the copy before");
@@ -67,7 +67,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_codec_unknown_m
 } imaging_codec_unknown_motion;
 
 typedef struct SUBJECT(quality) imaging_codec_motion {
-    motion_field field SUPPLIED("What its stored vectors mean, and how its picture lies on this one");
+    shading_motion_field field SUPPLIED("What its stored vectors mean, and how its picture lies on this one");
     float pace PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Seconds of its clip that pass for each second shown, 0 where it stands and below 0 where it runs back") USUAL(-2.0F, 2.0F);
     float known PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least confidence of a motion a block follows");
     imaging_codec_unknown_motion unknown MEANING("What a block does where no motion is known");
@@ -109,7 +109,7 @@ typedef struct SUBJECT(quality) imaging_codec_damage {
         USUAL(0.0F, 120.0F);
     float likeness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How alike the draws of neighboring blocks are. 0 scatters what befalls them, 1 breaks and heals whole patches");
     float patch PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Size of those patches") USUAL(32.0F, 512.0F);
-    metal_seed_parameters seed;
+    shading_random_seed seed;
 } imaging_codec_damage;
 
 typedef struct SUBJECT(quality) imaging_codec_stream {
@@ -118,7 +118,7 @@ typedef struct SUBJECT(quality) imaging_codec_stream {
         MEANING("Motion of another clip, a simulation or a stroke. Where one is given the decoder moves what it showed by this, while the encoder still goes by the picture's own");
     imaging_codec_partition partition;
     imaging_codec_damage damage MEANING("What breaks and heals. Each of its controls can follow a field, read once a block, or once for every 8 pixels where its reach is a texel");
-    Jpeg_parameters correction MEANING("Quality and planes of what is sent");
+    imaging_jpeg correction MEANING("Quality and planes of what is sent");
     float tolerance PARAMETER(parameter_unit_one, 0.0F, 255.0F, "Code values by which the change of a block may pass its own detail before the encoder sends it whole. 255 never sends one for that")
         USUAL(0.0F, 32.0F);
     float smoothing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest step between neighboring blocks that is smoothed away before the next picture follows this one, 0 for hard edges")
@@ -166,7 +166,7 @@ typedef struct imaging_codec_block {
     bool color MEANING("Its color arrived");
 } imaging_codec_block;
 
-static_assert(sizeof(Jpeg_parameters) == 200U && alignof(Jpeg_parameters) == 4U);
+static_assert(sizeof(imaging_jpeg) == 200U && alignof(imaging_jpeg) == 4U);
 static_assert(sizeof(imaging_jpeg_copy) == 216U && __builtin_offsetof(imaging_jpeg_copy, left) == 200U);
 static_assert(sizeof(imaging_codec_motion) == 44U && sizeof(imaging_codec_partition) == 20U && sizeof(imaging_codec_measurement) == 4U);
 static_assert(sizeof(imaging_codec_damage) == 84U && alignof(imaging_codec_damage) == 4U && __builtin_offsetof(imaging_codec_damage, seed) == 72U);
@@ -187,7 +187,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_jpeg_role : uin
 typedef struct imaging_jpeg_history {
     const imaging_jpeg_copy* _Nullable copies MEANING("Saves in the order they were made, each of the one before");
     size_t copy_count;
-    metal_pixel_encoding pixels MEANING("How the picture given and the one saved hold color. A file holds display values from 0 to 1, whatever it is handed");
+    shading_color_pixel pixels MEANING("How the picture given and the one saved hold color. A file holds display values from 0 to 1, whatever it is handed");
 } imaging_jpeg_history;
 
 typedef enum imaging_codec_role : uint32_t {
@@ -206,7 +206,7 @@ typedef struct imaging_codec {
     imaging_codec_stream stream;
     const void* _Nullable fields MEANING("Chain of the fields its controls follow, as field_graph_lower writes it for the stream with imaging_codec_measurement_type as its first added type. They "
                                          "read the picture as its numbers stand");
-    metal_pixel_encoding pixels
+    shading_color_pixel pixels
         MEANING("How the picture, the older ones and those shown hold color. A stream codes and keeps display values from 0 to 1, whatever it is handed, and gives back what it was given");
 } imaging_codec;
 

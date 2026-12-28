@@ -14,8 +14,8 @@ from rasm.records.names import label
 LOOKS: Final = msgspec.json.decode(files().joinpath("rigs.json").read_bytes(), type=dict[str, dict[str, dict[str, object]]])
 
 _PARTS: Final[Mapping[str, str]] = MappingProxyType(
-    {"areas": "light_rig_area", "blinds": "light_blinds", "cards": "light_rig_card", "dapples": "light_dapples", "lamps": "light_rig_lamp", "rim": "light_rim", "sky": "light_sky"}
-    | dict.fromkeys(("gel", "gels", "tints"), "light_gel")
+    {"areas": "shading_light_rig_area", "blinds": "shading_light_blinds", "cards": "shading_light_rig_card", "dapples": "shading_light_dapples", "lamps": "shading_light_rig_lamp", "rim": "shading_light_rim", "sky": "shading_light_sky"}
+    | dict.fromkeys(("gel", "gels", "tints"), "shading_light_gel")
 )
 """Record a part of a look is a look of."""
 

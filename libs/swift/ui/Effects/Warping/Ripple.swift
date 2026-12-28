@@ -37,8 +37,8 @@ internal import simd
 
     internal func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { waves.compactMap { wave in wave.lifetime(in: frame.bounds.size) } }
 
-    private func records(in frame: EffectFrame) -> [Warp_ripple] {
-        waves.lazy.filter { wave in wave.lifetime(in: frame.bounds.size)?.contains(frame.context.time) == true }.suffix(Int(warp_most_rows)).map { wave in
+    private func records(in frame: EffectFrame) -> [imaging_warp_ripple] {
+        waves.lazy.filter { wave in wave.lifetime(in: frame.bounds.size)?.contains(frame.context.time) == true }.suffix(Int(imaging_warp_most_rows)).map { wave in
             wave.record(at: frame.context.time, over: frame.bounds.size.extent)
         }
     }
@@ -76,13 +76,13 @@ extension Ripple.Wave {
         return startTime.isFinite && far.isFinite && end.isFinite && end > startTime ? startTime..<end : nil
     }
 
-    internal func record(at time: Double, over extent: SIMD2<Float>) -> Warp_ripple {
+    internal func record(at time: Double, over extent: SIMD2<Float>) -> imaging_warp_ripple {
         let side = extent.min()
         let elapsed = time - startTime
         let attenuation = Float(exp(-elapsed * style.damping))
         let crest = Float(style.highlight) * attenuation
         let turn: CGFloat = 2 * .pi / max(1, style.wavelength)
-        return Warp_ripple(
+        return imaging_warp_ripple(
             center: SIMD2(Float(origin.x), Float(origin.y)) / extent, age: Float(elapsed), amplitude: -Float(style.amplitude) * attenuation / side, frequency: Float(turn) * side, speed: speed / side,
             decay: decay * side, light: crest)
     }

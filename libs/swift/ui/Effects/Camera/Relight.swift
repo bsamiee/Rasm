@@ -10,13 +10,13 @@ public import Rendering
 @DefaultedCodable @MemberwiseInit(.public) public struct Relight: ComputeEffect {
     public var depth: FieldPicture
     public var camera: Camera
-    public var lamps: [Relighting_lamp]
+    public var lamps: [imaging_relighting_lamp]
     public var level: SIMD3<Float> = .one
     public var retained: Float = 1
     public var ambient: SIMD3<Float> = .one
     public var sky: SIMD3<Float> = .zero
     public var bounce: Float = 1
-    public var present: Present_light = .init()
+    public var present: imaging_present_light = .init()
     public var discontinuity: Float = 0.01
     public var shadowBias: Float = 0.005
     public var roughness: Float = 0.5
@@ -30,8 +30,8 @@ public import Rendering
 
     public var drivers: EffectDriver { [depth, normals, albedo, light, hidden, open, bounced].compactMap(\.self).drivers }
 
-    private var record: Relighting {
-        Relighting(
+    private var record: imaging_relighting {
+        imaging_relighting(
             view: .init(), level: .init(level), retained: retained, ambient: .init(ambient), bounce: bounce, sky: .init(sky), discontinuity: discontinuity, shadow_bias: shadowBias,
             roughness: roughness, lamps: 0, rays: UInt32(clamping: shadowRays))
     }
@@ -40,7 +40,7 @@ public import Rendering
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let measures: [relighting_role: any MTLTexture] = try graph.textures(
+        let measures: [imaging_relighting_role: any MTLTexture] = try graph.textures(
             of: [.depth: depth.holding(.data), .normals: normals?.holding(.data), .albedo: albedo, .light: light, .hidden: hidden?.holding(.data), .open: open?.holding(.data), .bounced: bounced],
             over: textures, in: frame)
         let view = try camera.view(of: source)

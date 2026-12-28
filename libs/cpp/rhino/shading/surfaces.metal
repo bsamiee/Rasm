@@ -121,7 +121,7 @@ struct Viewport_lighting {
 
     auto light(const uint index, const float3 point) const -> Light {
         const rhino_shading_light at = held->lights[index];
-        const metal_light distant = held->distant;
+        const shading_light distant = held->distant;
         const float3 offset = float3(at.position) - at.placed * point;
         const float distance = metal::length(offset);
         const float3 toward = safe_div(offset, float3(distance));
@@ -129,15 +129,15 @@ struct Viewport_lighting {
         const float spot = float(cosine >= at.edge) * metal::powr(metal::max(cosine, FLT_MIN), at.focus);
         const float fallen = safe_div(1.0F, metal::dot(float3(at.falloff), float3(1.0F, distance, distance * distance)), 1.0F);
         const float reached = spot * metal::mix(1.0F, fallen, at.placed);
-        return {with<&metal_light::center, &metal_light::radiance>(distant, packed_float3(toward), packed_float3(reached * float3(at.color) * float3(distant.radiance)))};
+        return {with<&shading_light::center, &shading_light::radiance>(distant, packed_float3(toward), packed_float3(reached * float3(at.color) * float3(distant.radiance)))};
     }
 
     template <typename Response>
-    auto received(const float3 point, const Mirror_lobe lobe, const Response response, const fluorescence body = {}) const -> Received {
+    auto received(const float3 point, const Mirror_lobe lobe, const Response response, const shading_fluorescence body = {}) const -> Received {
         return fold(Steps<rhino_shading_most_lights>(held->light_count), Received{float3(0.0F), float3(0.0F)}, [&](const uint index, const Received sum) {
             const Light source = light(index, point);
             const Lit lit = source.received(point, lobe, response);
-            const Seen_lamp seen{float3(source.held.radiance), lamp_source{}};
+            const Seen_lamp seen{float3(source.held.radiance), shading_lamp_source{}};
             return Received{sum.radiance + seen.lit(lit.answered, response.metamerism), sum.glow + seen.fluoresced(body, lit.passed)};
         });
     }

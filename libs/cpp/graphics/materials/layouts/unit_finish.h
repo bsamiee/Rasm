@@ -77,7 +77,7 @@ static_assert(sizeof(material_piece_shade) == 36U && sizeof(material_shade_varia
     });
     const float inside = unit_coverage(held.edge).value;
     const auto toned = recolored(held.surface, held.surface.base.rgb * metal::exp(inside * shade.density));
-    return held.with<&Surface_state::surface>(with<&metal_surface_properties::roughness>(toned, metal::saturate(toned.roughness + inside * shade.roughness)));
+    return held.with<&Surface_state::surface>(with<&shading_surface_properties::roughness>(toned, metal::saturate(toned.roughness + inside * shade.roughness)));
 }
 
 #endif

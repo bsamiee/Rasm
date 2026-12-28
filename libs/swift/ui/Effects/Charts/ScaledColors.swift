@@ -41,7 +41,7 @@ public import ShadingLayout
         let knots = colors.knots(in: frame.context)
         let record = unsafe effect_scaled(
             colors: field_response(of: knots, blend: colors.blend), scale: colors.scale, lines: colors.isolines(in: frame.context) ?? chart_isolines(),
-            alignment: metal_packed_float3x2(match.alignment), measure: measure, lane: lane, reach: reach, reserved: 0)
+            alignment: packed_float3x2(match.alignment), measure: measure, lane: lane, reach: reach, reserved: 0)
         return unsafe EffectDraw(
             record, payload: RecordRows(knots), picture: picture, reach: .square(Float(reach + 1) * Float(frame.context.pixelLength)), spread: .zero,
             refusal: colors.scale.transfer == .ranked ? .textureInputs : nil)
@@ -50,7 +50,7 @@ public import ShadingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension metal_packed_float3x2 {
+extension packed_float3x2 {
     fileprivate init(_ transform: CGAffineTransform) {
         self.init(rows: (SIMD2(Float(transform.a), Float(transform.b)), SIMD2(Float(transform.c), Float(transform.d)), SIMD2(Float(transform.tx), Float(transform.ty))))
     }

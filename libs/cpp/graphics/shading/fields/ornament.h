@@ -406,7 +406,7 @@ struct Ornament {
         const float scale = rows.radius > 0.0F ? metal::max(metal::length(drawn.value()), rows.least) / rows.radius : 1.0F;
         const View view{scaled(strap, scale), scale, bearing(metal::clamp(strap.contact, rows.contact.x, rows.contact.y)), pixel(drawn), place.reversed};
         const auto wandered = [&] {
-            const metal_octaves_parameters spectrum{.detail = 8.0F, .roughness = strap.raggedness, .lacunarity = 2.0F};
+            const shading_octaves spectrum{.detail = 8.0F, .roughness = strap.raggedness, .lacunarity = 2.0F};
             return view.strap.wander * fbm(strap.seed, spectrum).repeating(place.period.length, strap.wander_reach)(placed(place.at.value(), pixel(place.at))).value;
         };
         const auto spanned = [&](const int axis) { return open[axis] ? outline_coverage(within[axis] - 0.5F * float(rows.side), float(rows.side)) : Dual<2>(1.0F); };

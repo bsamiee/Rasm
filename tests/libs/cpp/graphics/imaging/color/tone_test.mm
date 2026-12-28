@@ -36,17 +36,17 @@ constexpr float endless = std::numeric_limits<float>::infinity();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto sigmoid = [](Tone_curve_parameters display) static { return Tone_curve_sigmoid_parameters{.tone_curve = display, .exponent = 1.5F, .skew = 1, .shown_gray = 0.18F}; };
+constexpr auto sigmoid = [](imaging_tone_curve display) static { return imaging_tone_curve_sigmoid{.tone_curve = display, .exponent = 1.5F, .skew = 1, .shown_gray = 0.18F}; };
 
-constexpr auto rational = [](Tone_curve_rational_parameters curve, Tone_curve_parameters display, float white) static {
+constexpr auto rational = [](imaging_tone_curve_rational curve, imaging_tone_curve display, float white) static {
     curve.tone_curve = display;
     curve.white = white;
     return curve;
 };
 
-constexpr auto reinhard = [](Tone_curve_parameters display) static { return rational(Tone_curve_rational_parameters_reinhard, display, endless); };
+constexpr auto reinhard = [](imaging_tone_curve display) static { return rational(Tone_curve_rational_parameters_reinhard, display, endless); };
 
-constexpr auto neutral = [](Tone_curve_parameters display) static { return display; };
+constexpr auto neutral = [](imaging_tone_curve display) static { return display; };
 
 }
 
@@ -54,7 +54,7 @@ constexpr auto neutral = [](Tone_curve_parameters display) static { return displ
 
 TEST_CASE("Each curve shows light as its paper or Khronos states", "[gpu][color]") {
     constexpr double white = 11.2;
-    constexpr Tone_curve_parameters paper{.peak = 1, .middle_gray = 0.18F};
+    constexpr imaging_tone_curve paper{.peak = 1, .middle_gray = 0.18F};
     constexpr auto scene = std::to_array<std::array<float, 4>>({{-0.125F, 0, 0.01F, 0.5F}, {0.05F, 0.18F, 0.5F, 0.5F}, {1, 4, 11.2F, 0.5F}, {64, 1, 0.02F, 0.5F}});
     const auto published = [&](std::string function, const auto& settings, auto curve) {
         CAPTURE(function);
@@ -69,16 +69,16 @@ TEST_CASE("Each curve shows light as its paper or Khronos states", "[gpu][color]
     const auto hable = [](double x) static { return (x * (0.15 * x + 0.1 * 0.5) + 0.2 * 0.02) / (x * (0.15 * x + 0.5) + 0.2 * 0.3) - 0.02 / 0.3; };
     published("imaging_tone_curve_rational", reinhard(paper), apart([](double x) static { return x / (1 + x); }));
     published("imaging_tone_curve_rational", rational(Tone_curve_rational_parameters_reinhard, paper, float(white)), apart([](double x) static { return x * (1 + x / (white * white)) / (1 + x); }));
-    published("imaging_tone_curve_rational", tone_curve_hable(paper, 0.15F, 0.5F, 0.1F, 0.2F, 0.02F, 0.3F, float(white)), apart([hable](double x) { return hable(x) / hable(white); }));
+    published("imaging_tone_curve_rational", imaging_tone_curve_hable(paper, 0.15F, 0.5F, 0.1F, 0.2F, 0.02F, 0.3F, float(white)), apart([hable](double x) { return hable(x) / hable(white); }));
     published("imaging_tone_curve_rational", rational(Tone_curve_rational_parameters_aces_fitted, paper, 1), apart([](double x) static {
         const double exposed = 0.6 * x;
         return std::min(exposed * (2.51 * exposed + 0.03) / (exposed * (2.43 * exposed + 0.59) + 0.14), 1.0);
     }));
-    published("imaging_tone_curve_logarithmic", Tone_curve_logarithmic_parameters{.tone_curve = paper, .white = float(white), .bias = 0.85F}, apart([](double x) static {
+    published("imaging_tone_curve_logarithmic", imaging_tone_curve_logarithmic{.tone_curve = paper, .white = float(white), .bias = 0.85F}, apart([](double x) static {
         return std::log1p(x) / std::log10(1 + white) / std::log(2 + 8 * std::pow(x / white, std::log(0.85) / std::log(0.5)));
     }));
     published("imaging_tone_curve_segmented",
-        Tone_curve_segmented_parameters{.tone_curve = paper, .toe = {0.25F, 0.125F}, .shoulder = 0.75F, .end = 4, .top = 1.25F, .gamma = 1, .white = 3},
+        imaging_tone_curve_segmented{.tone_curve = paper, .toe = {0.25F, 0.125F}, .shoulder = 0.75F, .end = 4, .top = 1.25F, .gamma = 1, .white = 3},
         apart([](double x) static {
             const auto level = [](double light) static {
                 return light < 0.25 ? 0.125 * std::pow(light / 0.25, 2) : light < 0.75 ? light - 0.125 : 1.25 - 0.625 * std::pow(std::max(4.0 - light, 0.0) / 3.25, 5.2);
@@ -99,12 +99,12 @@ TEST_CASE("Each curve shows light as its paper or Khronos states", "[gpu][color]
 TEST_CASE("The ACES 2 rendering for 100 nits shows neutral light on its published tone scale, and the inverse returns the scene", "[gpu][color]") {
     constexpr auto scene = std::to_array<std::array<float, 4>>({{0.18F, 0.18F, 0.18F, 1}, {1, 1, 1, 1}, {4, 4, 4, 1}, {0.3F, 0.2F, 0.1F, 1}});
     constexpr std::array published{0.1F, 0.4576F, 0.7872F};
-    const auto rendering = imaging_aces_rendering_for(100, rec709_gamut);
+    const auto rendering = imaging_aces_rendering_for(100, shading_rec709_gamut);
     with_image(scene.size(), 1, [&](const Image& image) {
         const Image atlas{.gpu = image.gpu, .extent = MTLSizeMake(imaging_aces_table_width, imaging_aces_table_rows, 1)};
         const auto tables = image.plane(atlas.pass("imaging_aces_table", {}, {image.uniform(rendering)}), imaging_aces_table_width);
         const auto rendered = [&](std::uint32_t inverted, std::span<const std::array<float, 4>> from) {
-            const Aces_parameters settings{.tables = std::bit_cast<metal_table_texture>(tables.gpuResourceID), .rendering = rendering, .inverted = inverted};
+            const imaging_aces settings{.tables = std::bit_cast<shading_texture_table>(tables.gpuResourceID), .rendering = rendering, .inverted = inverted};
             return image.color_program("imaging_aces", settings, from, {tables});
         };
         const auto display = rendered(0U, scene);
@@ -117,7 +117,7 @@ TEST_CASE("The ACES 2 rendering for 100 nits shows neutral light on its publishe
 }
 
 TEST_CASE("The ACES rendering for a display of 100 nits has the lightness ACES 2 publishes for its white and its middle gray", "[color]") {
-    const auto rendering = imaging_aces_rendering_for(100, rec709_gamut);
+    const auto rendering = imaging_aces_rendering_for(100, shading_rec709_gamut);
     CHECK_THAT(rendering.limit_j, Catch::Matchers::WithinAbs(100, 1e-3));
     CHECK_THAT(rendering.mid_j, Catch::Matchers::WithinAbs(34.0965, 1e-3));
 }
@@ -137,7 +137,7 @@ TEST_CASE("A picture edited in display space returns to the light that shows it,
         const auto returns = [&](const std::string& curve, auto settings) {
             CAPTURE(curve, peak, kept);
             const auto along = [&](std::uint32_t inverted, std::span<const std::array<float, 4>> from) {
-                return image.color_program(curve, settings(Tone_curve_parameters{.preserve_hue = kept, .peak = peak, .middle_gray = 0.18F, .mirrored = 1U, .inverted = inverted}), from);
+                return image.color_program(curve, settings(imaging_tone_curve{.preserve_hue = kept, .peak = peak, .middle_gray = 0.18F, .mirrored = 1U, .inverted = inverted}), from);
             };
             const auto shown = along(0U, scene);
             const auto restored = along(1U, shown);
@@ -146,17 +146,17 @@ TEST_CASE("A picture edited in display space returns to the light that shows it,
         };
         returns("imaging_tone_curve_sigmoid", sigmoid);
         returns(
-            "imaging_tone_curve_sigmoid", [](Tone_curve_parameters display) static { return Tone_curve_sigmoid_parameters{.tone_curve = display, .exponent = 0.9F, .skew = 3, .shown_gray = 0.1F}; });
+            "imaging_tone_curve_sigmoid", [](imaging_tone_curve display) static { return imaging_tone_curve_sigmoid{.tone_curve = display, .exponent = 0.9F, .skew = 3, .shown_gray = 0.1F}; });
         returns("imaging_tone_curve_rational", reinhard);
-        returns("imaging_tone_curve_rational", [](Tone_curve_parameters display) static { return rational(Tone_curve_rational_parameters_reinhard, display, 16); });
-        returns("imaging_tone_curve_rational", [](Tone_curve_parameters display) static { return tone_curve_hable(display, 0.22F, 0.3F, 0.1F, 0.2F, 0.01F, 0.3F, 11.2F); });
-        returns("imaging_tone_curve_logarithmic", [](Tone_curve_parameters display) static { return Tone_curve_logarithmic_parameters{.tone_curve = display, .white = 11.2F, .bias = 0.85F}; });
+        returns("imaging_tone_curve_rational", [](imaging_tone_curve display) static { return rational(Tone_curve_rational_parameters_reinhard, display, 16); });
+        returns("imaging_tone_curve_rational", [](imaging_tone_curve display) static { return imaging_tone_curve_hable(display, 0.22F, 0.3F, 0.1F, 0.2F, 0.01F, 0.3F, 11.2F); });
+        returns("imaging_tone_curve_logarithmic", [](imaging_tone_curve display) static { return imaging_tone_curve_logarithmic{.tone_curve = display, .white = 11.2F, .bias = 0.85F}; });
         returns("imaging_tone_curve_neutral", neutral);
     });
 }
 
 TEST_CASE("A dimmer display without a black of its own rolls off light below zero as the same light above it", "[gpu][color]") {
-    constexpr Eetf_parameters display{.source = 1000, .peak = 400, .knee_offset = 0.5F, .white = 203};
+    constexpr imaging_eetf display{.source = 1000, .peak = 400, .knee_offset = 0.5F, .white = 203};
     const auto shown = transform_row("imaging_eetf", display, std::to_array<std::array<float, 4>>({{0.05F, 0.4F, 3, 1}, {-0.05F, -0.4F, -3, 1}}));
     CHECK_THAT(shown[1] | std::views::take(3), Catch::Matchers::RangeEquals(shown[0] | std::views::take(3) | std::views::transform(std::negate{}), test::Tolerance{1e-6}));
     CHECK(shown[0][0] > 0.04F);

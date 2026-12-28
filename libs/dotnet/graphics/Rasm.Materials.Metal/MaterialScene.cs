@@ -71,11 +71,11 @@ public sealed record Fiber(
     [property: Description("Refractive index")] float Ior) {
     [Description("Lean of the scales, open toward the tip above 0")] public UnitsNet.Angle Tilt { get; init; }
 
-    public static Fiber Hair { get; } = Of(ShadingTypes.metal_fiber_hair);
+    public static Fiber Hair { get; } = Of(ShadingTypes.shading_surface_fiber_hair);
 
-    internal static Fiber Of(metal_fiber fiber) => new(fiber.roughness, fiber.spread, fiber.ior) { Tilt = UnitsNet.Angle.FromRadians(fiber.tilt) };
+    internal static Fiber Of(shading_surface_fiber fiber) => new(fiber.roughness, fiber.spread, fiber.ior) { Tilt = UnitsNet.Angle.FromRadians(fiber.tilt) };
 
-    internal metal_fiber Parameters => new() { roughness = Roughness, spread = Spread, ior = Ior, tilt = (float)Tilt.Radians };
+    internal shading_surface_fiber Parameters => new() { roughness = Roughness, spread = Spread, ior = Ior, tilt = (float)Tilt.Radians };
 }
 
 public closed record SceneForm {

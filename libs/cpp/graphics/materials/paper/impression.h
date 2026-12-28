@@ -8,7 +8,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_impression {
-    Print_ink ink;
+    imaging_ink ink;
     float cover PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Area the ink takes. A picture or stroke prints a figure");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.0001F, "Thickness of one full film, 0 for a blind impression without ink") USUAL(0.0000005F, 0.00002F);
     float load PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Depth of the film laid down, in full films") USUAL(0.2F, 1.5F);
@@ -46,7 +46,7 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(light) material_printed_sheet {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto glowing(const metal_surface_properties printed, const Ink_fluorescence glow, const float share) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto glowing(const shading_surface_properties printed, const imaging_ink_fluorescence glow, const float share) -> shading_surface_properties {
     constexpr uint samples = sizeof(glow.excitation.values) / sizeof(float);
     constexpr float half_height = 2.3548F;
     const auto lit = [&] {
@@ -56,21 +56,21 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(light) material_printed_sheet {
         });
         const float center = safe_div(moments.y, moments.x);
         const float width = half_height * metal::sqrt(metal::max(safe_div(moments.z, moments.x) - center * center, 0.0F));
-        const float3 seen = metal::max(observed(visible_light, lamp_emitter{.spectrum = lamp_spectrum_sampled, .sampled = glow.emission}).color(), 0.0F);
+        const float3 seen = metal::max(observed(shading_visible_light, shading_lamp{.spectrum = shading_lamp_spectrum_sampled, .sampled = glow.emission}).color(), 0.0F);
         const float4 given(safe_div(seen, float3(metal::max3(seen.x, seen.y, seen.z))), glow.efficiency * float(moments.x > 0.0F));
-        return phase_mixed(printed, with<&metal_surface_properties::fluorescence, &metal_surface_properties::fluorescence_band>(printed, given, float2(center, width)), share);
+        return phase_mixed(printed, with<&shading_surface_properties::fluorescence, &shading_surface_properties::fluorescence_band>(printed, given, float2(center, width)), share);
     };
     return share * glow.efficiency * glow.excitation.interval * glow.emission.interval > 0.0F ? lit() : printed;
 }
 
-[[gnu::always_inline]] static inline auto metallized(const metal_surface_properties printed, const Ink_metal leaf, const float share) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto metallized(const shading_surface_properties printed, const imaging_ink_metal leaf, const float share) -> shading_surface_properties {
     const auto flaked = [&] {
         const float3 facing = metal::max(flakes_reflectance(leaf, 1.0F).color(), 0.0F);
         const float3 along = metal::max(flakes_reflectance(leaf, least_binder_cosine).color(), 0.0F);
         const float peak = leaf.titania > 0.0F ? metal::max3(facing.x, facing.y, facing.z) : 1.0F;
         const float3 color = safe_div(facing, float3(peak));
         const float3 edge = metal::mix(color, safe_div(along, float3(peak)), fresnel_schlick(conductor_edge_cosine, 0.0F)) / fresnel_schlick(conductor_edge_cosine, color);
-        const auto flakes = with<&metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(
+        const auto flakes = with<&shading_surface_properties::conductor, &shading_surface_properties::edge, &shading_surface_properties::roughness>(
             printed, float4(color, 1.0F), metal::clamp(edge, 0.0F, 1.1F), leaf.roughness);
         return phase_mixed(printed, flakes, share * leaf.cover * peak);
     };
@@ -93,7 +93,7 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(light) material_printed_sheet {
     const Dual<2> met = (behind == 0U ? reached(held.height, reach) : Dual<2>(1.0F)) * cover;
     const float seen = met.value * kept * float(behind == 0U && thickness * load > 0.0F);
     const Band_spectrum paper = Band_spectrum::reflecting(bare.reflected, held.surface.metamerism);
-    const auto printed = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::metamerism, &metal_surface_properties::fluorescence>(
+    const auto printed = with<&shading_surface_properties::roughness, &shading_surface_properties::anisotropy, &shading_surface_properties::metamerism, &shading_surface_properties::fluorescence>(
         shading::lit_through(held.surface, bare * (1.0F - met.value) + inked * met.value),
         metal::mix(held.surface.roughness, roughness, seen),
         held.surface.anisotropy * (1.0F - seen),
@@ -109,10 +109,10 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(light) material_printed_sheet {
         const float3 bare(paper);
         const float3 crossed = metal::sqrt(metal::saturate(safe_div(color.rgb, bare, float3(1.0F))));
         const float3 clear = metal::min(safe_div(passed.rgb, crossed), 1.0F - bare);
-        return phase_mixed(printed, printed_surface(bare, float4(float3(surface_index_reflect(printed.ior)), mirrored.a), float4(clear, 0.0F)), bared);
+        return phase_mixed(printed, printed_surface(bare, float4(float3(shading_surface_index_reflect(printed.ior)), mirrored.a), float4(clear, 0.0F)), bared);
     };
     const float bared = held.surroundings.bared(ink);
-    const auto sheet = with<&metal_surface_properties::diffuse_roughness, &metal_surface_properties::thickness, &metal_surface_properties::opacity>(
+    const auto sheet = with<&shading_surface_properties::diffuse_roughness, &shading_surface_properties::thickness, &shading_surface_properties::opacity>(
         bared > 0.0F ? rubbed(bared) : printed, diffuse_roughness, caliper, color.a);
     return held.replaced(sheet, 1.0F, held.constituent).with<&Surface_state::pores, &Surface_state::pore_depth>(pores, caliper).raised((height - caliper) * color.a);
 }

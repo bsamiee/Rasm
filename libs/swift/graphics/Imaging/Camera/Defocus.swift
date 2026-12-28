@@ -16,8 +16,8 @@ extension imaging_defocus {
     }
 
     public func plan(
-        size: SIMD2<Int>? = nil, reading: [imaging_defocus_role: Pass.Plan.Resource?], following fields: Data = Data(), halved halvings: Int = 0, from origin: metal_grid_origin = .init(),
-        in whole: metal_grid_origin = .init(), writing: [imaging_defocus_role: Pass.Plan.Resource] = [:], making: Set<imaging_defocus_role> = []
+        size: SIMD2<Int>? = nil, reading: [imaging_defocus_role: Pass.Plan.Resource?], following fields: Data = Data(), halved halvings: Int = 0, from origin: shading_kernel_origin = .init(),
+        in whole: shading_kernel_origin = .init(), writing: [imaging_defocus_role: Pass.Plan.Resource] = [:], making: Set<imaging_defocus_role> = []
     ) -> Pass.Plan {
         Self.plan(size: size, reading: reading, following: fields, writing: writing, making: making) { chain in
             unsafe imaging_defocus_shot(fields: chain, defocus: self, shapes: .init(), halvings: UInt32(clamping: halvings), origin: origin, whole: whole)

@@ -95,9 +95,9 @@ public closed class KernelVolume : KernelResource {
 public readonly record struct KernelHandle {
     internal ulong Place { get; init; }
 
-    public static implicit operator metal_table_texture(KernelHandle bound) => new() { handle = bound.Place };
+    public static implicit operator shading_texture_table(KernelHandle bound) => new() { handle = bound.Place };
 
-    public static implicit operator metal_table_texture_3d(KernelHandle bound) => new() { handle = bound.Place };
+    public static implicit operator shading_texture_volume(KernelHandle bound) => new() { handle = bound.Place };
 }
 
 public sealed record BoundRecord(ReadOnlyMemory<byte> Bytes, Seq<(int Offset, KernelResource Source)> Handles) {
@@ -108,13 +108,13 @@ public sealed record BoundRecord(ReadOnlyMemory<byte> Bytes, Seq<(int Offset, Ke
             object boxed = default(T);
             TypedReference slot = TypedReference.MakeTypedReference(boxed, path);
             ref byte start = ref Unsafe.As<T, byte>(ref Unsafe.Unbox<T>(boxed));
-            return (int)(path[^1].FieldType == typeof(metal_table_texture)
-                ? Unsafe.ByteOffset(ref start, ref Unsafe.As<metal_table_texture, byte>(ref __refvalue(slot, metal_table_texture)))
-                : Unsafe.ByteOffset(ref start, ref Unsafe.As<metal_table_texture_3d, byte>(ref __refvalue(slot, metal_table_texture_3d))));
+            return (int)(path[^1].FieldType == typeof(shading_texture_table)
+                ? Unsafe.ByteOffset(ref start, ref Unsafe.As<shading_texture_table, byte>(ref __refvalue(slot, shading_texture_table)))
+                : Unsafe.ByteOffset(ref start, ref Unsafe.As<shading_texture_volume, byte>(ref __refvalue(slot, shading_texture_volume))));
         }
     }
 
-    private static int HeaderSize => Unsafe.SizeOf<metal_step_header>();
+    private static int HeaderSize => Unsafe.SizeOf<parameter_step>();
 
     private static int Aligned(int size) => checked((size + HeaderSize - 1) / HeaderSize * HeaderSize);
 
@@ -152,7 +152,7 @@ public sealed record BoundRecord(ReadOnlyMemory<byte> Bytes, Seq<(int Offset, Ke
         return new(bytes, stated.Fold((Offset: Aligned(Bytes.Length), Handles), (held, step) => {
             int stride = HeaderSize + Aligned(step.Bytes.Length);
             int body = held.Offset + HeaderSize;
-            MemoryMarshal.Write(bytes.AsSpan(held.Offset), new metal_step_header { stride = (uint)stride });
+            MemoryMarshal.Write(bytes.AsSpan(held.Offset), new parameter_step { stride = (uint)stride });
             step.Bytes.Span.CopyTo(bytes.AsSpan(body));
             return (held.Offset + stride, held.Handles + step.Handles.Map(handle => (Offset: body + handle.Offset, handle.Source)));
         }).Handles.Strict());
@@ -174,7 +174,7 @@ public sealed record BoundRecord(ReadOnlyMemory<byte> Bytes, Seq<(int Offset, Ke
 
     private static Seq<(Seq<FieldInfo> Path, int Shift)> Within(Type type)
         => type switch {
-            _ when type == typeof(metal_table_texture) || type == typeof(metal_table_texture_3d) => [([], 0)], { IsPrimitive: true } or { IsEnum: true } => [],
+            _ when type == typeof(shading_texture_table) || type == typeof(shading_texture_volume) => [([], 0)], { IsPrimitive: true } or { IsEnum: true } => [],
             _ when type.GetCustomAttribute<InlineArrayAttribute>() is { Length: var length }
                 && type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) is [var element] =>
                 from slot in Within(element.FieldType)

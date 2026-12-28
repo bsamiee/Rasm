@@ -22,14 +22,14 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { sort_view_run = 1U << 10U, sort_walk_taps = 1U << 8U, sort_heading_cell = 4U, sort_constant_path = 0U };
+enum { imaging_sort_view_run = 1U << 10U, imaging_sort_walk_taps = 1U << 8U, imaging_sort_heading_cell = 4U, imaging_sort_constant_path = 0U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct SUBJECT(pattern) Spans_parameters {
+typedef struct SUBJECT(pattern) imaging_spans {
     imaging_measure measure MEANING("What bounds each run and orders its pixels, taken from linear light");
     shading_color_encoding encoding MEANING("Form of the stored picture");
-    Light_weights light;
+    imaging_light_weights light;
     uint32_t stops MEANING("1 to measure in stops");
     float low PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Least value a run holds. Above high, runs pass through the seam of the hue circle") USUAL(0.0F, 1.0F);
     float high PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Greatest value a run holds") USUAL(0.0F, 1.0F);
@@ -44,8 +44,8 @@ typedef struct SUBJECT(pattern) Spans_parameters {
         __FLT_MAX__,
         "Heading of the lines, 0 to the right and a quarter turn down. A line steps aside by whole pixels, so each pixel lies on one line and keeps its color") USUAL(-6.2831853F, 6.2831853F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its way each pixel goes");
-    metal_seed_parameters seed;
-} Spans_parameters;
+    shading_random_seed seed;
+} imaging_spans;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_sort_path : uint32_t {
     imaging_sort_path_lines MEANING("The table of sorted lines says where each pixel comes from"),
@@ -54,7 +54,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_sort_path : uin
 } imaging_sort_path;
 
 typedef struct imaging_sort_frame {
-    metal_grid_origin origin MEANING("First pixel of the picture in the whole one, from whose corner lines and runs count");
+    shading_kernel_origin origin MEANING("First pixel of the picture in the whole one, from whose corner lines and runs count");
     uint32_t width MEANING("Width and height of the picture");
     uint32_t height;
     uint32_t upright MEANING("1 where the lines run up or down. The rows of their table are then as long as the picture is high");
@@ -64,7 +64,7 @@ typedef struct imaging_sort_frame {
     float interval MEANING("Seconds since the frame they come from");
 } imaging_sort_frame;
 
-static_assert(sizeof(Spans_parameters) == 72U && alignof(Spans_parameters) == 4U && __builtin_offsetof(Spans_parameters, low) == 24U && __builtin_offsetof(Spans_parameters, seed) == 60U);
+static_assert(sizeof(imaging_spans) == 72U && alignof(imaging_spans) == 4U && __builtin_offsetof(imaging_spans, low) == 24U && __builtin_offsetof(imaging_spans, seed) == 60U);
 static_assert(sizeof(imaging_sort_frame) == 36U && alignof(imaging_sort_frame) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -83,22 +83,22 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_sort_role : uin
 } imaging_sort_role;
 
 typedef struct SUBJECT(pattern) imaging_sort {
-    Spans_parameters spans;
-    const motion_field* _Nullable motion MEANING("What the picture of motion holds. Null for straight lines");
+    imaging_spans spans;
+    const shading_motion_field* _Nullable motion MEANING("What the picture of motion holds. Null for straight lines");
     float hold PARAMETER(
         parameter_unit_second, 0.0F, INFINITY, "Time over which runs give way to those of a new picture, through a cut as well. They move with the motion meanwhile. 0 takes each picture as it is")
         USUAL(0.0F, 2.0F);
     float interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time since the frame before");
-    metal_grid_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it. A run without a length can cross the whole picture, so its lines want all of it");
+    shading_kernel_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it. A run without a length can cross the whole picture, so its lines want all of it");
 } imaging_sort;
 
 [[gnu::nothrow]] MEANING("Passes that sort the pixels of a picture in runs along lines or along a field") size_t imaging_sort_plan(
     const imaging_sort* _Nonnull sort, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 MEANING("Farthest a pixel can take its color from, right and down in pixels. Past any picture along a line without a length after which its runs end") static inline packed_float2 imaging_sort_reach(
-    const Spans_parameters spans, const uint32_t follows) {
+    const imaging_spans spans, const uint32_t follows) {
     const float length = STATIC_CAST(float, spans.length);
-    const float walk = 0.5F * (spans.length > 0U ? length : STATIC_CAST(float, sort_walk_taps));
+    const float walk = 0.5F * (spans.length > 0U ? length : STATIC_CAST(float, imaging_sort_walk_taps));
     const float run = spans.length > 0U ? length + 2.0F * __builtin_ceilf(0.5F * length * spans.raggedness) : __FLT_MAX__;
     const float across = __builtin_fabsf(__builtin_cosf(spans.angle));
     const float down = __builtin_fabsf(__builtin_sinf(spans.angle));
@@ -125,7 +125,7 @@ template <typename Key>
     constexpr uint digit_bits = 4U;
     constexpr uint key_bits = CHAR_BIT * sizeof(uint);
     const auto each_key = [&](const auto start, const auto step, const auto... continuing) __attribute__((always_inline)) {
-        return fold(Steps<sort_view_run>(count), start, [&](const uint at, const auto held) { return step(at, key(first + int(at)), held); }, continuing...);
+        return fold(Steps<imaging_sort_view_run>(count), start, [&](const uint at, const auto held) { return step(at, key(first + int(at)), held); }, continuing...);
     };
     const uint2 range = each_key(uint2(own), [](const uint, const uint value, const uint2 held) { return uint2(metal::min(held.x, value), metal::max(held.y, value)); });
     const uint difference = range.x ^ range.y;
@@ -167,7 +167,7 @@ struct Lines {
 
     auto aside(const int along) const -> int { return int(metal::floor(metal::fma(slope, float(along + first.x), 0.5F))) - first.y; }
 
-    auto wrapped(const int across) const -> int { return wrapped_index(metal_wrap_mode_code_periodic, across, breadth); }
+    auto wrapped(const int across) const -> int { return wrapped_index(shading_texture_wrap_periodic, across, breadth); }
 
     auto pixel(const int2 at) const -> int2 {
         const int2 placed(at.x, wrapped(at.y + aside(at.x)));
@@ -183,11 +183,11 @@ struct Lines {
 };
 
 struct Spans {
-    Spans_parameters record;
+    imaging_spans record;
     uint field;
     bool descending;
 
-    static auto of(const Spans_parameters record, const bool reversed) -> Spans { return {record, seeded(record.seed), (record.descending != 0U) != reversed}; }
+    static auto of(const imaging_spans record, const bool reversed) -> Spans { return {record, seeded(record.seed), (record.descending != 0U) != reversed}; }
 
     // --- [LEVELS]
 
@@ -210,7 +210,7 @@ struct Spans {
 
     auto key(const float2 level) const -> float4 {
         const bool later = wrapped() && (level.x > seam()) == descending;
-        return level.y > 0.5F ? float4(descending ? -level.x : level.x, float(span_place_member), float(later), 0.0F) : float4(0.0F);
+        return level.y > 0.5F ? float4(descending ? -level.x : level.x, float(imaging_span_place_member), float(later), 0.0F) : float4(0.0F);
     }
 
     auto order(const float level, const bool held) const -> uint {
@@ -248,7 +248,7 @@ struct Spans {
         const auto walked = [&](const int stop, const int step) {
             const int next = at.x + step;
             return fold(
-                       Steps<sort_view_run>(uint(metal::abs(stop - next))), next, [=](const uint, const int held) { return held + step; }, [&](const int held) { return ordered(held) != absent; })
+                       Steps<imaging_sort_view_run>(uint(metal::abs(stop - next))), next, [=](const uint, const int held) { return held + step; }, [&](const int held) { return ordered(held) != absent; })
                    - step;
         };
         const auto sorted = [&] {
@@ -262,7 +262,7 @@ struct Spans {
             };
             return count <= 1U ? at.x : count <= cached_keys ? cached() : chosen(ordered);
         };
-        return own != absent && at.x >= first && at.x < last && last - first <= int(sort_view_run) ? sorted() : at.x;
+        return own != absent && at.x >= first && at.x < last && last - first <= int(imaging_sort_view_run) ? sorted() : at.x;
     }
 
     template <typename Order, typename Heading>
@@ -274,7 +274,7 @@ struct Spans {
             bool open;
         };
 
-        constexpr uint middle = uint(sort_walk_taps) / 2U;
+        constexpr uint middle = uint(imaging_sort_walk_taps) / 2U;
         constexpr float side = float(middle);
         const float reach = record.length > 0U ? 0.5F * float(record.length) : side;
         const float stride = metal::max(reach / side, 1.0F);
@@ -288,7 +288,7 @@ struct Spans {
             const float2 way = midway(at, stride, headed);
             return metal::float2x2(at + stride * way, way);
         };
-        metal::array<uint, sort_walk_taps> orders;
+        metal::array<uint, imaging_sort_walk_taps> orders;
         const uint own = ordered(center);
         orders[middle] = own;
         const float2 start = safe_normalize(heading(center).offset);

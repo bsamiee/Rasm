@@ -127,7 +127,7 @@ extension chart_lattice {
     }
 
     func hit(in cell: SIMD2<UInt32>, rows count: Int, value: Double?, on frame: ChartFrame) -> ChartHit {
-        func interval(_ scale: value_scale, of place: Double, in count: UInt32, from origin: Double) -> ClosedRange<Double> {
+        func interval(_ scale: shading_value_scale, of place: Double, in count: UInt32, from origin: Double) -> ClosedRange<Double> {
             let (one, other) = (Double(scale.value(at: Float(place / Double(count)))) + origin, Double(scale.value(at: Float((place + 1) / Double(count)))) + origin)
             return min(one, other)...max(one, other)
         }

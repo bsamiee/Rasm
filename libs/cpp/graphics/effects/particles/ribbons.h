@@ -36,7 +36,7 @@ typedef struct effect_ribbon_flight {
 } effect_ribbon_flight;
 
 typedef struct effect_ribbon_look {
-    value_scale speeds MEANING("Scale of the speeds, whose shares the colors stand at");
+    shading_value_scale speeds MEANING("Scale of the speeds, whose shares the colors stand at");
     field_blend blend MEANING("How those colors run into each other");
     uint32_t knots MEANING("Colors by speed, in a buffer of their own, which those from root to tip then tint. 0 for these alone");
     packed_float4 root MEANING("Straight color where a ribbon grows");

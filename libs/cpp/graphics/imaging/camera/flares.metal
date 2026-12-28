@@ -45,7 +45,7 @@ inline auto clear_of(const metal::texture2d<float, metal::access::read> depth, c
 // --- [TRACE]
 
 struct Reflection_path {
-    constant Lens_prescription& lens;
+    constant imaging_lens_prescription& lens;
     Wavelengths at;
     uint near;
     uint far;
@@ -85,17 +85,17 @@ struct Reflection_path {
     }
 };
 
-inline auto reflection_light() -> Spectral_sample { return with<&metal_spectral_quadrature::count>(metal_spectral_quadrature(visible_light), 4U)(0U); }
+inline auto reflection_light() -> Spectral_sample { return with<&shading_spectrum_samples::count>(shading_spectrum_samples(shading_visible_light), 4U)(0U); }
 
-[[gnu::always_inline]] inline auto traced_row(constant Lens_prescription& lens, const uint index) -> Row {
+[[gnu::always_inline]] inline auto traced_row(constant imaging_lens_prescription& lens, const uint index) -> Row {
     constexpr float small = 0x1p-7F;
     const Wavelengths at = reflection_light().at;
     const uint far = uint(metal::rint(metal::sqrt(float(2U * index + 2U))));
     const uint near = index - far * (far - 1U) / 2U;
-    const uint count = metal::min(lens.count, uint(lens_face_limit));
+    const uint count = metal::min(lens.count, uint(imaging_lens_face_limit));
     const Reflection_path path{lens, at, near, far};
     const Reflection_path through{lens, at, count, count};
-    const Steps<3U * uint(lens_face_limit)> steps(far < count ? count + 2U * (far - near) : 0U);
+    const Steps<3U * uint(imaging_lens_face_limit)> steps(far < count ? count + 2U * (far - near) : 0U);
     const float extent = lens.faces[0].extent;
 
     struct Crossed {
@@ -111,14 +111,14 @@ inline auto reflection_light() -> Spectral_sample { return with<&metal_spectral_
         const bool stop = lens.faces[step].blades != 0U;
         return Crossed{through.bent(through(step), held.ray), held.stop, held.rim, stop ? held.ray[0] / (small * extent) : held.light, held.clipped};
     };
-    const float4 opening = fold(Steps<uint(lens_face_limit)>(count), Crossed{paraxial, metal::float2x4(0.0F), metal::float2x4(0.0F), 0.0F, 0.0F}, opened).light;
+    const float4 opening = fold(Steps<uint(imaging_lens_face_limit)>(count), Crossed{paraxial, metal::float2x4(0.0F), metal::float2x4(0.0F), 0.0F, 0.0F}, opened).light;
     const auto most = [](const float4 values) {
         const float2 pair = metal::max(metal::abs(values.xy), metal::abs(values.zw));
         return metal::max(pair.x, pair.y);
     };
     const auto crossed = [&](const uint number, const Crossed held) __attribute__((always_inline)) {
         const Reflection_step step = path(number);
-        const Lens_face face = lens.faces[step.index];
+        const imaging_lens_face face = lens.faces[step.index];
         const metal::float2x4 here(held.ray[0] / small, held.ray[1] / small);
         const auto tighter = [&](const metal::float2x4 clip, const float4 edge) {
             const metal::float2x4 share = scaled(safe_div(float4(1.0F), edge), here);
@@ -179,7 +179,7 @@ struct Ghost {
     float4 size;
     float4 shift;
 
-    [[gnu::always_inline]] static auto of(const metal_table_texture table, const uint index, const metal::float2x4 angle, const float least) -> Ghost {
+    [[gnu::always_inline]] static auto of(const shading_texture_table table, const uint index, const metal::float2x4 angle, const float least) -> Ghost {
         const Row row{collected<uint(Row::count)>([&](const uint lane) { return table.read(uint2(lane, index)); })};
         const float4 squared = dotted(angle, angle);
         const float4 size = row.lanes[Row::height] + row.lanes[Row::growth] * squared;
@@ -208,8 +208,8 @@ struct Lens_reflections {
     static constexpr constant uint word_bits = uint(sizeof(uint) * CHAR_BIT);
     static constexpr constant uint words = (uint(imaging_reflection_limit) + word_bits - 1U) / word_bits;
 
-    metal_iris_parameters iris;
-    metal_table_texture table;
+    imaging_iris iris;
+    shading_texture_table table;
     metal::float2x4 angle;
     float2 axis;
     float pixel;
@@ -217,7 +217,7 @@ struct Lens_reflections {
     float spread;
     float entrance;
 
-    static auto of(const thread Lens& lens, const metal_table_texture table, const float2 source, const float radius, const float2 extent) -> Lens_reflections {
+    static auto of(const thread imaging_lens& lens, const shading_texture_table table, const float2 source, const float radius, const float2 extent) -> Lens_reflections {
         const float pixel = lens.focus.sensor_height / extent.y;
         const float2 axis = lens.axis(extent);
         const float2 angle = pixel * (source - axis) / lens.focus.focal_length;
@@ -306,7 +306,7 @@ struct Lens_reflections {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void imaging_lens_reflections(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Lens_prescription& glass [[buffer(0)]]) {
+[[kernel]] void imaging_lens_reflections(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant imaging_lens_prescription& glass [[buffer(0)]]) {
     const uint2 position = grid_position();
     const Row row = traced_row(glass, position.y);
     each(Steps<uint(Row::count)>(), [&](const uint lane) { output.write(row.lanes[lane], uint2(lane, position.y)); });
@@ -343,7 +343,7 @@ struct Lens_reflections {
 [[kernel]] void imaging_flare_draw(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> before [[texture(1)]],
     metal::texture2d<float, metal::access::read> measured [[texture(2)]],
-    metal_table_texture table [[texture(3)]],
+    shading_texture_table table [[texture(3)]],
     metal::texture2d<float, metal::access::sample> opening [[texture(4)]],
     constant imaging_flare& parameters [[buffer(0)]],
     constant imaging_lamp* lamps [[buffer(1)]],

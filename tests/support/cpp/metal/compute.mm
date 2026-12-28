@@ -275,8 +275,8 @@ auto Compute_harness::texture(MTLSize extent, MTLPixelFormat format, MTLTextureU
     @autoreleasepool {
         const auto slices = layout.slices.value_or(1U);
         const auto planes = layout.volume ? extent.depth : slices;
-        const auto block = pixel_format_layout(format, MTLBlitOptionNone).block;
-        const auto source = pixel_transfer_footprint(block, MTLSizeMake(extent.width, extent.height, planes), 0U, {.packing = pixel_plane_packing_tight});
+        const auto block = imaging_pixel_format_layout(format, MTLBlitOptionNone).block;
+        const auto source = imaging_pixel_transfer_footprint(block, MTLSizeMake(extent.width, extent.height, planes), 0U, {.packing = imaging_pixel_plane_packing_tight});
         MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:extent.width height:extent.height mipmapped:NO];
         descriptor.textureType = layout.volume ? MTLTextureType3D : layout.slices ? MTLTextureType2DArray : MTLTextureType2D;
         descriptor.depth = extent.depth;
@@ -577,8 +577,8 @@ auto Compute_harness::run(std::span<const Step> steps) const -> std::expected<vo
                 return require(nonempty(dispatch.threadgroups.value_or(dispatch.grid)), Compute_failure::grid, std::format("{} runs on an empty grid", dispatch.entry))
                     .and_then([&] { return cached(held.pipelines, program_of(dispatch), held.library, held.compiler).transform_error(named(dispatch.entry)); })
                     .and_then([&](id<MTLComputePipelineState> _Nonnull pipeline) {
-                        const bool placed = std::ranges::contains(dispatch.buffers, NSUInteger{grid_origin_slot}, &Buffer_binding::index);
-                        dispatch.buffers.insert(dispatch.buffers.end(), placed ? 0U : 1U, Buffer_binding{.index = grid_origin_slot, .buffer = held.origin});
+                        const bool placed = std::ranges::contains(dispatch.buffers, NSUInteger{shading_grid_origin_slot}, &Buffer_binding::index);
+                        dispatch.buffers.insert(dispatch.buffers.end(), placed ? 0U : 1U, Buffer_binding{.index = shading_grid_origin_slot, .buffer = held.origin});
                         return filled(pipeline.reflection.bindings, dispatch.buffers, dispatch.textures, dispatch.entry)
                             .and_then([&] { return resolve_group(dispatch, pipeline); })
                             .transform([&](MTLSize group) -> Command { return Kernel{.pipeline = pipeline, .group = group, .dispatch = std::move(dispatch)}; });
@@ -620,8 +620,8 @@ auto Compute_harness::texture_readback(id<MTLTexture> _Nullable texture, MTLRegi
     const auto type = texture.textureType;
     const bool subresource = level < texture.mipmapLevelCount && (slice ? type == MTLTextureType2DArray && *slice < texture.arrayLength : type == MTLTextureType2D || type == MTLTextureType3D);
     return require(readable && subresource, Compute_failure::readback, "Expected a CPU-readable mip or slice on the harness device").and_then([&] -> std::expected<Texture_readback, Compute_error> {
-        const auto layout = pixel_format_layout(texture.pixelFormat, MTLBlitOptionNone);
-        const auto transfer = pixel_transfer_footprint(layout.block, region.size, 0U, {.packing = pixel_plane_packing_tight});
+        const auto layout = imaging_pixel_format_layout(texture.pixelFormat, MTLBlitOptionNone);
+        const auto transfer = imaging_pixel_transfer_footprint(layout.block, region.size, 0U, {.packing = imaging_pixel_plane_packing_tight});
         const auto fits = [level](NSUInteger origin, NSUInteger size, NSUInteger full, size_t block) {
             const auto limit = std::max(1UL, full >> level);
             return origin <= limit && size <= limit - origin && origin % block == 0U && (size % block == 0U || size == limit - origin);

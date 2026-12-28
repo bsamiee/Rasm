@@ -48,8 +48,8 @@ typedef struct effect_layer_group {
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the group in the result");
     uint32_t body MEANING("Bytes from the first body to that of the group, whose rows follow it");
     uint32_t first_color MEANING("First of its colors");
-    metal_wrap_mode_code across MEANING("What its body shows to the left and right of its picture");
-    metal_wrap_mode_code down MEANING("The same above and below it");
+    shading_texture_wrap across MEANING("What its body shows to the left and right of its picture");
+    shading_texture_wrap down MEANING("The same above and below it");
     uint32_t reserved;
 } effect_layer_group;
 
@@ -65,11 +65,11 @@ typedef struct effect_layer {
     const effect_layer_region* _Nullable regions;
     const effect_layer_style* _Nullable styles;
     const effect_layer_line* _Nullable lines;
-    const metal_light* _Nullable lamps;
+    const shading_light* _Nullable lamps;
     const field_knot* _Nullable knots MEANING("Knots of the curves of all styles in one list");
     const effect_layer_side* _Nullable sides MEANING("Sides of the drawn outlines of all regions in one list");
     const simd_half4* _Nullable colors MEANING("Colors the regions and lines name by their place, premultiplied and encoded as the layer is");
-    const metal_surface_tile* _Nullable tile MEANING("Cells of a material that varies, with their lanes behind the record. Null for an even one");
+    const shading_surface_tile* _Nullable tile MEANING("Cells of a material that varies, with their lanes behind the record. Null for an even one");
     uint32_t knot_count;
     uint32_t side_count;
     uint32_t color_count;
@@ -97,9 +97,9 @@ typedef struct effect_layer_drawing {
     float pixel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across a pixel of the layer") USUAL(0.25F, 1.0F);
     shading_color_encoding encoding MEANING("Form of the colors of the layer and of the result");
     uint32_t reads PARAMETER(parameter_unit_one, 1U, effect_most_reads, "Most reads of the layer a pixel takes to soften it") USUAL(8U, 64U);
-    metal_wrap_mode_code across MEANING("What the body shows to the left and right of its picture, which ends where the layer does, or the texture where that ends first. A margin is room for the "
+    shading_texture_wrap across MEANING("What the body shows to the left and right of its picture, which ends where the layer does, or the texture where that ends first. A margin is room for the "
                                         "styles and no part of the picture");
-    metal_wrap_mode_code down MEANING("The same above and below it");
+    shading_texture_wrap down MEANING("The same above and below it");
 } effect_layer_drawing;
 
 // --- [SHEETS]
@@ -110,8 +110,8 @@ typedef struct effect_layer_placed {
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the group in the result");
     uint32_t picture PARAMETER(parameter_unit_one, 0U, effect_layer_most_pictures, "Picture of the caller that fills the rectangle, counted from 1. 0 for none");
     uint32_t beside PARAMETER(parameter_unit_one, 0U, effect_layer_most_pictures, "Picture of the caller that holds the distances or heights, counted from 1. 0 for none");
-    metal_wrap_mode_code across MEANING("What the body shows to the left and right of its picture, which ends at the sides of the rectangle");
-    metal_wrap_mode_code down MEANING("The same above and below it");
+    shading_texture_wrap across MEANING("What the body shows to the left and right of its picture, which ends at the sides of the rectangle");
+    shading_texture_wrap down MEANING("The same above and below it");
 } effect_layer_placed;
 
 typedef enum __attribute__((enum_extensibility(open))) effect_layer_sheet_role : uint32_t {

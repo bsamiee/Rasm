@@ -76,39 +76,39 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_print_role : ui
                                     "and holds them. Where slack and interval are above 0 the plan keeps them from frame to frame")
 } imaging_print_role;
 
-typedef struct Print_head {
-    Print_raster marks;
+typedef struct imaging_print_head {
+    imaging_print_raster marks;
     imaging_error_diffusion errors MEANING("How the head passes the error of one dot on to those after it");
     uint32_t sizes PARAMETER(parameter_unit_one, 1U, 15U, "Sizes of dot the head lays down");
-} Print_head;
+} imaging_print_head;
 
-ROWS(Print_plate);
+ROWS(imaging_print_plate);
 
-typedef struct Print_proof {
-    Print_process process MEANING("The plan takes the count from the plates, the size of the whole sheet where size is 0, and the scale from the width of the picture asked for where texel_size is 0");
-    Print_plate_rows plates MEANING("Plates in print order, first ink lowest");
+typedef struct imaging_print_proof {
+    imaging_print_process process MEANING("The plan takes the count from the plates, the size of the whole sheet where size is 0, and the scale from the width of the picture asked for where texel_size is 0");
+    imaging_print_plate_rows plates MEANING("Plates in print order, first ink lowest");
     uint32_t impression SUPPLIED("Sheets of the run printed before this one. Each sheet has fibers, register and faults of the press of its own, and finds the plates worn by the ones before");
     uint32_t columns SUPPLIED("Pixels of the picture and its separations, over the whole printed size");
     uint32_t rows SUPPLIED("Rows of them");
     uint32_t exposed_rows SUPPLIED("Rows of dots in one image of the setter, 0 for all from its first row on");
-    Print_head head MEANING("Print head that sets fixed marks in place of the screens. Plates print where its resolution is 0");
-    const Plate_setter* _Nullable setter MEANING("Setter whose dots the plates are exposed at, read where they are asked for");
-    Viewing_lamp lamp MEANING("Lamp its colors are matched in");
-    Sheet_light light MEANING("Lamp the finished sheet hangs in");
-    Whole_sheet sheet;
+    imaging_print_head head MEANING("Print head that sets fixed marks in place of the screens. Plates print where its resolution is 0");
+    const imaging_plate_setter* _Nullable setter MEANING("Setter whose dots the plates are exposed at, read where they are asked for");
+    shading_viewing_lamp lamp MEANING("Lamp its colors are matched in");
+    imaging_sheet_light light MEANING("Lamp the finished sheet hangs in");
+    imaging_whole_sheet sheet;
     float slack PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its distance a row of a screen can stray as it moves with the picture before it is laid again. 0 lays every frame from nothing")
         USUAL(0.3F, 0.6F);
     float interval SUPPLIED("Seconds since the frame before");
-    motion_field motion SUPPLIED("What the picture of motion holds");
-} Print_proof;
+    shading_motion_field motion SUPPLIED("What the picture of motion holds");
+} imaging_print_proof;
 
-static_assert(imaging_print_role_rows + 2U * screen_tile_fields <= 64U);
+static_assert(imaging_print_role_rows + 2U * imaging_screen_tile_fields <= 64U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] MEANING("Passes that print a picture. It stops at separations, plates, impressions, relief or any plane of the sheet where the caller asks for it, and goes on from any the caller "
                          "holds. The bare sheet with its places and stains needs no plates") size_t
-imaging_print_plan(const Print_proof* proof, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+imaging_print_plan(const imaging_print_proof* proof, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

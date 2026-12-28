@@ -52,7 +52,7 @@ public struct SurfaceLumaSensor: Sendable {
     }
 
     @concurrent public func polarity(
-        of texture: any MTLTexture, pixels: metal_pixel_encoding = .init(space: .extendedLinearSRGB), sampling: Sampling = .bounded, hysteresis: LumaHysteresis = LumaHysteresis()
+        of texture: any MTLTexture, pixels: shading_color_pixel = .init(space: .extendedLinearSRGB), sampling: Sampling = .bounded, hysteresis: LumaHysteresis = LumaHysteresis()
     ) async throws(RenderingError) -> ColorScheme? { try await measureLuminance(of: texture, pixels: pixels, sampling: sampling).map(hysteresis.resolved(for:)) }
 
     @concurrent public static func polarity(of image: CGImage, longestSide: Int? = 256, hysteresis: LumaHysteresis = LumaHysteresis()) async throws(RenderingError) -> ColorScheme? {
@@ -60,7 +60,7 @@ public struct SurfaceLumaSensor: Sendable {
     }
 
     @concurrent public func measureLuminance(
-        of texture: any MTLTexture, pixels: metal_pixel_encoding = .init(space: .extendedLinearSRGB), sampling: Sampling = .bounded
+        of texture: any MTLTexture, pixels: shading_color_pixel = .init(space: .extendedLinearSRGB), sampling: Sampling = .bounded
     ) async throws(RenderingError) -> Double? {
         switch texture.textureType {
         case _ where texture.device !== renderer.device: throw .unmet(.sameDevice)
@@ -99,13 +99,13 @@ public struct SurfaceLumaSensor: Sendable {
         }
     }
 
-    private func reduce(_ texture: any MTLTexture, pixels: metal_pixel_encoding, sampling: Sampling) async throws(RenderingError) -> Double? {
+    private func reduce(_ texture: any MTLTexture, pixels: shading_color_pixel, sampling: Sampling) async throws(RenderingError) -> Double? {
         let grid = try sampling == .bounded ? CGSize(width: texture.width, height: texture.height).fittedPixels(longestSide: maxAnalysisDimension) : (width: texture.width, height: texture.height)
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: grid.width, height: grid.height, mipmapped: false)
         (descriptor.storageMode, descriptor.usage) = (.private, [.shaderRead, .renderTarget])
         let light = try renderer.device.texture(descriptor)
         _ = try await renderer.run(ImagePresentation(blend: .disabled).passes(texture, into: light, color: .init(from: pixels, to: .init(space: .extendedLinearSRGB))))
-        var levels = Imaging_measured(.levels)
+        var levels = imaging_measured(.levels)
         levels.coverage = 1
         let reading = try await PictureMeasurement(rows: [levels]).answers(of: light, using: renderer).readings.first
         return reading.flatMap { reading in reading.weight > 0 ? Double(max(reading.mean.x, 0)) : nil }

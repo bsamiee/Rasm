@@ -83,7 +83,7 @@ internal struct Swirl: Codable, FieldDesign {
 
     private func field(_ reading: Reading, of touch: Touch) -> Field {
         let start = touch.place - touch.velocity * Float(max(0, span))
-        let path = metal_field_instruction_parameters(operation: .capsule, frame: .identity, first: SIMD4(lowHalf: start, highHalf: touch.place), second: .zero)
+        let path = field_instruction(operation: .capsule, frame: .identity, first: SIMD4(lowHalf: start, highHalf: touch.place), second: .zero)
         let away = Field.shape([field_figure(shape: path, carried: 0)], at: field_placement(basis: .side, origin: .init(), turn: .init()))
         let near = Following(away, at: .steps(from: 0, to: Float(max(radius, 0))) { share in touch.share * (1 - share.eased) }).answered
         return switch reading {

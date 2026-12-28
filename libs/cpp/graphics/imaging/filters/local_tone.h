@@ -18,20 +18,20 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { local_tone_references = 64U, local_tone_levels = 14U, local_tone_direct_level = 3U, tone_curve_bins = 256U, airlight_side = 32U };
+enum : uint32_t { imaging_local_tone_references = 64U, imaging_local_tone_levels = 14U, imaging_local_tone_direct_level = 3U, imaging_tone_curve_bins = 256U, imaging_airlight_side = 32U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Tone_equalization {
+typedef struct imaging_tone_equalization {
     float darkest PARAMETER(parameter_unit_stop, -__FLT_MAX__, __FLT_MAX__, "Stops from the pivot where the histogram starts") USUAL(-10.0F, -4.0F);
     float range PARAMETER(parameter_unit_stop, 0x1p-126F, __FLT_MAX__, "Stops the histogram spans") USUAL(8.0F, 16.0F);
     float limit PARAMETER(parameter_unit_one, 1.0F, __FLT_MAX__, "Greatest gain in contrast") USUAL(1.0F, 8.0F);
     float amount PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Share of the equalized level taken, where 0 leaves the picture alone") USUAL(0.0F, 1.0F);
     uint32_t columns PARAMETER(parameter_unit_one, 1, 64, "Areas across, each with a curve of its own") USUAL(4, 16);
     uint32_t rows PARAMETER(parameter_unit_one, 1, 64, "Areas down") USUAL(4, 16);
-} Tone_equalization;
+} imaging_tone_equalization;
 
-typedef struct Haze {
+typedef struct imaging_haze {
     packed_float3 air MEANING("Light of the air, where none is measured");
     float strength PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Share of the haze removed, where negative values add haze") USUAL(0.0F, 1.0F);
     float minimum_transmission PARAMETER(parameter_unit_one, 0x1p-126F, 1.0F, "Least share of a surface's light that counts as seen, which holds noise back") USUAL(0.05F, 0.3F);
@@ -41,10 +41,10 @@ typedef struct Haze {
     float selectivity MEANING("How strongly the brightest, clearest air sets the color");
     float smoothness MEANING("Stops of texture at which a cell counts as a surface and not as air");
     float clipping MEANING("Light at which a channel stops recording");
-} Haze;
+} imaging_haze;
 
-typedef struct Local_tone {
-    Light_weights light;
+typedef struct imaging_local_tone {
+    imaging_light_weights light;
     float pivot PARAMETER(parameter_unit_stop, -__FLT_MAX__, __FLT_MAX__, "Middle gray as the logarithm of light, where shadows end and highlights start") USUAL(-4.0F, 0.0F);
     packed_float2 contrast PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Contrast of areas, where 1 leaves it alone") LANES("shadows", "highlights") USUAL(0.0F, 2.0F);
     packed_float2 lift PARAMETER(parameter_unit_stop, -__FLT_MAX__, __FLT_MAX__, "Stops added") LANES("shadows", "highlights") USUAL(-4.0F, 4.0F);
@@ -54,81 +54,81 @@ typedef struct Local_tone {
     float noise PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Contrast of grain at the pivot in stops, which gets no gain") USUAL(0.0F, 0.1F);
     float darkest MEANING("Stops from the pivot to the darkest light told apart. What is darker is treated as this");
     float brightest MEANING("Stops from the pivot to the brightest light told apart");
-    Tone_equalization equalization;
-    Haze haze;
+    imaging_tone_equalization equalization;
+    imaging_haze haze;
 
 #ifdef __METAL_VERSION__
     auto extremity(const float level) const -> float { return level * level / (level * level + reach * reach); }
 #endif
-} Local_tone;
+} imaging_local_tone;
 
-typedef struct Local_tone_pass {
-    Local_tone tone;
+typedef struct imaging_local_tone_pass {
+    imaging_local_tone tone;
     uint32_t references MEANING("Lights from the darkest to the brightest that each level is averaged around, at most the contrast of an edge apart");
     uint32_t levels MEANING("Levels read for their averages, each half the size of the one before");
     uint32_t base MEANING("Level that decides which area a texel belongs to for the tone curve, 0 for each texel alone");
     uint32_t veil MEANING("Level whose texels of like light share one haze, 0 to take a given veil as it is");
-    metal_grid_origin origin MEANING("Pixel of the whole picture at the first pixel of this one");
-    metal_grid_origin whole MEANING("Pixels of the whole picture, over which areas and the light of the air lie");
-} Local_tone_pass;
+    shading_kernel_origin origin MEANING("Pixel of the whole picture at the first pixel of this one");
+    shading_kernel_origin whole MEANING("Pixels of the whole picture, over which areas and the light of the air lie");
+} imaging_local_tone_pass;
 
-typedef struct Depth_veil {
+typedef struct imaging_depth_veil {
     float density PARAMETER(parameter_unit_per_meter, 0.0F, __FLT_MAX__, "Extinction for each unit of distance") USUAL(0.0F, 0.1F);
-} Depth_veil;
+} imaging_depth_veil;
 
-typedef struct Nearby_tone {
-    Local_tone tone;
+typedef struct imaging_nearby_tone {
+    imaging_local_tone tone;
     float radius PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Reach of the surround in the units of the place") USUAL(4.0F, 128.0F);
     float gain PARAMETER(parameter_unit_one, -1.0F, __FLT_MAX__, "Gain on detail smaller than the surround, where 0 leaves it alone and -1 removes it") USUAL(-1.0F, 2.0F);
-} Nearby_tone;
+} imaging_nearby_tone;
 
-static_assert(sizeof(Tone_equalization) == 24U && alignof(Tone_equalization) == 4U);
-static_assert(sizeof(Haze) == 44U && alignof(Haze) == 4U);
-static_assert(sizeof(Local_tone) == 128U && alignof(Local_tone) == 4U);
-static_assert(sizeof(Local_tone_pass) == 160U && alignof(Local_tone_pass) == 4U);
-static_assert(sizeof(Depth_veil) == 4U && alignof(Depth_veil) == 4U);
-static_assert(sizeof(Nearby_tone) == 136U && alignof(Nearby_tone) == 4U);
+static_assert(sizeof(imaging_tone_equalization) == 24U && alignof(imaging_tone_equalization) == 4U);
+static_assert(sizeof(imaging_haze) == 44U && alignof(imaging_haze) == 4U);
+static_assert(sizeof(imaging_local_tone) == 128U && alignof(imaging_local_tone) == 4U);
+static_assert(sizeof(imaging_local_tone_pass) == 160U && alignof(imaging_local_tone_pass) == 4U);
+static_assert(sizeof(imaging_depth_veil) == 4U && alignof(imaging_depth_veil) == 4U);
+static_assert(sizeof(imaging_nearby_tone) == 136U && alignof(imaging_nearby_tone) == 4U);
 
 #ifndef __METAL_VERSION__
 // --- [PLAN]
 
-typedef enum __attribute__((enum_extensibility(closed))) local_tone_role : uint32_t {
-    local_tone_role_scene MEANING("Linear light, premultiplied by its coverage"),
-    local_tone_role_veil MEANING("Share of the light that comes from the air, in red, where the picture alone does not have to tell"),
-    local_tone_role_depth MEANING("Distance of each pixel in red, which the density turns into a veil"),
-    local_tone_role_air MEANING("Light of the air over the picture. Taken from one frame and given to the rest of a shot, it keeps the haze from pulsing"),
-    local_tone_role_curves MEANING("Equalizing curve of each area, one a row. Given to the rest of a shot, they keep the contrast from pulsing"),
-    local_tone_role_picture MEANING("The finished picture, premultiplied")
-} local_tone_role;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_local_tone_role : uint32_t {
+    imaging_local_tone_role_scene MEANING("Linear light, premultiplied by its coverage"),
+    imaging_local_tone_role_veil MEANING("Share of the light that comes from the air, in red, where the picture alone does not have to tell"),
+    imaging_local_tone_role_depth MEANING("Distance of each pixel in red, which the density turns into a veil"),
+    imaging_local_tone_role_air MEANING("Light of the air over the picture. Taken from one frame and given to the rest of a shot, it keeps the haze from pulsing"),
+    imaging_local_tone_role_curves MEANING("Equalizing curve of each area, one a row. Given to the rest of a shot, they keep the contrast from pulsing"),
+    imaging_local_tone_role_picture MEANING("The finished picture, premultiplied")
+} imaging_local_tone_role;
 
-typedef struct Detail_gain {
+typedef struct imaging_detail_gain {
     float width PARAMETER(parameter_unit_short_side, 0x1p-126F, 1.0F, "Width of the detail as a share of the short side of the picture") USUAL(0.001F, 0.2F);
     float gain PARAMETER(parameter_unit_one, -1.0F, __FLT_MAX__, "Gain on detail of that width, where 0 leaves it alone and -1 removes it") USUAL(-1.0F, 2.0F);
-} Detail_gain;
+} imaging_detail_gain;
 
-typedef struct Tone_by_area {
-    Local_tone tone;
-    const Detail_gain* _Nullable gains MEANING("Narrowest first. A width between two takes a gain between theirs, and one past the ends the gain of the nearest");
+typedef struct imaging_tone_by_area {
+    imaging_local_tone tone;
+    const imaging_detail_gain* _Nullable gains MEANING("Narrowest first. A width between two takes a gain between theirs, and one past the ends the gain of the nearest");
     size_t gain_count;
     float area PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Width of the area that shares one tone, 0 for each pixel alone") USUAL(0.0F, 0.2F);
     float veil PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Width over which like light shares one haze, 0 to take a given veil as it is") USUAL(0.0F, 0.1F);
     float density PARAMETER(parameter_unit_per_meter, 0.0F, __FLT_MAX__, "Extinction for each unit of distance, where distances are given") USUAL(0.0F, 0.1F);
     uint32_t measures_air MEANING("1 finds the light of the air in the picture, 0 takes the one stated");
-    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
-    metal_grid_origin whole SUPPLIED(
+    shading_kernel_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
+    shading_kernel_origin whole SUPPLIED(
         "Pixels of the whole picture where this one is a part of it, 0 where it is all of it. Widths are shares of the whole. A part takes the curves of the whole, and its air "
         "where that is measured, which the plan finds in a copy of the whole at any size");
-} Tone_by_area;
+} imaging_tone_by_area;
 
-static_assert(sizeof(Detail_gain) == 8U && alignof(Detail_gain) == 4U);
-static_assert(sizeof(Tone_by_area) == 176U && alignof(Tone_by_area) == 8U);
+static_assert(sizeof(imaging_detail_gain) == 8U && alignof(imaging_detail_gain) == 4U);
+static_assert(sizeof(imaging_tone_by_area) == 176U && alignof(imaging_tone_by_area) == 8U);
 #endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-[[gnu::nothrow]] RECORD(local_tone_role) size_t
-    imaging_local_tone_plan(const Tone_by_area* _Nonnull tone, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] RECORD(imaging_local_tone_role) size_t
+    imaging_local_tone_plan(const imaging_tone_by_area* _Nonnull tone, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }
@@ -138,7 +138,7 @@ namespace toning {
 
 // --- [LEVELS]
 
-static inline auto level_of(const float4 color, const Local_tone tone) -> float { return metal::clamp(tone.light.stops(color) - tone.pivot, tone.darkest, tone.brightest); }
+static inline auto level_of(const float4 color, const imaging_local_tone tone) -> float { return metal::clamp(tone.light.stops(color) - tone.pivot, tone.darkest, tone.brightest); }
 
 template <typename T>
 static inline auto pulled(const T offset, const float edge) -> T {
@@ -148,20 +148,20 @@ static inline auto pulled(const T offset, const float edge) -> T {
 
 // --- [TONE]
 
-static inline auto tone_change(const float base, const Local_tone tone) -> float {
+static inline auto tone_change(const float base, const imaging_local_tone tone) -> float {
     const bool dark = base < 0.0F;
     return ((dark ? tone.contrast.x : tone.contrast.y) - 1.0F) * base + (dark ? tone.lift.x : tone.lift.y) * tone.extremity(base);
 }
 
-static inline auto kept_detail(const float band, const float level, const uint octave, const Local_tone tone) -> float {
+static inline auto kept_detail(const float band, const float level, const uint octave, const imaging_local_tone tone) -> float {
     const float squared = band * band;
     const float grain = tone.noise * tone.noise * metal::exp2(-level - 2.0F * float(octave));
     return band * squared / (squared + grain + FLT_MIN) * metal::mix(1.0F, level < 0.0F ? tone.detail.x : tone.detail.y, tone.extremity(level));
 }
 
 template <typename Tap>
-[[gnu::always_inline]] static inline auto viewed(const float4 color, const Nearby_tone record, const Tap tap) -> float4 {
-    const Local_tone tone = record.tone;
+[[gnu::always_inline]] static inline auto viewed(const float4 color, const imaging_nearby_tone record, const Tap tap) -> float4 {
+    const imaging_local_tone tone = record.tone;
     const float level = level_of(color, tone);
     constexpr uint taps = 16U;
     const float2 sum = fold(Steps<taps>(), float2(0.0F, 1.0F), [&](const uint index, const float2 held) {

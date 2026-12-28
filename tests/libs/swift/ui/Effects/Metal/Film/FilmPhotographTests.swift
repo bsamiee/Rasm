@@ -14,9 +14,9 @@ struct FilmPhotographTests {
     private static let stuck = FilmPhotograph(gauge: .super8, stop: imaging_film_stop(start: 0.5, length: 0, crawl: 0, settling: 0), burn: .stuckFrame)
 
     @Test(.gpu, arguments: [0, 1] as [Float]) func aLetterMovesWholeWithTheGateAndLeavesNothingWhereItStood(_ color: Float) async throws {
-        var gate = Film_gate()
-        (gate.opening, gate.focal_length, gate.shift) = (2, 5e4, SIMD2(10 * Film_gauge.super8.picture.x / 96, 0))
-        let film = FilmPhotograph(gauge: .super8, finish: Film_finish(color: color), showing: .init(gate: gate))
+        var gate = imaging_film_gate()
+        (gate.opening, gate.focal_length, gate.shift) = (2, 5e4, SIMD2(10 * imaging_film_gauge.super8.picture.x / 96, 0))
+        let film = FilmPhotograph(gauge: .super8, finish: imaging_film_finish(color: color), showing: .init(gate: gate))
         let letter = try GPU.current.device.texture(.rgba16, 96, 72) { x, _ in 40..<56 ~= x ? SIMD4(0.5, 0.5, 0.5, 1) : .zero }
         let seen = try await film.drawn(over: letter, as: .rgba16, context: EffectContext(destination: .extendedLinearSRGB))
         #expect(seen[44, 36] == .zero)

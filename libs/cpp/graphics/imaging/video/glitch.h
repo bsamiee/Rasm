@@ -25,7 +25,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) Glitch_limit : uint32_t { glitch_limit_smear = 128U } Glitch_limit;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_glitch_limit : uint32_t { imaging_glitch_limit_smear = 128U } imaging_glitch_limit;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_glitch_layout : uint32_t {
     imaging_glitch_layout_scattered MEANING("Blocks fall where their scatter puts them, and the later ones lie over the earlier"),
@@ -42,8 +42,8 @@ struct Glitch_place {
 };
 #endif
 
-typedef struct SUBJECT(age) Glitch {
-    metal_scatter_parameters blocks MEANING("Damaged blocks over the frame, in short sides of it from its center. Gain is the strength of their damage");
+typedef struct SUBJECT(age) imaging_glitch_settings {
+    shading_scatter_settings blocks MEANING("Damaged blocks over the frame, in short sides of it from its center. Gain is the strength of their damage");
     imaging_glitch_layout layout;
     float divided PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of nested blocks that divide in four again, down to the finest level");
     packed_float2 shift PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Farthest a block moves its picture across and down") USUAL(0.0F, 0.2F);
@@ -57,7 +57,7 @@ typedef struct SUBJECT(age) Glitch {
     packed_float3 lean PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Share of the split red, green and blue take, against its direction when negative") LANES("red", "green", "blue")
         USUAL(-1.5F, 1.5F);
     packed_float3 follow PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Share of a block's movement red, green and blue take") LANES("red", "green", "blue") USUAL(0.0F, 1.0F);
-    Light_weights light MEANING("Shares of red, green and blue in the luma a bend tells from color");
+    imaging_light_weights light MEANING("Shares of red, green and blue in the luma a bend tells from color");
     float aspect PARAMETER(parameter_unit_one, 0.001F, 1000.0F, "Width of a block over its height") USUAL(0.25F, 8.0F);
     float snap PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Grid blocks and lines move on, taken to whole pixels, so a picture torn twice stays as sharp. 0 for none") USUAL(0.0F, 0.02F);
     float band PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Height of a band of lines") USUAL(0.01F, 0.5F);
@@ -78,8 +78,8 @@ typedef struct SUBJECT(age) Glitch {
     float fall PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of each run spent coming back down, 0 to drop at once and 0.5 to mirror");
     float grain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a run by which grain moves each pixel along it, so a stripe thins into dots on its slope and stays hard at its drop")
         USUAL(0.0F, 0.5F);
-    metal_wrap_mode_code wrap MEANING("What lies past the edge of the picture");
-    motion_field motion MEANING("What the picture of motion beside it holds: another clip, a simulation or a drawn stroke");
+    shading_texture_wrap wrap MEANING("What lies past the edge of the picture");
+    shading_motion_field motion MEANING("What the picture of motion beside it holds: another clip, a simulation or a drawn stroke");
     float carried PARAMETER(
         parameter_unit_second, -INFINITY, INFINITY, "Time of the motion under its middle by which a block is carried along and a strip of a torn band slides. Below 0 they run against it")
         USUAL(-1.0F, 1.0F);
@@ -100,13 +100,13 @@ typedef struct SUBJECT(age) Glitch {
     template <typename Tap>
     [[gnu::always_inline]] auto shown(const float2 point, const float2 extent, const Glitch_place moved, const Tap tap) const -> float4;
 #endif
-} Glitch;
+} imaging_glitch_settings;
 
-static_assert(sizeof(Glitch) == 456U && alignof(Glitch) == 8U);
+static_assert(sizeof(imaging_glitch_settings) == 456U && alignof(imaging_glitch_settings) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Whether its blocks change anything of the picture") [[gnu::always_inline]] static inline bool imaging_glitch_breaks(const Glitch glitch) {
+MEANING("Whether its blocks change anything of the picture") [[gnu::always_inline]] static inline bool imaging_glitch_breaks(const imaging_glitch_settings glitch) {
     const bool bends = glitch.stops != 0.0F && (glitch.luma != 0.0F || glitch.chroma != 0.0F);
     const bool moves = glitch.shift.x != 0.0F || glitch.shift.y != 0.0F || glitch.freeze.x != 0.0F || glitch.freeze.y != 0.0F;
     return bends || moves || glitch.wraps != 0.0F || glitch.carried != 0.0F;
@@ -126,9 +126,9 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_glitch_role : uin
 } imaging_glitch_role;
 
 typedef struct imaging_glitch {
-    Glitch glitch;
+    imaging_glitch_settings glitch;
     const void* _Nullable fields MEANING("Chain of the fields its blocks follow, as field_graph_lower writes it for the record above. They are read at the middle of each block, in pixels");
-    metal_pixel_encoding pixels MEANING("How the picture and the damaged one hold color. Channels are averaged and signal is bent as display values, whatever is handed over");
+    shading_color_pixel pixels MEANING("How the picture and the damaged one hold color. Channels are averaged and signal is bent as display values, whatever is handed over");
 } imaging_glitch;
 
 static_assert(sizeof(imaging_glitch) == 472U && alignof(imaging_glitch) == 8U);
@@ -142,7 +142,7 @@ static_assert(sizeof(imaging_glitch) == 472U && alignof(imaging_glitch) == 8U);
 
 [[gnu::nothrow]] MEANING("Whether a pixel of a picture this wide and high can visit every place its scattered blocks ask for. Past that blocks would go missing. "
                          "Where not, the refusal names the control to change, its value and the nearest one that passes. imaging_glitch_plan refuses the same way") bool
-imaging_glitch_fits(const Glitch* glitch, uint32_t width, uint32_t height, scheduling_refusal* _Nullable refusal);
+imaging_glitch_fits(const imaging_glitch_settings* glitch, uint32_t width, uint32_t height, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 
@@ -155,7 +155,7 @@ imaging_glitch_fits(const Glitch* glitch, uint32_t width, uint32_t height, sched
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Read, typename Drag>
-[[gnu::always_inline]] inline auto Glitch::place(const float2 point, const float2 extent, const Read read, const Drag drag) const -> Glitch_place {
+[[gnu::always_inline]] inline auto imaging_glitch_settings::place(const float2 point, const float2 extent, const Read read, const Drag drag) const -> Glitch_place {
     struct Damage {
         float4 placed;
         float wrapped;
@@ -190,14 +190,14 @@ template <typename Read, typename Drag>
 
         const float2 at = point / unit;
         const uint stream = branch(seed, 4U);
-        const uint levels = metal::min(blocks.levels, uint(metal_scatter_levels));
+        const uint levels = metal::min(blocks.levels, uint(shading_scatter_levels));
         const auto draws = [&](const float size, const int lane) { return unit_draws(int4(int2(metal::floor(at / size)), int(metal::rint(metal::log2(size / blocks.spacing))), lane), stream); };
         const auto divided_once = [&](const uint, const Cell held) {
             const bool divides = draws(held.size, 0).x < divided;
             return Cell{divides ? 0.5F * held.size : held.size, divides};
         };
         const Cell cell =
-            fold(Steps<metal_scatter_levels>(metal::subsat(levels, 1U)), Cell{metal::ldexp(blocks.spacing, int(levels) - 1), true}, divided_once, [](const Cell held) { return held.divides; });
+            fold(Steps<shading_scatter_levels>(metal::subsat(levels, 1U)), Cell{metal::ldexp(blocks.spacing, int(levels) - 1), true}, divided_once, [](const Cell held) { return held.divides; });
         const float2 middle = (metal::floor(at / cell.size) + 0.5F) * cell.size;
         const float4 chance = draws(cell.size, 1);
         const Damage whole{float4(0.0F), 0.0F};
@@ -249,7 +249,7 @@ template <typename Read, typename Drag>
 }
 
 template <typename Tap>
-[[gnu::always_inline]] inline auto Glitch::shown(const float2 point, const float2 extent, const Glitch_place moved, const Tap tap) const -> float4 {
+[[gnu::always_inline]] inline auto imaging_glitch_settings::shown(const float2 point, const float2 extent, const Glitch_place moved, const Tap tap) const -> float4 {
     const float side = metal::min(extent.x, extent.y);
     const float3 across = point.x - stepped(moved.block.x * float3(follow) + moved.line.x, side);
     const float3 down = point.y - stepped(moved.block.y * float3(follow) + moved.line.y, side);
@@ -267,8 +267,8 @@ template <typename Tap>
         return metal::all(x == x.g && y == y.g) ? tap(float2(x.g, y.g)) : each_apart();
     };
     const float streak = smear * metal::length(parted) * metal::max3(metal::abs(lean.x), metal::abs(lean.y), metal::abs(lean.z));
-    const float taps = metal::clamp(metal::ceil(streak), 1.0F, float(glitch_limit_smear));
-    const float4 color = fold(Steps<glitch_limit_smear>(taps), float4(0.0F), [&](const uint index, const float4 held) { return held + channels(1.0F - smear * (float(index) + 0.5F) / taps); }) / taps;
+    const float taps = metal::clamp(metal::ceil(streak), 1.0F, float(imaging_glitch_limit_smear));
+    const float4 color = fold(Steps<imaging_glitch_limit_smear>(taps), float4(0.0F), [&](const uint index, const float4 held) { return held + channels(1.0F - smear * (float(index) + 0.5F) / taps); }) / taps;
     const auto bent = [&] {
         const float2 weights = light.shares().rb;
         const float3 range(1.0F, 1.0F - weights.yx);

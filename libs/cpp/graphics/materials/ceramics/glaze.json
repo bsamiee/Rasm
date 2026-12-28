@@ -1,5 +1,5 @@
 {
-    "metal_dissolved_colorant": {
+    "shading_dissolved_colorant": {
         "cobalt": {
             "source": "Molar extinction in soda-lime glass, Thiemsorn et al. 2007, Bulletin of Materials Science 30:487",
             "oxidized": [85840.0, 182100.0, 555000.0, 860100.0, 972700.0, 1198000.0, 1461000.0, 1437000.0],
@@ -43,7 +43,7 @@
             "share": 0.047
         }
     },
-    "metal_pigment": {
+    "shading_pigment": {
         "tin_oxide": { "source": "Mie scattering of spheres of 0.4 µm and index 2.03 in glass, fitted to 1 percent by weight", "color": [0.97, 0.97, 0.95], "scattering": 1297000.0, "index": 2.03, "grain": 0.4 },
         "zircon": { "source": "Mie scattering of spheres of 0.4 µm and index 1.95 in glass, fitted to 1 percent by weight", "color": [0.96, 0.96, 0.94], "scattering": 900000.0, "index": 1.95, "grain": 0.4 },
         "glaze_bubbles": { "source": "Mie scattering of bubbles of 50 µm in glass", "color": [1.0, 1.0, 1.0], "scattering": 6800.0, "index": 1.0, "grain": 50.0 },

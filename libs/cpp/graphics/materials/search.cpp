@@ -1042,20 +1042,20 @@ auto matches_for(std::shared_ptr<const Search_index> index, std::span<const std:
     return std::make_unique<material_matches>(std::move(index), std::move(results), std::move(terms));
 }
 
-auto alike(const material_matches& matches, std::span<const Appearance_measurement* _Nullable const> looks, const material_likeness& likeness, float least) -> std::unique_ptr<material_matches> {
+auto alike(const material_matches& matches, std::span<const imaging_appearance_measurement* _Nullable const> looks, const material_likeness& likeness, float least) -> std::unique_ptr<material_matches> {
     const auto answered = [&](std::size_t at) { return std::ranges::any_of(matches.results, [=](const Search_result& result) { return result.answers[at].worth > 0.0F; }); };
     const auto spoken =
         std::ranges::fold_left(std::views::indices(matches.terms.size()) | std::views::filter(answered), 0.0, [&](double sum, std::size_t at) { return sum + matches.terms[at].weight; });
     const auto whole = std::log1p(static_cast<double>(matches.index->looks.size()));
     const auto color = double{likeness.color};
     const auto texture = double{likeness.picture.octave_count > 0U ? likeness.texture : 0.0F};
-    const auto apart = [&](const Appearance_measurement& look) {
+    const auto apart = [&](const imaging_appearance_measurement& look) {
         const auto found = material_appearance_compare(&likeness.picture, &look, likeness.comparison);
         return (color * double{found.color.distance} + texture * double{found.texture.compared > 0U ? found.texture.distance : 1.0F}) / (color + texture);
     };
     auto results =
         std::views::zip_transform(
-            [&](Search_result held, const Appearance_measurement* _Nullable look) {
+            [&](Search_result held, const imaging_appearance_measurement* _Nullable look) {
                 held.distance = borrowed(look).transform(apart);
                 held.score = static_cast<float>((double{held.score} * spoken + held.distance.transform([=](double distance) { return whole * std::exp(-distance); }).value_or(0.0)) / (spoken + whole));
                 return held;
@@ -1093,7 +1093,7 @@ extern "C" auto material_search_find(
 }
 
 extern "C" auto material_matches_rank(const material_matches* matches,
-    const Appearance_measurement* _Nullable const* _Nonnull looks,
+    const imaging_appearance_measurement* _Nullable const* _Nonnull looks,
     const material_likeness* likeness,
     float least,
     material_matches* _Nullable* _Nonnull ranked,
@@ -1114,19 +1114,19 @@ extern "C" auto material_matches_destroy(material_matches* _Nullable matches) no
 extern "C" auto material_search_destroy(material_search* _Nullable search) noexcept -> void { const std::unique_ptr<material_search> held{search}; }
 
 extern "C" auto material_appearance_measure(
-    const packed_float4* pixels, uint32_t columns, uint32_t rows, float width, Appearance_measurement* measured, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+    const packed_float4* pixels, uint32_t columns, uint32_t rows, float width, imaging_appearance_measurement* measured, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
     return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
         const auto count = std::uint64_t{columns} * rows;
         const bool held = count > 0U && count <= std::numeric_limits<std::int32_t>::max() / 4U;
-        std::vector<float> workspace(held ? appearance_workspace(columns, rows) : 0U);
-        *measured = held ? appearance_measured(pixels, columns, rows, width, workspace.data()) : Appearance_measurement{};
+        std::vector<float> workspace(held ? imaging_appearance_workspace(columns, rows) : 0U);
+        *measured = held ? imaging_appearance_measured(pixels, columns, rows, width, workspace.data()) : imaging_appearance_measurement{};
         return measured->color_count > 0U ? std::expected<void, Refusal>{} : failure(Cause::invalid, std::format("a picture of {} by {} pixels has none to measure", columns, rows));
     }));
 }
 
-extern "C" auto material_appearance_compare(const Appearance_measurement* first, const Appearance_measurement* second, Appearance_comparison comparison) noexcept -> Appearance_difference {
-    std::array<float, appearance_comparison_workspace> workspace{};
-    return appearance_difference(first, second, comparison, workspace.data());
+extern "C" auto material_appearance_compare(const imaging_appearance_measurement* first, const imaging_appearance_measurement* second, imaging_appearance_comparison comparison) noexcept -> imaging_appearance_difference {
+    std::array<float, imaging_appearance_comparison_workspace> workspace{};
+    return imaging_appearance_difference_of(first, second, comparison, workspace.data());
 }
 
 }

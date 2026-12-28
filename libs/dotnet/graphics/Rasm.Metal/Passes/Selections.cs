@@ -27,8 +27,8 @@ internal static class Selections {
     // --- [FOREGROUND]
 
     [Description("Parts a picture. One of a clip goes on from the edge of the one before, which its stream keeps")]
-    internal static PlannedOperation Stated(ImageFilter.Foreground parts, Picture input, Option<(Picture Vectors, motion_field Field)> motion = default, double interval = 0d)
-        => PlannedOperation.Of(nameof(Planners.imaging_foreground_plan), parts.Edge.Parameters(interval: (float)interval, motion: motion.Map(static held => held.Field).IfNone(default(motion_field))), parts.Part.Map(
+    internal static PlannedOperation Stated(ImageFilter.Foreground parts, Picture input, Option<(Picture Vectors, shading_motion_field Field)> motion = default, double interval = 0d)
+        => PlannedOperation.Of(nameof(Planners.imaging_foreground_plan), parts.Edge.Parameters(interval: (float)interval, motion: motion.Map(static held => held.Field).IfNone(default(shading_motion_field))), parts.Part.Map(
             cutout: imaging_foreground_role.cutout, subject: imaging_foreground_role.subject, backdrop: imaging_foreground_role.backdrop, coverage: imaging_foreground_role.coverage,
             composed: imaging_foreground_role.composed), [
             (imaging_foreground_role.picture, input), (imaging_foreground_role.matte, parts.Matte), (imaging_foreground_role.scene, parts.Scene), (imaging_foreground_role.motion, motion.Map(static held => held.Vectors)),
@@ -38,7 +38,7 @@ internal static class Selections {
     // --- [FIELDS]
 
     internal static Fin<FieldChain> Chain(
-        Picture canvas, Seq<Mask> masks, metal_pixel_alpha alpha, Option<Picture> before = default, ReadOnlyMemory<byte> record = default) {
+        Picture canvas, Seq<Mask> masks, shading_color_alpha alpha, Option<Picture> before = default, ReadOnlyMemory<byte> record = default) {
         Option<Field> selected = masks.Fold(before.Map(static held => Field.Of(Some(held))), (held, mask) => Some(Joined(held, mask, alpha)));
         int half = masks.Count / 2;
         return selected.Map(field => Field.Ordered(field.Shown).Count > ShadingTypes.field_steps_limit && half > 0
@@ -50,10 +50,10 @@ internal static class Selections {
     [Description("Type of the field that measures a color for a mask")]
     private static unsafe nint Measured() => (nint)NativeMethods.imaging_key_type();
 
-    private static Field Joined(Option<Field> before, Mask mask, metal_pixel_alpha canvas) {
+    private static Field Joined(Option<Field> before, Mask mask, shading_color_alpha canvas) {
         Seq<MaskKey> keys = Keys(mask.Key);
         Field read = Field.Of(mask.Matte, keys.Exists(static key => key.Measure is PixelMeasure.Distance or PixelMeasure.Facing) ? Sampling.Nearest : Sampling.Linear);
-        metal_pixel_alpha alpha = mask.Matte.Map(static matte => matte.Content.Code()).IfNone(canvas);
+        shading_color_alpha alpha = mask.Matte.Map(static matte => matte.Content.Code()).IfNone(canvas);
         Field keyed = keys.Tail.Fold(Keyed(keys[0], read, alpha), (held, key) => Field.Max(held, Keyed(key, read, alpha)));
         bool complement = mask.Inverted != (before.IsNone && mask.Operation == MaskOperation.Subtract);
         Field stated = complement ? Field.Abs(keyed, 1f) : keyed;
@@ -63,10 +63,10 @@ internal static class Selections {
 
     private static Seq<MaskKey> Keys(MaskKey key) => key.Cons(key.Or.ToSeq().Bind(Keys)).Strict();
 
-    private static Field Keyed(MaskKey key, Field picture, metal_pixel_alpha alpha) {
+    private static Field Keyed(MaskKey key, Field picture, shading_color_alpha alpha) {
         LevelRange levels = key.Levels.IfNone(static () => new LevelRange(float.NegativeInfinity, float.PositiveInfinity));
         return Field.Of(new imaging_key {
-            measure = key.Measure, alpha = key.Covering ? metal_pixel_alpha.opaque : alpha, light = new Light_weights { rgb = key.Axis }, stops = key.Stops.Flag,
+            measure = key.Measure, alpha = key.Covering ? shading_color_alpha.opaque : alpha, light = new imaging_light_weights { rgb = key.Axis }, stops = key.Stops.Flag,
             answer = key.Levels.IsNone ? imaging_key_answer.value : key.Outside ? imaging_key_answer.outside : imaging_key_answer.window,
             low = levels.Low, high = levels.High, softness = key.Softness,
         }).Reading(static (ref imaging_key held) => ref held.source, picture).Each;

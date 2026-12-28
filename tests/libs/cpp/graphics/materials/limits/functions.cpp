@@ -27,13 +27,13 @@ auto rounds(const float wanted) -> std::uint32_t { return fold(Steps<most_rounds
 
 auto octaves(const Octaves spectrum) -> std::uint32_t {
     return octave_fold(
-        0U, metal_octaves_parameters{.detail = spectrum.detail, .roughness = spectrum.roughness, .lacunarity = spectrum.lacunarity}, [](const uint held, const auto) { return held + 1U; });
+        0U, shading_octaves{.detail = spectrum.detail, .roughness = spectrum.roughness, .lacunarity = spectrum.lacunarity}, [](const uint held, const auto) { return held + 1U; });
 }
 
-auto octave_limit() -> std::uint32_t { return metal_octaves_limit_count; }
+auto octave_limit() -> std::uint32_t { return shading_octaves_limit_count; }
 
 auto mixed(const Surface& first, const Surface& second, const float share) -> Surface {
-    return __builtin_bit_cast(Surface, phase_mixed(__builtin_bit_cast(metal_surface_properties, first), __builtin_bit_cast(metal_surface_properties, second), share));
+    return __builtin_bit_cast(Surface, phase_mixed(__builtin_bit_cast(shading_surface_properties, first), __builtin_bit_cast(shading_surface_properties, second), share));
 }
 
 auto pressed(const Marks& marks, const std::array<float, 2> at, const float texel) -> Pressed {

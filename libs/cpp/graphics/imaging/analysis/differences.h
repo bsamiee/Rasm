@@ -32,11 +32,11 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_difference_role
 } imaging_difference_role;
 
 typedef struct imaging_difference {
-    metal_packed_float3x2 alignment MEANING("Place in the first picture to place in the second, both from 0 to 1. Outside the second lies nothing");
+    packed_float3x2 alignment MEANING("Place in the first picture to place in the second, both from 0 to 1. Outside the second lies nothing");
     shading_color_encoding encoding MEANING("Encoding of both pictures");
     uint32_t reach PARAMETER(
         parameter_unit_pixel, 0U, imaging_difference_most_reach, "Pixels around each place searched for its match in the other picture, so an edge moved by less makes no difference") USUAL(0U, 3U);
-    Sample_region region MEANING("Pixels of the picture of differences that are compared, all 0 for every one. No place finds its match beyond them");
+    shading_sample_region region MEANING("Pixels of the picture of differences that are compared, all 0 for every one. No place finds its match beyond them");
 } imaging_difference;
 
 static_assert(sizeof(imaging_difference) == 48U && alignof(imaging_difference) == 4U);

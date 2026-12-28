@@ -8,7 +8,7 @@
 
 namespace {
 
-auto inked(const float4 color, const metal_table_texture ink, const float opacity) -> float4 { return opacity > 0.0F ? source_over(color, metal::saturate(opacity) * ink.read(uint2(0U))) : color; }
+auto inked(const float4 color, const shading_texture_table ink, const float opacity) -> float4 { return opacity > 0.0F ? source_over(color, metal::saturate(opacity) * ink.read(uint2(0U))) : color; }
 
 auto overlaid(const float4 color, const uint2 position, const uint2 extent, const thread imaging_overlay& drawn) -> float4 {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);

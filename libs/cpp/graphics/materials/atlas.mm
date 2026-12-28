@@ -136,8 +136,8 @@ auto opened(const Library& library, const mesh_body& mesh, const mesh_raster& ra
                                 .charts = (__bridge void*)charts,
                                 .width = raster.width,
                                 .height = raster.height,
-                                .across = metal_wrap_mode_code_clamp,
-                                .down = metal_wrap_mode_code_clamp,
+                                .across = shading_texture_wrap_clamp,
+                                .down = shading_texture_wrap_clamp,
                                 .padding = raster.reach,
                             });
                         made->domain.continuations = made->continuations.data();

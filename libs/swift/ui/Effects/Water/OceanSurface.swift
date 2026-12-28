@@ -23,7 +23,7 @@ public import SimulationLayout
     public var foam: simulation_foam? = .whitecaps
     public var ripples: Ripples? = nil
     @Init(label: "in") public var scene: EffectScene = EffectScene()
-    public var lamps: [metal_light] = []
+    public var lamps: [shading_light] = []
     public var sunlight: FieldPicture? = nil
     public var level: Float = 0
     public var resolution: Int = 128

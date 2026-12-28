@@ -37,8 +37,8 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_paint_kind : uin
 } vector_paint_kind;
 
 typedef struct vector_paint {
-    metal_table_texture image MEANING("gpuResourceID of a texture of premultiplied colors in the encoding of the drawing");
-    metal_packed_float3x2 frame MEANING("From the space the shape names to the unit space of a gradient, the space of a mesh, or pixels of the image");
+    shading_texture_table image MEANING("gpuResourceID of a texture of premultiplied colors in the encoding of the drawing");
+    packed_float3x2 frame MEANING("From the space the shape names to the unit space of a gradient, the space of a mesh, or pixels of the image");
     packed_float4 tint MEANING("Straight color in the encoding of the drawing, multiplied into every other kind");
     packed_float2 focal_point MEANING("Center of the circle at position 0. The circle at position 1 is the unit circle");
     float focal_radius PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of the circle at position 0");
@@ -47,8 +47,8 @@ typedef struct vector_paint {
         parameter_unit_one, 0.0F, 1.0F, "Colors run straight from one stop or mesh point to the next at 0, and through them at 1, without a crease but where a midpoint is moved");
     uint32_t first MEANING("First stop or mesh point");
     uint32_t count MEANING("Stops or points of at most vector_patch_limit mesh patches. Without any the paint is clear");
-    metal_wrap_mode_code across MEANING("Beyond positions 0 and 1, a mesh, or the sides of an image");
-    metal_wrap_mode_code down MEANING("Beyond the top and bottom of an image");
+    shading_texture_wrap across MEANING("Beyond positions 0 and 1, a mesh, or the sides of an image");
+    shading_texture_wrap down MEANING("Beyond the top and bottom of an image");
     shading_color_mixing mixing MEANING("Space colors mix in, whatever the page stores. Meshes and smooth ramps have no single hue path and mix oklch as oklab");
     uint32_t source MEANING("First stop or mesh point in the original palette before assigning distinct ranges to mixed colors");
     vector_paint_kind kind;
@@ -425,7 +425,7 @@ struct Paint_ramp {
     Paint_blend blend;
     const device vector_ramp_stop* stops;
     uint count;
-    metal_wrap_mode_code across;
+    shading_texture_wrap across;
     float smoothness = 0.0F;
 
     MEANING("Mean color between two positions, in the space the ramp mixes in. With a seam, positions that far apart are one") auto average(const float2 range, const float seam = 0.0F) const
@@ -439,7 +439,7 @@ private:
         const float span = range.y - range.x;
         const auto position = [&](const uint index) { return stops[index].position; };
         const auto color = [&](const uint index) { return float4(stops[index].color); };
-        const auto outside = [&](const uint index) { return count == 0U || across == metal_wrap_mode_code_black ? float4(0.0F) : color(index); };
+        const auto outside = [&](const uint index) { return count == 0U || across == shading_texture_wrap_black ? float4(0.0F) : color(index); };
         const uint lowest = partition_point(0U, count, [&](const uint index) { return position(index) <= range.x; });
         const uint highest = partition_point(lowest, count, [&](const uint index) { return position(index) < range.y; });
         const auto part = [&](const uint piece) {
@@ -456,7 +456,7 @@ private:
     }
 
     auto reflected(const float2 range) const -> float4 {
-        const bool turned = across == metal_wrap_mode_code_mirror && range.y > 1.0F;
+        const bool turned = across == shading_texture_wrap_mirror && range.y > 1.0F;
         const bool split = turned && range.x < 1.0F;
         const auto weighted = [&](const uint side, const float4 sum) {
             const float2 interval = turned && (!split || side != 0U) ? 2.0F - range.yx : range;
@@ -516,7 +516,7 @@ struct Paint_rows {
         };
         const auto meshed = [&] {
             const Gradient_mesh mesh{points + paint.first, paint.columns, vector_mesh_patches(paint.count, paint.columns), paint.smoothness};
-            return mesh.color(boxes + size_t(vector_boxes_a_point) * paint.first, paint.across != metal_wrap_mode_code_black, Pixel_span::around(pixel, place));
+            return mesh.color(boxes + size_t(vector_boxes_a_point) * paint.first, paint.across != shading_texture_wrap_black, Pixel_span::around(pixel, place));
         };
         switch (paint.kind) {
         case vector_paint_kind_solid:

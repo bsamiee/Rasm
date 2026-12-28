@@ -8,8 +8,8 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constant uint halo_axis [[function_constant(display_constant_halo_axis)]];
-constant bool scanned [[function_constant(display_constant_scanned)]];
+constant uint halo_axis [[function_constant(imaging_display_constant_halo_axis)]];
+constant bool scanned [[function_constant(imaging_display_constant_scanned)]];
 
 namespace {
 
@@ -18,7 +18,7 @@ constexpr constant metal::sampler bordered(metal::coord::normalized, metal::addr
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto worn(const metal::texture2d<float> dose, constant Display_screen& screen, const uint2 index, const float2 share) -> float3 {
+inline auto worn(const metal::texture2d<float> dose, constant imaging_display_screen& screen, const uint2 index, const float2 share) -> float3 {
     const float2 place = (float2(index) + share) / float2(imaging_display_faces(screen.wall));
     return metal::is_null_texture(dose) ? float3(1.0F) : display::unworn(screen.life, dose.sample(smooth, place, metal::level(0.0F)).rgb);
 }
@@ -36,7 +36,7 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
 [[kernel]] void imaging_display_respond(metal::texture2d<float, metal::access::write> state [[texture(0)]],
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],
     metal::texture2d<float, metal::access::read> prior [[texture(2)]],
-    constant Display_response& response [[buffer(0)]],
+    constant imaging_display_response& response [[buffer(0)]],
     constant float& interval [[buffer(1)]]) {
     const uint2 at = grid_position();
     const float2 step = float2(texture_extent(picture)) / float2(texture_extent(state));
@@ -52,11 +52,11 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
 [[kernel]] void imaging_display_wear(metal::texture2d<float, metal::access::write> dose [[texture(0)]],
     metal::texture2d<float, metal::access::read> light [[texture(1)]],
     metal::texture2d<float, metal::access::read> prior [[texture(2)]],
-    constant Display_screen& screen [[buffer(0)]],
+    constant imaging_display_screen& screen [[buffer(0)]],
     constant float& years [[buffer(1)]]) {
     const uint2 at = grid_position();
-    const Display_face face = screen.face;
-    const Display_wall wall = screen.wall;
+    const imaging_display_face face = screen.face;
+    const imaging_display_wall wall = screen.wall;
     const float2 count = float2(imaging_display_faces(wall));
     const float2 place = shading::sample_position(at) / float2(texture_extent(dose)) * count;
     const float2 index = metal::min(metal::floor(place), count - 1.0F);
@@ -70,7 +70,7 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
 // --- [HOUSING]
 
 [[kernel]] void imaging_display_halo(
-    metal::texture2d<float, metal::access::write> halo [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant Display_screen& screen [[buffer(0)]]) {
+    metal::texture2d<float, metal::access::write> halo [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant imaging_display_screen& screen [[buffer(0)]]) {
     constexpr float deviations = 3.0F;
     constexpr float widest = 64.0F;
     const uint2 at = grid_position();
@@ -101,15 +101,15 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
     const uint2 size = metal::max((index + 1U) * extent / count - first, 1U);
     const auto current = [&](const uint row) {
         const auto lit = [&](const uint column, const float held) { return held + luminance(picture.read(first + uint2(column, row)).rgb); };
-        return metal::simd_sum(fold_share<grid_longest_side / least_lanes>(size.x, worker, 0.0F, lit)) / float(size.x);
+        return metal::simd_sum(fold_share<shading_grid_longest_side / least_lanes>(size.x, worker, 0.0F, lit)) / float(size.x);
     };
     const float share = -expm1(-1.0F / metal::max(machine.screen.rate * machine.beam.supply_time * float(size.y), FLT_EPSILON));
     const auto followed = [&](const uint row, const float2 held) {
         const float drawn = current(row);
         return float2(metal::mix(held.x, drawn, share), held.y + drawn / float(size.y));
     };
-    const float2 settled = fold(Steps<grid_longest_side>(size.y), float2(0.0F), followed);
-    fold(Steps<grid_longest_side>(size.y), settled, [&](const uint row, const float2 held) {
+    const float2 settled = fold(Steps<shading_grid_longest_side>(size.y), float2(0.0F), followed);
+    fold(Steps<shading_grid_longest_side>(size.y), settled, [&](const uint row, const float2 held) {
         const float2 next = float2(followed(row, held).x, settled.y);
         worker.lane == 0U ? load.write(float4(next, 0.0F, 1.0F), uint2(index.x, first.y + row)) : void();
         return next;
@@ -122,8 +122,8 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
     constant imaging_display& machine [[buffer(0)]]) {
     constexpr float samples_per_radius = 4.0F;
     const uint2 at = grid_position();
-    const Display_face face = machine.screen.face;
-    const Display_wall wall = machine.screen.wall;
+    const imaging_display_face face = machine.screen.face;
+    const imaging_display_wall wall = machine.screen.wall;
     const float2 count = float2(imaging_display_pictures(wall));
     const uint lines = machine.beam.lines.count * uint(count.y);
     const float2 whole = shading::sample_position(at) / float2(beam.get_width(), lines);
@@ -166,7 +166,7 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
     const uint2 first = at * extent / count;
     const uint2 size = metal::max((at + 1U) * extent / count - first, 1U);
     const uint texels = size.x * size.y;
-    const float2 seen = fold_share<display_reduced_columns * display_reduced_rows / least_lanes>(texels, Worker::active(), float2(0.0F), [&](const uint index, const float2 held) {
+    const float2 seen = fold_share<imaging_display_reduced_columns * imaging_display_reduced_rows / least_lanes>(texels, Worker::active(), float2(0.0F), [&](const uint index, const float2 held) {
         const float3 light = picture.read(first + uint2(index % size.x, index / size.x)).rgb;
         const float most = metal::max3(light.r, light.g, light.b);
         return float2(held.x + most, metal::max(held.y, most));
@@ -186,10 +186,10 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
     metal::texture2d<float> tile [[texture(6)]],
     metal::texture2d<float> surface [[texture(7)]],
     constant imaging_display& machine [[buffer(0)]],
-    constant Display_view& view [[buffer(1)]],
+    constant imaging_display_viewing& view [[buffer(1)]],
     constant uint4& window [[buffer(2)]]) {
     const uint2 at = grid_position();
-    const Display_wall wall = machine.screen.wall;
+    const imaging_display_wall wall = machine.screen.wall;
     const float2 size = machine.screen.face.size;
     const display::Raster raster{&machine, float2(scanned && !metal::is_null_texture(supply) ? supply.sample(smooth, float2(0.5F), metal::level(0.0F)).y : 0.0F)};
     const display::Mask mask{&machine.screen, display::Pictured_tile{tile}};

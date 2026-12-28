@@ -30,7 +30,7 @@ TEST_CASE("Every halving keeps the light of a lamp and its place, wherever in a 
         });
         const auto halved = [&](id<MTLTexture> finer, int) -> id<MTLTexture> {
             const Image coarser{.gpu = image.gpu, .extent = MTLSizeMake(finer.width / 2U, finer.height / 2U, 1U)};
-            const auto texels = coarser.pass("imaging_downsample", {finer}, {image.uniform(Imaging_downsample{.restraint = 0.0F, .repeats = 0U})});
+            const auto texels = coarser.pass("imaging_downsample", {finer}, {image.uniform(imaging_downsample{.restraint = 0.0F, .repeats = 0U})});
             const auto held = Light_moments::of(texels, coarser.extent.width);
             const auto across = static_cast<double>(width) / static_cast<double>(coarser.extent.width);
             const auto down = static_cast<double>(height) / static_cast<double>(coarser.extent.height);

@@ -270,7 +270,7 @@ public closed record Healing : IEffect<Healing> {
             Cloned cloned => around with { Donors = [new RepairDonor(input, Recorded: false) { Offset = Vector2.Round(cloned.Offset * context.Canvas.ShortSide) }] },
             Recorded => context.Beside.Bind(static beside => beside.Traverse(static held => ((Healing)held.State).Lent(held.Light, held.Context)).As()).Map(frames => around with {
                 Donors = frames.Map(frame => new RepairDonor(frame.Open, Recorded: true) {
-                    Motion = Some((context.Motion(new Picture.Filtered(input, around), frame.Closed), ShadingTypes.motion_field_displacement(1f), 1f)),
+                    Motion = Some((context.Motion(new Picture.Filtered(input, around), frame.Closed), ShadingTypes.shading_motion_field_displacement(1f), 1f)),
                 }).Strict(),
             }),
             Smoothed => around,
@@ -447,14 +447,14 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
                    .Map(StreamFrame (frame) => frame with { Settings = frame.Settings with { Part = ForegroundPart.Coverage }, Passing = Some(shot.Passing) }),
                Time = NodaTime.Duration.FromSeconds(number / shot.Rate),
                Interval = Some(NodaTime.Duration.FromSeconds(1d / shot.Rate)),
-               Motion = before.Map(earlier => (held.Context.Motion(held.Input, earlier.Input), ShadingTypes.motion_field_displacement((float)(-1d / shot.Rate)))),
+               Motion = before.Map(earlier => (held.Context.Motion(held.Input, earlier.Input), ShadingTypes.shading_motion_field_displacement((float)(-1d / shot.Rate)))),
            });
 }
 
 [Description("Picture of a clip parted into its subject and what lies behind, whose edge goes on from the picture before")]
 public sealed record PartedFrame(ImageFilter.Foreground Settings, Picture Picture) : StreamFrame(Picture) {
     [Description("Way from this picture to the one before, along which the edge is carried")]
-    public Option<(Picture Vectors, motion_field Field)> Motion { get; init; }
+    public Option<(Picture Vectors, shading_motion_field Field)> Motion { get; init; }
 }
 
 public closed record Finishing : ProceduralField {

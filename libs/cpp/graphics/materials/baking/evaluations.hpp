@@ -63,7 +63,7 @@ struct Evaluations {
 
     MEANING("Bytes of its guides, and of the planes it measures shares on") auto held_bytes() const -> Held_bytes;
 
-    auto evaluating(const scheduling::Kernel& kernel, const Tile& tile, const Material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer>(std::size_t)>& state) const
+    auto evaluating(const scheduling::Kernel& kernel, const Tile& tile, const material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer>(std::size_t)>& state) const
         -> scheduling::Pass;
 
     auto needed(std::size_t stage) const -> std::vector<std::size_t>;

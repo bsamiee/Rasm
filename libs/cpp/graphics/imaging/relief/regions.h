@@ -16,13 +16,13 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { region_link_words = 3, region_piece_words = 5, region_middle_sums = 8, region_spread_sums = 6, region_seam_lines = 6 };
+enum { imaging_region_link_words = 3, imaging_region_piece_words = 5, imaging_region_middle_sums = 8, imaging_region_spread_sums = 6, imaging_region_seam_lines = 6 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [REGIONS]
 
-typedef struct Region_rule {
+typedef struct imaging_region_rule {
     float low MEANING("Least value inside a region");
     float high MEANING("Greatest value inside a region");
     float step MEANING("Greatest difference between joined neighbors");
@@ -30,9 +30,9 @@ typedef struct Region_rule {
     uint32_t diagonal MEANING("1 to join texels that touch at a corner");
     uint32_t capacity MEANING("Entries of the buffer of regions, of which the first stays unused. A picture needs one more than the pieces its regions are in, as the edges of a repeating "
                               "tile cut a region that crosses them. Pieces past the capacity in reading order are left out. 0 lets a plan take one for every 16 texels");
-} Region_rule;
+} imaging_region_rule;
 
-typedef struct Region {
+typedef struct imaging_region {
     packed_float3 centroid
         MEANING("Center in meters. On a picture it lies past the tile where a region crosses its seam, and its third lane is 0. On a mesh it is the point of the surface under the mean of the "
                 "region's texels, whatever charts they lie in");
@@ -47,15 +47,15 @@ typedef struct Region {
     MEANING("A place of the surface rolled out flat about the center: meters along the axis and across it. The chord to it says how far the surface turned, as a point runs on over the edges of a "
             "coarse mesh where the normal of its faces jumps") auto laid(Surface_location at) const -> Surface_location;
 #endif
-} Region;
+} imaging_region;
 
-typedef struct Region_stock {
+typedef struct imaging_region_stock {
     packed_float3 spread MEANING("Standard deviation in meters of where each region was cut from");
     float turn PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Standard deviation of each region's turn in the stock");
     float tilt PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the slope each region was laid with") USUAL(0.0F, 0.03F);
     float rise PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of how far each region stands proud") USUAL(0.0F, 0.003F);
     uint32_t seed SEED("Draw of the stock");
-} Region_stock;
+} imaging_region_stock;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_region_role : uint32_t {
     imaging_region_role_values MEANING("Picture the rule reads"),
@@ -82,15 +82,15 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_region_role : u
 } imaging_region_role;
 
 typedef struct imaging_region_search {
-    Relief_domain domain;
-    Region_rule rule;
-    Region_stock stock;
+    imaging_relief_domain domain;
+    imaging_region_rule rule;
+    imaging_region_stock stock;
     uint32_t continuations MEANING("Rows of continuations, 0 for none");
 } imaging_region_search;
 
-static_assert(sizeof(Region_rule) == 24U && sizeof(Region) == 56U && sizeof(Region_stock) == 28U);
+static_assert(sizeof(imaging_region_rule) == 24U && sizeof(imaging_region) == 56U && sizeof(imaging_region_stock) == 28U);
 static_assert(sizeof(imaging_region_search) == 72U && alignof(imaging_region_search) == 4U);
-static_assert(__builtin_offsetof(Region, half_extent) == 36U && __builtin_offsetof(Region, area) == 44U && __builtin_offsetof(Region, key) == 48U);
+static_assert(__builtin_offsetof(imaging_region, half_extent) == 36U && __builtin_offsetof(imaging_region, area) == 44U && __builtin_offsetof(imaging_region, key) == 48U);
 
 #ifndef __METAL_VERSION__
 
@@ -107,7 +107,7 @@ MEANING("Passes that find the connected regions of a picture and measure each. N
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto Region::laid(const Surface_location at) const -> Surface_location {
+inline auto imaging_region::laid(const Surface_location at) const -> Surface_location {
     constexpr float faceted = 0.2F;
     const float3 along(axis);
     const float3 down(across);

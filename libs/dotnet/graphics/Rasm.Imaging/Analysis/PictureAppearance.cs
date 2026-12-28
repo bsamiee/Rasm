@@ -16,7 +16,7 @@ namespace Rasm.Imaging.Analysis;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("Pattern of a picture at each octave of size, from the finest up")]
-public sealed record TextureStatistics([property: Description("Wavelength of the first octave as a share of the width of the picture")] float Finest, Seq<Appearance_octave> Octaves);
+public sealed record TextureStatistics([property: Description("Wavelength of the first octave as a share of the width of the picture")] float Finest, Seq<imaging_appearance_octave> Octaves);
 
 [Description("How a picture looks, in the few numbers a search compares. Store it beside the picture it measures")]
 [JsonConverter(typeof(AppearanceConverter))]
@@ -29,13 +29,13 @@ public sealed record PictureAppearance {
     [Description("Real width of the picture, none when unknown")]
     public Option<UnitsNet.Length> Width { get; init; }
 
-    internal Appearance_measurement Measurement {
+    internal imaging_appearance_measurement Measurement {
         get {
-            Appearance_color[] colors = [.. Palette.Colors.Map(static color => new Appearance_color { lab = color.Oklab, share = color.Share })];
-            return new Appearance_measurement {
-                colors = colors.Length > appearance_most_colors ? Gathered(colors) : colors,
+            imaging_appearance_color[] colors = [.. Palette.Colors.Map(static color => new imaging_appearance_color { lab = color.Oklab, share = color.Share })];
+            return new imaging_appearance_measurement {
+                colors = colors.Length > imaging_appearance_most_colors ? Gathered(colors) : colors,
                 octaves = Texture.Map(static texture => texture.Octaves.ToArray()).IfNone([]),
-                color_count = (uint)int.Min(colors.Length, appearance_most_colors),
+                color_count = (uint)int.Min(colors.Length, imaging_appearance_most_colors),
                 octave_count = (uint)Texture.Map(static texture => texture.Octaves.Count).IfNone(0),
                 finest = Texture.Map(static texture => texture.Finest).IfNone(1f),
                 width = (float)Width.Map(static width => (double)width.Meters).IfNone(0d),
@@ -52,26 +52,26 @@ public sealed record PictureAppearance {
 
     private static unsafe Fin<PictureAppearance> Read(PixelFrame swatch, Option<UnitsNet.Length> width) {
         (uint columns, uint rows) = ((uint)swatch.Size.Width, (uint)swatch.Size.Height);
-        using SpanOwner<float> workspace = SpanOwner<float>.Allocate((int)appearance_workspace(columns, rows));
-        Appearance_measurement measured;
+        using SpanOwner<float> workspace = SpanOwner<float>.Allocate((int)imaging_appearance_workspace(columns, rows));
+        imaging_appearance_measurement measured;
         fixed (float* pixels = swatch.Block)
         fixed (float* scratch = workspace.Span)
-            measured = appearance_measured((Vector4*)pixels, columns, rows, 0f, scratch);
+            measured = imaging_appearance_measured((Vector4*)pixels, columns, rows, 0f, scratch);
         return measured.color_count is 0u
             ? Fault.Of(ImagingReason.NoSamples, (columns, rows))
             : new PictureAppearance {
-                Palette = new Palette(toSeq(((ReadOnlySpan<Appearance_color>)measured.colors)[..(int)measured.color_count].ToArray()).Map(static color => new PaletteColor(color.lab, color.share))),
+                Palette = new Palette(toSeq(((ReadOnlySpan<imaging_appearance_color>)measured.colors)[..(int)measured.color_count].ToArray()).Map(static color => new PaletteColor(color.lab, color.share))),
                 Texture = measured.octave_count > 0u
-                    ? Some(new TextureStatistics(measured.finest, toSeq(((ReadOnlySpan<Appearance_octave>)measured.octaves)[..(int)measured.octave_count].ToArray())))
+                    ? Some(new TextureStatistics(measured.finest, toSeq(((ReadOnlySpan<imaging_appearance_octave>)measured.octaves)[..(int)measured.octave_count].ToArray())))
                     : None,
                 Width = width.Filter(static held => (double)held.Meters is > 0d and < double.PositiveInfinity),
             };
     }
 
-    private static unsafe Appearance_color[] Gathered(Appearance_color[] colors) {
-        Appearance_color* held = stackalloc Appearance_color[2 * appearance_most_colors];
-        fixed (Appearance_color* stated = colors)
-            return new ReadOnlySpan<Appearance_color>(held, appearance_gathered(stated, colors.Length, held, held + appearance_most_colors)).ToArray();
+    private static unsafe imaging_appearance_color[] Gathered(imaging_appearance_color[] colors) {
+        imaging_appearance_color* held = stackalloc imaging_appearance_color[2 * imaging_appearance_most_colors];
+        fixed (imaging_appearance_color* stated = colors)
+            return new ReadOnlySpan<imaging_appearance_color>(held, imaging_appearance_gathered(stated, colors.Length, held, held + imaging_appearance_most_colors)).ToArray();
     }
 }
 
@@ -82,20 +82,20 @@ file sealed class AppearanceConverter : JsonConverter<PictureAppearance> {
 
     public override PictureAppearance Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
         Stored stored = JsonSerializer.Deserialize<Stored>(ref reader, s_json) ?? throw new JsonException(nameof(PictureAppearance));
-        Appearance_octave[] octaves = MemoryMarshal.Cast<float, Appearance_octave>(stored.Octaves).ToArray();
-        return octaves.Length <= appearance_most_octaves && MemoryMarshal.Cast<Appearance_octave, float>(octaves).Length == stored.Octaves.Length
+        imaging_appearance_octave[] octaves = MemoryMarshal.Cast<float, imaging_appearance_octave>(stored.Octaves).ToArray();
+        return octaves.Length <= imaging_appearance_most_octaves && MemoryMarshal.Cast<imaging_appearance_octave, float>(octaves).Length == stored.Octaves.Length
             ? new PictureAppearance {
                 Palette = stored.Colors,
                 Texture = octaves.Length > 0 ? Some(new TextureStatistics(stored.Finest, toSeq(octaves))) : None,
                 Width = stored.Width > 0d ? Some(UnitsNet.Length.FromMeters(stored.Width)) : None,
             }
-            : throw new JsonException($"{nameof(PictureAppearance)} holds {stored.Octaves.Length} numbers for up to {appearance_most_octaves} octaves");
+            : throw new JsonException($"{nameof(PictureAppearance)} holds {stored.Octaves.Length} numbers for up to {imaging_appearance_most_octaves} octaves");
     }
 
     public override void Write(Utf8JsonWriter writer, PictureAppearance value, JsonSerializerOptions options)
         => JsonSerializer.Serialize(writer, new Stored(
             value.Palette,
-            MemoryMarshal.Cast<Appearance_octave, float>(value.Texture.Map(static texture => texture.Octaves.ToArray()).IfNone([])).ToArray(),
+            MemoryMarshal.Cast<imaging_appearance_octave, float>(value.Texture.Map(static texture => texture.Octaves.ToArray()).IfNone([])).ToArray(),
             value.Texture.Map(static texture => texture.Finest).IfNone(0f),
             value.Width.Map(static width => (double)width.Meters).IfNone(0d)), s_json);
 }
@@ -156,11 +156,11 @@ public sealed record AppearanceDifference {
 
 [Description("What counts when pictures are ranked by how close they look")]
 public sealed record AppearanceSearch {
-    private readonly struct Comparing(Appearance_measurement query, Appearance_measurement[] looks, Appearance_comparison settings, Appearance_difference[] found) : IAction {
+    private readonly struct Comparing(imaging_appearance_measurement query, imaging_appearance_measurement[] looks, imaging_appearance_comparison settings, imaging_appearance_difference[] found) : IAction {
         public unsafe void Invoke(int i) {
-            float* workspace = stackalloc float[appearance_comparison_workspace];
-            (Appearance_measurement first, Appearance_measurement second) = (query, looks[i]);
-            found[i] = appearance_difference(&first, &second, settings, workspace);
+            float* workspace = stackalloc float[imaging_appearance_comparison_workspace];
+            (imaging_appearance_measurement first, imaging_appearance_measurement second) = (query, looks[i]);
+            found[i] = imaging_appearance_difference_of(&first, &second, settings, workspace);
         }
     }
 
@@ -188,15 +188,15 @@ public sealed record AppearanceSearch {
 
     [Description("Every candidate with its difference from the query, nearest first")]
     public Seq<(T Item, AppearanceDifference Difference)> Rank<T>(PictureAppearance query, Seq<T> candidates, Func<T, PictureAppearance> appearance) {
-        Appearance_measurement first = query.Measurement;
-        Appearance_measurement[] looks = [.. candidates.Map(candidate => appearance(candidate).Measurement)];
-        Appearance_difference[] found = new Appearance_difference[looks.Length];
-        Appearance_comparison settings = new() { stops = Stops, tint = Tint, unmatched = float.Clamp(Unmatched, 0f, 0.9f), turning = Upright ? 0u : 1u };
+        imaging_appearance_measurement first = query.Measurement;
+        imaging_appearance_measurement[] looks = [.. candidates.Map(candidate => appearance(candidate).Measurement)];
+        imaging_appearance_difference[] found = new imaging_appearance_difference[looks.Length];
+        imaging_appearance_comparison settings = new() { stops = Stops, tint = Tint, unmatched = float.Clamp(Unmatched, 0f, 0.9f), turning = Upright ? 0u : 1u };
         ParallelHelper.For(0, looks.Length, new Comparing(first, looks, settings, found), 16);
         return toSeq(candidates.Map((candidate, index) => (Item: candidate, Difference: Explained(first, looks[index], found[index]))).OrderBy(static row => row.Difference.Distance)).Strict();
     }
 
-    private AppearanceDifference Explained(Appearance_measurement first, Appearance_measurement second, Appearance_difference found) {
+    private AppearanceDifference Explained(imaging_appearance_measurement first, imaging_appearance_measurement second, imaging_appearance_difference found) {
         (bool compared, bool sized, bool known) = (found.texture.compared > 0u, first.width > 0f, second.width > 0f);
         float texture = first.octave_count > 0u ? Texture : 0f;
         float distance = (Color * found.color.distance + texture * (compared ? found.texture.distance : 1f)) / (Color + texture);
@@ -209,7 +209,7 @@ public sealed record AppearanceSearch {
                 Stops = stops,
                 Tint = found.color.light - new Vector3(stops),
                 Matches = toSeq(matches.Index().Where(static match => match.Item > 0f).OrderByDescending(static match => match.Item).Select(match =>
-                    (First: Stated(first.colors[match.Index / appearance_most_colors]), Second: Stated(second.colors[match.Index % appearance_most_colors]), Share: match.Item))).Strict(),
+                    (First: Stated(first.colors[match.Index / imaging_appearance_most_colors]), Second: Stated(second.colors[match.Index % imaging_appearance_most_colors]), Share: match.Item))).Strict(),
             },
             Texture = compared
                 ? Some(new TextureDifference {
@@ -226,6 +226,6 @@ public sealed record AppearanceSearch {
                 : None,
         };
 
-        static PaletteColor Stated(Appearance_color color) => new(color.lab, color.share);
+        static PaletteColor Stated(imaging_appearance_color color) => new(color.lab, color.share);
     }
 }

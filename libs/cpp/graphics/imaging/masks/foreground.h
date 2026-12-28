@@ -44,10 +44,10 @@ typedef struct SUBJECT(quality) imaging_foreground {
     float interval SUPPLIED("Seconds since the frame before. 0 takes each frame alone, whatever the half life");
     float spill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light of the backdrop taken off the subject along its edge, which gets as much of the scene's in its place") USUAL(0.0F, 0.6F);
     float spread PARAMETER(parameter_unit_short_side, 0.0F, 0.25F, "Distance over which that light reaches into the subject") USUAL(0.005F, 0.05F);
-    motion_field motion SUPPLIED("What the picture of motion holds");
+    shading_motion_field motion SUPPLIED("What the picture of motion holds");
 } imaging_foreground;
 
-static_assert(sizeof(imaging_foreground) == 48U + sizeof(motion_field) && alignof(imaging_foreground) == 4U);
+static_assert(sizeof(imaging_foreground) == 48U + sizeof(shading_motion_field) && alignof(imaging_foreground) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

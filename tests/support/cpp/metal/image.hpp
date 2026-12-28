@@ -39,8 +39,8 @@ inline constexpr std::array<std::array<float, 4>, 6> hue_wheel{{{1, 0, 1, 1}, {1
 // --- [TYPES] ---------------------------------------------------------------------------
 
 template <typename Parameters>
-struct alignas(sizeof(metal_step_header)) Instruction {
-    metal_step_header header{.stride = sizeof(Instruction), .reserved = {}};
+struct alignas(sizeof(parameter_step)) Instruction {
+    parameter_step header{.stride = sizeof(Instruction), .reserved = {}};
     Parameters parameters;
 };
 
@@ -177,7 +177,7 @@ struct Image {
         std::variant<std::span<const std::array<float, 4>>, id<MTLTexture>> input,
         std::vector<id<MTLAllocation>> reads = {},
         std::source_location source = std::source_location::current()) const -> std::vector<std::array<float, 4>> {
-        static_assert(offsetof(Instruction<Parameters>, parameters) == sizeof(metal_step_header));
+        static_assert(offsetof(Instruction<Parameters>, parameters) == sizeof(parameter_step));
         return color_program(std::vector{std::move(function)}, uniform(Instruction<Parameters>{.parameters = parameters}, source), std::move(input), std::move(reads), source);
     }
 };

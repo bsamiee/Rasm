@@ -42,7 +42,7 @@ typedef struct effect_layer_brushing {
     packed_float2 pitch PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points a groove spans across and along it, equal for an even grain and 0 for none") USUAL(0.0F, 64.0F);
     float depth PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points from the mean to the highest ridge") USUAL(0.0F, 2.0F);
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction across the grooves") USUAL(-1.5707963F, 1.5707963F);
-    metal_octaves_parameters octaves;
+    shading_octaves octaves;
     uint32_t seed;
 } effect_layer_brushing;
 

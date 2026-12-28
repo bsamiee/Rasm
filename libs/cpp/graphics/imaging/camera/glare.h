@@ -243,8 +243,8 @@ typedef struct SUBJECT(light) imaging_glare_scene {
     float strength PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on the light the causes and the air take from its place, up to all of it") USUAL(0.0F, 4.0F);
     float size PARAMETER(parameter_unit_one, 1.0e-3F, 1000.0F, "Factor on the distances the causes spread it over") USUAL(0.25F, 4.0F);
     uint32_t halvings SUPPLIED("Times the whole picture was halved to the copy its far light is gathered over");
-    metal_grid_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it");
-    metal_grid_origin whole SUPPLIED("Pixels of the whole picture, by which every distance counts. 0 where the picture is all of it");
+    shading_kernel_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture, by which every distance counts. 0 where the picture is all of it");
 } imaging_glare_scene;
 
 [[gnu::nothrow]] MEANING("Passes that spread the light of a picture as its causes and the air scatter it") size_t imaging_glare_plan(

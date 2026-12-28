@@ -16,11 +16,11 @@ internal import SwiftUI
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Missing: Equatable, Sendable {
         public var color: EffectColor = .light(.zero)
-        public var hatch: hatch_family = .lines
+        public var hatch: shading_hatch_family = .lines
         public var ink: EffectColor = .light(.zero)
     }
 
-    public var scale: value_scale
+    public var scale: shading_value_scale
     public var stops: [Stop]
     public var blend: field_blend = .perceptual
     public var opacity: Float = 1
@@ -39,7 +39,7 @@ extension ColorScale {
     public init(_ range: ClosedRange<Float>, colors: [EffectColor], blend: field_blend = .perceptual) {
         let last = Float(max(colors.count - 1, 1))
         let stops = colors.enumerated().map { index, color in Stop(share: Float(index) / last, color: color) }
-        self.init(scale: value_scale(from: range.lowerBound, to: range.upperBound), stops: stops, blend: blend)
+        self.init(scale: shading_value_scale(from: range.lowerBound, to: range.upperBound), stops: stops, blend: blend)
     }
 
     public func contoured(
