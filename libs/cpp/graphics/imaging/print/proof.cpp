@@ -291,13 +291,13 @@ auto rows_along_form(Plan& plan, const Shop& shop, Resource picture, Resource to
             const bool crowded = std::abs(rows.crowding.x) + std::abs(rows.crowding.y) > 0.0F;
             const auto first = std::to_underlying(print_role_rows) + (2U * field);
             const auto pairs = lasts ? std::optional{Stripe_pairs{.stripes = first, .waves = first + 1U}} : std::nullopt;
-            const auto solved = stripes(plan,
+            const auto row = stripes(plan,
                 rows,
                 Stripe_grid::over(proof.columns, proof.rows, rows),
                 directions,
                 crowded ? toned(index) : Resource::none,
                 {.outlines = outlines, .motion = motion, .field = proof.motion, .pairs = pairs});
-            return Solved_stripes{.stripes = plan.delivered(first, solved.stripes), .waves = plan.delivered(first + 1U, solved.waves)};
+            return Solved_stripes{.stripes = plan.delivered(first, row.stripes), .waves = plan.delivered(first + 1U, row.waves)};
         };
         return plate != shop.job.plates.end() ? laid() : Solved_stripes{};
     }) | std::ranges::to<std::vector>();
