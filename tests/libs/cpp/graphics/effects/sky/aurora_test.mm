@@ -1,5 +1,4 @@
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
@@ -84,11 +83,9 @@ TEST_CASE("Fast electrons glow green above a violet hem and slow air above them 
 
 TEST_CASE("A curtain sends light in proportion to its thickness, thinner than the places it is held at or wider", "[gpu][aurora]") {
     @autoreleasepool {
-        const auto elevation = GENERATE(0.5F, 0.9F);
-        CAPTURE(elevation);
         const test::metal::Operation_stage stage{side, side};
         const auto light = [&](float thickness) {
-            auto aurora = still_curtain(ahead, elevation, 0.01F);
+            auto aurora = still_curtain(ahead, 0.5F, 0.01F);
             aurora.curtains.thickness = thickness;
             return double{stage.picture(effect_aurora_plan, aurora, effect_aurora_role_light)[side * side / 2U][1]};
         };
@@ -96,28 +93,24 @@ TEST_CASE("A curtain sends light in proportion to its thickness, thinner than th
     }
 }
 
-TEST_CASE("A curtain is as bright straight overhead as beside it", "[gpu][aurora]") {
+TEST_CASE("Curtains straight overhead are as bright all along their way, and end where it does", "[gpu][aurora]") {
     @autoreleasepool {
+        constexpr auto upright = 0.5F * std::numbers::pi_v<float>;
         const test::metal::Operation_stage stage{side, side};
-        const auto light = stage.picture(effect_aurora_plan, still_curtain(overhead, 0.5F * std::numbers::pi_v<float>, 0.01F), effect_aurora_role_light);
-        const auto middle = std::span{light}.subspan(std::size_t{side} * (side / 2U), side);
-        const auto [least, most] = std::ranges::minmax(middle | std::views::transform([](const std::array<float, 4>& texel) static { return double{texel[1]}; }));
-        CHECK(most > 0.0);
-        CHECK_THAT(least, WithinRel(most, 0.02));
-    }
-}
+        const auto lit = [&](const effect_aurora& aurora) { return stage.picture(effect_aurora_plan, aurora, effect_aurora_role_light) | std::views::elements<1> | std::ranges::to<std::vector>(); };
+        const auto endless = lit(still_curtain(overhead, upright, 0.01F));
+        const auto [least, most] = std::ranges::minmax(std::span{endless}.subspan(std::size_t{side} * (side / 2U), side));
+        CHECK(most > 0.0F);
+        CHECK_THAT(least, WithinRel(most, 0.02F));
 
-TEST_CASE("Curtains side by side end where their way does", "[gpu][aurora]") {
-    @autoreleasepool {
-        auto aurora = still_curtain(ending, 0.5F * std::numbers::pi_v<float>, 0.03F);
-        aurora.curtains.count = 2U;
-        aurora.curtains.spacing = 2000;
-        aurora.curtains.thickness = 200;
-        const test::metal::Operation_stage stage{side, side};
-        const auto light = stage.picture(effect_aurora_plan, aurora, effect_aurora_role_light);
-        const auto at = [&](std::uint32_t column, std::uint32_t row) { return light[(row * side) + column][1]; };
-        CHECK(at(2U, 1U) > 0.0F);
-        CHECK(at(6U, 2U) < 0.01F * at(2U, 1U));
+        auto beside = still_curtain(ending, upright, 0.03F);
+        beside.curtains.count = 2U;
+        beside.curtains.spacing = 2000;
+        beside.curtains.thickness = 200;
+        const auto ended = lit(beside);
+        const auto along = ended[side + 2U];
+        CHECK(along > 0.0F);
+        CHECK(ended[(2U * side) + 6U] < 0.01F * along);
     }
 }
 

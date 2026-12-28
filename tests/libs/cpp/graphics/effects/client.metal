@@ -5,16 +5,14 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto drawn(const thread Client_gain& effect, const Site at) -> float4 { return float4(effect.gain * at.color.rgb, at.color.a); }
+template <typename Read>
+[[gnu::always_inline]] static inline auto drawn(const thread Client_gain& effect, const Site at, const Effect_mask<Read> mask) -> float4 {
+    return float4(metal::mix(1.0F, effect.gain, mask(at.position)) * at.color.rgb, at.color.a);
+}
 
 static inline auto drawn(const thread Client_reading& effect, const Site at) -> float4 { return effect.exposure * at.linear(at.color); }
 
 static inline auto drawn(const thread Client_flood& effect, const Site) -> Lit_layer { return {float4(effect.light), float3(0.0F)}; }
-
-template <typename Read>
-[[gnu::always_inline]] static inline auto drawn(const thread Client_added& effect, const Site at, const Effect_mask<Read> mask) -> float4 {
-    return at.color + float4(float3(effect.light * mask(at.position)), 0.0F);
-}
 
 template <typename Layer, typename Read>
 [[gnu::always_inline]] static inline auto drawn(const thread Client_shift& effect, const Layer_site<Layer> at, const Effect_mask<Read> mask) -> float4 {
@@ -31,6 +29,5 @@ template <typename Layer>
 INSTANTIATE_EFFECT(Client_gain);
 INSTANTIATE_EFFECT(Client_reading);
 INSTANTIATE_EFFECT(Client_flood);
-INSTANTIATE_EFFECT(Client_added);
 INSTANTIATE_EFFECT(Client_shift);
 INSTANTIATE_EFFECT(Client_blur);
