@@ -1,12 +1,13 @@
 #pragma once
 
-#include <stddef.h>
-#include <stdint.h>
-
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "paths.h"
+#ifndef __METAL_VERSION__
+#include <stddef.h>
+#include <stdint.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,6 +20,17 @@ extern "C" {
 enum : uint32_t { vector_level_limit = 1U << 12U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct vector_contour_counts {
+    uint32_t curve_count MEANING("Curves the levels take, those of loops left out among them, and vector_none past 32 bits. Beyond their room nothing is written and the other counts are 0");
+    uint32_t path_count MEANING("Paths the curves join into. Beyond their room nothing is written and the counts below are 0");
+    uint32_t verb_count;
+    uint32_t point_count;
+} vector_contour_counts;
+
+static_assert(sizeof(vector_contour_counts) == 16U);
+
+#ifndef __METAL_VERSION__
 
 typedef struct vector_contours {
     metal_packed_float3x2 frame MEANING("Pixels of the field to units of the paths");
@@ -36,13 +48,6 @@ typedef struct vector_contours {
     float least_loop PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Length under which a closed line is left out, told from the pixels it crosses");
 } vector_contours;
 
-typedef struct vector_contour_counts {
-    uint32_t curve_count MEANING("Curves the levels take, those of loops left out among them, and vector_none past 32 bits. Beyond their room nothing is written and the other counts are 0");
-    uint32_t path_count MEANING("Paths the curves join into. Beyond their room nothing is written and the counts below are 0");
-    uint32_t verb_count;
-    uint32_t point_count;
-} vector_contour_counts;
-
 typedef enum __attribute__((enum_extensibility(closed))) vector_contours_role : uint32_t {
     vector_contours_role_field MEANING("The picture traced, of the size requested. A pixel that is not finite holds no line"),
     vector_contours_role_slopes MEANING(
@@ -55,7 +60,7 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_contours_role : 
     vector_contours_role_counts MEANING("One vector_contour_counts")
 } vector_contours_role;
 
-static_assert(sizeof(vector_contours) == 72U && sizeof(vector_contour_counts) == 16U);
+static_assert(sizeof(vector_contours) == 72U);
 static_assert(offsetof(vector_contours, levels) == 40U && offsetof(vector_contours, period) == 52U && offsetof(vector_contours, path_capacity) == 64U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -63,6 +68,8 @@ static_assert(offsetof(vector_contours, levels) == 40U && offsetof(vector_contou
 [[gnu::nothrow]] MEANING("Traces the lines on which a field takes a value and joins them into vector_paths. A line follows one side of its level, with the higher values on its right as seen in the "
                          "picture, and one along solved rows runs either way. It ends at the border of the field, at a missing pixel and where a wrapped field turns about a point") size_t
     vector_contours_plan(const vector_contours* contours, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#endif
 
 #pragma clang assume_nonnull end
 
