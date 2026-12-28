@@ -321,4 +321,4 @@ def _refused(request: _Work, cause: BlenderReason, member: str, /) -> Error[Faul
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CapturedContext", "Scheduler"]
+__all__ = ["CapturedContext"]
