@@ -92,6 +92,7 @@ if(TARGET rasm-scheduling)
         FROM graphics/shading
         KERNELS ${PROJECT_NAME} rasm-reconstruction rasm-scheduling-abi rasm-shading
         SOURCES ${relief}
+        OPTIONS -fno-strict-aliasing
         INCLUDE_TARGETS rasm-imaging rasm-viewport
     )
 endif()
