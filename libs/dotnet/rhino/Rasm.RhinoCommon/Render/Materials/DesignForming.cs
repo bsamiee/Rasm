@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
+using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
@@ -47,6 +48,9 @@ public class DesignForming {
 
     [Description("Opens what draws a design in a preview at the pixels each view shows. None without a graphics processor, and a preview then shows formed maps")]
     public virtual Option<IO<ISurfacePainter>> Painter(RhinoDoc document) => None;
+
+    [Description("Draws the pictures and prints a design is to show, for as long as the scope it is opened in. None without a graphics processor")]
+    public virtual Option<IO<IRenderer>> Renderer => None;
 
     [Description("The processor forms a texel for each pixel and shows the color of the surface as its relief turns it to and from the lamps, without shadows, shine or perspective")]
     public virtual IO<PixelFrame> Picture(MaterialDesign design, DesignPicture asked)

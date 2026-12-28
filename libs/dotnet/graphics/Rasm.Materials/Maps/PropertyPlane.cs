@@ -256,7 +256,7 @@ public sealed class PropertyPlane {
         }
     }
 
-    public PixelStream Stream => new(Extent, Window, new PixelContent.Values(), region => IO.lift(() => PixelExtent.Validated(region.Width, region.Height).Map(size =>
+    public PixelReader Stream => new(Extent, Window, new PixelContent.Values(), region => IO.lift(() => PixelExtent.Validated(region.Width, region.Height).Map(size =>
         new PixelFrame(region.Location, size, Extent, new PixelContent.Values(), block => {
             Span<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(block);
             pixels.Fill(Vector4.UnitW);

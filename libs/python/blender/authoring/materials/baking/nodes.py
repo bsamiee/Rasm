@@ -312,12 +312,15 @@ def _lit(scope: ExitStack, uv_map: str, flat: bpy.types.ShaderNodeTree, /) -> Ou
     def placed(surface: Input, offset: Input, wires: Mapping[str, tuple[Socket, bpy.types.NodeSocket]], /) -> Outcome[_Worn]:
         drawn = dict[tuple[Expr, Input[float]], _Sample]()
 
+        def weighed(lane: Expr, area: Input[float], /) -> Input[float]:
+            return product(lane, area)
+
         def sampled(lanes: tuple[Input[float], ...], area: Input[float] = 1.0, /) -> _Lanes:
             return tuple(drawn.setdefault((lane, area), _Sample(len(drawn))) if isinstance(lane, Expr) else float(lane) for lane in lanes)
 
         parts = tuple(Part(sampled((area,)), {name: sampled(lanes, area) for name, lanes in closure_lanes(closure, uv_map).items()}) for closure, area in closures(surface).items())
         raised = sampled((0.0 if offset is None else vector_math("DOT_PRODUCT", offset, geometry_normal()),))
-        shown = {f"pass_{order}": combine_xyz(*pack) for order, pack in enumerate(batched(starmap(product, drawn), 3))}
+        shown = {f"pass_{order}": combine_xyz(*pack) for order, pack in enumerate(batched(starmap(weighed, drawn), 3))}
 
         for node in tuple(flat.nodes):
             if isinstance(node, bpy.types.ShaderNodeOutputMaterial):

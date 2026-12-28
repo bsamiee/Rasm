@@ -102,6 +102,7 @@ struct Offscreen_shot {
     std::optional<const ON_3dmView&> focus{};
     std::optional<const rhino_frame_mask&> mask{};
     CDisplayPipelineAttributes::ContextsForDrawToDC context{CDisplayPipelineAttributes::ContextsForDrawToDC::kViewCapture};
+    float scale{1.0F};
     bool conduits{};
     std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)> before_frame{};
     std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)> in_frame{};

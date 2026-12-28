@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <limits>
 #include <numbers>
 #include <ranges>
@@ -39,7 +40,7 @@ using scheduling::within_limits;
 constexpr auto channel_forks = 7U;
 constexpr auto faintest = 0x1p-10;
 
-enum class Use : std::uint32_t { width, chance, place, side, length, pause, current };
+enum class Use : std::uint8_t { width, chance, place, side, length, pause, current };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -95,7 +96,7 @@ auto greatest(const packed_float3& color) -> float { return std::max({color.x, c
 
 auto bent(std::span<const field_branch_station> guide, const field_branch_bends& bends) -> std::vector<field_branch_station> {
     std::vector<field_branch_station> rows(field_branches_bend(guide.data(), guide.size(), &bends, nullptr, 0UZ));
-    field_branches_bend(guide.data(), guide.size(), &bends, rows.data(), rows.size());
+    rows.resize(field_branches_bend(guide.data(), guide.size(), &bends, rows.data(), rows.size()));
     return rows;
 }
 
@@ -108,7 +109,8 @@ auto forked(const effect_lightning_channel& channel, const Draws& draws, std::sp
     };
     const auto level = static_cast<std::uint32_t>(std::bit_width(number + 1U));
     const auto spaced = static_cast<float>((2U * (number + 1U)) - (1U << level) + 1U) / static_cast<float>(1U << level);
-    const auto turns = (std::numbers::phi_v<float> * static_cast<float>(number / channel_forks)) + draws.steady(number, Use::place);
+    const auto passed = number / channel_forks;
+    const auto turns = (std::numbers::phi_v<float> * static_cast<float>(passed)) + draws.steady(number, Use::place);
     const auto share = number < channel_forks ? spaced : 0.25F + (0.5F * (turns - std::floor(turns)));
     const auto root = at(share);
     const auto& anchor = path[root];
@@ -139,8 +141,8 @@ auto grown(const effect_lightning_channel& channel, std::span<const field_branch
     const Draws draws{channel.bends};
     const auto stated = std::ranges::any_of(way, [](float radius) static { return radius > 0.0F; }, &field_branch_station::radius);
     auto rows = bent(way, channel.bends);
-    std::ranges::for_each(std::views::enumerate(rows), [&](auto&& row) {
-        auto&& [place, station] = row;
+    std::ranges::for_each(std::views::enumerate(rows), [&](const auto& row) {
+        const auto& [place, station] = row;
         station.radius = (stated ? station.radius : 0.5F * channel.width) * (1.0F + (channel.unevenness * draws.varied(static_cast<std::uint32_t>(place), Use::width)));
         station.arrival = channel.speed > 0.0F ? rows.front().arrival + ((station.distance - rows.front().distance) / channel.speed) : station.arrival;
     });
@@ -319,9 +321,8 @@ auto planned(const effect_lightning& lightning, const scheduling_request& reques
 }
 
 template <typename Item>
-auto written(const std::vector<Item>& items, void* _Nullable storage, std::size_t capacity) -> std::size_t {
-    const auto room = data::outcomes::borrowed(static_cast<std::byte*>(storage), items.size() <= capacity ? items.size() * sizeof(Item) : 0UZ);
-    std::ranges::copy(std::as_bytes(std::span{items}).first(room.size()), room.begin());
+auto written(const std::vector<Item>& items, std::span<Item> room) -> std::size_t {
+    std::ranges::copy(std::span{items}.first(items.size() <= room.size() ? items.size() : 0UZ), room.begin());
     return items.size();
 }
 
@@ -330,11 +331,11 @@ auto written(const std::vector<Item>& items, void* _Nullable storage, std::size_
 // --- [INTERFACE]
 
 extern "C" auto effect_lightning_write(const effect_lightning* lightning, void* block, std::size_t size) noexcept -> std::size_t {
-    return drawable(*lightning) ? written(block_of(*lightning).bytes, block, size) : 0UZ;
+    return drawable(*lightning) ? written(block_of(*lightning).bytes, data::outcomes::borrowed(static_cast<std::byte*>(block), size)) : 0UZ;
 }
 
 extern "C" auto effect_lightning_lamps_read(const effect_lightning* lightning, metal_light* lamps, std::size_t capacity) noexcept -> std::size_t {
-    return drawable(*lightning) ? written(lamps_of(*lightning, capacity), lamps, capacity) : 0UZ;
+    return drawable(*lightning) ? written(lamps_of(*lightning, capacity), data::outcomes::borrowed(lamps, capacity)) : 0UZ;
 }
 
 extern "C" auto effect_lightning_plan(const effect_lightning* lightning, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {

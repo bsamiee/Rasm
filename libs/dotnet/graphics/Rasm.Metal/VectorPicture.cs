@@ -496,7 +496,7 @@ internal sealed class VectorRows {
             start = new vector_end { cap = stroke.StartCap, taper = length(stroke.StartTaper) }, end = new vector_end { cap = stroke.EndCap, taper = length(stroke.EndTaper) },
             bristle_width = length(stroke.Bristles.Width), bristle_length = length(stroke.Bristles.Reach), dash_phase = (float)phase,
             first_dash = dash, dash_count = (uint)dashes.Count, first_width = width, width_count = (uint)stroke.Profile.Count,
-            join = stroke.Join, space = stroke.NonScaling ? vector_width_space.pixels : vector_width_space.path,
+            join = stroke.Join, space = stroke.NonScaling ? vector_width_space.pixels : vector_width_space.user,
         });
     }
 
@@ -549,7 +549,7 @@ internal sealed class VectorRows {
         (Matrix3x2 frame, vector_paint paint) = gradient switch {
             VectorPaint.Linear line => (Framed(line.Start, line.End - line.Start), new vector_paint { kind = vector_paint_kind.linear }),
             VectorPaint.Radial disc => (Framed(disc.Center, disc.Radius), new vector_paint {
-                kind = vector_paint_kind.radial, focus = Point((disc.FocalPoint.IfNone(disc.Center) - disc.Center) / disc.Radius), focus_radius = (float)(disc.FocalRadius / disc.Radius),
+                kind = vector_paint_kind.radial, focal_point = Point((disc.FocalPoint.IfNone(disc.Center) - disc.Center) / disc.Radius), focal_radius = (float)(disc.FocalRadius / disc.Radius),
             }),
             VectorPaint.Conic turn => (Matrix3x2.CreateScale(1f, turn.Sweep.Radians < 0d ? -1f : 1f) * Framed(turn.Center, Complex.FromPolarCoordinates(1d, (double)turn.Start.Radians)),
                 new vector_paint { kind = vector_paint_kind.conic, sweep = float.Clamp(float.Abs((float)turn.Sweep.Revolutions), float.ScaleB(1f, -20), 1f) }),

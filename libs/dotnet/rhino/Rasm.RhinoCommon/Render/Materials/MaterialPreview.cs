@@ -80,8 +80,8 @@ public sealed class MaterialPreview {
 
     private IO<Unit> Follow(Option<Request> request)
         => request.Match(
-            Some: next => Scopes.Replace(_work, Scopes.Forked(+(Formed(next) | @catch(static error => !error.Is(Errors.Cancelled),
-                error => Blank.OnMainThread >> IO.fail<Unit>(error))))).Map(unit),
+            Some: next => Scopes.Replace(_work, Scopes.Forked(Formed(next) | @catch(static error => !error.Is(Errors.Cancelled),
+                error => Blank.OnMainThread >> IO.fail<Unit>(error)))).Map(unit),
             None: () => Scopes.Clear(_work) >> Blank).Scoped(Some(_scope));
 
     private IO<Unit> Blank => (_painter.Traverse(static painter => painter.Clear).As() >> Scopes.Clear(_shown) >> Scopes.Clear(_dressed) >> Scopes.Clear(_laid)).Scoped(Some(_scope));

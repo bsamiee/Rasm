@@ -189,7 +189,8 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
     def independent(self) -> int:
         """Test pairs whose samples no earlier one has shown: one piece of a real thing in however many pictures, or one place of a made one."""
         tests = (frozenset((self.pictures[file].side, self.pictures[file].specimen) for file in (pair.left, pair.right)) for pair in self.pairs if pair.role is Role.TEST)
-        return len(reduce(lambda held, shown: held if held & shown else held | shown, tests, frozenset[tuple[Side, str]]())) // len(Side)
+        fresh = reduce(lambda held, shown: held if held & shown else held | shown, tests, frozenset[tuple[Side, str]]())
+        return len(fresh) // len(Side)
 
     def source(self, frame: Frame, /) -> Path:
         """The file behind a frame or any cut of it."""

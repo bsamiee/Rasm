@@ -61,7 +61,7 @@ class AreaRef(msgspec.Struct, frozen=True, kw_only=True, weakref=True):
         """Returns the area with its referenced region, Nothing once either closed."""
         return next(
             (
-                Some(EditorArea(window=window, area=area, region=option.of_optional(region)))
+                Some(EditorArea(window=window, area=area, region=region))
                 for window in open_windows()
                 if window_screen(window) == (self.window_address, self.screen_uid)
                 for area in _window_areas(window)
@@ -77,14 +77,12 @@ class EditorArea(msgspec.Struct, frozen=True, kw_only=True):
 
     window: bpy.types.Window
     area: bpy.types.Area
-    region: Option[bpy.types.Region] = NOTHING
+    region: bpy.types.Region | None = None
 
     @classmethod
     def current(cls, context: bpy.types.Context) -> Outcome[Self]:
         """Returns the context's window, area and region, with a fault for each of the first two it lacks."""
-        return combined(context_member(context, bpy.types.Window), context_member(context, bpy.types.Area)).map(
-            lambda window, area: cls(window=window, area=area, region=option.of_optional(context.region))
-        )
+        return combined(context_member(context, bpy.types.Window), context_member(context, bpy.types.Area)).map(lambda window, area: cls(window=window, area=area, region=context.region))
 
     @property
     def ref(self) -> Option[AreaRef]:
@@ -94,28 +92,25 @@ class EditorArea(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def region_ref(self) -> Option[AreaRef]:
         """Identity of the area with its region, Nothing without one."""
-        return self.region.bind(partial(AreaRef.of, self.window, self.area))
+        return NOTHING if self.region is None else AreaRef.of(self.window, self.area, self.region)
 
     # --- [REGIONS]
 
     def region_of(self, kind: "rna_enums.RegionTypeItems" = "WINDOW") -> Outcome[bpy.types.Region]:
         """Returns the held region when it is of the type, else the area's first of it."""
-        return present(
-            self.area,
-            kind,
-            self.region.filter(lambda region: region.type == kind).or_else_with(lambda: option.of_optional(next((region for region in self.area.regions if region.type == kind), None))),
-        )
+        held = () if self.region is None else (self.region,)
+        return present(self.area, kind, next((region for region in chain(held, self.area.regions) if region.type == kind), None))
 
     def within(self, kind: "rna_enums.RegionTypeItems" = "WINDOW") -> Outcome[Self]:
         """Returns the area with its region of a type."""
-        return self.region_of(kind).map(lambda region: msgspec.structs.replace(self, region=Some(region)))
+        return self.region_of(kind).map(lambda region: msgspec.structs.replace(self, region=region))
 
     # --- [CALLS]
 
     @property
     def override(self) -> bpy.types.ContextTempOverride:
         """Context override of the window, area and region."""
-        return bpy.context.temp_override(window=self.window, area=self.area, region=self.region.to_optional())
+        return bpy.context.temp_override(window=self.window, area=self.area, region=self.region)
 
     def run(
         self,
@@ -133,7 +128,7 @@ class EditorArea(msgspec.Struct, frozen=True, kw_only=True):
 
     def retyped(self, ui_type: str, /) -> Outcome[bool]:
         """Switches the area to an editor type, and returns whether it had another."""
-        with msgspec.structs.replace(self, region=NOTHING).override:
+        with msgspec.structs.replace(self, region=None).override:
             return write(self.area, {"ui_type": ui_type}).map(bool)
 
     # --- [COORDINATES]
@@ -145,18 +140,15 @@ class EditorArea(msgspec.Struct, frozen=True, kw_only=True):
 
     def to_view(self, x: float, y: float, /) -> Option[tuple[float, float]]:
         """Maps a region pixel to editor coordinates (node positions, frames and channels, image shares), Nothing without a region."""
-        scale = self.view_scale
-
-        def viewed(region: bpy.types.Region) -> tuple[float, float]:
-            across, up = region.view2d.region_to_view(x, y)
-            return across / scale, up / scale
-
-        return self.region.map(viewed)
+        if self.region is None:
+            return NOTHING
+        scale, (across, up) = self.view_scale, self.region.view2d.region_to_view(x, y)
+        return Some((across / scale, up / scale))
 
     def from_view(self, rect: Rect, /) -> Option[Rect]:
         """Maps a rectangle in editor coordinates to region pixels, past the region's edges too."""
         scale = self.view_scale
-        return self.region.bind(lambda region: view_rect(region, Rect(rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale)))
+        return NOTHING if self.region is None else view_rect(self.region, Rect(rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale))
 
     def project(self, point: Vector, /) -> Option[Vector]:
         """Maps a world point to region pixels of a 3D View, Nothing behind a perspective view."""
@@ -171,13 +163,17 @@ class EditorArea(msgspec.Struct, frozen=True, kw_only=True):
         return self._view3d().starmap(lambda region, view: (region_2d_to_origin_3d(region, view, point, clamp=clamp), region_2d_to_vector_3d(region, view, point)))
 
     def _view3d(self) -> Option[tuple[bpy.types.Region, bpy.types.RegionView3D]]:
-        return self.region.bind(lambda region: option.of_optional(try_downcast(bpy.types.RegionView3D, region.data)).map(lambda view: (region, view)))
+        match self.region:
+            case bpy.types.Region(data=bpy.types.RegionView3D() as view) as region:
+                return Some((region, view))
+            case _:
+                return NOTHING
 
     # --- [PIXELS]
 
     def screenshot(self, rect: Rect | None = None, /, *, use_alpha: bool = False) -> Outcome[NDArray[numpy.uint8]]:
         """Returns what the window shows of the region, or of the area without one, as RGBA with the top row first."""
-        shown: bpy.types.Region | bpy.types.Area = self.region.to_optional() or self.area
+        shown = self.region or self.area
         bounds = Rect(shown.x, shown.y, shown.width, shown.height)
         x, y, width, height = (bounds if rect is None else rect.translated(bounds.x, bounds.y).intersection(bounds)).pixels
         if min(width, height) <= 0:

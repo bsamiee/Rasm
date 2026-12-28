@@ -18,8 +18,16 @@
             "sieves": [{ "opening": 0.0375, "passing": 1.0 }, { "opening": 0.019, "passing": 0.71 }, { "opening": 0.0095, "passing": 0.377 }, { "opening": 0.00475, "passing": 0.174 }, { "opening": 0.00236 }]
         },
         "stone_mastic": {
-            "source": "studies/evidence/masonry/ground.md [04]: stone mastic of 12.5 mm stone, over what passes 1.2 mm",
-            "sieves": [{ "opening": 0.0125, "passing": 0.95 }, { "opening": 0.0095, "passing": 0.52 }, { "opening": 0.00475, "passing": 0.24 }, { "opening": 0.00236, "passing": 0.2 }, { "opening": 0.0012 }]
+            "source": "studies/evidence/masonry/ground.md [04]: stone mastic of 12.5 mm stone, over the 17 percent that pass 1.2 mm. Hardly any stone lies between 1.2 and 4.75 mm",
+            "sieves": [{ "opening": 0.019, "passing": 1.0 }, { "opening": 0.0125, "passing": 0.94 }, { "opening": 0.0095, "passing": 0.422 }, { "opening": 0.00475, "passing": 0.084 }, { "opening": 0.00236, "passing": 0.036 }, { "opening": 0.0012 }]
+        },
+        "fine_stone_mastic": {
+            "source": "studies/evidence/masonry/ground.md [04], Red cycleway: stone mastic of 6 mm stone in the middle of its limits, over the 32.5 percent that pass 2 mm",
+            "sieves": [{ "opening": 0.01, "passing": 1.0 }, { "opening": 0.0063, "passing": 0.926 }, { "opening": 0.004, "passing": 0.037 }, { "opening": 0.002 }]
+        },
+        "talus": {
+            "source": "studies/evidence/masonry/ground.md [02], Talus under a cliff: 55 mm in the middle with a deviation of 0.2 in the logarithm to the base of ten, cut off at two deviations",
+            "sieves": [{ "opening": 0.14, "passing": 1.0 }, { "opening": 0.1, "passing": 0.9 }, { "opening": 0.075, "passing": 0.75 }, { "opening": 0.055, "passing": 0.5 }, { "opening": 0.04, "passing": 0.245 }, { "opening": 0.03, "passing": 0.095 }, { "opening": 0.02 }]
         }
     },
     "material_fracture_filling": { "grit": { "body": { "color": [0.25, 0.135, 0.07], "roughness": 0.95, "ior": 1.5 }, "margin": { "color": [0.05, 0.038, 0.03], "roughness": 0.9, "ior": 1.5 }, "margin_rise": -0.0008, "opacity": 1.0, "margin_width": 0.0025, "margin_spread": 0.8, "open": 0.85, "batter": 0.3 } },
@@ -96,15 +104,13 @@
             "fines": { "body": { "color": [0.31, 0.15, 0.08] }, "pitch": 0.006, "relief": 0.0012, "seed": 5 },
             "swell": { "amplitude": 0.0099, "wavelength": 0.7, "hurst": 0.7, "ductility": 0.9 },
             "stones": {
-                "aggregate": {
-                    "packing": { "grading": { "sieves": [{ "opening": 0.1, "passing": 1.0 }, { "opening": 0.004 }] }, "shape": { "base": "crushed", "roundness": 0.2 }, "clustering": { "reach": [0.6, 0.6, 0.6], "contrast": 0.28 }, "seed": 6 },
-                    "parts": [{ "name": "limestone", "kind": "limestone", "share": 1.0 }]
-                },
+                "aggregate": { "packing": { "grading": "talus", "shape": { "base": "crushed", "flatness": 0.45, "elongation": 0.58, "roundness": 0.2 }, "clustering": { "reach": [0.6, 0.6, 0.6], "contrast": 0.28 }, "seed": 6 }, "parts": [{ "name": "limestone", "kind": "limestone", "share": 1.0 }] },
                 "exposure": { "recess": 0.09 },
                 "face": { "amplitude": 0.00085, "wavelength": 0.03, "hurst": 0.75, "ductility": 0.35 },
                 "roughness": 0.88
             },
-            "source": "Assumed: sizes from 4 to 100 mm, in even shares of each halving, and corners of stones that frost broke off a limestone cliff. Their thickness is that of broken stone in studies/evidence/masonry/ground.md [03]"
+            "synonyms": ["talus"],
+            "source": "studies/evidence/masonry/ground.md [02], Talus under a cliff: stones of 95 by 55 by 25 mm in the middle, their breadth straying by a factor of 1.6. That talus is basalt, and none of the fifteen measured is limestone, so the stone, its corners and its color are choices"
         },
         "railway_ballast": {
             "base": "crushed_stone",
@@ -171,6 +177,35 @@
                 "roughness": 0.72
             },
             "source": "studies/evidence/masonry/ground.md [03]: stones to 20 mm in 5 to 20 percent of clay"
+        },
+        "stony_earth": {
+            "base": "hoggin",
+            "synonyms": ["pit run", "stony soil", "glacial earth", "dug earth"],
+            "stones": {
+                "aggregate": {
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.056, "passing": 1.0 },
+                                { "opening": 0.04, "passing": 0.945 },
+                                { "opening": 0.0315, "passing": 0.821 },
+                                { "opening": 0.02, "passing": 0.476 },
+                                { "opening": 0.014, "passing": 0.331 },
+                                { "opening": 0.01, "passing": 0.249 },
+                                { "opening": 0.005, "passing": 0.119 },
+                                { "opening": 0.0025, "passing": 0.023 },
+                                { "opening": 0.002 }
+                            ]
+                        },
+                        "shape": "crushed",
+                        "volume": 0.5,
+                        "seed": 121
+                    },
+                    "parts": [{ "name": "sandstone" }, { "name": "quartz" }, { "name": "ironstone" }, { "name": "crumb", "kind": "clod", "share": 1.2, "fining": 0.8 }]
+                },
+                "exposure": { "cut": 0.0, "recess": 0.006, "residue": 0.95 }
+            },
+            "source": "Mean of eight sieve curves over 2 mm, Photogranulometry v1.0, https://doi.org/10.20383/103.01316, whose finer third is the bed. Its soils dried with their own dust over every stone and crumb, all but the sharpest corners. How much it covers, the share of crumbs and the color are estimates"
         },
         "desert_pavement": {
             "base": "compacted_gravel",
@@ -254,10 +289,10 @@
         },
         "rained_sand": {
             "base": "sand",
-            "fines": { "body": { "hardness": 0.018 }, "pitch": 0.012, "relief": 0.0009, "hurst": 0.86, "mottle": 0.18, "patch": 0.071, "seed": 47 },
+            "fines": { "body": { "hardness": 0.018 }, "pitch": 0.011, "relief": 0.0006, "hurst": 0.86, "mottle": 0.18, "patch": 0.071, "seed": 47 },
             "swell": { "amplitude": 0.002, "wavelength": 0.5 },
             "loose": 0.006,
-            "source": "Assumed: what a shower leaves of dry sand, pitted 12 mm apart with a crust that bears more than twice as much"
+            "source": "studies/evidence/masonry/ground.md [01], Sand under a shower: a drop of 2.84 mm leaves a pit 10 to 12 mm wide and 1 to 1.6 mm deep, so pits side by side stray by 0.6 mm. How much harder the crust is, its tone and how much loose sand is left are estimates"
         },
         "desert_sand": { "base": "sand", "fines": { "body": { "color": [0.355, 0.234, 0.108] }, "seed": 61 }, "swell": { "amplitude": 0.0098, "wavelength": 3.0 }, "loose": 0.3, "source": "studies/evidence/masonry/ground.md [01]: color of desert alluvium 89P1772" },
         "coastal_sand": { "base": "sand", "fines": { "body": { "color": [0.208, 0.133, 0.048], "hardness": 0.018 }, "moisture": 0.8, "seed": 64 }, "source": "studies/evidence/masonry/ground.md [01]: color of coastal quartz sand 87P706, damp as the tide leaves it" },
@@ -270,11 +305,12 @@
         },
         "regolith": {
             "base": "sand",
-            "fines": { "body": { "color": [0.215, 0.195, 0.17] }, "pitch": 0.0016, "relief": 0.00018, "hurst": 0.86, "speckle": 0.14, "mottle": 0.1, "patch": 0.35, "porosity": 0.45, "seed": 48 },
+            "fines": { "body": { "color": [0.127, 0.115, 0.1] }, "pitch": 0.0016, "relief": 0.00018, "hurst": 0.86, "speckle": 0.14, "mottle": 0.1, "patch": 0.35, "porosity": 0.45, "seed": 48 },
             "swell": { "amplitude": 0.002, "wavelength": 0.2, "hurst": 0.75 },
             "stones": { "aggregate": { "packing": { "volume": 0.12, "seed": 49 }, "parts": [{ "name": "basalt", "kind": "basalt", "share": 1.0 }] }, "exposure": { "cut": 0.0008, "recess": 0.0003, "residue": 0.3 }, "roughness": 0.9 },
             "loose": 0.0,
-            "source": "Assumed: dust under a tenth of a millimeter with a few chips of basalt, as pictures of the lunar surface show it"
+            "synonyms": ["moon dust", "lunar soil"],
+            "source": "studies/evidence/masonry/ground.md [02], Dust of the moon: grains of 48 to 105 µm in the middle, 40 to 50 percent open, sending back 0.10 to 0.13 of green light. Its warm tint, its relief and how many chips of basalt lie in it are estimates"
         },
         "laterite": {
             "fines": { "body": { "color": [0.262, 0.082, 0.037], "roughness": 0.94, "ior": 1.5, "hardness": 0.14 }, "pitch": 0.012, "relief": 0.0016, "hurst": 0.69, "speckle": 0.08, "mottle": 0.1, "patch": 0.57, "porosity": 0.42, "mottle_hurst": 0.5, "seed": 12 },
@@ -347,7 +383,7 @@
             "base": "silt",
             "fines": { "body": { "color": [0.72, 0.69, 0.62], "roughness": 0.7, "ior": 1.54, "hardness": 0.2 }, "pitch": 0.004, "relief": 0.0007, "hurst": 0.69, "speckle": 0.05, "mottle": 0.1, "patch": 0.5, "porosity": 0.35, "seed": 83 },
             "swell": { "amplitude": 0.003, "wavelength": 0.5, "hurst": 0.7 },
-            "source": "Assumed: halite with the silt it dried on, 2 to 2.5 on the scale of Mohs where it is pure"
+            "source": "Handbook of Mineralogy, halite: 2 to 2.5 on the scale of Mohs and a refractive index of 1.5443, https://www.handbookofmineralogy.org/pdfs/halite.pdf. Its color with the silt it dried on, its pores and its relief are estimates"
         },
         "new_asphalt": {
             "fines": { "base": "mastic", "body": { "hardness": 0.31 }, "pitch": 0.0016, "speckle": 0.16, "seed": 1 },
@@ -390,8 +426,8 @@
         "stone_mastic_asphalt": {
             "base": "new_asphalt",
             "fines": { "seed": 92 },
-            "stones": { "aggregate": { "packing": { "grading": "stone_mastic", "volume": 0.76, "seed": 93 } }, "exposure": { "recess": 0.0032 } },
-            "source": "studies/evidence/masonry/ground.md [04]: stone mastic of 12.5 mm stone, 24 percent under 4.75 mm, texture 2.25 mm deep"
+            "stones": { "aggregate": { "packing": { "grading": "stone_mastic", "volume": 0.68, "seed": 93 } }, "exposure": { "recess": 0.0032 } },
+            "source": "studies/evidence/masonry/ground.md [04]: stone mastic of 12.5 mm stone, texture 2.25 mm deep. With 5.8 percent of binder by mass and 5 of air, stone over 1.2 mm fills 0.68 of it"
         },
         "porous_asphalt": {
             "base": "stone_mastic_asphalt",
@@ -404,10 +440,11 @@
             "source": "studies/evidence/masonry/ground.md [04]: open graded, texture 1.5 to 3 mm new and 3.75 mm on the coarsest, a film of 14 um at least"
         },
         "red_cycleway": {
-            "base": "new_asphalt",
+            "base": "stone_mastic_asphalt",
+            "synonyms": ["red asphalt", "red bike lane", "cycle path"],
             "fines": { "body": { "color": [0.3, 0.12, 0.085] }, "skin": { "tint": [0.696, 0.446, 0.377] }, "seed": 99 },
-            "stones": { "aggregate": { "packing": { "grading": { "sieves": [{ "opening": 0.0063, "passing": 1.0 }, { "opening": 0.0005 }] }, "seed": 100 }, "parts": { "granite": { "kind": { "body": { "color": [0.3, 0.1, 0.06] } } } } }, "exposure": { "cut": 0.002, "recess": 0.0004 } },
-            "source": "Assumed: a fine mix of red stone in a pigmented binder"
+            "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.55, "seed": 100 }, "parts": { "granite": { "kind": { "body": { "color": [0.3, 0.1, 0.06] } } } } }, "exposure": { "cut": 0.002, "recess": 0.0015 } },
+            "source": "studies/evidence/masonry/ground.md [04], Red cycleway: stone mastic of 6 mm stone, 25 to 40 percent under 2 mm, with iron oxide in its binder. Its stone over 2 mm fills 0.55 of the mix, by 5.8 percent of binder and 5 of air. Its texture is that of the 12.5 mm mix made less by the size of its stone. Red stone and both colors are choices"
         },
         "tar_macadam": {
             "base": "old_asphalt",

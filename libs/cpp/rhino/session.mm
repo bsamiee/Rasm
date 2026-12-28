@@ -85,18 +85,18 @@ struct Session final : values::Protected_region::Retire_node {
 
 class Sessions {
 public:
-    static auto open(const ON_UUID& product) -> rhino_session* {
+    static auto open(const ON_UUID& product) -> std::uintptr_t {
         auto& sessions = registry();
         const auto owner = std::make_shared<Session>(product, sessions.next_pool_);
         return sessions.gate_.run([&] {
-            auto* const identity = std::bit_cast<rhino_session*>(++sessions.last_);
+            const auto identity = ++sessions.last_;
             sessions.live_.emplace(identity, owner);
             return identity;
         });
     }
 
-    static auto pin(const rhino_session* _Nullable identity) -> std::expected<std::shared_ptr<Session>, values::Rhino_error> {
-        return require(identity != nullptr, values::Rhino_error::invalid).and_then([identity] {
+    static auto pin(std::uintptr_t identity) -> std::expected<std::shared_ptr<Session>, values::Rhino_error> {
+        return require(identity != 0U, values::Rhino_error::invalid).and_then([identity] {
             auto& sessions = registry();
             return sessions.gate_.run([&] {
                 const auto found = sessions.live_.find(identity);
@@ -105,7 +105,7 @@ public:
         });
     }
 
-    static auto close(const rhino_session* _Nullable identity) -> void {
+    static auto close(std::uintptr_t identity) -> void {
         auto& sessions = registry();
         auto closed = sessions.gate_.run([&] { return sessions.live_.extract(identity); });
         std::ranges::for_each(closed, [](auto& entry) static {
@@ -123,7 +123,7 @@ private:
 
     std::uintptr_t last_{};
     std::uint32_t next_pool_{1U};
-    ankerl::unordered_dense::map<const rhino_session*, std::shared_ptr<Session>> live_{};
+    ankerl::unordered_dense::map<std::uintptr_t, std::shared_ptr<Session>> live_{};
     values::Unfair_lock gate_{};
 };
 
@@ -173,7 +173,9 @@ constexpr Overloaded session_member{
 template <auto... Path, typename Work>
 auto with_session(const rhino_session* _Nullable session, Work&& work [[clang::lifetimebound]]) noexcept {
     return [session, &work](auto&... inputs) {
-        return Sessions::pin(session).and_then([&](const std::shared_ptr<Session>& live) { return std::invoke(std::forward<Work>(work), session_member(*live, Path...), inputs...); });
+        return Sessions::pin(std::bit_cast<std::uintptr_t>(session)).and_then([&](const std::shared_ptr<Session>& live) {
+            return std::invoke(std::forward<Work>(work), session_member(*live, Path...), inputs...);
+        });
     };
 }
 
@@ -189,10 +191,10 @@ auto entry(const rhino_session* _Nullable session, std::optional<Out&> out, Work
     return values::boundary(out, with_session<Path...>(session, std::forward<Work>(work)), lent...);
 }
 
-template <auto Open, typename... Args>
-auto lease(const rhino_session* _Nullable session, rhino_handle* _Nullable handle, Args... args) noexcept -> rhino_status {
+template <auto Open>
+constexpr auto lease = [](const rhino_session* _Nullable session, rhino_handle* _Nullable handle, auto... args) static noexcept -> rhino_status {
     return entry(session, borrowed(handle), [args...](Session& held) { return held.leases.add([&] { return Open(args...); }); });
-}
+};
 
 }
 
@@ -208,12 +210,12 @@ extern "C" rhino_status rhino_session_open(rhino_uuid product, rhino_session* _N
             require(RhinoSdkVersion() == RHINO_SDK_VERSION && RhinoSdkServiceRelease() >= RHINO_SDK_SERVICE_RELEASE, values::Rhino_error::unsupported),
             require(!ON_UuidIsNil(id), values::Rhino_error::invalid))
             .and_then(values::Protected_region::prepare)
-            .transform([&id] { return Sessions::open(id); });
+            .transform([&id] { return std::bit_cast<rhino_session*>(Sessions::open(id)); });
     });
 }
 
 extern "C" void rhino_session_close(rhino_session* _Nullable session) noexcept {
-    values::contain([session] { Sessions::close(session); });
+    values::contain([session] { Sessions::close(std::bit_cast<std::uintptr_t>(session)); });
 }
 
 extern "C" rhino_status rhino_session_release(rhino_session* session, rhino_handle handle) noexcept { return entry(session, std::bind_back(release, handle)); }

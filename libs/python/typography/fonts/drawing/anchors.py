@@ -1,11 +1,10 @@
-"""Anchors set from outlines at the original's mark clearance, dots moved off a joined neighbor, and marks moved off the letters beside theirs."""
+"""Anchors set from outlines at the original's mark clearance and inside their letter, and dots moved off a joined neighbor."""
 
-lazy from bisect import bisect_left
-lazy from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
+lazy from collections.abc import Callable, Collection, Iterable, Mapping
 lazy import copy
 lazy from functools import partial, reduce
 lazy from graphlib import TopologicalSorter
-lazy from itertools import accumulate, compress, islice, pairwise
+lazy from itertools import compress, pairwise
 lazy import math
 lazy from operator import not_
 
@@ -15,14 +14,16 @@ lazy from fontTools.misc.transform import Offset, Transform
 lazy from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
 lazy import msgspec
 lazy from scipy.optimize import root_scalar
+lazy import shapely
 lazy from ufo2ft.featureWriters.markFeatureWriter import LIGA_SEPARATOR, MARK_PREFIX
 lazy from ufo2ft.filters.propagateAnchors import anchors_traversing_components, get_xy_rotation, rename_anchor_for_scale
 lazy import ufoLib2.objects
 
 lazy from rasm.fonts.drawing import measures
 lazy from rasm.fonts.faces import Face
+lazy from rasm.fonts.scripts.languages import Tashkil
 lazy from rasm.fonts.sources.glyphs import Anchor, Glyph, Role, Side, Source
-lazy from rasm.fonts.sources.lookups import ChainedAdjustment, ChainedSubstitution, Context, Substitution, ValueRecord
+lazy from rasm.fonts.sources.lookups import ChainedSubstitution, Context, Substitution
 lazy from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.records.faults import Outcome
 lazy from rasm.records.iterables import grouped
@@ -31,7 +32,7 @@ lazy from rasm.records.iterables import grouped
 
 
 def anchored(source: Source, face: Face, /) -> Outcome[Source]:
-    """Anchors every letter, ligature and mark, sets composite marks on their bases, moves dots off a joined neighbor under `calt`, and moves marks off a neighbor after `mark`.
+    """Anchors every letter, ligature and mark, sets composite marks on their bases, and moves dots off a joined neighbor under `calt`.
 
     Returns:
         Ok(source), `ABSENT` for a face without a drawn stem.
@@ -39,11 +40,9 @@ def anchored(source: Source, face: Face, /) -> Outcome[Source]:
 
     def finished(_: Glyph, stem: Box, scale: Transform, /) -> Source:
         done = _attached(source, face, stem, scale.xx)
-        letters, bases = accumulate(tuple(drawn for glyph in done.by_role(role) if (drawn := done.drawn(glyph.name.text)).outline) for role in (Role.LETTER, Role.LIGATURE))
-        boxes = {glyph.name.text: box for glyph in bases if (box := glyph.outline.bounds)}
-        alternates, dots, variants = _parted(done, face, letters, boxes)
-        moves = (*_lifted(done, face, bases, boxes, variants, side) for side in Side)
-        return copy.replace(done.replaced(*alternates), lookups=(*done.lookups, *dots, *moves))
+        letters = tuple(drawn for glyph in done.by_role(Role.LETTER) if (drawn := done.drawn(glyph.name.text)).outline)
+        alternates, dots = _parted(done, face, letters, {glyph.name.text: box for glyph in letters if (box := glyph.outline.bounds)})
+        return copy.replace(done.replaced(*alternates), lookups=(*done.lookups, *dots))
 
     return measures.placement(source, face.script.stem).map(lambda placed: finished(*placed))
 
@@ -70,13 +69,14 @@ def _attached(source: Source, face: Face, stem: Box, scale: float, /) -> Source:
         )
         for vowel in script.vowels
     )
+    clearance = face.proportions.clearance * source.upem
     marks = tuple((glyph.name.codes[:1], box.width) for glyph in source.by_role(Role.MARK) if (box := source.bounds(glyph.name.text)))
-    widths = {
-        "": face.proportions.wide_marks * max((width for codes, width in marks for code in codes if code in script.marks), default=stem.width),
-        "wide": max((width for _, width in marks), default=stem.width),
-    }
+    single = frozenset(code for code, shape in script.marks.items() if shape not in {Tashkil.FATHATAN, Tashkil.DAMMATAN})
+    vowel = face.proportions.wide_marks * max((width for codes, width in marks if not single.isdisjoint(codes)), default=stem.width)
+    tiers = {glyph.name.text: "wide" if box.width > vowel else "" if glyph.name.codes[0] in script.marks else "sign" for glyph in source.by_role(Role.MARK) if (box := source.bounds(glyph.name.text))}
+    widths = {tier: max((box.width for name, held in tiers.items() if held == tier and (box := source.bounds(name))), default=vowel) for tier in ("", "wide", "sign")}
     anchorable = {*(glyph.name.text for glyph in source.glyphs if glyph.role in {Role.LETTER, Role.LIGATURE, Role.MARK}), *(source.key(code) for code in (script.dotted_circle,) if code is not None)}
-    seat = measures.naming(partial(_seated, above, below, face.proportions.mark_gap * source.upem, widths, stem))
+    seat = measures.naming(partial(_seated, max(above, clearance), max(below, clearance), face.proportions.mark_gap * source.upem, clearance, widths, tiers, stem))
     placed = source.replaced(*(seat(glyph) for glyph in source.glyphs if glyph.name.text in anchorable and not glyph.components))
     seats = tuple(
         anchor
@@ -98,17 +98,32 @@ def _attached(source: Source, face: Face, stem: Box, scale: float, /) -> Source:
     )
 
 
-def _seated(above: float, below: float, stack: float, widths: Mapping[str, float], stem: Box, glyph: Glyph, /) -> Glyph:
-    """Anchors a mark at its foot, wide past the vowel width, marks stacked on it a gap past its head, a base over and under its outline column of each width, a ligature so per component arm above 0.8 of the stem, half a stem joined, or per equal strip where it draws fewer, carets between."""
+def _seated(above: float, below: float, stack: float, clearance: float, widths: Mapping[str, float], tiers: Mapping[str, str], stem: Box, glyph: Glyph, /) -> Glyph:
+    """Anchors a mark at its foot by the tier of its width, with one name for the marks stacked on it a gap past its head, and a base over and under its outline column of each width, inside its advance where that keeps the height and every vowel on one line.
+
+    Returns:
+        The glyph with its anchors, a ligature's per component arm above 0.8 of the stem, half a stem joined, or per equal strip where it draws fewer, carets between, and a blank one as it is.
+    """
+
+    def column(x: float, width: float, /) -> Box:
+        """Extent of the drawing over and under a mark."""
+        whole = glyph.outline.bounds or stem
+        held = shapely.clip_by_rect(glyph.outline.region, x - width / 2, whole.ymin, x + width / 2, whole.ymax)
+        return whole if held.is_empty else Box(*held.bounds)
+
     match glyph.outline.bounds, glyph.role:
         case None, _:
             return glyph
-        case Box(middle=(x, _), ymin=ymin, ymax=ymax, width=width), Role.MARK:
+        case Box(middle=(x, _), ymin=ymin, ymax=ymax), Role.MARK:
             side = Side.of(glyph.name.codes[0])
             foot, head = (ymin, ymax + stack) if side is Side.ABOVE else (ymax, ymin - stack)
-            vowel, wide = widths
             return copy.replace(
-                glyph, anchors=(Anchor(name=f"{MARK_PREFIX}{side}{wide if width > widths[vowel] else vowel}", x=x, y=foot), *(Anchor(name=f"{side}{tier}", x=x, y=head) for tier in widths))
+                glyph,
+                anchors=(
+                    Anchor(name=f"{MARK_PREFIX}{side}{tiers.get(glyph.name.text, '')}", x=x, y=foot),
+                    Anchor(name=f"{MARK_PREFIX}{side}stack", x=x, y=foot),
+                    Anchor(name=f"{side}stack", x=x, y=head),
+                ),
             )
         case box, Role.LIGATURE:
             count = len(glyph.name.codes)
@@ -123,20 +138,29 @@ def _seated(above: float, below: float, stack: float, widths: Mapping[str, float
                 key=lambda arm: -arm.xmax,
             )[:count]
             spans = arms if len(arms) == count else box.band(0.0, glyph.advance).strips(count)[::-1]
-            seats = {f"{LIGA_SEPARATOR}{index}": span.middle[0] for index, span in enumerate(spans, 1)}
+            seats = {(tier, f"{LIGA_SEPARATOR}{index}"): span.middle[0] for tier in widths for index, span in enumerate(spans, 1)}
             carets = tuple(Anchor(name=f"caret_{index}", x=(right.xmin + left.xmax) / 2, y=0.0) for index, (right, left) in enumerate(pairwise(spans), 1))
         case box, _:
             x = glyph.anchor(Side.ABOVE).map(lambda anchor: anchor.x).default_value(box.middle[0])
-            seats, carets = {"": min(max(x, box.xmin, 0.0), box.xmax, glyph.advance)}, ()
+            held, middle = min(max(x, box.xmin, 0.0), box.xmax, glyph.advance), glyph.advance / 2
+            seats = {
+                (tier, ""): inside if inside_top >= held_top - stem.width / 2 else held
+                for tier, width in widths.items()
+                for room in (max(middle - (width + clearance) / 2, 0.0),)
+                for inside in (min(max(held, middle - room), middle + room),)
+                for inside_top, held_top in ((column(at, width).ymax for at in (inside, held)),)
+            }
+            carets = ()
+    columns = {(tier, suffix): column(x, widths[tier]) for (tier, suffix), x in seats.items()}
+    lines = {(tier, suffix): reduce(Box.__or__, (held for (other, place), held in columns.items() if place == suffix and (other == tier or "sign" not in {other, tier}))) for tier, suffix in seats}
     return copy.replace(
         glyph,
         anchors=(
             *(
                 Anchor(name=f"{side}{tier}{suffix}", x=x, y=y)
-                for suffix, x in seats.items()
-                for tier, width in widths.items()
-                for column in (glyph.outline.strip(x - width / 2, x + width / 2).bounds or box,)
-                for side, y in ((Side.ABOVE, column.ymax + above), (Side.BELOW, min(column.ymin, 0.0) - below))
+                for (tier, suffix), x in seats.items()
+                for line in (lines[tier, suffix],)
+                for side, y in ((Side.ABOVE, line.ymax + above), (Side.BELOW, min(line.ymin, 0.0) - below))
             ),
             *carets,
         ),
@@ -187,8 +211,8 @@ def _propagated(seat: Callable[[Glyph], Glyph], anchorable: Collection[str], sou
 # --- [NEIGHBORS]
 
 
-def _parted(source: Source, face: Face, letters: tuple[Glyph, ...], boxes: Mapping[str, Box], /) -> tuple[Collection[Glyph], tuple[ChainedSubstitution, ...], Mapping[str, tuple[str, ...]]]:
-    """Returns the alternates holding each letter's dots moved clear of a joined neighbor, the `calt` lookup setting them, none without an alternate, and each moved letter's name with its alternates' names."""
+def _parted(source: Source, face: Face, letters: tuple[Glyph, ...], boxes: Mapping[str, Box], /) -> tuple[Collection[Glyph], tuple[ChainedSubstitution, ...]]:
+    """Returns the alternates holding each letter's dots moved clear of a joined neighbor and the `calt` lookup setting them, none without an alternate."""
     reach, step, nuqta = face.proportions.joined_dot_gap * source.upem, face.proportions.mark_gap * source.upem / 2, measures.nuqta(source, face.dotted).area
 
     def cleared(group: Outline, other: Outline, dx: float, rise: float, /) -> int:
@@ -263,54 +287,7 @@ def _parted(source: Source, face: Face, letters: tuple[Glyph, ...], boxes: Mappi
     )
     order = max((lookup.order for lookup in source.lookups), default=0) + 1
     dots = (ChainedSubstitution(features=frozendict(calt=frozendict()), order=order, flags=LOOKUP_FLAG_IGNORE_MARKS, rules=rules),) if rules else ()
-    return alternates.values(), dots, variants
-
-
-def _lifted(source: Source, face: Face, bases: tuple[Glyph, ...], boxes: Mapping[str, Box], variants: Mapping[str, tuple[str, ...]], side: Side, /) -> tuple[ChainedAdjustment, ...]:
-    """Returns the lookup moving a side's marks clear of a neighbor, up to the lift of its join or else over their own letter, neighbors carrying marks of the side first, none where every mark stands clear."""
-    proportions = face.proportions
-    clearance, unit, depth = proportions.clearance * source.upem, proportions.mark_gap * source.upem / 2 or 1.0, proportions.mark_depth
-    marks = tuple(glyph.name.text for glyph in source.by_role(Role.MARK) if Side.of(glyph.name.codes[0]) is side)
-    vowels = measures.vowels(source, face.script, side)
-    seated = {glyph.name.text: (glyph, outline, seat, glyph.outline | outline) for glyph in bases for outline in (measures.seated(glyph, vowels),) if (seat := outline.bounds)}
-
-    def clears(outline: Outline, near: Outline, dx: float, dy: float, count: int, /) -> bool:
-        return outline.shifted(dx * count, dy * count).gap(near) >= clearance
-
-    shifted = sorted(
-        (
-            (owner.name.text, (after, carried, lift), other.name.text)
-            for owner, outline, seat, _ in seated.values()
-            for other, after, shift, joined in _neighbors(owner, bases)
-            if seat.grown(clearance) & boxes[other.name.text].shifted(shift, 0)
-            for carried, drawing in enumerate((other.outline, *seated.get(other.name.text, ())[3:]))
-            for near in (drawing.shifted(shift),)
-            if (short := clearance - outline.gap(near)) > 0
-            for frame in (boxes[owner.name.text],)
-            for room in (frame.xmax - seat.middle[0] if after else seat.middle[0] - frame.xmin,)
-            for lift in islice(
-                (
-                    (otRound(dx * count), otRound(dy * count))
-                    for dx, dy, limit in ((0.0, unit if side is Side.ABOVE else -unit, proportions.mark_lifts[joined] * source.upem), (unit if after else -unit, 0.0, room))
-                    for counts in (range(math.ceil(short / unit), math.floor(limit / unit) + 1),)
-                    if counts and clears(outline, near, dx, dy, counts[-1])
-                    for count in (counts[bisect_left(counts, x=True, key=partial(clears, outline, near, dx, dy))],)
-                ),
-                1,
-            )
-        ),
-        key=lambda row: (not row[1][1], row),
-    )
-    owners = _classes(((name, (move, other)) for name, move, other in shifted), variants)
-    others = _classes(((other, (name, move)) for name, move, other in shifted), variants)
-    rules = tuple(
-        Context[ValueRecord | None](backtrack=context * (not after), input=moved, lookahead=context * after)
-        for owned, (after, carried, (dx, dy)), other in dict.fromkeys((owners[name], move, others[other]) for name, move, other in shifted)
-        for own, theirs in (((count, carried) for count in range(1, depth + 1)) if after else ((1, count) for count in range(carried, depth + 1)))
-        for moved in (((owned, None), (marks, ValueRecord(x_placement=dx, y_placement=dy)), *((marks, None),) * (own - 1)),)
-        for context in ((other, *((marks,) * theirs)),)
-    )
-    return (ChainedAdjustment(features=frozendict(mark=frozendict()), mark_filtering=frozenset(marks), rules=rules),) if marks and rules else ()
+    return alternates.values(), dots
 
 
 def _neighbors(owner: Glyph, candidates: Iterable[Glyph], /) -> Iterable[tuple[Glyph, bool, float, bool]]:
@@ -321,12 +298,6 @@ def _neighbors(owner: Glyph, candidates: Iterable[Glyph], /) -> Iterable[tuple[G
         for after, shift, joined, facing in ((True, -other.advance, owner.name.form.left, other.name.form.right), (False, owner.advance, owner.name.form.right, other.name.form.left))
         if joined == facing
     )
-
-
-def _classes(rows: Iterable[tuple[str, Hashable]], variants: Mapping[str, tuple[str, ...]], /) -> dict[str, tuple[str, ...]]:
-    """Glyphs each mapped to the class of glyphs holding the same rest of every row naming them, with their `calt` variants, so rules over the classes stay class-based."""
-    alike = grouped((frozenset(rest), name) for name, rest in grouped(rows).items()).values()
-    return {name: held for names in alike for held in (tuple(*variants.get(name, (name,)) for name in names),) for name in names}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

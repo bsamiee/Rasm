@@ -53,7 +53,7 @@ public static class HostTheme {
             Italic = font.Italic,
         }, font.SizeInPoints));
 
-    public static IO<HostAppearance> Read(FontCollection fonts, Option<RhinoDoc> doc = default)
+    public static IO<HostAppearance> Read(FontCatalog fonts, Option<RhinoDoc> doc = default)
         => (from font in Font()
             from appearance in IO.lift(() => new HostAppearance(
                 new(RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.PanelBackground)),
@@ -75,10 +75,10 @@ public static class HostTheme {
             Format = rhino.Format,
         });
 
-    public static IO<SolvedTheme> Solved(FontCollection fonts, Option<RhinoDoc> doc = default)
+    public static IO<SolvedTheme> Solved(FontCatalog fonts, Option<RhinoDoc> doc = default)
         => Read(fonts, doc).Bind(static host => IO.lift(host.Solved()));
 
-    public static IO<Option<SolvedTheme>> SolvedInWindow(FontCollection fonts, RhinoDoc doc)
+    public static IO<Option<SolvedTheme>> SolvedInWindow(FontCatalog fonts, RhinoDoc doc)
         => IO.lift(() => Application.Instance is null ? None : Optional(RhinoEtoApp.MainWindowForDocument(doc)))
             .Bind(window => window.Traverse(_ => Solved(fonts, Some(doc))).As())
             .OnMainThread;

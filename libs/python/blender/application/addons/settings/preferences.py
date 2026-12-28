@@ -3,7 +3,6 @@
 from collections.abc import Generator
 from contextlib import contextmanager, ExitStack
 from functools import cache
-from typing import ClassVar
 
 import bpy
 from expression import Ok
@@ -43,10 +42,8 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
     """Preferences of the extension: every attachment on `bpy.types.AddonPreferences`, then confirmations, shortcuts and stored settings.
 
     `preferences` come first in their order, the others follow as they register, and logs close the page folded. `panels` draw after the settings, and `changed` fires on an edit.
-    `show` is the operator opening the page, for a button or shortcut.
+    `show_preferences` opens the page, from a button or shortcut.
     """
-
-    show: ClassVar[Operator] = show_preferences
 
     preferences: tuple[Attachment[bpy.types.PropertyGroup], ...] = ()
     panels: tuple[Panel, ...] = ()
@@ -138,4 +135,4 @@ def _clearing(addon: Addon, stores: tuple[Attachment, ...], /) -> Operator:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PreferencesPage"]
+__all__ = ["PreferencesPage", "show_preferences"]

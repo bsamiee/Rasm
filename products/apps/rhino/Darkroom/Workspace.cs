@@ -121,6 +121,7 @@ internal sealed record Workspace(
         Some: Looks.FindStack,
         None: () => Looks.Matching(Stack));
     public bool LookChanged => BaseLook.Exists(look => !look.Matches(Stack));
+    internal Option<Guid> WornLook => BaseLook.Filter(_ => !LookChanged).Map(static look => look.Id);
 
     public string LookHeading(CultureInfo culture)
         => BaseLook.Map(look => look.DisplayName(culture)).IfNone(() => Wording.Write(culture, ActiveLook.IsSome

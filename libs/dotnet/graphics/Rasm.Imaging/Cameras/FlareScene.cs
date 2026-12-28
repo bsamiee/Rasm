@@ -68,7 +68,7 @@ public sealed partial record FlareScene : IEffect<FlareScene>, IDomains<FlareSce
     public EffectNeeds Needs
         => Shining.Fold(new EffectNeeds { Images = Opening.ToSeq() }, static (needs, lamp) => needs + lamp.Needs)
             + (Gathers ? From.Needs : EffectNeeds.None)
-            + (Elements.Exists(static element => element.Shimmer is not 0f) ? Clock.Needs : Casts ? Clock.Reseeding : EffectNeeds.None);
+            + (Elements.Exists(static element => element.Shimmer != UnitsNet.Frequency.Zero) ? Clock.Needs : Casts ? Clock.Reseeding : EffectNeeds.None);
 
     [Description("The same flare through this lens closed to another f-number")]
     public FlareScene Stopped(float number) => this with { Flare = Flare with { Lens = Flare.Lens.Stopped(number) } };

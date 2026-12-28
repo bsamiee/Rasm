@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Metal;
+using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;

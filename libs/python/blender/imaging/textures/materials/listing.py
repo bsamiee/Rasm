@@ -29,7 +29,7 @@ SHIPPED: Final = Path(__file__).parent / "shaders" / "rasm-materials"
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Plane = NDArray[numpy.float32]
-type Value = float | str | tuple[float, ...]
+type ControlValue = float | str | tuple[float, ...]
 
 # --- [CONTROLS]
 
@@ -62,7 +62,7 @@ class Control(rasm.bindings.listing.Control, frozen=True, kw_only=True):
         return not self.cases and not self.named
 
     @property
-    def unstated(self) -> Value:
+    def unstated(self) -> ControlValue:
         """What it holds where nothing states it: a blank name, or the number it starts from in every lane."""
         return "" if self.named else self.stated((self.start,) * self.lanes)
 
@@ -71,7 +71,7 @@ class Control(rasm.bindings.listing.Control, frozen=True, kw_only=True):
         stored = numpy.dtype(self.scalar).type(value)
         return float(numpy.format_float_positional(stored)) if stored.dtype.kind == "f" else int(stored)
 
-    def stated(self, lanes: Iterable[float | None], /) -> Value:
+    def stated(self, lanes: Iterable[float | None], /) -> ControlValue:
         """Returns lanes as a design states them, a lone one as it is and a choice by its name, `None` standing for a number without end."""
         numbers = tuple(self.number(math.inf if lane is None else lane) for lane in lanes)
         names = {case.value: case.name for case in reversed(self.cases)}
@@ -164,7 +164,7 @@ class Part(Described, frozen=True, kw_only=True, eq=False, dict=True):
         """Settings by name."""
         return {preset.name: preset for preset in self.settings}
 
-    def standard(self, preset: Preset | None = None, /) -> Mapping[str, Value | None]:
+    def standard(self, preset: Preset | None = None, /) -> Mapping[str, ControlValue | None]:
         """Returns every control by path as one of its presets gives it, those of the entries it lists included, or as it starts without one. One that follows a field there is `None`."""
         held = Preset() if preset is None else preset
         rows = ((f"{slot.path}[{index}]", slot.record, row) for slot in self.slots if slot.record is not None for index, row in enumerate(held.rows.get(slot.path, ())))
@@ -188,7 +188,7 @@ class Part(Described, frozen=True, kw_only=True, eq=False, dict=True):
                     yield from entries(row, entry)
 
         bases = ((f"{path}.base", name) for path, name in preset.bases.items() if path)
-        return nested((path_steps(path), value) for path, value in chain(entries(preset, ""), bases, self.standard(preset).items()) if value is not None)
+        return nested_record((path_steps(path), value) for path, value in chain(entries(preset, ""), bases, self.standard(preset).items()) if value is not None)
 
 
 class Role(StrEnum):
@@ -471,7 +471,7 @@ def path_steps(path: str, /) -> tuple[str | int, ...]:
     return tuple(int(step[1:-1]) if step.startswith("[") else step for step in re.findall(r"[^.\[\]]+|\[\d+\]", path))
 
 
-def nested(rows: Iterable[tuple[tuple[str | int, ...], object]], /) -> dict[str, object]:
+def nested_record(rows: Iterable[tuple[tuple[str | int, ...], object]], /) -> dict[str, object]:
     """Builds the record that holds each value at its path, a run of positions as a list."""
 
     def built(held: Iterable[tuple[tuple[str | int, ...], object]], /) -> object:
@@ -518,4 +518,4 @@ def listed(listing: Listing | None, /) -> Outcome[Listing]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Channel", "Control", "Listing", "Part", "Plane", "Preset", "Role", "SlotKind", "Stage", "Transform", "Value", "listed", "nested", "packaged_listing", "stated"]
+__all__ = ["Channel", "Control", "ControlValue", "Listing", "Part", "Plane", "Preset", "Role", "SlotKind", "Stage", "Transform", "listed", "nested_record", "packaged_listing", "stated"]

@@ -451,9 +451,9 @@ extern "C" rhino_status rhino_gumball_frame_xform_read(const rhino_gumball_frame
             return require(mode >= 0 && mode <= axes + 1, values::Rhino_error::invalid).and_then([&] {
                 return build_from(
                     [mode](const CRhinoGumballFrame& base, const CRhinoGumballFrame& accepted) {
-                        return filled(ON_Xform{}, values::Rhino_error::declined, [&](ON_Xform& xform) {
-                            return CRhinoGumballFrame::GetXform(base, accepted, mode, xform) && xform.IsValid();
-                        }).transform([](const ON_Xform& xform) static { return std::bit_cast<rhino_xform>(xform); });
+                        return filled(ON_Xform{}, values::Rhino_error::declined, [&](ON_Xform& moved) {
+                            return CRhinoGumballFrame::GetXform(base, accepted, mode, moved) && moved.IsValid();
+                        }).transform([](const ON_Xform& moved) static { return std::bit_cast<rhino_xform>(moved); });
                     },
                     frame_of(first),
                     frame_of(last));

@@ -177,8 +177,8 @@ extension Imaging_scan {
         return Pass.Plan(reading: reading, writing: [role: .texture(picture)], library: .imaging) { request, storage, size, refusal in
             let arena = RecordArena()
             let scanned = unsafe Scanned_picture(
-                scan: self, keys: .init(first: arena.list(keys), count: UInt32(clamping: keys.count), offset: 0), copier: arena.list([copier].compactMap(\.self)),
-                copies: copier == nil ? 0 : UInt32(clamping: copies), columns: UInt32(clamping: sheet.width), rows: UInt32(clamping: sheet.height))
+                scan: self, copies: copier == nil ? 0 : UInt32(clamping: copies), keys: .init(first: arena.list(keys), count: UInt32(clamping: keys.count), offset: 0),
+                copier: arena.list([copier].compactMap(\.self)), columns: UInt32(clamping: sheet.width), rows: UInt32(clamping: sheet.height))
             return withExtendedLifetime(arena) { withUnsafePointer(to: scanned) { scanned in unsafe imaging_scan_plan(scanned, request, storage, size, refusal) } }
         }
     }

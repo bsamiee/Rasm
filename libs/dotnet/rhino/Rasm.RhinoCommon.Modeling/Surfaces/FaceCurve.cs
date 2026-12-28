@@ -24,9 +24,9 @@ public sealed partial class SurfaceMapping {
 }
 
 public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
-    public sealed record Geodesic(SurfaceAddress From, SurfaceAddress To) : FaceCurve;
+    public sealed record Geodesic(GeometryAddress From, GeometryAddress To) : FaceCurve;
 
-    public sealed record Through(params Seq<SurfaceAddress> Points) : FaceCurve {
+    public sealed record Through(params Seq<GeometryAddress> Points) : FaceCurve {
         public bool Closed { get; init; }
 
         public bool CoveringSpace { get; init; }

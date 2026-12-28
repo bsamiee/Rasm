@@ -6,9 +6,9 @@
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/impressions.h"
 #include "graphics/materials/structure/layering.h"
-#include "graphics/materials/structure/section.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/materials/weathering/deposits.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -133,7 +133,7 @@ ROWS(material_bark_wound);
 typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bark {
     material_bark_face_rows faces MEANING("Barks the stem wears one after another as it thickens, from that of a shoot to that of an old trunk");
     material_bark_wound_rows wounds MEANING("Places where branches fell, blazes, torn strips and carvings, each healing since its own year");
-    material_section furrow
+    field_section furrow
         MEANING("Section of a furrow from its floor at -1, half its mean opening away from its lip at 0, to the ridge at 1, a reach away, its heights running from -1 to 0 over its depth");
     material_matrix cork MEANING("Broken cork in a furrow, on the edge of a scale and over a healed wound, and the living bark where the bark over it is gone or cut");
     material_matrix wood MEANING("Dead wood in an open wound and where all of the bark is gone, its grain along the stem");
@@ -163,7 +163,6 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bark {
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -444,7 +443,7 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
     const Dual<2> open = split ? crack.within(crack.opening) * sound : Dual<2>();
     const auto furrowed = [&] {
         const float across = crack.edge.value < 0.0F ? 0.5F * parting.opening.value : reach;
-        return furrow(crack.edge * safe_div(1.0F, across, 1.0F / FLT_EPSILON), 1.0F).height * sound * -parting.depth;
+        return furrow(crack.edge * safe_div(1.0F, across, 1.0F / FLT_EPSILON), 1.0F) * sound * -parting.depth;
     };
     const Dual<2> sunk = split ? furrowed() : Dual<2>();
     const Dual<2> worn = max(held.surroundings.worn, 0.0F);

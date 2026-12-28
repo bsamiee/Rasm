@@ -166,7 +166,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
             const Dual<2> grown = uneven(held.stock, film_reach, film_drift, seed) * film - worn * (1.0F / micrometer);
             const auto colored = with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
                 laid.surface, 1.0F, metal::max(grown.value, 0.0F), film_ior);
-            return laid.replaced(colored, open * (1.0F - lost.share) * shape_coverage(-grown), laid.constituent, laid.pores);
+            return laid.replaced(colored, open * (1.0F - lost.share) * shape_coverage(-grown), laid.constituent, laid.pores, laid.color_ior);
         };
         return film > 0.0F ? filmed() : laid;
     };

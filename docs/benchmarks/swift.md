@@ -182,7 +182,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Layers` `LayerBody`, `beaded`: `beaded` visits cells whose drops do not reach the pixel (`gpu_ns`)
 - `Layers` `LayerBody`, `160-beads`: `regions_joined` measures beads too far from the pixel to join it (`gpu_ns`)
 - `Layers` `IndirectLight`: `effect_indirect_light_plan` traces every level where the reach needs one, or drops its map of empty tiles (`gpu_ns`)
-- `Layers` `AlphaOutline`: `imaging_outline_plan` stores wider sites or walks a column twice (`gpu_ns`)
+- `Layers` `AlphaOutline`: `imaging_distance_plan` stores wider sites or walks a column twice (`gpu_ns`)
 - `Layers` `RegionSheet`: `effect_layer_sheet_plan` draws each group on its own in place of one draw for those that read the same pictures (`gpu_ns`, `instructions`)
 - `Backgrounds` every scene: a background loops to its limit at every count of points, curtains, strands or ridges (`gpu_ns`)
 - `Backgrounds` `Ornament`: `Ornament.Pattern.rows` builds its rows again for each frame (`instructions` of `fine-stars`)

@@ -27,7 +27,7 @@ internal sealed record LaidPane(PaneFrame Frame, PaneContent Content, PaneTree T
 
 internal sealed record PaneFade(Seq<Seq<Key>> Kept, Animation<Fraction> Opacity);
 
-internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollection Fonts) {
+internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCatalog Fonts) {
     internal object Identity { get; init; } = new();
     internal HashMap<Seq<Key>, Fin<ImageSource>> Pictures { get; init; }
     internal Seq<PaneContent> Contents { get; init; }

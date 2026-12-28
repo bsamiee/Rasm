@@ -54,6 +54,8 @@ struct Evaluations {
             plan_.evaluations, 0UZ, [this](std::size_t held, const Field_evaluation& stated) { return held + (stated.reach == field_reach_surface ? 0UZ : sample_size_ * stated.results.size()); });
     }
 
+    MEANING("Bytes of its guides, and of the planes it measures shares on") auto held_bytes() const -> Held_bytes;
+
     auto evaluating(const scheduling::Kernel& kernel, const Tile& tile, const Material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer>(std::size_t)>& state) const
         -> scheduling::Pass;
 

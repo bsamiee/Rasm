@@ -34,7 +34,7 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
         PictureFile.Document document = await PictureFile.Document.From(depth, [
             new DocumentLayer.Raster("Base", baseFrame, BlendingMode.Normal, 1f, Visible: true),
             new DocumentLayer.Folder("Group α", Some(BlendingMode.Multiply), 0.5f, Visible: true, Open: true, [
-                new DocumentLayer.Raster("Masked", topFrame, BlendingMode.Screen, 0.8f, Visible: true) { Mask = Some<PixelStream>(SolidFrame(extent, new(0f, 0f, 0f, 0.75f))) },
+                new DocumentLayer.Raster("Masked", topFrame, BlendingMode.Screen, 0.8f, Visible: true) { Mask = Some<PixelReader>(SolidFrame(extent, new(0f, 0f, 0f, 0.75f))) },
                 new DocumentLayer.Raster("Hidden", topFrame, BlendingMode.Normal, 1f, Visible: false),
             ]),
         ], static (_, size) => IO.pure(SolidFrame(size, new(0.5f, 0.5f, 0.5f, 1f)))).RunAsync(cancellation);
@@ -72,7 +72,7 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
     public async Task ReopeningKeepsTheEditableMaskAndInkApartFromTheMergedPixels() {
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
         PixelFrame mask = PixelFrame.Row([new(0f, 0f, 0f, 0.25003f), Vector4.UnitW], new PixelContent.Values()).ThrowIfFail();
-        DocumentLayer.Raster ink = new("Ink", SolidFrame(extent, new(1f, 0f, 0f, 1f)), BlendingMode.Multiply, 1f, Visible: true) { Mask = Some<PixelStream>(mask) };
+        DocumentLayer.Raster ink = new("Ink", SolidFrame(extent, new(1f, 0f, 0f, 1f)), BlendingMode.Multiply, 1f, Visible: true) { Mask = Some<PixelReader>(mask) };
         DocumentLayer.Raster hidden = new("Draft", SolidFrame(extent, Vector4.UnitW), BlendingMode.Normal, 1f, Visible: false);
         DocumentLayer.Folder group = new("試し", None, 1f, Visible: true, Open: false, [ink, hidden]);
         PixelFrame preview = PixelFrame.Row([new(1f, 0.74997f, 0.74997f, 1f), new(1f, 0f, 0f, 1f)],
@@ -110,7 +110,7 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
         await using MemoryStream stream = new();
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         PictureFile.Document document = await PictureFile.Document.From(OutputDepth.UInt8,
-            [new DocumentLayer.Raster("Ink", ink, BlendingMode.Normal, 1f, Visible: true) { Mask = Some<PixelStream>(mask) }], (_, _) => IO.pure(ink)).RunAsync(cancellation);
+            [new DocumentLayer.Raster("Ink", ink, BlendingMode.Normal, 1f, Visible: true) { Mask = Some<PixelReader>(mask) }], (_, _) => IO.pure(ink)).RunAsync(cancellation);
         await document.Write(FileMetadata.Empty, stream).RunAsync(cancellation);
         byte[] file = stream.ToArray();
         byte[] record = [20, 0, 0, 0, .. new byte[8], 1, 0, 0, 0, 1, 0, 0, 0];

@@ -95,16 +95,11 @@ class DisplayFollowing(msgspec.Struct, frozen=True):
             return view.bind(lambda found: revise_view(held, lambda prior: msgspec.structs.replace(found, exposure=prior.exposure, gamma=prior.gamma)))
 
         def followed() -> Outcome[Option[str]]:
-            shown = (row for scene in bpy.data.scenes for row in displays(addon, scene) if row[1].display_settings.display_device != scene.display_settings.display_device)
+            shown = (row for scene in bpy.data.scenes for row in displays(addon, scene) if str(row[1].display_settings.display_device) != str(scene.display_settings.display_device))
             return accumulated(starmap(matched, shown)).map(lambda moved: Some("Follow Display Device") if moved else NOTHING)
 
         with addon.scheduler.deferred(followed) as defer:
-
-            def notified() -> Outcome[None]:
-                defer()
-                return Ok(None)
-
-            yield (Subscription(bpy.types.ColorManagedDisplaySettings, ("display_device",), notified),)
+            yield (Subscription(bpy.types.ColorManagedDisplaySettings, ("display_device",), lambda: Ok(defer())),)
 
 
 class HdrWindow(Condition, frozen=True, kw_only=True):

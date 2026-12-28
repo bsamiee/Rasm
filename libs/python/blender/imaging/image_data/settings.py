@@ -1,7 +1,7 @@
 """Source, color space and alpha of an image."""
 
 import os
-from typing import Final, Literal
+from typing import Final, Literal, Self
 import warnings
 
 import bpy
@@ -36,6 +36,12 @@ class ImageSettings(msgspec.Struct, frozen=True, kw_only=True):
     source: Literal["SEQUENCE"] | None = None
     awaited: bool = False
 
+    @classmethod
+    def of(cls, image: bpy.types.Image, /) -> Self:
+        """Reads the settings Blender reads an image by."""
+        space = image.colorspace_settings
+        return cls(colorspace=portable_space(space.name, space.interop_id), alpha_mode=image.alpha_mode, source="SEQUENCE" if image.source == "SEQUENCE" else None)
+
     def apply(self, image: bpy.types.Image, /) -> Outcome[None]:
         """Writes the settings, the color space of an image nothing could read yet without asking for the one before."""
 
@@ -49,12 +55,16 @@ class ImageSettings(msgspec.Struct, frozen=True, kw_only=True):
 
         return self._members().bind(written).map(lambda _: None)
 
+    def holds(self, image: bpy.types.Image, /) -> Outcome[bool]:
+        """Whether an image has these settings, whatever it reads."""
+        return self._members().map(lambda members: not differing(image, members))
+
     def matches(self, image: bpy.types.Image, path: str, /) -> Outcome[bool]:
         """Whether an image reads the file at a path under these settings."""
         match is_tiled(path), self.source, image.source:
             case (True, None, "TILED") | (False, "SEQUENCE", "SEQUENCE") | (False, None, "FILE" | "MOVIE"):
                 same = bool(image.filepath) and path_key(path) == path_key(image.filepath, image.library) and (self.colorspace is None or has_colorspace(image))
-                return self._members().map(lambda members: not differing(image, members)) if same else Ok(False)
+                return self.holds(image) if same else Ok(False)
             case _:
                 return Ok(False)
 
@@ -86,6 +96,12 @@ def has_colorspace(image: bpy.types.Image, /) -> bool:
     settings = image.colorspace_settings
     with warnings.catch_warnings(action="ignore"):
         return settings.interop_id != "NONE" or bool(str(settings.name)) or all(image.size)
+
+
+def portable_space(name: str, interop_id: str, /) -> str | None:
+    """Returns the identifier other color configurations know a space of the active one by, else its name in this one, `None` for a space without either."""
+    shared = named_space(PyOpenColorIO.GetCurrentConfig(), interop_id).filter(lambda found: found.getName() == name).is_some()
+    return interop_id if shared else name or None
 
 
 def is_data(settings: bpy.types.ColorManagedInputColorspaceSettings, /) -> bool:

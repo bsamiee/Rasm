@@ -8,7 +8,7 @@ from itertools import batched, chain, count, groupby, starmap, takewhile
 import math
 from pathlib import Path
 from types import MappingProxyType
-from typing import Protocol, runtime_checkable, Self
+from typing import Any, Protocol, runtime_checkable, Self
 
 from expression import Error, Ok
 import msgspec
@@ -201,7 +201,11 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         def filled(name: str, value: object, /) -> Outcome[None]:
             member, control = layout.members[name], controls.get(name)
             inside = at.member(name, member.offset)
-            held = value["field"] if isinstance(value, Mapping) and "field" in value and control is not None and control.kind == "field" else value
+            match control, value:
+                case Control(kind="field"), {"field": followed}:
+                    held = followed
+                case _:
+                    held = value
             stored = _within(control, held, inside.text).bind(lambda _: self._stored(member, getattr(record, name), held, inside))
             return stored.bind(partial(_assigned, record, name, member, inside.text))
 
@@ -211,7 +215,9 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             for step, value in values.items()
             if (member := layout.members.get(name := lanes.get(step, step))) is not None
         }
-        counts = {counter: len(self._entries(layout.members[name].type, value)) for name, value in known.items() if isinstance(value, list | tuple) and (counter := layout.counters.get(name))}
+        counts = {
+            counter: len(self._entries(layout.members[name].type, value)) for name, value in known.items() if isinstance(value, list | tuple) and (counter := layout.counters.get(name)) is not None
+        }
         unknown = (named(at.text or kind, name, layout.members) for name in values if name not in layout.members and name not in lanes)
         return accumulated(chain(unknown, starmap(filled, {**counts, **known}.items()))).map(lambda _: record)
 
@@ -278,7 +284,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         layout = self.listing.interface.records.get(kind)
         return tuple(batched(rows, len(layout.fields))) if layout is not None and layout.fields and rows and isinstance(rows[0], int | float) else tuple(rows)
 
-    def _rows(self, member: Field, entries: Mapping[int, object], at: _Place, present: "ctypes.Array[ctypes._CDataType] | None" = None, /) -> "Outcome[ctypes.Array[ctypes._CDataType]]":
+    def _rows(self, member: Field, entries: Mapping[int, object], at: _Place, present: ctypes.Array[Any] | None = None, /) -> Outcome[ctypes.Array[Any]]:
         """Builds the entries of a list as one array, or fills those of a preset where they stand."""
         if not member.pointer and max(entries, default=-1) >= member.count:
             return Error(Fault.of(Reason.OUTSIDE, at.text, len(entries), member=f"{member.count} entries"))
@@ -315,7 +321,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             return self._field(fields, held, _Place(f"{place or kind}.fields.{name}", fields)).map(partial(fields.names.__setitem__, name))
 
         def joined(_: tuple[None, ...], record: ctypes.Structure, /) -> Outcome[ctypes.Structure]:
-            held = {name: tuple(rows) for name, rows in (("fields", fields.nodes), ("controls", fields.controls)) if rows}
+            held = {name: tuple(rows) for name, rows in (("fields", fields.nodes), ("controls", fields.controls)) if rows is not None and len(rows) > 0}
             return self._filled(record, held if graph is None else {graph: held}, _Place(place))
 
         return combined(accumulated(starmap(numbered, _members(shared).items())), self._record(kind, stated, _Place(place, fields))).bind(joined)
@@ -408,7 +414,7 @@ def _within(control: Control | None, value: object, place: str, /) -> Outcome[No
     return Error(Fault.of(Reason.OUTSIDE, place, found, member=f"{limits} {control.code}" if control.code != "1" else limits))
 
 
-def _assigned(owner: "ctypes.Structure | ctypes.Array[ctypes._CDataType]", step: str | int, member: NativeType, place: str, held: object, /) -> Outcome[None]:
+def _assigned(owner: ctypes.Structure | ctypes.Array[Any], step: str | int, member: NativeType, place: str, held: object, /) -> Outcome[None]:
     """Writes a value where the C type takes it, and nothing for `None`."""
     try:
         if held is not None and isinstance(owner, ctypes.Array) and isinstance(step, int):

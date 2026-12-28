@@ -1,18 +1,22 @@
 #include "ocean.h"
 
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
 
 #include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/simulation/world.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 namespace graphics::simulation {
+
+namespace {
 
 struct Ocean {
     struct Scene {
@@ -64,6 +68,8 @@ struct Foam {
 
 }
 
+}
+
 struct simulation_ocean {
     graphics::simulation::Handle<graphics::simulation::Ocean> held;
 };
@@ -79,7 +85,7 @@ struct simulation_foams {
 namespace graphics::simulation {
 
 auto Foam::scene(const simulation_foam_scene& stated, double frame) const -> std::expected<Scene, scheduling::Failure> {
-    const simulation_foam_frame first{.foam = stated.foam, .before = {}, .bands = {}, .side = side, .time = 0.0, .interval = static_cast<float>(frame)};
+    const simulation_foam_frame first{.foam = stated.foam, .before = {}, .bands = {}, .side = side, .interval = static_cast<float>(frame), .time = 0.0};
     return accepted(operation_of<simulation_foam_plan>(first)).transform([&](std::optional<std::int64_t> memory) {
         const std::shared_ptr<const Track<Ocean>> ocean = stated.ocean->held.track;
         return Scene{.foam = stated.foam, .ocean = ocean, .needs = {.followed = {ocean}, .memory = memory}};
@@ -88,7 +94,7 @@ auto Foam::scene(const simulation_foam_scene& stated, double frame) const -> std
 
 auto Foam::stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, scheduling::Failure> {
     const auto sea = step.state(*scene.ocean).transform([](const Ocean::State& held) static { return held; }).value_or(Ocean::State{});
-    const simulation_foam_frame frame{.foam = scene.foam, .before = before.window, .bands = sea.bands, .side = side, .time = step.moment.end(), .interval = static_cast<float>(step.moment.interval)};
+    const simulation_foam_frame frame{.foam = scene.foam, .before = before.window, .bands = sea.bands, .side = side, .interval = static_cast<float>(step.moment.interval), .time = step.moment.end()};
     std::vector<scheduling::Bound> resources(simulation_foam_role_waves + 1U);
     resources[simulation_foam_role_waves].resource = sea.made.at(simulation_ocean_role_waves);
     return step.run(operation_of<simulation_foam_plan>(frame, resources), before.made.frames).transform([&](Results made) {
@@ -106,7 +112,7 @@ using graphics::simulation::Foam;
 using graphics::simulation::Ocean;
 
 auto simulation_ocean_create(simulation_world* world, const simulation_ocean_sea* sea, uint32_t side, simulation_ocean** ocean, void** error) noexcept -> scheduling_status {
-    return reported(error, [&] { return created(*world, *sea, ocean, side); });
+    return created(*world, *sea, ocean, error, side);
 }
 
 auto simulation_ocean_edit(simulation_ocean* ocean, const simulation_ocean_sea* sea, void** error) noexcept -> scheduling_status {
@@ -124,7 +130,7 @@ auto simulation_ocean_planes_read(const simulation_ocean* ocean, const simulatio
 auto simulation_ocean_destroy(simulation_ocean* _Nullable ocean) noexcept -> void { std::default_delete<simulation_ocean>{}(ocean); }
 
 auto simulation_foams_create(simulation_world* world, const simulation_foam_scene* scene, uint32_t side, simulation_foams** foams, void** error) noexcept -> scheduling_status {
-    return reported(error, [&] { return created(*world, *scene, foams, side); });
+    return created(*world, *scene, foams, error, side);
 }
 
 auto simulation_foams_edit(simulation_foams* foams, const simulation_foam_scene* scene, void** error) noexcept -> scheduling_status {

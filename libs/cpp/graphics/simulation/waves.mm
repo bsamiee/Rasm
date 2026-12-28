@@ -1,19 +1,25 @@
 #include "waves.h"
 
+#include <Metal/Metal.h>
+#include <objc/objc.h>
+
 #include <array>
 #include <cstdint>
 #include <memory>
 #include <ranges>
-#include <utility>
 
 #include "bodies.hpp"
 #include "domain.hpp"
+#include "fields.hpp"
 #include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/queue.h"
 #include "world.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 namespace graphics::simulation {
+
+namespace {
 
 struct Waves {
     struct Kept {};
@@ -24,9 +30,9 @@ struct Waves {
 
     static auto given(const simulation_wave_scene& scene) -> std::array<Given, 3> {
         return {{
-            {.role = simulation_wave_role_forcing, .texture = scene.forcing, .member = "forcing"},
-            {.role = simulation_wave_role_speeds, .texture = scene.speeds, .member = "speeds"},
-            {.role = simulation_wave_role_raised, .texture = scene.raised, .member = "raised", .starts = true},
+            {.texture = scene.forcing, .member = "forcing", .role = simulation_wave_role_forcing},
+            {.texture = scene.speeds, .member = "speeds", .role = simulation_wave_role_speeds},
+            {.texture = scene.raised, .member = "raised", .role = simulation_wave_role_raised, .starts = true},
         }};
     }
 
@@ -58,6 +64,8 @@ struct Waves {
 
 }
 
+}
+
 struct simulation_waves {
     graphics::simulation::Handle<graphics::simulation::Grid_solver<graphics::simulation::Waves, simulation_wave_scene, simulation_waves_plan>> held;
 };
@@ -69,7 +77,7 @@ using graphics::simulation::created;
 
 auto simulation_waves_create(simulation_world* world, const simulation_domain* domain, float cell, const simulation_wave_scene* scene, simulation_waves** waves, void** error) noexcept
     -> scheduling_status {
-    return reported(error, [&] { return created(*world, *scene, waves, *domain, cell); });
+    return created(*world, *scene, waves, error, *domain, cell);
 }
 
 auto simulation_waves_edit(simulation_waves* waves, const simulation_wave_scene* scene, void** error) noexcept -> scheduling_status {

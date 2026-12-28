@@ -97,6 +97,19 @@
         },
         "gas_pores": { "base": "fresh_cut", "dents": [{ "name": "pores", "base": "gas_pores" }], "roughness": 0.4, "haze": 0.2, "haze_spread": 0.35, "seed": 191 },
         "hot_dipped": { "synonyms": ["bright dip", "zinc without spangle"], "base": "fresh_cut", "waves": [{ "amplitude": 1e-5, "wavelength": 0.025, "stretch": 1.0 }], "roughness": 0.2, "etch": 1.0, "seed": 41 },
+        "wiped": {
+            "source": "Molten metal drawn out by a wad of tow, assumed",
+            "synonyms": ["hot-wiped tin"],
+            "base": "fresh_cut",
+            "waves": [{ "amplitude": 6e-6, "wavelength": 0.008, "stretch": 6.0 }],
+            "tool": { "lay": { "sweep": 0.12 } },
+            "roughness": 0.13,
+            "mottle": 0.3,
+            "mottle_size": 0.02,
+            "haze": 0.15,
+            "haze_spread": 0.3,
+            "seed": 42
+        },
         "fish_roe": {
             "source": "Nanako 0.7 to 0.8 mm across under a stereomicroscope, fitting 58 (bajibunka.or.jp/uma/pdf/20250110_01.pdf, page 30). Relief estimated",
             "synonyms": ["nanako"],

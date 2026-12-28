@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -166,7 +167,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     internal IO<(IMTLBuffer Shared, PixelExtent Extent)> Copied(IMTLTexture source)
         => from texel in IO.lift(() => Fault.Unless(source is { PixelFormat: MTLPixelFormat.RGBA32Float or MTLPixelFormat.R32Uint, TextureType: MTLTextureType.k2D },
                ImagingReason.Unsupported, (source.PixelFormat, source.TextureType)).Bind(_ => TexturePool.TexelBytes(source.PixelFormat)))
-           from extent in IO.lift(() => PixelExtent.Validated((int)source.Width, (int)source.Height))
+           from extent in IO.lift(source.Dimensions)
            let row = (nuint)extent.Width * (nuint)texel
            from shared in Shared(source.Device, row * (nuint)extent.Height)
            from copied in Blit(blit => blit.CopyFromTexture(source, 0, 0, default, new MTLSize(extent.Width, extent.Height, 1), shared, 0, row, 0))

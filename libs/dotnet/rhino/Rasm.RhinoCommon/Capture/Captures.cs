@@ -1,280 +1,115 @@
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Imaging;
-using System.Globalization;
-using System.Xml;
-using Rasm.Drafting;
 using Rasm.Editing;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Annotation;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.RhinoCommon.Viewport.Pages;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
-using Rhino.DocObjects;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Capture;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Rhino's settings of one capture, at a density in dots per inch. Any member of ViewCaptureSettings is a step (`Step.Set`), and those here take typed lengths or work out their numbers")]
-public sealed record CaptureRequest(double Density, params Seq<Step<ViewCaptureSettings>> Steps) {
-    public Option<Size> Media { get; init; }
-
-    // --- [STEPS]
-
-    [Description("Captures the part of the view a window covers in a picture of it at another size")]
-    public static Step<ViewCaptureSettings> Window(Rectangle window, Size preview) => Step.Write<ViewCaptureSettings>(settings => IO.lift(() => Framed(settings, window, preview)));
-
-    public static Step<ViewCaptureSettings> Margins(PrinterMargins inset)
-        => Step.Write<ViewCaptureSettings>(settings => IO.lift(() =>
-            Fault.Unless(settings.SetMargins(UnitSystem.Millimeters,
-                Millimeters(inset.Left), Millimeters(inset.Top), Millimeters(inset.Right), Millimeters(inset.Bottom)), RhinoReason.Declined, inset)
-                .Bind(_ => Fault.Unless(Viewports.Fits(settings.CropRectangle, settings.MediaSize), RhinoReason.OutOfRange, inset))));
-
-    public static Step<ViewCaptureSettings> Offset(ViewCaptureSettings.AnchorLocation anchor, bool fromMargin, UnitsNet.Length x, UnitsNet.Length y)
-        => Step.Write<ViewCaptureSettings>(settings => IO.lift(() => {
-            settings.OffsetAnchor = anchor;
-            settings.SetOffset(UnitSystem.Millimeters, fromMargin, Millimeters(x), Millimeters(y));
-        }));
-
-    public static Step<ViewCaptureSettings> Scaled(Option<DrawingScale> scale)
-        => Step.Write<ViewCaptureSettings>(settings => IO.lift(() => scale.Match(
-            Some: held => settings.SetModelScaleToValue(Millimeters(held.ToModel(UnitsNet.Length.FromMillimeters(1)))),
-            None: () => settings.SetModelScaleToFit(promptOnChange: false))));
-
-    private static double Millimeters(UnitsNet.Length length) => length.Millimeters.ToDouble();
-
-    private static Fin<Unit> Framed(ViewCaptureSettings settings, Rectangle window, Size preview) {
-        RhinoViewport? viewport = settings.GetViewport();
-        using ViewportInfo? projection = viewport is null ? null : new ViewportInfo(viewport);
-        Rectangle port = projection?.GetScreenPort() ?? Rectangle.Empty;
-        return Fault.Unless(Viewports.Fits(window, preview) && port is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, (window, preview, port)).Map(_ => {
-            settings.ViewArea = ViewCaptureSettings.ViewAreaMapping.Window;
-            settings.SetWindowRect(At(window.Left, window.Top), At(window.Right, window.Bottom));
-            return unit;
-        });
-
-        Point2d At(int x, int y) => new(port.X + (double)x * port.Width / preview.Width, port.Y + (double)y * port.Height / preview.Height);
-    }
-
-    // --- [SETTINGS]
-
-    [Description("Pixels a rectangle takes at a density, both in one unit of length")]
-    public static Fin<Size> Pixels(double width, double height, double density, MidpointRounding rounding) {
-        double across = double.Round(width * density, rounding);
-        double down = double.Round(height * density, rounding);
-        return Fault.Unless(density is > 0d and < double.PositiveInfinity && across is > 0d and <= int.MaxValue && down is > 0d and <= int.MaxValue,
-            RhinoReason.OutOfRange, (width, height, density)).Map(_ => new Size(int.CreateChecked(across), int.CreateChecked(down)));
-    }
-
-    private Option<RhinoPageView> Layout(ViewportRef row)
-        => row.View is RhinoPageView page && Media.IsNone && row.Viewport.ViewportType is ViewportType.PageViewMainViewport
-            && row.Viewport.ParentView is not null
-            ? Some(page) : None;
-
-    internal IO<ViewCaptureSettings> Settings(ViewportRef row)
-        => IO.lift(Fault.Unless(Density is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, Density))
-            .Bind(_ => Scopes.Transfer(() => Layout(row).Match(
-                    Some: layout => new ViewCaptureSettings(layout, Density),
-                    None: () => new ViewCaptureSettings(row.View, Media.IfNone(() => row.Viewport.Size), Density)),
-                settings =>
-                    from free in IO.lift(() => row.Viewport.ParentView is null)
-                    from bound in when(free || row.Viewport.ViewportType is ViewportType.DetailViewport, IO.lift(() => settings.SetViewport(row.Viewport))).As()
-                    from owned in when(free, IO.lift(() => { settings.Document = row.View.Document; })).As()
-                    from applied in EditStage.InPlace<ViewCaptureSettings>().Apply(settings, Steps)
-                    from valid in IO.lift(Fault.Unless(applied.IsValid && applied.MediaSize is { Width: > 0, Height: > 0 },
-                        RhinoReason.Invalid, (applied.MediaSize, applied.Resolution)))
-                    select applied)).OnMainThread;
-}
-
-public closed record PageSource {
-    public sealed record Views(ViewportSet Set, CaptureRequest Request, Option<ViewportType> Kind = default) : PageSource;
-
-    public sealed record Named(string Name, ViewportTarget Viewport, CaptureRequest Request) : PageSource;
-
-    public sealed record Sheet(ViewportTarget Page, PagePrint Print, params Seq<Step<ViewCaptureSettings>> Steps) : PageSource;
-
+[Description("What goes to a file or a reader of pictures: views as they are shown, pages true to scale, a recording, or a picture made by the caller")]
+public readonly union CaptureSource(ViewportCapture, PageCapture, VideoRecording, IO<Bitmap>) {
     internal IO<Seq<PrintedPage>> Pages(RhinoDoc doc)
-        => (this switch {
-            Views { Set: var set, Request: var request, Kind: var kind } => Viewports.Resolve(doc, set)
-                .Bind(rows => rows.Filter(row => kind.ForAll(held => row.Viewport.ViewportType == held)).MapM(row => Page(doc, row, request.Settings(row)))),
-            Named { Name: var name, Viewport: var viewport, Request: var request } =>
-                from row in Viewports.Resolve(doc, viewport)
-                from known in new NamedViewState(name).Read(doc, static _ => unitIO)
-                from page in Page(doc, row, Projected(doc, row, name, request))
-                select Seq(page),
-            Sheet { Page: var target, Print: var print, Steps: var steps } =>
-                from row in Viewports.Resolve(doc, target)
-                from view in IO.lift(Conversions.Cast<RhinoPageView>(row.View, target))
-                from extent in Layouts.Extent(view)
-                let tolerance = Quantities.From(doc.PageAbsoluteTolerance, doc.PageUnits)
-                from current in IO.lift(Fault.Unless(extent.Width.Equals(print.Page.Width, tolerance) && extent.Height.Equals(print.Page.Height, tolerance),
-                    RhinoReason.Mismatched, (extent, print.Page)))
-                from page in Page(doc, row, print.Request(steps).Settings(row))
-                select Seq(page with { Placed = Some((view, print)) }),
-        }).OnMainThread;
+        => this switch {
+            PageCapture page => page.Pages(doc),
+            ViewportCapture or VideoRecording or IO<Bitmap> or null => IO.fail<Seq<PrintedPage>>(Fault.Of(RhinoReason.Unsupported, nameof(PageCapture))),
+        };
 
-    private static IO<PrintedPage> Page(RhinoDoc doc, ViewportRef row, IO<ViewCaptureSettings> settings)
-        => IO.lift(() => row.View is RhinoPageView page
-                ? toSeq(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
-                    SpaceFilter = ActiveSpace.PageSpace, ViewportFilter = page.MainViewport, HiddenObjects = true, LockedObjects = true,
-                })).Head
-                : None)
-            .Map(owner => new PrintedPage(settings, text => FieldText.Format(doc, text, obj: owner, topParent: owner)));
-
-    private static IO<ViewCaptureSettings> Projected(RhinoDoc doc, ViewportRef row, string name, CaptureRequest request)
-        => (from free in use(() => new ViewportRef(row.View, new RhinoViewport(row.Viewport)))
-            from shown in NamedViewState.Shown(doc, name, free.Viewport)
-            from settings in request.Settings(free)
-            select settings).Bracket().OnMainThread;
+    internal IO<Seq<IO<(Bitmap Bitmap, Option<double> Density)>>> Shots(RhinoDoc doc)
+        => this switch {
+            ViewportCapture view => view.Pictures(doc),
+            PageCapture page => page.Pages(doc).Map(static pages => pages.Map(static shown => shown.Picture).Strict()),
+            IO<Bitmap> made => IO.pure(Seq(use(made).Map(static bitmap => (Bitmap: bitmap, Density: Option<double>.None)))),
+            VideoRecording or null => IO.fail<Seq<IO<(Bitmap Bitmap, Option<double> Density)>>>(Fault.Of(RhinoReason.Unsupported, nameof(VideoRecording))),
+        };
 }
 
-internal sealed record PrintedPage(IO<ViewCaptureSettings> Settings, Func<string, IO<string>> Format) {
-    internal Option<(RhinoPageView View, PagePrint Print)> Placed { get; init; }
+[Description("How a file is written, chosen by its extension: a PDF, SVG, PNG, JPEG, TIFF, BMP or MP4")]
+public sealed record CaptureFormat(FileExtension Extension) {
+    [Description("Keeps the layers of the model in a PDF, for a reader to turn on and off")]
+    public bool Layers { get; init; }
 
-    internal Option<PagePrint> Print => Placed.Map(static placed => placed.Print);
+    public VideoSettings Video { get; init; } = new();
 
-    internal IO<T> Drawn<T>(Func<ViewCaptureSettings, IO<T>> draw, Option<PageText> text = default)
-        => IO.env.Bind(scope =>
-            from settings in use(Settings)
-            from titled in text.Traverse(words => Titled(settings, words)).As()
-            from drawn in Placed.Match(
-                Some: placed => placed.Print.Held(placed.View, settings.DefaultPrintWidthMillimeters, draw(settings).Scoped(Some(scope))),
-                None: () => draw(settings))
-            select drawn);
-
-    private IO<Unit> Titled(ViewCaptureSettings settings, PageText text)
-        => from header in text.Header.Traverse(words => Format(words)).As()
-           from footer in text.Footer.Traverse(words => Format(words)).As()
-           from written in IO.lift(() => ignore((settings.HeaderText, settings.FooterText) = (Conversions.Unset(header), Conversions.Unset(footer))))
-           select written;
+    [Description("Writes a picture, with its dots per inch where it has some, to a file of any extension")]
+    public Option<Func<Bitmap, Option<double>, Stream, IO<Unit>>> Encode { get; init; }
 }
-
-public closed record CaptureOutput {
-    public sealed record Pdf(IterableNE<PdfSource> Pages, PageText Text) : CaptureOutput {
-        public bool Layers { get; init; }
-    }
-
-    public sealed record Svg(IterableNE<PageSource> Pages, PageText Text) : CaptureOutput;
-
-    public sealed record Pictures(IterableNE<PictureSource> Sources, FileExtension Extension) : CaptureOutput {
-        private static readonly FrozenDictionary<FileExtension, ImageFormat> s_formats = new (string Extension, ImageFormat Format)[] {
-            (".png", ImageFormat.Png), (".jpg", ImageFormat.Jpeg), (".jpeg", ImageFormat.Jpeg), (".tif", ImageFormat.Tiff), (".tiff", ImageFormat.Tiff), (".bmp", ImageFormat.Bmp),
-        }.ToFrozenDictionary(static row => FileExtension.Create(row.Extension), static row => row.Format);
-
-        public Option<Func<Bitmap, Option<double>, Stream, IO<Unit>>> Encode { get; init; }
-
-        internal Fin<Func<Bitmap, Option<double>, Stream, IO<Unit>>> Encoder
-            => Encode.Match(
-                Some: static stated => Fin.Succ(stated),
-                None: () => s_formats.TryGetValue(Extension, out ImageFormat? format)
-                    ? Fin.Succ<Func<Bitmap, Option<double>, Stream, IO<Unit>>>((bitmap, density, stream) => IO.lift(() => {
-                        _ = density.Iter(dots => bitmap.SetResolution((float)dots, (float)dots));
-                        bitmap.Save(stream, format);
-                    }))
-                    : Fault.Of(RhinoReason.Unsupported, Extension));
-    }
-
-    public sealed record Video(VideoSource Source, VideoSettings Settings, FileExtension Extension) : CaptureOutput;
-}
-
-[Description("Files named by one rule, or a stream opened for each capture in its order")]
-public readonly union CaptureDestination(FileOutput, Func<int, IO<Stream>>);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Captures {
-
-    // --- [VIEWS]
-
-    internal static unsafe Fin<T> Image<T>(object subject, ViewInfo view, rhino_view_capture request, Func<rhino_view_image, Fin<T>> read, DisplayModeDescription? draft = null)
-        => Native.Rows<rhino_view_image, Fin<T>>(subject, read, rows => {
-            rhino_view_capture capture = Stated(view, request, draft);
-            return HostNative.rhino_view_capture_read(&capture, *rows);
-        }, view, draft).Bind(images => images.Head.ToFin(Fault.Of(RhinoReason.Missing, subject))).Bind(identity);
-
-    internal static unsafe IO<rhino_handle> Render(object subject, ViewInfo view, rhino_view_capture request, DisplayModeDescription? draft)
-        => Native.Acquire(subject, (session, render) => {
-            rhino_view_capture capture = Stated(view, request, draft);
-            return HostNative.rhino_view_render_start(session, &capture, render);
-        });
-
-    internal static unsafe IO<Option<T>> Rendered<T>(object subject, rhino_handle render, rhino_view_layer layer, Func<rhino_view_image, Fin<T>> read)
-        => (from images in use(() => RowReceiver.Of(subject, read))
-            from called in Native.Call<byte>(subject, (session, _) => HostNative.rhino_view_render_read(session, render, layer, images.Rows)).Try().Run().As()
-            from found in IO.lift(images.Take(called).Found)
-            from value in IO.lift(found.Traverse(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, subject)).Bind(identity)).As())
-            select value).Bracket();
-
-    private static unsafe rhino_view_capture Stated(ViewInfo view, rhino_view_capture request, DisplayModeDescription? draft)
-        => request with { view = Viewed(view), description = draft is null ? null : (DisplayAttrsMgrListDesc*)ModeStore.Pointer(draft) };
-
-    private static unsafe rhino_render_view Viewed(ViewInfo view)
-        => new() {
-            viewport = (ON_Viewport*)Interop.NativeNonConstPointer(view.Viewport),
-            blur = (rhino_focal_blur)view.FocalBlurMode,
-            blur_distance = view.FocalBlurDistance,
-            blur_aperture = view.FocalBlurAperture,
-            blur_jitter = view.FocalBlurJitter,
-            blur_samples = view.FocalBlurSampleCount,
-        };
+    private static readonly FrozenDictionary<string, Func<RhinoDoc, CaptureFormat, Seq<CaptureSource>, IO<Seq<BlobSource>>>> s_formats =
+        new (string Extension, Func<RhinoDoc, CaptureFormat, Seq<CaptureSource>, IO<Seq<BlobSource>>> Files)[] {
+            ("pdf", Document), ("svg", Drawings), ("mp4", Film), ("m4v", Film), ("png", Pictures(ImageFormat.Png)), ("jpg", Pictures(ImageFormat.Jpeg)),
+            ("jpeg", Pictures(ImageFormat.Jpeg)), ("tif", Pictures(ImageFormat.Tiff)), ("tiff", Pictures(ImageFormat.Tiff)), ("bmp", Pictures(ImageFormat.Bmp)),
+        }.ToFrozenDictionary(static row => row.Extension, static row => row.Files, StringComparer.OrdinalIgnoreCase);
 
     // --- [SAVING]
 
-    public static IO<Seq<(OutputName Name, FilePath Path)>> Save(RhinoDoc doc, CaptureOutput output, CaptureDestination destination)
-        => Planned(doc, output).Bind(planned => destination switch {
-            FileOutput files =>
-                from names in IO.lift(files.Names(planned.Extension, planned.Items.Count))
-                from rows in files.Resolve(doc, names)
-                from published in FilePublication.Together(rows.Map(static row => row.Path).Zip(planned.Items), files.Mode)
-                select rows,
-            Func<int, IO<Stream>> open => planned.Items.Map((item, index) => open(index).Using(stream => Copied(item, planned.Extension, stream)))
-                .IterM(identity).Map(static _ => Seq<(OutputName Name, FilePath Path)>()),
-        }).Bracket();
-
-    public static IO<Unit> Save(RhinoDoc doc, PictureSource source, FilePath file)
+    [Description("Writes one file, in place of one that is there. Its extension says as what: views and pages as pictures, pages as a PDF or SVG, and views, pictures or a recording as a film")]
+    public static IO<Unit> Save(RhinoDoc doc, FilePath file, params Seq<CaptureSource> sources)
         => (from extension in IO.lift(file.Extension.ToFin(Fault.Of(RhinoReason.Unsupported, file)))
-            from planned in Planned(doc, new CaptureOutput.Pictures(IterableNE.singleton(source), extension))
-            from single in IO.lift(Fault.Unless(planned.Items.Count is 1, RhinoReason.Mismatched, planned.Items.Count))
-            from written in FilePublication.Together(Seq((Target: file, Source: planned.Items[0])), FileWriteMode.Overwrite)
+            from files in Files(doc, new CaptureFormat(extension), sources)
+            from single in IO.lift(Fault.Unless(files.Count is 1, RhinoReason.Mismatched, files.Count))
+            from written in FilePublication.Together(Seq((Target: file, Source: files[0])), FileWriteMode.Overwrite)
             select written).Bracket();
 
-    public static IO<Seq<T>> Each<T>(RhinoDoc doc, PictureSource source, Func<Bitmap, Option<double>, IO<T>> body)
+    [Description("Writes a file for each picture or SVG page, or one PDF or film of all, named by one rule. None is there unless all are")]
+    public static IO<Seq<(OutputName Name, FilePath Path)>> Save(RhinoDoc doc, CaptureFormat format, FileOutput output, params Seq<CaptureSource> sources)
+        => (from files in Files(doc, format, sources)
+            from names in IO.lift(output.Names(format.Extension, files.Count))
+            from rows in output.Resolve(doc, names)
+            from published in FilePublication.Together(rows.Map(static row => row.Path).Zip(files), output.Mode)
+            select rows).Bracket();
+
+    [Description("Writes each file to a stream of its own, opened by its place in the order and closed after it")]
+    public static IO<Unit> Save(RhinoDoc doc, CaptureFormat format, Func<int, IO<Stream>> open, params Seq<CaptureSource> sources)
+        => Files(doc, format, sources).Bind(files => files.Map((file, index) => open(index).Using(stream => Copied(file, format.Extension, stream))).IterM(identity)).Bracket();
+
+    [Description("The files as sources for a publication of the caller's own. They are captured as they are written, in the scope they were asked for")]
+    public static IO<Seq<BlobSource>> Files(RhinoDoc doc, CaptureFormat format, params Seq<CaptureSource> sources)
+        => format.Encode.Match(
+            Some: encode => Encoded(doc, sources, encode),
+            None: () => s_formats.TryGetValue(format.Extension.Name, out Func<RhinoDoc, CaptureFormat, Seq<CaptureSource>, IO<Seq<BlobSource>>>? files)
+                ? files(doc, format, sources) : IO.fail<Seq<BlobSource>>(Fault.Of(RhinoReason.Unsupported, format.Extension)));
+
+    [Description("Reads the pictures in turn, each released once it is read")]
+    public static IO<Seq<T>> Each<T>(RhinoDoc doc, CaptureSource source, Func<Bitmap, Option<double>, IO<T>> body)
         => source.Shots(doc).Bind(shots => shots.MapM(shot => shot.Bind(taken => body(taken.Bitmap, taken.Density)).Bracket())).Bracket();
 
-    private static IO<(FileExtension Extension, Seq<BlobSource> Items)> Planned(RhinoDoc doc, CaptureOutput output)
-        => output switch {
-            CaptureOutput.Pdf pdf => IO.pure((FileExtension.Create(".pdf"), Seq<BlobSource>(new BlobSource.Writer(stream => PdfSource.Written(doc, pdf, stream))))),
-            CaptureOutput.Svg svg => svg.Pages.MapM(page => page.Pages(doc)).Map(pages => (FileExtension.Create(".svg"), pages.Flatten().Map<BlobSource>(page =>
-                new BlobSource.Writer(stream => page.Drawn(Drawing, svg.Text).Bind(xml => IO.lift(() => xml.Save(stream))).Bracket())))),
-            CaptureOutput.Pictures pictures =>
-                from encode in IO.lift(pictures.Encoder)
-                from shots in pictures.Sources.MapM(source => source.Shots(doc))
-                select (pictures.Extension, shots.Flatten().Map<BlobSource>(shot => new BlobSource.Writer(stream => shot.Bind(taken => encode(taken.Bitmap, taken.Density, stream)).Bracket()))),
-            CaptureOutput.Video video => IO.pure((video.Extension,
-                Seq<BlobSource>(new BlobSource.PathWriter(staged => video.Source.Recorded(doc, staged, video.Settings).Bracket(), Some(video.Extension))))),
-        };
+    // --- [FORMATS]
 
-    private static IO<XmlDocument> Drawing(ViewCaptureSettings settings)
-        => from drawn in Calls.Of(() => ViewCapture.CaptureToSvg(settings)).OnMainThread
-           from root in IO.lift(() => Conversions.Required(drawn.DocumentElement))
-           from sized in IO.lift(() => Seq((Side: "width", Dots: settings.MediaSize.Width), (Side: "height", Dots: settings.MediaSize.Height)).Iter(side =>
-               root.SetAttribute(side.Side, string.Create(CultureInfo.InvariantCulture, $"{UnitsNet.Length.FromInches(side.Dots / settings.Resolution).DtpPoints.ToDouble()}pt"))))
-           from ordered in IO.lift(() => toSeq(drawn.GetElementsByTagName("text").OfType<XmlElement>())
-               .Filter(static words => words.InnerText.AsSpan().ContainsAnyInRange('\u0590', '\u08FF') || words.InnerText.AsSpan().ContainsAnyInRange('\uFB1D', '\uFEFC')).Strict()
-               .Iter(static words => words.InnerText = $"\u202D{words.InnerText}\u202C"))
-           select drawn;
+    private static IO<Seq<PrintedPage>> Paged(RhinoDoc doc, Seq<CaptureSource> sources) => sources.MapM(source => source.Pages(doc)).Map(static pages => pages.Flatten().Strict());
+
+    private static IO<Seq<BlobSource>> Document(RhinoDoc doc, CaptureFormat format, Seq<CaptureSource> sources)
+        => IO.pure(Seq<BlobSource>(new BlobSource.Writer(stream => Paged(doc, sources).Bind(pages => PrintedPage.Written(pages, format.Layers, stream)).Bracket())));
+
+    private static IO<Seq<BlobSource>> Drawings(RhinoDoc doc, CaptureFormat format, Seq<CaptureSource> sources)
+        => Paged(doc, sources).Map(static pages => pages.Map<BlobSource>(static page =>
+            new BlobSource.Writer(stream => page.Drawing.Bind(xml => IO.lift(() => xml.Save(stream))).Bracket())).Strict());
+
+    private static IO<Seq<BlobSource>> Film(RhinoDoc doc, CaptureFormat format, Seq<CaptureSource> sources)
+        => IO.pure(Seq<BlobSource>(new BlobSource.PathWriter(staged => VideoRecording.Written(doc, staged, format.Video, sources), Some(format.Extension))));
+
+    private static Func<RhinoDoc, CaptureFormat, Seq<CaptureSource>, IO<Seq<BlobSource>>> Pictures(ImageFormat image)
+        => (doc, _, sources) => Encoded(doc, sources, (bitmap, density, stream) => IO.lift(() => {
+            _ = density.Iter(dots => bitmap.SetResolution((float)dots, (float)dots));
+            bitmap.Save(stream, image);
+        }));
+
+    private static IO<Seq<BlobSource>> Encoded(RhinoDoc doc, Seq<CaptureSource> sources, Func<Bitmap, Option<double>, Stream, IO<Unit>> encode)
+        => sources.MapM(source => source.Shots(doc)).Map(shots => shots.Flatten().Map<BlobSource>(shot =>
+            new BlobSource.Writer(stream => shot.Bind(taken => encode(taken.Bitmap, taken.Density, stream)).Bracket())).Strict());
 
     private static IO<Unit> Copied(BlobSource item, FileExtension extension, Stream stream)
         => item is BlobSource.Writer writer ? writer.Encode(stream) : (

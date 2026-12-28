@@ -82,7 +82,8 @@ def external_files(*, data: bpy.types.BlendData | None = None, caches: bool = Fa
     """Lists the files a blend needs, adding the tiles and sequences Blender passes over because they are not on disk.
 
     Returns:
-        Each file, UDIM tile and sequence frame, and the path itself of a sequence without any. Packed files are left out, and generated caches unless `caches` asks for them.
+        Each file, UDIM tile and sequence frame, and the path itself of a sequence without any. Packed files are left out, generated caches unless `caches` asks for them, and the folder Blender
+        names for the particles of every object until somebody bakes them into it.
     """
     database = bpy.data if data is None else data
 
@@ -90,8 +91,12 @@ def external_files(*, data: bpy.types.BlendData | None = None, caches: bool = Fa
         files: list[ExternalFile] = []
 
         def visit(owner: bpy.types.ID, path: str, meta: bpy.types.BlendDataPathMeta) -> None:
-            if not (isinstance(owner, bpy.types.Library) and (owner.is_archive or (not owner.users_id and owner.archive_libraries))):
-                files.append(ExternalFile(owner=owner, path=absolute_path(owner, path, data=database), metadata=meta))
+            file = ExternalFile(owner=owner, path=absolute_path(owner, path, data=database), metadata=meta)
+            archived = isinstance(owner, bpy.types.Library) and (owner.is_archive or (not owner.users_id and owner.archive_libraries))
+            source = database.filepath if owner.library is None else owner.library.filepath
+            unbaked = isinstance(owner, bpy.types.Object) and file.path.name == f"blendcache_{Path(source).stem}" and not file.path.exists()
+            if not (archived or unbaked):
+                files.append(file)
 
         database.file_path_foreach(visit, **selection, flags={"SKIP_PACKED", "SKIP_WEAK_REFERENCES", *flags})
         return tuple(files)

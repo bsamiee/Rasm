@@ -70,9 +70,10 @@ extension MaterialBake {
         let constants = found.fields(over: domain, white: white)
         let endless = try await bounds(of: Set(profile.properties.map(read).filter(found.isEndless)))
         let pictures = profile.files.map { file in
-            let ranges = file.packing.enumerated().map { place, lane in
-                found.limits(of: lane, isColor: file.isColor && place < 3) ?? endless[read(lane.property)]?.range(lane.index)
-                    ?? found.range(read(lane.property), lane: lane.index)
+            let ranges = file.packing.enumerated().map { place, lane -> ClosedRange<Float> in
+                let property = read(lane.property)
+                let known: ClosedRange<Float>? = found.limits(of: lane, isColor: file.isColor && place < 3) ?? endless[property]?.range(lane.index)
+                return known ?? found.range(property, lane: lane.index)
             }
             return (file: file.stored(as: "\(stem)_\(file.suffix).png", in: ranges, stating: constants + found.fields(of: file, in: ranges)), lanes: file.packing)
         }
@@ -85,8 +86,8 @@ extension MaterialBake {
                     let samples = file.samples(band.lines.count * band.width) { texel in
                         lanes.indices.reduce(into: .zero) { value, place in
                             let (lane, held) = (lanes[place], planes[place][texel])
-                            let light = lane.property == .emission && lane.index < 3 ? white.map { white in white > 0 ? held.w / white : 0 } ?? 1 : 1
-                            value[place] = held[lane.index] * light
+                            let light: Float = white.map { white in white > 0 ? held.w / white : 0 } ?? 1
+                            value[place] = held[lane.index] * (lane.property == .emission && lane.index < 3 ? light : 1)
                         }
                     }
                     try await writers[index].append(samples)
@@ -104,7 +105,7 @@ extension MaterialBake {
             OpenEXR.Layer(channel.exchange, channels: Array((channel.isColor ? ["R", "G", "B", "A"] : ["X", "Y", "Z", "W"]).prefix(channel.lanes)))
         }
         let described = try RenderingError.bridging(as: RenderingError.unwritten) { try JSONEncoder().encode(channels.map(MaterialFindings.Description.init)) }
-        let stated = [("colorInteropID", "data"), ("material:properties", String(decoding: described, as: UTF8.self))] + found.fields(over: domain, white: nil) { property in !properties.contains(property) }
+        let stated: [(String, String)] = [("colorInteropID", "data"), ("material:properties", String(decoding: described, as: UTF8.self))] + found.fields(over: domain, white: nil) { property in !properties.contains(property) }
         let file = OpenEXR(width: domain.width, height: domain.height, layers: layers, attributes: OrderedDictionary(uniqueKeysWithValues: stated))
         try await file.write(to: url, linesAtOnce: linesAtOnce) { lines async throws(RenderingError) in
             let band = try await band(lines, of: properties)
@@ -135,7 +136,7 @@ extension MaterialBake {
             func isPart(_ value: SIMD4<Float>) -> Bool { value.w > 0 && value.w < 1 }
             let (bodies, metals, weights) = (values(.base), values(.conductor), values(.conductor_weight))
             func isMixed(_ texel: Int) -> Bool {
-                let apart = bodies[texel] * bodies[texel].w - metals[texel] * weights[texel].x
+                let apart: SIMD4<Float> = bodies[texel] * bodies[texel].w - metals[texel] * weights[texel].x
                 return isPart(metals[texel]) && max(abs(apart.x), abs(apart.y), abs(apart.z)) > 1 / 255
             }
             let tests: [MaterialDelivery.Condition: () -> Bool] = [

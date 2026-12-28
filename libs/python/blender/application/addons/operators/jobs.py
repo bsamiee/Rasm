@@ -12,7 +12,7 @@ from expression import Error, Ok
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
-from rasm.addons.lifecycle.scheduler import CapturedContext
+from rasm.addons.lifecycle.scheduler import blocked, CapturedContext
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import AreaQuery
@@ -48,10 +48,10 @@ class Job:
     def advance(self) -> None:
         """Takes one step. One that raises ends the job in its fault."""
         match bpy_call(self.title, self.steps.__next__):
-            case Ok(float() | int() as share):
-                self.share = share
-            case Ok(answer):
+            case Ok(Ok() | Error() as answer):
                 self.answer = answer
+            case Ok(share):
+                self.share = share
             case Error((fault, *_)):
                 self.answer = Error(Fault.of(Reason.FAILED, self.title, fault.cause))
 
@@ -71,7 +71,7 @@ class Jobs:
     The step after a share of 1 is taken inside an operator, so what a job changes in the file is one undo step and
     its result is reported. That operator waits for a timer event, as Blender shows no report of one that a script
     called and that ended in the call. Another file and disabling the add-on close every job, and undo those that
-    change the file, as they hold data it replaces. A render has them wait.
+    change the file, as they hold data it replaces. A render and a stroke have them wait, their last step included.
     """
 
     addon: Addon
@@ -99,7 +99,7 @@ class Jobs:
             self.addon.scheduler.repeat(self._advance, persistent=False)
 
     def wait(self, operator: bpy.types.Operator, context: bpy.types.Context, /) -> set["rna_enums.OperatorReturnItems"]:
-        """Has an operator end the running job on the next timer event, or at once where no window gives one."""
+        """Has an operator end the running job on the first timer event that finds nothing in its way, or at once where no window gives one."""
         job, window, manager = self.running, context.window, context.window_manager
         if job is None or window is None or manager is None or not manager.modal_handler_add(operator):
             return self.end(operator)
@@ -124,23 +124,27 @@ class Jobs:
             manager.event_timer_remove(timer)
         return job if self.running is job else None
 
+    def _waiting(self) -> bool:
+        """Whether an operator waits for the event that ends the running job."""
+        return self._ending is not None
+
     def _advance(self) -> Outcome[float | None]:
-        """Takes the steps of a twentieth of a second, one at least, so that many short ones wait for few redraws."""
+        """Takes the steps of a twentieth of a second, one at least, so that many short ones wait for few redraws, and none more once one has started a render."""
         job, until = self.running, monotonic() + 0.05
-        if job is None or self._ending is not None:
+        if job is None or self._waiting():
             return Ok(None)
         captured = job.captured
         with nullcontext() if captured is None else captured.override() or captured.override(editor=False) or nullcontext():
-            while job.going and monotonic() < until:
+            while job.going and monotonic() < until and not blocked():
                 job.advance()
             if not job.going:
                 called = call_operator(_ending_name(self.addon), {}, context="INVOKE_DEFAULT", accept=frozenset())
-                if self.running is job and self._ending is None:
+                if self.running is job and not self._waiting():
                     self.addon.log.faults(called)
                     self._queue.popleft().steps.close()
         AreaQuery().redraw(region="UI")
         AreaQuery(space=bpy.types.SpaceProperties).redraw()
-        return Ok(0.0 if self._queue and self._ending is None else None)
+        return Ok(0.0 if self._queue and not self._waiting() else None)
 
     def close(self, *, edits: bool = False) -> None:
         """Stops every job, or those alone that change the file, each taking back what it had not finished."""
@@ -168,7 +172,7 @@ def _ending_operator(addon: Addon, /) -> Declarations:
         return JOBS[addon].wait(operator, context)
 
     def modal(operator: bpy.types.Operator, _context: bpy.types.Context, event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
-        return JOBS[addon].end(operator) if event.type == "TIMER" else {"PASS_THROUGH"}
+        return JOBS[addon].end(operator) if event.type == "TIMER" and not blocked() else {"PASS_THROUGH"}
 
     def cancel(_operator: bpy.types.Operator, _context: bpy.types.Context) -> None:
         JOBS[addon].wake()

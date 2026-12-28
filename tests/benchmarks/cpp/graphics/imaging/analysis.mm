@@ -87,7 +87,8 @@ auto counted(const benchmark::State& state, imaging_scope_kind kind) -> Work {
         .levels = {.stops = 0U, .start = 0.0F, .bins = static_cast<float>(levels), .toe = 0.0F},
         .pixels = reading->pixels
     };
-    reading->asked.scope = &reading->view;
+    reading->asked.scopes = &reading->view;
+    reading->asked.scope_count = 1U;
     const auto content = [=](std::uint32_t, std::uint32_t y) {
         const auto light = (static_cast<float>(ramped ? y * levels / height : middle) + 0.25F) / static_cast<float>(levels);
         return Texel::of(light, light, light);

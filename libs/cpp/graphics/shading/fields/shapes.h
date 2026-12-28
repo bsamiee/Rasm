@@ -106,6 +106,8 @@ typedef struct LANES("ring", "glow", "distance", "seconds") SUBJECT(form) field_
     float decay PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time in which it then falls to a third") USUAL(0.05F, 3.0F) SUBJECT(motion);
     float fading PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance over which a ring falls to a third on its way, 0 to keep its height") SUBJECT(pattern);
     float glow PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Radius of the light around a resting touch") SUBJECT(light);
+    uint32_t facets PARAMETER(parameter_unit_one, 0U, 64U, "Sides of a ring, as those of the tiles it crosses. Round below 3") SUBJECT(form) PER_PIECE;
+    uint32_t reserved;
 #ifdef __METAL_VERSION__
     template <typename Read>
     auto operator()(Field_site at, Read read) const -> Field_sample;
@@ -113,7 +115,7 @@ typedef struct LANES("ring", "glow", "distance", "seconds") SUBJECT(form) field_
 } field_touches;
 
 static_assert(sizeof(field_touch) == 24U && alignof(field_touch) == 4U);
-static_assert(sizeof(field_touches) == 48U && alignof(field_touches) == 8U && __builtin_offsetof(field_touches, speed) == 24U);
+static_assert(sizeof(field_touches) == 56U && alignof(field_touches) == 8U && __builtin_offsetof(field_touches, speed) == 24U);
 
 #ifdef __METAL_VERSION__
 
@@ -1316,7 +1318,13 @@ template <typename Read>
     const auto fallen = [](const Dual<2> passed, const float length_there) { return length_there > 0.0F ? exp(-passed / length_there) : Dual<2>(1.0F); };
     const auto answered = [&](const uint index, const Answered_touches held) {
         const field_touch touch = rows[index];
-        const Dual<2> distance = length(offset - float3(touch.place));
+        const auto way = offset - float3(touch.place);
+        const auto faceted = [&] {
+            const float side = math_tau / float(facets);
+            const float2 toward = bearing(side * metal::rint(metal::precise::atan2(way[1].value, way[0].value) / side));
+            return length((way[0] * toward.x + way[1] * toward.y) / metal::cos(0.5F * side), way[2]);
+        };
+        const Dual<2> distance = facets > 2U ? faceted() : length(way);
         const float elapsed = now.time - touch.began;
         const auto spread = [&] {
             const Dual<2> since = speed > 0.0F ? elapsed - distance / speed : Dual<2>(elapsed);

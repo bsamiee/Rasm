@@ -106,7 +106,7 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
         => from textures in Textures
            from row in PixelExtent.Validated(width, 1)
            from bytes in lanes.Traverse(count => textures.MappedBytes(Shape(row, count, TextureScalar.Float32))).As()
-           select long.Min(textures.Available / share / long.Max(1L, bytes.Sum()), (long)textures.Device.MaxBufferLength / bytes.Fold(1L, long.Max));
+           select long.Min(textures.Available / share / long.Max(1L, bytes.Sum(static count => count)), (long)textures.Device.MaxBufferLength / bytes.Fold(1L, long.Max));
 
     private static TextureShape Shape(PixelExtent extent, int lanes, TextureScalar scalar) {
         (MTLPixelFormat one, MTLPixelFormat two, MTLPixelFormat four) = scalar switch {

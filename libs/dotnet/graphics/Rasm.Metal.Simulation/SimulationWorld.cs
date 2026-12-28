@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using Metal;
 using ObjCRuntime;
 using Rasm.ClangSharp;
@@ -76,7 +77,7 @@ public sealed unsafe class SimulationWorld : IDisposable {
     public IO<Solver<OceanFoam>> Foam(OceanFoam foam, uint side = 512u)
         => Made(foam, static (_, held) => IO.pure(held.Bound), (world, stated, made, error) => NativeMethods.simulation_foams_create(world, (simulation_foam_scene*)stated, side, (simulation_foams**)made, error),
             static (foams, stated, error) => NativeMethods.simulation_foams_edit((simulation_foams*)foams, (simulation_foam_scene*)stated, error),
-            static foams => NativeMethods.simulation_foams_destroy((simulation_foams*)foams));
+            static foams => NativeMethods.simulation_foams_destroy((simulation_foams*)foams), capacity: side);
 
     [Description("Sparks, dust, embers, confetti or a flock, at most so many at once, in a box of their own. Those that end stay for that one step, so leave room for the births of a step beside the living")]
     public IO<Solver<ParticleDesign>> Particles(SimulationDomain box, uint capacity, ParticleDesign design) => Particles(box, capacity, design, None);
@@ -96,7 +97,7 @@ public sealed unsafe class SimulationWorld : IDisposable {
         => (from renderer in use(_renderer.With())
             from bound in bind(renderer, scene)
             from made in IO.lift(() => _world.Retained(world => bound.Taken(stated => SimulationLibrary.Made((state, error) => create((simulation_world*)world, (void*)stated, state, error), typeof(TScene)))))
-            select new Solver<TScene>(renderer, _library.Held(renderer, made, destroy), bind, edit) { Domain = box ?? new SimulationDomain(default), Capacity = capacity }).BracketFail();
+            select new Solver<TScene>(renderer, _library.Held(renderer, made, destroy), bind, edit, scene) { Domain = box ?? new SimulationDomain(default), Capacity = capacity }).BracketFail();
 
     // --- [TIME]
 
@@ -114,6 +115,48 @@ public sealed unsafe class SimulationWorld : IDisposable {
                     .Bind(_ => Reached(world).ToFin(Fault.Of(MetalReason.Missing, time)))), environment.Token), CancellationToken.None))
             from frame in IO.lift(outcome)
             select frame).Bracket();
+
+    // --- [MOMENTS]
+
+    [Description("A quantity of a flow at every moment, for the pictures of a shot. One moment is solved at once and tells how the cells are read. Any other is solved as a picture that reads it is drawn and held until its commands end, so pictures drawn one after another hold one moment each. After an edit it is asked for anew")]
+    public IO<Func<NodaTime.Duration, VolumeGrid>> Volume(Solver<FluidScene> flow, FluidQuantity quantity, NodaTime.Duration now)
+        => (from frame in use(Advance(now))
+            from stated in frame.Volume(flow, quantity)
+            let cells = Deferred(reached => reached.Volume(flow, quantity).Map(static grid => grid.Cells))
+            select new Func<NodaTime.Duration, VolumeGrid>(time => new VolumeGrid(cells(time), stated.Reading with {
+                picture = new field_picture_slot { form = field_picture_form.volume },
+                time = (float)Moment(time).TotalSeconds,
+            }))).Bracket();
+
+    [Description("A sea at every moment in the same way, with the foam on it")]
+    public IO<Func<NodaTime.Duration, SeaRelief>> Sea(Solver<OceanSea> sea, NodaTime.Duration now, Option<Solver<OceanFoam>> foam = default) {
+        return (from frame in use(Advance(now))
+                from stated in frame.Sea(sea, foam)
+                let waves = Deferred(reached => reached.Sea(sea).Map(static relief => relief.Waves))
+                let white = foam.Map(solver => (Solver: solver, Ages: Deferred(reached => reached.Sea(sea, Some(solver))
+                    .Bind(static relief => IO.lift(relief.Foam.Map(static held => held.Ages).ToFin(Fault.Of(MetalReason.Missing, typeof(OceanFoam))))))))
+                select new Func<NodaTime.Duration, SeaRelief>(time => new SeaRelief(waves(time), stated.Bands) {
+                    Foam = white.Map(held => (held.Ages(time), Region(held.Solver, stated.Bands, Moment(time)))),
+                })).Bracket();
+
+        static effect_water_window Region(Solver<OceanFoam> foam, effect_water_bands bands, NodaTime.Duration time) {
+            simulation_foam rings = foam.Scene.Record;
+            return NativeMethods.simulation_foam_window(&rings, &bands, foam.Capacity, time.TotalSeconds);
+        }
+    }
+
+    [Description("Time of the frame a time falls on")]
+    private NodaTime.Duration Moment(NodaTime.Duration time) => Interval * (long)double.Round(double.Max(time / Interval, 0d), MidpointRounding.AwayFromZero);
+
+    private Func<NodaTime.Duration, KernelVolume> Deferred(Func<SimulationFrame, IO<KernelVolume>> read) {
+        UInt128 name = MemoryMarshal.Read<UInt128>(Guid.NewGuid().ToByteArray());
+        return time => new KernelVolume.Deferred(name ^ (UInt128)Moment(time).ToInt128Nanoseconds(),
+            from frame in Advance(Moment(time))
+            from cells in read(frame)
+            from lent in IO.lift(cells is KernelVolume.Held { Resource: TextureLease { Texture: var texture } }
+                ? Fin.Succ<IGpuResource>(TextureLease.Lent(texture, owner: frame)) : Fault.Of(MetalReason.Unsupported, cells.GetType()))
+            select lent);
+    }
 
     private Option<SimulationFrame> Reached(nint world)
         => (nint)NativeMethods.simulation_world_frame_read((simulation_world*)world) switch {
@@ -148,14 +191,18 @@ public sealed unsafe class Solver<TScene> : IDisposable {
 
     internal SimulationDomain Domain { get; init; } = new(default);
 
+    [Description("Most particles at once, or cells along a side of each ring of foam")]
     internal uint Capacity { get; init; }
 
-    internal Solver(MetalRenderer renderer, NativeResource state, Func<MetalRenderer, TScene, IO<BoundScene>> bind, SimulationLibrary.EditCall edit) => (Renderer, _state, _bind, _edit) = (renderer, state, bind, edit);
+    internal TScene Scene { get; private set; }
+
+    internal Solver(MetalRenderer renderer, NativeResource state, Func<MetalRenderer, TScene, IO<BoundScene>> bind, SimulationLibrary.EditCall edit, TScene scene)
+        => (Renderer, _state, _bind, _edit, Scene) = (renderer, state, bind, edit, scene);
 
     [Description("Goes on under this scene from the next frame the world solves, with all that has formed. Earlier frames keep the scenes they ran with")]
     public IO<Unit> Edit(TScene scene)
         => _bind(Renderer, scene).Bind(bound => IO.lift(() => Read(state => bound.Taken(stated => SimulationLibrary.Called(error => _edit((void*)state, (void*)stated, error), typeof(TScene)).Map(static _ => (nint)0)))
-            .Map(static _ => unit)));
+            .Map(_ => ignore(Scene = scene))));
 
     internal TResult Read<TResult>(Func<nint, TResult> read)
         => _state.Retained(state => {

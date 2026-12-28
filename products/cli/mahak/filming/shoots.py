@@ -128,19 +128,6 @@ class Reel(Stated, frozen=True, kw_only=True):
         return self.ground.picture(abs(index - self.ago)) if isinstance(self.ground, Footage) else self.ground
 
 
-class Gate(msgspec.Struct, frozen=True, kw_only=True):
-    """A film by the frames it runs through its gate in a second, and the moment it sticks there, for a `length` of seconds or 0 for good."""
-
-    rate: float
-    start: float = math.inf
-    length: float = 0.0
-
-    def moment(self, time: float, /) -> float:
-        """Moment the frame in the gate was taken at. One up to 1/256 of a frame early is there already, as in the library."""
-        run = time - min(max(time - self.start, 0.0), self.length or math.inf)
-        return math.floor(run * self.rate + 1.0 / 256.0) / self.rate
-
-
 class Camera(Stated, frozen=True, kw_only=True):
     """Where a clip is taken from: the point its middle looks at, the meters it spans there, the degrees it looks up and to the right and the focal length in widths of its pixels, none for what fills its frame as a page does.
 
@@ -225,7 +212,7 @@ class Take(Stated, frozen=True, kw_only=True):
     begins: NonNegative | Reached = 0.0
     slowdown: Positive = 1.0
     transfer: Transfer = Transfer.LIGHT
-    grade: ColorDecision | None = None
+    grade: ColorDecision = ColorDecision()
     inset: tuple[Whole, Whole] = msgspec.field(name="inset_px", default=(0, 0))
     foot: Whole = msgspec.field(name="foot_px", default=0)
     stills: tuple[NonNegative, ...] = msgspec.field(name="stills_s", default=())
@@ -250,7 +237,7 @@ class Take(Stated, frozen=True, kw_only=True):
     def behind(self, camera: Camera, piece: int, /) -> Mapping[str, Ground]:
         """What stands behind a camera in one run, counted from 1, by key."""
         held = {**self.grounds, **camera.grounds}
-        return {name: ground[(piece - 1) % len(ground)] if isinstance(ground, tuple) else ground for name, ground in held.items()}
+        return {name: ground if isinstance(ground, float | int | str | Footage) else ground[(piece - 1) % len(ground)] for name, ground in held.items()}
 
     def running(self, ground: Ground, /) -> Mapping[str, Reel]:
         """The reels of a clip by the names a scene takes them by."""
@@ -263,10 +250,8 @@ class Shoot(Stated, frozen=True, kw_only=True):
 
     `scene` holds the solvers and layers of a scene document. What a take decides stands in it as `{"take": "camera"}`,
     `"ground"` or another reel by its name, each also with `_before` for its picture before, `"piece"` for the number of
-    the run, or `"time"`, `"before"`, `"index"` and `"step"` of its pictures, and a lamp as `{"lamp": ...}`. A picture
-    given to a layer as `{"light": ...}` is the light its display codes stand for, and as `{"codes": ...}` the codes of
-    its light. Film is given what the frame in its gate was taken of. `measured` and `estimated` tell a reader which
-    values others measured, and `waits` names what the libraries cannot do yet.
+    the run, or `"time"`, `"before"`, `"index"` and `"step"` of its pictures, and a lamp as `{"lamp": ...}`. `measured`
+    and `estimated` tell a reader which values others measured, and `waits` names what the libraries cannot do yet.
     """
 
     name: Name

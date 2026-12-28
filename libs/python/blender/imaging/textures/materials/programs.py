@@ -200,9 +200,9 @@ class RasterOptions(TypedDict, total=False, closed=True):
     - `slot`: Number in the `slots` of an atlas whose texels it forms, every covered one without it
     - `object`, `instance`, `face`: Numbers of what wears it, from which everything random starts, so two walls of one design differ
     - `pictures`: Images in place of the design's own, by their places in it, so many surfaces share one program
-    - `passes`: What is found from the relief below the wear, by the members of `material_passes`. `relaxation`, `exposure`, `weathering`, `wash`, `grouping` and
-      `outline` take the members of their own records, 0 leaving a length or count to the raster and `None` the pass out. `finest` is the meters of the smallest
-      features wear tells apart
+    - `passes`: What is found from the relief below the wear, by the members of `material_passes`. `exposure`, `weathering`, `wash`, `grouping` and `outline` take
+      the members of their own records, 0 leaving a length or count to the raster and `None` the pass out. `cycles`, as `(4,)`, is how often heights found from
+      normals are settled, and `finest` the meters of the smallest features wear tells apart
     - `memory`: Share of the free memory it may hold, a quarter where unstated
     - `pace`: Seconds per command, share of the GPU and patience, by `command`, `share` and `timeout`
     """

@@ -160,7 +160,7 @@ public static class SvgFile {
     private static IO<VectorDrawing> Pictured(byte[] data, DrawImageCanvasCommand image)
         => from plain in IO.lift(Fault.Unless(image.Paint is null or { ColorFilter: null, ImageFilter: null }, ImagingReason.Unsupported, image.SourceElementId))
            from blend in IO.lift(Blended(image.Paint?.BlendMode ?? SKBlendMode.SrcOver))
-           from frame in PictureFile.Read(data, image.SourceElementId ?? nameof(SvgImage))
+           from frame in PictureFile.Read(new ImageLocation(image.SourceElementId ?? nameof(SvgImage), data))
            let place = Matrix3x2.CreateTranslation(-image.Source.Left, -image.Source.Top)
                * Matrix3x2.CreateScale(image.Dest.Width / image.Source.Width, image.Dest.Height / image.Source.Height)
                * Matrix3x2.CreateTranslation(image.Dest.Left, image.Dest.Top)

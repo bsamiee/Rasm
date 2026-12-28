@@ -17,7 +17,9 @@ find_program(node node REQUIRED)
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 function(compile_metal units includes)
-    set(arguments ${metal_options} ${library_OPTIONS} "$<LIST:TRANSFORM,$<REMOVE_DUPLICATES:$<PATH:NORMAL_PATH,${includes}>>,PREPEND,-I>")
+    string(REGEX QUOTE built "${CMAKE_BINARY_DIR}/")
+    set(folders "$<FILTER:$<REMOVE_DUPLICATES:$<PATH:NORMAL_PATH,${includes}>>,EXCLUDE,^${built}>")
+    set(arguments ${metal_options} ${library_OPTIONS} "$<LIST:TRANSFORM,${folders},PREPEND,-I>")
     string(SHA256 variant "${arguments}")
     foreach(unit IN LISTS units)
         cmake_path(ABSOLUTE_PATH unit NORMALIZE)
@@ -33,6 +35,7 @@ function(compile_metal units includes)
             COMMAND "${node}" "${driver}" "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${textures}" "${unit}" "${air}" "${arguments}"
             DEPENDS "${unit}" "${metal_config}" ${driver_sources} ${texture_sources}
             DEPFILE "${air}.d"
+            DEPENDS_EXPLICIT_ONLY
             COMMAND_EXPAND_LISTS
             VERBATIM
         )
@@ -40,24 +43,14 @@ function(compile_metal units includes)
     return(PROPAGATE air_files)
 endfunction()
 
-function(stamp_units units folder)
-    set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/digest.cmake")
-    list(TRANSFORM units REPLACE "^([^/].*)$" "${CMAKE_CURRENT_SOURCE_DIR}/\\1")
-    add_custom_command(
-        OUTPUT "${folder}/digest" "${folder}/layout.metal"
-        COMMAND
-            "${CMAKE_COMMAND}" "-Dinterface_root=${CMAKE_SOURCE_DIR}" "-Dinterface_include=$<REMOVE_DUPLICATES:${includes}>" "-Dinterface_headers=${units}" "-Dinterface_depfile=${folder}/dependencies"
-            "-Dinterface_output=${folder}/digest;${folder}/layout.metal" "-Dinterface_content=@digest@;[[visible]] void layout_@digest@() {}" -P "${script}"
-        DEPENDS ${units} "${script}"
-        DEPFILE "${folder}/dependencies"
-        VERBATIM
-    )
-    compile_metal("${folder}/layout.metal" "")
-    return(PROPAGATE air_files)
-endfunction()
-
 function(target_metallib target)
-    cmake_parse_arguments(PARSE_ARGN library "" "LISTING" "SOURCES;INCLUDE_TARGETS;OPTIONS;LINK_OPTIONS;LINK_LIBRARIES;EMBEDDED_IN;INTERFACE")
+    cmake_parse_arguments(PARSE_ARGN library "" "" "KERNELS;SOURCES;INCLUDE_TARGETS;OPTIONS;LINK_OPTIONS;LINK_LIBRARIES;EMBEDDED_IN;INTERFACE")
+    list(TRANSFORM library_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" REGEX "^[^/]")
+    list(TRANSFORM library_INTERFACE PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" REGEX "^[^/]")
+    if(NOT library_KERNELS AND NOT library_SOURCES)
+        get_property(library_KERNELS TARGET ${target} PROPERTY COMPONENTS)
+    endif()
+    set(providers ${library_INCLUDE_TARGETS} ${library_KERNELS})
     set(compilation "${CMAKE_SOURCE_DIR}/libs/typescript/developer/compilation")
     set(driver "${compilation}/metal/compile.ts")
     set(textures "${CMAKE_SOURCE_DIR}/.config/metal-textures")
@@ -77,49 +70,46 @@ function(target_metallib target)
     # --- [COMPILATION]
 
     set(air_files "")
-    set(units "${library_SOURCES}")
-    list(TRANSFORM library_INCLUDE_TARGETS REPLACE "^(.+)$" "$<TARGET_PROPERTY:\\1,INTERFACE_INCLUDE_DIRECTORIES>" OUTPUT_VARIABLE includes)
-    if(library_SOURCES)
-        compile_metal("${library_SOURCES}" "${includes}")
-    else()
-        foreach(provider IN LISTS library_INCLUDE_TARGETS)
-            get_property(kernels TARGET ${provider} PROPERTY SOURCE_SET_kernels)
-            list(APPEND units ${kernels})
-            compile_metal("${kernels}" "$<TARGET_PROPERTY:${provider},INTERFACE_INCLUDE_DIRECTORIES>")
-        endforeach()
-    endif()
+    set(units ${library_SOURCES})
+    list(TRANSFORM providers REPLACE "^(.+)$" "$<TARGET_PROPERTY:\\1,INTERFACE_INCLUDE_DIRECTORIES>" OUTPUT_VARIABLE includes)
+    compile_metal("${library_SOURCES}" "${includes}")
+    foreach(provider IN LISTS library_KERNELS)
+        get_property(kernels TARGET ${provider} PROPERTY SOURCE_SET_kernels)
+        list(APPEND units ${kernels})
+        compile_metal("${kernels}" "$<TARGET_PROPERTY:${provider},INTERFACE_INCLUDE_DIRECTORIES>")
+    endforeach()
 
     # --- [LAYOUT]
 
-    set(library_DIGEST "")
-    foreach(package IN LISTS library_INCLUDE_TARGETS target)
+    set(digests "")
+    foreach(package IN LISTS providers target)
         get_property(type TARGET ${package} PROPERTY TYPE)
         get_property(sets TARGET ${package} PROPERTY INTERFACE_HEADER_SETS)
         if(type STREQUAL SHARED_LIBRARY AND sets)
             interface_digest(${package})
             compile_metal("${interface_layout}" "")
-            list(APPEND library_DIGEST "${interface_digest}")
+            list(APPEND digests "${interface_digest}")
         endif()
     endforeach()
-    get_property(type TARGET ${target} PROPERTY TYPE)
-    set(own "${CMAKE_BINARY_DIR}/interface/${target}/listing")
+    set(own "${CMAKE_BINARY_DIR}/interface/${target}/shaders")
+    set(stamped ${library_INTERFACE})
     if(type STREQUAL EXECUTABLE)
-        set(own "${CMAKE_BINARY_DIR}/interface/${target}")
-        stamp_units("${units}" "${own}")
+        set(stamped ${units})
         target_link_options(${target} PRIVATE "LINKER:-sectcreate,__TEXT,__layout,${own}/digest")
         set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${own}/digest")
     endif()
+    if(stamped)
+        digest_headers("${own}" "${CMAKE_SOURCE_DIR}" "$<REMOVE_DUPLICATES:${includes}>" "${stamped}")
+        compile_metal("${own}/layout.metal" "")
+    endif()
     list(REMOVE_DUPLICATES air_files)
-    list(POP_FRONT library_DIGEST library_DIGEST)
 
     # --- [LISTING]
 
-    if(library_LISTING)
-        if(NOT type STREQUAL EXECUTABLE)
-            stamp_units("${library_INTERFACE}" "${own}")
-        endif()
+    if(library_INTERFACE)
+        list(GET digests 0 digest)
         set(listing "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.json")
-        cmake_language(CALL ${library_LISTING} "${listing}" "${library_DIGEST}" "${own}/digest" ${library_INTERFACE})
+        package_listing("${listing}" INTERFACE_DIGEST "${digest}" DIGEST "${own}/digest" PACKAGES "${CMAKE_CURRENT_SOURCE_DIR}")
         add_custom_target(${target}_listing ALL DEPENDS "${listing}" SOURCES "${listing}")
         add_dependencies(${target} ${target}_listing)
     endif()
@@ -135,13 +125,15 @@ function(target_metallib target)
         COMMAND "${node}" "${driver}" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${output}" ${metal_options} -frecord-sources ${library_LINK_OPTIONS} -- ${air_files} ${linked}
         COMMAND "$<${released}:${xcrun};--sdk;macosx;metal-dsymutil;--flat;--remove-source;${output}>"
         DEPENDS ${air_files} ${linked} "${metal_config}" ${driver_sources} ${codegen}
+        DEPENDS_EXPLICIT_ONLY
         COMMAND_EXPAND_LISTS
         VERBATIM
     )
+    set_property(DIRECTORY APPEND PROPERTY SHADER_SYMBOLS "${output}sym")
     if(library_EMBEDDED_IN)
         set_property(SOURCE ${library_EMBEDDED_IN} APPEND PROPERTY OBJECT_DEPENDS "${output}")
         set_property(SOURCE ${library_EMBEDDED_IN} APPEND PROPERTY COMPILE_OPTIONS "--embed-dir=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
-        set_property(SOURCE ${library_SOURCES} PROPERTY EMBEDDED_SHADER ON)
+        set_property(DIRECTORY APPEND PROPERTY EMBEDDED_SHADERS "${library_SOURCES}")
     else()
         add_custom_target(${target}_metallib ALL DEPENDS "${output}")
         add_dependencies(${target} ${target}_metallib)

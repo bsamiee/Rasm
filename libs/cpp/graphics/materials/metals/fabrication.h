@@ -4,13 +4,13 @@
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/interlacing.h"
-#include "graphics/materials/structure/section.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 1.0F) SUBJECT(form) material_profile {
-    material_section section MEANING("Section of one rib in meters, drawn from one side of a sheet to the other");
+    field_section section MEANING("Section of one rib in meters, drawn from one side of a sheet to the other");
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from one rib to the next, 0 leaving the sheet flat") USUAL(0.02F, 0.6F);
     float gauge PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of the sheet, by which its bends spring back") USUAL(0.0004F, 0.0015F);
     float angle PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the ribs from the length of the sheet they are bent in, or from upright where none is laid");
@@ -21,7 +21,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(form) material_profile {
     float support PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between the supports along the ribs, the first half of it from an end, 0 for none") USUAL(0.4F, 1.8F);
     uint32_t seed SEED("Draw of the buckles");
 #ifdef __METAL_VERSION__
-    auto rib(const Dual<2> across) const -> struct Section_sample;
+    auto sprung(const uint index) const -> field_section_corner;
     auto spacings() const -> metal::array<Pattern_steps, 1>;
 #endif
     STAGE
@@ -37,8 +37,8 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(pattern) material_mesh {
 } material_mesh;
 
 typedef struct ROLE(finish, 0.1F) SUBJECT(joints) material_raised_seam {
-    material_section crown MEANING("Section across the bead or the flash of a mold over its width, dipping beside it where the toes are undercut");
-    material_section ripple MEANING("Section of one ripple along the bead over the distance between ripples");
+    field_section crown MEANING("Section across the bead or the flash of a mold over its width, dipping beside it where the toes are undercut");
+    field_section ripple MEANING("Section of one ripple along the bead over the distance between ripples");
     material_alloy filler MEANING("Metal of the bead and its drops, as solder or bronze, that of the plate where none is stated");
     material_tarnish tint MEANING("Color the arc left beside the bead, its heat falling off from the toe");
     material_marks spatter MEANING("Drops thrown on the plate, their depth below 0, crowded beside the bead");
@@ -83,41 +83,38 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(joints) material_raised_seam {
 
 inline auto material_profile::spacings() const -> metal::array<Pattern_steps, 1> { return {{grid_steps(float2(0.0F, pitch), angle + M_PI_2_F)}}; }
 
-inline auto material_profile::rib(const Dual<2> across) const -> Section_sample {
+MEANING("Corner of its section as the bend springs back") inline auto material_profile::sprung(const uint index) const -> field_section_corner {
     constexpr float most = 1.0F / 3.0F;
     constexpr float straight = 0x1p-12F;
-    const material_corner_rows drawn = section.corners;
-    const int count = int(metal::min(drawn.count, uint(field_rows_limit)));
-    const auto beside = [&](const int index) -> float2 {
-        const float laps = float(index >= count) - float(index < 0);
-        const material_corner own = drawn.first[(index + count) % count];
+    const field_section_corner_rows drawn = section.corners;
+    const int count = int(drawn.count);
+    const auto beside = [&](const int place) -> float2 {
+        const float laps = float(place >= count) - float(place < 0);
+        const field_section_corner met = drawn.first[(place + count) % count];
         const auto facing = [&] {
-            const float axis = index < 0 ? 0.0F : 0.5F * pitch;
-            const int edge = index < 0 ? 0 : count - 1;
-            const int inward = metal::clamp(index < 0 ? 1 : count - 2, 0, count - 1);
-            const material_corner met = drawn.first[metal::abs(drawn.first[edge].place - axis) > straight * pitch ? edge : inward];
-            return float2(2.0F * axis - met.place, met.height);
+            const float axis = place < 0 ? 0.0F : 0.5F * pitch;
+            const int edge = place < 0 ? 0 : count - 1;
+            const int inward = metal::clamp(place < 0 ? 1 : count - 2, 0, count - 1);
+            const field_section_corner across = drawn.first[metal::abs(drawn.first[edge].place - axis) > straight * pitch ? edge : inward];
+            return float2(2.0F * axis - across.place, across.height);
         };
-        return laps != 0.0F && section.mirrored != 0U ? facing() : float2(own.place + laps * pitch, own.height);
+        return laps != 0.0F && section.mirrored != 0U ? facing() : float2(met.place + laps * pitch, met.height);
     };
-    const auto sprung = [&](const uint index) -> material_corner {
-        const material_corner own = drawn.first[index];
-        const float share = metal::min(safe_div(own.radius * strain, gauge), most);
-        const float kept = 1.0F - 3.0F * share + 4.0F * share * share * share;
-        const auto opened = [&]() -> material_corner {
-            const float2 point(own.place, own.height);
-            const float2 before = beside(int(index) - 1);
-            const float2 after = beside(int(index) + 1);
-            const auto turned = [&](const float2 run) { return bearing(kept * metal::precise::atan2(run.y, run.x)); };
-            const float2 arriving = turned(point - before);
-            const float2 leaving = turned(after - point);
-            const float bend = wedge(arriving, leaving);
-            const float2 met = 0.5F * (before + point) + arriving * safe_div(0.5F * wedge(after - before, leaving), bend);
-            return metal::abs(bend) > straight ? material_corner{met.x, met.y, own.radius / kept} : own;
-        };
-        return share > 0.0F ? opened() : own;
+    const field_section_corner own = drawn.first[index];
+    const float share = metal::min(safe_div(own.radius * strain, gauge), most);
+    const float kept = 1.0F - 3.0F * share + 4.0F * share * share * share;
+    const auto opened = [&]() -> field_section_corner {
+        const float2 point(own.place, own.height);
+        const float2 before = beside(int(index) - 1);
+        const float2 after = beside(int(index) + 1);
+        const auto turned = [&](const float2 run) { return bearing(kept * metal::precise::atan2(run.y, run.x)); };
+        const float2 arriving = turned(point - before);
+        const float2 leaving = turned(after - point);
+        const float bend = wedge(arriving, leaving);
+        const float2 met = 0.5F * (before + point) + arriving * safe_div(0.5F * wedge(after - before, leaving), bend);
+        return metal::abs(bend) > straight ? field_section_corner{met.x, met.y, own.radius / kept} : own;
     };
-    return outlined(section.corners.count, sprung, section.mirrored != 0U, section.closed != 0U, across, 1.0F, pitch);
+    return share > 0.0F ? opened() : own;
 }
 
 [[gnu::always_inline]] inline auto material_profile::operator()(const Surface_state held) const -> Surface_state {
@@ -134,7 +131,8 @@ inline auto material_profile::rib(const Dual<2> across) const -> Section_sample 
         const float2 corner = laid ? cornered() : float2(0.0F);
         const Dual<2> down = ribs.path.along - corner.x;
         const Dual<2> across = (ribs.path.across - corner.y) * (pitch / ribs.step.y);
-        const Section_sample formed = rib(across);
+        const auto rib = drawn_section(section, [&](const uint index) { return sprung(index); }, pitch);
+        const Developed_section formed = rib.developed(across, 1.0F);
 
         const auto buckled = [&] {
             const float wave = 2.0F * formed.flat * buckle;
@@ -151,10 +149,10 @@ inline auto material_profile::rib(const Dual<2> across) const -> Section_sample 
         const Surface_location stock = Surface_location::of(
             Dual_vector<3, 2>{{{ribs.path.along, across.mapped(corner.y + formed.girth, formed.stretch), held.stock.along(float3(0.0F, 0.0F, 1.0F))}}}, held.stock.outward, {{edge(0), edge(1)}});
         const bool lapped = laid && held.gap_depth == 0.0F;
-        return held.raised(formed.height + (canning * buckle * formed.flat > 0.0F ? buckled() : Dual<2>()))
+        return held.raised(rib(across, 1.0F) + (canning * buckle * formed.flat > 0.0F ? buckled() : Dual<2>()))
             .with<&Surface_state::stock, &Surface_state::contact>(stock, lapped ? metal::min(held.contact, metal::abs(held.edge.value)) : held.contact);
     };
-    return pitch > 0.0F ? rolled() : held;
+    return pitch > 0.0F && section.stated() ? rolled() : held;
 }
 
 // --- [MESHES]
@@ -167,7 +165,10 @@ inline auto material_mesh::spacings() const -> metal::array<Pattern_steps, 1> { 
         const float cut = coil * unit_draws(seen.key).x;
         const Strand_guide run = seen.run;
         const bool met = seen.key != 0U;
-        const auto wound = [&] { return Surface_location::of(Dual_vector<3, 2>{{{run.along + cut, run.across, Dual<2>(held.stock.point.z)}}}, held.stock.outward); };
+        const auto wound = [&] {
+            const auto edge = [&](const int side) { return float3(run.tile[side], 0.0F); };
+            return Surface_location::of(Dual_vector<3, 2>{{{run.along + cut, run.across, Dual<2>(held.stock.point.z)}}}, held.stock.outward, {{edge(0), edge(1)}});
+        };
         const auto surface = with<&metal_surface_properties::opacity>(held.surface, held.surface.opacity * seen.area.value);
         return held.raised(seen.height)
             .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::stock, &Surface_state::element, &Surface_state::part, &Surface_state::contact, &Surface_state::local_visibility>(
@@ -216,9 +217,9 @@ inline auto material_raised_seam::spacings() const -> metal::array<Pattern_steps
         const Dual<2> crater = stop > 0.0F ? min(middle * middle + since * since, 1.0F) : Dual<2>(1.0F);
         const Dual<2> trailing = along + middle * middle * (0.5F * bow * width) + drift(3U, math_tau * pitch) * (0.3F * hand * pitch);
         const float strength = 1.0F - hand * unit_draws(hashed(int2(int(metal::floor(trailing.value * safe_div(1.0F, pitch))), 0), key)).x;
-        const Dual<2> body = crown(across, width).height * tall;
+        const Dual<2> body = crown(across, width) * tall;
         const float bite = metal::saturate(0.5F * drift(4U, reach).value + 0.5F);
-        const Dual<2> poured = (body * (body.value < 0.0F ? bite : 1.0F) + ripple(trailing, pitch, pitch).height * max(1.0F - middle * middle, 0.0F) * strength) * crater * whole;
+        const Dual<2> poured = (body * (body.value < 0.0F ? bite : 1.0F) + ripple(trailing, pitch, pitch) * max(1.0F - middle * middle, 0.0F) * strength) * crater * whole;
         const Dual<2> added = poured.value > 0.0F ? max(poured + held.recess, 0.0F) : poured;
 
         const float2 crosswise = rotation(direction)[1];
@@ -229,7 +230,7 @@ inline auto material_raised_seam::spacings() const -> metal::array<Pattern_steps
         const Impression drops = spatter.active() ? spatter.landed(held.site, 0.0F, crowded, 1.0F) : Impression{};
         const float bright = metal::exp(-safe_div(across.value * across.value, shield * shield, INFINITY));
         const float outside = metal::max(toe.value, 0.0F) / swollen.value;
-        const auto heated = [&](const Surface_state plain) {
+        const auto heated = [&](const Surface_state plain) __attribute__((always_inline)) {
             const auto arc = with<&material_film_growth::heat>(tint.growth, with<&material_heat::beyond>(tint.growth.heat, outside));
             return with<&material_tarnish::thickness, &material_tarnish::growth>(tint, tint.thickness * (1.0F - bright), arc).over(plain, 0.0F);
         };

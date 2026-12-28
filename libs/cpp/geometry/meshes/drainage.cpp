@@ -56,15 +56,15 @@ struct Facet {
     Eigen::Vector3f across;
     Eigen::Vector3f down;
     Eigen::Vector3f wet;
-    std::array<std::uint32_t, 3> order;
-    float area;
-    float left;
-    float width;
-    float middle;
-    std::uint32_t columns;
-    std::uint32_t level_rows;
-    bool back;
-    bool fans;
+    std::array<std::uint32_t, 3> order{};
+    float area{};
+    float left{};
+    float width{};
+    float middle{};
+    std::uint32_t columns{};
+    std::uint32_t level_rows{};
+    bool back{};
+    bool fans{};
 
     auto level() const -> bool { return level_rows > 0U; }
 
@@ -144,7 +144,7 @@ struct Exits {
 
 struct Courses {
     Eigen::Vector3f up;
-    std::uint32_t first_facet;
+    std::uint32_t first_facet{};
     std::vector<std::uint32_t> channels;
     Exits exits;
 };
@@ -182,7 +182,7 @@ struct Returned {
 auto counted(float length, float step) -> std::uint32_t { return static_cast<std::uint32_t>(std::clamp(std::ceil(length / step), 1.0F, most_columns)); }
 
 auto voxel(const Eigen::Vector3f& place, float size) -> std::uint64_t {
-    const auto lane = [&](float held) { return static_cast<std::uint64_t>(static_cast<std::int64_t>(std::floor(held / size)) + (1LL << 20)) & 0x1F'FFFFU; };
+    const auto lane = [&](float held) { return static_cast<std::uint64_t>(static_cast<std::int64_t>(std::floor(held / size)) + 0x10'0000) & 0x1F'FFFFU; };
     return lane(place.x()) << 42U | lane(place.y()) << 21U | lane(place.z());
 }
 
@@ -193,8 +193,6 @@ auto voxel_center(std::uint64_t key, float size) -> Eigen::Vector3f {
 
 auto settings(const mesh_rain& rain) -> std::array<std::uint32_t, sizeof(mesh_rain) / sizeof(std::uint32_t)> {
     return std::bit_cast<std::array<std::uint32_t, sizeof(mesh_rain) / sizeof(std::uint32_t)>>(rain);
-}
-
 }
 
 struct Drainage {
@@ -952,6 +950,8 @@ struct Drainage {
         });
     }
 };
+
+}
 
 }
 

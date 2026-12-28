@@ -12,7 +12,6 @@
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/effects/seen_scene.hpp"
 #include "graphics/effects/storm.hpp"
-#include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -54,16 +53,12 @@ auto pane_of(const packed_float3& facing, const shading_weather_wind& wind, cons
     constexpr auto sheltered_drag = 6.0e-5F;
     const auto level = std::hypot(facing.x, facing.z);
     const packed_float2 aside = level > 0.0F ? packed_float2{-facing.z / level, facing.x / level} : packed_float2{1.0F, 0.0F};
-    const packed_float3 down = level > 0.0F ? packed_float3{facing.y * facing.x / level, -level, facing.y * facing.z / level} : packed_float3{0.0F, 0.0F, 1.0F};
+    const packed_float3 down = level > 0.0F ? packed_float3{.x = facing.y * facing.x / level, .y = -level, .z = facing.y * facing.z / level} : packed_float3{.x = 0.0F, .y = 0.0F, .z = 1.0F};
     const auto& blowing = wind.velocity;
     const packed_float2 along{(blowing.x * aside.x) + (blowing.z * aside.y), (blowing.x * down.x) + (blowing.y * down.y) + (blowing.z * down.z)};
     const auto speed = std::hypot(along.x, along.y);
     const auto slant = shading_weather_slant(wind, rain, 2.0F).slant;
-    return {
-        .pull = {0.0F, standard_gravity * level},
-        .blown = {sheltered_drag * speed * along.x, sheltered_drag * speed * along.y},
-        .received = std::max(facing.y - (slant.x * facing.x) - (slant.y * facing.z), 0.0F)
-    };
+    return {.pull = {0.0F, standard_gravity * level}, .blown = {sheltered_drag * speed * along.x, sheltered_drag * speed * along.y}, .received = shading_weather_received(slant, facing)};
 }
 
 auto frame_of(const effect_drops_scene& scene, const scheduling_request& request, bool wide) -> effect_drops_frame {
@@ -153,8 +148,8 @@ auto drawable(const effect_drops_scene& scene) -> std::expected<void, scheduling
 // --- [PASSES]
 
 auto formed(Plan& plan, const effect_drops_scene& scene, effect_drops_frame frame) -> Resource {
-    enum : std::uint32_t { drops_pair, film_pair };
-
+    constexpr auto drops_pair = 0U;
+    constexpr auto film_pair = 1U;
     const auto most = scene.drops.capacity;
     const auto strokes = Record{borrowed(scene.strokes, scene.stroke_count)};
     const auto each_drop = [&](const char* function) { return scheduling_pass{.function = function, .grid = {most, 1U, 1U}, .cut = scheduling_axis_flags_x}; };

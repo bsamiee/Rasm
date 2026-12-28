@@ -74,7 +74,7 @@ def _tiff_layers(_addon: Addon, context: bpy.types.Context) -> Iterable["str | t
         return ()
 
     def listed(names: tuple[str, ...]) -> Iterable["str | tuple[str, rna_enums.IconItems]"]:
-        return ((f"{len(names)} layers in {path.name}", "RENDERLAYERS"), *reversed(names))
+        return ((f"{len(names)} layers in {path.name}", "RENDERLAYERS"), *reversed(names)) if names else ()
 
     return _layer_names(path, path.stat().st_mtime_ns).map(listed).default_with(lambda faults: tuple((fault.message, "ERROR") for fault in faults))
 

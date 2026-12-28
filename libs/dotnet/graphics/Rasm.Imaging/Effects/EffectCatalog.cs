@@ -55,6 +55,8 @@ public sealed class EffectCatalog {
         Registered<Weather>("weather", EffectStage.SceneLight, EffectFamily.Atmosphere, ["rain", "snow", "sleet", "storm", "blizzard"]) with { Exposure = 0f },
         Registered<GroundWeather>("ground-weather", EffectStage.SceneLight, EffectFamily.Atmosphere, ["wet street", "puddles", "snow", "ice", "thaw", "flood"]) with { Exposure = 0f },
         Registered<Sea>("sea", EffectStage.SceneLight, EffectFamily.Atmosphere, ["ocean", "water", "lake", "harbor", "waves", "foam"]) with { Exposure = 0f },
+        Registered("light-net", EffectStage.SceneLight, EffectFamily.Atmosphere,
+            ["caustics", "pool", "underwater", "water light", "seabed"], static (LightNet state) => state.Gain) with { Exposure = 0f },
         Registered<WetPane>("wet-pane", EffectStage.SceneLight, EffectFamily.Optics, ["raindrops", "window", "fogged glass", "wiper", "condensation"]) with { Exposure = 0f },
         Registered<Lightning>("lightning", EffectStage.SceneLight, EffectFamily.Atmosphere, ["bolt", "storm", "arc", "electric"]) with { Exposure = 0f },
         Registered<FlareScene>("lens-flare", EffectStage.SceneLight, EffectFamily.Optics, ["flare", "anamorphic", "starburst", "double gauss"]) with {
@@ -152,7 +154,8 @@ public sealed class EffectCatalog {
         Registered("grading-primary", EffectStage.SceneLight, EffectFamily.Grading,
             ["lift gamma gain", "offset", "printer points", "opencolorio", "primaries"], static (GradingPrimary state) => state.Saturation) with { Preset = "Lift, Gamma and Gain" },
         Registered("tone-zones", EffectStage.SceneLight, EffectFamily.Grading,
-            ["highlights", "shadows", "blacks", "whites"], static (ToneZones state) => state.SContrast),
+            ["highlights", "shadows", "blacks", "whites"], static (ToneZones state) => state.Contrast),
+        Registered("night-sight", EffectStage.SceneLight, EffectFamily.Grading, ["night vision", "moonlight", "scotopic", "purkinje"], static (NightSight state) => state.Share),
         Registered("point-curve-grade", EffectStage.SceneLight, EffectFamily.Grading,
             ["rgb curve", "s-curve", "tone curve"], static (ColorCurves state) => state.PreserveHue) with {
             Preset = "Curves",
@@ -260,9 +263,9 @@ public sealed class EffectCatalog {
         Registered("film-burn", EffectStage.Display, EffectFamily.Film,
             ["burning", "projector", "stuck film", "melt", "blisters", "hole"], static (FilmBurn state) => state.Lamp.Pace),
         Registered("codec-damage", EffectStage.Display, EffectFamily.Video,
-            ["jpeg", "compression", "artifacts", "lowres"], static (CodecStream state) => state.Correction.Quality) with { Fine = true, Preset = nameof(CodecDamage), State = CodecStream.SavedAgain },
+            ["jpeg", "compression", "artifacts", "lowres"], static (CodedVideo state) => state.Correction.Quality) with { Fine = true, Preset = nameof(CodecDamage), State = CodedVideo.SavedAgain },
         Registered("datamosh", EffectStage.Display, EffectFamily.Video,
-            ["torn clip", "motion", "packet loss", "video codec", "pixel bleeding"], static (CodecStream state) => state.Damage.CorrectionsLight) with { Preset = nameof(CodecStream.Datamosh), State = CodecStream.Datamosh },
+            ["torn clip", "motion", "packet loss", "video codec", "pixel bleeding"], static (CodedVideo state) => state.Damage.CorrectionsLight) with { Preset = nameof(CodedVideo.Datamosh), State = CodedVideo.Datamosh },
         Registered("glitch", EffectStage.Display, EffectFamily.Video,
             ["rgb split", "tear", "corrupt"], static (Glitch state) => state.Blocks.Density.Value),
         Registered<PlayedVideo>("video-playback", EffectStage.Display, EffectFamily.Video,
@@ -323,7 +326,7 @@ public sealed class EffectCatalog {
     private static Property<Effect> Dusted<T>(Expression<Func<CoverageSource.Dust, T>> setting) where T : notnull
         => Effect.Setting(Property.Of(setting).Under<Healing>(
             static healing => healing.Holes.Layers.Choose(static layer => layer.Source is CoverageSource.Dust dust ? Some(dust) : None).Head,
-            static (healing, dust) => healing with { Holes = healing.Holes.Edited(static layer => layer.Source is CoverageSource.Dust, layer => layer.Map(held => held with { Source = dust })) }));
+            static (healing, dust) => healing with { Holes = healing.Holes.Edited(dust, layer => layer.Map(held => held with { Source = dust })) }));
 
     private static Property<Effect> Graded<T>(Expression<Func<GradingPrimary.Linear, T>> setting) where T : notnull
         => Effect.Setting(Property.Of(setting).Under<GradingPrimary>(static grade => grade is GradingPrimary.Linear light ? Some(light) : None, static (_, light) => light));

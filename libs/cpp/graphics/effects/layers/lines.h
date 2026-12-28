@@ -75,21 +75,22 @@ typedef struct SUBJECT(age) effect_layer_tube_break {
 } effect_layer_tube_break;
 
 typedef struct SUBJECT(light) effect_layer_tube {
-    simd_float4 gas MEANING("Light of the gas where it is deepest, and its opacity there");
-    simd_float4 core MEANING("Light of the hot middle, and its opacity");
-    simd_float4 glass MEANING("Color of the tube, and its opacity at the rim, where it is seen without lit gas");
-    packed_float3 bloom MEANING("Light around the tube, at the tube itself");
-    packed_float3 wall MEANING("Light the wall behind returns, where it is brightest");
+    simd_float4 gas PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Light of the gas where it is deepest, and its opacity there") LANES("red", "green", "blue", "opacity") USUAL(0.0F, 1.0F);
+    simd_float4 core PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Light of the hot middle, and its opacity") LANES("red", "green", "blue", "opacity") USUAL(0.0F, 1.0F);
+    simd_float4 glass PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Color of the tube, and its opacity at the rim, where it is seen without lit gas") LANES("red", "green", "blue", "opacity")
+        USUAL(0.0F, 1.0F);
+    packed_float3 bloom PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Light around the tube, at the tube itself") LANES("red", "green", "blue") USUAL(0.0F, 1.0F);
+    packed_float3 wall PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Light the wall behind returns, where it is brightest") LANES("red", "green", "blue") USUAL(0.0F, 1.0F);
     packed_float2 bloom_reach PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Radius in points of the light around the tube, and radii over which it ends") USUAL(0.0F, 64.0F);
     packed_float2 wall_reach PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Radius in points of the light on the wall, and radii over which it ends") USUAL(0.0F, 64.0F);
-    packed_float2 wall_offset MEANING("Points right and down from the tube to its light on the wall");
+    packed_float2 wall_offset PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Points right and down from the tube to its light on the wall") LANES("right", "down") USUAL(-16.0F, 16.0F);
     float place PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Points from the outline to the middle of the tube, negative inside") USUAL(-16.0F, 16.0F);
     float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points across the tube") USUAL(1.0F, 24.0F);
     float core_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of the hot middle over that of the tube");
     float falloff PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Power of the way of a ray through the gas. 0 for an even band, 1 for clear gas, more for a narrower glow") USUAL(0.0F, 4.0F);
     float power PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on all light, 0 for a tube that is off") USUAL(0.0F, 4.0F);
     float flicker PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that flickers");
-    float flickers MEANING("Flickers since the start");
+    float flickers SUPPLIED("Flickers since the start");
     float left PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the bloom left around a break");
     float glare PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Opacity a unit of light takes on, as an optical depth, for a target that cannot add light. 0 where it can") USUAL(0.0F, 2.0F);
     effect_layer_shape shape MEANING("Outline the tube follows");
@@ -101,8 +102,8 @@ typedef struct SUBJECT(light) effect_layer_tube {
 // --- [INK]
 
 typedef struct SUBJECT(form) effect_layer_bleed {
-    simd_float4 color;
-    packed_float2 heading MEANING("Unit direction of the fibers of the page, right and down");
+    simd_float4 color PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Color of the ink and its opacity") LANES("red", "green", "blue", "opacity") USUAL(0.0F, 1.0F);
+    packed_float2 heading PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit direction of the fibers of the page, right and down") LANES("right", "down");
     float fiber PARAMETER(parameter_unit_drawing, 0x1p-10F, INFINITY, "Points from one fiber to the next") USUAL(0.5F, 8.0F);
     float length PARAMETER(parameter_unit_one, 1.0F, INFINITY, "Times a fiber is longer than that") USUAL(1.0F, 16.0F);
     float spread PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points the ink runs along the fibers once it is dry") USUAL(0.0F, 8.0F);
@@ -155,18 +156,8 @@ MEANING("Level of a line at a turn of its wave, from its trough to 1 at a crest"
     return wave.trough + (1.0F - wave.trough) * pulse_level(wave.pulse, turns);
 }
 
-MEANING("Straight color of a line a share of the way from the first of its own premultiplied colors to the last") static inline simd_float4 effect_layer_line_tone(
-    const simd_float4* const colors, const uint32_t count, const float share) {
-    const float place = (share < 0.0F ? 0.0F : share > 1.0F ? 1.0F : share) * STATIC_CAST(float, count - 1U);
-    const uint32_t low = STATIC_CAST(uint32_t, place);
-    const simd_float4 first = colors[low];
-    const simd_float4 last = colors[low + 1U < count ? low + 1U : low];
-    const float part = place - STATIC_CAST(float, low);
-    const float alpha = first.w + (last.w - first.w) * part;
-    const float gain = alpha > 0.0F ? 1.0F / alpha : 0.0F;
-    const simd_float4 tone = {gain * (first.x + (last.x - first.x) * part), gain * (first.y + (last.y - first.y) * part), gain * (first.z + (last.z - first.z) * part), alpha};
-    return tone;
-}
+MEANING("Straight color of a line a share of the way from the first of its own premultiplied colors to the last, or clear with no colors") [[gnu::nothrow]] simd_float4 effect_layer_line_tone(
+    const simd_float4* colors, uint32_t count, float share);
 
 MEANING("Straight color of a line at a turn of its wave, with its light, as red runs behind green there and blue ahead") static inline simd_float4 effect_layer_line_shown(
     const effect_layer_line line, const simd_float4* const colors, const uint32_t count, const float turns) {

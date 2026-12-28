@@ -1,6 +1,6 @@
 #include "weave.hpp"
 
-#include <glaze/json/generic.hpp>
+#include <glaze/json/generic_fwd.hpp>
 
 #include <algorithm>
 #include <array>
@@ -11,6 +11,7 @@
 #include <expected>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -19,11 +20,14 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/materials/catalog.hpp"
+#include "graphics/materials/library.h"
+#include "graphics/materials/records.hpp"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/field.h"
 
@@ -130,11 +134,9 @@ auto read_file(std::string_view text) -> Weaving_file {
         const auto equals = line.find('=');
         const bool opens = line.starts_with('[') && line.contains(']');
         const bool states = !opens && !line.starts_with(';') && equals != std::string_view::npos;
-        held.section = opens ? lowered(trimmed(line.substr(1U, line.find(']') - 1U))) : std::move(held.section);
-        auto& rows = held.file.sections[held.section];
-        std::ranges::for_each(
-            states ? std::optional{line} : std::nullopt, [&](std::string_view stated) { rows.try_emplace(lowered(trimmed(stated.substr(0U, equals))), trimmed(stated.substr(equals + 1U))); });
-        return held;
+        auto section = opens ? lowered(trimmed(line.substr(1U, line.find(']') - 1U))) : std::move(held.section);
+        held.file.sections[section].insert_range(std::views::repeat(std::pair{lowered(trimmed(line.substr(0U, equals))), std::string{trimmed(line.substr(equals + 1U))}}, states ? 1 : 0));
+        return Reading{.file = std::move(held.file), .section = std::move(section)};
     }).file;
 }
 
@@ -181,14 +183,6 @@ auto strands_of(const Weaving_file& file, const Side& side) -> std::vector<Stran
     }) | std::ranges::to<std::vector>();
 }
 
-auto object(std::vector<std::pair<std::string_view, std::optional<glz::generic>>> members) -> glz::generic {
-    glz::generic::object_t made{};
-    std::ranges::for_each(members, [&](auto& row) { set(made, row.first, std::move(row.second)); });
-    return glz::generic(std::move(made));
-}
-
-auto listed(auto&& rows, auto made) -> glz::generic { return std::forward<decltype(rows)>(rows) | std::views::transform(made) | std::ranges::to<glz::generic::array_t>(); }
-
 // --- [WRITING]
 
 auto held_number(const glz::generic& of, std::string_view key) -> double {
@@ -214,17 +208,18 @@ auto strands_of(const glz::generic& weave, const Side& side) -> std::vector<Woun
     const auto order = member(weave, side.order);
     const auto run = [&](const glz::generic& held) {
         const auto wound = entry_in(held, "yarn", rows_in(weave, "creel"));
-        const auto& yarns = wound ? *wound : *usual;
-        const auto yarn = member(yarns, "yarn");
+        const auto yarns = wound ? wound : usual;
+        const auto yarn = yarns.and_then([](const glz::generic& stated [[clang::lifetimebound]]) static { return member(stated, "yarn"); });
         const auto dye = entry_in(held, "dye", rows_in(weave, "dyes"));
         const auto color = dye ? rows_in(*dye, "color") : yarn ? rows_in(*yarn, "color") : std::span<const glz::generic>{};
         const double own = held_number(held, "pitch");
-        Wound_strand made{.spacing = own > 0.0 ? own : held_number(yarns, "pitch"), .thickness = yarn ? held_number(*yarn, "diameter") : 0.0};
+        const auto pitch = yarns.transform([](const glz::generic& stated) static { return held_number(stated, "pitch"); }).value_or(0.0);
+        Wound_strand made{.spacing = own > 0.0 ? own : pitch, .thickness = yarn ? held_number(*yarn, "diameter") : 0.0};
         std::ranges::transform(color | std::views::take(made.color.size()), made.color.begin(), [](const glz::generic& lane) static { return lane.is_number() ? lane.get_number() : 0.0; });
         return std::pair{made, static_cast<std::size_t>(held_number(held, "count"))};
     };
     const auto stated = order ? rows_in(*order, "runs") : std::span<const glz::generic>{};
-    const auto one = object({{"count", glz::generic(1.0)}});
+    const auto one = json_object({{"count", glz::generic(1.0)}});
 
     struct Winding {
         std::vector<Wound_strand> strands;
@@ -300,27 +295,26 @@ auto weave_of(std::string_view text, const std::optional<glz::generic>& standing
     const auto yarn_name = [](std::size_t side, double thickness) static { return std::format("{}_{:.0f}_um", side == 0U ? "warp" : "weft", thickness * 1.0e6); };
 
     const auto spun = [&](std::size_t side, double thickness) {
-        const auto held = standing ? member(*standing, sides[side].name).and_then([](const glz::generic& yarns [[clang::lifetimebound]]) static { return member(yarns, "yarn"); }) : std::nullopt;
-        auto made = held && held->is_object() ? held->get_object() : object({{"base", glz::generic(std::string_view{"cable_cotton"})}}).get_object();
-        set(made, "diameter", thickness > 0.0 ? std::optional{glz::generic(thickness)} : std::nullopt);
-        return glz::generic(std::move(made));
+        const auto held = standing.and_then([side](const glz::generic& weave [[clang::lifetimebound]]) { return member(weave, sides[side].name); })
+                              .and_then([](const glz::generic& yarns [[clang::lifetimebound]]) static { return member(yarns, "yarn"); });
+        return json_object({{"diameter", thickness > 0.0 ? std::optional{glz::generic(thickness)} : std::nullopt}}, held && held->is_object() ? *held : json_object({{"base", "cable_cotton"}}));
     };
     const auto wound = [&](std::size_t side) {
         const auto run = [&](const auto& same) {
             const Strand& own = same.front();
-            return object(
+            return json_object(
                 {{"count", glz::generic(static_cast<double>(std::ranges::distance(same)))},
                     {"dye", colored(own.color) ? std::optional{glz::generic(dye_name(own.color))} : std::nullopt},
                     {"yarn", std::is_neq(own.thickness <=> usual[side].thickness) ? std::optional{glz::generic(yarn_name(side, own.thickness))} : std::nullopt},
                     {"pitch", std::is_neq(own.spacing <=> usual[side].spacing) ? std::optional{glz::generic(own.spacing)} : std::nullopt}});
         };
-        return object({{"runs", listed(strands[side] | std::views::chunk_by(std::equal_to{}), run)}, {"mirrored", glz::generic(0.0)}});
+        return json_object({{"runs", json_array(strands[side] | std::views::chunk_by(std::equal_to{}), run)}, {"mirrored", glz::generic(0.0)}});
     };
     const auto system = [&](std::size_t side) {
         const auto& own = usual[side];
         const auto stated = [](double length) static { return length > 0.0 ? std::optional{glz::generic(length)} : std::nullopt; };
-        const auto yarn = [&] { return standing ? object({{"diameter", stated(own.thickness)}}) : spun(side, own.thickness > 0.0 ? own.thickness : own.spacing); };
-        return object({{"yarn", yarn()}, {"pitch", stated(own.spacing)}});
+        const auto yarn = [&] { return standing ? json_object({{"diameter", stated(own.thickness)}}) : spun(side, own.thickness > 0.0 ? own.thickness : own.spacing); };
+        return json_object({{"yarn", yarn()}, {"pitch", stated(own.spacing)}});
     };
     const auto creel = [&] {
         std::map<std::string, glz::generic> kinds{};
@@ -328,7 +322,7 @@ auto weave_of(std::string_view text, const std::optional<glz::generic>& standing
             std::ranges::for_each(strands[side] | std::views::filter([&](const Strand& own) { return std::is_neq(own.thickness <=> usual[side].thickness); }), [&](const Strand& own) {
                 const auto name = yarn_name(side, own.thickness);
                 kinds.try_emplace(name,
-                    object(
+                    json_object(
                         {{"name", glz::generic(name)},
                             {"yarn", spun(side, own.thickness)},
                             {"pitch", glz::generic(usual[side].spacing)},
@@ -336,36 +330,43 @@ auto weave_of(std::string_view text, const std::optional<glz::generic>& standing
                             {"compression", glz::generic(0.3)}}));
             });
         });
-        return listed(kinds | std::views::values, std::identity{});
+        return json_array(kinds | std::views::values, std::identity{});
     };
     const auto dyes = [&] {
         auto used = std::views::concat(strands[0], strands[1]) | std::views::transform(&Strand::color) | std::views::filter(colored) | std::ranges::to<std::vector>();
         std::ranges::sort(used);
         const auto doubled = std::ranges::unique(used);
         used.erase(doubled.begin(), doubled.end());
-        return listed(used, [&](std::size_t color) {
+        return json_array(used, [&](std::size_t color) {
             const auto level = [&](double lane) { return glz::generic(double{shading_srgb_decoded(static_cast<float>(std::clamp((lane - least) / (most - least), 0.0, 1.0)))}); };
-            return object({{"name", glz::generic(dye_name(color))}, {"color", listed(file.numbers("color table", std::to_string(color)), level)}});
+            return json_object({{"name", glz::generic(dye_name(color))}, {"color", json_array(file.numbers("color table", std::to_string(color)), level)}});
         });
     };
     const auto ground = [&] {
-        const auto numbered = [](std::string_view key) static { return [key](std::size_t line) { return object({{key, glz::generic(static_cast<double>(line + 1U))}}); }; };
+        const auto numbered = [](std::string_view key) static { return [key](std::size_t line) { return json_object({{key, glz::generic(static_cast<double>(line + 1U))}}); }; };
         const auto row = [](const std::vector<bool>& raised) static {
             return glz::generic(raised | std::views::transform([](bool up) static { return up ? 'x' : '.'; }) | std::ranges::to<std::string>());
         };
-        return object(
-            {{"base", glz::generic(std::string_view{"squared"})},
+        return json_object(
+            {{"base", "squared"},
                 {"columns", glz::generic(static_cast<double>(plan.raised.front().size()))},
-                {"squares", listed(plan.raised, row)},
-                {"threading", listed(plan.threading, numbered("shaft"))},
-                {"treadling", listed(plan.treadling, numbered("treadle"))}});
+                {"squares", json_array(plan.raised, row)},
+                {"threading", json_array(plan.threading, numbered("shaft"))},
+                {"treadling", json_array(plan.treadling, numbered("treadle"))}});
     };
     const auto weave = [&] {
-        auto made = object({{"warp", system(0U)}, {"weft", system(1U)}, {"creel", creel()}, {"ends", wound(0U)}, {"picks", wound(1U)}, {"dyes", dyes()}, {"ground", ground()}}).get_object();
-        set(made, "stage", standing ? std::nullopt : text_json("material_weave"));
-        set(made, "base", standing ? std::nullopt : text_json("canvas"));
-        set(made, "source", standing ? std::nullopt : text_json(file.stated("text", "title")));
-        return glz::generic(std::move(made));
+        const auto fresh = [&](std::string_view word) { return standing ? std::nullopt : text_json(word); };
+        return json_object(
+            {{"warp", system(0U)},
+                {"weft", system(1U)},
+                {"creel", creel()},
+                {"ends", wound(0U)},
+                {"picks", wound(1U)},
+                {"dyes", dyes()},
+                {"ground", ground()},
+                {"stage", fresh("material_weave")},
+                {"base", fresh("canvas")},
+                {"source", fresh(file.stated("text", "title"))}});
     };
     return plan.threading.empty() || plan.treadling.empty() || plan.raised.front().empty() ? refused(material_refusal_malformed, {}, "is a weaving file without its warp, weft, threading or treadling")
            : most <= least                                                                 ? refused(material_refusal_malformed, {}, "is a weaving file whose palette spans no range")
@@ -374,8 +375,8 @@ auto weave_of(std::string_view text, const std::optional<glz::generic>& standing
 
 auto weaving_file(const glz::generic& weave, const std::string& place) -> std::expected<std::string, Refusal> {
     const auto drawn = member(weave, "ground");
-    const auto write = [&] {
-        const auto plan = drawdown_of(*drawn);
+    const auto write = [&](const glz::generic& ground) {
+        const auto plan = drawdown_of(ground);
         const std::array wound{strands_of(weave, sides[0]), strands_of(weave, sides[1])};
         const auto together = [](std::size_t lines, std::size_t threads) static {
             const auto common = std::lcm(lines, threads);
@@ -438,7 +439,7 @@ auto weaving_file(const glz::generic& weave, const std::string& place) -> std::e
     return !drawn || std::ranges::any_of(sides, [&](const Side& side) { return !member(weave, side.name); })
                ? refused(material_refusal_unfit, place, "is no weave, which states a warp, a weft and a ground")
            : empty() ? refused(material_refusal_unfit, place, "winds no ends or no picks")
-                     : std::expected<std::string, Refusal>{write()};
+                     : std::expected<std::string, Refusal>{write(*drawn)};
 }
 
 }

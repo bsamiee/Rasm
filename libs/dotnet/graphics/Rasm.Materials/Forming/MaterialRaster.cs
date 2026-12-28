@@ -25,7 +25,7 @@ public sealed record MaterialPlane(SurfaceTexture Texture, params Seq<TextureLan
 
     [Description("Every lane of a property, each as it is")]
     public static Seq<TextureLane> Every(MaterialProperty property)
-        => toSeq(Enumerable.Range(0, property.Channel.Lanes)).Map(lane => new TextureLane(property.Channel, lane)).Strict();
+        => toSeq(Enumerable.Range(0, property.Lanes)).Map(lane => new TextureLane(property, lane)).Strict();
 
     [Description("Lamp its colors are seen under, with the share of the lamp's own color that eyes take for white. Daylight where none is stated. Light the surface gives off keeps its color")]
     public Option<(LampEmitter Emitter, float Adaptation)> Lamp { get; init; }
@@ -45,7 +45,7 @@ public sealed record MaterialPlane(SurfaceTexture Texture, params Seq<TextureLan
         static material_lane Coded(TextureLane lane) {
             LevelRange range = lane.Range.IfNone(lane.Inverted ? new LevelRange(0f, 1f) : new LevelRange(0f, 0f));
             return new() {
-                property = lane.Channel.Property, lane = (uint)lane.Index,
+                property = lane.Property, lane = (uint)lane.Index,
                 least = lane.Inverted ? range.High : range.Low, most = lane.Inverted ? range.Low : range.High,
             };
         }
@@ -351,7 +351,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
                            from height in IO.lift(() => Windows(area, stored).Map(static windows => windows[0].Height))
                            let formed = Followed(area, measure, stored, height, Part(progress, MeasureShare, 1d - MeasureShare))
                            from saved in (format ?? new()).Write(stream, placement.IfNone(Placement), measure.Constants, stored.Map(property => (property,
-                               new PixelStream(Extent, area, new PixelContent.Values(), region => formed(region).Bind(maps => maps.Stream(property).Read(region))), measure.Range(property))).Strict())
+                               new PixelReader(Extent, area, new PixelContent.Values(), region => formed(region).Bind(maps => maps.Stream(property).Read(region))), measure.Range(property))).Strict())
                            select saved);
 
     [Description("Maps that hold a region asked for from the top down. A window is formed as tall as the room allows and kept until a region reaches past it")]

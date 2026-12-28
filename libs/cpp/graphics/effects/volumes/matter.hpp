@@ -1,7 +1,7 @@
 #pragma once
 
 #include "fire.h"
-#include "froxels.h"
+#include "graphics/effects/billows.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/light/media.h"
@@ -31,7 +31,7 @@ extern "C" {
 #endif
 
 CONSTANT uint32_t volume_most_crossed = effect_volume_most_filled + 8U;
-CONSTANT uint32_t volume_stored_grids = effect_volume_most_grids + effect_volume_most_filled;
+CONSTANT uint32_t volume_stored_grids = effect_volume_most_grids + 2U * effect_volume_most_filled;
 CONSTANT uint32_t volume_levels = 4U;
 CONSTANT uint32_t volume_level_cells = 8U;
 
@@ -88,7 +88,11 @@ struct Volume_matter {
 #ifdef __METAL_VERSION__
     auto flaming() const -> bool { return stated.form == effect_volume_form_flame; }
 
+    auto seen() const -> bool { return stated.form != effect_volume_form_sprites; }
+
     auto noise() const -> uint { return stated.variation > 0.0F ? uint(effect_volume_most_grids) + places.cells : 0U; }
+
+    auto surface() const -> uint { return stated.billows.turbulence > 0.0F ? uint(effect_volume_most_grids) + uint(effect_volume_most_filled) + places.cells : 0U; }
 #endif
 };
 
@@ -292,6 +296,27 @@ struct Volumes {
         });
     }
 
+    auto given(const device Volume_matter& held, const float3 point) const -> float {
+        return held.stated.density.picture.slot != 0U ? metal::max(value(held.density, held.stated.density, point), 0.0F) : 1.0F;
+    }
+
+    MEANING("Density with billows on the surface of what light does not pass, which rises within the depth of their edge to what stands behind it") auto billowing(
+        const device Volume_matter& held, const float3 share, const float level, const float finest) const -> float {
+        constexpr uint sizes = 10U;
+        constexpr float seen = 0.01F;
+        const effect_billows billows = held.stated.billows;
+        const float2 surface = read(held.surface(), share).xy;
+        const float extinction = held.stated.amount * shading::channel_mean(float3(held.absorption) + float3(held.scattering));
+        const float hidden = -expm1(-extinction * surface.y * billows.turbulence);
+        const auto risen = [&] {
+            const float3 at = share * float3(held.stated.size) - float3(held.stated.drift);
+            const float layer = metal::max(billows.interface, 0.25F * finest);
+            const float distance = billowed<sizes>(at, surface.x, finest, billows, held.stated.noise.seed, hidden * billows.turbulence * billows.protrusion, layer);
+            return metal::mix(level, -expm1(metal::min(distance, 0.0F) / layer) * surface.y, hidden);
+        };
+        return hidden > seen ? risen() : level;
+    }
+
     auto density(const device Volume_matter& held, const Ray sight, const float first, const float width, const float place, const bool fine) const -> float {
         const float3 point = sight.origin + sight.direction * place;
         const float3 share = held.box.share(point);
@@ -302,10 +327,12 @@ struct Volumes {
             const float height = metal::max(metal::dot(point, up) - own.level, 0.0F);
             const float faded = own.feather > 0.0F ? metal::smoothstep(0.0F, own.feather, edge) : 1.0F;
             const float risen = own.falloff > 0.0F ? metal::exp(-own.falloff * height) : 1.0F;
-            const float stored = own.density.picture.slot != 0U ? metal::max(value(held.density, own.density, point), 0.0F) : 1.0F;
+            const float drawn = fine ? 2.0F * pixel(place) : 0.0F;
+            const float level = given(held, point);
+            const float stored = held.surface() != 0U ? billowing(held, share, level, drawn > 0.0F ? drawn : width) : level;
             const auto swung = [&] {
-                const float level = own.sheet > 0.0F ? folded(held, sight, first, width, fine) : read(held.noise(), share).x;
-                return modulated(level, own.variation * (own.calm > 0.0F ? metal::smoothstep(0.0F, own.calm, height) : 1.0F));
+                const float swing = own.sheet > 0.0F ? folded(held, sight, first, width, fine) : read(held.noise(), share).x;
+                return modulated(swing, own.variation * (own.calm > 0.0F ? metal::smoothstep(0.0F, own.calm, height) : 1.0F));
             };
             return own.amount * faded * risen * stored * (own.variation > 0.0F ? swung() : 1.0F);
         };
@@ -395,9 +422,12 @@ struct Volumes {
 
     auto slowest() const -> float {
         return fold(Steps<effect_volume_most>(count), 1.0F, [&](const uint index, const float held) {
-            const shading::Medium<> medium{float3(matter[index].absorption), float3(matter[index].scattering), float3(0.0F)};
-            const float3 transport = shading::diffusion_of(medium, metal_phase_parameters(matter[index].phase).asymmetry()).transport;
-            return metal::min(held, metal::min3(transport.x, transport.y, transport.z));
+            const auto carried = [&] {
+                const shading::Medium<> medium{float3(matter[index].absorption), float3(matter[index].scattering), float3(0.0F)};
+                const float3 transport = shading::diffusion_of(medium, metal_phase_parameters(matter[index].phase).asymmetry()).transport;
+                return metal::min(held, metal::min3(transport.x, transport.y, transport.z));
+            };
+            return matter[index].seen() ? carried() : held;
         });
     }
 
@@ -408,7 +438,7 @@ struct Volumes {
             const device Volume_matter& own = matter[index];
             const float away = metal::distance(own.box.point(float3(0.5F)), sight.origin);
             const auto [first, last] = own.box.crossed(sight, own.flaming() ? pixel(away) : 0.0F);
-            return speck(index, away) < 1.0F ? held.joined(index, {first, metal::min(last, farthest)}) : held;
+            return own.seen() && speck(index, away) < 1.0F ? held.joined(index, {first, metal::min(last, farthest)}) : held;
         });
     }
 
@@ -423,7 +453,8 @@ struct Volumes {
                 const float level = own.flaming() ? burned(index, sight, from, width).soot : density(own, sight, from, width, place, false);
                 return level > 0.0F ? stained(own, at) * level : shading::Medium<>{};
             };
-            return held + shading::optical_depth(shading::Ray_path{{first, metal::min(last, distance)}}, Steps<effect_volume_most_shadow_samples>(samples), growth, offset, media);
+            const auto taken = [&] { return shading::optical_depth(shading::Ray_path{{first, metal::min(last, distance)}}, Steps<effect_volume_most_shadow_samples>(samples), growth, offset, media); };
+            return matter[index].seen() ? held + taken() : held;
         });
     }
 };

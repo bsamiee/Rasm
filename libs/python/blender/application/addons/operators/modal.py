@@ -116,7 +116,7 @@ class _Run[S, T: bpy.types.PropertyGroup]:
     region: bpy.types.Region | None
     press: Press
     timer: bpy.types.Timer | None = None
-    text: Option[str] = NOTHING
+    text: str | None = None
     elapsed: float = 0.0
     snapped: bool = False
     pressed: frozenset["rna_enums.EventTypeItems"] = frozenset()
@@ -182,7 +182,8 @@ class Modal[S, T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Str
                 precision = next(precision_keys(context), None) if self.gesture.flags else None
                 for item in (*shortcuts.values(), *(() if precision is None else (precision,))):
                     layout.template_event_from_keymap_item(item, text=bpy.types.UILayout.enum_item_name(item, "propvalue", item.propvalue))
-                seq.iter(lambda text: layout.label(text=text))(run.text.to_list())
+                if run.text is not None:
+                    layout.label(text=run.text)
                 if self.status is not None:
                     self.status(layout, context, run.state, body.addon)
                 if progress is not None:
@@ -244,8 +245,8 @@ class Modal[S, T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Str
                     pass
             travel = run.press.travel(event, snapped=run.snapped, precise=precise(context, event, run.pressed))
 
-            def presented(text: Option[str]) -> "rna_enums.OperatorReturnItems":
-                if text != run.text:
+            def presented(shown: Option[str]) -> "rna_enums.OperatorReturnItems":
+                if (text := shown.to_optional()) != run.text:
                     run.text = text
                     redraw_status(run.window)
                 return "FINISHED" if action == "APPLY" else "RUNNING_MODAL"

@@ -10,7 +10,10 @@ using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Fields;
@@ -91,8 +94,8 @@ internal sealed class Building {
     // --- [MEASURING]
 
     private IO<Unit> Renewed
-        => +(_asked.ValueIO.Bind(walls => walls.IsEmpty ? Settled(BuildingReading.Empty) : Measured(walls)).OnMainThread
-            | @catch(static error => !error.Is(Errors.Cancelled), error => Told(held => held with { IsMeasuring = false, Refusal = Some(error) })));
+        => _asked.ValueIO.Bind(walls => walls.IsEmpty ? Settled(BuildingReading.Empty) : Measured(walls)).OnMainThread
+            | @catch(static error => !error.Is(Errors.Cancelled), error => Told(held => held with { IsMeasuring = false, Refusal = Some(error) }));
 
     private IO<Unit> Measured(Seq<SurfaceTarget> walls)
         => from reached in new MaterialTarget.Surfaces(walls).Reached(_document)
@@ -133,12 +136,12 @@ internal sealed class Building {
 
     internal static IO<Unit> Write(StudioState state, string label, Seq<(PlacedObject Placed, MaterialOverrides Overrides)> walls, IO<Unit> design) {
         FrozenDictionary<Seq<Guid>, MaterialOverrides> stated = walls.ToFrozenDictionary(static wall => wall.Placed.Path, static wall => wall.Overrides);
-        IO<Unit> edit = design >> MaterialOverrides.Edit(state.Document, walls.Map(static wall => wall.Placed).Strict(), (placed, _) => stated[placed.Path]).Map(static _ => unit);
+        IO<Unit> edit = design >> MaterialOverrides.Edit(state.Document, walls.Map(static wall => wall.Placed).Strict(), (placed, _) => stated[placed.Path], Some(ObjectModes.Ignored)).Map(static _ => unit);
         IO<Unit> alone = Commits.Commit(state.Document, label, edit);
         IO<Seq<ReachedSurface>> unformed = Shared(state, walls.Filter(static wall => wall.Overrides != new MaterialOverrides(wall.Overrides.Usual)).Map(static wall => wall.Placed).Strict());
         return unformed.Bind(shared => shared.IsEmpty ? alone
-            : +(Forming.Assign(state.Document, shared, (label, edit)).Map(static _ => unit)
-                | @catch(static error => !error.IsCancellation, error => unformed.Bind(left => unless(left.IsEmpty, alone).As()).Map(_ => Session.Failed(error, nameof(ObjectForming))))));
+            : Forming.Assign(state.Document, shared, (label, edit)).Map(static _ => unit)
+                | @catch(static error => !error.IsCancellation, error => unformed.Bind(left => unless(left.IsEmpty, alone).As()).Map(_ => Session.Failed(error, nameof(ObjectForming)))));
     }
 
     // --- [CONTROLS]
@@ -163,7 +166,9 @@ internal sealed class Building {
             Shown = static state => DesignMaterial.Forming.IsSucc && state.Bench.Guided && !state.Selected.IsEmpty && !state.Selected.ForAll(static row => row.IsFormed),
             Help = "Give the selected walls maps of their own, sheltered, rained on and worn as they stand here. They keep the shared design, and form again when the building changes.",
         },
-        Row.Run<StudioState>("Show the Shared Maps", static state => ObjectForming.Release(state.Document, Walls(state)).Map(static _ => unit)) with {
+        Row.Run<StudioState>("Show the Shared Maps", static state => ObjectForming.Release(state.Document, Walls(state)).Bind(static given => when(given.Kept > 0, Notice.Tell(LocalText.Write(
+            "{count, plural, one {One material formed for these walls stays} other {{count, number} materials formed for these walls stay}} in the model, as another object or a saved snapshot may show them.",
+            ("count", given.Kept)))).As())) with {
             Shown = static state => state.Selected.Exists(static row => row.IsFormed),
             Help = "Let the selected walls show the repeating material again, as it looks away from any building.",
         },

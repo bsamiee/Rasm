@@ -51,7 +51,8 @@ MEANING("Surface at a place, every lane the tile leaves out as it was given") [[
     const float4 weights = float4(rest.x, share.x, rest.x, share.x) * float4(rest.yy, share.yy);
     each(Steps<metal_surface_tile_lanes>(tile->lanes), [&](const uint lane) {
         const uint4 held = corners + lane;
-        values[metal::min(numbers[lane], uint(metal_surface_tile_lanes) - 1U)] = metal::dot(weights, float4(cells[held.x], cells[held.y], cells[held.z], cells[held.w]));
+        const half4 samples(cells[held.x], cells[held.y], cells[held.z], cells[held.w]);
+        values[metal::min(numbers[lane], uint(metal_surface_tile_lanes) - 1U)] = metal::dot(weights, float4(samples));
     });
     return made;
 }

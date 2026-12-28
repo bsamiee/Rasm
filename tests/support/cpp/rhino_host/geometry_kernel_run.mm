@@ -10,7 +10,6 @@
 #include <expected>
 #include <format>
 #include <optional>
-#include <ostream>
 #include <utility>
 
 #include "rhino_host/geometry_kernel.hpp"

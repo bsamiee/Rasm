@@ -7,9 +7,9 @@ module SimulationLayout {
     exclude header "domain.hpp"
     exclude header "fields.hpp"
     exclude header "fluids/flow.hpp"
+    exclude header "fluids/poisson.hpp"
     exclude header "interface_digest.h"
     exclude header "particles/solver.hpp"
-    exclude header "potentials/poisson.hpp"
     exclude header "water/ocean.hpp"
     exclude header "world.hpp"
     export *

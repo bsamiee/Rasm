@@ -87,6 +87,10 @@ public sealed record ViewSurface(Camera Camera, [property: Description("Meters t
             AmbientOcclusion or SunShadow when Before.IsSome => scene.Match(Some: input => input.Weighed(Gathered(work), start: 1f, red: -1f), None: () => Gathered(work)),
             AmbientOcclusion or SunShadow => Field(work, scene),
             SurfaceReading.Openness or SurfaceReading.Bounce => Gathered(work),
+            SurfaceReading.Exposure => (this with { Points = Positions, Located = true, Frame = 0u }).Field(work),
+            ModelLayers layers => (this with { Frame = 0u }).Field(layers with { Nearest = layers.Nearest || Some(Distances) }, scene),
+            SurfaceBoard { Picture.Content: PixelContent.Colors { Alpha: var alpha } } board when alpha == AlphaConvention.Straight =>
+                Drawn(board with { Picture = new Picture.Positional(board.Picture, new PositionalOperation.Alpha(AlphaConvention.Associated)) }, scene),
             _ => (this with { Frame = 0u }).Field(work, scene, table),
         };
 
@@ -102,7 +106,8 @@ public sealed record ViewSurface(Camera Camera, [property: Description("Meters t
 }
 
 [Description("What a view of surfaces can show. An effect among them draws the same over the picture of a chain")]
-public readonly union SurfaceWork(AmbientOcclusion, SunShadow, SurfaceReflection, SurfaceRelief, SurfaceTones, TriplanarTexture, DepthRelight, SurfacePrint, SurfaceReading);
+public readonly union SurfaceWork(
+    AmbientOcclusion, SunShadow, SurfaceReflection, SurfaceRelief, SurfaceTones, TriplanarTexture, SurfaceLight, SurfaceBoard, ModelLayers, DepthRelight, SurfacePrint, SurfaceReading);
 
 public sealed record SurfacePicture(ViewSurface View, SurfaceWork Work) : ProceduralField {
     public Option<Picture> Scene { get; init; }
@@ -160,6 +165,41 @@ public closed record SurfaceReading {
     public sealed record Fitted(
         [property: Description("Distance the fit spans, with the gaps and the noise of a scan. It rounds a corner by as much")] UnitsNet.Length Reach,
         [property: Range(1, 256)] int Samples = 32) : SurfaceReading;
+
+    [Description("Light of suns or of the sky that a terrain lets through to each point, whether the view shows the terrain or what stands on it")]
+    public sealed record Exposure(Terrain Ground) : SurfaceReading {
+        [Description("Direction toward each sun, with the hours it stands there or the energy it sends in them. Without any the sky sends the light")]
+        public Seq<(Vector3 Toward, float Light)> Suns { get; init; }
+        public ExposureShare Share { get; init; }
+
+        [Description("Direction away from the ground, below which neither sun nor sky sends light")]
+        public Vector3 Up { get; init; } = Vector3.UnitZ;
+
+        [Description("Half the angle a sun fills")]
+        [Range(0d, double.Pi / 2d)] public UnitsNet.Angle Radius { get; init; } = UnitsNet.Angle.FromDegrees(0.2666m);
+
+        [Description("Share by which light weakens as the surface turns from the sun. 0 counts hours, 1 the energy that lands")]
+        [Range(0f, 1f)] public float Falloff { get; init; }
+
+        [Description("Directions the sky is seen in")]
+        [Range(1, 4096), Usual(8d, 256d)] public int Rays { get; init; } = 64;
+
+        [Description("Brightening of the sky from the horizon to the zenith, over their mean")]
+        [Range(0f, 0.995f)] public float Contrast { get; init; }
+
+        [Description("Height above its surface a ray starts at")]
+        [Range(0d, double.PositiveInfinity), Usual(0d, 0.05d)] public UnitsNet.Length Lift { get; init; } = UnitsNet.Length.FromCentimeters(1);
+
+        [Description("Distance after which nothing hides light")]
+        [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Reach { get; init; } = UnitsNet.Length.FromKilometers(1);
+    }
+}
+
+[Description("What an exposure reads from the light that was sent")]
+public enum ExposureShare {
+    [Description("Light that arrived, in the hours or the energy the suns state")] Received,
+    [Description("Light that arrived over the light sent, from 0 to 1")] Arrived,
+    [Description("Share of the light sent that something took away")] Shaded,
 }
 
 [Description("A plane in the world that faces along across × up")]
@@ -171,5 +211,13 @@ public sealed record ScenePlane(
     public static ScenePlane Facing((double X, double Y, double Z) origin, Vector3 normal) {
         Vector3 across = Vector3.Cross(float.Abs(normal.Z) < 0.9f * normal.Length() ? Vector3.UnitZ : Vector3.UnitX, normal);
         return new(origin, across, Vector3.Cross(normal, across));
+    }
+
+    [Description("Unit directions to the right and up, square to each other")]
+    public (Vector3 Across, Vector3 Up) Axes {
+        get {
+            Vector3 across = Vector3.Normalize(Across);
+            return (across, Vector3.Normalize(Up - Vector3.Dot(Up, across) * across));
+        }
     }
 }

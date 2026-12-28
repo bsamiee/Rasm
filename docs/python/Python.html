@@ -531,7 +531,10 @@ h2, h3 { break-after: avoid; }
 <ul>
 <li><code>TypeIs[T]</code> promises that exactly the values of <code>T</code> pass. A predicate accepting some of them (positive integers) returns <code>bool</code> or <code>TypeGuard[T]</code></li>
 <li>Narrowing holds until something else can write. Bind the narrowed value to a name before a callback or an <code>await</code></li>
+<li>Test a union of a value and a callable for the value (<code>isinstance(held, tuple)</code>), as <code>callable</code> narrows to a callable without a known signature</li>
+<li>Write an answer that changes between two reads as a method. Checkers take a property that answered once to answer the same again</li>
 <li>Type parameters a class returns alone are covariant, those it accepts alone are contravariant, and the rest are invariant</li>
+<li>Declare a field of a generic record <code>Final</code> (<code>form: Final[type[G]]</code>) where <code>Attached[Sun]</code> should pass as <code>Attached</code>. Records take their fields again in <code>__replace__</code>, which makes the parameter of a plain field invariant. Return a <code>Mapping</code> or <code>tuple</code> of it, as a <code>dict</code> or <code>list</code> is invariant too</li>
 <li>Take <code>Sequence</code>, <code>Mapping</code> or <code>Iterable</code> in parameters, so a caller&#39;s narrower element type fits</li>
 <li><code>isinstance</code> against a <code>runtime_checkable</code> protocol tests that names exist, and reads neither signatures nor meaning</li>
 <li>Constrained parameters (<code>[T: (str, bytes)]</code>) pick one listed type. Bounds keep the caller&#39;s subtype</li>

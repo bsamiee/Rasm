@@ -130,6 +130,8 @@ public struct Warp: DrawnEffect {
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { draw(in: frame).refusals + steps.flatMap { step in step.maps(in: frame).flatMap(\.refusals) + ((step as? UnreadEffect)?.refusals(in: frame) ?? []) } }
 
+    public func reach(in _: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { .whole }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         var laid = self
@@ -151,8 +153,8 @@ extension Warp: Codable {
     private enum CodingKeys: CodingKey { case steps, share, edges, fringe, exposure, sides, sampling, taps, content }
 
     public init(from decoder: any Decoder) throws(any Error) {
-        let (stated, parts) = (try decoder.container(keyedBy: CodingKeys.self), DesignParts.of(decoder.userInfo))
-        let listed: [any WarpStep] = try stated.decode([JSONValue].self, forKey: .steps).map { step in step.warpStep(by: parts) }
+        let (stated, parts) = (try decoder.container(keyedBy: CodingKeys.self), DesignParts.effects(decoder.userInfo))
+        let listed: [any WarpStep] = try stated.decode([JSONValue].self, forKey: .steps).map { step in step.effect(by: parts, else: "moves no place of a picture, so a warp takes no step from it") { unread in unread } }
         self.init { listed }
         share = try stated.decode(forKey: .share, default: share)
         edges = try stated.decodeIfPresent(Edges.self, forKey: .edges)
@@ -165,7 +167,7 @@ extension Warp: Codable {
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        let parts = DesignParts.of(encoder.userInfo)
+        let parts = DesignParts.effects(encoder.userInfo)
         var stated = encoder.container(keyedBy: CodingKeys.self)
         try stated.encode(steps.map { step throws(RenderingError) in try step.statement(by: parts) }, forKey: .steps)
         try stated.encode(share, forKey: .share)
@@ -176,14 +178,6 @@ extension Warp: Codable {
         try stated.encode(sampling, forKey: .sampling)
         try stated.encode(taps, forKey: .taps)
         try stated.encode(content, forKey: .content)
-    }
-}
-
-extension JSONValue {
-    fileprivate func warpStep(by parts: DesignParts) -> any WarpStep {
-        let effect = effect(by: parts)
-        return effect as? any WarpStep
-            ?? UnreadEffect(self, for: .refused(.init(.unfit, at: self["effect"]?.text, stating: "\(self["effect"]?.text ?? "Nothing") moves no place of a picture, so a warp takes no step from it")))
     }
 }
 
@@ -201,6 +195,8 @@ extension WarpStep {
     public func draw(in frame: EffectFrame) -> EffectDraw { Warp { self }.draw(in: frame) }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { Warp { self }.refusals(in: frame) }
+
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try Warp { self }.reach(in: frame) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try Warp { self }.encode(textures, in: frame, into: &graph) }
 }

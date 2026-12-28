@@ -1,18 +1,23 @@
 #include "reaction.h"
 
+#include <Metal/Metal.h>
+
 #include <array>
 #include <cstdint>
 #include <memory>
-#include <utility>
 
 #include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/queue.h"
 #include "graphics/simulation/bodies.hpp"
 #include "graphics/simulation/domain.hpp"
+#include "graphics/simulation/fields.hpp"
 #include "graphics/simulation/world.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 namespace graphics::simulation {
+
+namespace {
 
 struct Reaction {
     struct Kept {
@@ -26,10 +31,10 @@ struct Reaction {
 
     static auto given(const simulation_reaction_scene& scene) -> std::array<Given, 4> {
         return {{
-            {.role = simulation_reaction_role_raised, .texture = scene.raised, .member = "raised"},
-            {.role = simulation_reaction_role_rates, .texture = scene.rates, .member = "rates"},
-            {.role = simulation_reaction_role_pace, .texture = scene.pace, .member = "pace"},
-            {.role = simulation_reaction_role_grain, .texture = scene.grain, .member = "grain"},
+            {.texture = scene.raised, .member = "raised", .role = simulation_reaction_role_raised},
+            {.texture = scene.rates, .member = "rates", .role = simulation_reaction_role_rates},
+            {.texture = scene.pace, .member = "pace", .role = simulation_reaction_role_pace},
+            {.texture = scene.grain, .member = "grain", .role = simulation_reaction_role_grain},
         }};
     }
 
@@ -60,6 +65,8 @@ struct Reaction {
 
 }
 
+}
+
 struct simulation_reaction {
     graphics::simulation::Handle<graphics::simulation::Grid_solver<graphics::simulation::Reaction, simulation_reaction_scene, simulation_reaction_plan>> held;
 };
@@ -71,7 +78,7 @@ using graphics::simulation::created;
 
 auto simulation_reaction_create(simulation_world* world, const simulation_domain* domain, float cell, const simulation_reaction_scene* scene, simulation_reaction** reaction, void** error) noexcept
     -> scheduling_status {
-    return reported(error, [&] { return created(*world, *scene, reaction, *domain, cell); });
+    return created(*world, *scene, reaction, error, *domain, cell);
 }
 
 auto simulation_reaction_edit(simulation_reaction* reaction, const simulation_reaction_scene* scene, void** error) noexcept -> scheduling_status {

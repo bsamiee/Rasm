@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "domain.h"
@@ -56,7 +57,7 @@ constexpr auto grid_of(scheduling_format format, const std::array<std::uint32_t,
 }
 
 auto run(scheduling::Plan& plan,
-    const char* function,
+    const std::string& function,
     const std::array<std::uint32_t, 3>& cells,
     const std::vector<scheduling::Resource>& targets,
     const scheduling::Reads& reads = {},

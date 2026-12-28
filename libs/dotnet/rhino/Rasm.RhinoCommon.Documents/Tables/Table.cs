@@ -291,8 +291,8 @@ public abstract class Table<T> where T : ModelComponent, new() {
                        given.IsNone || !here.Exists(used), RhinoReason.Taken, spec.Key))
                    from draft in live.Filter(row => EditStage.Held(row, steps)).Match(
                        Some: static row => IO.pure((Row: row, Complete: true)),
-                       None: () => +(Staged(steps).Map(static row => (Row: row, Complete: true))
-                           | @catch(static error => error.Only(RhinoReason.Missing), _ => Staged(place).Map(static row => (Row: row, Complete: false)))))
+                       None: () => Staged(steps).Map(static row => (Row: row, Complete: true))
+                           | @catch(static error => error.Only(RhinoReason.Missing), _ => Staged(place).Map(static row => (Row: row, Complete: false))))
                    from step in IO.lift(() => live.Match<Option<RowPlan<T, RowSpec<T>>>>(
                        Some: row => Conversions.Present<RowPlan<T, RowSpec<T>>>(!draft.Complete || !Same(row, draft.Row), new RowPlan<T, RowSpec<T>>.Change(row, spec)),
                        None: () => new RowPlan<T, RowSpec<T>>.Create(spec)))

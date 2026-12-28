@@ -90,7 +90,7 @@ internal sealed class RingLines {
 
     [Description("Station with that share of the stones of a half before it, 1 for the crown and 2 for the right foot, and the way back")]
     public double Reached(double passed)
-        => _level.IsNone || passed is not (> 0d and < 2d) or 1d ? passed : Brent.FindRoot(along => Passed(along) - passed, 0d, 2d, ArchProfile.Tolerance);
+        => _level.IsNone || passed is <= 0d or 1d or >= 2d ? passed : Brent.FindRoot(along => Passed(along) - passed, 0d, 2d, ArchProfile.Tolerance);
 
     public double Passed(double along) => _level.IsNone ? along : along <= 1d ? Packed(along) / Packed(1d) : 2d - Passed(2d - along);
 

@@ -38,7 +38,7 @@ public struct Grade: DrawnEffect {
     private static func records(of steps: [ColorStep]) -> [AuthoredRecord] {
         let limit = (steps: Int(Color_program_limit.color_program_limit_steps.rawValue), answers: Int(effect_grade_most_answers))
         let draws = steps.map(\.authored).reduce(into: [(steps: [AuthoredRecord], answers: Int)]()) { draws, step in
-            let answers = step.controls.count
+            let answers = step.members.count { member in member.lanes != nil }
             switch draws.last {
             case let last? where last.steps.count < limit.steps && last.answers + answers <= limit.answers: draws[draws.count - 1] = (last.steps + [step], last.answers + answers)
             case _: draws.append(([step], answers))

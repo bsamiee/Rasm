@@ -29,7 +29,7 @@ public closed record FrameArray {
 
     public sealed record Along(Rail Rail, Spacing Spacing) : FrameArray;
 
-    public sealed record OnSurface(Surface Surface, Seq<SurfaceAddress> At) : FrameArray;
+    public sealed record OnSurface(Surface Surface, Seq<GeometryAddress> At) : FrameArray;
 
     internal Seq<GeometryBase> Guides => this switch {
         Along along => along.Rail.Guides,

@@ -69,29 +69,34 @@ class Piece(msgspec.Struct, frozen=True, kw_only=True):
         return f"{re.sub(r'[^\w+.]+', '-', '-'.join(filter(None, words)))}.png"
 
     async def drawn(self, renderer: workers.Renderer, frames: tuple[Frame, ...], folder: Path, seed: int, /) -> tuple[Outcome[Picture], ...]:
-        """Draws frames into a folder, windows of each view and width, and answers for all of them."""
-        alike = grouped(((frame.view, frame.width), frame) for frame in frames)
+        """Draws frames into a folder, windows of each view and width, and answers for all of them. A view too wide for the surface is drawn narrower, and a stated width is refused."""
+        asked = tuple(map(self._fitting, frames))
+        alike = grouped(((frame.view, frame.width), frame) for fitting in asked for frame in fitting.map(lambda frame: (frame,)).default_value(()))
         windows = tuple(window for group in alike.values() for window in placed(group, seed, bounds=self.drawing.bounds))
 
         def kept(held: Evidence, /) -> Outcome[tuple[Outcome[Picture], ...]]:
-            files = {frame.match: (path, folder / self.file(frame, path)) for frame, path in held.frames}
-            return copy_files(files.values()).map(lambda _: tuple(self._picture(frame, files[frame.match][1] if frame.match in files else None, held) for frame in frames))
+            files = {frame.match: (frame, path, folder / self.file(frame, path)) for frame, path in held.frames}
+
+            def picture(sought: Frame, /) -> Outcome[Picture]:
+                if sought.match not in files:
+                    return Error(Fault.of(Reason.ABSENT, self.subject, "; ".join(held.omitted) or None, member=f"picture {sought.match}"))
+                frame, _, file = files[sought.match]
+                stated = partial(Picture, subject=self.subject, revision=self.drawing.provenance.revision, file=file, faults=held.faults)
+                return Ok(stated(view=frame.view, width=frame.width, light=frame.light, thickness=frame.thickness, backdrop=frame.backdrop))
+
+            return copy_files((path, file) for _, path, file in files.values()).map(lambda _: tuple(fitting.bind(picture) for fitting in asked))
 
         evidence = await renderer.drawn(self.drawing, windows)
         return (await to_thread.run_sync(evidence.bind, kept)).default_with(lambda faults: (Error(faults),))
 
-    def _picture(self, frame: Frame, file: Path | None, held: Evidence, /) -> Outcome[Picture]:
+    def _fitting(self, frame: Frame, /) -> Outcome[Frame]:
         match self.drawing.bounds:
             case None if frame.shot.whole:
                 return Error(Fault.of(Reason.OUTSIDE, self.subject, frame.view, member="views of a stated width, as it has no end"))
-            case (across, down) if not frame.shot.whole and frame.width > min(across, down):
+            case (across, down) if frame.view is None and frame.width > min(across, down):
                 return Error(Fault.of(Reason.OUTSIDE, self.subject, f"{frame.width:g}", member=f"a width up to {min(across, down):g} m"))
-            case _ if file is None:
-                return Error(Fault.of(Reason.ABSENT, self.subject, "; ".join(held.omitted) or None, member=f"picture {frame.match}"))
-            case bounds:
-                width = frame.shot.whole * bounds[0] if bounds is not None and frame.shot.whole else frame.width
-                named = partial(Picture, subject=self.subject, revision=self.drawing.provenance.revision, file=file, faults=held.faults)
-                return Ok(named(view=frame.view, width=width, light=frame.light, thickness=frame.thickness, backdrop=frame.backdrop))
+            case _:
+                return Ok(frame)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

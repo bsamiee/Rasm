@@ -14,7 +14,7 @@ from rasm.compositing.color.curves import ramp
 from rasm.compositing.color.working_space import SceneColor, Unmanaged
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
 from rasm.compositing.effects.graphs import GraphInputs
-from rasm.compositing.operations.coordinates import Border, folded, FrameSpace, shorter
+from rasm.compositing.operations.coordinates import Border, FrameSpace, shorter, wrapped
 from rasm.compositing.operations.emission import OptionalEmission, SpectrumKind, Tint
 from rasm.compositing.operations.motion import Oscillation, random_values, RandomPattern
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
@@ -318,7 +318,7 @@ class GradientPaint(msgspec.Struct, frozen=True, kw_only=True):
         """Color of each pixel, and how much of it shows."""
         courses = (self.linear, self.radial, self.angular, self.diamond, self.rectangular)
         parameter = menu_switch(self.geometry, {kind: course.parameter(frame) for kind, course in zip(GradientGeometry, courses, strict=True)})
-        place, inside = folded(self.extension, self.waves.along(parameter))
+        place, inside = wrapped(self.extension, self.waves.along(parameter))
         color = ramp(self.ramp, place)
         return color, color["Alpha"] * inside
 

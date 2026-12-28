@@ -68,6 +68,14 @@ typedef struct material_set_joint {
     uint32_t units MEANING("Units on its two sides, by their place in the list from 0. Across the border of one repeat the second stands a repeat further on, so one unit can stand on both")[2];
 } material_set_joint;
 
+typedef struct material_unit_zone {
+    const char* _Nullable name MEANING("Name of the zone in the design, null where it has none or a wall gave its number alone");
+    uint32_t named MEANING("Number that name stands for, 0 for none");
+    uint32_t zone MEANING("Number its units carry, which a choice states with their address. Zones of one name share it");
+    uint32_t place MEANING("Its place, counted from 1 through the zones of the design and then those of the wall");
+    uint32_t copy MEANING("Copies of it before this one, along the wall and then up it");
+} material_unit_zone;
+
 typedef struct material_unit_list {
     material_set_unit* _Nullable units;
     size_t unit_capacity;
@@ -81,9 +89,12 @@ typedef struct material_unit_list {
     material_unit_order* _Nullable orders MEANING("What to buy, one for each lot and size, counted from the units as set out");
     size_t order_capacity;
     size_t order_count MEANING("Orders there are, whatever the capacity");
-    material_set_joint* _Nullable joints MEANING("Middles of the straight joints between two units, those across the border of a repeat drawn whole and once");
+    material_set_joint* _Nullable joints MEANING("Middles of the joints between two units, along an arc where their sides are round, those across the border of a repeat drawn whole and once");
     size_t joint_capacity;
     size_t joint_count MEANING("Joints there are, whatever the capacity");
+    material_unit_zone* _Nullable zones MEANING("One for each copy of each zone on the face of the wall, in the order they are laid");
+    size_t zone_capacity;
+    size_t zone_count MEANING("Zones there are, whatever the capacity");
     size_t unplaced MEANING("Kept or exchanged units whose place no region holds");
     packed_float2 repeat MEANING("Width and height after which the units come round again, those of the tile where one is given, 0 on a side where they do not");
 } material_unit_list;
@@ -98,7 +109,7 @@ typedef struct material_unit_start {
 } material_unit_start;
 
 static_assert(sizeof(material_unit_region) == 36U && sizeof(material_unit_request) == 48U && sizeof(material_unit_tally) == 40U);
-static_assert(sizeof(material_unit_order) == 40U && sizeof(material_unit_list) == 136U && sizeof(material_set_joint) == 48U && sizeof(material_unit_start) == 40U);
+static_assert(sizeof(material_unit_order) == 40U && sizeof(material_unit_list) == 160U && sizeof(material_unit_zone) == 24U && sizeof(material_set_joint) == 48U && sizeof(material_unit_start) == 40U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

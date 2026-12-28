@@ -257,12 +257,14 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return WorkingSpace(users=self._colored)
 
     def _colored(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[dict[ColorUser, frozenset[Identifier]]]:
-        """Returns everything in a scene that runs a group, stacks nested in a layer among them, with the inputs an effect marks as the same in every working space."""
+        """Returns everything in a scene that runs a group, stacks nested in a layer among them, with the inputs an effect marks as the same in every working space, and the source nodes of layers."""
         effects = self.on(addon, scene)
 
         def layered[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeGroup](stack: PlacedStack[O]) -> Outcome[tuple[tuple[ColorUser, frozenset[Identifier]], ...]]:
             own = stack.structure().map(lambda held: frozenset(key for lead, (_, entry) in held.effects.items() for key in unmanaged(entry.record, lead)))
-            return combined(own, stack.nested().bind(lambda inner: accumulated(map(layered, inner)))).map(lambda keys, rows: ((stack.owner, keys), *chain.from_iterable(rows)))
+            return combined(own, stack.sources(), stack.nested().bind(lambda inner: accumulated(map(layered, inner)))).map(
+                lambda keys, nodes, rows: ((stack.owner, keys), *((node, frozenset[Identifier]()) for node in nodes), *chain.from_iterable(rows))
+            )
 
         def alone(user: GroupUser) -> Outcome[tuple[GroupUser, frozenset[Identifier]]]:
             effect = self.catalog.running(user, effects.namespace)

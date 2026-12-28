@@ -186,14 +186,14 @@ def _refused(stream: TextIO, lines: bytes, taken: list[int | None], /) -> OSErro
     Returns:
         The error that refused the lines.
     """
-    write: Callable[[bytes], int | None] = (held.raw if isinstance(held := stream.buffer, BufferedWriter | BufferedRandom) else held).write
+    unbuffered = held.raw if isinstance(held := stream.buffer, BufferedWriter | BufferedRandom) else held
     with _interrupting(signal.default_int_handler):
         try:
             for flush in (stream.buffer.flush, stream.flush):
                 while _blocked(flush):
                     select.select((), (stream,), ())
             while left := lines[sum(filter(None, taken)) :]:
-                taken.extend(map(write, (left,)))
+                taken.extend(map(unbuffered.write, (left,)))
                 if taken[-1] is None:
                     select.select((), (stream,), ())
         except OSError as error:

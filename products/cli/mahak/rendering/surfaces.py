@@ -1,6 +1,6 @@
 """Surfaces under a window, formed at any place and pitch or held by maps: what they are at some texels, and what drawing finds of them."""
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 import math
 from pathlib import Path
 from typing import Final, Self
@@ -16,7 +16,7 @@ from rasm.mahak.views import windows
 from rasm.mahak.views.shots import Channel
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_oetf, xyz_to_oklab
 from rasm.records.transactions import unwrap
-from rasm.textures.materials.listing import Listing, Plane
+from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import beside, MaterialMaps, OpenPBR, Window
 from rasm.textures.materials.programs import Raster, Tile
 from rasm.textures.materials.surfaces import SurfaceLibrary
@@ -28,32 +28,30 @@ DARKEST: Final = 1e-5
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Survey = tuple[float, Mapping[str, Plane]]
-
 
 class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """A surface under a window, whatever holds it: the columns and rows of its texels and the meters they cover, past which a `tiled` one starts again.
 
     - `plots`: Property each map of a study shows
-    - `baked`: Properties a shader reads, or those named, over some columns and rows
+    - `baked`: Properties named, or all a shader reads without a name, over some columns and rows
     - `coarse`: What a shader reads, at one texel a vertex of the body
-    - `found`: What makes it void by the texels drawn of it, and what moves in it as the camera does
+    - `found`: What makes it void by some of its texels and the limits of all that were drawn, and what moves in it as the camera does
     """
 
     shape: tuple[int, int]
     covered: tuple[float, float]
     tiled: bool = False
     plots: Mapping[Channel, str]
-    baked: Callable[[Box, Iterable[str] | None], MaterialMaps]
+    baked: Callable[[Box, Collection[str]], MaterialMaps]
     coarse: Callable[[], MaterialMaps]
-    found: Callable[[tuple[Survey, ...]], Report] = lambda _: Report()
+    found: Callable[[MaterialMaps, Iterable[Mapping[str, Plane]]], Report] = lambda *_: Report()
 
     def fine(self, cells: Box, /) -> tuple[MaterialMaps, Extent]:
         """Reads it at its own texels under some cells and one beside them, with the meters those span."""
         spans = zip(cells, self.shape, self.covered, strict=True)
         columns, rows = ((max(first * count // CELLS - 1, 0), min(-(-last * count // CELLS) + 1, count), span / count) for (first, last), count, span in spans)
         across, down = ((first * texel, last * texel) for first, last, texel in (columns, rows))
-        return self.baked((columns[:2], rows[:2]), None), (across, down)
+        return self.baked((columns[:2], rows[:2]), ()), (across, down)
 
     def rough(self) -> tuple[MaterialMaps, Extent, Plane]:
         """Reads all of it at one texel a vertex, the meters those span, and the height of each vertex."""
@@ -82,8 +80,8 @@ class Inside(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     dispersion: float
 
     @classmethod
-    def of(cls, maps: MaterialMaps, depth: float, /) -> Self:
-        """Reads it from the texels that pass at least half as much light as the clearest."""
+    def of(cls, maps: MaterialMaps, stated: float | None, /) -> Self:
+        """Reads it from the texels that pass at least half as much light as the clearest, as deep as those say where nothing is `stated`, 0 for a body without an end or a thin wall."""
         passed = maps["transmission_color"][..., 3]
         clear = passed >= 0.5 * passed.max()
 
@@ -91,9 +89,10 @@ class Inside(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             extent = numpy.broadcast_shapes(plane.shape[:2], clear.shape)
             return numpy.broadcast_to(plane, (*extent, plane.shape[-1]))[numpy.broadcast_to(clear, extent)]
 
-        _, *lost = crossed(maps)
+        body, *lost = crossed(maps)
         taken, turned = (among(plane * (passed.max() > 0.0)) for plane in lost)
-        forward, spread = (float(numpy.median(among(maps[name]))) for name in ("transmission_scatter_anisotropy", "dispersion"))
+        forward, spread, own = (float(numpy.median(among(maps[name]))) for name in ("transmission_scatter_anisotropy", "dispersion", "thickness"))
+        depth = stated or own * float((body[..., 0] & (passed > 0.0)).any())
         (red, green, blue), (warm, middle, cold) = numpy.quantile(taken, 0.5 * (depth == 0.0), axis=0).tolist(), numpy.median(turned, 0).tolist()
         return cls(depth=depth, absorbed=(red, green, blue), scattered=(warm, middle, cold), anisotropy=forward, dispersion=spread)
 
@@ -141,7 +140,7 @@ def formed(former: SurfaceLibrary | Evaluator, window: windows.Window, /) -> Sur
         plots={Channel.COLOR: "color", Channel.ROUGHNESS: "joined_roughness", Channel.HEIGHT: "coat_height"},
         baked=lambda area, names: unwrap(whole.maps(names, window=windowed(area))) if names else faced(unwrap(whole.maps(shading, window=windowed(area)))),
         coarse=coarse,
-        found=lambda surveys: Report(faults=tuple(voids(former.listing, surveys)), motion=moved() if first.moving and first.index in {None, 0} else {}),
+        found=lambda maps, limits: Report(faults=tuple(voids(maps, tuple(limits))), motion=moved() if first.moving and first.index in {None, 0} else {}),
     )
 
 
@@ -190,7 +189,7 @@ def settled(maps: MaterialMaps, /) -> MaterialMaps:
     return msgspec.structs.replace(maps, values=middle, shape=None)
 
 
-def crossed(maps: MaterialMaps, /) -> tuple[Plane, Plane, Plane]:
+def crossed(maps: MaterialMaps, /) -> tuple[NDArray[numpy.bool], Plane, Plane]:
     """Tells which texels have a body to cross, which a thin wall has not, and what it absorbs and scatters per meter and band."""
     depth = maps["transmission_depth"] * (maps["geometry_thin_walled"] < 0.5)
     lost = numpy.where(depth > 0.0, -numpy.log(numpy.clip(maps["transmission_color"][..., :3], DARKEST, 1.0)) / numpy.maximum(depth, numpy.finfo(numpy.float32).tiny), 0.0)
@@ -224,20 +223,15 @@ def coded(light: Plane, /) -> NDArray[numpy.uint8]:
 # --- [FAULTS]
 
 
-def surveyed(maps: MaterialMaps, /) -> Survey:
-    """Mean color of some texels, with the least and most of each property they state."""
-    return float(maps.values.get("color", maps["base_color"])[..., :3].mean()), {name: maps.reach(name) for name in maps.values}
-
-
-def voids(listing: Listing, surveys: tuple[Survey, ...], /) -> Iterator[str]:
+def voids(maps: MaterialMaps, limits: tuple[Mapping[str, Plane], ...], /) -> Iterator[str]:
     """Names what makes a surface void: values past the limits of their listing, black all over, or one flat color without relief."""
-    reflectance, ranges = surveys[0][0], {name: numpy.stack([reach[name] for _, reach in surveys]) for name in surveys[0][1]}
-    for name, reach in ranges.items():
-        held, low, high = listing.channels[name], float(reach[:, 0].min()), float(reach[:, 1].max())
+    reflectance, ranges = float(maps["color"][..., :3].mean()), {name: (numpy.min([held[name][0] for held in limits], 0), numpy.max([held[name][1] for held in limits], 0)) for name in limits[0]}
+    for name, (lows, highs) in ranges.items():
+        held, low, high = maps.listing.channels[name], float(lows.min()), float(highs.max())
         least, most = -math.inf if held.least is None else held.least, math.inf if held.most is None else held.most
         if not least - 1e-5 <= low <= high <= most + 1e-5:
             yield f"{name} runs from {low:.4g} to {high:.4g}, outside {least:g} to {most:g}"
-    if reflectance < 0.004 and not any(ranges[name][:, 1, 3].max() > 0.0 for name in ("transmission_color", "subsurface_color")):
+    if reflectance < 0.004 and not any(ranges[name][1][3] > 0.0 for name in ("transmission_color", "subsurface_color")):
         yield f"black, with a mean reflectance of {reflectance:.4f}"
-    if all((ranges[name][:, 0].min(0) == ranges[name][:, 1].max(0)).all() for name in ranges.keys() & {"base_color", "conductor", "height", "coat_height"}):
+    if all(numpy.array_equal(*ranges[name]) for name in ranges.keys() & {"base_color", "conductor", "height", "coat_height"}):
         yield "flat, one color without relief"

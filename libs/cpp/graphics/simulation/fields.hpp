@@ -46,7 +46,7 @@ public:
 
     template <typename Row>
     auto rows(std::span<const Row> stated) -> std::span<Row> {
-        return data::outcomes::borrowed(static_cast<Row*>(static_cast<void*>(copied(stated.data(), stated.size_bytes()).data())), stated.size());
+        return data::outcomes::borrowed(static_cast<Row*>(__builtin_assume_aligned(copied(stated.data(), stated.size_bytes()).data(), alignof(Row))), stated.size());
     }
 
     template <typename Stated>

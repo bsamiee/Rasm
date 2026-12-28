@@ -186,7 +186,7 @@ public static class Accounts {
     // --- [TOKENS]
 
     public static IO<Option<(IOpenIDConnectToken OpenId, IOAuth2Token OAuth)>> TryGetAuthTokens(string clientId, Option<Seq<string>> scope = default)
-        => Calls.Captured<SecretKey, Option<(IOpenIDConnectToken, IOAuth2Token)>>(RhinoAccountsManager.ExecuteProtectedCode,
+        => Calls.Answered<SecretKey, Option<(IOpenIDConnectToken, IOAuth2Token)>>(RhinoAccountsManager.ExecuteProtectedCode,
             key => IO.lift(() => Optional(scope.Match(
                 Some: requested => RhinoAccountsManager.TryGetAuthTokens(clientId, requested, key),
                 None: () => RhinoAccountsManager.TryGetAuthTokens(clientId, key))).Map(static pair => pair.ToValueTuple())));
@@ -206,7 +206,7 @@ public static class Accounts {
     public static IO<Unit> RevokeAuthToken(IOAuth2Token oauth) => Protected((key, token) => RhinoAccountsManager.RevokeAuthTokenAsync(oauth, key, token).ToUnit());
 
     private static IO<T> Protected<T>(Func<SecretKey, CancellationToken, Task<T>> call)
-        => Calls.Captured<T>(answer => IO.liftAsync(environment =>
+        => Calls.Answered<T>(answer => IO.liftAsync(environment =>
             RhinoAccountsManager.ExecuteProtectedCodeAsync(async key => answer(await call(key, environment.Token).ConfigureAwait(false)))
                 .ToUnit()));
 

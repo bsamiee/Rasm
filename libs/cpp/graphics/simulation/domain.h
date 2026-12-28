@@ -6,7 +6,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/camera.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/grid.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
 #endif
@@ -16,10 +16,6 @@
 enum { simulation_most_side = 2048, simulation_most_bodies = 1024, simulation_most_cycles = 32 };
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_constant : uint32_t { simulation_constant_followed MEANING("1 where a record of the pass follows a field") } simulation_constant;
-
-#ifdef __METAL_VERSION__
-constexpr metal::sampler grid_linear(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
-#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -72,106 +68,28 @@ static_assert(sizeof(simulation_body) == 92U && alignof(simulation_body) == 4U &
 
 #ifdef __METAL_VERSION__
 
-struct Grid {
-    int3 cells;
-    float3 origin;
-    float3 spacing;
-    bool3 open_below;
-    bool3 open_above;
-    bool3 joined;
-
-    template <typename Texture>
-    static auto extent(const Texture field) -> uint3 {
-        return {field.get_width(), field.get_height(), field.get_depth()};
-    }
-
-    template <typename Texture>
-    static auto of(const simulation_domain domain, const Texture field) -> Grid {
-        return of(domain, int3(extent(field)));
-    }
-
-    static auto of(const simulation_domain domain, const int3 count) -> Grid {
-        const uint3 below(domain.lower[0], domain.lower[1], domain.lower[2]);
-        const uint3 above(domain.upper[0], domain.upper[1], domain.upper[2]);
-        const bool3 deep = count > 1;
-        const auto kept = [&](const uint3 sides, const simulation_side side) { return deep & (sides == uint(side)); };
-        return {
-            count,
-            float3(domain.origin),
-            float3(domain.size) / float3(count),
-            kept(below, simulation_side_open),
-            kept(above, simulation_side_open),
-            kept(below, simulation_side_periodic) & kept(above, simulation_side_periodic)
-        };
-    }
-
-    auto narrowest() const -> float {
-        const float3 along = metal::select(float3(INFINITY), spacing, cells > 1);
-        return metal::any(cells > 1) ? metal::min3(along.x, along.y, along.z) : metal::min3(spacing.x, spacing.y, spacing.z);
-    }
-
-    auto steepness() const -> float3 { return metal::select(float3(0.0F), 1.0F / (spacing * spacing), cells > 1); }
-
-    auto diffusing(const float rate, const float interval) const -> float { return metal::min(rate, 0.5F / (interval * metal::dot(steepness(), 1.0F))); }
-
-    auto holds(const int3 cell) const -> bool { return metal::all(cell >= 0 && cell < cells); }
-
-    auto wrapped(const int3 cell) const -> int3 { return metal::select(cell, cell - cells * int3(metal::floor((float3(cell) + 0.5F) / float3(cells))), joined); }
-
-    auto around(const int3 cell) const -> int3 { return metal::select(cell, cell + metal::select(int3(0), cells, cell < 0) - metal::select(int3(0), cells, cell >= cells), joined); }
-
-    template <typename Value, typename Read>
-    auto beside(const int3 cell, const int3 step, const Value otherwise, const Read read) const -> Value {
-        const int3 next = around(cell + step);
-        return holds(next) ? read(next) : otherwise;
-    }
-
-    auto point(const float3 place) const -> float3 { return metal::fma(place, spacing, origin); }
-
-    auto place(const float3 point) const -> float3 { return (point - origin) / spacing; }
-
-    auto center(const int3 cell) const -> float3 { return point(float3(cell) + 0.5F); }
-
-    auto coordinate(const float3 place) const -> float3 {
-        const float3 size = float3(cells);
-        return metal::select(metal::clamp(place, 0.5F, size - 0.5F), place, joined) / size;
-    }
-
-    auto fallen(const float3 place) const -> float {
-        const float3 near = metal::saturate(2.0F * metal::min(metal::select(float3(1.0F), place, open_below), metal::select(float3(1.0F), float3(cells) - place, open_above)));
-        return near.x * near.y * near.z;
-    }
-
-    auto enclosed(const float3 place) const -> float {
-        const float3 beyond = metal::max(metal::select(float3(0.0F), -place, open_below), metal::select(float3(0.0F), place - float3(cells), open_above));
-        return metal::saturate(1.0F - metal::max3(beyond.x, beyond.y, beyond.z));
-    }
-};
-
-struct Blocks {
-    uint3 ratio;
-    uint3 span;
-
-    template <typename Fine, typename Coarse>
-    static auto between(const Fine fine, const Coarse coarse) -> Blocks {
-        const uint3 ratio = Grid::extent(fine) / Grid::extent(coarse);
-        return {ratio, ratio};
-    }
-
-    auto face(const uint axis) const -> Blocks { return {ratio, metal::select(span, uint3(1U), uint3(0U, 1U, 2U) == axis)}; }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CELLS]
 
-static inline auto cell_of(const uint order, const uint3 size) -> uint3 { return {order % size.x, order / size.x % size.y, order / (size.x * size.y)}; }
+static inline auto grid_over(const simulation_domain domain, const int3 count) -> Grid {
+    const uint3 below(domain.lower[0], domain.lower[1], domain.lower[2]);
+    const uint3 above(domain.upper[0], domain.upper[1], domain.upper[2]);
+    const bool3 deep = count > 1;
+    const auto kept = [&](const uint3 sides, const simulation_side side) { return deep & (sides == uint(side)); };
+    return {
+        count,
+        float3(domain.origin),
+        float3(domain.size) / float3(count),
+        kept(below, simulation_side_open),
+        kept(above, simulation_side_open),
+        kept(below, simulation_side_periodic) & kept(above, simulation_side_periodic)
+    };
+}
 
-template <uint Most, typename Read>
-static inline auto block_mean(const Blocks blocks, const uint3 block, const Read read) {
-    const uint3 taps = metal::min(blocks.span, Most);
-    const Steps<Most * Most * Most> steps(taps.x * taps.y * taps.z);
-    return fold(steps, decltype(read(block))(0.0F), [&](const uint at, const auto held) { return held + read(block * blocks.ratio + cell_of(at, taps) * blocks.span / taps); }) / float(steps.count);
+template <typename Texture>
+static inline auto grid_over(const simulation_domain domain, const Texture field) -> Grid {
+    return grid_over(domain, int3(Grid::extent(field)));
 }
 
 static inline auto dithered(const float4 value, const uint4 place, const uint turn) -> float4 {
@@ -191,30 +109,6 @@ static inline auto pictured(const metal::texture3d<float> picture, const Grid gr
         return picture.sample(grid_linear, metal::select(metal::clamp(share, margin, 1.0F - margin), share, grid.joined));
     };
     return metal::is_null_texture(picture) ? otherwise : read();
-}
-
-// --- [DERIVATIVES]
-
-static inline auto axis_unit(const uint axis) -> int3 { return int3(axis == 0U, axis == 1U, axis == 2U); }
-
-static inline auto side_step(const uint side) -> int3 { return ((side & 1U) != 0U ? 1 : -1) * axis_unit(side >> 1U); }
-
-template <typename Value>
-[[gnu::always_inline]] static inline auto along_axes(const Value value) -> metal::vec<decltype(value(0U)), 3> {
-    return {value(0U), value(1U), value(2U)};
-}
-
-template <typename Read>
-static inline auto volume_slope(const float3 spacing, const Read read) -> float3 {
-    return along_axes([&](const uint axis) { return read(axis_unit(axis)) - read(-axis_unit(axis)); }) / (2.0F * spacing);
-}
-
-template <typename Read>
-static inline auto laplacian(const Grid grid, const Read read) {
-    const auto center = read(int3(0));
-    const float3 steepness = grid.steepness();
-    const auto along = [&](const uint axis) { return steepness[axis] * (read(axis_unit(axis)) + read(-axis_unit(axis)) - 2.0F * center); };
-    return along(0U) + along(1U) + along(2U);
 }
 
 // --- [SHAPES]

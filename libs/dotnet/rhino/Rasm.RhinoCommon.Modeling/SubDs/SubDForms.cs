@@ -163,7 +163,7 @@ public closed record SubDLoft : ISingleOperation<Seq<SurfaceSection>, SubD> {
                 from path in rail.Path.Nurbs
                 from laid in SurfaceSection.Repeated(conditions, rail, sections)
                 from profiles in Lowered(sections is [ValueTuple<Curve, Plane, Spacing, LawPlacement>]
-                    ? laid.Map(static section => section is ValueTuple<Curve, CurveAddress>(var shape, _) ? new SurfaceSection(shape) : section)
+                    ? laid.Map(static section => section is ValueTuple<Curve, GeometryAddress>(var shape, _) ? new SurfaceSection(shape) : section)
                     : sections)
                 from made in Calls.Of(() => SubD.CreateFromSweep(path, profiles, Closed, Corners, frame.Frame is SweepFrame.Roadlike, frame.Up))
                 select made,

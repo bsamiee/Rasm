@@ -47,11 +47,11 @@ internal sealed record DesignChange(string Section, string Name, Differences<Mat
     private static Seq<DesignChange> Listed(MaterialDesign mine, MaterialDesign theirs, string section, Differences<MaterialDesign> part) {
         Seq<(Difference<MaterialDesign> Row, Option<Unicolour> Color)> rows = part.Rows.Map(row => (Row: row, Color: Colored(theirs, row))).Strict();
         Seq<(Difference<MaterialDesign> Row, Option<Unicolour> Color)> colors = rows.Filter(static row => row.Color.IsSome).Strict();
-        return Together(colors, "colors") + (colors.Count < rows.Count ? Together(rows, "settings") : [])
+        return Together(colors, "All {count, number} colors") + (colors.Count < rows.Count ? Together(rows, "All {count, number} settings") : [])
             + rows.Map(row => new DesignChange(section, Named(row.Row), part with { Rows = [row.Row] }) { Color = row.Color });
 
-        Seq<DesignChange> Together(Seq<(Difference<MaterialDesign> Row, Option<Unicolour> Color)> held, string kind)
-            => held.Count > 1 ? [new DesignChange(section, string.Create(LocalText.Culture, $"All {held.Count} {kind}"), part with { Rows = held.Map(static row => row.Row).Strict() }) {
+        Seq<DesignChange> Together(Seq<(Difference<MaterialDesign> Row, Option<Unicolour> Color)> held, string all)
+            => held.Count > 1 ? [new DesignChange(section, LocalText.Write(all, ("count", held.Count)), part with { Rows = held.Map(static row => row.Row).Strict() }) {
                 Color = held.ForAll(static row => row.Color.IsSome) ? held[0].Color : None,
             }] : [];
 

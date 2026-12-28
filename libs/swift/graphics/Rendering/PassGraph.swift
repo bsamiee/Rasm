@@ -136,6 +136,8 @@ public struct PassGraph: ~Copyable, ~Sendable {
 
     public var historyRevision: UInt64 { history.revision }
 
+    package func shared<Value: Sendable>(_ make: () throws(RenderingError) -> Value) throws(RenderingError) -> Value { try history.value(make) }
+
     public mutating func onSubmission(of object: AnyObject, _ run: @escaping @Sendable () -> Void) { submittedHistory[ObjectIdentifier(object)] = run }
 
     public func isPrepared(_ object: AnyObject) -> Bool { submittedHistory[ObjectIdentifier(object)] != nil }
@@ -193,43 +195,19 @@ public struct PassGraph: ~Copyable, ~Sendable {
         return try run(commandBuffer.makeMachineLearningCommandEncoder(), or: .machineLearningEncoder, label: label, accesses: accesses, MachineLearningPassScope.init, body)
     }
 
-    mutating func metalFXPass<Effect: AnyObject & Sendable>(
-        _ effect: Effect, fence binding: ReferenceWritableKeyPath<Effect, (any MTLFence)?>, encode: (any MTL4CommandBuffer) -> Void, usages: [PassResourceUsage?]
-    ) throws(RenderingError) {
-        let usages = usages.compactMap(\.self)
-        try PassResourceUsage.validateTextureBindings(usages)
+    public mutating func frameworkPass<Value>(usages: [PassResourceUsage], _ encode: (any MTL4CommandBuffer, any MTLFence) throws(RenderingError) -> Value) throws(RenderingError) -> Value {
         let barriers = tracker.barriers(for: try admit(usages, stages: .dispatch))
-        let supplied = effect[keyPath: binding]
-        switch barriers.isEmpty && supplied == nil {
-        case true: ()
-        case false:
-            try synchronize { [fence] encoder in
-                barriers.encode(in: encoder, at: .queue, fence: fence, bridge: .dispatch)
-                supplied.map { encoder.waitForFence($0, beforeEncoderStages: .dispatch) }
-                encoder.updateFence(fence, afterEncoderStages: .dispatch)
-            }
-        }
-        effect[keyPath: binding] = fence
-        encode(commandBuffer)
-        effect[keyPath: binding] = supplied
-        try supplied.map { supplied throws(RenderingError) in
-            residency.retain(object: supplied)
-            try synchronize { [fence] encoder in
-                encoder.waitForFence(fence, beforeEncoderStages: .dispatch)
-                encoder.updateFence(supplied, afterEncoderStages: .dispatch)
-            }
-        }
-        residency.retain(object: effect)
-        tracker.record(BarrierTracker.Accesses(usages.map { usage in usage.staged(in: .framework) }))
-    }
-
-    private func synchronize(_ encode: (any MTL4ComputeCommandEncoder) -> Void) throws(RenderingError) {
-        switch commandBuffer.makeComputeCommandEncoder() {
-        case let encoder?:
-            encode(encoder)
+        switch (barriers.isEmpty, barriers.isEmpty ? nil : commandBuffer.makeComputeCommandEncoder()) {
+        case (true, _): ()
+        case (false, let encoder?):
+            barriers.encode(in: encoder, at: .queue, fence: fence, bridge: .dispatch)
+            encoder.updateFence(fence, afterEncoderStages: .dispatch)
             encoder.endEncoding()
-        case nil: throw .unavailable(.computeEncoder)
+        case (false, nil): throw .unavailable(.computeEncoder)
         }
+        let value = try encode(commandBuffer, fence)
+        tracker.record(BarrierTracker.Accesses(usages.map { usage in usage.staged(in: .framework) }))
+        return value
     }
 
     private mutating func admit(_ usages: [PassResourceUsage], stages: MTLStages) throws(RenderingError) -> BarrierTracker.Accesses {

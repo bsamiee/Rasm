@@ -62,6 +62,7 @@ def _estimated(record: StagedEffect, plane: NDArray[numpy.float32], scene: bpy.t
     """The picture an effect averages from random points, and its largest standard error."""
     found = _prepared(record, plane, scene)
     assert isinstance(found, Estimate)
+    assert isinstance(found.value, OpenImageIO.ImageBuf)
     return numpy.asarray(found.value.get_pixels(OpenImageIO.FLOAT)), float(found.standard_error.max())
 
 
@@ -140,7 +141,7 @@ def test_a_tone_line_lies_where_the_picture_changes_over_paper_that_shows_its_sh
     assert lined[8] > 0.75
     assert lined[14] > lined[1] + 0.15
 
-    outer, creased = (replace(line, measure=WidthMeasure.PIXELS, pixel_width=2.0) for line in (base.outer, base.inner))
+    outer, creased = replace(base.outer, measure=WidthMeasure.PIXELS, pixel_width=2.0), replace(base.inner, measure=WidthMeasure.PIXELS, pixel_width=2.0)
     surfaces = Outline(source=IdSource.NONE, outer=outer, inner=creased, paper=paper)
     assert_pixels_close(shown(even, surfaces)[..., :3], _even(16, 0.02, 0.08, 0.22)[..., :3], atol=3e-3, label="no surface")
 

@@ -21,7 +21,7 @@ public sealed record StyleSpec {
     private static readonly HashMap<EqStringOrdinalIgnoreCase, string, Func<RhinoDoc, FilePath, IO<StyleSpec>>> s_readers
         = HashMap<EqStringOrdinalIgnoreCase, string, Func<RhinoDoc, FilePath, IO<StyleSpec>>>(
         (ModelFormat.Extension.To(), static (doc, path) => Scopes.Captured(
-            Archives.Use(path, read => IO.lift(() => Materialize(doc, read.Model)), Some((
+            Archives.Use(path, model => IO.lift(() => Materialize(doc, model)), Some((
                 Tables: File3dm.TableTypeFilter.SectionStyle | File3dm.TableTypeFilter.Hatchpattern | File3dm.TableTypeFilter.Linetype | File3dm.TableTypeFilter.Dimstyle,
                 Objects: File3dm.ObjectTypeFilter.None))),
             static bundle => bundle.Owned)

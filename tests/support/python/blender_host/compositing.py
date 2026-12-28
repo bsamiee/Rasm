@@ -79,7 +79,7 @@ class EffectPreview(msgspec.Struct, frozen=True):
         self, plane: NDArray[numpy.float32], /, *records: CompositorRecord, viewpoint: CameraPose | bpy.types.Object = CameraPose.TOP, hidden: Mapping[Identifier, Value] = MappingProxyType({})
     ) -> NDArray[numpy.float32]:
         """Pass a plane through effects in the order given, which the scene has for as long. `hidden` enters inputs of the last one that no record shows."""
-        scene, effects = self.sampler.scene, self.offering(*dict.fromkeys(map(type, records)))
+        scene, effects = self.sampler.scene, self.offering(*dict.fromkeys(type(record) for record in records))
         scene.render.resolution_y, scene.render.resolution_x = plane.shape[:2]
         with ExitStack() as scope:
             *_, last = [settled(effects.place(Entry(record), scope=scope)) for record in records]

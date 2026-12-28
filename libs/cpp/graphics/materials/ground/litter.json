@@ -2,15 +2,22 @@
     "material_fallen_leaf": {
         "oak": {
             "leaf": "oak",
-            "heap": { "share": 1.2, "least": 0.4, "depth": 0.03, "draping": 0.1, "blades": 1, "disorder": 3.1416, "seed": 1 },
+            "heap": { "share": 1.2, "least": 0.42, "depth": 0.03, "draping": 0.1, "blades": 1, "disorder": 3.1416, "seed": 1 },
             "curl": 1.5,
             "lift": 0.3,
             "turned": 0.5,
             "porosity": 0.7,
             "variety": 0.4,
-            "source": "studies/evidence/masonry/ground.md [07]: English oak, blade 50 to 200 mm. Rots at the rate of American beech, 0.43 a year, a fifth of its mass leaching out first"
+            "source": "studies/evidence/masonry/ground.md [07]: English oak, blade 50 to 200 mm, drawn to 120. Rots at the rate of American beech, 0.43 a year, a fifth of its mass leaching out first"
         },
-        "beech": { "base": "oak", "leaf": "beech", "heap": { "share": 4.5, "least": 0.5, "depth": 0.036, "seed": 2 }, "curl": 1.0, "lift": 0.22, "source": "studies/evidence/masonry/ground.md [07]: at most 6.8 layers from the 236 g/m2 a beech wood drops in a year, litter 22 to 56 mm deep, decay 0.43 a year" },
+        "beech": {
+            "base": "oak",
+            "leaf": "beech",
+            "heap": { "share": 4.5, "least": 0.5, "depth": 0.036, "seed": 2 },
+            "curl": 1.0,
+            "lift": 0.22,
+            "source": "studies/evidence/masonry/ground.md [07]: at most 6.7 layers from the 235 g/m2 that fall in a beech wood in a year (Phillipson and others 1975), if all of it were leaf of 287 cm2 a gram, litter 22 to 56 mm deep, decay 0.43 a year"
+        },
         "maple": {
             "leaf": "maple",
             "heap": { "share": 2.2, "least": 0.77, "depth": 0.02, "draping": 0.12, "blades": 1, "disorder": 3.1416, "seed": 3 },
@@ -27,7 +34,7 @@
         "meadow_grass": {
             "base": "ryegrass",
             "leaf": { "form": { "length": 0.15, "bow": 0.03 } },
-            "heap": { "share": 3.0, "depth": 0.03, "seed": 41 },
+            "heap": { "share": 3.0, "least": 0.47, "depth": 0.03, "seed": 41 },
             "source": "Barnard 2009, Coventry University, 3.3.1: 600 readings under a 30 cm disc beside a public path in summer, 7 to 15 cm high where nobody walks. The share is a choice"
         },
         "plantain": {
@@ -64,7 +71,7 @@
             "leaf": "poplar",
             "heap": { "share": 0.3, "least": 0.59, "depth": 0.008, "clustering": { "reach": [0.35, 0.35, 0.0], "contrast": 1.3 }, "seed": 8 },
             "turned": 0.6,
-            "source": "studies/evidence/masonry/ground.md [07]: white poplar, blades of 50 to 85 mm. 60.2% of 1,000 fallen boxwood leaves lay with the lower face up, as their cupped shape turns them over, taken here for another cupped leaf. How many lie there and how they gather are designed"
+            "source": "studies/evidence/masonry/ground.md [07]: white poplar, blades of 50 to 85 mm. More than 60% of boxwood leaves dropped from 15 to 66 cm landed with the lower face up, as their cupped shape turns them over (Plant Health Progress 21:232), taken here for another cupped leaf. How many lie there and how they gather are designed"
         },
         "ivy_cover": {
             "leaf": { "base": "ivy", "form": { "length": 0.076, "width": 0.058, "stalk": 0.045 }, "veins": { "spacing": 0.0165 } },
@@ -74,7 +81,7 @@
             "turned": 0.0,
             "porosity": 0.2,
             "variety": 0.3,
-            "source": "studies/evidence/masonry/ground.md [07]: English ivy with 3.0 m2 of leaf to a square meter of wall, 2.8 to 4.3 over a year, blades of 39 to 76 mm and stalks of 20 to 100. Under 10 cm deep, the thinnest of five covers in Sternberg, Viles and Cathersides 2010, Table 1. How far a tip strays from plumb and lifts is designed"
+            "source": "studies/evidence/masonry/ground.md [07]: English ivy with 2.8 to 4.3 m2 of leaf to a square meter of wall over a year (Atmosphere 17:342), 3.0 here, blades of 39 to 76 mm and stalks of 20 to 100. Under 10 cm deep, the thinnest of five covers in Sternberg, Viles and Cathersides 2010, Table 1. How far a tip strays from plumb and lifts is designed"
         },
         "old_ivy_cover": { "base": "ivy_cover", "heap": { "share": 4.5, "depth": 0.05, "standoff": 0.4, "disorder": 0.7, "seed": 44 }, "lift": 0.4, "source": "Sternberg, Viles and Cathersides 2010, Table 1: ivy on five old walls under 10, 20, 24, 45 and 95 cm deep. This is the fourth. Its share is a choice" }
     },
@@ -110,7 +117,7 @@
             "tilt": 0.04,
             "source": "studies/evidence/masonry/ground.md [07]: Eastern white pine, five needles of 60 to 100 by 0.7 to 1 mm in one sheath"
         },
-        "twig": { "length": 0.25, "width": 0.028, "widest": 0.3, "slimness": 0.12, "bow": 0.1, "thickness": 0.006, "fullness": 2.0, "tilt": 0.03, "source": "studies/evidence/masonry/ground.md [07]: twigs to 6 mm, counted by the diameter where they cross a line" },
+        "twig": { "length": 0.25, "width": 0.024, "widest": 0.3, "slimness": 0.12, "bow": 0.1, "thickness": 0.006, "fullness": 2.0, "tilt": 0.03, "source": "studies/evidence/masonry/ground.md [07]: twigs to 6 mm, counted by the diameter where they cross a line" },
         "straw": { "length": 0.09, "width": 0.038, "widest": 0.5, "slimness": 0.03, "bow": 0.08, "thickness": 0.0022, "fullness": 2.6, "tilt": 0.06, "source": "Assumed: a flattened stem of oat straw, cut by a baler" },
         "chip": { "length": 0.02, "width": 0.5, "widest": 0.5, "slimness": 0.06, "thickness": 0.0035, "fullness": 10.0, "tilt": 0.35, "raggedness": 0.1, "source": "studies/evidence/masonry/ground.md [07]: landscape mulch, pieces of 4 to 20 mm" },
         "bark_scrap": { "length": 0.02, "width": 0.62, "widest": 0.45, "slimness": 0.22, "thickness": 0.004, "fullness": 5.0, "tilt": 0.3, "raggedness": 0.2, "source": "studies/evidence/masonry/ground.md [07]: landscape mulch, pieces of 4 to 20 mm" },
@@ -123,21 +130,21 @@
             "fullness": 6.0,
             "tilt": 0.5,
             "raggedness": 0.1,
-            "source": "FHWA-RD-95-202, Table of rock salt gradings: all of the fine grade passes 6.3 mm, 30 to 80 percent 2.36 mm and up to 20 percent 0.3 mm. Its shape is an estimate"
+            "source": "Estimated: a fine grade that all passes 6.3 mm, 30 to 80 percent 2.36 mm and up to 20 percent 0.3 mm, by an extract of FHWA-RD-95-202 whose table was not opened. Its shape is an estimate too"
         },
         "grit_grain": { "base": "salt_grain", "length": 0.005, "thickness": 0.0026, "slimness": 0.3, "raggedness": 0.16, "source": "Assumed: crushed stone of 2 to 5 mm, as footways are sanded with" },
         "gravel_stone": {
             "length": 0.025,
-            "width": 0.74,
+            "width": 0.72,
             "widest": 0.45,
             "slimness": 0.4,
-            "thickness": 0.008,
+            "thickness": 0.0074,
             "fullness": 4.0,
             "tilt": 0.3,
             "raggedness": 0.12,
             "source": "studies/evidence/masonry/ground.md [03]: wheels throw stones above 20 mm. Crushed stones of 22 mm are 0.41 as thick as broad and 0.72 as broad as long"
         },
-        "moss_leaf": { "length": 0.0055, "width": 0.2, "widest": 0.3, "slimness": 0.6, "bow": 0.2, "thickness": 0.0001, "fullness": 2.0, "tilt": 0.7, "source": "studies/evidence/masonry/ground.md [07]: leaves of Polytrichum of 6 to 12 mm" },
+        "moss_leaf": { "length": 0.012, "width": 0.1, "widest": 0.3, "slimness": 0.6, "bow": 0.2, "thickness": 0.0001, "fullness": 2.0, "tilt": 0.7, "source": "studies/evidence/masonry/ground.md [07]: leaves of Polytrichum of 6 to 12 mm. Their breadth is a choice" },
         "lichen_branch": { "length": 0.011, "width": 0.09, "widest": 0.3, "slimness": 0.25, "bow": 0.9, "thickness": 0.0009, "fullness": 2.0, "tilt": 0.8, "source": "Assumed: a tip of reindeer lichen, by eye" }
     },
     "material_debris": {
@@ -152,7 +159,7 @@
             ],
             "grain": 12.0,
             "variety": 0.25,
-            "source": "studies/evidence/masonry/ground.md [07]: dry ponderosa and Coulter needles, short-needle litter 18 mm deep"
+            "source": "studies/evidence/masonry/ground.md [07]: dry ponderosa and Coulter needles, short-needle litter 18 mm deep. The color after four years is an estimate"
         },
         "white_pine_needle": {
             "base": "scots_pine_needle",
@@ -162,7 +169,7 @@
                 [0, [0.259, 0.136, 0.076]],
                 [4, [0.09, 0.055, 0.034]]
             ],
-            "source": "studies/evidence/masonry/ground.md [07]: dry sugar pine needles"
+            "source": "studies/evidence/masonry/ground.md [07]: dry sugar pine needles. The color after four years is an estimate"
         },
         "oak_twig": {
             "piece": "twig",
@@ -225,18 +232,18 @@
         "rock_salt": {
             "piece": "salt_grain",
             "matrix": { "body": { "color": [0.42, 0.29, 0.2], "roughness": 0.35, "ior": 1.544 }, "relief": 8e-5, "pitch": 0.0012, "hurst": 0.7, "mottle": 0.35, "patch": 0.002, "mottle_hurst": 0.6 },
-            "heap": { "share": 0.0084, "least": 0.16, "depth": 0.001, "draping": 1.0, "blades": 1, "disorder": 3.1416, "seed": 51 },
+            "heap": { "share": 0.0068, "least": 0.16, "depth": 0.001, "draping": 1.0, "blades": 1, "disorder": 3.1416, "seed": 51 },
             "grain": 1.0,
             "variety": 0.35,
-            "source": "National Salt Spreading Research Group: 10 to 20 g to a square meter before frost and up to 40 before heavy snow. 40 g of grains 3.3 mm in the middle cover 0.84 percent. Its brown marl is a color by eye"
+            "source": "National Salt Spreading Research Group, best practice guidance: 10 to 20 g to a square meter before frost and up to 40 before heavy snow. 40 g of these grains cover 0.68 percent. Its brown marl is a color by eye"
         },
         "crushed_grit": {
             "piece": "grit_grain",
             "matrix": { "body": { "color": [0.27, 0.25, 0.225], "roughness": 0.85, "ior": 1.55, "hardness": 0.6 }, "relief": 0.0001, "pitch": 0.0015, "hurst": 0.7, "mottle": 0.25, "patch": 0.003, "mottle_hurst": 0.6 },
-            "heap": { "share": 0.04, "least": 0.4, "depth": 0.001, "draping": 1.0, "blades": 1, "disorder": 3.1416, "clustering": { "reach": [0.4, 0.4, 0.0], "contrast": 0.8 }, "seed": 52 },
+            "heap": { "share": 0.044, "least": 0.4, "depth": 0.001, "draping": 1.0, "blades": 1, "disorder": 3.1416, "clustering": { "reach": [0.4, 0.4, 0.0], "contrast": 0.8 }, "seed": 52 },
             "grain": 1.0,
             "variety": 0.4,
-            "source": "Assumed: 200 g to a square meter left by several spreadings, which cover 4 percent in grains 2.8 mm in the middle"
+            "source": "Assumed: 200 g to a square meter left by several spreadings, which cover 4.4 percent in grains of 2 to 5 mm"
         },
         "stray_stone": {
             "piece": "gravel_stone",
@@ -252,7 +259,7 @@
             "heap": { "share": 4.0, "least": 0.5, "depth": 0.004, "draping": 0.6, "blades": 11, "disorder": 3.1416, "clustering": { "reach": [0.05, 0.05, 0.0], "contrast": 0.7 }, "seed": 17 },
             "grain": 4.0,
             "variety": 0.25,
-            "source": "studies/evidence/masonry/ground.md [07]: leaves of Hypnum 1 to 2.1 mm, of Polytrichum 6 to 12 mm"
+            "source": "studies/evidence/masonry/ground.md [07]: leaves of Polytrichum 6 to 12 mm. How close they stand is a choice"
         },
         "reindeer_lichen": {
             "piece": "lichen_branch",

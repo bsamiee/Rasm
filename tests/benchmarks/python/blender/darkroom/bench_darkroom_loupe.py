@@ -4,7 +4,6 @@ from contextlib import ExitStack
 from itertools import cycle
 
 import bpy
-from expression import Some
 import numpy
 from numpy.typing import NDArray
 import pytest
@@ -66,14 +65,14 @@ def test_image_loupe_moved(benchmark: BenchmarkFixture, addon: Addon, extension:
 
             def prepare() -> tuple[tuple[object, ...], dict[str, object]]:
                 framebuffer.clear(color=(0.0, 0.0, 0.0, 0.0))
-                return (Some(next(pointers)),), {}
+                return (next(pointers),), {}
 
             def submitted(_pointer: object, /) -> None:
                 framebuffer.read_color(0, 0, 1, 1, 4, 0, "UBYTE")
 
             def sample(point: tuple[int, int]) -> NDArray[numpy.float32]:
                 framebuffer.clear(color=(0.0, 0.0, 0.0, 0.0))
-                draw(Some(point))
+                draw(point)
                 return settled(read_pixels(Rect(x=point[0] - 1, y=point[1] - 1, width=3.0, height=3.0)))
 
             benchmark.pedantic(draw, setup=prepare, teardown=submitted, rounds=120, warmup_rounds=4)

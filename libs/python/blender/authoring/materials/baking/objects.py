@@ -91,7 +91,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         own, active = tuple(slot.material for slot in item.material_slots), item.active_material_index or 0
 
         def wanted(slot: int, material: bpy.types.Material, /) -> bool:
-            return slots is None or (slots(material) if callable(slots) else slot in slots)
+            return slots is None or (slot in slots if isinstance(slots, Collection) else slots(material))
 
         filled = own if any(own) else rendered_materials(context, item).default_value(())
         ranked = sorted(((slot, held) for slot, held in enumerate(filled) if held is not None), key=lambda row: (not wanted(*row), MaterialDesign.held(row[1]) is None, row[0] != active, row[0]))

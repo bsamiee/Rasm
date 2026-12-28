@@ -184,7 +184,8 @@ auto graphics::vector::measure(std::span<const vector_curve> curves, std::span<c
             spans[at - origin] = {.distance = static_cast<float>(whole.distance), .whole = 0.0F, .contour = index, .previous = whole.last, .next = vector_none};
             whole = {.distance = whole.distance + length(curves[at], space), .first = drawn && whole.first == vector_none ? at : whole.first, .last = drawn ? at : whole.last};
         });
-        std::ranges::for_each(own | std::views::reverse, [&, next = closed ? whole.first : std::uint32_t{vector_none}](std::uint32_t at) mutable {
+        auto next = closed ? whole.first : std::uint32_t{vector_none};
+        std::ranges::for_each(own | std::views::reverse, [&](std::uint32_t at) {
             auto& span = spans[at - origin];
             span.whole = static_cast<float>(whole.distance);
             span.previous = closed && span.previous == vector_none ? whole.last : span.previous;

@@ -142,7 +142,7 @@ struct Environment {
     explicit Environment(const material_environment& stated);
 
     std::vector<material_supply> supplies;
-    std::optional<Relief_relaxation> relaxation;
+    std::optional<std::uint32_t> cycles;
     std::optional<Relief_sky_view> exposure;
     std::optional<Relief_erosion> weathering;
     std::optional<material_wash> wash;
@@ -150,6 +150,7 @@ struct Environment {
     std::optional<material_outline> outline;
     float finest;
     id<MTLTexture> _Nullable raised{};
+    bool borrows MEANING("Looks at a surface for a bake or a sampler, which has the heights found from normals and hands them over in raised"){};
     id<MTLBuffer> _Nullable outlines{};
     id<MTLBuffer> _Nullable units{};
 
@@ -157,7 +158,7 @@ struct Environment {
 
     auto finishes(material_property property) const -> bool;
 
-    auto normals() const -> id<MTLTexture> _Nullable { return raised == nil && supplied(material_property_height) == nil ? supplied(material_property_geometry_normal) : nil; }
+    auto normals() const -> id<MTLTexture> _Nullable { return !borrows && supplied(material_property_height) == nil ? supplied(material_property_geometry_normal) : nil; }
 
     auto maps() const -> std::vector<id<MTLTexture>>;
 

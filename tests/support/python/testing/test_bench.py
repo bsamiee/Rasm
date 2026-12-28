@@ -89,6 +89,7 @@ def test_child_pass_shows_the_last_lines_of_a_program_that_failed() -> None:
 @_POSIX
 def test_child_pass_that_is_interrupted_ends_the_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The program holds one end of a pipe, whose other end reads to its end once the program is gone."""
+    assert sys.platform != "win32"
     pipe, ends = tmp_path / "pipe", list[BufferedReader]()
     os.mkfifo(pipe)
 

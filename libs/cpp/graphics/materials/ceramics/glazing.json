@@ -139,8 +139,8 @@
         "maiolica_tile": { "base": "terracotta_tile", "clays": [{ "name": "maiolica", "body": { "base": "clay_porcelain", "matrix": { "body": { "color": [0.68, 0.585, 0.44] }, "porosity": 0.25 } } }], "units": { "size": [0.1505, 0.1505], "joint": [0.0015, 0.0015] } },
         "arista_tile": {
             "base": "terracotta_tile",
-            "source": "Two Spanish floor tiles of the 1500s, public domain, Metropolitan Museum of Art 94.4.443 and 94.4.444, https://images.metmuseum.org/CRDImages/es/original/SFES2588D.jpg: 76 mm wide, the color of their bare clay",
-            "clays": { "red": { "body": { "matrix": { "body": { "color": [0.32, 0.112, 0.067] } } } } },
+            "source": "Spanish floor tiles of the 1500s, public domain, Metropolitan Museum of Art 94.4.443, https://images.metmuseum.org/CRDImages/es/original/SFES2588D.jpg: each 76 mm square, and the color of their bare clay, fired",
+            "clays": [{ "name": "terracotta", "body": { "base": "clay_terracotta", "matrix": { "body": { "color": [0.32, 0.112, 0.067] } } } }],
             "units": { "size": [0.076, 0.076] }
         },
         "talavera_tile": { "base": "maiolica_tile", "clays": { "maiolica": { "body": { "matrix": { "body": { "color": [0.41, 0.335, 0.25] } } } } }, "units": { "size": [0.17, 0.17], "joint": [0.0065, 0.0065], "edge": { "width": 0.002, "depth": 0.001, "corner": 0.006 } } },
@@ -189,7 +189,7 @@
             "clays": [{ "name": "maiolica" }, "white_slip", "bole"],
             "figures": [
                 { "base": "slip", "name": "coat" },
-                { "base": "slip", "name": "red", "motif": "star_heart", "clay": "bole", "rise": 0.00022, "draft": 0.0008 }
+                { "base": "slip", "name": "red", "motif": "red_petals", "clay": "bole", "rise": 0.00022, "draft": 0.0008 }
             ]
         }
     },
@@ -310,6 +310,30 @@
         "eight_pointed_star": { "shape": { "field": { "stage": "field_shape", "figures": [{ "base": "star", "shape": { "first": [0.0585, 0.0585, 8.0, 0.235] } }] }, "extent": [0.15, 0.15] }, "wander": 0.0002, "reach": 0.02, "hurst": 0.9, "seed": 76 },
         "star_corners": { "base": "eight_pointed_star", "shape": { "field": { "figures": [{ "base": "star", "shape": { "frame": { "rows": { "[2]": [-0.075, -0.075] } }, "first": [0.0315, 0.0315, 8.0, 0.235] } }] } }, "symmetry": { "turns": 4, "mirrored": 1, "axis": 0.7853982 }, "seed": 77 },
         "star_heart": { "base": "eight_pointed_star", "shape": { "field": { "figures": [{ "base": "star", "shape": { "frame": { "rows": { "[0]": [0.92388, -0.382683], "[1]": [0.382683, 0.92388] } }, "first": [0.0255, 0.0255, 8.0, 0.235] } }] } }, "seed": 78 },
+        "reserved_star": {
+            "base": "eight_pointed_star",
+            "source": "The star with a round ground left white in its middle for a flower. Its size is a choice",
+            "shape": { "field": { "figures": [{ "base": "star", "shape": { "first": [0.0585, 0.0585, 8.0, 0.235] } }, { "base": "petal", "shape": { "first": [0.0, 0.0, 0.0, 0.0], "second": [0.0285, 0.0285, 0.0, 0.0] } }, { "shape": { "operation": "difference" } }], "depth": 2 } }
+        },
+        "red_petals": {
+            "base": "eight_pointed_star",
+            "source": "Petals parted by about a millimeter of bare slip that closes toward the heart of the flower, as on the carnations of an Iznik tile, Cleveland Museum of Art 1915.651.a, CC0, https://clevelandart.org/art/1915.651.a. Their count and size are choices",
+            "shape": { "field": { "figures": [{ "base": "petal", "shape": { "first": [0.008, 0.0, 0.0185, 0.0], "second": [0.0028, 0.0066, 0.0, 0.0] } }] } },
+            "symmetry": { "turns": 8, "mirrored": 1, "axis": 0.3926991 },
+            "seed": 78
+        },
+        "red_flower": {
+            "base": "red_petals",
+            "source": "The same petals as one figure, so that a line follows the ends of the petals and crosses the slip between them, and none runs in between",
+            "shape": {
+                "field": {
+                    "figures": [
+                        { "base": "petal", "shape": { "first": [0.008, 0.0, 0.0185, 0.0], "second": [0.0028, 0.0066, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.0, 0.0, 0.0, 0.0], "second": [0.0195, 0.0195, 0.0, 0.0] } }
+                    ]
+                }
+            }
+        },
         "medallion": {
             "shape": {
                 "field": {
@@ -353,6 +377,25 @@
                 }
             },
             "seed": 85
+        },
+        "medallion_ring": { "base": "medallion", "source": "A white band 5.6 mm wide, as those that carry the gold on the tile of gold_strips. Where it runs is a choice", "shape": { "field": { "figures": [{ "base": "ring", "shape": { "first": [0.2148, 0.2148, 2.0, 0.97393] } }] } }, "seed": 86 },
+        "gold_strips": {
+            "base": "medallion",
+            "source": "Straight strips of leaf laid end to end, Cleveland Museum of Art 1915.650, CC0, https://clevelandart.org/art/1915.650, read at 0.116 mm a pixel: 1.05, 1.86 and 2.4 mm wide at the 10th, 50th and 90th percentile, most of them 7 to 29 mm long with 0.6 to 0.8 mm between two that both held",
+            "shape": {
+                "field": {
+                    "figures": [
+                        { "base": "band", "shape": { "frame": { "rows": { "[0]": [-0.065519, 0.997851], "[1]": [0.997851, 0.065519], "[2]": [0.0, -0.212] } }, "first": [0.0135, 0.00095, 0.0, 0.0] } },
+                        { "base": "band", "shape": { "frame": { "rows": { "[0]": [-0.167929, 0.985799], "[1]": [0.985799, 0.167929], "[2]": [0.0, -0.212] } }, "first": [0.00761, 0.00095, 0.0, 0.0] } },
+                        { "base": "band", "shape": { "frame": { "rows": { "[0]": [-0.252746, 0.967533], "[1]": [0.967533, 0.252746], "[2]": [0.0, -0.212] } }, "first": [0.01, 0.00095, 0.0, 0.0] } },
+                        { "base": "band", "shape": { "frame": { "rows": { "[0]": [-0.341599, 0.939846], "[1]": [0.939846, 0.341599], "[2]": [0.0, -0.212] } }, "first": [0.00895, 0.00095, 0.0, 0.0] } }
+                    ]
+                }
+            },
+            "wander": 0.00035,
+            "reach": 0.012,
+            "hurst": 0.6,
+            "seed": 87
         },
         "dipped_foot": { "shape": { "field": { "stage": "field_shape", "figures": [{ "base": "band", "shape": { "frame": { "rows": { "[2]": [0.0, -0.0475] } }, "first": [1.0, 0.0275, 0.0, 0.0] } }] }, "extent": [0.15, 0.15] }, "wander": 0.0025, "reach": 0.05, "hurst": 1.0, "shift": 0.003, "seed": 91 },
         "dipped_shoulder": { "base": "dipped_foot", "shape": { "field": { "figures": [{ "base": "band", "shape": { "frame": { "rows": { "[2]": [0.0, 0.0425] } }, "first": [1.0, 0.0325, 0.0, 0.0] } }] } }, "seed": 92 },
@@ -401,9 +444,9 @@
         "yellow_cell": { "base": "cell", "color": { "colorants": [{ "name": "yellow", "pigment": "lead_tin_yellow", "share": 0.03 }] } },
         "molded_cell": {
             "base": "cell",
-            "source": "Glazes parted by a ridge of the body itself, bare and red, 0.4, 0.9 and 1.8 mm wide at the 10th, 50th and 90th percentile on Metropolitan Museum of Art 94.4.443, public domain. Copper and cobalt tint the white 2 to 4 mm past it, by eye. The height of the ridge is an estimate",
+            "source": "Glazes parted by a ridge of the body itself, bare and red, 0.4, 0.9 and 1.8 mm wide at the 10th, 50th and 90th percentile on Metropolitan Museum of Art 94.4.443, public domain. Copper and cobalt tint the white 2 to 4 mm past it, by eye. The height of the ridge is an estimate, and it takes no color of its own",
             "spreading": 0.001,
-            "outline": { "color": { "colorants": [{ "name": "clay", "pigment": { "color": [0.32, 0.112, 0.067], "scattering": 1000000.0 }, "share": 0.5 }] }, "width": 0.0009, "thickness": 0.0008, "swelling": 0.59 }
+            "outline": { "color": { "colorants": [] }, "width": 0.00107, "thickness": 0.0008, "swelling": 0.59 }
         },
         "enamel": {
             "step": "over",
@@ -583,6 +626,8 @@
             "base": "haft_rangi",
             "decorations": [
                 { "base": "cobalt_cell", "name": "ground", "motif": "medallion", "outline": { "width": 0.0 } },
+                { "base": "tin_cell", "name": "band", "motif": "medallion_ring" },
+                { "base": "gold_leaf", "name": "strips", "motif": "gold_strips" },
                 { "base": "gold_leaf", "name": "gilding", "motif": "medallion_petals" },
                 { "base": "gold_leaf", "name": "gilded_heart", "motif": "medallion_heart" }
             ]
@@ -628,10 +673,10 @@
                 }
             ],
             "decorations": [
-                { "base": "under_glaze", "name": "blue", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.024 }] }, "outline": { "width": 0.0007, "swelling": 0.35 } },
-                { "base": "under_glaze", "name": "blue_halo", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.006 }] }, "spreading": 0.0006 },
-                { "base": "under_glaze", "name": "turquoise", "motif": "star_corners", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.12 }] }, "spreading": 0.0011, "outline": { "width": 0.0007, "swelling": 0.35 } },
-                { "base": "under_glaze", "name": "red_line", "motif": "star_heart", "thickness": 0.0, "outline": { "width": 0.0007, "swelling": 0.35 } }
+                { "base": "under_glaze", "name": "blue", "motif": "reserved_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.024 }] }, "outline": { "width": 0.00073, "swelling": 0.35 } },
+                { "base": "under_glaze", "name": "blue_halo", "motif": "reserved_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.006 }] }, "spreading": 0.0006 },
+                { "base": "under_glaze", "name": "turquoise", "motif": "star_corners", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.12 }] }, "spreading": 0.0011, "outline": { "width": 0.00073, "swelling": 0.35 } },
+                { "base": "under_glaze", "name": "red_line", "motif": "red_flower", "thickness": 0.0, "outline": { "width": 0.00073, "swelling": 0.35 } }
             ]
         },
         "copper_green": { "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "dyes": [{ "base": "copper_in_lime", "name": "copper", "share": 0.006 }] }, "film": { "ior": 1.65 } }, "pour": { "amplitude": 5e-5 }, "temperature": 1223.0, "maturity": 1223.0, "stray": 0.2 } }] }

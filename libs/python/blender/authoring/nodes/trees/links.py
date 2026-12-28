@@ -8,10 +8,9 @@ from typing import Literal
 
 import bpy
 from expression import Error, Ok, option
-from expression.extra.result import catch
 import msgspec
 
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.trees.declarations import matched_items
@@ -96,9 +95,7 @@ def new_link(tree: bpy.types.NodeTree, source: bpy.types.NodeSocket, target: bpy
 def _joined(tree: bpy.types.NodeTree, source: bpy.types.NodeSocket, target: bpy.types.NodeSocket, /, *, verify_limits: bool, handle_dynamic_sockets: bool) -> Outcome[bpy.types.NodeLink]:
     """Creates a link whatever Blender makes of it, a fault for sockets it cannot join."""
     ports = (source.identifier, target.identifier)
-    made: Outcome[bpy.types.NodeLink | None] = catch(tree.links.new, exception=RuntimeError)(source, target, verify_limits=verify_limits, handle_dynamic_sockets=handle_dynamic_sockets).map_error(
-        partial(Fault.of, BlenderReason.REFUSED, tree.links)
-    )
+    made: Outcome[bpy.types.NodeLink | None] = bpy_call(tree.links, tree.links.new, source, target, verify_limits=verify_limits, handle_dynamic_sockets=handle_dynamic_sockets)
     return made.bind(lambda link: present(tree.links, ports, link))
 
 
@@ -157,9 +154,7 @@ def ordered(desired: tuple[bpy.types.NodeLink, ...]) -> Outcome[None]:
         return held, wanted
 
     swaps = tuple(swap(index, wanted) for index, wanted in enumerate(desired) if live[index] != wanted)
-    return reduce(
-        lambda done, pair: done.bind(lambda _: catch(pair[0].swap_multi_input_sort_id, exception=RuntimeError)(pair[1]).map_error(partial(Fault.of, BlenderReason.REFUSED, pair[0]))), swaps, Ok(None)
-    )
+    return reduce(lambda done, pair: done.bind(lambda _: bpy_call(pair[0], pair[0].swap_multi_input_sort_id, pair[1])), swaps, Ok(None))
 
 
 def preserve_links(tree: bpy.types.NodeTree, rollback: ExitStack, /) -> None:

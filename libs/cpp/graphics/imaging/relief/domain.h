@@ -5,6 +5,7 @@
 #include "graphics/shading/textures.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -32,6 +33,13 @@ static inline auto wraps(const Relief_domain domain, const metal_wrap_mode_code 
 
 static inline auto texel_index(const Relief_domain domain, const int2 at, const uint2 extent) -> int2 {
     return int2(wrapped_index(domain.across, at.x, int(extent.x)), wrapped_index(domain.down, at.y, int(extent.y)));
+}
+
+MEANING("The domain with the size a texel has on its own chart, as the charts of a mesh can differ in density. A picture has one size all over") static inline auto domain_at(
+    const Relief_domain domain, const metal::texture2d<float, metal::access::read> positions, const metal::texture2d<uint, metal::access::read> charts, const uint2 pixel) -> Relief_domain {
+    const Surface_location at = metal::is_null_texture(positions) ? Surface_location{} : surface_steps(positions, charts, pixel);
+    const float2 found(metal::length(at.dx), metal::length(at.dy));
+    return with<&Relief_domain::texel_size>(domain, packed_float2(metal::select(float2(domain.texel_size), found, found > 0.0F)));
 }
 
 static inline auto span_level(const float span) -> float { return metal::max(0.0F, metal::log2(span)); }

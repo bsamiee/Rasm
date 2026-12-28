@@ -454,7 +454,7 @@ def _curvature(atlas: MeshAtlas, radii: tuple[float, ...], /) -> Generator[float
         return atlas.texels(msgspec.structs.astuple(window)).curvature(radii).map(filled)
 
     whole = yield from in_bands(atlas.shape, Ok(numpy.zeros((len(radii), *atlas.shape, 2), numpy.float32)), measured, texels=_BAND)
-    return whole.map(tuple)
+    return whole.map(lambda planes: (*planes,))
 
 
 # --- [CHARTS]

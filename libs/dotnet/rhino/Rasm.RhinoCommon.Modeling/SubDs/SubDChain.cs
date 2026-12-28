@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.RhinoCommon.Modeling.SubDs;
@@ -60,8 +61,6 @@ public sealed record SubDChain(Seq<(uint Edge, bool Reversed)> Edges, bool Close
 
     public IO<SubDChain> Rebound(SubD owner) => Calls.OnGeometry([owner], IO.lift(() => On(owner).Map(links => Of(owner, links))));
 
-    internal bool BelongsTo(SubD source) => Owner.ForAll(owner => ReferenceEquals(source, owner));
-
     internal static bool Looped(Seq<SubDEdge> links) => links.Count > 2 && links[0].RelativeVertexFrom.Id == links[^1].RelativeVertexTo.Id;
 
     internal static Fin<Seq<Seq<SubDEdge>>> Sorted(SubD subd, Seq<uint> edges)
@@ -86,7 +85,7 @@ public sealed record SubDChain(Seq<(uint Edge, bool Reversed)> Edges, bool Close
 
     public IO<NurbsCurve> Curve(bool forLoft = false)
         => IO.lift(Conversions.Required(Owner)).Bind(owner => Calls.OnGeometry([owner], (
-            from evaluated in Scopes.Acquired(EditSequence<SubD>.Stage.Copy(owner))
+            from evaluated in Scopes.Acquired(EditStage.Geometry<SubD>().Copy(owner))
             from settled in IO.lift(() => evaluated.UpdateSurfaceMeshCache(lazyUpdate: true))
             from links in IO.lift(() => On(evaluated))
             from chain in use(() => new SubDEdgeChain(evaluated, links[0]))

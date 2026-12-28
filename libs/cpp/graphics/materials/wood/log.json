@@ -572,11 +572,11 @@
     },
     "material_branch": { "sound": { "size": 0.16, "rise": 0.5, "life": 5.0, "shed": 5.0 }, "loose": { "size": 0.13, "rise": 0.4, "life": 0.06, "shed": 0.25 }, "pin": { "size": 0.03, "rise": 0.4, "life": 0.2, "shed": 0.3 }, "fork": { "direction": -1.5708, "size": 0.92, "rise": 1.12, "life": 5.0, "shed": 5.0 } },
     "material_stem": {
-        "broadleaf": { "years": "even", "swells": { "amplitude": 0.004, "wavelength": 0.09, "hinge": 0.28, "persistence": 0.09, "roughness": 0.45, "octaves": 4 }, "radius": 0.3, "taper": 0.01, "eccentricity": 0.12, "sweep": 0.012, "sweep_span": 0.9 },
-        "tropical": { "years": "uneven", "swells": { "amplitude": 0.005, "wavelength": 0.11, "hinge": 0.3, "persistence": 0.11, "roughness": 0.48, "octaves": 4 }, "radius": 0.4, "taper": 0.007, "eccentricity": 0.08, "sweep": 0.012, "sweep_span": 1.1 },
+        "broadleaf": { "years": "even", "swells": { "amplitude": 0.004, "wavelength": 0.207, "hinge": 0.644, "persistence": 0.207, "roughness": 0.45, "octaves": 4 }, "radius": 0.3, "taper": 0.01, "eccentricity": 0.12, "sweep": 0.012, "sweep_span": 0.9 },
+        "tropical": { "years": "uneven", "swells": { "amplitude": 0.005, "wavelength": 0.253, "hinge": 0.69, "persistence": 0.253, "roughness": 0.48, "octaves": 4 }, "radius": 0.4, "taper": 0.007, "eccentricity": 0.08, "sweep": 0.012, "sweep_span": 1.1 },
         "conifer": {
             "years": "northern",
-            "swells": { "amplitude": 0.0025, "wavelength": 0.08, "hinge": 0.35, "persistence": 0.08, "roughness": 0.42, "octaves": 4 },
+            "swells": { "amplitude": 0.0025, "wavelength": 0.184, "hinge": 0.805, "persistence": 0.184, "roughness": 0.42, "octaves": 4 },
             "branches": { "limbs": [{ "name": "whorls", "spacing": 0.32, "stagger": 0.25, "count": 5, "size": 0.075, "spread": 1.8, "rise": 0.17, "life": 0.09, "shed": 0.16 }], "color": [0.24, 0.095, 0.035], "stain": 0.5, "lead": 0.1, "collar": 1.6, "bark": 0.0009, "trail": 0.8 },
             "radius": 0.17,
             "taper": 0.011,
@@ -584,10 +584,10 @@
             "sweep": 0.008,
             "sweep_span": 0.9
         },
-        "pole": { "years": "northern", "swells": { "amplitude": 0.005, "wavelength": 0.12, "hinge": 0.35, "persistence": 0.08, "roughness": 0.5, "octaves": 4 }, "radius": 0.17, "taper": 0.008, "eccentricity": 0.08, "sweep": 0.006, "sweep_span": 0.9 },
+        "pole": { "years": "northern", "swells": { "amplitude": 0.005, "wavelength": 0.276, "hinge": 0.805, "persistence": 0.184, "roughness": 0.5, "octaves": 4 }, "radius": 0.17, "taper": 0.008, "eccentricity": 0.08, "sweep": 0.006, "sweep_span": 0.9 },
         "limby": {
             "base": "broadleaf",
-            "swells": { "amplitude": 0.006, "hinge": 0.25, "roughness": 0.5 },
+            "swells": { "amplitude": 0.006, "hinge": 0.575, "roughness": 0.5 },
             "branches": { "limbs": [{ "name": "whorls", "spacing": 0.5, "stagger": 0.25, "count": 2, "size": 0.13, "spread": 1.4, "rise": 0.5, "life": 0.14, "shed": 0.3 }], "color": [0.13, 0.06, 0.028], "stain": 0.7, "lead": 0.1, "collar": 1.6, "bark": 0.0012, "trail": 1.5 },
             "taper": 0.012,
             "eccentricity": 0.18,
@@ -595,8 +595,8 @@
             "sweep_span": 0.8
         },
         "one_limb": { "base": "broadleaf", "branches": { "limbs": [{ "base": "sound", "height": 0.3 }], "color": [0.13, 0.06, 0.028], "stain": 0.7, "lead": 0.1, "collar": 1.6, "trail": 1.5, "bark": 0.0012 } },
-        "burl": { "years": "even", "swells": { "amplitude": 0.012, "wavelength": 0.07, "hinge": 0.07, "persistence": 0.06, "roughness": 0.5, "octaves": 4 }, "radius": 0.3, "taper": 0.01, "eccentricity": 0.12, "sweep": 0.012, "sweep_span": 0.9, "branches": { "color": [0.12, 0.06, 0.034] } },
-        "forked": { "base": "broadleaf", "swells": { "amplitude": 0.005, "wavelength": 0.08, "hinge": 0.2, "persistence": 0.08, "roughness": 0.5 }, "branches": { "limbs": ["fork"], "collar": 0.8 }, "eccentricity": 0.1, "sweep": 0.01 }
+        "burl": { "years": "even", "swells": { "amplitude": 0.012, "wavelength": 0.161, "hinge": 0.161, "persistence": 0.138, "roughness": 0.5, "octaves": 4 }, "radius": 0.3, "taper": 0.01, "eccentricity": 0.12, "sweep": 0.012, "sweep_span": 0.9, "branches": { "color": [0.12, 0.06, 0.034] } },
+        "forked": { "base": "broadleaf", "swells": { "amplitude": 0.005, "wavelength": 0.184, "hinge": 0.46, "persistence": 0.184, "roughness": 0.5 }, "branches": { "limbs": ["fork"], "collar": 0.8 }, "eccentricity": 0.1, "sweep": 0.01 }
     },
     "material_fibers": {
         "clean": {
@@ -611,6 +611,7 @@
             "diffuse_roughness": 0.4,
             "slope": 0.3,
             "light_depth": 8e-5,
+            "straying": 0.02,
             "luster": 0.4,
             "unlikeness": 0.45,
             "variety": 0.25,
@@ -622,27 +623,35 @@
         }
     },
     "material_log_grain": {
-        "straight": { "waves": { "amplitude": 0.0008, "wavelength": 0.1, "hinge": 0.08, "persistence": 0.08, "bearing": 1.5708, "octaves": 1 }, "fibers": "clean" },
-        "curly": { "waves": { "amplitude": 0.0011, "wavelength": 0.013, "hinge": 0.05, "persistence": 0.12, "bearing": 1.5708, "roughness": 0.35, "octaves": 2 }, "fibers": "clean" },
-        "quilted": { "waves": { "amplitude": 0.0042, "wavelength": 0.045, "hinge": 0.03, "persistence": 0.05, "bearing": 1.5708, "cuspation": 0.3, "roughness": 0.4, "octaves": 2 }, "fibers": "clean", "direction": 1.4 },
-        "fiddleback": { "waves": { "amplitude": 0.0008, "wavelength": 0.009, "hinge": 0.09, "persistence": 0.2, "bearing": 1.5708, "roughness": 0.2, "octaves": 2 }, "fibers": "clean" },
-        "broken_stripe": { "waves": { "amplitude": 0.0012, "wavelength": 0.018, "hinge": 0.07, "persistence": 0.1, "bearing": 1.2, "roughness": 0.35, "octaves": 2 }, "fibers": "clean", "breaking": 1.0 },
-        "bees_wing": { "waves": { "amplitude": 0.0009, "wavelength": 0.011, "hinge": 0.016, "persistence": 0.04, "bearing": 1.5708, "roughness": 0.4, "octaves": 2 }, "fibers": "clean", "breaking": 0.7 },
-        "pommele": { "waves": { "amplitude": 0.0008, "wavelength": 0.1, "hinge": 0.08, "persistence": 0.08, "bearing": 1.5708, "octaves": 1 }, "buds": { "spacing": 0.026, "share": 0.85, "size": 0.021, "depth": 0.0022, "spread": 0.5, "cluster": 0.2, "clustering": 0.5, "stretch": 2.4 }, "fibers": "clean" },
+        "straight": { "waves": { "amplitude": 0.0008, "wavelength": 0.23, "hinge": 0.184, "persistence": 0.184, "bearing": 1.5708, "octaves": 1 }, "fibers": "clean" },
+        "curly": {
+            "source": "Crests 9 mm apart: mean of 8.97 mm in sycamore maple with fiddleback figure, between 7 and 20 in Wedel 1964 as Trees 40:49 2026 cites it. Its small waves set crests between the wide ones, which leaves 0.83 of their distance. Height of a wave, 0.55 mm, estimated",
+            "waves": { "amplitude": 0.00072, "wavelength": 0.0108, "hinge": 0.115, "persistence": 0.28, "bearing": 1.5708, "roughness": 0.35, "octaves": 2 },
+            "fibers": "clean"
+        },
+        "quilted": { "source": "Pillows of about 40 by 30 mm, estimated", "waves": { "amplitude": 0.002, "wavelength": 0.04, "hinge": 0.03, "persistence": 0.115, "bearing": 1.5708, "cuspation": 0.3, "roughness": 0.4, "octaves": 2 }, "fibers": "clean", "direction": 1.4 },
+        "fiddleback": {
+            "source": "Crests 5.5 mm apart as in the best violin maple, 4 to 6.4 mm on old violins: Forests 14(2) 197 2023, which is 0.92 of the distance between its wide waves. Height of a wave estimated",
+            "waves": { "amplitude": 0.00044, "wavelength": 0.006, "hinge": 0.21, "persistence": 0.46, "bearing": 1.5708, "roughness": 0.2, "octaves": 2 },
+            "fibers": "clean"
+        },
+        "broken_stripe": { "waves": { "amplitude": 0.0009, "wavelength": 0.018, "hinge": 0.16, "persistence": 0.23, "bearing": 1.2, "roughness": 0.35, "octaves": 2 }, "fibers": "clean", "breaking": 1.0 },
+        "bees_wing": { "waves": { "amplitude": 0.0006, "wavelength": 0.0105, "hinge": 0.016, "persistence": 0.092, "bearing": 1.5708, "roughness": 0.4, "octaves": 2 }, "fibers": "clean", "breaking": 0.7 },
+        "pommele": { "waves": { "amplitude": 0.0008, "wavelength": 0.23, "hinge": 0.184, "persistence": 0.184, "bearing": 1.5708, "octaves": 1 }, "buds": { "spacing": 0.026, "share": 0.85, "size": 0.021, "depth": 0.0022, "spread": 0.5, "cluster": 0.2, "clustering": 0.5, "stretch": 2.4 }, "fibers": "clean" },
         "blister": {
             "source": "Domes of 6 to 13 mm on Hough, The American Woods, sugar maple with blister figure, scan of NC State University Libraries",
-            "waves": { "amplitude": 0.0009, "wavelength": 0.03, "hinge": 0.05, "persistence": 0.08, "bearing": 1.5708, "roughness": 0.4, "octaves": 2 },
+            "waves": { "amplitude": 0.0009, "wavelength": 0.069, "hinge": 0.115, "persistence": 0.184, "bearing": 1.5708, "roughness": 0.4, "octaves": 2 },
             "buds": { "spacing": 0.0105, "share": 0.85, "size": 0.009, "depth": 0.002, "spread": 0.55, "cluster": 0.04, "clustering": 0.4, "stretch": 1.3 },
             "fibers": "clean"
         },
         "birdseye": {
             "source": "Eyes and rings on plate 7b of Hough, The American Woods, scan of NC State University Libraries",
-            "waves": { "amplitude": 0.0016, "wavelength": 0.05, "hinge": 0.06, "persistence": 0.12, "bearing": 1.5708, "roughness": 0.4, "octaves": 2 },
+            "waves": { "amplitude": 0.0016, "wavelength": 0.115, "hinge": 0.138, "persistence": 0.276, "bearing": 1.5708, "roughness": 0.4, "octaves": 2 },
             "buds": { "spacing": 0.0055, "share": 0.6, "size": 0.0019, "depth": 0.00095, "spread": 0.6, "cluster": 0.02, "clustering": 1.2, "stretch": 1.4, "rim": 6.0 },
             "fibers": "clean"
         },
         "burl": {
-            "waves": { "amplitude": 0.005, "wavelength": 0.05, "hinge": 0.045, "persistence": 0.05, "bearing": 1.5708, "roughness": 0.35, "octaves": 3 },
+            "waves": { "amplitude": 0.005, "wavelength": 0.115, "hinge": 0.103, "persistence": 0.115, "bearing": 1.5708, "roughness": 0.35, "octaves": 3 },
             "buds": { "spacing": 0.0085, "share": 0.22, "size": 0.0078, "depth": 0.0048, "spread": 0.6, "core": 0.32, "cluster": 0.055, "clustering": 2.5, "swelling": 0.012, "raggedness": 0.35, "stretch": 1.0 },
             "fibers": { "base": "clean", "fray": 0.0009 },
             "direction": 0.8

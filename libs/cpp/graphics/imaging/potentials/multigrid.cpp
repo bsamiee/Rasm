@@ -1,0 +1,182 @@
+#include "multigrid.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <iterator>
+#include <limits>
+#include <numbers>
+#include <optional>
+#include <ranges>
+#include <vector>
+
+#include "data/outcomes/traversal.hpp"
+#include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hpp"
+
+namespace graphics::imaging {
+
+namespace {
+
+using scheduling::buffer;
+using scheduling::constant;
+using scheduling::Plan;
+using scheduling::Reads;
+using scheduling::Record;
+using scheduling::Resource;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto longest_bottom = std::uint32_t{multigrid_most_sweeps} / 2U;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto named = [](const Multigrid::Level& level, const char* deep, const char* flat) static { return level.kind == scheduling_resource_kind_plane ? flat : deep; };
+
+auto count_of(const std::array<std::uint32_t, 3>& cells) -> std::uint32_t { return std::ranges::fold_left(cells, 1U, std::multiplies{}); }
+
+auto over(scheduling_pass pass, const std::array<std::uint32_t, 3>& cells) -> scheduling_pass {
+    std::ranges::copy(cells, std::begin(pass.grid));
+    pass.cut = scheduling_axis_flags_all;
+    return pass;
+}
+
+auto held_by(const Multigrid::Level& level, scheduling_format format) -> scheduling_resource {
+    return {.kind = level.kind, .format = format, .extent = {level.cells[0], level.cells[1], level.cells[2]}};
+}
+
+// --- [LEVELS]
+
+constexpr auto parts(std::uint32_t count, std::uint32_t ratio) -> bool { return count % (2U * ratio) == 0U; }
+
+constexpr auto fewer(std::uint32_t count) -> std::uint32_t { return parts(count, 2U) ? count / 2U : parts(count, 3U) ? count / 3U : count; }
+
+auto coarser(const multigrid_box& box, const std::array<std::uint32_t, 3>& cells) -> std::array<std::uint32_t, 3> {
+    constexpr auto alike = 1.5F;
+    auto widths = std::array{box.size.x, box.size.y, box.size.z};
+    std::ranges::transform(
+        widths, cells, widths.begin(), [](float size, std::uint32_t count) static { return fewer(count) < count ? size / static_cast<float>(count) : std::numeric_limits<float>::infinity(); });
+    const auto divided = [&, narrowest = std::ranges::min(widths)](std::uint32_t ratio) {
+        auto less = cells;
+        std::ranges::transform(cells, widths, less.begin(), [=](std::uint32_t count, float width) { return parts(count, ratio) && width <= alike * narrowest ? count / ratio : count; });
+        return less;
+    };
+    const auto halved = divided(2U);
+    return halved != cells ? halved : divided(3U);
+}
+
+auto pooled(Plan& plan, const Multigrid::Level& fine, const std::array<std::uint32_t, 3>& cells) -> Multigrid::Level {
+    Multigrid::Level coarse{.cells = cells, .kind = fine.kind};
+    const auto made = [&](scheduling_format format, Resource above) { return above != Resource::none ? plan.scratch(held_by(coarse, format)) : Resource::none; };
+    coarse.faces = made(scheduling_format_rgba16_float, fine.faces);
+    coarse.drains = made(scheduling_format_r32_float, fine.drains);
+    plan.update(over({.function = named(fine, "imaging_multigrid_faces", "imaging_multigrid_faces_flat")}, cells),
+        std::array{coarse.faces, coarse.drains},
+        {.resources = {fine.faces, fine.drains}},
+        scheduling_access_written);
+    return coarse;
+}
+
+}
+
+auto coarsenable(std::uint32_t length) -> std::uint32_t {
+    const auto settles = [](std::uint32_t count) static {
+        const auto steps = std::views::indices(std::numeric_limits<std::uint32_t>::digits);
+        const auto least = std::ranges::fold_left(steps, count, [](std::uint32_t held, int) static { return held > longest_bottom ? fewer(held) : held; });
+        return least % 2U == 0U && least <= longest_bottom;
+    };
+    return *std::ranges::find_if(std::views::iota(length), settles);
+}
+
+// --- [MULTIGRID]
+
+Multigrid::Multigrid(Plan& plan, const multigrid_box& box, const Level& finest)
+    : box_{box}, levels_{data::outcomes::iterate(std::vector{finest}, [&](const std::vector<Level>& held) {
+          const auto& cells = held.back().cells;
+          const auto less = coarser(box, cells);
+          const bool settled = count_of(cells) <= multigrid_bottom_cells && std::ranges::max(cells) <= longest_bottom;
+          const auto next = [&] {
+              auto levels = held;
+              levels.push_back(pooled(plan, held.back(), less));
+              return levels;
+          };
+          return settled || less == cells ? std::nullopt : std::optional{next()};
+      })} {}
+
+auto Multigrid::solve(Plan& plan, const Equation& equation, std::uint32_t cycles) const -> void {
+    std::ranges::for_each(std::views::indices(cycles), [&](std::uint32_t) { cycle(plan, equation, true); });
+}
+
+auto Multigrid::steer(Plan& plan, const Equation& equation, std::uint32_t cycles) const -> void {
+    const auto& finest = levels_.front();
+    const auto made = [&] { return plan.scratch(held_by(finest, scheduling_format_r32_float)); };
+    const auto run = [&](scheduling_pass pass, const std::vector<Resource>& targets, const Reads& reads, scheduling_access access = scheduling_access_updated) {
+        plan.update(over(pass, finest.cells), targets, reads, access);
+    };
+    const auto way = made();
+    const auto curved = made();
+    std::vector<Resource> sums(cycles);
+    std::ranges::generate(sums, [&] { return plan.scratch(buffer(multigrid_sums * sizeof(float), true)); });
+    const auto advance = [&](std::uint32_t turn) {
+        run({.function = "imaging_multigrid_measure"}, {curved, sums[turn]}, {.resources = {way, equation.source, finest.faces, finest.drains}, .records = {Record{box_}}}, scheduling_access_written);
+        run({.function = "imaging_multigrid_advance"}, {equation.solution, equation.source}, {.resources = {way, curved, sums[turn]}});
+    };
+    const auto turned = [&](std::uint32_t turn) {
+        const auto change = made();
+        const auto aligned = plan.scratch(buffer(sizeof(float), true));
+        cycle(plan, {.solution = change, .source = equation.source}, false);
+        run({.function = "imaging_multigrid_align"}, {aligned}, {.resources = {change, curved}});
+        run({.function = "imaging_multigrid_search"}, {way}, {.resources = {change, aligned, sums[turn - 1U]}});
+        advance(turn);
+    };
+    cycle(plan, {.solution = way, .source = equation.source}, false);
+    advance(0U);
+    std::ranges::for_each(std::views::iota(1U, cycles), turned);
+}
+
+auto Multigrid::cycle(Plan& plan, const Equation& equation, bool guessed, std::size_t level) const -> void {
+    level + 1U == levels_.size() ? settle(plan, equation) : descend(plan, equation, guessed, level);
+}
+
+auto Multigrid::settle(Plan& plan, const Equation& equation) const -> void {
+    const auto& bottom = levels_.back();
+    const auto longest = std::ranges::max(bottom.cells);
+    const auto slowest = std::sin(std::numbers::pi / static_cast<double>(longest + 1U));
+    const multigrid_bottom settled{.box = box_, .sweeps = 2U * longest, .relaxation = static_cast<float>(2.0 / (1.0 + slowest))};
+    const auto visits = static_cast<float>(settled.sweeps * count_of(bottom.cells));
+    plan.update({.function = named(bottom, "imaging_multigrid_bottom", "imaging_multigrid_bottom_flat"),
+                    .grid = {multigrid_bottom_lanes, 1U, 1U},
+                    .group = {multigrid_bottom_lanes, 1U, 1U},
+                    .weight = visits / static_cast<float>(multigrid_bottom_lanes)},
+        equation.solution,
+        {.resources = {equation.source, bottom.faces, bottom.drains}, .records = {Record{settled}}},
+        scheduling_access_written);
+}
+
+auto Multigrid::descend(Plan& plan, const Equation& equation, bool guessed, std::size_t level) const -> void {
+    const auto& fine = levels_[level];
+    const auto& coarse = levels_[level + 1U];
+    const auto made = [&] { return plan.scratch(held_by(coarse, scheduling_format_r32_float)); };
+    const Equation correction{.solution = made(), .source = made()};
+    const auto sweep = [&](std::uint32_t parity, bool blank, Resource corrected) {
+        plan.update(over({.function = named(fine, "imaging_multigrid_relax", "imaging_multigrid_relax_flat")}, {(fine.cells[0] + 1U) / 2U, fine.cells[1], fine.cells[2]}),
+            equation.solution,
+            {.resources = {equation.source, fine.faces, corrected, fine.drains},
+                .records = {Record{multigrid_sweep{.box = box_, .parity = parity}}},
+                .constants = {constant(multigrid_constant_blank, blank ? 1U : 0U), constant(multigrid_constant_corrected, corrected != Resource::none ? 1U : 0U)}});
+    };
+    sweep(0U, !guessed, Resource::none);
+    sweep(1U, false, Resource::none);
+    plan.update(over({.function = named(fine, "imaging_multigrid_restrict", "imaging_multigrid_restrict_flat")}, coarse.cells),
+        correction.source,
+        {.resources = {equation.solution, equation.source, fine.faces, fine.drains}, .records = {Record{box_}}},
+        scheduling_access_written);
+    cycle(plan, correction, false, level + 1U);
+    sweep(0U, false, correction.solution);
+    sweep(1U, false, Resource::none);
+}
+
+}

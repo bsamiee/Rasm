@@ -246,7 +246,11 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
     @cached_property
     def send(self) -> Operator[QueueScope]:
-        """Command that plans and sends a queue, its dialog counting what the choices render."""
+        """Command that plans and sends a queue, its dialog counting what the choices render. An open Edit Mode writes to its data before the dialog compares it, and again before a call without one."""
+
+        def seeded(call: Call[QueueScope], _event: bpy.types.Event) -> Mapping[str, str]:
+            call.addon.log.to_option(call_operator(bpy.ops.ed.flush_edits, {}))
+            return option.of_optional(call.context.scene).map(lambda scene: {"frames": usual_frames(scene).name}).default_value({})
 
         def summary(call: Call[QueueScope]) -> Outcome[str]:
             def counts(scope: JobScope) -> Outcome[tuple[int, int]]:
@@ -274,7 +278,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
             condition=Preflight.condition,
             options=frozenset(),
             invoke=Popup[QueueScope].dialog(message=summary, fields=("scope", "frames", "tile", "changed")),
-            seed=lambda call, _event: option.of_optional(call.context.scene).map(lambda scene: {"frames": usual_frames(scene).name}).default_value({}),
+            seed=seeded,
         )
         def send_queue(call: Call[QueueScope]) -> Outcome[Finished]:
             """Save the file of each job in the background and send them to the machines the preferences name."""
@@ -282,7 +286,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
             def sent(plan: Plan) -> Outcome[Finished]:
                 return self.submit(call.addon, plan).map(lambda _: Finished(reports=(("INFO", f"{len(plan.scopes)} jobs preparing, logs in {call.addon.log.folder}"),)))
 
-            return self._planned(call, self.preparing or self.planning).bind(sent)
+            return call_operator(bpy.ops.ed.flush_edits, {}).bind(lambda _: self._planned(call, self.preparing or self.planning)).bind(sent)
 
         return send_queue
 

@@ -4,7 +4,6 @@
 #include "graphics/imaging/camera/flares.h"
 #include "graphics/imaging/camera/glare.h"
 #include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
 #include "graphics/imaging/camera/diffraction.h"

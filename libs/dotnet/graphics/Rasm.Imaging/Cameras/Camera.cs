@@ -158,10 +158,10 @@ public sealed record Camera(Matrix4x4 ViewToWorld, LensProjection Lens, Option<L
         };
 
         Fin<ViewWindow> Placed(ViewWindow part) {
-            Vector2 pixel = part.Size / new Vector2(Lens.Extent.Width, Lens.Extent.Height);
-            Vector2 size = pixel * new Vector2(whole.Width, whole.Height);
-            Vector2 before = pixel * new Vector2(origin.X, origin.Y);
-            return ViewWindow.Validated(part.Center + new Vector2(size.X - part.Size.X, part.Size.Y - size.Y) / 2f + new Vector2(-before.X, before.Y), size);
+            shading_camera_lens shown = new() { width = (uint)Lens.Extent.Width, height = (uint)Lens.Extent.Height, center = part.Center, size = part.Size };
+            shading_camera_lens entire = ShadingTypes.shading_camera_part(
+                new shading_camera_view { camera = new shading_camera_pose { lens = shown } }, new Vector4(-origin.X, -origin.Y, whole.Width, whole.Height), (uint)whole.Width, (uint)whole.Height).camera.lens;
+            return ViewWindow.Validated(entire.center, entire.size);
         }
     }
 

@@ -52,6 +52,17 @@
             "size": 0.03,
             "seed": 99
         },
+        "heated_copper": {
+            "source": "Oxide on copper after a minute in air, arXiv 2107.07175: 5 nm at 523 K, 30 at 613 K and 57 at 623 K, and 50 to 70 nm between 50 and 80 s there. One law meets them within a third. How it strays from grain to grain is an estimate",
+            "synonyms": ["flame-painted copper", "torched copper", "fire patina"],
+            "matter": "cuprite",
+            "thickness": 0.05,
+            "growth": { "heat": { "temperature": 640.0, "ambient": 330.0, "reach": 0.1, "beyond": { "field": { "stage": "field_ramp", "start": [0.02, 0.0, 0.0], "end": [1.02, 0.0, 0.0] } } }, "hold": 90.0, "period": 60.0, "reference": 623.0, "order": 0.7, "activation": 7700.0 },
+            "spread": 0.12,
+            "size": 0.03,
+            "grain": 0.2,
+            "seed": 100
+        },
         "shakudo": {
             "source": "Patinated copper with gold, CIELAB 24.70, 2.95, 1.67 under D65 and 10 degrees, taken as D65 and 2 (PLOS ONE 10.1371/journal.pone.0289728, table S4). Thickness estimated",
             "synonyms": ["black patinated copper"],
@@ -90,6 +101,7 @@
         "rhodium": { "synonyms": ["rhodium plate"], "metal": "conductor_rhodium", "hardness": 0.6 },
         "silver": { "metal": "conductor_silver", "hardness": 0.28 },
         "stainless_steel": { "metal": "conductor_austenitic_steel", "hardness": 0.55 },
+        "tin": { "synonyms": ["tinning", "tinplate"], "metal": "conductor_tin", "hardness": 0.15 },
         "titanium": { "metal": "conductor_titanium_evaporated", "hardness": 0.6 },
         "zinc": { "metal": "conductor_zinc", "hardness": 0.25 }
     },

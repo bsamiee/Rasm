@@ -2,6 +2,7 @@
 
 #include "air.h"
 #include "clouds.h"
+#include "graphics/effects/billows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "picture.h"
@@ -20,8 +21,6 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET float cloud_lobe_datum = 0.25F;
-PRESET float cloud_lobe_widest = 0.85F;
 PRESET float cloud_lifting = 0.3F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -267,40 +266,6 @@ static inline auto cloud_wave(const device Cloud_row& row, const Point at, const
     return gradient_noise(at, branch(0U, stream_of(row, stream)));
 }
 
-struct Lobe {
-    float height;
-    float vigor;
-};
-
-static inline auto lobes(const float3 point, const uint field) -> Lobe {
-    constexpr float narrowest = 0.45F;
-    const Lattice<3> lattice = lattice_at(point);
-    constexpr uint4 x(0U, 1U, 0U, 1U);
-    constexpr uint4 y(0U, 0U, 1U, 1U);
-    const uint3 cell = as_type<uint3>(lattice.cell);
-    const uint4 columns = mixed_word(mixed_word(cell_root(field) + cell.x + x) + cell.y + y);
-    const auto plane = [&](const uint z) {
-        const uint4 words = mixed_word(columns + cell.z + z);
-        const auto draw = [&](const int lane) { return unit_draws(cell_word(words, lane)); };
-        const float4 radius = metal::mix(float4(narrowest), float4(cloud_lobe_widest), draw(3));
-        const float4 up = draw(1);
-        const auto squared = [&](const float4 offset, const float4 direction) {
-            const float4 away = offset - (1.0F - radius) * signed_draw(direction);
-            return away * away;
-        };
-        const float4 reach = squared(lattice.local.x - float4(x), draw(0)) + squared(lattice.local.y - float4(y), up) + squared(float4(lattice.local.z - float(z)), draw(2));
-        const float4 height = radius * metal::saturate(1.0F - reach / (radius * radius));
-        const float4 square = height * height;
-        const float4 share = square * square * square;
-        const float2 peaks = metal::max(height.xy, height.zw);
-        return float3(metal::max(peaks.x, peaks.y), metal::dot(share, up), metal::dot(share, float4(1.0F)));
-    };
-    const float3 low = plane(0U);
-    const float3 high = plane(1U);
-    const float2 energy = low.yz + high.yz + float2(0.5F, 1.0F) * FLT_EPSILON;
-    return {metal::max(low.x, high.x), energy.x / energy.y};
-}
-
 // --- [BODIES]
 
 static inline auto uneven_base(const device Cloud_row& row, const float2 place, const float size) -> float {
@@ -326,7 +291,7 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
     const float2 downwind = safe_normalize(slant);
     const float2 place = point.xz - slant * (point.y - row.deck.base_height);
     const int2 home = int2(metal::floor(place / body.spacing));
-    const float gap = 0.4F * row.deck.edge.turbulence * row.deck.edge.protrusion + body.cap;
+    const float gap = 0.4F * row.deck.edge.billows.turbulence * row.deck.edge.billows.protrusion + body.cap;
     const Crowd found = neighborhood<2>(Crowd{{joint * body.radius, {}}, INFINITY}, [&](const Crowd held, const int2 offset) {
         const int2 cell = home + offset;
         const Cloud_age age = cloud_age(row, cell);
@@ -581,34 +546,8 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
 // --- [BILLOWS]
 
 template <uint Octaves>
-[[gnu::always_inline]] static inline auto billowed(
-    const float3 point, const float distance, const float finest, const thread effect_cloud_edge& edge, const uint seed, const float height, const float refined, const float layer) -> float {
-    constexpr metal::float3x3 turn(float3(0.80F, 0.36F, -0.48F), float3(0.0F, 0.80F, 0.60F), float3(0.60F, -0.48F, 0.64F));
-    constexpr float buried = 3.0F;
-    const float gain = metal::exp2(-edge.roughness) * (1.0F + 0.4F * refined);
-
-    struct Octave {
-        float3 at;
-        float size;
-        float height;
-        float distance;
-    };
-
-    const auto risen = [&](const uint index, const Octave held) {
-        const float3 at = turn * held.at;
-        const Lobe lobe = lobes(at / held.size, seed + index);
-        const float rise = frequency_clamp(finest / held.size) * held.height * (lobe.height - cloud_lobe_datum);
-        return Octave{at, 0.5F * held.size, held.height * gain * (1.0F + edge.intermittency * signed_draw(lobe.vigor)), held.distance - rise};
-    };
-    const auto open = [&](const Octave held) {
-        return held.size > finest && held.distance < held.height + 2.0F * layer && held.distance > -held.height * cloud_lobe_datum / (1.0F - gain) - buried * layer;
-    };
-    return fold(Steps<Octaves>(), Octave{point, edge.turbulence, height, distance}, risen, open).distance;
-}
-
-template <uint Octaves>
 [[gnu::always_inline]] static inline auto shredded(const float3 point, const float finest, const thread effect_cloud_edge& edge, const uint seed) -> float {
-    const float size = 0.45F * edge.turbulence;
+    const float size = 0.45F * edge.billows.turbulence;
     const float3 at = point / (size * float3(edge.stretch, 1.0F, edge.stretch));
     const float kept = edge.curl * frequency_clamp(finest / size);
     const auto eddy = [&](const uint index) { return perlin_noise<float4>(at, branch(0U, seed + uint(Cloud_stream::eddies) + index)).xyz; };
@@ -622,7 +561,7 @@ template <uint Octaves>
     };
 
     const auto stirred = [&](const uint index, const Octave held) {
-        const float air = lobes(place * held.frequency, seed + uint(Cloud_stream::shreds) + index).height - cloud_lobe_datum;
+        const float air = lobes(place * held.frequency, seed + uint(Cloud_stream::shreds) + index).height - billow_datum;
         return Octave{2.0F * held.frequency, 0.62F * held.height, held.level + frequency_clamp(finest * held.frequency / size) * held.height * air};
     };
     return fold(Steps<Octaves - 1U>(), Octave{1.0F, 1.24F, 0.0F}, stirred, [&](const Octave held) { return finest * held.frequency < size; }).level;
@@ -636,19 +575,20 @@ template <uint Octaves = 8U>
     const Cloud_traits traits = with<&Cloud_traits::at>(body.traits, body.traits.at - float3(0.0F, row.boiled, 0.0F));
     const float risen = metal::saturate(safe_div(point.y - traits.base, traits.top - traits.base));
     const auto formed = [&] {
-        const float billow = edge.turbulence * edge.protrusion * traits.billowing;
+        const float billow = edge.billows.turbulence * edge.billows.protrusion * traits.billowing;
         const float exposed = metal::saturate(edge.mixing * traits.openness);
         const auto patch = [&] {
-            const float level = cloud_wave(row, point / (1.7F * edge.turbulence), Cloud_stream::patches);
+            const float level = cloud_wave(row, point / (1.7F * edge.billows.turbulence), Cloud_stream::patches);
             return metal::smoothstep(-1.0F, 1.0F, level + 3.0F * signed_draw(exposed) + traits.weakness - 0.5F);
         };
         const float detached = billow > 0.0F ? metal::smoothstep(0.30F, 0.55F, body.distance / billow) : 0.0F;
         const float mixed = metal::max(exposed > 0.0F ? patch() : 0.0F, detached);
         const float refined = traits.refinement * risen;
         const float air = mixed * edge.mixing_depth * traits.openness;
-        const float layer = edge.interface * (1.0F - 0.5F * refined) + air;
+        const float layer = edge.billows.interface * (1.0F - 0.5F * refined) + air;
         const float height = billow * metal::mix(1.0F, 0.5F, mixed) * (1.0F - 0.5F * refined);
-        const float distance = height > 0.0F ? billowed<Octaves>(traits.at, body.distance, finest, edge, stream_of(row, Cloud_stream::billows), height, refined, layer) : body.distance;
+        const float distance =
+            height > 0.0F ? billowed<Octaves>(traits.at, body.distance, finest, edge.billows, stream_of(row, Cloud_stream::billows), height, layer, refined, edge.intermittency) : body.distance;
         return Cloud_form{traits, body.across, distance, layer, air, mixed, risen};
     };
     const float outside = body.distance - row.reach;
@@ -680,7 +620,7 @@ static inline auto disc_share(const float widths) -> float {
         const float held = metal::clamp(matter.condensate * (height + ragged), 0.0F, form.traits.water);
         const float share = -expm1(-buried / form.layer) * (1.0F - dry);
         const float water = metal::max(metal::mix(-matter.deficit, held, share), 0.0F);
-        const float chord = metal::min(form.traits.top - form.traits.base, 2.0F * metal::sqrt(edge.turbulence * pixel));
+        const float chord = metal::min(form.traits.top - form.traits.base, 2.0F * metal::sqrt(edge.billows.turbulence * pixel));
         return Cloud_sample{water, covered, chord, -inside - 0.5F * pixel, form.risen, height + ragged > 0.0F ? share : 0.0F, 0.0F};
     };
     return form.layer > 0.0F && form.clearance() < 0.6F * form.layer + 0.5F * pixel ? condensed()
@@ -712,9 +652,9 @@ static inline auto cloud_rain(const float3 point, const device Cloud_row& row) -
     const float drop = row.deck.base_height - point.y;
     const float fallen = drop / matter.rain_reach;
     const auto falling = [&] {
-        const float above = drop + 0.25F * row.deck.edge.turbulence;
+        const float above = drop + 0.25F * row.deck.edge.billows.turbulence;
         const float2 across = above * float2(matter.rain_slant);
-        const float inside = metal::saturate(-2.0F * cloud_surface(point + float3(-across.x, above, -across.y), 0.0F, row).distance / row.deck.edge.turbulence);
+        const float inside = metal::saturate(-2.0F * cloud_surface(point + float3(-across.x, above, -across.y), 0.0F, row).distance / row.deck.edge.billows.turbulence);
         return inside > 0.0F ? shading_weather_extinction({.rate = matter.rain * inside * (1.0F - fallen) * (1.0F - fallen)}) : 0.0F;
     };
     return drop > 0.0F && fallen < 1.0F ? falling() : 0.0F;
@@ -862,14 +802,14 @@ struct Cloud_decks {
         constexpr uint flat = 64U;
         const effect_cloud_paint paint = rows[index].deck.paint;
         const float3 stated(paint.look.toward);
-        const float3 toward = metal::any(stated != 0.0F) ? stated : sun * rows[index].deck.edge.turbulence;
+        const float3 toward = metal::any(stated != 0.0F) ? stated : sun * rows[index].deck.edge.billows.turbulence;
         const float reach = metal::length(toward);
         const float share = metal::saturate(metal::max(here.water / metal::max(rows[index].deck.matter.water, FLT_MIN), rows[index].deck.matter.dust > 0.0F ? here.dust : 0.0F));
         const float shaded = reach > 0.0F && (paint.look.lit > 0.0F || paint.look.shadow != 0.0F) ? -facing(index, level, toward / reach, reach) : 0.0F;
         const auto ramp = [&](const effect_cloud_ink_rows inks, const uint flatness) { return Ink_ramp{listed<effect_cloud_ink>(rows[index], inks.offset), inks.count, flatness}; };
         const Density_tone tone{.density = share, .shaded = shaded, .height = here.risen, .cosine = metal::dot(sight, sun)};
         const Density_light found = paint.look(tone, ramp(paint.inks, paint.blended != 0U ? 1U : flat), ramp(paint.glow, 1U), paint.blended != 0U ? share : 1.0F);
-        return here.seen(found.medium(rows[index].deck.edge.interface, paint.look.absorbed));
+        return here.seen(found.medium(rows[index].deck.edge.billows.interface, paint.look.absorbed));
     }
 
     auto shows(const uint index, const float place) const -> bool {
@@ -895,7 +835,7 @@ struct Cloud_decks {
             const float gap = apart(index, level.y);
             const auto entered = [&] {
                 const device Cloud_row& row = rows[index];
-                const float edge = 0.3F * row.deck.edge.interface;
+                const float edge = 0.3F * row.deck.edge.billows.interface;
                 const Cloud_sample here = sampled(index, level, width);
                 const bool inked = row.deck.paint.inks.count > 0U;
                 const shading::Medium<> medium = inked && here.present() ? painted(index, level, here) : matter(index, here, level.y);

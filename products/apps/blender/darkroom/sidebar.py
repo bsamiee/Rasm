@@ -28,7 +28,7 @@ from rasm.addons.screens.arrangements import arrange, EditorPlacement, EditorSta
 from rasm.compositing.effects.color.exposure import exposure
 from rasm.compositing.effects.color.primary import tonal_zones, white_balance
 from rasm.compositing.effects.declaration import Entry
-from rasm.datablocks.rna.conditions import Count, Equals
+from rasm.datablocks.rna.conditions import Contains, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.lights.panels.groups import LightGroups
@@ -63,7 +63,7 @@ if TYPE_CHECKING:
 CATEGORY: Final = "Darkroom"
 VIEW_SPACE: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceView3D, "type", bpy.types.EnumProperty), accepted=(VIEW3D_HT_header.bl_space_type,))
 COMPOSITOR: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, "tree_type", bpy.types.EnumProperty), accepted=(rna_definition(bpy.types.CompositorNodeTree).identifier,))
-WAS_VIEW: Final = IMAGE_SPACE & Count(collection=Descriptor(root=bpy.types.Area, prop=bpy.types.Area.bl_rna.properties["spaces"]), where=VIEW_SPACE)
+WAS_VIEW: Final = IMAGE_SPACE & Contains(collection=Descriptor(root=bpy.types.Area, prop=bpy.types.Area.bl_rna.properties["spaces"]), where=VIEW_SPACE)
 TAB: Final = EditorState(root=bpy.types.Region, values={"active_panel_category": CATEGORY}, region="UI")
 EFFECT_MENU: Final = effect_chain.commands.menu
 node_previews: Final = NodePreview()
@@ -80,7 +80,7 @@ def picture_status(addon: Addon, context: bpy.types.Context) -> Iterable["str | 
             return (("Rendering", "TIME"),)
         case bpy.types.Scene(camera=None):
             return (("Add a camera to render", "CAMERA_DATA"),)
-        case bpy.types.Scene(render_image=None) as scene if HISTORY[addon].latest(scene).is_none():
+        case bpy.types.Scene() as scene if not HISTORY[addon].rendered(scene):
             return (("Render the scene to begin", "IMAGE_DATA"),)
         case _:
             return ()
@@ -112,17 +112,16 @@ def show_darkroom(call: Call) -> Outcome[OperatorResult]:
 @Operator.of(condition=VIEW_SPACE | WAS_VIEW, icon="IMAGE_DATA", options=frozenset())
 def toggle_render_view(call: Call) -> Outcome[OperatorResult]:
     """Switch this 3D View to the render and back."""
-    match call.context.space_data, call.context.scene:
-        case bpy.types.SpaceImageEditor(), _:
-            return arranged(call, EditorPlacement(ui_type=VIEW3D_HT_header.bl_space_type))
-        case _, bpy.types.Scene(render_image=bpy.types.Image() as result):
-            shown = EditorState(root=bpy.types.SpaceImageEditor, values={"image": result, "show_region_ui": True})
-            return arranged(call, EditorPlacement(ui_type=IMAGE_HT_header.bl_space_type, changes=(shown,)), TAB)
-        case _, bpy.types.Scene() as scene:
-            stored = HISTORY[call.addon].latest(scene).map(lambda render: HISTORY[call.addon].show(call.context, render).map(lambda _: Finished()))
-            return stored.default_value(Ok(Cancelled(reason="Render the scene first")))
-        case _:
-            return Error(Fault.of(Reason.ABSENT, call.context, member="scene"))
+
+    def shown(image: bpy.types.Image | None) -> Outcome[OperatorResult]:
+        if image is None:
+            return Ok(Cancelled(reason="Render the scene first"))
+        picture = EditorState(root=bpy.types.SpaceImageEditor, values={"image": image, "show_region_ui": True})
+        return arranged(call, EditorPlacement(ui_type=IMAGE_HT_header.bl_space_type, changes=(picture,)), TAB)
+
+    if isinstance(call.context.space_data, bpy.types.SpaceImageEditor):
+        return arranged(call, EditorPlacement(ui_type=VIEW3D_HT_header.bl_space_type))
+    return context_member(call.context, bpy.types.Scene).bind(HISTORY[call.addon].picture).bind(shown)
 
 
 @Operator.of(icon="OVERLAY")
@@ -135,7 +134,7 @@ def toggle_difference(call: Call) -> Outcome[OperatorResult]:
             case (*_, held):
                 return held.enabled().bind(lambda flags: held.enable(None if flags is None else flags ^ {Enabled.PREVIEW})).map(lambda _: Finished())
             case _:
-                return effects.place(Entry(Difference())).map(lambda _: Finished())
+                return effects.place(Entry(Difference(), enables=frozenset({Enabled.PREVIEW}))).map(lambda _: Finished())
 
     return context_member(call.context, bpy.types.Scene).bind(toggled)
 

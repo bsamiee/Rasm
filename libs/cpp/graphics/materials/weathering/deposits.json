@@ -26,6 +26,15 @@
         "skin_grease": { "source": "Drops of fat and sweat with air between them. Estimated to turn back 7% of the light under a full ridge", "fresh": { "color": [0.75, 0.72, 0.66], "roughness": 0.42 }, "scattering": 100000.0, "porosity": 0.5, "ior": 1.46, "loose": 1.0 },
         "ice_crystals": { "fresh": { "color": [0.9, 0.94, 0.97], "roughness": 0.4 }, "scattering": 6666.6667, "ior": 1.3098 },
         "house_dust": { "source": "100 m2 of shadow a kilogram and 500 kg in a cubic meter", "fresh": { "color": [0.33, 0.29, 0.25], "roughness": 1.0 }, "scattering": 50000.0, "porosity": 0.811321, "ior": 1.5 },
+        "lampblack": {
+            "source": "Carbon of a smoky flame alone, where the soot of a street wall is a crust of grime and gypsum. 7.5 m2 of light absorbed by a gram, an index of 1.95 and 1800 kg in a cubic meter of carbon, Bond and Bergstrom 2006, Aerosol Sci. Technol. 40:27. Cake of 120 kg in a cubic meter, its color and its nap estimated",
+            "synonyms": ["soot of a flame", "carbon black", "candle soot"],
+            "fresh": { "color": [0.024, 0.022, 0.02], "roughness": 0.95 },
+            "scattering": 900000.0,
+            "porosity": 0.93,
+            "ior": 1.95,
+            "fuzz": 0.1
+        },
         "city_grit": { "source": "45 m2 of shadow a kilogram and 700 kg in a cubic meter", "fresh": { "color": [0.16, 0.145, 0.13], "roughness": 1.0 }, "scattering": 31500.0, "porosity": 0.735849, "ior": 1.5 }
     },
     "material_dust": {
@@ -57,6 +66,18 @@
             "seed": 9
         },
         "open_ledge": { "synonyms": ["street dust"], "base": "city_sill", "rains": 110.0, "washed": 0.98, "blown": 10.0, "seed": 11 },
+        "stove_black": {
+            "synonyms": ["soot from a flame", "smoked bottom of a pot", "sooted glass"],
+            "source": "Soot a smoky flame lays on what it licks, alike on every face. Give fall a field that is strongest over the flame. How much is an estimate, a gram to the square meter hiding all but a thousandth of the ground",
+            "matter": "lampblack",
+            "fall": 40.0,
+            "years": 0.25,
+            "settling": 0.0,
+            "preference": { "pit": 0.8, "reach": 0.003, "clustering": 0.5, "cluster": 0.02 },
+            "grain": 0.0003,
+            "specks": 0.15,
+            "seed": 14
+        },
         "road_salt": {
             "synonyms": ["salt stain", "dried brine", "white road", "salt residue"],
             "source": "National Salt Spreading Research Group: 10 to 20 g to a square meter in one spreading. A kilogram of crystals 50 um across shades 14 square meters. How it gathers is a choice",
@@ -82,10 +103,25 @@
         },
         "attic_beam": { "source": "Fall and lint are estimates for a room nobody lives in", "base": "household", "lint": { "density": 0.001 }, "fall": 10.0, "years": 60.0, "preference": { "clustering": 0.5 }, "seed": 10 }
     },
-    "material_wiping": { "fingertip": { "synonyms": ["smudge", "smear"], "width": 0.013, "margin": 0.0015, "left": 0.05, "streak": 0.0005, "streaking": 0.6, "heaped": 0.5, "seed": 1 }, "cloth": { "width": 0.1, "margin": 0.01, "left": 0.12, "streak": 0.003, "streaking": 0.9, "heaped": 0.05, "seed": 2 } },
+    "material_wiping": {
+        "fingertip": { "synonyms": ["smudge", "smear"], "width": 0.013, "margin": 0.0015, "left": 0.05, "streak": 0.0005, "streaking": 0.6, "heaped": 0.5, "seed": 1 },
+        "cloth": {
+            "synonyms": ["dry cloth", "duster"],
+            "source": "A dry tissue leaves 0.27 of dust of 5 to 10 um, 0.13 either way over 18 tests, and 0.40 once a stroke is 10 cm long: Duisterwinkel and others, Effective cleaning methods, Indoor Air 2005, table 1 and figure 1. Its width, streaks and heap are estimates",
+            "width": 0.1,
+            "margin": 0.01,
+            "left": 0.27,
+            "streak": 0.003,
+            "streaking": 0.9,
+            "heaped": 0.05,
+            "seed": 2
+        },
+        "damp_cloth": { "base": "cloth", "synonyms": ["wet cloth", "microfiber"], "source": "A damp cloth or damp microfiber leaves under 0.01 of such dust in 11 tests, in the same table", "left": 0.01 }
+    },
     "material_fingerprints": {
         "hand": {
             "synonyms": ["greasy finger marks"],
+            "source": "Ridges lie 0.48 mm apart, between 0.37 in children and 0.52 in grown men: Fowler and others 2020, PMC7164663. A press of 10 N covers 239 mm2 (Andre and others 2011, PMC3177614), this one 247. Its film of 0.7 um, half of it air, is three times the 0.1 um a print has on average (Fingerprint Sourcebook, 7.2.5), as greasy fingers leave. The rest is an estimate",
             "extent": [0.015, 0.021],
             "ridge": 0.00048,
             "spacing": 0.034,

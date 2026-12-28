@@ -158,7 +158,7 @@ struct Space_arc {
 
     static auto of(const field_tree_leaf leaf) -> Space_arc { return {float3(leaf.start), float3(leaf.control), float3(leaf.end)}; }
 
-    auto at(const float t, const float3 origin) const -> Quadratic_sample<float3> { return Quadratic_arc::sampled(float3(t), start, control, end, origin); }
+    auto at(const float t, const float3 origin) const -> Quadratic_sample<float3> { return Quadratic_curve::sampled(float3(t), start, control, end, origin); }
 
     auto heading(const float3 tangent) const -> float3 {
         const float3 chord = end - start;
@@ -173,7 +173,7 @@ struct Space_arc {
         const float3 across = safe_normalize(metal::any(chord != 0.0F) ? chord : rise);
         const float3 bulge = rise - metal::dot(rise, across) * across;
         const float3 up = safe_normalize(bulge, metal::max(flat * metal::length_squared(rise), FLT_MIN));
-        return Quadratic_arc{float2(0.0F), float2(metal::dot(rise, across), metal::dot(bulge, up)), float2(metal::dot(chord, across), 0.0F)}
+        return Quadratic_curve{float2(0.0F), float2(metal::dot(rise, across), metal::dot(bulge, up)), float2(metal::dot(chord, across), 0.0F)}
             .closest(float2(metal::dot(reach, across), metal::dot(reach, up)))
             .parameter;
     }

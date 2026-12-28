@@ -36,7 +36,7 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
     : Responses, IResponsive, IDisposable where TState : notnull {
     private sealed record Opened(EnvIO Scope, CanvasHost Host, InterfaceSession<TState> Session, RasterSurface Raster);
 
-    private readonly FontCollection _fonts = CanvasAppearance.Typography();
+    private readonly FontCatalog _fonts = CanvasAppearance.Typography();
     private RectangleF _box;
     private (SKPoint Offset, SizeF Size) _seen;
     private Option<PointerButton> _pressed;
@@ -214,7 +214,7 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
     private IO<Unit> Requested(HostRequest request)
         => request switch {
             HostRequest.Copy copy => IO.lift(() => EtoTransfer.Copy(copy.Transfer)),
-            HostRequest.Paste paste => IO.lift(static () => EtoTransfer.Read(Clipboard.Instance)).Bind(read => read.Map(paste.Answer).IfNone(unitIO)),
+            HostRequest.Paste paste => IO.lift(static () => EtoTransfer.Copied).Bind(read => read.Map(paste.Answer).IfNone(unitIO)),
             HostRequest.Browse browse => IO.lift(() => Application.Instance.AsyncInvoke(() => Optional(_canvas).Filter(_ => Attached)
                 .Bind(canvas => canvas.Browse(browse.Rules, browse.Current)).Iter(path => ignore(Session.Run(browse.Answer(path)))))),
             HostRequest.Drag or HostRequest.Announce or HostRequest.Haptic => unitIO,

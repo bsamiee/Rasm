@@ -62,7 +62,7 @@ if TYPE_CHECKING:
 def _command(step: Callable[[Members, Call], Outcome[OperatorResult]], icon: "rna_enums.IconItems", invoke: Popup | None = None) -> "cached_property[Operator]":
     """States a command of a render set that runs a step over its members."""
 
-    def made(held: "RenderSet") -> Operator:
+    def made[C: msgspec.Struct](held: "RenderSet[C]") -> Operator:
         return Operator.of(icon=icon, invoke=invoke)(with_service(held.bound, step))
 
     return cached_property(made)

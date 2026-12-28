@@ -24,46 +24,28 @@ public struct WarpMap: Sendable {
             case .picture, .light, .field: true
             }
         }
+
+        internal var drivers: EffectDriver {
+            switch self {
+            case .picture(let picture): picture.drivers
+            case .field(let followed, _): Varying(1, follows: followed).drivers
+            case .grid, .light: []
+            }
+        }
     }
 
     private let record: String
     private let layout: RecordLayout
-    private let authored: @Sendable (_ share: Varying, Warp.Border, _ controls: [FieldControl], _ held: (any MTLTexture)?) -> AuthoredRecord
+    private let authored: @Sendable (_ share: Varying, Warp.Border, _ followed: [AuthoredRecord.Member], _ held: (any MTLTexture)?) -> AuthoredRecord
     internal let rows: Int
     internal let picture: FieldPicture?
     internal let needsTexture: Bool
     internal let refusals: [RenderingError.Refusal]
-    private var controls: [FieldControl] = []
+    private var followed: [AuthoredRecord.Member] = []
     internal private(set) var refusal: RenderingError?
 }
 
-extension Warp {
-    public struct Driven<Base: WarpStep>: WarpStep {
-        public let base: Base
-        public let control: FieldControl
-        private let record: String
-        private let layout: RecordLayout
-
-        internal init(base: Base, control: FieldControl, of record: String, in layout: RecordLayout) { (self.base, self.control, self.record, self.layout) = (base, control, record, layout) }
-
-        public var share: Varying { base.share }
-        public var border: Border { base.border }
-        public var edges: Edges { base.edges }
-        public var drivers: EffectDriver { base.drivers.union(control.following.field.drivers) }
-
-        public func maps(in frame: EffectFrame) -> [WarpMap] { base.maps(in: frame).map { map in map.driven(by: control, of: record) } }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension WarpStep {
-    public func varying<Record: BitwiseCopyable>(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Warp.Driven<Self> {
-        Warp.Driven(base: self, control: FieldControl(member, following: following), of: String(describing: Record.self), in: RecordLayout(of: Record.self))
-    }
-}
-
-extension Warp.Driven: WrappedEffect { internal var layer: EffectLayer { .control(control, of: record, place: layout.place(of: control) ?? "") } }
 
 extension WarpMap {
     private init<Record: BitwiseCopyable & Sendable>(
@@ -74,14 +56,14 @@ extension WarpMap {
         self.init(
             record: String(describing: Record.self), layout: RecordLayout(of: Record.self),
             authored: { share, border, driven, held in
-                let shares = share.control.map { following in [FieldControl(\Warp_map.share, following: following)] } ?? []
-                let controls = members + (driven + shares).map(FieldMember<Record>.control)
+                let shares: [FieldMember<Warp_map>] = share.members(at: \.share)
+                let followed = driven + shares.map(\.part)
                 var stated = plane.map { plane in Pass.attach(record, [(plane, held)]) } ?? record
                 withUnsafeMutableBytes(of: &stated) { bytes in
-                    let map = Warp_map(kind: kind, share: Float(share.value), across: border.across, down: border.down, fields: controls.isEmpty ? 0 : 1)
+                    let map = Warp_map(kind: kind, share: Float(share.value), across: border.across, down: border.down, fields: members.isEmpty && followed.isEmpty ? 0 : 1)
                     unsafe bytes.storeBytes(of: map, as: Warp_map.self)
                 }
-                return payload(AuthoredRecord(stated, controls), held != nil)
+                return payload(followed.reduce(AuthoredRecord(stated, members)) { record, member in record.adding(member) }, held != nil)
             }, rows: rows, picture: picture?.holding(.data), needsTexture: needsTexture, refusals: refusals)
     }
 
@@ -124,13 +106,19 @@ extension WarpMap {
     internal func layout(of record: String) -> RecordLayout? { self.record == record ? layout : nil }
 
     internal func step(share: Varying, border: Warp.Border, holding held: [FieldPicture: any MTLTexture]) -> AuthoredRecord {
-        .step([authored(share, border, controls, picture.flatMap { picture in held[picture] })])
+        .step([authored(share, border, followed, picture.flatMap { picture in held[picture] })])
     }
 
-    fileprivate func driven(by control: FieldControl, of record: String) -> Self {
+    internal func refused(by error: RenderingError) -> Self {
+        var map = self
+        map.refusal = error
+        return map
+    }
+
+    internal func driven(by member: AuthoredRecord.Member, of record: String) -> Self {
         let isNamed = self.record == record
         var map = self
-        map.controls += isNamed ? [control] : []
+        map.followed += isNamed ? [member] : []
         map.refusal = isNamed ? refusal : .refused(.init(.unknown, at: record, stating: "This warp moves a picture by \(self.record) in place of the record named"))
         return map
     }

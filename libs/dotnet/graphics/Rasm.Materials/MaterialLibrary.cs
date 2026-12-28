@@ -193,7 +193,7 @@ public unsafe class MaterialLibrary : IDisposable {
     [Description("Rows of this width that a share of the free memory holds, one texture of floats for each count of lanes")]
     internal virtual Fin<long> Rows(int width, Seq<int> lanes, int share) {
         GCMemoryInfo memory = GC.GetGCMemoryInfo();
-        return (memory.TotalAvailableMemoryBytes - memory.MemoryLoadBytes) / share / ((long)width * sizeof(float) * lanes.Sum());
+        return (memory.TotalAvailableMemoryBytes - memory.MemoryLoadBytes) / share / ((long)width * sizeof(float) * lanes.Sum(static count => count));
     }
 
     // --- [USAGE]

@@ -60,9 +60,9 @@ public sealed record CanvasDrag(Func<CanvasPointer, IO<Unit>> Move, IO<Unit> Res
 
         Response Finish(Func<CanvasDrag, IO<Unit>> end)
             => phase.Value switch {
-                DragPhase.Held held => Enter(DragPhase.Rest, () => ignore(Session.Run((
+                DragPhase.Held held => Enter(DragPhase.Rest, () => ignore(Session.Run(
                     IO.lift(() => held.Host.Iter(host => host.ProjectionChanged -= Projected))
-                    >> IO.lift(() => end(held.Drag)).Bind(static effect => effect).Ensuring(CanvasSnap.Cleared(held.Host))).As())).Return(Response.Release)),
+                    >> IO.lift(() => end(held.Drag)).Bind(static effect => effect).Ensuring(CanvasSnap.Cleared(held.Host)))).Return(Response.Release)),
                 DragPhase.Idle => Response.Ignored,
             };
 

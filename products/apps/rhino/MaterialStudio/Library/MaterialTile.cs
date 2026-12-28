@@ -35,6 +35,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     public bool IsListed { get; init; }
     public bool IsLaid { get; init; }
 
+    private Option<Fin<(PhysicalMaterial Surface, uint Hash)>> Physical { get; init; }
     private Guid Id { get; init; } = Guid.NewGuid();
     private Option<Lazy<Fin<MaterialDesign>>> Read { get; init; }
 
@@ -51,10 +52,13 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
             Terms = [entry.Kind, entry.Tags], Entry = Some(entry), Read = entry.Finish.Map(static finish => new Lazy<Fin<MaterialDesign>>(() => finish.Design)),
         };
 
-    internal static MaterialTile Of(PresetEntry<SavedDesign> preset)
-        => new(Item.KeyOf(preset.Id), preset.Name, SavedDesigns.Source(preset), (preset.Id, preset.Value.Map(static saved => saved.Text).IfFail(static error => error.Message))) {
-            Terms = [SavedDesigns.Source(preset)], Kept = Some(preset), Id = preset.Id, Read = Some(new Lazy<Fin<MaterialDesign>>(() => SavedDesigns.Read(preset))),
-        };
+    internal static IO<MaterialTile> Of(RhinoDoc doc, PresetEntry<SavedDesign> preset)
+        => preset.Value.ToOption().Filter(static saved => saved.IsPhysical).Traverse(saved => SavedDesigns.Opened(doc, preset, saved).Map(static held => Fin.Succ(held))
+                | @catch(static error => !error.IsCancellation, static error => IO.pure(Fin.Fail<(PhysicalMaterial Surface, uint Hash)>(error)))).As()
+            .Map(physical => new MaterialTile(Item.KeyOf(preset.Id), preset.Name, SavedDesigns.Source(preset), (preset.Id, preset.Value.Map(static saved => saved.Text).IfFail(static error => error.Message))) {
+                Terms = [SavedDesigns.Source(preset)], Kept = Some(preset), Id = preset.Id, Physical = physical,
+                Read = physical.IsSome ? None : Some(new Lazy<Fin<MaterialDesign>>(() => SavedDesigns.Read(preset))),
+            });
 
     private static MaterialTile Of(ListedMaterial material)
         => new(KeyOf(material), material.Title, $"Library: {material.Kind.IfNone("Several Layers")}", KeyOf(material)) {
@@ -74,10 +78,21 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
 
     internal Fin<MaterialDesign> Design => Read.ToFin(Fault.Of(RhinoReason.Unsupported, Name)).Bind(static read => read.Value);
 
+    internal bool Keeps => IsDesign || Physical.IsSome || Entry.Exists(static entry => entry.Editable);
+
     internal Fin<Subject> Offered
-        => Entry.Match<Fin<Subject>>(
-            Some: static entry => new Subject.Stored(entry.Id),
-            None: () => Design.Map<Subject>(design => new Subject.Draft(Id, new MaterialFinish(design), Some(Name))));
+        => (Entry, Physical) switch {
+            ( { IsSome: true } entry, _) => entry.Map<Subject>(static held => new Subject.Stored(held.Id)).ToFin(Fault.Of(RhinoReason.Missing, Name)),
+            (_, { IsSome: true } physical) => physical.ToFin(Fault.Of(RhinoReason.Missing, Name)).Bind(identity).Map<Subject>(held => new Subject.Draft(Id, held.Surface, Some(Name)) { Hash = Some(held.Hash) }),
+            _ => Design.Map<Subject>(design => new Subject.Draft(Id, new MaterialFinish(design), Some(Name))),
+        };
+
+    internal IO<MaterialAppearance> Appearance(RhinoDoc doc)
+        => Entry.Filter(_ => !IsDesign).Match(
+            Some: entry => entry.Content(doc).Bind(MaterialAppearance.Read).OnMainThread,
+            None: () => IO.lift(() => Physical.Match(
+                Some: static held => held.Map<MaterialAppearance>(static read => read.Surface),
+                None: () => Design.Map<MaterialAppearance>(static design => new MaterialFinish(design)))));
 
     internal bool IsAmong(Option<HashSet<Guid>> worn) => worn.ForAll(ids => Entry.ForAll(entry => ids.Contains(entry.Id)));
 
@@ -86,17 +101,17 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     private Option<SavedDesign> Earlier => Kept.Bind(static preset => preset.Value.ToOption());
 
     internal IO<PictureAppearance> Look(RhinoDoc doc)
-        => Entry.Filter(_ => !IsDesign).Match(
-            Some: entry => Surface(doc, entry),
-            None: () => Sample(doc).Bind(static sample => Measured(sample.Picture, Some(sample.Width)))).OffMainThread;
+        => (IsDesign ? Sample(doc).Bind(static sample => Measured(sample.Picture, Some(sample.Width))) : Surface(doc)).OffMainThread;
 
     internal IO<(Option<PictureAppearance> Look, Option<string> Picture)> Seen(RhinoDoc doc)
-        => Earlier.Filter(static saved => saved.Picture.IsSome).Map(static saved => IO.pure((saved.Look, saved.Picture))).IfNone(() => DesignMaterial.Forming.IsSucc
-            ? (from sample in Sample(doc)
-               from look in Measured(sample.Picture, Some(sample.Width))
-               from picture in SavedDesigns.Encoded(sample.Picture)
-               select (Some(look), Some(picture))).OffMainThread
-            : IO.pure((Earlier.Bind(static saved => saved.Look) || Given, Option<string>.None)));
+        => Earlier.Filter(static saved => saved.Picture.IsSome).Map(static saved => IO.pure((saved.Look, saved.Picture))).IfNone(() => (IsDesign, DesignMaterial.Forming.IsSucc) switch {
+            (true, true) => (from sample in Sample(doc)
+                             from look in Measured(sample.Picture, Some(sample.Width))
+                             from picture in SavedDesigns.Encoded(sample.Picture)
+                             select (Some(look), Some(picture))).OffMainThread,
+            (true, false) => IO.pure((Earlier.Bind(static saved => saved.Look) || Given, Option<string>.None)),
+            (false, _) => Look(doc).Map(static look => (Some(look), Option<string>.None)),
+        });
 
     private IO<(PixelFrame Picture, UnitsNet.Length Width)> Sample(RhinoDoc doc)
         => from design in IO.lift(() => Design)
@@ -107,14 +122,15 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     private static IO<PictureAppearance> Measured(PixelFrame picture, Option<UnitsNet.Length> width)
         => IO.lift(() => PictureAppearance.Measured(picture, PictureRegion.Whole(picture.Size) with { Width = width }));
 
-    private static IO<PictureAppearance> Surface(RhinoDoc doc, MaterialEntry entry)
-        => from content in entry.Content(doc)
-           from surface in MaterialAppearance.Read(content)
+    private IO<PictureAppearance> Surface(RhinoDoc doc)
+        => from surface in Appearance(doc)
            from look in surface switch {
                PhysicalMaterial physical => physical.Textures.Find(static map => map is { Role: TextureType.PBR_BaseColor, Enabled: true }).Bind(static map => map.File).Match(
                    Some: file => PictureFile.Read(file.To()).Bind(picture => Measured(picture, physical.Repeat)),
                    None: () => IO.pure(Plain(physical.BaseColor))),
-               _ => use(() => content.ToMaterial(RenderTexture.TextureGeneration.Skip)).Map(static simulation => Plain(new Color4f(simulation.DiffuseColor))).Bracket().OnMainThread,
+               StoredMaterial { Content: var content } => use(() => content.ToMaterial(RenderTexture.TextureGeneration.Skip))
+                   .Map(static simulation => Plain(new Color4f(simulation.DiffuseColor))).Bracket().OnMainThread,
+               _ => IO.fail<PictureAppearance>(Fault.Of(RhinoReason.Unsupported, Name)),
            }
            select look;
 
@@ -123,7 +139,8 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     // --- [PICTURES]
 
     internal ItemPicture.Live Picture(StudioState state)
-        => Entry.Bind(entry => Picture(state, new Candidate { Entry = Entry, Appearance = entry.Finish.Map<MaterialAppearance>(static finish => finish) })).IfNone(() =>
+        => (Entry.Bind(entry => Picture(state, new Candidate { Entry = Entry, Appearance = entry.Finish.Map<MaterialAppearance>(static finish => finish) }))
+            || Physical.Bind(static held => held.ToOption()).Map(held => Previewed(Content, Contents.Pending(held.Surface.Create(state.Document))))).IfNone(() =>
             new ItemPicture.Live((Content, state.Bench.Gallery.Width, state.Bench.Revision), size => Earlier.Bind(static saved => saved.Picture).Filter(static _ => DesignMaterial.Forming.IsFail)
                 .Map(static picture => IO.lift(() => SavedDesigns.Decoded(picture))).IfNone(() => IO.lift(() => Design).Bind(design => Drawn(state, design, size)))));
 
@@ -131,11 +148,13 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
         => candidate.Finish.Filter(_ => candidate.Entry.IsNone || DesignMaterial.Forming.IsSucc).Map(finish => new ItemPicture.Live(
                 (finish.Design, state.Bench.Gallery.Width, candidate.Entry.Map(static entry => entry.Hash), state.Bench.Revision),
                 size => Drawn(state, finish.Design, size, Conversions.Present(candidate.Appearance == state.Appearance, state.Identity))))
-            || candidate.Entry.Map(entry => new ItemPicture.Live((entry.Id, entry.Hash), size => (
-                from content in entry.Content(state.Document)
-                from image in Scopes.Acquired(new ContentPreview(new(size.Width, size.Height)) { Quality = Utilities.PreviewQuality.None }.Image(content))
-                from picture in BitmapImages.Of(image)
-                select picture).Bracket().OnMainThread));
+            || candidate.Entry.Map(entry => Previewed((entry.Id, entry.Hash), entry.Content(state.Document)));
+
+    private static ItemPicture.Live Previewed(object identity, IO<RenderMaterial> material)
+        => new(identity, size => (from content in material
+                                  from image in Scopes.Acquired(new ContentPreview(new(size.Width, size.Height)) { Quality = Utilities.PreviewQuality.None }.Image(content))
+                                  from picture in BitmapImages.Of(image)
+                                  select picture).Bracket().OnMainThread);
 
     private static IO<SKImage> Drawn(StudioState state, MaterialDesign design, SKSizeI size, Option<Key> edited = default)
         => from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))

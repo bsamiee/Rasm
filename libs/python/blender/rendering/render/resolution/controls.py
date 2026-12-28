@@ -14,7 +14,7 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
-from rasm.datablocks.rna.conditions import Count, Equals
+from rasm.datablocks.rna.conditions import Contains, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
 from rasm.rasters.frames import Rectangle
@@ -49,7 +49,7 @@ def camera_border(call: Call) -> Outcome[OperatorResult]:
     return context_member(call.context, bpy.types.Scene).bind(lambda scene: _bordered(scene, Rectangle()))
 
 
-@Operator.of(condition=CAMERA_VIEW & Count(collection=Descriptor(root=bpy.types.ViewLayer, owner="objects", prop=bpy.types.LayerObjects.bl_rna.properties["selected"])))
+@Operator.of(condition=CAMERA_VIEW & Contains(collection=Descriptor(root=bpy.types.ViewLayer, owner="objects", prop=bpy.types.LayerObjects.bl_rna.properties["selected"])))
 def selection_border(call: Call) -> Outcome[OperatorResult]:
     """Set render region to selection bounds in camera view."""
     return context_member(call.context, bpy.types.Scene).bind(lambda scene: projected_region(scene, call.context.selected_objects).bind(lambda region: _bordered(scene, region)))

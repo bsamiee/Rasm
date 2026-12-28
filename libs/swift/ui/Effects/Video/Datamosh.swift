@@ -20,7 +20,10 @@ internal import ShadingLayout
     public var clock: SimulationClock = SimulationClock(stepsPerSecond: 30)
     public var changes: EffectChanges<Datamosh>? = nil
 
-    public var drivers: EffectDriver { .clock }
+    public var drivers: EffectDriver {
+        let given: [EffectDriver?] = [older?.drivers, motion?.drivers, drag?.drivers, .clock]
+        return EffectDriver(members.map(\.part.drivers) + given.compactMap(\.self))
+    }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
         AuthoredRecord(with { [changes] mosh in changes?(&mosh, at: frame.context.looped(frame.context.time)) }.stream, members).refusals

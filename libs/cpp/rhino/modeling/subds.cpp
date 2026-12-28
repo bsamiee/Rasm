@@ -164,7 +164,8 @@ auto separate_report(const ON_SimpleArray<ON_SubDComponentPtrPair>& separated, c
             return start != end && candidate && original.contains(*candidate) ? std::optional{index_of(*candidate)} : std::nullopt;
         };
         std::ranges::for_each(vertices_of(edge), [&](const ON_SubDVertex& vertex) {
-            std::ranges::for_each(original.contains(vertex) ? std::nullopt : added.add(vertex), [&](rhino_component_index fresh) { report.append(change_of(fresh, origin(vertex))); });
+            const auto unseen = original.contains(vertex) ? std::nullopt : added.add(vertex);
+            std::ranges::for_each(unseen, [&](rhino_component_index fresh) { report.append(change_of(fresh, origin(vertex))); });
         });
     };
     std::ranges::for_each(separated, [&](const ON_SubDComponentPtrPair& pair) {
@@ -494,12 +495,17 @@ extern "C" rhino_status rhino_subd_edit_apply(ON_Geometry* subd, const rhino_sub
 
 namespace {
 
+constexpr auto symmetry_kinds = values::Correspondence{
+    values::Row{.encoded = rhino_subd_symmetry_kind_reflect, .decoded = ON_Symmetry::Type::Reflect},
+    values::Row{.encoded = rhino_subd_symmetry_kind_rotate, .decoded = ON_Symmetry::Type::Rotate},
+    values::Row{.encoded = rhino_subd_symmetry_kind_reflect_and_rotate, .decoded = ON_Symmetry::Type::ReflectAndRotate}
+};
+
 auto symmetry_state_of(const ON_SubD& subd) -> std::expected<rhino_subd_symmetry_state, values::Rhino_error> {
     const auto& symmetry = subd.Symmetry();
     const auto axis = symmetry.RotationAxis();
-    const auto unsupported = [](values::Rhino_error) static { return std::expected<rhino_subd_symmetry_kind, values::Rhino_error>{std::unexpect, values::Rhino_error::unsupported}; };
     return require(symmetry.IsSet(), values::Rhino_error::declined)
-        .and_then([&] { return values::enumerator_of(static_cast<rhino_subd_symmetry_kind>(symmetry.SymmetryType())).or_else(unsupported); })
+        .and_then([&] { return present(symmetry_kinds.encode(symmetry.SymmetryType()), values::Rhino_error::unsupported); })
         .transform([&](rhino_subd_symmetry_kind kind) {
             return rhino_subd_symmetry_state{
                 .symmetry =

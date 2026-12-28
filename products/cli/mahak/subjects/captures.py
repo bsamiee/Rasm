@@ -24,7 +24,7 @@ from rasm.mahak.views.frames import Conditions, Factor, Frame, requested, Ruler,
 from rasm.mahak.views.lights import Light, SKY, Standpoint, SunAngles
 from rasm.mahak.views.shots import Channel, View
 from rasm.rasters.analysis.metering import card_white, gray_tint
-from rasm.rasters.files.clips import Clip, Part, read_parts
+from rasm.rasters.files.clips import Clip, Crop, read_crops
 from rasm.rasters.files.exif import Photograph
 from rasm.rasters.files.formats import Format
 from rasm.rasters.files.photos import developed, distinct, metered, SUFFIXES
@@ -49,8 +49,8 @@ class Card(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid
 
     def white(self, path: Path, /) -> Outcome[tuple[float, float, float] | None]:
         """Reads the linear Rec.709 a white surface shows in its light, nothing where it is clipped or black."""
-        part = Part(path=path, region=self.bounds, size=self.bounds[2:])
-        return read_parts((part,), lambda _, codes: Ok(card_white(codes, self.reflectance)), clip=clip_of).map(lambda held: held[0])
+        part = Crop(path=path, region=self.bounds, size=self.bounds[2:])
+        return read_crops((part,), lambda _, codes: Ok(card_white(codes, self.reflectance)), clip=clip_of).map(lambda held: held[0])
 
 
 class Capture(Conditions, frozen=True, kw_only=True, forbid_unknown_fields=True):
@@ -78,7 +78,7 @@ class ListedShot(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 
     @override
     def __str__(self) -> str:
-        lasts = f"{self.seconds:g} s long" if self.seconds else ""
+        lasts = f"{self.seconds:g} s long" if self.seconds is not None else ""
         return f"{self.capture.file}: {', '.join(filter(None, (Frame.of(Side.CANDIDATE, self.capture, self.pixels).description, lasts)))}"
 
 
@@ -117,7 +117,7 @@ def shots(medium: Medium, /, *, thickness: PositiveFloat | None = None) -> tuple
         silent = {*frame.unknown, "index", "time", "slope", "slowdown"}
         held = {name: value for name in Capture.__struct_fields__ if name not in silent and (value := getattr(frame, name, None)) is not None}
         file = f"{copy.replace(frame, rate=0.0).match}.{'mov' if frame.moving else 'png'}"
-        return ListedShot(capture=Capture(**{**held, "file": file, "rig": frame.rig if frame.light else None}), pixels=(frame.columns, frame.rows), seconds=frame.shot.seconds or None)
+        return ListedShot(capture=msgspec.convert({**held, "file": file, "rig": frame.rig if frame.light else None}, Capture), pixels=(frame.columns, frame.rows), seconds=frame.shot.seconds or None)
 
     return tuple(listed(frame) for frame in requested(Side.CANDIDATE, medium.views, thickness=thickness) if frame.index == 0)
 
@@ -174,44 +174,34 @@ def captured(lookup: Lookup, place: Place, rows: tuple[Capture, ...], /) -> Outc
     folder, name = nearest_folder(place.path), f"{place.path.parent.name}/{place.path.name}"
 
     def gathered(said: Capture, /) -> Outcome[Subject]:
-        stated = tuple(layered(row, said, Capture(width=lookup.width, provenance=Provenance(specimen=name, input=name))) for row in rows)
+        usual = Capture(provenance=lookup.provenance), said, Capture(width=lookup.width, provenance=Provenance(specimen=name, input=name))
         apart = frozenset(folder / row.file for row in rows)
-        found = tuple((read(capture, folder, lookup.cache), (folder / row.file).exists() or not has_magic(row.file)) for row in stated for capture in spread(lookup, folder, row, apart))
+        found = tuple((read(own, folder, lookup.cache), (folder / row.file).exists() or not has_magic(row.file)) for row in rows for own in spread(lookup, folder, layered(row, *usual), apart))
         omitted = tuple(fault.message for outcome, named in found if isinstance(outcome, Error) and not named for fault in outcome.error)
         kept = tuple(outcome for outcome, named in found if named or isinstance(outcome, Ok))
         return accumulated(kept or (outcome for outcome, _ in found)).map(partial(subject, omitted))
 
-    def subject(omitted: tuple[str, ...], read: tuple[tuple[Capture, Capture, tuple[Frame, ...]], ...], /) -> Subject:
-        taken, aside = metered(read, lambda row: row[1].bias, lambda row: (row[1].names, row[1].place, row[1].specimen, row[1].width))
-        shown = tuple((capture.names, capture.index, capture.time) for _, capture, _ in taken)
-        origin = Provenance.agreed(*(capture.provenance for _, capture, _ in taken))
-        exposures = {"exposures": f"metered, with {', '.join(Path(capture.file).name for _, capture, _ in aside)} set aside"} if aside else {}
+    def subject(omitted: tuple[str, ...], read: tuple[tuple[Capture, tuple[Frame, ...], object], ...], /) -> Subject:
+        taken, aside = metered(read, lambda row: row[0].bias, lambda row: (row[0].names, row[0].place, row[0].specimen, row[0].width))
+        shown = tuple((capture.names, capture.index, capture.time) for capture, *_ in taken)
+        origin = Provenance.agreed(*(capture.provenance for capture, *_ in taken))
+        exposures = {"exposures": f"metered, with {', '.join(Path(capture.file).name for capture, *_ in aside)} set aside"} if aside else {}
 
         def piece(at: int, capture: Capture, held: tuple[Frame, ...], /) -> tuple[tuple[Frame, Path], ...]:
             file, nth = Path(capture.file), shown[:at].count(shown[at]) if capture.place is None else capture.place
             return tuple((copy.replace(frame, specimen=capture.specimen.replace("*", file.stem) or origin.specimen, place=nth), file) for frame in held)
 
-        def stated(said: Capture, frame: Frame, /) -> tuple[str, str, object]:
-            """States a picture by what a person, a manifest and its name say, with the content of its sky and what its card reads in place of their files."""
-            plain = msgspec.to_builtins(copy.replace(said, file="*", light=frame.light, specimen="", provenance=Provenance(), card=None), order="deterministic")
-            return frame.source, frame.specimen, (plain, frame.white, tuple(sky.file for sky in (frame.rig.sky,) if isinstance(sky, PhotographedSky)))
-
-        pieces = tuple(piece(at, capture, held) for at, (_, capture, held) in enumerate(taken))
+        pieces = tuple(piece(at, capture, held) for at, (capture, held, _) in enumerate(taken))
         frames = tuple(chain.from_iterable(pieces))
-        return Subject(
-            name=name,
-            word=place.word,
-            source=Evidence(
-                frames=frames,
-                identity=content_hash(Capture, sorted({frame.source for frame, _ in frames})).hex(),
-                provenance=copy.replace(origin, settings={**origin.settings, **exposures}),
-                said=tuple(stated(said, held[0][0]) for (said, _, _), held in zip(taken, pieces, strict=True)),
-                omitted=omitted,
-            ),
-            medium=lookup.medium,
-            folder=folder,
-            thickness=next((capture.thickness for _, capture, _ in taken if capture.thickness), None),
+        source = Evidence(
+            frames=frames,
+            identity=content_hash(Capture, sorted({frame.source for frame, _ in frames})).hex(),
+            provenance=copy.replace(origin, settings={**origin.settings, **exposures}),
+            said=tuple((first.source, first.specimen, said) for (_, _, said), ((first, _), *_) in zip(taken, pieces, strict=True)),
+            omitted=omitted,
         )
+        thickness = next((capture.thickness for capture, *_ in taken if capture.thickness is not None), None)
+        return Subject(name=name, word=place.word, source=source, medium=lookup.medium, folder=folder, thickness=thickness)
 
     return told(place.said).bind(gathered)
 
@@ -232,42 +222,49 @@ def spread(lookup: Lookup, folder: Path, row: Capture, apart: frozenset[Path], /
             return tuple(copy.replace(layered(row, condition), file=str(file)) for file, condition in zip(found, called, strict=True))
 
 
-def read(capture: Capture, folder: Path, cache: Path, /) -> Outcome[tuple[Capture, Capture, tuple[Frame, ...]]]:
-    """Reads the frames a file shows, keeping no picture, behind what is said of it and that completed by its header. Raw and HEIC photographs are developed into the cache and known by the file the camera wrote, and skies are fetched there."""
+def read(capture: Capture, folder: Path, cache: Path, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
+    """Reads what a file shows, keeping no picture. Raw and HEIC photographs are developed into the cache and known by the file the camera wrote, and skies are fetched there.
 
-    def framed(known: Capture, size: tuple[int, int], /) -> Outcome[tuple[Capture, Frame]]:
+    Returns:
+        What is said of it completed by its header, its frames, and what names it in a comparison: all that is stated of it, with the content of its sky and what its card reads in place of their files.
+    """
+
+    def shown(file: Path, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
+        header = clip_of(file) if file.suffix.lower() in Clip.suffixes else Photograph.read(file)
+        return header.bind(lambda held: framed(held, headed(copy.replace(capture, file=str(file)), held)))
+
+    def framed(header: Photograph | Clip, known: Capture, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
         exposed = Ok(known.white) if known.card is None else known.card.white(folder / (known.card.file or known.file))
-        return combined(known.lit(folder, cache), exposed, file_hash(Path(capture.file))).map(
-            lambda lit, white, digest: (lit, copy.replace(Frame.of(Side.REFERENCE, copy.replace(lit, white=white), size), source=digest.hex(), content=digest.hex()))
+
+        def begun(lit: Capture, white: tuple[float, float, float] | None, digest: bytes, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
+            frame = copy.replace(Frame.of(Side.REFERENCE, copy.replace(lit, white=white), header.size), source=digest.hex(), content=digest.hex())
+            plain = msgspec.to_builtins(copy.replace(capture, file="*", light=frame.light, specimen="", provenance=Provenance(), card=None), order="deterministic")
+            said = plain, frame.white, tuple(sky.file for sky in (frame.rig.sky,) if isinstance(sky, PhotographedSky))
+            return played(header, lit, frame).bind(partial(toned, lit)).map(lambda frames: (lit, frames, said))
+
+        return combined(known.lit(folder, cache), exposed, file_hash(Path(capture.file))).bind(begun)
+
+    def played(header: Photograph | Clip, held: Capture, frame: Frame, /) -> Outcome[tuple[Frame, ...]]:
+        """Parts a clip into its pictures by the times the file has, a lone one staying the still it is."""
+        if not isinstance(header, Clip):
+            return Ok((frame,))
+        rate = frame.rate or (held.rate or 1.0) * (len(header.times) > 1)
+        widths = Ok((frame.width,) * len(header.times)) if held.closes is None or Factor.WIDTH in frame.unknown else header.spans(frame.width, held.closes)
+        return combined(hashes_of(header), widths).map(
+            lambda hashes, spans: tuple(
+                copy.replace(frame, index=index, time=frame.time + time, rate=rate, content=digest.hex(), width=width)
+                for index, (time, digest, width) in enumerate(zip(header.times, hashes, spans, strict=True))
+            )
         )
 
-    def played(clip: Clip, held: Capture, frame: Frame, /) -> Outcome[tuple[Capture, tuple[Frame, ...]]]:
-        """Parts a clip into its pictures by the times the file has, a lone one staying the still it is."""
-        rate = frame.rate or (held.rate or 1.0) * (len(clip.times) > 1)
-        widths = Ok((frame.width,) * len(clip.times)) if held.closes is None or Factor.WIDTH in frame.unknown else clip.spans(frame.width, held.closes)
-
-        def moments(hashes: tuple[bytes, ...], spans: tuple[float, ...], /) -> tuple[Frame, ...]:
-            rows = enumerate(zip(clip.times, hashes, spans, strict=True))
-            return tuple(copy.replace(frame, index=index, time=frame.time + time, rate=rate, content=digest.hex(), width=width) for index, (time, digest, width) in rows)
-
-        return combined(hashes_of(clip), widths).map(moments).map(lambda frames: (held, frames))
-
-    def toned(held: Capture, frames: tuple[Frame, ...], /) -> Outcome[tuple[Capture, tuple[Frame, ...]]]:
+    def toned(held: Capture, frames: tuple[Frame, ...], /) -> Outcome[tuple[Frame, ...]]:
         """Finds the tint of a recorded picture that holds no color, over five pictures of a clip."""
-        if not held.provenance.route.recorded:
-            return Ok((held, frames))
-        few = frames[:: len(frames) // 5 + 1]
-        parts = (Part(path=Path(held.file), picture=frame.index, region=frame.native, size=(min(frame.columns, 512), min(frame.rows, 512))) for frame in few)
-        seen = read_parts(parts, lambda _, codes: Ok(codes.reshape(-1, 3)), clip=clip_of).map(lambda codes: gray_tint(numpy.concatenate(codes)))
-        return seen.map(lambda gray: (held, tuple(copy.replace(frame, gray=gray) for frame in frames)))
+        few = frames[:: len(frames) // 5 + 1] if held.provenance.route.recorded else ()
+        parts = (Crop(path=Path(held.file), picture=frame.index, region=frame.native, size=(min(frame.columns, 512), min(frame.rows, 512))) for frame in few)
+        seen = read_crops(parts, lambda _, codes: Ok(codes.reshape(-1, 3)), clip=clip_of).map(lambda codes: gray_tint(numpy.concatenate(codes)) if codes else None)
+        return seen.map(lambda gray: tuple(copy.replace(frame, gray=gray) for frame in frames))
 
-    def shown(file: Path, /) -> Outcome[tuple[Capture, tuple[Frame, ...]]]:
-        held = copy.replace(capture, file=str(file))
-        if file.suffix.lower() in Clip.suffixes:
-            return clip_of(file).bind(lambda clip: framed(headed(held, clip), clip.size).bind(lambda row: played(clip, *row)))
-        return Photograph.read(file).bind(lambda photo: framed(headed(held, photo), photo.size)).map(lambda row: (row[0], (row[1],)))
-
-    return developed(Path(capture.file), cache / "photos").bind(shown).bind(lambda row: toned(*row)).map(lambda row: (capture, *row))
+    return developed(Path(capture.file), cache / "photos").bind(shown)
 
 
 def headed(held: Capture, file: Photograph | Clip, /) -> Capture:
@@ -277,14 +274,14 @@ def headed(held: Capture, file: Photograph | Clip, /) -> Capture:
         origin = Provenance(route=Route.PHOTOGRAPH if camera else Route.PICTURE, producer=camera, output_transform=file.profile or "untagged, shown as sRGB")
         return layered(Capture(rate=file.rate), held, Capture(provenance=origin))
     said = next((route for told, route in ((file.exposure_time, Route.PHOTOGRAPH), (file.scanned, Route.SCAN)) if told is not None and camera), Route.PICTURE)
-    raw = Path(Path(held.file).stem).suffix.lower()
-    notes = {"resolution": file.scanned and f"{UNITS['in'] * (file.density or 0.0):.0f} dpi spans {file.scanned:.3g} m", "developed from": raw if raw in SUFFIXES else ""}
+    across, raw = file.scanned or 0.0, Path(Path(held.file).stem).suffix.lower()
+    notes = (across > 0.0, "resolution", f"{UNITS['in'] * (file.density or 0.0):.0f} dpi spans {across:.3g} m"), (raw in SUFFIXES, "developed from", raw)
     origin = Provenance(
         route=said,
         producer=camera or file.software,
         renderer=file.software,
         output_transform=file.profile or f"untagged, shown as {'linear Rec.709' if file.linear else 'sRGB'}",
-        settings={**file.settings, **{name: text for name, text in notes.items() if text}},
+        settings={**file.settings, **{name: text for holds, name, text in notes if holds}},
     )
     scanned = file.scanned if layered(held.provenance, origin).route is Route.SCAN else None
     header = Capture(width=scanned, distance=file.focus, bias=file.bias if file.bracketed else None, standpoint=Standpoint.of(file), provenance=origin)
@@ -293,8 +290,8 @@ def headed(held: Capture, file: Photograph | Clip, /) -> Capture:
 
 def visited[T](frames: Iterable[tuple[Frame, Path]], use: Callable[[int, Codes], Outcome[T]], /) -> Outcome[tuple[T, ...]]:
     """Hands over what each frame shows of its source, at its size, in its light and without color where it is shown so, with its number, holding one picture at a time."""
-    parts = (Part(path=source, picture=frame.index, region=frame.native, size=(frame.columns, frame.rows), gain=frame.gain, gray=frame.gray) for frame, source in frames)
-    return read_parts(parts, use, clip=clip_of)
+    parts = (Crop(path=source, picture=frame.index, region=frame.native, size=(frame.columns, frame.rows), gain=frame.gain, gray=frame.gray) for frame, source in frames)
+    return read_crops(parts, use, clip=clip_of)
 
 
 def displayed(frame: Frame, source: Path, /) -> Outcome[Codes]:

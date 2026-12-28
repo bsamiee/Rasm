@@ -16,23 +16,22 @@ namespace Rasm.RhinoCommon.Tests.Capture;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class CaptureTests(Fixtures fixtures) {
-    private static CaptureOutput Pictures(Func<Bitmap, Stream, IO<Unit>> encode)
-        => new CaptureOutput.Pictures(IterableNE.singleton<PictureSource>(new PictureSource.Made(Seq(3, 5, 7).Map(static width => IO.lift(() => new Bitmap(width, 1))))),
-            FileExtension.Create(".png")) {
-            Encode = Some<Func<Bitmap, Option<double>, Stream, IO<Unit>>>((bitmap, _, stream) => encode(bitmap, stream)),
-        };
+    private static readonly Seq<CaptureSource> s_pictures = Seq(3, 5, 7).Map<CaptureSource>(static width => IO.lift(() => new Bitmap(width, 1))).Strict();
+
+    private static CaptureFormat Encoded(Func<Bitmap, Stream, IO<Unit>> encode)
+        => new(FileExtension.Create(".png")) { Encode = Some<Func<Bitmap, Option<double>, Stream, IO<Unit>>>((bitmap, _, stream) => encode(bitmap, stream)) };
 
     [Fact]
     public async Task AFailedSecondEncodingPublishesNoPicturesAndLeavesNoStagingFiles() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         FileOutput files = new(OutputFolder.Validated(folder.FullName).ThrowIfFail(), Stem.Validated("proof").ThrowIfFail());
         Atom<Seq<int>> seen = Atom(Seq<int>());
-        CaptureOutput output = Pictures((bitmap, stream) =>
+        CaptureFormat format = Encoded((bitmap, stream) =>
             IO.lift(() => bitmap.Save(stream, ImageFormat.Png))
                 >> seen.SwapIO(prior => prior.Add(bitmap.Width)).Map(static _ => unit)
                 >> IO.lift(Fault.Unless(bitmap.Width is not 5, RhinoReason.Unwritable, bitmap.Width)).Map(static _ => unit));
 
-        await Expect.FailReasonAsync(RhinoHost.Headless(doc => Captures.Save(doc, output, files)), RhinoReason.Unwritable);
+        await Expect.FailReasonAsync(RhinoHost.Headless(doc => Captures.Save(doc, format, files, s_pictures)), RhinoReason.Unwritable);
 
         Assert.Equal(Seq(3, 5), seen.Value);
         Assert.Empty(folder.EnumerateFileSystemInfos());
@@ -45,9 +44,9 @@ public sealed class CaptureTests(Fixtures fixtures) {
         MemoryStream[] streams = [first, second];
         Atom<Seq<int>> opened = Atom(Seq<int>());
         Func<int, IO<Stream>> target = index => opened.SwapIO(prior => prior.Add(index)).Map<Stream>(_ => streams[index]);
-        CaptureOutput output = Pictures(static (bitmap, stream) => bitmap.Width is 5 ? IO.fail<Unit>(Errors.Cancelled) : IO.lift(() => bitmap.Save(stream, ImageFormat.Png)));
+        CaptureFormat format = Encoded(static (bitmap, stream) => bitmap.Width is 5 ? IO.fail<Unit>(Errors.Cancelled) : IO.lift(() => bitmap.Save(stream, ImageFormat.Png)));
 
-        Error failure = await RhinoHost.Headless(doc => Captures.Save(doc, output, target)).RequireFailureAsync();
+        Error failure = await RhinoHost.Headless(doc => Captures.Save(doc, format, target, s_pictures)).RequireFailureAsync();
 
         Assert.True(Errors.Cancelled.Is(failure));
         Assert.Equal(Seq(0, 1), opened.Value);

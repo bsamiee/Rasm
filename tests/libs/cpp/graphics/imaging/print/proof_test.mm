@@ -98,8 +98,8 @@ TEST_CASE("A photocopier spreads a dot evenly in every direction", "[gpu][print]
         const Photocopier copier{.blur = 4.0F * texel, .exposure = 0.5F, .contrast = 1.0F, .drum_length = 0.1F, .supply = 1.0F};
         const Scanned_picture scanned{
             .scan = {.texel_size = texel, .enlargement = 1.0F, .gutter_reach = 0.03F, .lamp = 0.012F, .drag_length = 0.05F, .streak_width = 4.0e-3F, .white = 1.0F},
-            .copier = &copier,
             .copies = 1U,
+            .copier = &copier,
             .columns = width,
             .rows = width
         };

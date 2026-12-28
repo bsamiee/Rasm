@@ -1,0 +1,90 @@
+"""Pictures a blend file holds itself, as files another one can pack."""
+
+from contextlib import ExitStack
+from functools import cached_property
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Self
+
+import bpy
+from expression import Ok
+import msgspec
+import numpy
+from numpy.typing import NDArray
+import PyOpenColorIO
+
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.blocks import build_id
+from rasm.datablocks.ids.references import IdName
+from rasm.datablocks.rna.writes import write
+from rasm.image_data.images import buffer_space
+from rasm.image_data.pixels import read_pixels
+from rasm.image_data.settings import ImageSettings, portable_space
+from rasm.rasters.files.buffers import Depth
+from rasm.rasters.files.formats import Storage
+from rasm.rasters.files.images import ImageFile
+from rasm.records.faults import accumulated, combined, Outcome
+from rasm.records.files import read_bytes
+from rasm.records.hashes import content_hash, ContentHash
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class PackedImage(msgspec.Struct, frozen=True, kw_only=True, dict=True):
+    """A picture a blend file holds itself, as the file another one packs. `image` names it where it comes from."""
+
+    image: IdName
+    data: bytes
+    settings: ImageSettings
+
+    @classmethod
+    def of(cls, image: bpy.types.Image, /) -> Outcome[Self]:
+        """Reads an image as it was packed, or its pixels where Blender made it or somebody painted on it, in a file of their depth. One of several tiles gives the first.
+
+        Returns:
+            The picture, or the fault of an image without pixels.
+        """
+        name, settings = IdName.of(image), msgspec.structs.replace(ImageSettings.of(image), source=None)
+        tiles = sorted(image.packed_files, key=lambda held: held.tile_number)
+        packed = next((held.packed_file for held in tiles if held.packed_file is not None), None)
+        if packed is not None and not image.is_dirty:
+            return Ok(cls(image=name, data=bytes(packed.data), settings=settings))
+        config, floats = PyOpenColorIO.GetCurrentConfig(), image.is_float
+        association = image.alpha_mode if image.alpha_mode in {"CHANNEL_PACKED", "NONE"} else "PREMUL" if floats else "STRAIGHT"
+
+        def filed(space: PyOpenColorIO.ColorSpace, values: NDArray[numpy.float32]) -> Outcome[Self]:
+            read = msgspec.structs.replace(settings, colorspace=portable_space(space.getName(), space.getInteropID()), alpha_mode=association)
+            file, storage = ImageFile(pixels=numpy.ascontiguousarray(values), colorspace=space.getName()), Storage(depth=Depth.FLOAT if floats else Depth.UINT8)
+            with TemporaryDirectory(dir=bpy.app.tempdir) as folder:
+                wrote = file.written(Path(folder, "picture.exr" if floats else "picture.png"), storage, {}, config, straight=not floats)
+                return wrote.bind(read_bytes).map(lambda data: cls(image=name, data=data, settings=read))
+
+        return combined(buffer_space(image, config), read_pixels(image)).bind(filed)
+
+    @cached_property
+    def identity(self) -> ContentHash:
+        """Hash of what the picture shows, whatever its name."""
+        return content_hash(PackedImage, self.data, self.settings)
+
+    def found(self) -> Outcome[bpy.types.Image | None]:
+        """Returns the image of the open file that packs this picture and reads it alike, `None` where there is none."""
+        alike = tuple(
+            held
+            for held in bpy.data.images
+            if held.source == "FILE" and held.library is None and not held.is_dirty and (packed := held.packed_file) is not None and packed.size == len(self.data) and bytes(packed.data) == self.data
+        )
+        return accumulated(map(self.settings.holds, alike)).map(lambda same: next((held for held, holds in zip(alike, same, strict=True) if holds), None))
+
+    def placed(self, *, scope: ExitStack | None = None) -> Outcome[bpy.types.Image]:
+        """Returns the image `found` does, else a new one with the picture packed, which the scope removes."""
+
+        def filled(image: bpy.types.Image) -> Outcome[bpy.types.Image]:
+            packed = bpy_call(image, image.pack, data=self.data, data_len=len(self.data)).bind(lambda _: write(image, {"source": "FILE"}))
+            return packed.bind(lambda _: self.settings.apply(image)).map(lambda _: image)
+
+        return self.found().bind(lambda held: Ok(held) if held is not None else build_id(bpy_call(self.image.name, bpy.data.images.new, self.image.name, 1, 1), filled, scope))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["PackedImage"]

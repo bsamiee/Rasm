@@ -40,9 +40,17 @@ internal static class Atmospheres {
         => PlannedOperation.Of(nameof(NativeMethods.effect_sky_plan), pins => Scene(sky, interval, pins), effect_sky_role.picture, [
             (effect_sky_role.scene, sky.Scene), (effect_sky_role.depth, sky.Depth), (effect_sky_role.galaxy, sky.Galaxy), (effect_sky_role.aurora, aurora),
             .. sky.Faces.Map(static (face, body) => (effect_sky_role.faces + (uint)body, new PlannedSource(face))),
-            .. sky.Volumes.Map(static (volume, number) => (effect_sky_role.cloud_textures + (uint)number, new PlannedSource(volume))),
+            .. Shaped(sky),
             .. sky.Settings.Night.Map(static night => night.Catalog).Filter(static catalog => !catalog.IsEmpty).Map(static catalog => (effect_sky_role.stars, new PlannedSource(Cataloged(catalog)))).ToSeq(),
         ]).Following(Remembers(sky));
+
+    internal static PlannedOperation Stated(ProceduralField.Sunlight sunlight)
+        => PlannedOperation.Of(nameof(NativeMethods.effect_sky_plan), pins => Scene(sunlight.Above, interval: 0d, pins) with { level = (float)sunlight.Level.Meters }, effect_sky_role.sunlight,
+            [(effect_sky_role.depth, sunlight.Above.Depth), .. Shaped(sunlight.Above)]);
+
+    [Description("Volumes the clouds of a sky take their shape from")]
+    private static Seq<(effect_sky_role Role, PlannedSource Source)> Shaped(ProceduralField.SkyView sky)
+        => sky.Volumes.Map(static (volume, number) => (effect_sky_role.cloud_textures + (uint)number, new PlannedSource(volume)));
 
     internal static Fin<Work> Encode(ProceduralField.Fog fog, PixelExtent extent) => Painted(fog).Map(painted => Work.Operation(painted, extent, static (held, _, _) => Veiled(held)));
 
@@ -161,7 +169,7 @@ internal static class Starfields {
 
     internal static Fin<Work> Encode(ProceduralField.Starfield field, PixelExtent extent)
         => from fits in DrawnEffect.Fits(nameof(Planners.effect_star_field_fits), bind => Record(field, extent, bind) with { crowding = Populations.Crowded(field.Stars, field.Settings.Crowding) }, extent)
-           from drawn in DrawnEffect.Of(ShaderFunction.EffectStarField, ShaderFunction.EffectStarFieldVaried, bind => Record(field, extent, plane => bind(plane)), Followed(field, extent),
+           from drawn in DrawnEffect.Of(ShaderFunction.EffectStarField, ShaderFunction.EffectStarFieldVaried, bind => Record(field, extent, bind), Followed(field, extent),
                DrawnEffect.Inks([.. field.StarColors.Samples, .. field.NebulaColors.Samples]))
            select (Work)new Work.Kernel(drawn, []);
 

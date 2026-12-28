@@ -121,7 +121,7 @@ struct Particle_surroundings {
 #define FORCE
 #endif
 
-typedef struct SUBJECT(motion) simulation_particle_gravity {
+typedef struct MEANING("Pull on every particle, which also states which way is down") SUBJECT(motion) simulation_particle_gravity {
     packed_float3 acceleration PARAMETER(parameter_unit_meter_per_second_squared, -INFINITY, INFINITY, "Acceleration of a free particle") USUAL(-9.81F, 9.81F);
     FORCE
 } simulation_particle_gravity;
@@ -167,6 +167,8 @@ typedef struct SUBJECT(motion) simulation_particle_attraction {
 
 typedef struct SUBJECT(motion) simulation_particle_flock {
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance within which it heeds others. A field it follows can shorten it alone") USUAL(0.01F, 5.0F);
+    float heeded PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Nearest others it heeds, however far within that reach. The last counts by its share, as in 6.5. 0 for every one there")
+        USUAL(4.0F, 10.0F);
     float separation PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Push away from each, in m2/s2, stronger the nearer it is") USUAL(0.0F, 5.0F);
     float alignment PARAMETER(parameter_unit_per_second, 0.0F, INFINITY, "Pull toward their velocity") USUAL(0.0F, 10.0F);
     float cohesion PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Pull toward their middle, in 1/s2") USUAL(0.0F, 10.0F);
@@ -270,7 +272,7 @@ typedef struct simulation_particle_reading {
 enum { simulation_field_kind_particle RECORD(simulation_particle_reading) = field_kind_added };
 
 static_assert(sizeof(simulation_particle_gravity) == 12U && sizeof(simulation_particle_air) == 20U && sizeof(simulation_particle_turbulence) == 28U);
-static_assert(sizeof(simulation_particle_attraction) == 48U && sizeof(simulation_particle_limit) == 20U && sizeof(simulation_particle_flock) == 28U && sizeof(simulation_particle_burning) == 28U);
+static_assert(sizeof(simulation_particle_attraction) == 48U && sizeof(simulation_particle_limit) == 20U && sizeof(simulation_particle_flock) == 32U && sizeof(simulation_particle_burning) == 28U);
 static_assert(sizeof(simulation_particle_heat) == 12U && sizeof(simulation_particle_collision) == 64U && sizeof(simulation_particle_reading) == 8U);
 
 // --- [PRESETS]
@@ -318,8 +320,10 @@ PRESET simulation_particle_attraction simulation_particle_attraction_point = {.p
 
 PRESET simulation_particle_attraction simulation_particle_attraction_vortex = {.pull = 2.0F, .axis = {0.0F, 0.0F, 1.0F}, .swirl = 8.0F, .core = 0.2F, .falloff = 1.0F, .reach = INFINITY, .line = 1U};
 
-PRESET simulation_particle_flock simulation_particle_flock_birds SOURCE("Starlings heed their nearest 6 or 7, within 2 m at the median density of ten filmed flocks (Ballerini 2008)") = {
-    .reach = 2.0F, .separation = 1.0F, .alignment = 2.0F, .cohesion = 1.0F, .core = 0.05F, .sight = 2.4F
+PRESET simulation_particle_flock simulation_particle_flock_birds SOURCE(
+    "Starlings heed their nearest 6 or 7 however far they are, so a flock that thins stays together (Ballerini 2008, doi.org/10.1073/pnas.0711437105). The reach is that of 6.5 of them at 0.003 a "
+    "cubic meter, less than a tenth of the thinnest of ten filmed flocks. The pulls are estimates") = {
+    .reach = 8.0F, .heeded = 6.5F, .separation = 1.0F, .alignment = 2.0F, .cohesion = 1.0F, .core = 0.05F, .sight = 2.4F
 };
 
 PRESET simulation_particle_limit simulation_particle_limit_cruising SOURCE("Starling flocks filmed at 6.9 to 15.2 m/s (Ballerini 2008)") = {.least = 7.0F, .most = 15.0F};
@@ -430,17 +434,32 @@ inline auto simulation_particle_flock::operator()(const Particle_flight held, co
         float count;
     };
 
-    const auto heed = [&](const uint index, const float share, const Heeded sum) {
+    const auto apart = [&](const uint index) {
         const simulation_particle other = company.particles[company.placed[index].y];
         const float3 toward = float3(other.position) - here;
         const float squared = metal::length_squared(toward);
         const bool known = !other.ended() && squared > 0.0F && squared < reach * reach && (others == 0U || (others >> other.source & 1U) != 0U);
         const bool visible = metal::all(way == 0.0F) || metal::dot(way, toward) >= seen * metal::sqrt(squared);
-        const float3 pull = alignment * (float3(other.velocity) - velocity) + (cohesion - separation / metal::max(squared, core * core)) * toward;
-        return known && visible ? Heeded{sum.push + share * pull, sum.count + share} : sum;
+        return known && visible ? squared : INFINITY;
     };
+    const auto heed = [&](const uint index, const float share, const Heeded sum) {
+        const simulation_particle other = company.particles[company.placed[index].y];
+        const float3 toward = float3(other.position) - here;
+        const float3 pull = alignment * (float3(other.velocity) - velocity) + (cohesion - separation / metal::max(metal::length_squared(toward), core * core)) * toward;
+        return Heeded{sum.push + share * pull, sum.count + share};
+    };
+    const Neighbor_cells cells{company.grid};
     const uint draw = pcg(uint3(held.particle.number, as_type<uint>(held.particle.age), around.seed)).x;
-    const Heeded total = Neighbor_cells{company.grid}.sampled(company.starts, here, draw, Heeded{float3(0.0F), 0.0F}, heed);
+    const Heeded alone{float3(0.0F), 0.0F};
+    const auto nearest = [&]() __attribute__((always_inline)) {
+        constexpr uint most = 20U;
+        const auto found = cells.nearest<most>(company.starts, here, reach, uint(metal::clamp(metal::ceil(heeded), 1.0F, float(most))), draw, apart);
+        return fold(Steps<most>(found.count), alone, [&](const uint rank, const Heeded sum) { return heed(found.places[rank], metal::min(heeded - float(rank), 1.0F), sum); });
+    };
+    const auto every = [&] {
+        return cells.sampled(company.starts, here, draw, alone, [&](const uint index, const float share, const Heeded sum) { return metal::isfinite(apart(index)) ? heed(index, share, sum) : sum; });
+    };
+    const Heeded total = heeded > 0.0F ? nearest() : every();
     return with<&Particle_flight::acceleration>(held, held.acceleration + total.push / metal::max(total.count, 1.0F));
 }
 

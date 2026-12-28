@@ -126,7 +126,10 @@ def setup_presets[C: msgspec.Struct](members: Members, capture: Capture[C], /) -
             edits = tuple(capture.applied(members, scene, sparse) for scene, ((sparse, changes),) in zip(scenes, plans, strict=True) if changes)
             return Finished.of(edits, unchanged="Unlocked render set members match setup" if plans else "Every render set member is locked")
 
-        return members.member_scenes(context).map(members.unlocked).bind(lambda scenes: accumulated(map(partial(planned, (recipe,)), scenes)).bind(partial(wrote, scenes)))
+        def edited(scenes: tuple[bpy.types.Scene, ...]) -> Outcome[OperatorResult]:
+            return accumulated(map(partial(planned, (recipe,)), scenes)).bind(partial(wrote, scenes))
+
+        return members.member_scenes(context).bind(lambda scenes: edited(members.unlocked(scenes)))
 
     return PresetList(preset=capture.preset, current=current, apply=applied, matches=matched)
 

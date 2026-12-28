@@ -13,6 +13,7 @@ extension Pass {
             case texture(any MTLTexture, version: UInt64? = nil)
             case buffer(any MTLBuffer, offset: Int = 0, version: UInt64? = nil, accesses: [PassResourceUsage]? = nil)
             case bytes([UInt8], version: UInt64? = nil, accesses: [PassResourceUsage]? = nil)
+            case expected
 
             public static func array<Element: BitwiseCopyable>(_ values: [Element], version: UInt64? = nil, accesses: [PassResourceUsage]? = nil) -> Self {
                 values.withUnsafeBytes { bytes in unsafe .bytes(Array(bytes), version: version, accesses: accesses) }
@@ -21,7 +22,7 @@ extension Pass {
             public var texture: (any MTLTexture)? {
                 switch self {
                 case .texture(let texture, _): texture
-                case .buffer, .bytes: nil
+                case .buffer, .bytes, .expected: nil
                 }
             }
 
@@ -30,7 +31,7 @@ extension Pass {
             var placement: (buffer: any MTLBuffer, offset: Int, accesses: [PassResourceUsage]?)? {
                 switch self {
                 case .buffer(let buffer, let offset, _, let accesses): (buffer, offset, accesses)
-                case .texture, .bytes: nil
+                case .texture, .bytes, .expected: nil
                 }
             }
 
@@ -38,7 +39,7 @@ extension Pass {
                 switch self {
                 case .texture(let texture, _): texture
                 case .buffer(let buffer, _, _, _): buffer
-                case .bytes: nil
+                case .bytes, .expected: nil
                 }
             }
 
@@ -53,6 +54,7 @@ extension Pass {
             var version: UInt64? {
                 switch self {
                 case .texture(_, let version), .buffer(_, _, let version, _), .bytes(_, let version, _): version
+                case .expected: nil
                 }
             }
         }
@@ -288,6 +290,10 @@ extension PlanContent {
         default: return false
         }
     }
+}
+
+extension Dictionary where Key: RawRepresentable<UInt32>, Value == Pass.Plan.Resource? {
+    public static func expected(_ roles: some Sequence<Key>) -> Self { Dictionary(roles.map { role in (role, Pass.Plan.Resource?.some(.expected)) }) { first, _ in first } }
 }
 
 extension MTLTextureUsage { static let kept: Self = [.shaderRead, .shaderWrite, .renderTarget] }

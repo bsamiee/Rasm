@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Relief;
@@ -21,10 +22,9 @@ public closed record ReliefSource {
     public sealed record Heights([property: Range(0, 3)] int Channel = 0) : ReliefSource;
 
     [Description("Unit normals, y up, with 1 in alpha where there is a surface. The heights are found from them")]
-    public sealed record Normals : ReliefSource {
-        [Description("Passes that settle the heights")][Range(0, 256)] public int Passes { get; init; } = 8;
-        [Description("Share of the disagreement each pass removes")][Range(0f, 1f)] public float Relaxation { get; init; } = 0.8f;
-    }
+    public sealed record Normals(
+        [property: Description("Cycles that settle the heights. 0 takes what the slopes add up to, which is exact where the normals are of one surface. 2 settle a picture with noise, and the charts of a mesh")]
+        [property: Range(0, 32), Usual(0, 4)] int Cycles = 2) : ReliefSource;
 }
 
 [Description("Mesh a picture lies on, baked to pictures of its size")]
@@ -59,6 +59,8 @@ public closed record ReliefMeasure {
     public sealed record Sky([property: Description("Distance within which relief shades a point")] UnitsNet.Length Radius) : ReliefMeasure {
         [Description("Directions the horizon is traced along. Omit for the usual count")][Range(1, 64)] public Option<int> Directions { get; init; }
         [Description("Samples along each direction. Omit for the usual count")][Range(1, 256)] public Option<int> Steps { get; init; }
+
+        public Relief_sky_view Parameters() => new() { radius = (float)Radius.Meters, slices = (uint)Directions.IfNone(0), steps = (uint)Steps.IfNone(0) };
     }
 
     [Description("Largest and smallest convexity in 1/m in red and green, then the axis of the largest to the right and down")]
@@ -68,6 +70,8 @@ public closed record ReliefMeasure {
     public sealed record Downhill([property: Description("Radius of the disc slopes are averaged over")] UnitsNet.Length Radius) : ReliefMeasure {
         [Description("Slope at which the length is one half, 0 for a length of 1 wherever the ground falls")] public float Steepness { get; init; }
         [Description("Slope of the surface the relief lies on, to the right and down. (0, 1) for a wall")] public Vector2 Surface { get; init; }
+
+        public Relief_downslope Parameters() => new() { drift = Surface, radius = (float)Radius.Meters, steepness = Steepness };
     }
 
     [Description("A picture carried along the way downhill, as rain carries dirt")]

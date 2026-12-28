@@ -28,6 +28,7 @@ lazy from ufoLib2.objects.info import GaspBehavior, GaspRangeRecord
 from rasm.fonts.drawing.anchors import anchored
 from rasm.fonts.drawing.characters import completed, penned, worded
 from rasm.fonts.drawing.cleanup import cleaned
+from rasm.fonts.drawing.clearing import cleared
 from rasm.fonts.drawing.joins import joined, shortened
 from rasm.fonts.drawing.marks import annotated, marked
 from rasm.fonts.drawing.metrics import heights, measured, scaled
@@ -57,6 +58,7 @@ class Step(StrEnum):
     SCALE = auto()
     ANCHORS = auto()
     SPACING = auto()
+    CLEARANCE = auto()
     WORD_LIGATURES = auto()
 
 
@@ -102,6 +104,7 @@ _TEXT = frozendict[Step, Callable[[Source, Face], Outcome[Source]]]({
     Step.SCALE: scaled,
     Step.ANCHORS: anchored,
     Step.SPACING: spaced,
+    Step.CLEARANCE: cleared,
     Step.WORD_LIGATURES: worded,
 })
 _ORNAMENTS = frozendict[Step, Callable[[Source, OrnamentFace], Outcome[Source]]]({Step.ORNAMENTS: encoded, Step.CLEANUP: cleaned})

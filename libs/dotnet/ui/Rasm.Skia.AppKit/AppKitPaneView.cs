@@ -404,7 +404,7 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
 
     public override void ScrollWheel(NSEvent theEvent) {
         (NSEventPhase gesture, NSEventPhase momentum) = (theEvent.Phase, theEvent.MomentumPhase);
-        bool owned = _scrolls && gesture is not (NSEventPhase.MayBegin or NSEventPhase.Began);
+        bool owned = _scrolls && (gesture, momentum) is not ((NSEventPhase.MayBegin or NSEventPhase.Began, _) or (NSEventPhase.None, NSEventPhase.None));
         EditPhase phase = (gesture, momentum) switch {
             (NSEventPhase.Cancelled, _) or (_, NSEventPhase.Cancelled) => EditPhase.Cancel,
             (NSEventPhase.Ended, _) or (_, NSEventPhase.Ended) => EditPhase.Commit,

@@ -58,7 +58,7 @@ internal sealed class Paragraph {
     private TextLayout? _latest;
     private const string Ellipsis = "…";
 
-    internal FontCollection Fonts { get; }
+    internal FontCatalog Fonts { get; }
     internal Seq<TextRun> Runs { get; }
     internal TextStyle TextStyle { get; }
     internal CultureInfo Culture { get; }
@@ -68,9 +68,9 @@ internal sealed class Paragraph {
     internal (float Baseline, float Height) EmptyLineMetrics { get; }
     internal float CapHeight { get; }
 
-    internal Paragraph(FontCollection fonts, Seq<TextRun> runs, TextStyle textStyle, CultureInfo culture, ParagraphStyle style) {
+    internal Paragraph(FontCatalog fonts, Seq<TextRun> runs, TextStyle textStyle, CultureInfo culture, ParagraphStyle style) {
         (Fonts, Runs, TextStyle, Culture, Style) = (fonts, runs, textStyle, culture, style);
-        using FontCollection.Scope scope = fonts.Borrow();
+        using FontCatalog.Scope scope = fonts.Borrow();
         _style = ResolvedStyle.Of(fonts, textStyle);
         Seq<(string Text, ResolvedStyle Style)> written = runs.Map((run, index) => (run.Text,
             Style: run.TextStyle.Map(stated => ResolvedStyle.Of(fonts, stated)).IfNone(_style) with { Language = run.Language, Group = run.Group, Source = index }))
@@ -125,7 +125,7 @@ internal sealed class Paragraph {
 
     internal int ToSource(int displayOffset) => _text.ToWritten(displayOffset);
 
-    private static ((float Baseline, float Height) Size, float CapHeight) PrimaryMetrics(FontCollection fonts, ResolvedStyle style) {
+    private static ((float Baseline, float Height) Size, float CapHeight) PrimaryMetrics(FontCatalog fonts, ResolvedStyle style) {
         SKTypeface face = fonts.Instance(fonts.Typeface(style), style);
         using SKFont font = TextRuns.FontAt(face, style.FontSize);
         SKFontMetrics metrics = font.Metrics;
@@ -184,7 +184,7 @@ internal sealed class Paragraph {
             : _latest = Flowed(width);
 
     private TextLayout Flowed(float width) {
-        using FontCollection.Scope scope = Fonts.Borrow();
+        using FontCatalog.Scope scope = Fonts.Borrow();
         float available = float.Max(0f, width);
         int most = Style.MaxLines.IfNone(int.MaxValue);
         Seq<Chunk> flowed = (_unbroken.Take(most).ForAll(chunk => chunk.Width <= available)
@@ -313,7 +313,7 @@ internal sealed class Paragraph {
     // --- [ELISION]
 
     private GlyphRun Mark(TextDirection direction) {
-        using FontCollection.Scope scope = Fonts.Borrow();
+        using FontCatalog.Scope scope = Fonts.Borrow();
         ResolvedStyle plain = _style with { Stated = TextStyle with { Variant = None, Replacement = None, Case = None } };
         (_, _, ResolvedStyle style, SKTypeface typeface, byte level) = TextRuns.Itemize(Fonts, Ellipsis, [(0, Ellipsis.Length, plain)], new Bidi(Ellipsis, Culture, direction), Culture)[0];
         return TextRuns.Shaped(Fonts, Ellipsis, 0, 0, Ellipsis.Length, style, typeface, level, Culture, RunKind.Ellipsis);

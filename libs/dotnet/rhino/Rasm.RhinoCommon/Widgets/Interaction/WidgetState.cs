@@ -178,16 +178,16 @@ public sealed record WidgetState<TState> where TState : notnull {
     private readonly Atom<(bool State, PointerObservation Pointer)> _seen;
 
     private readonly WidgetHistory _history;
-    private readonly FontCollection _fonts;
+    private readonly FontCatalog _fonts;
 
     private WidgetState(Snapshot<TState> snapshot, Func<Commit<TState>, IO<Unit>> write, Func<Key, Key> keyed,
         RhinoDoc document, DocumentUnits units, Option<SolvedTheme> theme, Option<Key> hovered, Option<SessionView> session,
-        WidgetHistory history, FontCollection fonts, Atom<(bool State, PointerObservation Pointer)> seen)
+        WidgetHistory history, FontCatalog fonts, Atom<(bool State, PointerObservation Pointer)> seen)
         => (_snapshot, _write, _keyed, Document, Units, Theme, Hovered, Session, _history, _fonts, _seen)
             = (snapshot, write, keyed, document, units, theme, hovered, session, history, fonts, seen);
 
     internal WidgetState(Snapshot<TState> snapshot, Func<Commit<TState>, IO<Unit>> write, RhinoDoc document, DocumentUnits units, Option<SolvedTheme> theme,
-        Option<Key> hovered, Option<SessionView> session, WidgetHistory history, FontCollection fonts)
+        Option<Key> hovered, Option<SessionView> session, WidgetHistory history, FontCatalog fonts)
         : this(snapshot, write, identity, document, units, theme, hovered, session, history, fonts, Atom((State: false, Pointer: PointerObservation.None))) { }
 
     internal WidgetMotion Transitions { get; init; } = new(default);
@@ -231,7 +231,7 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     public WidgetPresence Presence { get; internal init; } = WidgetPresence.Shown;
 
-    public FontCollection Fonts => Theme.Map(static theme => theme.Host.Fonts).IfNone(_fonts);
+    public FontCatalog Fonts => Theme.Map(static theme => theme.Host.Fonts).IfNone(_fonts);
 
     internal WidgetState<TState> InViewport(Guid viewport, Option<Guid> hoveredIn)
         => this with {

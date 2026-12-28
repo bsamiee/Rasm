@@ -8,7 +8,6 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Materials.Designs;
-using Rasm.Materials.Layouts;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -100,7 +99,7 @@ internal static class Placement {
            select (held, bond, finish, layout.Above.Member);
 
     private static IO<Fin<LaidBond>> Bonded(StudioState state, MaterialFinish finish)
-        => +(LaidBond.Read(finish, state.Units.Length).OffMainThread.Map(static bond => Fin.Succ(bond)) | @catch(static error => IO.pure(Fin.Fail<LaidBond>(error))));
+        => LaidBond.Read(finish, state.Units.Length).OffMainThread.Map(static bond => Fin.Succ(bond)) | @catch(static error => IO.pure(Fin.Fail<LaidBond>(error)));
 
     private static Option<MaterialFinish> Worn(StudioState state)
         => state.Selected.Head.Bind(static row => row.Material).Bind(id => state.Materials.Find(entry => entry.Id == id)).Bind(static entry => entry.Finish)
@@ -119,8 +118,8 @@ internal static class Placement {
         return from started in set.Filter(_ => !covered.IsEmpty).Traverse(held => Started(held).Map(surface => surface with {
             Faces = surface.Faces.Filter(face => covered.Exists(row => row.Placed.Object.Id == face.Wall && (row.Faces.IsEmpty || !face.Face.Target.Face.IsSet || row.Faces.Contains(face.Face.Target.Face)))).Strict(),
         })).As()
-               from worn in others.MapM(surface => (+(LaidSurface.Worn(state.Document, state.Units, finish, surface, detail).Map(static read => Some(read))
-                   | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<LaidSurface>.None)))).Map(read => (Surface: surface, Read: read)))
+               from worn in others.MapM(surface => (LaidSurface.Worn(state.Document, state.Units, finish, surface, detail).Map(static read => Some(read))
+                   | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<LaidSurface>.None))).Map(read => (Surface: surface, Read: read)))
                let unworn = worn.Filter(static row => row.Read.IsNone).Map(static row => row.Surface).Strict()
                let bare = unworn.Filter(static surface => surface.Placed.Within.IsEmpty).Bind(static surface => WallFace.Targets(surface)).Strict()
                from usual in bare.IsEmpty ? IO.pure(LaidSurface.Empty)
@@ -133,10 +132,6 @@ internal static class Placement {
     internal static IO<LaidRun> Laid(StudioState state, MaterialFinish finish, Seq<ReachedSurface> reached, Option<UnitsNet.Length> detail = default)
         => Surface(state, finish, reached, Some(detail.IfNone(() => finish.Width / Fine))).Bind(surface => LaidRun.Read(finish, surface));
 
-    internal static IO<Seq<MaterialOrder>> Ordered(StudioState state)
-        => state.Finish.Filter(_ => !state.Selected.IsEmpty).Traverse(finish => new MaterialTarget.Surfaces(state.Targets).Reached(state.Document)
-            .Bind(reached => Laid(state, finish, reached))).As().Map(static run => run.Map(static laid => laid.Orders).IfNone([]));
-
     private static string Counted(StudioState state, SettingOut held)
         => state.Shown.Finish.Match(
             Some: finish => held.Bonds.Find((finish.Design, finish.Formed)).Map(bond => bond.Match(
@@ -146,8 +141,9 @@ internal static class Placement {
             None: static () => "Only a material with a design has bricks to count.");
 
     private static string Summed(StudioState state, LaidRun run)
-        => string.Create(LocalText.Culture, $"{run.Whole:N0} whole, {(run.Cuts.IsEmpty ? "none cut"
-            : $"{run.Cuts.Count:N0} cut, {run.Cuts.Count(run.IsShort):N0} of them shorter than half a brick. The shortest is {state.Units.Format(run.Narrowest)}")}. {run.Bought:N0} to buy.")
+        => (run.Cuts.IsEmpty ? LocalText.Write("{whole, number} whole, none cut. {bought, number} to buy.", ("whole", run.Whole), ("bought", run.Bought))
+                : LocalText.Write("{whole, number} whole, {cut, number} cut, {short, number} of them shorter than half a brick. The shortest is {least}. {bought, number} to buy.",
+                    ("whole", run.Whole), ("cut", run.Cuts.Count), ("short", run.Cuts.Count(run.IsShort)), ("least", state.Units.Format(run.Narrowest)), ("bought", run.Bought)))
             + LaidSurface.Told(run.Left, "a bond is set out on flat faces alone");
 
     internal static Seq<Group<StudioState>> Groups { get; } = [
@@ -169,7 +165,9 @@ internal static class Placement {
                 Shown = static state => state.Bench.SettingOut.Exists(static held => held.Counted.IsSome),
                 Identity = Some<Func<(string Name, double Along, double Narrowest, int Bought), Key>>(static start => new Key.Named(string.Create(CultureInfo.InvariantCulture, $"{start.Name} {start.Along:R}"))),
                 Face = static (state, start) => new Item<(string Name, double Along, double Narrowest, int Bought)>(start.Name) {
-                    Note = Some(string.Create(LocalText.Culture, $"{(double.IsFinite(start.Narrowest) ? $"Narrowest cut {state.Units.Format(start.Narrowest)}" : "Nothing cut")}, {start.Bought:N0} to buy")),
+                    Note = Some(double.IsFinite(start.Narrowest)
+                        ? LocalText.Write("Narrowest cut {least}, {bought, number} to buy", ("least", state.Units.Format(start.Narrowest)), ("bought", start.Bought))
+                        : LocalText.Write("Nothing cut, {bought, number} to buy", ("bought", start.Bought))),
                 },
                 Activated = Some<Func<StudioState, (string Name, double Along, double Narrowest, int Bought), IO<Unit>>>(static (state, start) => state.Bring(bench => bench with {
                     SettingOut = bench.SettingOut.Map(held => held with { Along = start.Along }),

@@ -6,7 +6,7 @@ from functools import partial
 from typing import Annotated
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 
 from rasm.addons.operators.operator import Call
@@ -20,7 +20,7 @@ from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.transactions import commit
 from rasm.render.execution.engines import samples
 from rasm.render.sets.members import Category, Form, Members, MemberScope, Owner, OWNERSHIP
@@ -92,19 +92,25 @@ def render_set_restore(members: Members, call: Call) -> Outcome[OperatorResult]:
 
 
 def render_set_remove(members: Members, call: Call) -> Outcome[OperatorResult]:
-    """Removes the active copied member."""
+    """Remove this copy of the scene and show the scene it was copied from."""
 
     def remove_active(source: bpy.types.Scene) -> Outcome[OperatorResult]:
         match call.context.scene:
             case bpy.types.Scene() as scene if any(scene == copy for copy, _ in OWNERSHIP.blocks(members.addon.manifest.id, source=source)):
                 return dropped(source, (scene,))
             case _:
-                return Error(Fault.of(Reason.ABSENT, call.context.scene, member=OWNERSHIP.key))
+                return Ok(Cancelled(reason=f"{source.name} is the scene the others are copies of"))
 
     return members.source(call.context).bind(remove_active)
 
 
 # --- [CAMERAS]
+
+
+def waiting_cameras(scenes: tuple[bpy.types.Scene, ...], /) -> tuple[bpy.types.Object, ...]:
+    """Returns the cameras of the first scene, the source of the others, that none of them renders through."""
+    rendered = frozenset(scene.camera for scene in scenes)
+    return tuple(item for item in scenes[0].objects if item.type == "CAMERA" and not item.hide_render and item not in rendered)
 
 
 def camera_sets(members: Members, context: bpy.types.Context, /) -> Outcome[tuple[bpy.types.Scene, ...]]:
@@ -121,8 +127,7 @@ def camera_sets(members: Members, context: bpy.types.Context, /) -> Outcome[tupl
         return write(scene, {"camera": IdName.of(camera), **unbound}).map(lambda _: scene)
 
     def divided(scenes: tuple[bpy.types.Scene, ...], manager: bpy.types.WindowManager) -> Outcome[tuple[bpy.types.Scene, ...]]:
-        source, rendered = scenes[0], frozenset(scene.camera for scene in scenes)
-        waiting = tuple(item for item in source.objects if isinstance(item.data, bpy.types.Camera) and not item.hide_render and item not in rendered)
+        source, waiting = scenes[0], waiting_cameras(scenes)
         own, others = (waiting[:1], waiting[1:]) if source.camera is None else ((), waiting)
         with ExitStack() as rollback:
             return commit(
@@ -302,4 +307,4 @@ def render_set_lock(members: Members, call: Call) -> Outcome[OperatorResult]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["camera_sets", "share_contents"]
+__all__ = ["camera_sets", "share_contents", "waiting_cameras"]

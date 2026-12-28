@@ -65,7 +65,7 @@ class AssetShelf(PopupClass, frozen=True, kw_only=True):
         return native_class(
             bpy.types.AssetShelf,
             self.target.idname(addon),
-            condition=self.condition,
+            self.condition,
             bl_space_type=self.space,
             bl_options={*self.options, *(("NO_ASSET_DRAG",) if self.drag is False else ())},
             bl_activate_operator=None if self.activate is None else OperatorCall.of(self.activate).idname(addon),

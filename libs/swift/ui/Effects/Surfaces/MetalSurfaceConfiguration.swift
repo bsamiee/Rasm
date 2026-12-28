@@ -3,8 +3,8 @@ public import Imaging
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
-internal import MetalFX
 @unsafe @preconcurrency public import QuartzCore
+internal import ReconstructionLayout
 public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -64,6 +64,12 @@ public import Rendering
 
     var attachmentColorSpace: PixelColorSpace { pixels.drawableColorSpace.stored(in: pixels.drawablePixelFormat) }
 
+    func admits(_ presentation: TimeInterval, after last: TimeInterval?) -> Bool {
+        let interval = minimumPresentationInterval.isFinite ? max(0, minimumPresentationInterval) : 0
+        let tolerance = min(0.0005, interval * 0.05)
+        return last.map { last in presentation - last + tolerance >= interval } ?? true
+    }
+
     func resolvedFrameLatency(for cadence: EffectPass.Cadence, isPressed: Bool = false) -> FrameLatency {
         frameLatency ?? (cadence == .display && !presentsWithTransaction && !isPressed ? .twoFrames : .oneFrame)
     }
@@ -82,4 +88,4 @@ public import Rendering
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension PixelContract { var upscaling: MTLFXSpatialScalerColorProcessingMode { dynamicRange.isExtended ? .hdr : drawableColorSpace == drawableColorSpace.linear ? .linear : .perceptual } }
+extension PixelContract { var upscaling: reconstruction_color_mode { dynamicRange.isExtended ? .hdr : drawableColorSpace == drawableColorSpace.linear ? .linear : .perceptual } }

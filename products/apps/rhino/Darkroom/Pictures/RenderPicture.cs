@@ -41,6 +41,7 @@ internal static class RenderPicture {
     private static readonly PixelExtent s_proxy = PixelExtent.Validated(ProxySide, ProxySide).ThrowIfFail();
 
     internal const int LoupeSide = 21;
+    private const int PieceSide = 512;
     private static readonly Fraction s_reachQuantile = Fraction.Clamped(0.96f);
 
     private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
@@ -53,24 +54,32 @@ internal static class RenderPicture {
 
     [Description("A picture for a viewport, with the tones that keep what lies over it legible, read as it is drawn")]
     public static Func<Size, IO<CameraFrame>> Shown(Workspace workspace, GradedFrame frame, PictureKind kind)
-        => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => Render(workspace, frame, kind, extent)).Map(static drawn => Framed(drawn.Picture, drawn.Tones));
+        => size => from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+                   from drawn in Render(workspace, frame, kind, extent)
+                   from followed in (kind switch {
+                       PictureKind.Graded graded => Some(graded.Stack),
+                       PictureKind.Stops stops => Some(stops.Stack),
+                       PictureKind.Keyed keyed => Some(keyed.Stack),
+                       PictureKind.Isolated or PictureKind.Film or PictureKind.Channel => None,
+                   }).Filter(_ => workspace.Picture.Frame.Exists(held => ReferenceEquals(held, frame))).Traverse(stack => PictureReading.Drew(workspace.Document, stack)).As()
+                   select Framed(drawn.Picture, drawn.Tones);
 
     private static CameraFrame Framed(TextureLease texture, Option<ToneField.Grid> tones = default)
         => new(texture.Detached(), texture) { Tones = tones, ColorSpace = Some(s_srgb) };
 
-    private static IO<(TextureLease Picture, Option<ToneField.Grid> Tones)> Render(Workspace workspace, GradedFrame frame, PictureKind kind, PixelExtent extent) {
+    private static IO<(TextureLease Picture, Option<ToneField.Grid> Tones)> Render(Workspace workspace, GradedFrame frame, PictureKind kind, PixelExtent extent, Option<Rectangle> crop = default) {
         return kind switch {
             PictureKind.Graded graded => Drawn(graded.Stack.Supplied(frame.Source.Roles)),
             PictureKind.Channel channel => Drawn(channel.Source),
             PictureKind.Keyed keyed => Drawn(keyed.Stack.Supplied(frame.Source.Roles), MTLPixelFormat.RGBA32Float, Some((keyed.Key, Under(workspace, frame, keyed.Against)))),
-            PictureKind.Stops stops => frame.Run(static graph => Fin.Succ(Read(Contours(graph))), stops.Stack.Supplied(frame.Source.Roles), extent),
-            PictureKind.Isolated isolated => frame.Run(graph => Isolated(graph, isolated).Map(Read), isolated.Stack.Supplied(frame.Source.Roles), extent, needs: isolated.Mask.Needs),
+            PictureKind.Stops stops => frame.Run(static graph => Fin.Succ(Read(Contours(graph))), stops.Stack.Supplied(frame.Source.Roles), extent, crop: crop),
+            PictureKind.Isolated isolated => frame.Run(graph => Isolated(graph, isolated).Map(Read), isolated.Stack.Supplied(frame.Source.Roles), extent, crop: crop, needs: isolated.Mask.Needs),
             PictureKind.Film film => Differenced(workspace, frame, film, extent, static (texture, _) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled)))
                 .Map(static texture => (texture, Option<ToneField.Grid>.None)),
         };
 
         IO<(TextureLease, Option<ToneField.Grid>)> Drawn(FramePicture picture, MTLPixelFormat format = MTLPixelFormat.RGBA16Float, Option<(FrameKey, Option<FramePicture>)> keyed = default)
-            => frame.Run(picture, extent, PictureReading.Legible, format, output: Some(ColorEncoding.Srgb), keyed: keyed);
+            => frame.Run(picture, extent, PictureReading.Legible, format, crop, Some(ColorEncoding.Srgb), keyed);
 
         static (Picture, Reading<Option<ToneField.Grid>>) Read(Picture drawn) => (drawn, PictureReading.Legible(drawn));
     }
@@ -109,7 +118,7 @@ internal static class RenderPicture {
 
     private static IO<CameraFrame> Captured(Workspace workspace, ViewportTarget target, CameraView camera, Guid mode, PixelExtent extent,
         Option<(DisplayModeDefinition Definition, Option<Guid> Owner)> style = default, Option<ComparisonPage> page = default, Option<StyleRevision> appearance = default) {
-        ViewportCapture capture = new(target, camera with { Pixels = new Size(extent.Width, extent.Height) }, mode);
+        ViewportCapture capture = new(target) { Cameras = [camera with { Pixels = new Size(extent.Width, extent.Height) }], Mode = mode, IncludesPlugInDrawing = false };
         return Captured(workspace, capture, renderer => (capture with { Style = style }).Whole(workspace.Document,
             tile => tile.Picture((view, _) => view.Upload(renderer.Textures))), page, appearance).Map(static texture => Framed(texture));
     }
@@ -175,22 +184,31 @@ internal static class RenderPicture {
         IO<TextureLease> Lines(PixelExtent extent)
             => from camera in entry.Camera(workspace.Document, moment)
                from sized in IO.lift(camera.Sized(new Size(extent.Width, extent.Height)))
-               from texture in Captured(workspace, new ViewportCapture(ViewportTarget.Active, sized, DisplayModeDescription.WireframeId), renderer =>
-                   LineWork.Read(workspace.Document, sized, DisplayModeDescription.WireframeId,
+               from texture in Captured(workspace, new ViewportCapture(ViewportTarget.Active) { Cameras = [sized], Mode = DisplayModeDescription.WireframeId }, renderer =>
+                   ViewportCapture.Lines(workspace.Document, sized, DisplayModeDescription.WireframeId,
                        OverlayFeatures.Edges | OverlayFeatures.Isocurves | OverlayFeatures.Curves | OverlayFeatures.SectionBoundary, view => view.Upload(renderer.Textures)))
                select texture;
     }
 
-    [Description("Pixels around a place. The whole picture is drawn once at its own size, so the place moves over it without another drawing")]
-    public static IO<ImageSource> Loupe(Workspace workspace, GradedFrame frame, PictureKind kind, UnitPoint center)
-        => Backed((
-            from whole in use(PictureCache.Of(workspace.Document).GetOrRender(
-                new PictureKey(workspace.Picture.SourceId, workspace.Picture.Revision, kind, UnitRect.Unit, frame.Extent) { Fine = true },
-                () => Render(workspace, frame, kind, frame.Extent).Map(static drawn => drawn.Picture)))
+    [Description("Pixels around a place. A picture small enough to draw at once is drawn at its own size and kept, so the place moves over it without another drawing. Of a larger one, such as an A0 sheet, a piece around the place is drawn")]
+    public static IO<ImageSource> Loupe(Workspace workspace, GradedFrame frame, PictureKind kind, UnitPoint center) {
+        Rectangle lens = frame.Extent.Around(center, new Vector2(LoupeSide));
+        return Backed((
             from renderer in MetalRenderer.Default
-            from pixels in renderer.Rendered(new Picture.Filtered(Picture.Of(whole, s_shown), new ImageFilter.Crop(frame.Extent.Around(center, new Vector2(LoupeSide)))))
+            let whole = WindowedPicture.Fits(frame.Extent, renderer)
+            let piece = whole ? new Rectangle(0, 0, frame.Extent.Width, frame.Extent.Height)
+                : new Rectangle(Start(lens.X, frame.Extent.Width), Start(lens.Y, frame.Extent.Height), int.Min(PieceSide, frame.Extent.Width), int.Min(PieceSide, frame.Extent.Height))
+            from size in IO.lift(PixelExtent.Validated(piece.Width, piece.Height))
+            from drawn in use(PictureCache.Of(workspace.Document).GetOrRender(
+                new PictureKey(workspace.Picture.SourceId, workspace.Picture.Revision, kind, frame.Extent.Area(piece), size) { Native = true },
+                () => !whole && kind is PictureKind.Graded graded ? frame.Part(graded.Stack.Supplied(frame.Source.Roles), piece, size, ColorEncoding.Srgb)
+                    : Render(workspace, frame, kind, size, Conversions.Present(!whole, piece)).Map(static drawn => drawn.Picture)))
+            from pixels in renderer.Rendered(new Picture.Filtered(Picture.Of(drawn, s_shown), new ImageFilter.Crop(lens with { X = lens.X - piece.X, Y = lens.Y - piece.Y })))
             from lease in IO.lift(renderer.Textures.Leased(pixels))
             select lease).Bracket());
+
+        static int Start(int at, int length) => int.Clamp(at / (PieceSide / 2) * (PieceSide / 2), 0, int.Max(0, length - PieceSide));
+    }
 
     // --- [RENDERING]
 

@@ -24,7 +24,7 @@ public sealed class CurveReadingTests {
                 Vector3d tangent = rigid * Vector3d.XAxis;
                 using LineCurve line = new(start, start + length * tangent) { Domain = new Interval(-3d, 5d) };
                 double expected = -3d + 8d * fraction;
-                CurveAddress address = (measure, measure.Map(parameter: expected, normalizedParameter: fraction,
+                GeometryAddress address = (measure, measure.Map(parameter: expected, normalizedParameter: fraction,
                     length: fraction * length, normalizedLength: fraction, nurbsForm: expected));
                 (double parameter, Point3d point) = line.At(address).Map(static station => (station.Parameter, station.Point)).ThrowIfFail();
                 Assert.Equal(expected, parameter, RhinoMath.SqrtEpsilon);

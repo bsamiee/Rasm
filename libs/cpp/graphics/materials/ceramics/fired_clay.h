@@ -159,6 +159,8 @@ typedef struct SUBJECT(color) material_kiln {
 #ifdef __METAL_VERSION__
     auto exposure(const Unit_identity unit) const -> struct Kiln_exposure;
     auto distorted(const Unit_identity unit, const material_clay_rows clays) const -> Unit_distortion;
+    MEANING("Pieces laid before their fire, each as long, as high and as bent as its heat left it, the joints around them taking up the rest. A side that was cut stays where the cut left it") auto
+    shrunk(const Surface_state laid, const material_clay_rows clays) const -> Surface_state;
     auto reached(const Surface_state held, const struct Kiln_exposure piece) const -> struct Kiln_heat;
     auto fired(const Surface_state held, const struct Kiln_exposure piece, const material_clay_rows clays, const struct Clay_drawing drawing) const -> Surface_state;
 #endif
@@ -167,7 +169,9 @@ typedef struct SUBJECT(color) material_kiln {
 // --- [PIECES]
 
 typedef struct ROLE(substance, 1.0F) material_fired_clay {
-    material_units units MEANING("Pieces laid in a pattern and the lots they come from, one undivided body where their size is 0");
+    material_units units
+        MEANING("Pieces laid in a pattern and the lots they come from. Where their size is 0 it fires the pieces laid before it, whose joints take up what each one shrank, or one undivided "
+                "body");
     material_clay_rows clays MEANING("Clays the pieces are made of. A lot names its own, the first answers for one that names none, and without any the surface beneath is fired as it is");
     material_forming_rows formings MEANING("Ways they are shaped, found by a lot in the same way");
     material_clay_figure_rows figures MEANING("Stamps, reliefs, slips and other clays let into them before the fire, each over the ones before it");
@@ -234,6 +238,34 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
     return {float2(strain), float2(bend), clay.hardened(1.0F + own - middle).value};
 }
 
+[[gnu::always_inline]] inline auto material_kiln::shrunk(const Surface_state laid, const material_clay_rows clays) const -> Surface_state {
+    const Surface_location wall = laid.site * wall_axes;
+    const Surface_unit unit = laid.unit;
+    const float3 extent(unit.half_extent);
+    const auto drawn_back = [&](const Dual<2> side, const float3 along, const float3 half_extent, const float2 strain) {
+        const Dual_vector<2, 2> normal = border_normal(wall, side);
+        return side + abs(dot(normal, along.xy)) * (half_extent.x * strain.x) + abs(dot(normal, float2(-along.y, along.x))) * (half_extent.y * strain.y);
+    };
+    const Unit_distortion change = distorted(unit.own, clays);
+    const auto reduced = [&] {
+        const auto moved = [&](const Surface_corner::Offset side) { return Surface_corner::Offset(drawn_back(side.field(), float3(unit.along), extent, change.strain)); };
+        return with<&Surface_corner::across, &Surface_corner::along>(laid.corner, moved(laid.corner.across), moved(laid.corner.along));
+    };
+    const Surface_corner corner = unit.sawn == 0U ? reduced() : laid.corner;
+    const Dual<2> edge = laid.edge + corner.visibility * (corner.distance() - laid.corner.distance());
+    const auto widened = [&] {
+        const Dual<2> beyond = laid.gap - max(laid.edge, 0.0F);
+        return max(edge, 0.0F) + max(drawn_back(beyond, float3(unit.neighbor_along), float3(unit.neighbor_half_extent), distorted(unit.neighbor, clays).strain), 0.0F);
+    };
+    const Dual<2> gap = laid.gap.value > 0.0F && unit.neighbor.element != 0U ? widened() : laid.gap;
+    const Dual<2> bow = material_crown{}.raised(unit.within, extent.xy, 0.5F * change.curvature * extent.xy * extent.xy) * unit_coverage(edge);
+    const Surface_state finished = faced(laid)
+                                       .with<&Surface_state::edge, &Surface_state::corner, &Surface_state::gap, &Surface_state::bed, &Surface_state::unit>(
+                                           edge, corner, gap, laid.bed + bow, with<&Surface_unit::half_extent>(unit, metal::packed_float3(extent * float3(1.0F - change.strain, 1.0F))))
+                                       .raised(bow);
+    return laid.gap_depth > 0.0F ? finished : recessed(finished);
+}
+
 // --- [FIRE]
 
 [[gnu::always_inline]] inline auto material_kiln::reached(const Surface_state held, const Kiln_exposure piece) const -> Kiln_heat {
@@ -250,7 +282,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
     };
     const Dual<2> covered = kissed.band > 0.0F && kissed.pieces.holds(held.unit, setting) ? crossed() : Dual<2>();
     const Dual<2> uneven = drift > 0.0F ? rough(held.stock, patch, heat_hurst, branch(seed, 1U)) * drift : Dual<2>();
-    const Dual<2> rimmed = arris != 0.0F && margin > 0.0F && held.unit.sawn == 0U ? exp(min(held.edge, 0.0F) * (1.0F / margin)) * (arris * face) : Dual<2>();
+    const Dual<2> rimmed = arris != 0.0F && held.unit.sawn == 0U ? bordering(held, -min(held.edge, 0.0F), margin) * (arris * face) : Dual<2>();
     const Dual<2> core = heart > 0.0F && rind > 0.0F ? body.deeper(0.5F * rind, 1.5F * rind) : Dual<2>();
     const Kiln_heat still{
         piece.temperature + uneven + rimmed - covered * kissed.heat, 1.0F - (1.0F - core * heart) * (1.0F - piece.lot.reduction), 1.0F - body.deeper(0.0F, finest_relief), bordered(core) * heart
@@ -338,7 +370,9 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
 // --- [PIECES]
 
 [[gnu::always_inline]] inline auto material_fired_clay::operator()(const Surface_state held) const -> Surface_state {
-    const Surface_state piece = units.laid(held, [&](const Unit_identity unit, const float3, const float2) { return kiln.distorted(unit, clays); });
+    const bool raw = !units.divided() && metal::isfinite(held.bed.value) && held.unit.own.element != 0U && present(float3(held.unit.half_extent).xy) && held.heat <= 0.0F;
+    const auto formed = [&] { return units.laid(held, [&](const Unit_identity unit, const float3, const float2) { return kiln.distorted(unit, clays); }); };
+    const Surface_state piece = raw ? kiln.shrunk(held, clays) : formed();
     const auto pierced_through = [&] { return perforations.holes.nearest(piece).covered(0.5F * float2(perforations.size), perforations.corner, perforations.bevel) * unit_coverage(piece.edge); };
     const Dual<2> hole = perforations.depth > 0.0F ? pierced_through() : Dual<2>();
     const Surface_state bored = hole.value > 0.0F ? broken_off(piece, Chipped{hole * perforations.depth, hole}) : piece;

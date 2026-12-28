@@ -17,7 +17,8 @@
             "rise": 0.0,
             "porosity": 0.25,
             "roughness": 0.03
-        }
+        },
+        "frozen_puddle": { "synonyms": ["ice on a puddle", "black ice", "frozen pond"], "base": "puddle", "body": { "base": "ice", "hardness": 0.15 }, "film": 0.0, "waves": { "amplitude": 0.0 }, "rise": 0.0, "frozen": 1.0, "source": "Clear ice up to a level, of Mohs 1.5. Later snow lies on it and a thaw takes it" }
     },
     "material_condensation": {
         "cold_bottle": { "synonyms": ["dew", "sweating glass"], "largest": 0.0042, "grades": 6, "coverage": 0.55, "contact": 1.15, "unevenness": 0.11, "body": "water", "runs": 0.045, "run_share": 0.45, "run_length": 0.12, "regrowth": 0.125, "tail": 1.7, "meander": 0.2, "seed": 4 },

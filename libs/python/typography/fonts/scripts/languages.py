@@ -54,6 +54,7 @@ class Script(msgspec.Struct, frozen=True, kw_only=True):
         counters: Letters whose counters close first at small sizes.
         rhythm: Upright letters whose following gap every other gap is kerned to.
         required_ligatures: Letters after each letter that a text may not set apart from it.
+        tanwin: Silent letters a tanwin leans on, the only ones after it in its word.
         tails: Joining groups whose final and isolated forms return in a tail.
     """
 
@@ -81,6 +82,7 @@ class Script(msgspec.Struct, frozen=True, kw_only=True):
     counters: tuple[Code, ...] = (0x0645, 0x0641, 0x0642, 0x0648, 0x0624, 0x0647, 0x0635, 0x0637, 0x0639, 0x0629)
     rhythm: frozenset[Code] = frozenset({0x0627, 0x062F, 0x0630})
     required_ligatures: frozendict[Code, frozenset[Code]] = frozendict({0x0644: frozenset({0x0627, 0x0622, 0x0623, 0x0625, 0x0671})})
+    tanwin: frozenset[Code] = frozenset({0x0627, 0x0649})
     tails: frozenset[str] = frozenset({"BEH", "NOON", "YEH", "FARSI YEH", "KAF", "GAF"})
 
 

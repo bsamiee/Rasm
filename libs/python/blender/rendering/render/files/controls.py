@@ -167,9 +167,9 @@ class FileOutputs(msgspec.Struct, frozen=True):
                     write(scene.render, {"use_stamp_note": True, "stamp_note_text": f"{scene.name} v{path.version} {settings.hex()}"}, scope=scope),
                     add_overscan(scene, frame.overscan, namespace, scope=scope),
                     path.write(scene, namespace=namespace, scope=scope),
-                )
+                ).map(lambda *_: None)
             )
-            .bind(lambda *_: cls.reconcile(addon, scene, Ok(path), scope=scope))
+            .bind(lambda _: cls.reconcile(addon, scene, Ok(path), scope=scope))
             .map(lambda _: None)
         )
 

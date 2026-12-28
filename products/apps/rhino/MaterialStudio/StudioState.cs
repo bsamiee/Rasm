@@ -50,12 +50,14 @@ internal sealed record SelectedSurface(
     SurfaceTarget Target, HashMap<ComponentIndex, Guid> Materials, BoundingBox Bounds, Guid Layer, string LayerName, Option<string> Block) {
     internal Option<Guid> Material => Materials.Find(Target.Face);
     internal bool IsFormed { get; private init; }
-    internal uint Revision { get; private init; }
+    internal (uint Shape, Seq<UInt128> Lying) Revision { get; private init; }
 
     internal static IO<SelectedSurface> Read(RhinoDoc doc, SurfaceTarget target)
         => (from materials in target.Materials(doc)
             from owner in Calls.Of(() => doc.Objects.FindId(target.Object))
             from face in use(() => target.Face.IsSet ? new ObjRef(doc, target.Object, target.Face) : new ObjRef(doc, target.Object))
+            from laid in TexturePlacement.Read(owner)
+            from lying in laid.MapM(static placement => placement.Digest)
             let layer = doc.Layers[owner.Attributes.LayerIndex]
             let whole = owner.Geometry.GetBoundingBox(accurate: false)
             let bounds = Optional(face.Geometry()).Filter(_ => target.Face.IsSet).Map(static part => part.GetBoundingBox(accurate: false))
@@ -63,7 +65,7 @@ internal sealed record SelectedSurface(
             let formed = toHashMap(toSeq(materials.AsIterable()).Choose(row => Optional(doc.RenderMaterials.Find(row.Value)).Filter(ObjectForming.IsFormed)
                 .Map(held => (row.Key, Design: Optional(held as IAppearanceContent).Bind(static content => content.Follows)))))
             select new SelectedSurface(target, materials.Map((face, id) => formed.Find(face).Bind(identity).IfNone(id)), bounds, layer.Id, layer.Name,
-                Optional(owner as InstanceObject).Map(static instance => instance.InstanceDefinition.Name)) { IsFormed = formed.ContainsKey(target.Face), Revision = owner.RuntimeSerialNumber }).Bracket();
+                Optional(owner as InstanceObject).Map(static instance => instance.InstanceDefinition.Name)) { IsFormed = formed.ContainsKey(target.Face), Revision = (owner.RuntimeSerialNumber, lying) }).Bracket();
 }
 
 internal closed record Subject(Guid Id) {
@@ -104,6 +106,7 @@ internal sealed record Workbench {
     public Repairing Repair { get; init; } = new();
     public Option<PickedUnit> Picked { get; init; }
     public Option<CellPen<string>> Pen { get; init; }
+    public GraphView Graph { get; init; } = new();
     public Laying Laying { get; init; } = new();
     public HashSet<Key> Locked { get; init; } = [];
     public Option<LotColors> Colors { get; init; }
@@ -128,6 +131,7 @@ internal sealed record Workbench {
         Repair = Repair with { Chosen = None },
         Picked = None,
         Pen = None,
+        Graph = Graph.Rested,
         Laying = Laying.Rested(),
     };
 

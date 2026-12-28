@@ -20,9 +20,9 @@
     const float rim_width = uniforms.width + 2.0F * uniforms.spread;
     const auto inset_distance = [&] {
         const float2 step = float2(diameter) / float(metal::numeric_limits<short>::max());
-        return Quadratic_arc::signed_distance(Steps<rhino_widget_inset_most_arcs>(uniforms.clip_count), sample.plane + uniforms.radius, rim_width + 1.0F, [&](const uint index) {
+        return Quadratic_curve::signed_distance(Steps<rhino_widget_inset_most_arcs>(uniforms.clip_count), sample.plane + uniforms.radius, rim_width + 1.0F, [&](const uint index) {
             const auto point = [&](const uint corner) { return float2(as_type<ushort2>(outline[3U * index + corner])) * step; };
-            return Quadratic_arc{point(0U), point(1U), point(2U)};
+            return Quadratic_curve{point(0U), point(1U), point(2U)};
         });
     };
     const float distance = uniforms.clip_count != 0U ? inset_distance() : metal::length(sample.plane) - uniforms.radius;

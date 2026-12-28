@@ -24,6 +24,7 @@ public sealed partial class RhinoReason : IFaultReason {
     public static readonly RhinoReason Taken = new("already in use");
     public static readonly RhinoReason Unwritable = new("cannot be written");
     public static readonly RhinoReason Unreadable = new("cannot be read");
+    public static readonly RhinoReason Newer = new("was saved by a newer version of Rhino");
     public static readonly RhinoReason Unqualified = new("malformed");
     public static readonly RhinoReason OutOfMemory = new("out of memory");
     public static readonly RhinoReason Failed = new("failed");
@@ -41,8 +42,6 @@ public static class RhinoResults {
         (Result.Nothing, Some(RhinoReason.Nothing)),
         (Result.UnknownCommand, Some(RhinoReason.Unknown)),
     ];
-
-    private static readonly FrozenSet<RhinoReason> s_endingReasons = s_endings.Choose(static ending => ending.Reason).ToFrozenSet();
 
     extension(Result result) {
         public Fin<Unit> ToFin(object subject)
@@ -66,7 +65,7 @@ public static class RhinoResults {
     extension(Error error) {
         public bool Only(params Seq<RhinoReason> reasons) => error.Count > 0 && AllMatch(error, reasons);
 
-        public bool EndsCommand => HasEnding(error);
+        public bool EndsCommand => Raises(error, static reason => s_endings.Exists(ending => ending.Reason == Some(reason)));
 
         public Error Indexed(int index) => Error.Many(error.FoldM(leaf => Seq(leaf is Fault<RhinoReason> { Index.IsNone: true } fault ? fault.At(index) : leaf)).As());
     }
@@ -77,19 +76,13 @@ public static class RhinoResults {
         _ => false,
     };
 
-    private static bool HasEnding(Error error) => error switch {
-        ManyErrors many => many.Errors.Exists(HasEnding),
-        Fault<RhinoReason> { Reason: var reason } => reason.Exists(s_endingReasons.Contains),
-        _ => false,
-    };
-
-    private static bool ContainsReason(Error error, RhinoReason wanted) => error switch {
-        ManyErrors many => many.Errors.Exists(child => ContainsReason(child, wanted)),
-        Fault<RhinoReason> { Reason: var reason } => reason.Exists(held => held == wanted),
+    private static bool Raises(Error error, Func<RhinoReason, bool> matches) => error switch {
+        ManyErrors many => many.Errors.Exists(child => Raises(child, matches)),
+        Fault<RhinoReason> { Reason: var reason } => reason.Exists(matches),
         _ => false,
     };
 
     private static Fin<Result> Ending(Error error)
-        => s_endings.Find(ending => ending.Reason.Match(Some: wanted => ContainsReason(error, wanted), None: () => error.Is(Errors.Cancelled)))
+        => s_endings.Find(ending => ending.Reason.Match(Some: wanted => Raises(error, held => held == wanted), None: () => error.Is(Errors.Cancelled)))
             .Map(static ending => ending.Status).ToFin(error);
 }

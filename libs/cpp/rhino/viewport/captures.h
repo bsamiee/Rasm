@@ -46,8 +46,9 @@ typedef struct rhino_view_capture {
     int32_t samples;
     rhino_overlay_features_flags features;
     rhino_view_layer layer;
+    float screen_scale;
     bool conduits;
-    uint8_t reserved[7];
+    uint8_t reserved[3];
 } rhino_view_capture;
 
 typedef struct rhino_view_image {

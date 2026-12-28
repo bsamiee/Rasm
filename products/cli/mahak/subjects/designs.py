@@ -103,8 +103,16 @@ def _placed(held: object, steps: Sequence[str], value: object, /) -> object:
         case {**members}, [step, *rest]:
             return {**members, step: _placed(members.get(step, {}), rest, value)}
         case [*rows], [step, *rest]:
-            names = {str(row["name"]): nth for nth, row in reversed(tuple(enumerate(rows))) if isinstance(row, Mapping) and "name" in row}
+            names = {name: nth for nth, row in reversed(tuple(enumerate(rows))) for name in _names(row)}
             nth = range(len(rows))[int(names.get(step, step))]
             return [*rows[:nth], _placed(rows[nth], rest, value), *rows[nth + 1 :]]
         case _:
             raise ValueError(f"{'.'.join(steps)} goes into a value that holds nothing")
+
+
+def _names(entry: object, /) -> tuple[str, ...]:
+    match entry:
+        case {"name": name}:
+            return (str(name),)
+        case _:
+            return ()

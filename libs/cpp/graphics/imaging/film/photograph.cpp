@@ -63,8 +63,8 @@ struct Supplied_marks {
 };
 
 struct Exposed_strip {
-    const Film_strip& strip;
-    const Film_stage& stage;
+    Film_strip strip;
+    Film_stage stage;
     Film_frame frame;
     scheduling_resource image;
     metal_grid_origin whole;
@@ -74,8 +74,8 @@ struct Exposed_strip {
 };
 
 struct Fitted_gate {
-    Film_gate gate{};
     Film_wear wear{};
+    Film_gate gate{};
     bool fitted{};
 };
 
@@ -249,7 +249,7 @@ auto opened(Film_gate gate) -> Film_gate {
 }
 
 auto fitted(const Film_passage& passage, const Film_frame& frame) -> Fitted_gate {
-    auto held = passage.gate != nullptr ? Fitted_gate{.gate = *passage.gate, .wear = passage.wear, .fitted = true} : Fitted_gate{.gate = opened({})};
+    auto held = passage.gate != nullptr ? Fitted_gate{.wear = passage.wear, .gate = *passage.gate, .fitted = true} : Fitted_gate{.gate = opened({})};
     held.gate.marking.frame = frame;
     return held;
 }
@@ -551,7 +551,7 @@ extern "C" auto imaging_film_burn_plan(const Imaging_film_burning* burning, cons
         const bool filmed = plan.holds(imaging_film_burn_role_dyes);
         const auto film = plan.supplied(filmed ? imaging_film_burn_role_dyes : imaging_film_burn_role_picture, any);
         const auto table = plan.supplied(imaging_film_burn_role_table, plane(scheduling_format_any, film_table_width, film_table_height));
-        burned(plan, *burning, as_role(imaging_film_burn_role_transmitted, any), {.film = film, .table = table, .heat = imaging_film_burn_role_heat, .pictured = !filmed});
+        const auto _ = burned(plan, *burning, as_role(imaging_film_burn_role_transmitted, any), {.film = film, .table = table, .heat = imaging_film_burn_role_heat, .pictured = !filmed});
         return plan;
     };
     const auto pictures = roles(request->held, {imaging_film_burn_role_picture, imaging_film_burn_role_dyes});
@@ -561,7 +561,7 @@ extern "C" auto imaging_film_burn_plan(const Imaging_film_burning* burning, cons
 extern "C" auto imaging_film_table_plan(const Film_process* process, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     const auto baked = [&] {
         Plan plan{*request, imaging_film_role_table};
-        process_table(plan, *process);
+        const auto _ = process_table(plan, *process);
         return plan;
     };
     return stated([&] { return std::expected<void, scheduling_refusal>{}.transform(baked); }, storage, size, refusal);

@@ -91,16 +91,14 @@ struct Placement {
 
 // --- [TRIANGLES]
 
-auto strided(const double* values, std::size_t stride, std::size_t index) -> ON_3dPoint { return ON_3dPoint{std::next(values, static_cast<std::ptrdiff_t>(stride * index))}; }
+auto strided(const double& first, std::size_t stride, std::size_t index) -> ON_3dPoint { return ON_3dPoint{std::next(&first, static_cast<std::ptrdiff_t>(stride * index))}; }
 
 auto fragments_of(const ON_SubDMesh& mesh) -> std::vector<std::reference_wrapper<const ON_SubDMeshFragment>> {
     std::vector<std::reference_wrapper<const ON_SubDMeshFragment>> fragments;
     fragments.reserve(mesh.FragmentCount());
-    std::ranges::for_each(borrowed(mesh.FirstFragment()), [&fragments](const ON_SubDMeshFragment& first) {
-        iterate(std::cref(first), [&fragments](std::reference_wrapper<const ON_SubDMeshFragment> fragment) {
-            fragments.push_back(fragment);
-            return borrowed(static_cast<const ON_SubDMeshFragment*>(fragment.get().m_next_fragment)).transform([](const ON_SubDMeshFragment& next) static { return std::cref(next); });
-        });
+    const auto _ = iterate(borrowed(mesh.FirstFragment()), [&fragments](const std::optional<const ON_SubDMeshFragment&>& fragment) {
+        fragments.append_range(fragment);
+        return fragment.transform([](const ON_SubDMeshFragment& held) static { return borrowed(static_cast<const ON_SubDMeshFragment*>(held.m_next_fragment)); });
     });
     return fragments;
 }
@@ -122,8 +120,8 @@ auto Triangulation::add(const ON_Mesh& mesh, bool by_face) -> void {
 auto Triangulation::add(const ON_SubDMeshFragment& fragment) -> void {
     const auto base = static_cast<std::uint32_t>(positions.size());
     const auto points = std::views::indices(fragment.PointCount());
-    positions.append_range(points | std::views::transform([&](unsigned int index) { return strided(fragment.m_P, fragment.m_P_stride, index); }));
-    normals.append_range(points | std::views::transform([&](unsigned int index) { return ON_3fVector{ON_3dVector{strided(fragment.m_N, fragment.m_N_stride, index)}}; }));
+    positions.append_range(points | std::views::transform([&](unsigned int index) { return strided(*fragment.m_P, fragment.m_P_stride, index); }));
+    normals.append_range(points | std::views::transform([&](unsigned int index) { return ON_3fVector{ON_3dVector{strided(*fragment.m_N, fragment.m_N_stride, index)}}; }));
     std::ranges::for_each(std::views::indices(static_cast<std::size_t>(fragment.m_grid.m_F_count)), [&](std::size_t index) {
         std::array<std::uint32_t, 4> quad{};
         std::ranges::copy_n(std::next(fragment.m_grid.m_F, static_cast<std::ptrdiff_t>(index * fragment.m_grid.m_F_stride)), 4, quad.begin());
@@ -243,13 +241,13 @@ auto Surface::of(std::span<const rhino_shaded_surface> stated) -> std::expected<
         return std::pair{mapping, mapping != nullptr ? std::make_shared<const Mapping>(Mapping{.stated = *mapping, .content = mapping->MappingCRC()}) : nullptr};
     }) | std::ranges::to<std::map<const ON_TextureMapping*, std::shared_ptr<const Mapping>>>();
     return traverse(stated, [&](const rhino_shaded_surface& row) {
-        const auto made = [&](std::vector<ON_COMPONENT_INDEX> faces, std::span<const rhino_uuid> instances, const ON_Xform& to_material) {
+        const auto made = [&](std::vector<ON_COMPONENT_INDEX> covered, std::span<const rhino_uuid> instances, const ON_Xform& to_meters) {
             return Surface{
-                .to_material = to_material,
+                .to_material = to_meters,
                 .path = std::views::concat(instances, std::views::single(row.object)) | std::views::transform([](const rhino_uuid& id) static {
                     return std::bit_cast<ON_UUID>(id);
                 }) | std::ranges::to<std::vector>(),
-                .faces = std::move(faces),
+                .faces = std::move(covered),
                 .mapping = mappings.find(row.texture_mapping)->second,
                 .slot = row.slot,
                 .translucent = row.translucent
@@ -340,7 +338,7 @@ auto Mesh::coordinates(const ON_TextureMapping& mapping) const -> std::expected<
     const auto of_fragment = [&](const ON_SubDMeshFragment& fragment) {
         return traverse(std::views::indices(fragment.PointCount()), [&](unsigned int index) {
             return filled(ON_3dPoint{}, values::Rhino_error::declined, [&](ON_3dPoint& at) {
-                return mapping.Evaluate(strided(fragment.m_P, fragment.m_P_stride, index), ON_3dVector{strided(fragment.m_N, fragment.m_N_stride, index)}, &at) != 0;
+                return mapping.Evaluate(strided(*fragment.m_P, fragment.m_P_stride, index), ON_3dVector{strided(*fragment.m_N, fragment.m_N_stride, index)}, &at) != 0;
             }).transform(packed);
         });
     };
@@ -507,18 +505,18 @@ auto View::of(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass,
     return data::outcomes::present(pass.projection(), values::Rhino_error::unsupported).transform([&](const ON_Xform& world_to_clip) {
         const auto& metadata = pass.metadata.get();
         const auto& seen = pipeline.VP();
-        const auto viewport_id = std::bit_cast<ON_UUID>(metadata.viewport);
+        const auto port_id = std::bit_cast<ON_UUID>(metadata.viewport);
         const ON_3dPoint eye = seen.CameraLocation();
         const ON_3dPoint origin = scene->meters * eye;
         const auto clipping = viewport::Clipping::of(pipeline);
-        const auto planes = clipping.planes
-                            | std::views::filter([&](const ON_ClippingPlaneInfo& plane) { return clipping.enabled && plane.m_bEnabled; })
-                            | std::views::take(std::size_t{rhino_shading_most_planes})
-                            | std::ranges::to<std::vector>();
-        auto ids = planes | std::views::transform(&ON_ClippingPlaneInfo::m_plane_id) | std::ranges::to<std::vector>();
-        const auto listed = [&] { return std::make_shared<const std::vector<rhino_shading_visible>>(shown_instances(pipeline, *scene, viewport_id, ids)); };
-        auto instances = before && before->scene == scene && before->planes == ids ? before->instances : listed();
-        rhino_shading_camera camera{
+        const auto cutting = clipping.planes
+                             | std::views::filter([&](const ON_ClippingPlaneInfo& plane) { return clipping.enabled && plane.m_bEnabled; })
+                             | std::views::take(std::size_t{rhino_shading_most_planes})
+                             | std::ranges::to<std::vector>();
+        auto ids = cutting | std::views::transform(&ON_ClippingPlaneInfo::m_plane_id) | std::ranges::to<std::vector>();
+        const auto listed = [&] { return std::make_shared<const std::vector<rhino_shading_visible>>(shown_instances(pipeline, *scene, port_id, ids)); };
+        auto placed_in_view = before && before->scene == scene && before->planes == ids ? before->instances : listed();
+        rhino_shading_camera lens{
             .projection =
                 {.to_clip = metal_clip(world_to_clip * ON_Xform::TranslationTransformation(eye - ON_3dPoint::Origin) * ON_Xform::DiagonalTransformation(1.0 / scene->meters)),
                     .eye = packed(origin),
@@ -529,7 +527,7 @@ auto View::of(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass,
             .reserved = 0U,
             .planes = {}
         };
-        std::ranges::transform(planes, std::begin(camera.planes), [&](const ON_ClippingPlaneInfo& plane) {
+        std::ranges::transform(cutting, std::begin(lens.planes), [&](const ON_ClippingPlaneInfo& plane) {
             const auto& equation = plane.m_plane_equation;
             return rhino_shading_plane{
                 .equation = {static_cast<float>(equation.x), static_cast<float>(equation.y), static_cast<float>(equation.z), static_cast<float>(scene->meters * equation.ValueAt(eye))},
@@ -545,19 +543,19 @@ auto View::of(const CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass,
             const Scene::Instance& instance = scene->instances[row.instance];
             return std::ranges::none_of(sides, [&](const ON_PlaneEquation& plane) { return plane.ValueAt(instance.middle) < -instance.radius; });
         };
-        auto rows = *instances | std::views::filter(in_frustum) | std::ranges::to<std::vector>();
+        auto visible = *placed_in_view | std::views::filter(in_frustum) | std::ranges::to<std::vector>();
         const auto opaque = [&](const rhino_shading_visible& row) { return scene->part_of(row.instance).row.translucent == 0U; };
         const auto distance = [&](const rhino_shading_visible& row) { return scene->instances[row.instance].middle.DistanceTo(eye); };
-        std::ranges::stable_sort(std::ranges::partition_point(rows, opaque), rows.end(), std::ranges::greater{}, distance);
+        std::ranges::stable_sort(std::ranges::partition_point(visible, opaque), visible.end(), std::ranges::greater{}, distance);
         const rhino_region& port = metadata.viewport_port;
         return View{
-            .camera = camera,
+            .camera = lens,
             .scene = std::move(scene),
-            .instances = std::move(instances),
+            .instances = std::move(placed_in_view),
             .planes = std::move(ids),
-            .rows = std::move(rows),
+            .rows = std::move(visible),
             .format = pass.format,
-            .viewport_id = viewport_id,
+            .viewport_id = port_id,
             .size = port.width > 0 && port.height > 0 ? ON_2iSize{port.width, port.height} : ON_2iSize{metadata.frame_width, metadata.frame_height},
             .stereo_eye = pipeline.ActiveStereoProjection()
         };

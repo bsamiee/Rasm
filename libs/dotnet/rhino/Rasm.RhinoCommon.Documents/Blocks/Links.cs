@@ -32,7 +32,7 @@ public sealed record DefinitionLink(
 
 public sealed record LinkClosure(
     LinkedModel Root, ArrayBidirectionalGraph<LinkedModel, DefinitionLink> Graph,
-    HashMap<LinkedModel, Fin<(LengthUnit Unit, Option<string> Log, Seq<DefinitionLink> Links)>> Readings) {
+    HashMap<LinkedModel, Fin<(LengthUnit Unit, Seq<DefinitionLink> Links)>> Readings) {
     public Seq<(DefinitionLink Link, Error Error)> Broken
         => toSeq(Graph.Edges).Choose(edge => Readings[edge.Target].Match(
             Succ: static _ => Option<(DefinitionLink Link, Error Error)>.None, Fail: error => Some((Link: edge, Error: error))));
@@ -73,18 +73,18 @@ public static class Links {
             .Map(reached => new LinkClosure(root, reached.Vertices.ToBidirectionalGraph(vertex =>
                 reached.Readings[vertex].ToSeq().Bind(static reading => reading.Links)).ToArrayBidirectionalGraph(), reached.Readings));
 
-    private static IO<(LengthUnit Unit, Option<string> Log, Seq<DefinitionLink> Links)> Read(LinkedModel model)
+    private static IO<(LengthUnit Unit, Seq<DefinitionLink> Links)> Read(LinkedModel model)
         => model switch {
             LinkedModel.Opened { Document: var serial } => IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial))
                 .Bind(doc => Definitions.Live(doc)
-                    .Map(definitions => (Unit: doc.ModelUnits, Log: Option<string>.None, Links: Linked(model, doc.SavedFile, doc.FindFile, definitions)))
+                    .Map(definitions => (Unit: doc.ModelUnits, Links: Linked(model, doc.SavedFile, doc.FindFile, definitions)))
                     .Bracket())
                 .OnMainThread,
             LinkedModel.Stored { Path: var path } => Archives.Use(
                 path,
-                read => IO.lift(() => (Unit: read.Model.Settings.ModelUnits, read.Log, Links: Linked(model, Some(path), FileSettings.FindFile, read.Model.AllInstanceDefinitions))),
+                archive => IO.lift(() => (Unit: archive.Settings.ModelUnits, Links: Linked(model, Some(path), FileSettings.FindFile, archive.AllInstanceDefinitions))),
                 Some((Tables: File3dm.TableTypeFilter.InstanceDefinition | File3dm.TableTypeFilter.Settings, Objects: File3dm.ObjectTypeFilter.InstanceReference))),
-            LinkedModel.Missing { Definition: var id } => IO.fail<(LengthUnit Unit, Option<string> Log, Seq<DefinitionLink> Links)>(Fault.Of(RhinoReason.Missing, id)),
+            LinkedModel.Missing { Definition: var id } => IO.fail<(LengthUnit Unit, Seq<DefinitionLink> Links)>(Fault.Of(RhinoReason.Missing, id)),
         };
 
     private static Seq<DefinitionLink> Linked(

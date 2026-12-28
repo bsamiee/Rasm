@@ -30,9 +30,9 @@ from rasm.testing.outcomes import refused, settled
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _render(minute: int, camera: str = "Front", blend_file: str = "/jobs/kiosk.blend") -> StoredRender:
+def _render(minute: int, camera: str = "Front", blend_file: str = "/jobs/kiosk.blend", scene: str = "Kiosk") -> StoredRender:
     key = content_hash(StoredRender, minute, camera, blend_file)
-    origin = RenderOrigin(blend_file=blend_file, scene_name="Kiosk", camera_name=camera, engine="CYCLES", sample=SceneFrame(1))
+    origin = RenderOrigin(blend_file=blend_file, scene_name=scene, camera_name=camera, engine="CYCLES", sample=SceneFrame(1))
     return StoredRender(key=key, picture=key, space="Linear Rec.709", raw=None, size=(8, 4), moment=datetime.datetime(2026, 5, 1, 12, minute, tzinfo=datetime.UTC), session="", origin=origin)
 
 
@@ -90,22 +90,23 @@ def test_two_sessions_keep_each_others_renders_notes_and_removals(opened: Callab
     assert theirs.renders == (second,)
 
 
-def test_render_before_is_of_the_same_camera_and_outlives_the_limit(opened: Callable[[], tuple[StoredRenders, list[frozenset[ContentHash]]]]) -> None:
+@pytest.mark.parametrize("own_scenes", [False, True], ids=["cameras of one scene", "a scene for each camera"])
+def test_render_before_is_of_the_same_camera_and_outlives_the_limit(opened: Callable[[], tuple[StoredRenders, list[frozenset[ContentHash]]]], *, own_scenes: bool) -> None:
     """Render twelve cameras twice under a limit of ten, beside another project with a scene and camera of the same names."""
     renders, _ = opened()
     elsewhere, picked = _render(0, "Camera 1", "/jobs/other.blend"), _render(1, "Camera 1", "/jobs/other.blend")
     cameras = tuple(f"Camera {number}" for number in range(12))
-    takes = tuple(tuple(_render(2 + 12 * take + index, camera) for index, camera in enumerate(cameras)) for take in range(2))
+    takes = tuple(tuple(_render(2 + 12 * take + index, camera, scene=camera if own_scenes else "Kiosk") for index, camera in enumerate(cameras)) for take in range(2))
     for render in (elsewhere, picked, *takes[0], *takes[1]):
         settled(renders.add(render, _filled))
     settled(renders.annotate(picked.key, "approved"))
 
-    settled(renders.trim(10, "", takes[1][-1].origin))
+    settled(renders.trim(10, (), takes[1][-1].origin.blend_file))
 
     assert {render.key for render in renders.renders} == {render.key for render in (picked, *takes[0], *takes[1])}
     assert [renders.before(render) for render in takes[1]] == list(map(Some, takes[0]))
     assert renders.before(takes[0][1]) == NOTHING
-    assert set(renders.latest("", takes[1][0].origin)) == set(takes[1])
+    assert {held for render in takes[1] for held in renders.latest("", render.origin)} == set(takes[1])
 
 
 def test_render_history_deduplicates_identical_renders_and_isolates_selected(history: RenderHistory, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:

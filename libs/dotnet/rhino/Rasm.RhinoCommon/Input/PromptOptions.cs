@@ -26,6 +26,8 @@ namespace Rasm.RhinoCommon.Input;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class PromptOptions {
+    private static readonly ConditionalWeakTable<GetBaseClass, Dictionary<string, LocalizeStringPair>> s_shown = [];
+
     private sealed record Lowering<TState, T>(Property<TState> Property, TState State, Func<Commit<TState>, IO<T>> Changed, Seq<TState> Targets)
         : IShapeReader<Option<PromptRoute<T>>> where TState : notnull {
         public Option<PromptRoute<T>> Read<TValue>() where TValue : notnull
@@ -66,19 +68,19 @@ internal static class PromptOptions {
                 (true, [var item]) => Some(Labeled(offer, (getter, name) =>
                     Plain(getter, name, Some(offer.Face(State, item).Name), hidden: false,
                         () => Changed(new Commit<TState>(name.English, state => offer.Apply(state, item)))))),
-                (true, var items) => Some(Labeled(offer, (getter, name) => IO.lift(items.Map(item => offer.Face(State, item).Name).Traverse(static word => ScriptWord.OptionValue(word)).As())
+                (true, var items) => Some(Labeled(offer, (getter, name) => IO.lift(Valued(items.Map(item => offer.Face(State, item).Name).Map(static named => (named, Seq(named)))))
                     .Bind(words => Listed(getter, name, words, None, index =>
                         IO.lift(Conversions.Required(items.At(index))).Bind(item => Changed(new Commit<TState>(name.English, state => offer.Apply(state, item)))))))),
             };
 
         private static PromptRoute<T> Labeled(Command<TState> command, Func<GetBaseClass, LocalizeStringPair, IO<(int Option, IO<T> Then)>> add)
-            => new(GetResult.Option, (getter, _) => IO.lift(command.Name.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))).Bind(ScriptWord.OptionName)).Bind(name => add(getter, name)));
+            => new(GetResult.Option, (getter, _) => Shown(getter, command.Name.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))).Bind(static name => ScriptWord.OptionName(name))).Bind(name => add(getter, name)));
     }
 
     // --- [LOWERING]
 
     internal static Seq<PromptRoute<T>> Choose<T>(Seq<(string Name, Func<RhinoDoc, IO<T>> Chosen)> choices)
-        => Words(choices.Map(static choice => choice.Name)).Zip(choices, static (word, choice) => Worked(word, (getter, doc, name) =>
+        => Words(choices.Map(static choice => choice.Name), static name => ScriptWord.OptionName(name)).Zip(choices, static (word, choice) => Worked(word, (getter, doc, name) =>
             Plain(getter, name, None, hidden: false, () => choice.Chosen(doc)))).Strict();
 
     internal static Seq<PromptRoute<T>> Of<TState, T>(Seq<Property<TState>> properties, TState state, Func<Commit<TState>, IO<T>> changed,
@@ -87,10 +89,12 @@ internal static class PromptOptions {
         return (properties.Choose(listing.Property) + rows.Bind(listing.Rows)).Strict();
     }
 
-    [Description("An option for each item, or one that lists them where an item has no word of its own")]
+    [Description("An option for each item, or one that lists them where an item has no word of its own or two have the same")]
     internal static Seq<PromptRoute<T>> Choices<TValue, T>(string prompt, Seq<TValue> items, Option<TValue> current, Func<TValue, IO<T>> chosen) where TValue : notnull
-        => items.Traverse(static item => ScriptWord.OptionName(NameOf(item)).Map(name => (Item: item, Name: name))).As().Match(
-            Succ: options => options.Map(entry => new PromptRoute<T>(GetResult.Option, (getter, _) => Plain(getter, entry.Name, None, hidden: false, () => chosen(entry.Item)))).Strict(),
+        => items.Traverse(static item => ScriptWord.OptionName(NameOf(item), Item.Named(unit, item).Name).Map(name => (Item: item, Name: name))).As()
+            .Bind(static options => Conversions.Unique(options, static entry => entry.Name.English, StringComparer.OrdinalIgnoreCase)).Match(
+            Succ: options => options.Map(entry => new PromptRoute<T>(GetResult.Option, (getter, _) =>
+                Shown(getter, entry.Name).Bind(name => Plain(getter, name, None, hidden: false, () => chosen(entry.Item))))).Strict(),
             Fail: _ => [Worked<T>(prompt, (getter, _, name) => ListedValues(getter, name, items, current, chosen))]);
 
     internal static Seq<TValue> Offered<TValue>(Domain<TValue> domain) where TValue : notnull
@@ -139,7 +143,7 @@ internal static class PromptOptions {
                 [] => None,
                 [var only] when current.Exists(held => held.Equals(only)) => None,
                 [var only] => Some(Row((getter, doc, name) =>
-                    IO.lift(ScriptWord.OptionValue(Named([only], named)[0])).Bind(word => Plain(getter, name, Some(word.Local), hidden: false, () => Committed(property, state, only, doc, changed))))),
+                    IO.lift(Valued(Named([only], named))).Bind(words => Plain(getter, name, Some(words[0].Local), hidden: false, () => Committed(property, state, only, doc, changed))))),
                 [var cleared, var set] => Some(Row((getter, doc, name) =>
                     Toggled(getter, name, (Cleared: cleared, Set: set), current.Exists(held => held.Equals(set)), value => Committed(property, state, value, doc, changed), named))),
                 var items => Some(Row((getter, doc, name) => ListedValues(getter, name, items, current, item => Committed(property, state, item, doc, changed), named))),
@@ -148,14 +152,14 @@ internal static class PromptOptions {
 
         PromptRoute<T> Row(Func<GetBaseClass, RhinoDoc, LocalizeStringPair, IO<(int Option, IO<T> Then)>> add)
             => new(GetResult.Option, (getter, doc) =>
-                from name in IO.lift(ScriptWord.OptionName(property))
+                from name in Shown(getter, ScriptWord.OptionName(property))
                 from option in add(getter, doc, name)
                 from varied in IO.lift(() => getter.SetOptionVaries(option.Option, current.IsNone))
                 select option);
     }
 
     private static PromptRoute<T> Worked<T>(string word, Func<GetBaseClass, RhinoDoc, LocalizeStringPair, IO<(int Option, IO<T> Then)>> add)
-        => new(GetResult.Option, (getter, doc) => IO.lift(ScriptWord.OptionName(word)).Bind(name => add(getter, doc, name)));
+        => new(GetResult.Option, (getter, doc) => Shown(getter, ScriptWord.OptionName(word)).Bind(name => add(getter, doc, name)));
 
     private static IO<T> Committed<TState, TValue, T>(
         Property<TState, TValue> property, TState state, TValue value, RhinoDoc doc, Func<Commit<TState>, IO<T>> changed, Option<Space> space = default,
@@ -189,14 +193,14 @@ internal static class PromptOptions {
     private static IO<(int Option, IO<T> Then)> Toggled<TValue, T>(
         GetBaseClass getter, LocalizeStringPair name, (TValue Cleared, TValue Set) values, bool current, Func<TValue, IO<T>> chosen, Func<TValue, string>? named)
         where TValue : notnull
-        => IO.lift(Named([values.Cleared, values.Set], named).Traverse(static word => ScriptWord.OptionValue(word)).As())
+        => IO.lift(Valued(Named([values.Cleared, values.Set], named)))
             .Bind(words => use(() => new OptionToggle(current, words[0], words[1])))
             .Bind(holder => Held(name, () => getter.AddOptionToggle(name, ref holder),
                 IO.lift(() => holder.CurrentValue).Bind(flag => chosen(flag ? values.Set : values.Cleared))));
 
     private static IO<(int Option, IO<T> Then)> ListedValues<TValue, T>(GetBaseClass getter, LocalizeStringPair name, Seq<TValue> items, Option<TValue> current,
         Func<TValue, IO<T>> chosen, Func<TValue, string>? named = null) where TValue : notnull
-        => from words in IO.lift(Named(items, named).Traverse(static word => ScriptWord.OptionValue(word)).As())
+        => from words in IO.lift(Valued(Named(items, named)))
            let at = current.Bind(held => items.Map(static (item, index) => (Item: item, Index: index)).Find(row => row.Item.Equals(held)).Map(static row => row.Index))
            from option in Listed(getter, name, words, at, index => IO.lift(Conversions.Required(items.At(index))).Bind(chosen))
            select option;
@@ -253,20 +257,45 @@ internal static class PromptOptions {
 
     // --- [WORDS]
 
-    private static Seq<string> Words(Seq<string> names) {
-        Seq<Option<string>> words = names.Map(static name => ScriptWord.OptionName(name).ToOption().Map(static word => word.English)).Strict();
+    [Description("The word of an option on the prompt. Where an earlier option has the same translation the English word stands, so typing reaches both")]
+    private static IO<LocalizeStringPair> Shown(GetBaseClass getter, Fin<LocalizeStringPair> word)
+        => IO.lift(() => word.Map(name => s_shown.GetValue(getter, static _ => new(StringComparer.CurrentCultureIgnoreCase)).TryAdd(name.Local, name)
+            ? name : new LocalizeStringPair(name.English, name.English)));
+
+    internal static IO<Unit> Cleared(GetBaseClass getter)
+        => IO.lift(() => {
+            getter.ClearCommandOptions();
+            return ignore(s_shown.Remove(getter));
+        });
+
+    [Description("Names that each leave a word of their own at the command line. One that leaves none, or the word of another, goes by its place as well, as Section 1.1 beside Section 11")]
+    private static Seq<string> Words(Seq<string> names, Func<string, Fin<LocalizeStringPair>> worded) {
+        Seq<Option<string>> words = names.Map(name => worded(name).ToOption().Map(static word => word.English)).Strict();
         return names.Map((name, index) => words[index].Exists(word => words.Count(other => other.Exists(held => string.Equals(held, word, StringComparison.OrdinalIgnoreCase))) is 1)
-            ? name : string.Create(CultureInfo.InvariantCulture, $"Item{index + 1}_{name}")).Strict();
+            ? name : string.Create(CultureInfo.InvariantCulture, $"Item{index + 1}{name}")).Strict();
     }
 
-    [Description("The script word of each choice where it has one of its own, and the label it goes by where not")]
-    private static Seq<string> Named<TValue>(Seq<TValue> items, Func<TValue, string>? named) where TValue : notnull {
+    private static Fin<Seq<LocalizeStringPair>> Valued(Seq<(string Name, Seq<string> Said)> choices)
+        => Words(choices.Map(static choice => choice.Name), static name => ScriptWord.OptionValue(name)).Zip(choices, static (name, choice) => ScriptWord.OptionValue(name, choice.Said))
+            .Traverse(identity).As();
+
+    [Description("The script word of each choice where it has one of its own, and the label it goes by where not, with what a panel translates")]
+    private static Seq<(string Name, Seq<string> Said)> Named<TValue>(Seq<TValue> items, Func<TValue, string>? named) where TValue : notnull {
         Seq<Option<string>> words = items.Map(static item => ScriptValue.Of(item).Word).Strict();
-        return items.Map((item, index) => words[index].Filter(word => words.Count(other => other == Some(word)) is 1)
-            .IfNone(() => named?.Invoke(item) ?? Item.Named(unit, item).Name)).Strict();
+        return items.Map((item, index) => {
+            string label = named?.Invoke(item) ?? Item.Named(unit, item).Name;
+            return (words[index].Filter(word => words.Count(other => other == Some(word)) is 1).IfNone(label),
+                item is bool ? words[index].Fold(Seq(label), static (said, word) => said.Add($"Value.{word}")) : Seq(label));
+        }).Strict();
     }
 
-    internal static Fin<LocalizeStringPair> Worded<TValue>(TValue value) where TValue : notnull => ScriptWord.OptionValue(NameOf(value));
+    [Description("The word a prompt offers for one of the choices")]
+    internal static Option<string> WordOf<TValue>(Seq<TValue> items, TValue value, Option<Func<TValue, string>> named) where TValue : notnull
+        => from place in items.Map(static (item, index) => (Item: item, Index: index)).Find(row => row.Item.Equals(value)).Map(static row => row.Index)
+           from words in Valued(Named(items, named.Match<Func<TValue, string>?>(Some: identity, None: static () => null))).ToOption()
+           select words[place].English;
+
+    internal static Fin<LocalizeStringPair> Worded<TValue>(TValue value) where TValue : notnull => ScriptWord.OptionValue(NameOf(value), Item.Named(unit, value).Name);
 
     private static string NameOf<TValue>(TValue value) where TValue : notnull
         => ScriptValue.Of(value).Word.IfNone(() => Item.Named(unit, value).Name);

@@ -29,7 +29,7 @@ public class MetalRendererBenchmarks : FramePassBenchmarks {
         new GradingPrimary.Linear { Contrast = GradingRgbm.Unit with { Master = 1.15f }, Saturation = 1.08f }.Graded(Gamut.Acescg)
             .IfNone(static () => throw new InvalidOperationException("Primary grade transform missing.")),
         new ColorTransform.GamutCompression(GamutCompression.Reference),
-        (ToneZones.Default with { SContrast = 1.12f })
+        (ToneZones.Default with { Contrast = 1.12f })
             .Graded(GradingStyle.Linear)
             .IfNone(static () => throw new InvalidOperationException("Tone zones transform missing.")),
         ViewTransform.AcesFitted.Formed(new(Gamut.Acescg, new Transfer.Linear()), DisplayDevice.DisplayP3.Encoding),

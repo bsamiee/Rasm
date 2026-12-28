@@ -245,7 +245,7 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True):
 
     condition: ClassVar[conditions.Condition] = (
         SAVED_FILE
-        & conditions.Count(
+        & conditions.Contains(
             collection=Descriptor(root=bpy.types.Scene, prop=bpy.types.Scene.bl_rna.properties["view_layers"]),
             where=conditions.Equals(descriptor=Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties["use"])),
         )

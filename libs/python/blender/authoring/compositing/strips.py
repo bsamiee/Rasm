@@ -9,7 +9,6 @@ from typing import Annotated, ClassVar, Final, final, override
 from bl_ui.space_sequencer import SEQUENCER_MT_modifier_add
 import bpy
 from expression import Error, Ok, option
-from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -26,7 +25,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.entries import place_group, PlacedEffect
 from rasm.compositing.effects.graphs import effect_group, GroupContext
 from rasm.datablocks.animation import clear_animation, copy_animation
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.operators import call_operator, OperatorFunction
 from rasm.datablocks.rna.conditions import Condition, Equals, Present
@@ -90,7 +89,7 @@ class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
     @override
     def _added[R: CompositorRecord](self, effect: CompositorEffect[R], entry: Entry[R], index: int, name: str | None, scope: ExitStack | None, /) -> Outcome[PlacedEffect[R]]:
         def modified(group: bpy.types.NodeTree, rollback: ExitStack) -> Outcome[PlacedEffect[R]]:
-            made = catch(self.holder.modifiers.new, exception=RuntimeError)(name=name or effect.title, type="COMPOSITOR").map_error(partial(Fault.of, BlenderReason.REFUSED, self.holder))
+            made = bpy_call(self.holder, self.holder.modifiers.new, name=name or effect.title, type="COMPOSITOR")
             placed = self._taken(made, rollback).bind(lambda modifier: write(modifier, {"node_group": group}).bind(lambda _: self._moved(modifier.name, index)).map(lambda _: modifier))
             return placed.map(lambda modifier: self._held(effect, modifier))
 
@@ -113,9 +112,7 @@ class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
     @override
     def _removed(self, held: PlacedEffect, /) -> Outcome[None]:
         modifiers = self.holder.modifiers
-        return clear_animation(held.owner, shared=False).bind(
-            lambda _: catch(modifiers.remove, exception=RuntimeError)(modifiers[held.owner.name]).map_error(partial(Fault.of, BlenderReason.REFUSED, self.holder))
-        )
+        return clear_animation(held.owner, shared=False).bind(lambda _: bpy_call(self.holder, modifiers.remove, modifiers[held.owner.name]))
 
     @override
     def settle(self, *, scope: ExitStack | None = None) -> Outcome[bool]:
@@ -188,7 +185,7 @@ class StripCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case Placement.MODIFIER:
                     return StripEffects(strip, self.catalog, namespace).place(entry)
                 case Placement.STRIP:
-                    return add_effect_strip(editor, entry, self.catalog, namespace, inputs=(strip,))
+                    return add_effect_strip(editor, entry, self.catalog, namespace, below=strip)
 
         made = self.catalog.offer(call.properties.kind).bind(lambda row: row.entry(scene)).bind(placed)
         return made.map(lambda held: Finished(reports=(("INFO", f"Added {held.effect.title} to {strip.name}"),)))
@@ -209,60 +206,51 @@ def add_effect_strip[R: CompositorRecord](
     namespace: str,
     /,
     *,
-    inputs: tuple[()] | tuple[bpy.types.Strip] | tuple[bpy.types.Strip, bpy.types.Strip] = (),
+    below: bpy.types.Strip | None = None,
     channel: int | None = None,
     start: int | None = None,
     length: int | None = None,
     name: str | None = None,
     scope: ExitStack | None = None,
 ) -> Outcome[PlacedEffect[R]]:
-    """Adds a compositor strip that is an effect: over a strip, between two, or a picture of its own.
+    """Adds a compositor strip that is an effect, over a strip and on the frames of that one, or as a picture of its own.
 
     Args:
-        editor: Sequencer that takes the strip. Strips inside a meta strip get it beside them.
+        editor: Sequencer that takes the strip. Over a strip inside a meta strip it goes beside that one.
         entry: Effect with its values.
         catalog: Catalog the effect is from.
         namespace: Owner of its group.
-        inputs: Strips it reads, one it changes or two it goes between. None for an effect that makes its own picture.
-        channel: Channel, the first free one above its inputs while `None`.
-        start: First frame, that of the frames its inputs share while `None`, or of the scene's range without any.
-        length: Frames it lasts, to the end of those while `None`.
+        below: Strip whose picture it changes, `None` for an effect that makes its own.
+        channel: Channel, the first free one while `None`, above the strip it changes.
+        start: First frame of a picture of its own, that of the scene while `None`.
+        length: Frames such a picture lasts, to the end of the scene while `None`.
         name: Name of the strip, that of the effect while `None`.
         scope: Scope that removes it again when it closes.
 
     Returns:
-        The effect in place, or a fault that leaves the sequencer as it was, as for inputs that share no frame or an effect that reads more than a picture.
+        The effect in place, or a fault that leaves the sequencer as it was, as for a start past the end or an effect that reads more than a picture.
     """
-    scene = present(editor, "scene", owning_id(editor, bpy.types.Scene))
 
-    def added(owner: bpy.types.Scene, effect: CompositorEffect[R]) -> Outcome[PlacedEffect[R]]:
-        parent = inputs[0].parent_meta() if inputs else None
-        strips = parent.strips if isinstance(parent, bpy.types.MetaStrip) else editor.strips
-        spans = tuple((strip.left_handle, strip.right_handle) for strip in inputs) or ((owner.frame_start, owner.frame_end + 1),)
-        first = max(left for left, _ in spans) if start is None else start
-        end = min(right for _, right in spans) if length is None else first + length
-        limits = Descriptor.of(bpy.types.Strip, "channel", bpy.types.IntProperty).prop
+    def added(scene: bpy.types.Scene, effect: CompositorEffect[R]) -> Outcome[PlacedEffect[R]]:
+        parent, limits = None if below is None else below.parent_meta(), Descriptor.of(bpy.types.Strip, "channel", bpy.types.IntProperty).prop
+        strips, display = parent.strips if isinstance(parent, bpy.types.MetaStrip) else editor.strips, catalog.reads_display(effect.kind)
+        own = scene.frame_start if start is None else start
+        lowest, first, end = (0, own, scene.frame_end + 1 if length is None else own + length) if below is None else (below.channel, below.left_handle, below.right_handle)
         occupied = {strip.channel for strip in strips if strip.left_handle < end and first < strip.right_handle}
-        above = range(max((strip.channel for strip in inputs), default=0) + 1, limits.hard_max + 1)
-        free = next((index for index in above if index not in occupied), None) if channel is None else channel
+        free = next((index for index in range(lowest + 1, limits.hard_max + 1) if index not in occupied), None) if channel is None else channel
         if first >= end:
-            return Error(Fault.of(Reason.OUTSIDE, effect.title, (first, end), member="strips that share a frame"))
+            return Error(Fault.of(Reason.OUTSIDE, effect.title, (first, end), member="a start ahead of the end"))
 
         def made(index: int, group: bpy.types.NodeTree, rollback: ExitStack) -> Outcome[PlacedEffect[R]]:
-            one, two = (*inputs, None, None)[:2]
-            strip = catch(strips.new_effect, exception=RuntimeError)(name or effect.title, "COMPOSITOR", index, first, length=end - first, input1=one, input2=two)
-            return (
-                remove_on_exit(rollback, strips.remove, strip.map_error(partial(Fault.of, BlenderReason.REFUSED, strips)))
-                .bind(partial(typed, bpy.types.CompositorStrip, strips))
-                .bind(lambda held: write(held, {"node_group": group}).map(lambda _: StripEffect(effect=effect, scene=owner, owner=held, namespace=namespace, display=display)))
-            )
+            strip = remove_on_exit(rollback, strips.remove, bpy_call(strips, strips.new_effect, name or effect.title, "COMPOSITOR", index, first, length=end - first, input1=below))
+            placed = strip.bind(partial(typed, bpy.types.CompositorStrip, strips)).bind(lambda held: write(held, {"node_group": group}).map(lambda _: held))
+            return placed.map(lambda held: StripEffect(effect=effect, scene=scene, owner=held, namespace=namespace, display=display))
 
-        chosen, display = present(strips, limits.identifier, free), catalog.reads_display(effect.kind)
-        return combined(chosen, _picture_alone(effect, entry, owner)).bind(
-            lambda index, _: place_group(effect, entry, owner, namespace, partial(made, index), define=partial(_strip_group, whole=True, display=display), scope=scope)
+        return combined(present(strips, limits.identifier, free), _picture_alone(effect, entry, scene)).bind(
+            lambda index, _: place_group(effect, entry, scene, namespace, partial(made, index), define=partial(_strip_group, whole=True, display=display), scope=scope)
         )
 
-    return combined(scene, catalog.find(type(entry.record))).bind(added)
+    return combined(present(editor, "scene", owning_id(editor, bpy.types.Scene)), catalog.find(type(entry.record))).bind(added)
 
 
 def _picture_alone[R: CompositorRecord](effect: CompositorEffect[R], entry: Entry[R], scene: bpy.types.Scene, /) -> Outcome[None]:

@@ -19,7 +19,7 @@
         "rolled_chips": {
             "source": "UFGS 09 66 13: 0.53 of the body and 0.70 of the ground face. Lay fitted to NBS BMS98. Depth of the rolling assumed",
             "grading": "chips_1_2",
-            "shape": "marble_chip",
+            "shape": "crushed",
             "volume": 0.53,
             "film": 0.0002,
             "alignment": 0.4,
@@ -44,7 +44,6 @@
         "chips_6_8": { "source": "NTMA reference guide 2025, sieve table, numbers 6 to 8, the largest of a Venetian floor. Equal parts estimated", "sieves": [{ "opening": 0.0286, "passing": 1.0 }, { "opening": 0.0254, "passing": 0.67 }, { "opening": 0.0222, "passing": 0.33 }, { "opening": 0.0191 }] }
     },
     "material_particle_shape": {
-        "marble_chip": { "source": "Marble as thick, as long and as broken as other crushed stone", "base": "crushed" },
         "broken_glass": { "source": "Estimated", "flatness": 0.5, "flatness_spread": 0.2, "elongation": 0.7, "elongation_spread": 0.2, "roundness": 0.08, "roundness_spread": 0.03, "facets": 0.34, "facets_spread": 0.22, "breakage": 0.72 },
         "shell_flake": { "source": "Estimated for crushed oyster shell", "flatness": 0.22, "flatness_spread": 0.1, "elongation": 0.7, "elongation_spread": 0.2, "roundness": 0.12, "roundness_spread": 0.05, "facets": 0.12, "facets_spread": 0.08, "breakage": 0.5 }
     },
@@ -170,7 +169,7 @@
                 { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.002 },
                 { "name": "raw_umber", "pigment": "pigment_raw_umber", "share": 0.001 }
             ],
-            "chips": { "packing": { "grading": "chip_0", "shape": "marble_chip", "volume": 0.4, "film": 0.0002, "alignment": 0.35, "seed": 13 } },
+            "chips": { "packing": { "grading": "chip_0", "shape": "crushed", "volume": 0.4, "film": 0.0002, "alignment": 0.35, "seed": 13 } },
             "air": { "base": "pinholes", "volume": 0.003 },
             "exposure": { "hold_spread": 0.02 }
         },
@@ -194,7 +193,7 @@
             "source": "NTMA numbers 6 to 8 in black epoxy. Share estimated",
             "matrix": { "base": "terrazzo_resin_paste", "body": "black_terrazzo_resin" },
             "chips": {
-                "packing": { "grading": "chips_6_8", "shape": "marble_chip", "volume": 0.2, "film": 0.0005, "alignment": 0.35, "clustering": { "reach": [0.3, 0.3, 0.3], "contrast": 0.1 }, "seed": 21 },
+                "packing": { "grading": "chips_6_8", "shape": "crushed", "volume": 0.2, "film": 0.0005, "alignment": 0.35, "clustering": { "reach": [0.3, 0.3, 0.3], "contrast": 0.1 }, "seed": 21 },
                 "parts": [
                     { "name": "marquina", "kind": "marquina", "share": 0.7 },
                     { "name": "botticino", "kind": "botticino", "share": 0.3 }
@@ -238,7 +237,7 @@
             "matrix": "terrazzo_resin_paste",
             "pigments": [{ "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.03 }],
             "chips": {
-                "packing": { "grading": "chips_0_1", "shape": "marble_chip", "volume": 0.62, "film": 0.0001, "alignment": 0.35, "seed": 29 },
+                "packing": { "grading": "chips_0_1", "shape": "crushed", "volume": 0.62, "film": 0.0001, "alignment": 0.35, "seed": 29 },
                 "parts": [
                     { "name": "botticino", "kind": "botticino", "share": 0.5 },
                     { "name": "verona", "kind": "verona", "share": 0.3 },

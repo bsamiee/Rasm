@@ -10,8 +10,7 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.lighting_design.references.photographs import fitted_lighting
-from rasm.lighting_design.references.setups import Blinds, Dapples, DISTRIBUTIONS, Gel, Highlight, read_setup, ReferenceDistribution, ReferenceLighting, REFERENCES, Rim
+from rasm.lighting_design.references.setups import Blinds, Dapples, DISTRIBUTIONS, fitted_lighting, Gel, Highlight, read_setup, ReferenceDistribution, ReferenceLighting, REFERENCES, Rim
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 

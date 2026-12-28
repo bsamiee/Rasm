@@ -93,9 +93,6 @@ public static class Conversions {
 
     public static Option<NodaTime.LocalDateTime> Present(DateTime? value) => Optional(value).Bind(Present);
 
-    public static Option<NodaTime.Instant> PresentUtc(DateTime value)
-        => Present(value != DateTime.MinValue, value).Map(static time => NodaTime.Instant.FromDateTimeUtc(DateTime.SpecifyKind(time, DateTimeKind.Utc)));
-
     public static Fin<int> Whole(NodaTime.Duration span, NodaTime.Duration step)
         => step > NodaTime.Duration.Zero
             && Int128.DivRem(span.ToInt128Nanoseconds(), step.ToInt128Nanoseconds()) is var (count, remainder) && remainder == 0 && count >= 0 && count <= int.MaxValue
@@ -115,13 +112,6 @@ public static class Conversions {
             { IsValid: true } frame => Quaternion.Rotation(Plane.WorldXY, frame),
             _ => Fault.Of(RhinoReason.Invalid, rotation),
         };
-
-    public static Option<double> SignedVolume(Mesh mesh) {
-        using VolumeMassProperties? mass = mesh.IsManifold(topologicalTest: true, out bool oriented, out bool bounded) && oriented && !bounded
-            ? VolumeMassProperties.Compute(mesh, volume: true, firstMoments: false, secondMoments: false, productMoments: false)
-            : null;
-        return Optional(mass).Map(static found => found.Volume);
-    }
 
     // --- [DECODING]
 

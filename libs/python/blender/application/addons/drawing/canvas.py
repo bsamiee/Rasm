@@ -8,7 +8,7 @@ from typing import Final, Literal, Self
 
 import blf
 import bpy
-from expression import NOTHING, Option
+from expression import NOTHING, Option, option
 import gpu
 import mathutils
 import msgspec
@@ -95,7 +95,7 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     pointer: Option[tuple[int, int]] = NOTHING
 
     @classmethod
-    def of(cls, area: bpy.types.Area, region: bpy.types.Region, draw_type: DrawType = "POST_PIXEL", pointer: Option[tuple[int, int]] = NOTHING) -> Self:
+    def of(cls, area: bpy.types.Area, region: bpy.types.Region, draw_type: DrawType = "POST_PIXEL", pointer: tuple[int, int] | None = None) -> Self:
         """Reads the part of a region no other region covers, and the clip planes a drawing in a 3D View keeps to."""
         metrics = Metrics.read()
 
@@ -123,7 +123,7 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case _:
                 raise TypeError(area)
         extent = Rect(float(left - region.x), float(bottom - region.y), float(max(0, right - left + 1)), float(max(0, top - bottom + 1)))
-        local = pointer.map(lambda xy: (xy[0] - region.x, xy[1] - region.y))
+        local = option.of_optional(pointer).map(lambda at: (at[0] - region.x, at[1] - region.y))
         return cls(metrics=metrics, extent=extent, space=space, region=region, clipping=clipping, pointer=local)
 
     @cached_property

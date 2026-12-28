@@ -51,7 +51,7 @@ internal sealed partial class NodeTrait {
 }
 
 internal sealed record LayoutPass(HashMap<Seq<Key>, LayoutNode> Prior,
-    HashMap<Seq<Key>, HashSet<StyleState>> Live, FontCollection Fonts, QuantityFormat Format, Tier Tier, float Width) {
+    HashMap<Seq<Key>, HashSet<StyleState>> Live, FontCatalog Fonts, QuantityFormat Format, Tier Tier, float Width) {
     internal HashMap<Seq<Key>, SKRect> Shown { get; init; }
     internal HashSet<Seq<Key>> Changed { get; init; }
     internal Option<Seq<Key>> Hovered { get; init; }

@@ -76,8 +76,6 @@ struct Rows {
     std::span<const simd_half4> colors;
     std::span<const std::byte> tile;
 
-    static constexpr auto tile_step = 16UZ;
-
     static auto of(const effect_layer& layer) -> Rows {
         return {
             .regions = borrowed(layer.regions, layer.body.regions),
@@ -90,7 +88,7 @@ struct Rows {
             .rim = borrowed(layer.body.outline.corners.first, layer.body.outline.corners.count),
             .sides = borrowed(layer.sides, layer.side_count),
             .colors = borrowed(layer.colors, layer.color_count),
-            .tile = borrowed(static_cast<const std::byte*>(static_cast<const void*>(layer.tile)), layer.tile != nullptr ? size_of(*layer.tile) : 0UZ)
+            .tile = borrowed(static_cast<const std::byte*>(__builtin_assume_aligned(layer.tile, alignof(std::byte))), layer.tile != nullptr ? size_of(*layer.tile) : 0UZ)
         };
     }
 
@@ -116,29 +114,24 @@ struct Rows {
         body.styles = static_cast<std::uint32_t>(styles.size());
         body.lines = static_cast<std::uint32_t>(lines.size());
         body.light.lamps = static_cast<std::uint32_t>(lamps.size());
-        body.tile = tile.empty() ? 0U : static_cast<std::uint32_t>(steps(before_tile(), tile_step)) + 1U;
+        body.tile = tile.empty() ? 0U : static_cast<std::uint32_t>(before_tile()) + 1U;
         return body;
     }
-
-    static constexpr auto steps(std::size_t bytes, std::size_t step) -> std::size_t { return (bytes + step - 1U) / step; }
 
     auto before_corners() const -> std::size_t { return regions.size_bytes() + styles.size_bytes() + lines.size_bytes() + lamps.size_bytes() + knots.size_bytes(); }
 
     auto before_sides() const -> std::size_t { return before_corners() + front.size_bytes() + back.size_bytes() + rim.size_bytes(); }
 
-    auto before_tile() const -> std::size_t { return sides.empty() ? before_sides() : (steps(before_sides(), sizeof(effect_layer_side)) * sizeof(effect_layer_side)) + sides.size_bytes(); }
+    auto before_tile() const -> std::size_t { return before_sides() + sides.size_bytes(); }
 
-    auto size_bytes() const -> std::size_t { return tile.empty() ? before_tile() : (steps(before_tile(), tile_step) * tile_step) + tile.size(); }
+    auto size_bytes() const -> std::size_t { return before_tile() + tile.size(); }
 
     auto behind(const auto&... record) const -> Record {
-        const auto place = steps(before_sides(), sizeof(effect_layer_side));
-        const std::vector<std::byte> gap(before_tile() - before_sides() - sides.size_bytes());
-        const std::vector<std::byte> last(tile.empty() ? 0U : (steps(before_tile(), tile_step) * tile_step) - before_tile());
-        const auto counted = regions | std::views::transform([&](effect_layer_region region) {
-            region.first_side += static_cast<std::uint32_t>(place);
+        const auto counted = regions | std::views::transform([place = before_sides()](effect_layer_region region) {
+            region.first_side = static_cast<std::uint32_t>(place + (region.first_side * sizeof(effect_layer_side)));
             return region;
         }) | std::ranges::to<std::vector>();
-        return Record{record..., counted, styles, lines, lamps, knots, front, back, rim, gap, sides, last, tile};
+        return Record{record..., counted, styles, lines, lamps, knots, front, back, rim, sides, tile};
     }
 
     auto shown() const {
@@ -208,10 +201,11 @@ auto steepened(const metal_octaves_parameters& octaves) -> float {
 }
 
 auto figure_of(const field_pressing& pressing) -> Figure {
-    constexpr auto even_round = 4.0F;
+    constexpr auto deepest_round = 0.4F;
     const auto corners = borrowed(pressing.corners.first, pressing.corners.count);
     const auto depth = pressing.pitch.x > 0.0F ? std::abs(pressing.depth) : 0.0F;
-    const auto steepness = pressing.corners.count < 2U ? even_round : corners.empty() ? unbounded : steepest_rib(corners);
+    const auto rise = std::min(depth / std::max(pressing.pitch.x, std::numeric_limits<float>::min()), deepest_round);
+    const auto steepness = pressing.corners.count < 2U ? 4.0F / (1.0F - (4.0F * rise * rise)) : corners.empty() ? unbounded : steepest_rib(corners);
     const auto heights = corners | std::views::transform([](const field_section_corner& corner) static { return std::abs(corner.height); });
     const auto tallest = depth * std::ranges::fold_left(heights, 1.0F, std::ranges::max);
     const auto crossed = pressing.pitch.y > 0.0F ? std::hypot(1.0F, pressing.pitch.x / pressing.pitch.y) * std::sqrt(1.0F + std::abs(std::sin(pressing.skew))) : 1.0F;
@@ -252,14 +246,15 @@ auto bent(float front, float back, float index) -> Bend {
     return {.inside = std::abs(std::tan(inside)), .beyond = beyond < std::atan(effect_layer_farthest_exit) ? std::tan(beyond) : effect_layer_farthest_exit};
 }
 
-auto crossed(const effect_layer_body& body) -> Crossing {
+auto crossed(const effect_layer& layer) -> Crossing {
     constexpr auto violet_over_abbe = 1.76F;
+    const auto& body = layer.body;
     const auto& material = body.material;
     const auto& backing = body.backing;
     const auto& outline = body.outline;
     const auto ior = std::max(material.ior, 1.0F);
     const auto index = ior + (violet_over_abbe * (ior - 1.0F) * std::max(material.dispersion, 0.0F));
-    const auto front = figure_of(body.front) + Figure{.height = 0.0F, .slope = body.rise};
+    const auto front = figure_of(body.front) + Figure{.height = 0.0F, .slope = layer.tile != nullptr ? layer.tile->steepest : 0.0F};
     const auto back = figure_of(body.back);
     const auto lean = std::hypot(body.lean.x, body.lean.y);
     const auto depth = backing.thickness + std::abs(outline.dome) + std::max(-outline.rise, 0.0F) + front.height + back.height;
@@ -272,7 +267,9 @@ auto crossed(const effect_layer_body& body) -> Crossing {
     const bool rimmed = outline.rise != 0.0F && (outline.bezel.x > 0.0F || outline.bezel.y > 0.0F);
     const bool bounded = !rimmed && outline.dome == 0.0F && std::isfinite(front.slope + back.slope);
     const auto stretched = std::sqrt(1.0F + std::hypot(material.anisotropy.x, material.anisotropy.y));
-    const auto rough = effect_layer_face_spread * (index - 1.0F) * std::hypot(material.roughness * material.roughness * stretched * way, backing.roughness * backing.roughness * backing.distance);
+    const auto frosted = effect_layer_frosted(backing, ior);
+    const auto scattered = [&](float roughness, float distance) { return std::pow(std::max(roughness, frosted), 2.0F) * distance; };
+    const auto rough = effect_layer_face_spread * (index - 1.0F) * std::hypot(scattered(material.roughness, stretched * way), scattered(backing.roughness, backing.distance));
     const bool clouded = material.haze.w + material.subsurface.w + material.scattering.x + material.scattering.y + material.scattering.z > 0.0F;
     const auto straight = moved(bent(lean, -lean, index));
     const auto farthest = moved(bounded ? steepest : most);
@@ -286,23 +283,18 @@ auto crossed(const effect_layer_body& body) -> Crossing {
     };
 }
 
-auto crossing_of(const effect_layer_body& body) -> Crossing { return body.backing.opacity > 0.0F && effect_layer_passes(body.material, body.content) ? crossed(body) : Crossing{}; }
-
-auto sloped(effect_layer_drawing drawing) -> effect_layer_drawing {
-    drawing.layer.body.rise = drawing.layer.tile != nullptr ? drawing.layer.tile->steepest : drawing.layer.body.rise;
-    return drawing;
-}
+auto crossing_of(const effect_layer& layer) -> Crossing { return layer.body.backing.opacity > 0.0F && effect_layer_passes(layer.body.material, layer.body.content) ? crossed(layer) : Crossing{}; }
 
 auto mirrored(const effect_layer_body& body) -> float { return body.backing.opacity > 0.0F && body.light.surroundings.x > 0.0F ? body.light.surroundings.y : 0.0F; }
 
 auto mirrored_deviation(const effect_layer_body& body) -> float {
-    const auto rough = std::max(body.material.roughness, body.material.coat_roughness);
+    const auto rough = std::max({body.material.roughness, body.material.coat_roughness, effect_layer_frosted(body.backing, body.material.ior)});
     return std::numbers::sqrt2_v<float> * rough * rough * mirrored(body);
 }
 
-auto softened_reach(const effect_layer_body& body) -> float { return std::max(crossing_of(body).reach(), mirrored(body) + (effect_layer_style_deviations * mirrored_deviation(body))); }
+auto softened_reach(const effect_layer& layer) -> float { return std::max(crossing_of(layer).reach(), mirrored(layer.body) + (effect_layer_style_deviations * mirrored_deviation(layer.body))); }
 
-auto body_reach(const effect_layer_body& body) -> float { return std::max({softened_reach(body), body.front.relief.softness, body.back.relief.softness}); }
+auto body_reach(const effect_layer& layer) -> float { return std::max({softened_reach(layer), layer.body.front.relief.softness, layer.body.back.relief.softness}); }
 
 // --- [READS]
 
@@ -337,7 +329,7 @@ auto softens(const effect_layer_drawing& drawing, const Rows& rows) -> bool {
     const auto blurred = [](const effect_layer_style& style) static {
         return style.measure == effect_layer_style_measure_blurred && style.line == 0U && (style.radius > 0.0F || style.height > 0.0F || style.spread != 0.0F);
     };
-    return softened_reach(drawing.layer.body) > 0.0F || (by_opacity(drawing.layer) && std::ranges::any_of(rows.shown(), blurred));
+    return softened_reach(drawing.layer) > 0.0F || (by_opacity(drawing.layer) && std::ranges::any_of(rows.shown(), blurred));
 }
 
 // --- [PICTURES]
@@ -345,7 +337,14 @@ auto softens(const effect_layer_drawing& drawing, const Rows& rows) -> bool {
 auto measured(Plan& plan, Resource layer, const scheduling_request& request, float pixel) -> Resource {
     constexpr auto opacity = 1U << 3U;
     const imaging_distance_transform transform{
-        .threshold = 0.5F, .first = opacity, .second = opacity, .complement = 1U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {pixel, pixel}
+        .threshold = 0.5F,
+        .first = opacity,
+        .second = opacity,
+        .complement = 1U,
+        .across = metal_wrap_mode_code_clamp,
+        .down = metal_wrap_mode_code_clamp,
+        .texel_size = {pixel, pixel},
+        .antialiased = 1U
     };
     return imaging::Nearest_sites::of(plan, transform, layer, request.width, request.height).field(plan, as_role(effect_layer_role_beside, plan.picture(scheduling_format_rgba16_float)));
 }
@@ -438,6 +437,27 @@ auto carried(const effect_layer_sheet& sheet, const scheduling_request& request)
 
 // --- [REACH]
 
+auto opening_of(const effect_layer& layer, const Rows& rows, float width, float height) -> float {
+    constexpr auto filled = -1.0F;
+    const auto& outline = layer.body.outline;
+    const auto inward = [&](const effect_layer_style& style) {
+        const auto lined = [&] { return effect_layer_line_reach(rows.lines[style.line - 1U], -1.0F) + std::max(std::abs(style.offset.x), std::abs(style.offset.y)) + std::max(-style.spread, 0.0F); };
+        return style.line > 0U ? lined() : style.side == effect_layer_style_side_around ? 0.0F : unbounded;
+    };
+    const auto depth = std::ranges::fold_left(rows.styles | std::views::transform(inward), 0.0F, std::ranges::max);
+    const auto cleared = [&](float inset, float corner) { return inset + std::max(depth, std::lerp(depth, corner, 1.0F - (0.5F * std::numbers::sqrt2_v<float>))); };
+    const auto framed = [&](const effect_layer_region& region) {
+        const auto& [left, top, across, down] = std::array{region.rectangle.x, region.rectangle.y, region.rectangle.z, region.rectangle.w};
+        const bool plain = region.sides == 0U && region.tracing == effect_layer_tracing_none && region.growth == 0.0F && region.hole <= 0.0F && (region.arc.y <= 0.0F || region.arc.y >= 1.0F);
+        return plain ? cleared(std::max({left, top, width - left - across, height - top - down}), std::max({region.radii.x, region.radii.y, region.radii.z, region.radii.w})) : filled;
+    };
+    const bool bare = layer.body.backing.opacity <= 0.0F && outline.growth == 0.0F && outline.stretch.x == 1.0F && outline.stretch.y == 1.0F && std::isfinite(depth);
+    return !bare                                                                                ? filled
+           : outline.source == effect_layer_outline_source_bounds                               ? cleared(0.0F, 0.0F)
+           : outline.source == effect_layer_outline_source_regions && rows.regions.size() == 1U ? framed(rows.regions.front())
+                                                                                                : filled;
+}
+
 auto styles_reach(const effect_layer& layer, const Rows& rows, float width, float height) -> effect_layer_reach {
     const auto& outline = layer.body.outline;
     const auto& origin = layer.body.light.origin;
@@ -457,7 +477,8 @@ auto styles_reach(const effect_layer& layer, const Rows& rows, float width, floa
             return std::max(by_opacity(layer) ? reach + (0.5F * effect_layer_style_deviations * std::abs(style.spread)) : 0.0F, carried);
         }),
         .thrown = farthest([](const effect_layer_style& style, float reach) static { return style.side == effect_layer_style_side_within ? 0.0F : reach; })
-                  + std::max(swollen(width, outline.center.x, outline.stretch.x), swollen(height, outline.center.y, outline.stretch.y))
+                  + std::max(swollen(width, outline.center.x, outline.stretch.x), swollen(height, outline.center.y, outline.stretch.y)),
+        .opening = opening_of(layer, rows, width, height)
     };
 }
 
@@ -465,7 +486,7 @@ auto octave_of(const effect_layer_drawing& drawing, float styles) -> float {
     constexpr auto reads_of_a_deviation = 13.5F;
     constexpr auto narrowest = 0.6F;
     const auto& body = drawing.layer.body;
-    const auto pixels = (std::max({crossing_of(body).deviation(), mirrored_deviation(body), styles / effect_layer_style_deviations}) / drawing.pixel) + 1.0F;
+    const auto pixels = (std::max({crossing_of(drawing.layer).deviation(), mirrored_deviation(body), styles / effect_layer_style_deviations}) / drawing.pixel) + 1.0F;
     const auto lanes = body.material.dispersion > 0.0F ? static_cast<float>(metal_spectral_visible_wavelengths) : 1.0F;
     return imaging_blur_octave(pixels * pixels, reads_of_a_deviation * pixels * std::max(pixels, narrowest), std::max(static_cast<float>(drawing.reads) / lanes, 1.0F));
 }
@@ -473,10 +494,9 @@ auto octave_of(const effect_layer_drawing& drawing, float styles) -> float {
 auto reach_of(const effect_layer_drawing& drawing, const scheduling_request& request, float styles, float octave) -> Reach {
     constexpr auto whole = std::numeric_limits<std::uint16_t>::max();
     constexpr auto step = 32.0F;
-    const auto& body = drawing.layer.body;
-    const auto farthest = std::max(body_reach(body), styles);
+    const auto farthest = std::max(body_reach(drawing.layer), styles);
     const auto pixels = std::ceil(((farthest / drawing.pixel) + std::exp2(1.0F + std::ceil(octave)) + 2.0F) / step) * step;
-    const bool bounded = crossing_of(body).bounded;
+    const bool bounded = crossing_of(drawing.layer).bounded;
     const auto along = [&](metal_wrap_mode_code beyond, std::uint32_t extent) {
         const bool read_whole = beyond == metal_wrap_mode_code_periodic || !bounded || pixels >= static_cast<float>(extent);
         return farthest <= 0.0F ? std::uint16_t{} : read_whole ? whole : static_cast<std::uint16_t>(pixels);
@@ -495,8 +515,9 @@ auto laid_on(Page page, const effect_layer_placed& group) -> Page {
     page.colors.append_range(added ? rows.colors : std::span<const simd_half4>{});
     auto laid = place->second;
     laid.rectangle = group.rectangle;
-    laid.reach = styles_reach(*group.layer, rows, group.rectangle.z, group.rectangle.w).thrown;
-    laid.opening = group.opening;
+    const auto reach = styles_reach(*group.layer, rows, group.rectangle.z, group.rectangle.w);
+    laid.reach = reach.thrown;
+    laid.opening = group.picture > 0U ? -1.0F : reach.opening;
     laid.opacity = group.opacity;
     laid.across = group.across;
     laid.down = group.down;
@@ -597,8 +618,9 @@ auto planned(const effect_layer_sheet& sheet, const scheduling_request& request)
 }
 
 extern "C" auto effect_layer_reach_of(const effect_layer* layer, float width, float height) noexcept -> effect_layer_reach {
-    const auto styles = styles_reach(*layer, Rows::of(*layer), width, height);
-    return {.read = std::max(body_reach(layer->body), styles.read), .thrown = styles.thrown};
+    auto reach = styles_reach(*layer, Rows::of(*layer), width, height);
+    reach.read = std::max(body_reach(*layer), reach.read);
+    return reach;
 }
 
 extern "C" auto effect_layer_rows(const effect_layer* layer, effect_layer_body* counted, void* rows, std::size_t size) noexcept -> std::size_t {
@@ -618,7 +640,7 @@ extern "C" auto effect_layer_finish_fits(const effect_layer_finish* finish, std:
 }
 
 extern "C" auto effect_layer_plan(const effect_layer_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(sloped(*drawing), *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*drawing, *request); }, storage, size, refusal);
 }
 
 extern "C" auto effect_layer_sheet_plan(const effect_layer_sheet* sheet, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {

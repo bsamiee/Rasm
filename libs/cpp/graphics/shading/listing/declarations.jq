@@ -69,7 +69,7 @@ def kinds($enumerations): ($enumerations | map_values([.cases[] | select(.notes.
 
 def functions: INDEX(declared("FunctionDecl")[] | select(.storageClass != "static"); .name) | map_values({result: held, parameters: [.inner[]? | select(.kind == "ParmVarDecl") | {name} + held], roles: annotations.record[0]} | present);
 
-def constants: declared("VarDecl") | map((.type.qualType | sub("^const "; "")) as $type | {type: $type, symbol: .name, source: annotations.source[0]})
+def constants: declared("VarDecl") | map(select(annotations.look == null) | (.type.qualType | sub("^const "; "")) as $type | {type: $type, symbol: .name, source: annotations.source[0]})
     | group_by(.type) | map({key: .[0].type, value: (map({key: .symbol, value: {symbol, source}}) | from_entries)}) | from_entries;
 
 def scalars($records; $enumerations): ($enumerations.parameter_scalar.cases | map({key: .notes.scalar[0], value: {scalar: .name, lane: .notes.scalar[0], lanes: 1}}) | from_entries) as $types
@@ -79,7 +79,9 @@ def scalars($records; $enumerations): ($enumerations.parameter_scalar.cases | ma
         + ($records | with_entries(select(.key | test("^(packed|simd)_")) | .value.fields[0].type as $lane
         | select($types[$lane // ""] != null and all(.value.fields[]; .type == $lane and .pointer == 0 and .count == null)) | .value |= ($types[$lane] + {lanes: (.fields | length)})));
 
-def declarations($included; $files; $homes): enumerations as $enumerations | records as $records | {
+def declarations($included; $files; $homes): records as $records
+    | def stated: (.stated_by as [$record, $member] | first($records[$record // ""].fields[]? | select(.name == $member).notes) // {}) + .;
+    (enumerations | map_values(.cases[].notes |= stated)) as $enumerations | {
     included: ($included | paths), files: ($files | paths), homes: ($homes | paths | map(capture("^(?<path>.*?):(?<line>\\d+):.*\\} ?(?<type>\\w+)") | {key: .type, value: {path, line: (.line | tonumber)}}) | from_entries),
     $records, $enumerations, kinds: kinds($enumerations), scalars: scalars($records; $enumerations), constants: constants, functions: functions, operations: [declared("FunctionDecl")[].name]
 };
@@ -132,7 +134,7 @@ def member($book; $fields; $held): ($held and ($fields | bare)) as $operands | .
     | (($scalar.scalar // "") | startswith("float")) as $real
     | {title: ($notes.title[0] // (.name | titled)), meaning: ($notes | meaning), subject: ($notes | subject), count, type, counts: $notes.counts[0],
         when: (if .either then first($fields[] | .name as $choice | $book.enumerations[.type].cases[]? | select(.name == $name) | {path: $choice, case: $name}) // error("shares its memory, and no choice of the record names it") else null end)}
-    + ($notes | {supplied, share, seed, per_piece, per_surface} | map_values(values | true)) + (if .pointer == 1 or $enum != null then {} else $notes | limits($book.codes; $scalar.scalar) end) + (
+    + ($notes | {supplied, share, seed, per_piece, per_surface, own_name} | map_values(values | true)) + (if .pointer == 1 or $enum != null then {} else $notes | limits($book.codes; $scalar.scalar) end) + (
         if .pointer == 1 then {kind: "rows", part: $type, count: (if .listed then null else 1 end), pointer: true}
         elif $record.notes.slot != null then $record.notes.slot[0] as $slot | {
             kind: $slot, input: ($notes.follows | if . == null then null else {unit: .[0].value, code: $book.codes[.[0].value], least: (.[1].value | shortest("float32")), most: (.[2].value | shortest("float32"))} | present end),

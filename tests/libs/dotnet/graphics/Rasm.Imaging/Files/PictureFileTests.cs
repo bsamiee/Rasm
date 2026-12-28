@@ -26,11 +26,11 @@ public sealed class PictureFileTests(ImageProbeFixture probe, Fixtures fixtures)
         new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Linear(Gamut.Rec2020)), PixelSamples.Fill(1, 1, new Vector4(4f, 0.5f, 0.25f, 0.5f)));
     private static readonly PixelFrame s_beside = new(Point.Empty, s_scene.Size, s_scene.Extent, new PixelContent.Values(), PixelSamples.Fill(1, 1, Vector4.One));
     private static readonly PixelFrame s_across = new(Point.Empty, s_scene.Extent, s_scene.Extent, new PixelContent.Values(), PixelSamples.Fill(2, 1, Vector4.One));
-    private static readonly ExrLayer<PixelStream> s_beauty = new(None, s_light, ExrChannels.Rgba);
+    private static readonly ExrLayer<PixelReader> s_beauty = new(None, s_light, ExrChannels.Rgba);
 
     // --- [REFUSALS]
 
-    private static PictureFile.Exr Exr(OutputDepth depth, params Seq<ExrLayer<PixelStream>> layers) => new(layers, depth, ExrCompression.Zip, Multipart: false);
+    private static PictureFile.Exr Exr(OutputDepth depth, params Seq<ExrLayer<PixelReader>> layers) => new(layers, depth, ExrCompression.Zip, Multipart: false);
 
     private static FileMetadata Field(string key, string value) => FileMetadata.Empty with { Fields = Map((key, value)) };
 

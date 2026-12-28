@@ -18,9 +18,12 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "drawings.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/vectors.h"
 #include "paints.h"
 #include "paths.h"
@@ -53,11 +56,16 @@ struct Drawn_area {
 
     static auto of(const Box& bounds, const Projective& space, std::optional<const vector_stroke&> pen) -> Drawn_area {
         const auto reach = pen ? static_cast<double>(vector_stroke_reach(*pen)) : 0.0;
-        const bool scaled = pen && pen->space == vector_width_space_path;
+        const bool scaled = pen && pen->space == vector_width_space_user;
         return {.box = space.around(bounds.grown(scaled ? reach : 0.0)), .margin = scaled ? 0.0 : reach};
     }
 
     auto joined(const Drawn_area& other) const -> Drawn_area { return {.box = box.joined(other.box), .margin = std::max(margin, other.margin)}; }
+
+    MEANING("Part that shows through a clip. Lines sized in pixels reach into one their path lies beside") auto shown(const Box& clip) const -> Drawn_area {
+        const Box nearest{.low = simd_clamp(box.low, clip.low, clip.high), .high = simd_clamp(box.high, clip.low, clip.high)};
+        return {.box = margin > 0 && !box.empty() && !clip.empty() ? nearest : box.shared(clip), .margin = margin};
+    }
 };
 
 struct Look {
@@ -139,7 +147,7 @@ constexpr auto at_row = [](scheduling_refusal refusal, std::size_t row) static {
 };
 
 template <typename Row>
-auto run_of(std::span<const Row> rows, std::uint32_t first, std::uint32_t count) -> std::span<const Row> {
+auto run_of(std::span<const Row> rows [[clang::lifetimebound]], std::uint32_t first, std::uint32_t count) -> std::span<const Row> {
     return rows.subspan(count > 0U ? first : 0U, count);
 }
 
@@ -281,10 +289,11 @@ MEANING("Area of all that is not in both in one order") auto differing(std::span
     });
     std::vector<Drawn_area> old_areas(std::from_range, old_looks | std::views::transform(&Look::area));
     std::vector<Drawn_area> new_areas(std::from_range, new_looks | std::views::transform(&Look::area));
-    std::ranges::for_each(std::views::indices(last.size()), [&, pair = last.empty() ? 0UZ : last.back()](std::size_t) mutable {
-        old_areas[pairs[pair].before] = {};
-        new_areas[pairs[pair].after] = {};
-        pair = link[pair];
+    auto kept = last.empty() ? 0UZ : last.back();
+    std::ranges::for_each(std::views::indices(last.size()), [&](std::size_t) {
+        old_areas[pairs[kept].before] = {};
+        new_areas[pairs[kept].after] = {};
+        kept = link[kept];
     });
     return std::ranges::fold_left(
         std::array{std::span{old_areas}, std::span{new_areas}} | std::views::join, Drawn_area{}, [](const Drawn_area& held, const Drawn_area& area) static { return held.joined(area); });
@@ -339,7 +348,7 @@ public:
     }
 
     auto write(std::span<std::byte> room) const -> std::size_t {
-        const auto& [curves, contours, before] = rows_.outlines;
+        const auto& [curves, contours, openings] = rows_.outlines;
         std::vector<vector_span> spans(curves.size());
         graphics::vector::measure(curves, contours, 0U, {}, spans);
         Rows_writer writer{room, sizeof(vector_block), vector_block_alignment};
@@ -402,7 +411,7 @@ private:
         auto inside = around;
         inside.space = around.space * Projective::of(node.transform);
         ++inside.depth;
-        const auto drawn = [&]() -> std::expected<void, scheduling_refusal> {
+        const auto drawn = [&] {
             switch (node.kind) {
             case vector_node_kind_shape:
                 return shaped(row, inside);
@@ -413,7 +422,7 @@ private:
                 return node.opacity == 1.0F && node.blend_mode == blending_mode_code_normal ? repeated(row, inside) : grouped(row, plain, inside);
             }
             }
-            return {};
+            return std::expected<void, scheduling_refusal>{};
         };
         return within("nodes", around.depth, 0U, vector_nesting_limit / 2U, static_cast<std::uint32_t>(row) + 1U).and_then(drawn);
     }
@@ -438,7 +447,7 @@ private:
             .blend_mode = node.blend_mode,
         };
         const auto look = look_of(item, path.look, pen ? pens_[shape.stroke] : std::uint64_t{}, inks_[shape.paint], around.look);
-        looks_.push_back(Look::of(look, {.box = area.box.shared(around.clip), .margin = area.margin}));
+        looks_.push_back(Look::of(look, area.shown(around.clip)));
         measured_.append_range(std::views::repeat(number, lengths ? 1 : 0));
         uneven_.append_range(std::views::repeat(number, lengths && !around.space.even() ? 1 : 0));
         item.stroke = shape.stroke;
@@ -557,9 +566,10 @@ private:
         const auto step = Projective::of(stated.step);
         const auto stepped = [&](const vector_placement& placement) {
             std::vector<vector_placement> made{placement};
-            std::ranges::generate_n(std::back_inserter(made), std::max(stated.step_count, 1U) - 1U, [&, space = Projective::of(placement.transform)] mutable {
+            auto space = Projective::of(placement.transform);
+            std::ranges::for_each(std::views::indices(std::max(stated.step_count, 1U) - 1U), [&](std::uint32_t) {
                 space = space * step;
-                return vector_placement{.transform = space.plane(), .tint = placement.tint};
+                made.push_back({.transform = space.plane(), .tint = placement.tint});
             });
             return made;
         };
@@ -608,8 +618,8 @@ private:
                 looks_.resize(first_look);
                 std::ranges::transform(std::views::enumerate(copies), std::back_inserter(looks_), [&](const auto& entry) {
                     const auto& [copy, placement] = entry;
-                    const auto box = endless ? Box::endless() : (around.space * Projective::of(placement.transform)).around(one.box);
-                    return Look::of(look_of(placement, cell, apart ? static_cast<std::uint64_t>(copy) : std::uint64_t{}), {.box = box.shared(around.clip), .margin = one.margin});
+                    const Drawn_area area{.box = endless ? Box::endless() : (around.space * Projective::of(placement.transform)).around(one.box), .margin = one.margin};
+                    return Look::of(look_of(placement, cell, apart ? static_cast<std::uint64_t>(copy) : std::uint64_t{}), area.shown(around.clip));
                 });
                 close_batch();
                 open_batch({.transform = Projective{}.plane(), .cells = {1U, 1U}});
@@ -672,7 +682,7 @@ std::size_t vector_drawing_write(const vector_drawing* const drawing,
     return graphics::scheduling::stated(
         [&] {
             Drawing_rows rows{*drawing};
-            return checked(rows).and_then([&]() -> std::expected<Preparation, scheduling_refusal> {
+            return checked(rows).and_then([&] -> std::expected<Preparation, scheduling_refusal> {
                 const auto before = borrowed(static_cast<const vector_block*>(previous)).transform([](const vector_block& header) static { return Block{header}.rows<Look>(header.looks); });
                 Preparation made{std::move(rows), before.value_or(std::span<const Look>{}), borrowed(changed, 1UZ)};
                 return made.run().transform([&] { return std::move(made); });

@@ -1,8 +1,6 @@
 using Microsoft.VisualStudio.Threading;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -18,7 +16,19 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
     public Option<PlugIn> Requester { get; init; }
     public Option<DisplayPipelineAttributes> Display { get; init; }
 
-    public IO<RenderMeshes> Meshes(RhinoObject rhinoObject, Seq<InstanceObject> ancestry = default) => Awaited(rhinoObject.Document, Finished(rhinoObject, ancestry));
+    public IO<RenderMeshes> Meshes(RhinoObject rhinoObject, Seq<InstanceObject> ancestry = default)
+        => Awaited(rhinoObject.Document, IO.lift(() => {
+            RenderMeshProvider.Flags flags = Flags;
+            RenderMeshes? meshes = rhinoObject.RenderMeshes(Type, Viewport, [.. ancestry], ref flags, Requester.ValueUnsafe(), Display.ValueUnsafe());
+            return (flags & (RenderMeshProvider.Flags.Canceled | RenderMeshProvider.Flags.Incomplete)) is RenderMeshProvider.Flags.None
+                ? Conversions.Required(meshes, subject: rhinoObject.Id).Map(Some)
+                : Discarded(meshes, flags.HasFlag(RenderMeshProvider.Flags.Canceled));
+
+            static Fin<Option<RenderMeshes>> Discarded(RenderMeshes? meshes, bool canceled) {
+                meshes?.Dispose();
+                return canceled ? Errors.Cancelled : Option<RenderMeshes>.None;
+            }
+        }));
 
     public static IO<Seq<Mesh>> Tessellate(GeometryBase geometry, MeshType type, Option<MeshingParameters> meshing = default)
         => Scopes.Acquired(IO.lift(Fin<Seq<Mesh>> () => {
@@ -76,18 +86,4 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
                 .RepeatUntil(static found => found.IsSome)
             from value in IO.lift(Conversions.Required(found))
             select value).Bracket();
-
-    private IO<Option<RenderMeshes>> Finished(RhinoObject rhinoObject, Seq<InstanceObject> ancestry)
-        => IO.lift(() => {
-            RenderMeshProvider.Flags flags = Flags;
-            RenderMeshes? meshes = rhinoObject.RenderMeshes(Type, Viewport, [.. ancestry], ref flags, Requester.ValueUnsafe(), Display.ValueUnsafe());
-            return (flags & (RenderMeshProvider.Flags.Canceled | RenderMeshProvider.Flags.Incomplete)) is RenderMeshProvider.Flags.None
-                ? Conversions.Required(meshes, subject: rhinoObject.Id).Map(Some)
-                : Discarded(meshes, flags.HasFlag(RenderMeshProvider.Flags.Canceled));
-
-            static Fin<Option<RenderMeshes>> Discarded(RenderMeshes? meshes, bool canceled) {
-                meshes?.Dispose();
-                return canceled ? Errors.Cancelled : Option<RenderMeshes>.None;
-            }
-        });
 }

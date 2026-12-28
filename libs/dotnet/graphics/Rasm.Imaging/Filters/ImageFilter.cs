@@ -298,6 +298,7 @@ public closed record ImageFilter {
     [Description("Measures the relief a picture holds, such as its normals, its open sky or the way water runs off it")]
     public sealed record ReliefMap(ReliefGrid Grid, ReliefMeasure Measure) : ImageFilter {
         public ReliefSource Source { get; init; } = new ReliefSource.Heights();
+        [Description("Mesh the picture lies on. Sky, curvature and the way downhill then count in meters of its surface, each chart by its own texels, normals stand in its frame, and heights found from them keep each chart apart")]
         public Option<ReliefMesh> Mesh { get; init; }
     }
     [Description("A texture painted on a mesh, carried past the borders of its charts, so a smaller copy, a filter or a far view meets no gap there. Where the surface goes on in another chart its texels come from that one, turned as the surface is")]

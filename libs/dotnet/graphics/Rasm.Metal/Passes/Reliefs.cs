@@ -11,6 +11,7 @@ using Rasm.Imaging.Relief;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Passes;
 
@@ -28,35 +29,38 @@ internal static class Reliefs {
     internal static Fin<PlannedOperation> Stated(ImageFilter.ReliefMap relief, Picture input) {
         imaging_relief_role source = relief.Source is ReliefSource.Normals ? imaging_relief_role.normals : imaging_relief_role.heights;
         imaging_relief asked = Asked(relief.Grid, relief.Source is ReliefSource.Heights heights ? heights.Channel : 0, relief.Source is ReliefSource.Heights && Complete(input)) with {
-            relaxation = relief.Source is ReliefSource.Normals normals ? new Relief_relaxation { relaxation = normals.Relaxation, passes = (uint)normals.Passes } : default,
+            cycles = relief.Source is ReliefSource.Normals normals ? (uint)normals.Cycles : 0u,
         };
+        Option<(Picture Normals, Picture Tangents)> axes = relief.Mesh.Bind(static mesh => mesh.Axes);
+        Seq<(imaging_relief_role Role, PlannedSource Source)> framed = [(imaging_relief_role.mesh_normals, axes.Map(static held => held.Normals)), (imaging_relief_role.mesh_tangents, axes.Map(static held => held.Tangents))];
         return relief.Measure switch {
             ReliefMeasure.Heights => Measured(imaging_relief_role.heights, asked),
-            ReliefMeasure.Normals { Halvings: 0 } => Measured(imaging_relief_role.normals, asked, Framed(relief.Mesh)),
-            ReliefMeasure.Normals => Measured(imaging_relief_role.normal_levels, asked, Framed(relief.Mesh)),
-            ReliefMeasure.Variance => Measured(imaging_relief_role.spread_levels, asked, Framed(relief.Mesh)),
-            ReliefMeasure.Sky sky => Measured(imaging_relief_role.sky, asked with {
-                sky_view = new Relief_sky_view { radius = (float)sky.Radius.Meters, slices = (uint)sky.Directions.IfNone(0), steps = (uint)sky.Steps.IfNone(0) },
-            }),
+            ReliefMeasure.Normals { Halvings: 0 } => Measured(imaging_relief_role.normals, asked, framed),
+            ReliefMeasure.Normals => Measured(imaging_relief_role.normal_levels, asked, framed),
+            ReliefMeasure.Variance => Measured(imaging_relief_role.spread_levels, asked, framed),
+            ReliefMeasure.Sky sky => Measured(imaging_relief_role.sky, asked with { sky_view = sky.Parameters() }),
             ReliefMeasure.Curvature curvature => Measured(imaging_relief_role.curvature, asked with { curvature = new Relief_curvature { radius = (float)curvature.Radius.Meters } }),
-            ReliefMeasure.Downhill way => Measured(imaging_relief_role.flow, asked with { downslope = Downslope(way) }),
+            ReliefMeasure.Downhill way => Measured(imaging_relief_role.flow, asked with { downslope = way.Parameters() }),
             ReliefMeasure.Carried carried => Carried(carried),
-            ReliefMeasure.Distance distance => PlannedOperation.Of(nameof(Planners.imaging_outline_plan), new imaging_outline {
-                domain = asked.domain, boundary = new Relief_boundary { level = distance.Level, channel = asked.channel }, continuations = Rows(relief.Mesh),
-            }, imaging_outline_role.distance, [
-                (imaging_outline_role.mask, input), (imaging_outline_role.positions, relief.Mesh.Map(static mesh => mesh.Positions)), (imaging_outline_role.charts, relief.Mesh.Map(static mesh => mesh.Charts)),
-                .. Continued(relief.Mesh, imaging_outline_role.continuations),
+            ReliefMeasure.Distance distance => PlannedOperation.Of(nameof(Planners.imaging_distance_plan), new imaging_distance_transform {
+                threshold = distance.Level, first = 1u << (int)asked.channel, second = 1u << (int)asked.channel, complement = 1, across = asked.domain.across, down = asked.domain.down,
+                texel_size = asked.domain.texel_size, antialiased = 1, continuations = Rows(relief.Mesh),
+            }, imaging_distance_role.field, [
+                (imaging_distance_role.mask, input), (imaging_distance_role.positions, relief.Mesh.Map(static mesh => mesh.Positions)), (imaging_distance_role.charts, relief.Mesh.Map(static mesh => mesh.Charts)),
+                .. Continued(relief.Mesh, imaging_distance_role.continuations),
             ]),
         };
 
         Fin<PlannedOperation> Measured(imaging_relief_role role, imaging_relief stated, Seq<(imaging_relief_role Role, PlannedSource Source)> beside = default)
             => Fault.Unless(role != source, ImagingReason.Unsupported, relief.Measure)
-                .Map(_ => PlannedOperation.Of(nameof(Planners.imaging_relief_plan), stated, role, [(source, input), .. beside]));
+                .Map(_ => PlannedOperation.Of(nameof(Planners.imaging_relief_plan), stated, role, [
+                    (source, input), (imaging_relief_role.mesh_positions, relief.Mesh.Map(static mesh => mesh.Positions)), (imaging_relief_role.mesh_charts, relief.Mesh.Map(static mesh => mesh.Charts)), .. beside,
+                ]));
 
         Fin<PlannedOperation> Carried(ReliefMeasure.Carried carried) {
             uint place = carried.Extreme.IsSome ? 1u : 0u;
             return Measured((imaging_relief_role)((uint)imaging_relief_role.carried + place), asked with {
-                downslope = Downslope(carried.Way),
+                downslope = carried.Way.Parameters(),
                 transport = new Relief_transport {
                     angle = (float)carried.Turn.Radians, distance = (float)carried.Distance.Meters, decay = carried.Decay.Map(static held => (float)held.Meters).IfNone(Unlimited),
                     steps = (uint)carried.Steps, channel = (uint)carried.Extreme.Map(static held => held.Channel).IfNone(0),
@@ -67,13 +71,6 @@ internal static class Reliefs {
                 ((imaging_relief_role)((uint)imaging_relief_role.planes + place), carried.Load), (imaging_relief_role.flow, carried.Flow), (imaging_relief_role.controls, carried.Paths),
             ]);
         }
-
-        static Relief_downslope Downslope(ReliefMeasure.Downhill way) => new() { drift = way.Surface, radius = (float)way.Radius.Meters, steepness = way.Steepness };
-
-        static Seq<(imaging_relief_role Role, PlannedSource Source)> Framed(Option<ReliefMesh> mesh) => [
-            (imaging_relief_role.mesh_positions, mesh.Map(static held => held.Positions)), (imaging_relief_role.mesh_charts, mesh.Map(static held => held.Charts)),
-            (imaging_relief_role.mesh_normals, mesh.Bind(static held => held.Axes).Map(static axes => axes.Normals)), (imaging_relief_role.mesh_tangents, mesh.Bind(static held => held.Axes).Map(static axes => axes.Tangents)),
-        ];
     }
 
     private static imaging_relief Asked(ReliefGrid grid, int channel, bool complete) => new() { domain = Domain(grid), channel = (uint)channel, complete = complete.Flag };
@@ -130,7 +127,7 @@ internal static class Reliefs {
     internal static KernelRun Searched(
         Picture values, PixelExtent extent, RegionSearch search, int capacity, Option<KernelRun> found, Seq<imaging_region_role> written, params Seq<KernelOutput> outputs) {
         imaging_region_search asked = new() {
-            domain = Domain(search.Grid), stock = search.Stock, continuations = Rows(search.Mesh),
+            domain = Domain(search.Grid), stock = search.Stock.Parameters(), continuations = Rows(search.Mesh),
             rule = new Region_rule {
                 low = search.Rule.Levels.Low, high = search.Rule.Levels.High, step = search.Rule.Step, channel = (uint)search.Rule.Channel, diagonal = search.Rule.Diagonal.Flag, capacity = (uint)capacity,
             },
@@ -144,7 +141,7 @@ internal static class Reliefs {
 
     internal static KernelRun Eroded(Picture heights, PixelExtent extent, Erosion erosion, Seq<imaging_erosion_role> written) {
         imaging_relief leveled = Asked(erosion.Grid, erosion.Channel, Complete(heights));
-        imaging_erosion asked = new() { domain = leveled.domain, process = erosion.Process, continuations = Rows(erosion.Mesh) };
+        imaging_erosion asked = new() { domain = leveled.domain, process = erosion.Process.Parameters(), continuations = Rows(erosion.Mesh) };
         return PlannedOperation.Of(nameof(Planners.imaging_erosion_plan), _ => asked, written, [
             (imaging_erosion_role.levels, PlannedOperation.Of(nameof(Planners.imaging_relief_plan), leveled, imaging_relief_role.levels, [(imaging_relief_role.heights, heights)])
                 .Run(extent, Some(Version(leveled)), new KernelOutput.Picture(Channels: 1)).Values()),
@@ -155,5 +152,6 @@ internal static class Reliefs {
         ]).Run(extent, Some(Version(asked)), written.Map(KernelOutput (role) => role is imaging_erosion_role.ground ? new KernelOutput.Picture(extent) : new KernelOutput.Picture(Channels: 1)).Strict());
     }
 
-    private static UInt128 Version<T>(T asked) where T : unmanaged => XxHash128.HashToUInt128(MemoryMarshal.AsBytes<T>([asked]));
+    [Description("Names what the record of a run holds")]
+    internal static UInt128 Version<T>(T asked) where T : unmanaged => XxHash128.HashToUInt128(MemoryMarshal.AsBytes<T>([asked]));
 }

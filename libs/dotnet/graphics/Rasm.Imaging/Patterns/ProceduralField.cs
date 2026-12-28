@@ -13,7 +13,6 @@ using Rasm.Imaging.Skies;
 using Rasm.Imaging.Video;
 using Rasm.Imaging.Volumes;
 using Rasm.Imaging.Warping;
-using UnitsNet;
 
 namespace Rasm.Imaging.Patterns;
 
@@ -72,6 +71,9 @@ public closed record ProceduralField {
         public Seq<KernelVolume> Volumes { get; init; }
     }
 
+    [Description("Share of the light of the strongest sun or moon of a sky that its clouds let through to each surface, and to open water or ground at a height")]
+    public sealed record Sunlight(SkyView Above, UnitsNet.Length Level) : ProceduralField;
+
     public sealed record Slice(Picture Table, int Index) : ProceduralField;
 
     public sealed record SkyProfile(Picture Input, float Band = 0.14f, Option<Picture> Matte = default) : ProceduralField;
@@ -126,7 +128,7 @@ public closed record ProceduralField {
     [Description("Elements scattered over nothing, each a soft disc or a shape, sharp or spread by a lens, still or swayed by wind. Linear light in the primaries of its colors")]
     public sealed record PopulationLayer(PointPopulation Points, RampTable Colors) : ProceduralField {
         [Description("Middle of the field in short sides from that of the picture, up")] public Vector2 Center { get; init; }
-        [Description("Turn of the field about that middle")] public Angle Turn { get; init; }
+        [Description("Turn of the field about that middle")] public UnitsNet.Angle Turn { get; init; }
         [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
         [Description("Shape of an element with its radius in its own units. None draws discs")] public Option<(DistanceField Field, float Radius)> Outline { get; init; }
         [Description("Feather, outline and rough edge, with the width over which an edge blends")] public Option<(ShapeStyle Style, float Band)> Style { get; init; }
@@ -167,17 +169,25 @@ public closed record ProceduralField {
         public Option<Picture> Depth { get; init; }
         [Description("Larger picture this one is a part of, with the place of its first pixel there. Rain then falls alike on both sides of a border")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
         [Description("Light of that larger picture at any size. Without it drops show this part alone")] public Option<Picture> Whole { get; init; }
+        [Description("Meters to the first thing that stands in the way of the fall, with the camera that looks along it")] public Option<(Camera Camera, Picture Depth)> Shelter { get; init; }
     }
 
     [Description("A picture in the light its own bright parts shed. Linear Rec.709")]
     public sealed record IndirectLight(Filters.IndirectLight Settings, Picture Scene) : ProceduralField {
         [Description("Share of its light each pixel sheds, in red")] public Option<Picture> Sources { get; init; }
         [Description("Share of light each pixel holds back, in red")] public Option<Picture> Walls { get; init; }
+        [Description("Unit normals of what the light falls on, to the right, down and out of the picture")] public Option<Picture> Normals { get; init; }
+    }
+
+    [Description("A picture under a net of light. Linear Rec.709")]
+    public sealed record LightNet(Skies.LightNet Settings, Picture Scene, double Time) : ProceduralField {
+        [Description("Size of the whole picture this one is a part of, and the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
     }
 
     [Description("A scene with water in it. Linear Rec.709")]
     public sealed record Sea(Skies.Sea Settings, Picture Scene, Camera Camera) : ProceduralField {
         public Option<Picture> Depth { get; init; }
+        [Description("Share of the light of its sun and moon that reaches each pixel, in red")] public Option<Picture> Sunlight { get; init; }
         [Description("The waves, their foam and what else rides on them")] public Option<SeaRelief> Relief { get; init; }
         [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }
         [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
@@ -189,8 +199,10 @@ public closed record ProceduralField {
     public sealed record GroundWeather(Skies.GroundWeather Settings, Picture Scene, Camera Camera, [property: Description("Seconds since the storm began")] double Time) : ProceduralField {
         public Option<Picture> Depth { get; init; }
         [Description("Share of the weather each place takes, in red")] public Option<Picture> Cover { get; init; }
+        [Description("Share of the light of its sun that reaches each pixel, in red")] public Option<Picture> Sunlight { get; init; }
         [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
         [Description("Light of that larger picture at any size. Without it wet ground mirrors this part alone")] public Option<Picture> Whole { get; init; }
+        [Description("Meters to the first thing that stands in the way of the fall, with the camera that looks along it")] public Option<(Camera Camera, Picture Depth)> Shelter { get; init; }
         public Option<Picture> WholeDepth { get; init; }
         [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }
     }
@@ -205,31 +217,11 @@ public closed record ProceduralField {
 
     // --- [VIDEO]
 
-    public sealed record DamagedSignal(Picture Codes, PointScatter Blocks, float Aspect, ShortSideLength Band, ShortSideLength Strip, WrapMode Wrap, Vector3 Luminance) : ProceduralField {
-        public Option<float> Divided { get; init; }
-        public Vector2 Shift { get; init; }
-        public Vector2 Freeze { get; init; }
-        public Vector2 Heading { get; init; } = Vector2.UnitX;
-        public Vector2 Split { get; init; }
-        public Vector3 Lean { get; init; }
-        public Vector3 Follow { get; init; } = Vector3.One;
-        public float Snap { get; init; }
-        public float Tear { get; init; }
-        public float Drift { get; init; }
-        public float Torn { get; init; }
-        public float Ragged { get; init; }
-        public float Evenness { get; init; }
-        public float Joint { get; init; }
-        public float Jitter { get; init; }
-        public float Smear { get; init; }
-        public float Luma { get; init; }
-        public float Chroma { get; init; }
-        public float Stops { get; init; }
-        public float Wraps { get; init; }
-        public float Fall { get; init; }
-        public float Grain { get; init; }
-        public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
-        public Vector2 Speeds { get; init; }
+    [Description("Code values of a picture damaged by the settings of a glitch, its blocks where their scatter lies at this moment")]
+    public sealed record DamagedSignal(Glitch Settings, Picture Codes, PointScatter Blocks) : ProceduralField {
+        [Description("Motion that carries blocks and strips along, with the seconds of its clip that pass in a second")]
+        public Option<(Picture Vectors, motion_field Field, float Pace)> Motion { get; init; }
+
         [Description("Gives the way from each pixel to the one it takes, in pixels right and down with 1 in the third lane, in place of the damaged picture")]
         public bool Moves { get; init; }
     }

@@ -140,6 +140,12 @@ struct Command_slot {
 
 // --- [WORK]
 
+struct Halves {
+    simd_ulong3 near;
+    simd_ulong3 far;
+    simd_ulong3 step;
+};
+
 struct Work {
     simd_ulong3 extent{1U, 1U, 1U};
     simd_ulong3 grain{extent};
@@ -153,6 +159,8 @@ struct Work {
     bool tried{};
 
     auto priced() const -> double;
+    auto seconds(simd_ulong3 part) const -> double;
+    auto halves(simd_ulong3 part, double limit) const -> std::optional<Halves>;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

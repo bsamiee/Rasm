@@ -41,25 +41,7 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
         internal bool Searched { get; init; }
 
         internal Bands Banded() {
-            Columns columns = Fitted().IfNone(Filled);
-            return new(columns, Rows.Sections.Map(section => (section,
-                Proportion.Map(proportion => Justified(section.Rows, proportion, columns, Width)).IfNone(() => Gridded(section.Rows, columns)))).Strict());
-        }
-
-        private float Spacing => Theme.Points(Layout.Spacing.IfNone(Gap.Group));
-
-        private Columns Filled() {
-            float gap = Spacing;
-            float least = Layout.Tile is Sizing.Share { Of: var share } ? (float)share * (Width + gap) - gap
-                : Layout.Tile.Based(Theme.Control * (float)Aspect, Width, Theme);
-            int count = least > 0f ? int.Clamp(int.CreateSaturating((Width + gap) / (least + gap)), 1, int.Max(1, Rows.Rows.Count)) : 1;
-            float width = float.Max(1f, Extents.WithoutGaps(Width, gap, count) / count);
-            return new(count, width, gap, Layout.RowHeight.Map<Func<int, float>>(height => span => Theme.Points(height(span)))
-                .IfNone(() => _ => float.Max(1f, width / (float)Aspect))) { Fixed = Layout.RowHeight.IsSome };
-        }
-
-        private Option<Columns> Fitted()
-            => Layout.Fit.Filter(_ => !Rows.Rows.IsEmpty).Bind(fit => {
+            Columns columns = Layout.Fit.Filter(_ => !Rows.Rows.IsEmpty).Bind(fit => {
                 int items = Rows.Rows.Count;
                 float gap = Spacing;
                 float room = Theme.Points(fit.Height);
@@ -81,7 +63,22 @@ internal sealed record Gallery<T>(CollectionView<T> Collection, CollectionRows<T
                     int middle = low + (high - low + 1) / 2;
                     return low == high ? low : Across(middle) >= Down(middle) ? Crossing(middle, high) : Crossing(low, middle - 1);
                 }
-            });
+            }).IfNone(Filled);
+            return new(columns, Rows.Sections.Map(section => (section,
+                Proportion.Map(proportion => Justified(section.Rows, proportion, columns, Width)).IfNone(() => Gridded(section.Rows, columns)))).Strict());
+        }
+
+        private float Spacing => Theme.Points(Layout.Spacing.IfNone(Gap.Group));
+
+        private Columns Filled() {
+            float gap = Spacing;
+            float least = Layout.Tile is Sizing.Share { Of: var share } ? (float)share * (Width + gap) - gap
+                : Layout.Tile.Based(Theme.Control * (float)Aspect, Width, Theme);
+            int count = least > 0f ? int.Clamp(int.CreateSaturating((Width + gap) / (least + gap)), 1, int.Max(1, Rows.Rows.Count)) : 1;
+            float width = float.Max(1f, Extents.WithoutGaps(Width, gap, count) / count);
+            return new(count, width, gap, Layout.RowHeight.Map<Func<int, float>>(height => span => Theme.Points(height(span)))
+                .IfNone(() => _ => float.Max(1f, width / (float)Aspect))) { Fixed = Layout.RowHeight.IsSome };
+        }
 
         private Seq<Band> Gridded(Seq<OutlineRow<CollectionItem<T>>> rows, Columns columns) {
             Tracks tracks = new(toSeq(Enumerable.Repeat(columns.Track, columns.Count)));

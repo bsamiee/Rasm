@@ -23,7 +23,9 @@ extension DrawnEffect {
 
     public func draws(in frame: EffectFrame) -> [EffectDraw] { [draw(in: frame)] }
 
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { draws(in: frame).flatMap(\.refusals).uniqued(on: \.place) }
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { refusals(of: draws(in: frame)) }
+
+    internal func refusals(of draws: [EffectDraw]) -> [RenderingError.Refusal] { draws.flatMap(\.refusals).uniqued(on: \.place) }
 
     internal func inlinePasses(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         let count = draws(in: EffectFrame(size: CGSize(width: 1, height: 1), context: context, budget: budget)).count
@@ -35,8 +37,17 @@ extension DrawnEffect {
     public func inlinePass(in frame: EffectFrame) -> InlinePass { draw(in: frame).inline(in: frame) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        try encode(draws(in: frame), textures, in: frame, into: &graph)
+    }
+
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try reach(of: draws(in: frame), in: frame) }
+
+    internal func reach(of draws: [EffectDraw], in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
+        try draws.map { draw throws(RenderingError) in try draw.reach(in: frame, passes: draws.count) }.reduce(PictureWindows.Reach.none, +)
+    }
+
+    internal func encode(_ stated: [EffectDraw], _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let stated = draws(in: frame)
         let draws = stated.isEmpty ? [.unchanged] : stated
         let limit = try draws.count > 1 ? textures.settledLimit(in: frame, into: &graph) : textures.limit
         let targets = try draws.dropLast().map { _ throws(RenderingError) in try graph.effectTexture(like: textures.destination, label: "Effects.Step") } + [textures.destination]
@@ -46,7 +57,11 @@ extension DrawnEffect {
     }
 }
 
-extension RenderedEffect { public var appliesLimit: Bool { false } }
+extension RenderedEffect {
+    public var appliesLimit: Bool { false }
+
+    public func reach(in _: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { .whole }
+}
 
 public struct EffectDraw: Sendable {
     internal struct Function: Hashable, Sendable {
@@ -84,12 +99,12 @@ public struct EffectDraw: Sendable {
 extension EffectDraw {
     public init<Record: BitwiseCopyable>(
         _ record: Record, in bundle: ShaderBundle = EffectLibrary.bundle, members: [FieldMember<Record>] = [], payload: RecordRows = RecordRows(), colors: [SIMD4<Float>] = [],
-        picture: FieldPicture? = nil, reach: CGSize? = nil, spread: CGSize? = nil, reads: [any MTLTexture] = [], needsTextures: Bool = false, time: Double? = nil, dithers: Bool = false,
-        refusal: RenderingError? = nil, refusals: [RenderingError.Refusal] = []
+        picture: FieldPicture? = nil, reach: CGSize? = nil, spread: CGSize? = nil, reads: [any MTLTexture] = [], time: Double? = nil, dithers: Bool = false, refusal: RenderingError? = nil,
+        refusals: [RenderingError.Refusal] = []
     ) {
         self.init(
-            authored: AuthoredRecord(record, members).followed(by: payload), in: bundle, colors: colors, picture: picture, reach: reach, spread: spread, reads: reads, needsTextures: needsTextures,
-            time: time, dithers: dithers, refusal: refusal)
+            authored: AuthoredRecord(record, members).followed(by: payload), in: bundle, colors: colors, picture: picture, reach: reach, spread: spread, reads: reads, time: time,
+            dithers: dithers, refusal: refusal)
         stated = refusals
     }
 
@@ -99,7 +114,8 @@ extension EffectDraw {
     ) {
         self.init(
             function: Function(view: "\(authored.name)_view", kernel: authored.name, bundle: bundle, usage: reach == nil ? .colorEffect : .layerEffect, dithers: dithers), authored: authored,
-            colors: colors, picture: picture, reach: reach ?? .zero, spread: spread ?? reach ?? .zero, reads: reads, needsTextures: needsTextures || !reads.isEmpty, time: time, limit: nil, refusal: refusal)
+            colors: colors, picture: picture, reach: reach ?? .zero, spread: spread ?? reach ?? .zero, reads: reads, needsTextures: needsTextures || !reads.isEmpty, time: time, limit: nil,
+            refusal: refusal)
     }
 
     internal func limited(by outer: EffectLimit) -> Self {
@@ -114,10 +130,10 @@ extension EffectDraw {
 
     internal func layout(of record: String) -> RecordLayout? { holds(record) ? authored.layout : nil }
 
-    internal func driven(by control: FieldControl, of record: String) -> Self {
+    internal func driven(by member: AuthoredRecord.Member, of record: String) -> Self {
         var copy = self
         switch (holds(record), function == Self.unchanged.function) {
-        case (true, _): copy.authored = authored.driven(by: control)
+        case (true, _): copy.authored = authored.adding(member)
         case (false, true): ()
         case (false, false): copy.refusal = .refused(.init(.unknown, at: record, stating: "This effect draws \(authored.name) in place of the record named"))
         }
@@ -151,26 +167,11 @@ extension EffectDraw {
         case let refusal?: throw .refused(refusal)
         case nil: ()
         }
-        let lowered = try lowered(behind: heading, under: FieldConditions(extent: frame.bounds.size.extent, time: now), preparing: prepare)
+        let lowered = try authored.lowered(behind: heading, under: FieldConditions(extent: frame.bounds.size.extent, time: now), types: .keys, preparing: prepare)
         let pictures = lowered.pictures + [picture].compactMap(\.self).filter { picture in isTexture || !lowered.pictures.contains(picture) }
         var settled = lowered.heading(as: effect_placement.self)
         settled.image = picture.flatMap { picture in pictures.lastIndex(of: picture) }.map { index in UInt32(index + 1) } ?? 0
         return Placed(placement: settled, record: lowered.bytes, chain: lowered.chain, pictures: pictures, reach: CGFloat(lowered.reach))
-    }
-
-    private func lowered(behind heading: AuthoredRecord, under conditions: FieldConditions, preparing prepare: (Field) throws(RenderingError) -> Field?) throws(RenderingError) -> LoweredRecord {
-        switch Result(catching: { () throws(FieldRefusal) in try authored.lowered(behind: heading, under: conditions, types: .keys) }) {
-        case .success(let lowered): return lowered
-        case .failure(let refusal):
-            let long = refusal.overflowing.flatMap { field in conditions.prepared[field] == nil ? field : nil }
-            switch try long.flatMap({ field throws(RenderingError) in try prepare(field).map { picture in (field: field, picture: picture) } }) {
-            case let prepared?:
-                var eased = conditions
-                eased.prepared[prepared.field] = prepared.picture
-                return try lowered(behind: heading, under: eased, preparing: prepare)
-            case nil: throw RenderingError(refusal)
-            }
-        }
     }
 
     // --- [DRAWING]
@@ -225,6 +226,16 @@ extension EffectDraw {
     }
 
     // --- [ENCODING]
+
+    internal func reach(in frame: EffectFrame, passes: Int = 1) throws(RenderingError) -> PictureWindows.Reach {
+        var isUnbounded = false
+        let placed = try placed(in: frame, passes: passes, on: true) { field throws(RenderingError) in
+            isUnbounded = isUnbounded || field.readsContent
+            return Field.value(0)
+        }
+        let texels = SIMD2(Double(reach.width + placed.reach), Double(reach.height + placed.reach)) / Double(frame.context.pixelLength)
+        return isUnbounded || !(texels.max() < Double(Int32.max)) ? .whole : PictureWindows.Reach(margin: SIMD2<Int>(texels.rounded(.up)))
+    }
 
     internal static func stored(_ color: SIMD4<Float>, in context: EffectContext, for format: MTLPixelFormat) -> SIMD4<Float> {
         let converted = EffectContext.convertLinearDisplayP3(color, to: context.destination.stored(in: format))

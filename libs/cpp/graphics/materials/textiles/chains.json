@@ -386,7 +386,7 @@
                         {
                             "stage": "material_displacement",
                             "height": {
-                                "field": { "stage": "field_pressing", "base": "prismatic", "pitch": [0.0001, 0.0], "turn": 0.4, "depth": 8e-6, "fillet": 5e-6 },
+                                "field": { "stage": "field_pressing", "base": "prismatic", "pitch": [0.0001, 0.0], "turn": 0.4, "depth": 8e-6, "fillet": 3.2e-5 },
                                 "knots": [
                                     [0.0, 8e-6],
                                     [8e-6, 0.0]

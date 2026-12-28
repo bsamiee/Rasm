@@ -339,7 +339,7 @@ def _release_original(_call: Call, state: tuple[ExitStack, bool]) -> Outcome[Non
 
 @Operator.of(condition=IMAGE_SPACE, options=frozenset(), invoke=Modal(begin=_begin_original, event=_handle_original, release=_release_original))
 def hold_original(_call: Call) -> Outcome[OperatorResult]:
-    """Show the picture before effects until you click, or while you hold Backslash."""
+    """Show a render before its effects, or another image without the look and exposure of the view, until you click or while you hold Backslash."""
     return Ok(Finished())
 
 

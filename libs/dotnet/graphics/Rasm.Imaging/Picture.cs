@@ -44,7 +44,7 @@ public closed class Picture : KernelResource {
         public PositionalOperation Operation { get; } = operation;
 
         [Description("Larger picture this one is a part of, with the place of its first pixel there, from which the operation counts its places. Unset, it counts them in this one alone")]
-        public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        public Option<(PixelExtent Extent, System.Drawing.Point Origin)> Window { get; init; }
     }
 
     public sealed class Filtered(Picture input, ImageFilter filter) : InputPass(input) {
@@ -152,7 +152,7 @@ public closed class Picture : KernelResource {
     public static Picture Of(IGpuResource texture, PixelContent content) => new Image(new PixelSource.Held(texture, content));
 
     [Description("A picture larger than it should stand in memory, read a band at a time once it is drawn. Equal keys hold equal pixels. PictureFile.Deferred makes one of a file")]
-    public static Picture Of(PixelStream pixels, UInt128 key) => new Image(new PixelSource.Deferred(key, pixels.Content, IO.pure(pixels)));
+    public static Picture Of(PixelReader pixels, UInt128 key) => new Image(new PixelSource.Deferred(key, pixels.Content, IO.pure(pixels)));
 
     public static Picture Of(PixelFrame frame, ColorEncoding working)
         => frame.Content.Encoding.Fold(Of(frame), (source, stated) => source.Converted(stated, working));
@@ -201,8 +201,8 @@ public closed class Picture : KernelResource {
                 _ => s_values,
             },
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints or Print.Printing.Captured))
-                or ProceduralField.NoiseMask or ProceduralField.DamagedSignal { Moves: true }
-                or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity or Depth.Reprojection.Joined or Depth.SurfacePicture { Counts: true } ? s_values : s_colors,
+                or ProceduralField.NoiseMask or ProceduralField.Sunlight or ProceduralField.DamagedSignal { Moves: true }
+                or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity or Depth.Reprojection.Joined or Depth.SurfacePicture { Counts: true } or Depth.SurfacePlane ? s_values : s_colors,
             Pattern pattern => pattern.Stated,
             Kernel kernel => kernel.Stated,
             Filtered { Filter: ImageFilter.ReliefMap { Measure: ReliefMeasure.Carried { Load: var load } } } => load.Content.WithAlpha(AlphaConvention.Associated),

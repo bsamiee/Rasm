@@ -1,11 +1,10 @@
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments } from '@nx/devkit';
 import type { PackageJsonDependencySection } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { updateLocks } from '@rasm/nx/release/update-locks';
 import { versionActions } from '@rasm/nx/release/version-actions';
-import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { clean, eq, explain, satisfies } from '@renovatebot/pep440';
 import { Array, Effect, Equal, Function, Option, Predicate, Record, Result, Schema, SemVer, Stream, Struct, UndefinedOr } from 'effect';
@@ -24,8 +23,7 @@ const PRERELEASES: Record.ReadonlyRecord<string, string> = { a: 'alpha', b: 'bet
 
 const Table = Schema.Record(Schema.String, Schema.Unknown);
 const Strings = Schema.Array(Schema.String);
-const Distribution = Schema.Struct({ url: Schema.String });
-const decodePylock = Schema.decodeUnknownEffect(Schema.Struct({ packages: Schema.Tuple([Schema.Struct({ version: Schema.String, sdist: Schema.optionalKey(Distribution), wheels: NxWorkspace.listOf(Distribution) })]) }));
+const decodePylock = Schema.decodeUnknownEffect(Schema.Struct({ packages: Schema.Tuple([Schema.Struct({ version: Schema.String })]) }));
 const ProjectFields = Schema.Struct({ name: Schema.String, version: Schema.String, dependencies: Schema.optionalKey(Strings), 'optional-dependencies': Schema.optionalKey(Schema.Record(Schema.String, Strings)) });
 const Manifest = Schema.StructWithRest(Schema.Struct({ project: Schema.StructWithRest(ProjectFields, [Table]), 'dependency-groups': Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.Union([Schema.String, Table])))) }), [Table]);
 const decodeManifest = Schema.decodeUnknownEffect(Manifest);
@@ -81,17 +79,19 @@ const PythonVersionActions = versionActions({
         ),
 })({
     readVersion: ({ manifest }) => toSemver(manifest.version),
-    readRegistry: Effect.fnUntraced(function* ({ tree, options, root, read }, { file }) {
-        const { name } = (yield* read()).manifest;
-        const compile = ['uv', '--color', 'never', 'pip', 'compile', '--project', '.', '-', '--no-deps', '--universal', '--quiet', '--format', 'pylock.toml'] as const;
-        const currentVersion = yield* runProcess(compile, { cwd: join(tree.root, UndefinedOr.map(options.lock, dirname) ?? root), stdin: Stream.encodeText(Stream.make(name)) }).pipe(
-            Effect.flatMap(({ stdout }) => Effect.fromResult(Toml.parse(stdout))),
-            Effect.flatMap(decodePylock),
-            Effect.flatMap(({ packages: [{ version, sdist, wheels }] }) => (Predicate.isString(file) && ![...Array.fromNullishOr(sdist), ...wheels].some(({ url }) => basename(url) === basename(file)) ? Effect.succeed(null) : toSemver(version))),
-            Effect.catchIf((error) => Predicate.isTagged(error, 'ProcessError') && Equal.equals(error.reason, { _tag: 'Exited', code: 1 }), Function.constant(Effect.succeed(null))),
-        );
-        return { currentVersion, logText: compile.join(' ') };
-    }),
+    readRegistry: ({ tree, options, root, read }, { file }) =>
+        file === undefined
+            ? Effect.flatMap(read(), ({ manifest }) => {
+                  const compile = ['uv', '--color', 'never', 'pip', 'compile', '--project', '.', '-', '--no-deps', '--universal', '--quiet', '--format', 'pylock.toml'] as const;
+                  return runProcess(compile, { cwd: join(tree.root, UndefinedOr.map(options.lock, dirname) ?? root), stdin: Stream.encodeText(Stream.make(manifest.name)) }).pipe(
+                      Effect.flatMap(({ stdout }) => Effect.fromResult(Toml.parse(stdout))),
+                      Effect.flatMap(decodePylock),
+                      Effect.flatMap(({ packages }) => toSemver(packages[0].version)),
+                      Effect.catchIf((error) => Predicate.isTagged(error, 'ProcessError') && Equal.equals(error.reason, { _tag: 'Exited', code: 1 }), Function.constant(Effect.succeed(null))),
+                      Effect.map((currentVersion) => ({ currentVersion, logText: compile.join(' ') })),
+                  );
+              })
+            : null,
     readDependency: Effect.fnUntraced(function* ({ read }, graph, name) {
         const { requirements } = (yield* read()).manifest;
         const dependency = yield* Effect.fromNullishOr(graph.nodes[name]).pipe(

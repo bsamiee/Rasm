@@ -117,10 +117,11 @@ class Table(msgspec.Struct, frozen=True, kw_only=True):
                         named = rna_definition(row.label).name_property
                         names.label(text="" if named is None else getattr(row.label, named.identifier), icon=row.icon, translate=False)
                         marks(names, context, row.label, addon)
-                    for draw in () if cells is None else row.cells:
-                        cell = cells.row(align=True)
-                        if draw is not None:
-                            draw(cell)
+                    if cells is not None:
+                        for draw in row.cells:
+                            cell = cells.row(align=True)
+                            if draw is not None:
+                                draw(cell)
             case Error(faults):
                 refusal(addon, faults)(layout, context, data, addon)
 

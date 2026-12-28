@@ -66,15 +66,15 @@
     },
     "material_particle_shape": {
         "crushed": {
-            "source": "studies/evidence/masonry/ground.md [03]: ballast of 13 to 53 mm scanned in 3D, 80 percent of it between 0.35 and 0.7 thick over broad and 0.55 and 0.9 broad over long. A crusher leaves no face a river wore, so all of them are broken, a few of them deep. How deep is an estimate",
+            "source": "studies/evidence/masonry/ground.md [03]: ballast of 13 to 53 mm scanned in 3D, 80 percent of it between 0.35 and 0.7 thick over broad and 0.55 and 0.9 broad over long, its corners 0.18 round, and as much volume as an ellipsoid of its three sides holds. No river wore a face of it, so all of them are broken, none so little that a round place is left between two. Cut to 0.55 at most, as deeper ones leave the stones too thin for that volume",
             "flatness": 0.5,
             "flatness_spread": 0.22,
             "elongation": 0.72,
             "elongation_spread": 0.22,
-            "roundness": 0.13,
-            "roundness_spread": 0.07,
+            "roundness": 0.18,
+            "roundness_spread": 0.1,
             "facets": 0.35,
-            "facets_spread": 0.35,
+            "facets_spread": 0.2,
             "breakage": 1.0
         },
         "weathered": { "flatness": 0.66, "flatness_spread": 0.2, "elongation": 0.76, "elongation_spread": 0.17, "roundness": 0.4, "roundness_spread": 0.25, "facets": 0.22, "facets_spread": 0.16, "breakage": 0.45 },

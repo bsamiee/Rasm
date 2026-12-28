@@ -191,7 +191,7 @@ class SliceComparison[K: Hashable]:
 
     def step(self, context: bpy.types.Context, event: bpy.types.Event) -> "rna_enums.OperatorReturnItems":
         """Processes modal input and `Modal.tick` timer events."""
-        match self.at.region.to_optional(), context.area:
+        match self.at.region, context.area:
             case bpy.types.Region() as region, bpy.types.Area(regions=regions) if _shown_in(context) == self.origin and region in tuple(regions):
                 pass
             case _:
@@ -390,7 +390,7 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
 
         def reading(held: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[SliceComparison[K], tuple[gpu.types.GPUTexture, ...]]]]:
             match self._active(held, context):
-                case Some(session) if session.at.region.to_optional() == context.region:
+                case Some(session) if session.at.region == context.region:
                     return session.plates().map(lambda plates: Some((session, plates)))
                 case _:
                     return Ok(NOTHING)

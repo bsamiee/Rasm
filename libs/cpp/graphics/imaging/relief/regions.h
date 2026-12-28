@@ -20,28 +20,6 @@ enum { region_link_words = 3, region_piece_words = 5, region_middle_sums = 8, re
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [OUTLINES]
-
-typedef struct Relief_boundary {
-    float level PARAMETER(parameter_unit_one, 0x1p-126F, 1.0F, "Coverage at the edge. A side of the mask holds at most 16,384 texels where it repeats and 32,767 elsewhere") USUAL(0.5F, 0.5F);
-    uint32_t channel PARAMETER(parameter_unit_one, 0, 3, "Channel of the mask");
-} Relief_boundary;
-
-typedef enum __attribute__((enum_extensibility(closed))) imaging_outline_role : uint32_t {
-    imaging_outline_role_mask MEANING("Picture of drawn shapes, covered inside them"),
-    imaging_outline_role_distance MEANING("Meters to the nearest edge in red, below 0 inside a shape, and the direction out of it to the right and down in green and blue"),
-    imaging_outline_role_coverage MEANING("Picture above 0 in alpha where a chart lies, the positions where absent. Past it the mask goes on by the closest texel, as a border is no edge"),
-    imaging_outline_role_charts MEANING("Number of the chart each texel lies in or past. What another chart holds is no edge of this one, and a chart ends at the edges of the tile"),
-    imaging_outline_role_continuations MEANING("Rows of imaging_continuation, one for each texel past a chart. Edges across a seam count as far as the rows reach"),
-    imaging_outline_role_positions MEANING("Point of a mesh in meters under each texel, above 0 in alpha where a chart lies. Distances are then in meters of the mesh, however wide a texel is")
-} imaging_outline_role;
-
-typedef struct imaging_outline {
-    Relief_domain domain;
-    Relief_boundary boundary;
-    uint32_t continuations MEANING("Rows of continuations, 0 for none");
-} imaging_outline;
-
 // --- [REGIONS]
 
 typedef struct Region_rule {
@@ -95,7 +73,11 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_region_role : u
     imaging_region_role_positions MEANING("Point of a mesh in meters under each texel, above 0 in alpha where a chart lies. Regions are then measured on the mesh, so a stone has one middle and one "
                                           "area over several charts, and round a column the size it would have laid flat. Needed with continuations"),
     imaging_region_role_continuations MEANING("Rows of imaging_continuation, one for each texel past a chart. Regions go on there, under one entry and one key"),
-    imaging_region_role_indices MEANING("Entry of the region each texel lies in as a number of a picture, for a mask, a field or a table that reads pictures. 0 outside every region, exact up to 2^24")
+    imaging_region_role_indices
+    MEANING("Entry of the region each texel lies in as a number of a picture, for a mask, a field or a table that reads pictures. 0 outside every region, exact up to 2^24"),
+    imaging_region_role_distances
+    MEANING("Meters to the edge where the values rise to the least of the rule in red, below 0 inside, and the way out of the shape in green and blue, as the antialiased field of "
+            "imaging_distance_plan. The values are then shares of a texel that a shape covers, which elements and the greatest of the rule do not divide")
 } imaging_region_role;
 
 typedef struct imaging_region_search {
@@ -106,15 +88,12 @@ typedef struct imaging_region_search {
 } imaging_region_search;
 
 static_assert(sizeof(Region_rule) == 24U && sizeof(Region) == 56U && sizeof(Region_stock) == 28U);
-static_assert(sizeof(Relief_boundary) == 8U && sizeof(imaging_outline) == 28U && sizeof(imaging_region_search) == 72U && alignof(imaging_region_search) == 4U);
+static_assert(sizeof(imaging_region_search) == 72U && alignof(imaging_region_search) == 4U);
 static_assert(__builtin_offsetof(Region, half_extent) == 36U && __builtin_offsetof(Region, area) == 44U && __builtin_offsetof(Region, key) == 48U);
 
 #ifndef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-[[gnu::nothrow]] MEANING("Passes that measure the distance to the edge of drawn shapes, finer than a texel. The regions of that distance are the shapes") size_t imaging_outline_plan(
-    const imaging_outline* _Nonnull outline, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]]
 MEANING("Passes that find the connected regions of a picture and measure each. Numbers and regions the caller holds take another stock without a new search") RECORD(imaging_region_role) size_t

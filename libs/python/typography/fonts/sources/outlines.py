@@ -295,10 +295,19 @@ class Outline(msgspec.Struct, frozen=True, dict=True):
         return (1 - t) ** 2 * start + 2 * t * (1 - t) * control + t**2 * end, offsets
 
     @cached_property
-    def inradius(self) -> float:
-        """Radius of the largest circle the filled area holds, 0 for edges enclosing no area."""
+    def region(self) -> Polygon | MultiPolygon:
+        """Filled area as a shapely geometry within a quarter unit of its curves, empty for edges enclosing none."""
         match build_area(node(_linework(*Outline.union(self).samples))).item():
             case Polygon() | MultiPolygon() as filled:
+                return filled
+            case _:
+                return Polygon()
+
+    @cached_property
+    def inradius(self) -> float:
+        """Radius of the largest circle the filled area holds, 0 for edges enclosing no area."""
+        match self.region:
+            case filled if not filled.is_empty:
                 return float(maximum_inscribed_circle(filled, tolerance=0.25).length)
             case _:
                 return 0.0

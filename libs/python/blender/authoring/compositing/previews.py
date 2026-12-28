@@ -40,6 +40,7 @@ from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import display_view
+from rasm.image_data.packed import PackedImage
 from rasm.nodes.settings.contents import EditorSettings
 from rasm.rasters.color.viewing import captured_scene_source, converted_image, DisplayView
 from rasm.rasters.files.images import ImageFile
@@ -107,30 +108,18 @@ class Proxy(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return self.file.fitted((side, side)).map(lambda file: msgspec.structs.replace(self, file=file, data=msgspec.structs.replace(self.data, shape=(file.header.height, file.header.width))))
 
     def cropped(self, side: int, crop: Rectangle | None, /) -> Self:
-        """Extracts a 1:1 native-resolution pixel crop (`EffectScale.FINE`) centered on `crop` without downscaling."""
-        height, width = self.file.pixels.shape[:2]
-        crop_w = max(1, min(side, width))
-        crop_h = max(1, min(side, height))
-        cx, cy = (0.5, 0.5) if crop is None else ((crop.left + crop.right) * 0.5, (crop.bottom + crop.top) * 0.5)
-        x0 = max(0, min(width - crop_w, round(cx * width - crop_w * 0.5)))
-        y0 = max(0, min(height - crop_h, round((1.0 - cy) * height - crop_h * 0.5)))
-        sub = numpy.ascontiguousarray(self.file.pixels[y0 : y0 + crop_h, x0 : x0 + crop_w], dtype=numpy.float32)
-        bounds = self.data.bounds
-        span_x = bounds.right - bounds.left
-        span_y = bounds.top - bounds.bottom
-        sub_bounds = Rectangle(
-            left=bounds.left + (x0 / width) * span_x,
-            right=bounds.left + ((x0 + crop_w) / width) * span_x,
-            top=bounds.top - (y0 / height) * span_y,
-            bottom=bounds.top - ((y0 + crop_h) / height) * span_y,
-        )
-        cropped_header = OpenImageIO.ImageSpec(self.file.header)
-        cropped_header.width = crop_w
-        cropped_header.height = crop_h
-        cropped_header.full_width = crop_w
-        cropped_header.full_height = crop_h
-        sub_file = ImageFile(pixels=sub, colorspace=self.file.colorspace, header=cropped_header)
-        return msgspec.structs.replace(self, file=sub_file, data=Raster(bounds=sub_bounds, shape=(crop_h, crop_w)))
+        """Cuts out pixels at full size (`EffectScale.FINE`), centered on `crop` or on the picture."""
+        (height, width), about, bounds = self.file.pixels.shape[:2], crop or Rectangle(), self.data.bounds
+        wide, high = min(side, width), min(side, height)
+        left = max(0, min(width - wide, round((about.left + about.right) * 0.5 * width - wide * 0.5)))
+        top = max(0, min(height - high, round((1.0 - (about.bottom + about.top) * 0.5) * height - high * 0.5)))
+        across, down = (bounds.right - bounds.left) / width, (bounds.top - bounds.bottom) / height
+        header = OpenImageIO.ImageSpec(self.file.header)
+        header.width = header.full_width = wide
+        header.height = header.full_height = high
+        file = msgspec.structs.replace(self.file, pixels=numpy.ascontiguousarray(self.file.pixels[top : top + high, left : left + wide]), header=header)
+        cut = Rectangle(left=bounds.left + left * across, right=bounds.left + (left + wide) * across, top=bounds.top - top * down, bottom=bounds.top - (top + high) * down)
+        return msgspec.structs.replace(self, file=file, data=Raster(bounds=cut, shape=(high, wide)))
 
     def prepared(self, config: PyOpenColorIO.Config, side: int, scale: EffectScale, crop: Rectangle | None, /) -> Outcome[Self]:
         """Converts the picture to scene-linear light, and fits it inside `side` or crops it at full size."""
@@ -142,11 +131,12 @@ class Proxy(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
 
 class TilePlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Routed, offered, and layer-stack preview entries for one tile render."""
+    """Routed, offered, and layer-stack preview entries for one tile render, with the pictures the stack brings along."""
 
     routed: tuple[RoutedEntry, ...]
     offered: tuple[Entry, ...]
     stack: LayerStack | None = None
+    pictures: tuple[PackedImage, ...] = ()
 
 
 class TileAsk(msgspec.Struct, frozen=True, kw_only=True):
@@ -274,7 +264,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
 
                 return self.catalog.find(type(entry.record)).bind(tried)
             case Look() as look:
-                return look.converted().bind(lambda content: self.planned_tile(addon, scene, content, routed))
+                return look.converted().bind(lambda content: self.planned_tile(addon, scene, content, routed)).map(lambda plan: msgspec.structs.replace(plan, pictures=look.pictures))
             case LayerStack() as stack:
                 stacked = frozenset(held.owner for held in SceneStacks(effects).entries())
                 return offered((), tuple(item for item in routed if item.entry not in stacked), stack)
@@ -304,7 +294,8 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             missing = tuple(layer.name for layer in stack.walked() if isinstance(layer.source, RenderPass | Recombined))
             if missing:
                 return Error(Fault.of(Reason.ABSENT, target, member=f"preview render passes for {', '.join(missing)}"))
-            added = SceneStacks(effects).add(stack, files=False, scope=scope)
+            opened = msgspec.structs.replace(Look.of(stack), pictures=plan.pictures).opened(scope=scope)
+            added = opened.bind(lambda held: SceneStacks(effects).add(held, files=False, scope=scope))
             return added.bind(lambda held: move_effect(target, held.owner, int(has_input))).map(lambda _: None)
 
         def placed(_: None) -> Outcome[None]:
@@ -319,8 +310,8 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         state, previews = self.states[addon], PREVIEWS[addon]
         live = IdReference.live({*state.proxies, *(place[0] for place in state.asked)})
         lost = tuple(place for place in state.asked if place[0] not in live)
-        for held in (state.asked, state.last):
-            seq.iter(lambda place, held=held: held.pop(place, None))(lost)
+        seq.iter(state.asked.__delitem__)(lost)
+        seq.iter(state.last.__delitem__)(state.last.keys() & lost)
         seq.iter(state.proxies.__delitem__)(state.proxies.keys() - live.keys())
         erased = accumulated(previews.dropped((self.states, place)) for place in lost)
         asked = {place: held for place, held in state.asked.items() if place[1] is PreviewPriority.SHOWN or place[0] in state.proxies}
@@ -352,7 +343,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                         routed = tuple(item.values for item in plan.routed)
                         environment = engine, view.content_key, fields, ask.side, ask.scale, ask.crop, colors, lighting
                         known = tuple(key for held in content for key in held.to_list())
-                        key = content_hash(EffectTiles, plan.offered, plan.stack, environment, routed, known) if len(known) == len(content) else token
+                        key = content_hash(EffectTiles, plan.offered, plan.stack, tuple(held.identity for held in plan.pictures), environment, routed, known) if len(known) == len(content) else token
                         icon = PreviewKey.read(key, ask.side) if place[1] is PreviewPriority.SHOWN else None
                         return TileRequest(key=key if icon is None else (place, icon), ask=ask, plan=Ok(plan), view=view, icon=icon)
                     case Error(faults):

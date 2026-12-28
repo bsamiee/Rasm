@@ -1,6 +1,6 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Curves;
@@ -17,16 +17,8 @@ public sealed record Taper(double Angle) {
     public Option<Plane> Reference { get; init; }
 }
 
+[Description("Carries sections around an axis, along one rail or between two. A straight extrusion is GeometryEdit.Extrude")]
 public closed record Sweep : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
-    public sealed record Straight(Vector3d Direction) : Sweep {
-        public bool BothSides { get; init; }
-        public Option<Taper> Taper { get; init; }
-    }
-
-    public sealed record ToPoint(Point3d Apex) : Sweep;
-
-    public sealed record AlongPath(Curve Path) : Sweep;
-
     public sealed record Revolved(Line Axis) : Sweep {
         public Interval Angles { get; init; } = new(0d, double.Tau);
         public Option<Curve> Rail { get; init; }
@@ -55,8 +47,6 @@ public closed record Sweep : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
     public IO<Shapes<Brep>> Run(Conditions conditions, Seq<SurfaceSection> sections) {
         Option<double> cap = Conversions.Present(Cap && this is not Revolved { Rail.IsNone: true }, conditions.Tolerances.Absolute);
         Seq<GeometryBase> guides = this switch {
-            Straight or ToPoint => [],
-            AlongPath along => [along.Path],
             Revolved revolution => [.. revolution.Rail.ToSeq()],
             OnRail one => one.Rail.Guides,
             OnRails two => two.First.Held + two.Second.Held,
@@ -64,40 +54,26 @@ public closed record Sweep : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
         return Calls.OnGeometry(guides + sections.Bind(static section => section.Held), (this switch {
             OnRail one => BrepEdit.Outward(Swept(conditions, one, sections), cap).Map(static made => new Shapes<Brep>(made)),
             OnRails two => BrepEdit.Outward(Swept(conditions, two, sections), cap).Map(static made => new Shapes<Brep>(made)),
-            Straight or ToPoint or AlongPath or Revolved =>
+            Revolved revolved =>
                 from open in IO.lift(Fault.Unless(!Closed && Fit.IsNone, RhinoReason.Unsupported, (Closed, Fit)))
                 from order in IO.lift(() => SectionOrder.Of(sections))
                 from drawn in IO.lift(Fault.Unless(order.Start.IsNone && order.End.IsNone, RhinoReason.Mismatched, (order.Start, order.End)))
                 from profiles in order.Plain
-                from pieces in Scopes.Transfer(profiles.Map(profile => BrepEdit.Outward(Extruded(conditions.Tolerances, profile), cap)))
+                from pieces in Scopes.Transfer(profiles.Map(profile => BrepEdit.Outward(Turned(revolved, profile), cap)))
                 select Shapes<Brep>.Sourced(pieces, static made => new Shapes<Brep>(made)),
         }).Bracket());
     }
 
     // --- [PROFILES]
 
-    private IO<Seq<Brep>> Extruded(Tolerances tolerances, Curve profile)
-        => this switch {
-            Straight { Direction: var direction } when !direction.IsValid || direction.IsZero => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.OutOfRange, direction)),
-            Straight { Direction: var direction, Taper.IsNone: true, BothSides: false } => Faced(() => Surface.CreateExtrusion(profile, direction)),
-            Straight { Direction: var direction, Taper.IsNone: true } =>
-                Scopes.Acquired(EditSequence<Curve>.Apply(profile, Step.Transformed<Curve>(Transform.Translation(-direction))))
-                    .Bind(start => Faced(() => Surface.CreateExtrusion(start, 2d * direction))).Bracket(),
-            Straight { Direction: var direction, BothSides: false, Taper: var tapers } => tapers.ToSeq() switch {
-                [{ Reference.IsNone: true } taper] => Calls.Many(() => Brep.CreateFromTaperedExtrude(profile, direction.Length, direction / direction.Length,
-                    taper.Base.IfNone(() => profile.PointAtStart), taper.Angle, taper.Corners, tolerances.Absolute, tolerances.Angle)),
-                [{ Base.IsNone: true, Corners: ExtrudeCornerType.Sharp } taper] => Calls.Many(() => Brep.CreateFromTaperedExtrudeWithRef(
-                    profile, direction / direction.Length, direction.Length, taper.Angle, taper.Reference.IfNone(Plane.Unset), tolerances.Absolute)),
-                _ => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, tapers)),
-            },
-            ToPoint { Apex: var apex } => Faced(() => Surface.CreateExtrusionToPoint(profile, apex)),
-            AlongPath { Path: var path } => Faced(() => SumSurface.Create(profile, path)),
-            Revolved { Rail.IsNone: true, ScaleHeight: false, Axis: var axis, Angles: var angles } =>
+    private IO<Seq<Brep>> Turned(Revolved revolved, Curve profile)
+        => revolved switch {
+            { Rail.IsNone: true, ScaleHeight: false, Axis: var axis, Angles: var angles } =>
                 Scopes.Acquired(Calls.Of(() => RevSurface.Create(profile, axis, angles.T0, angles.T1)))
                     .Bind(surface => Calls.Of(() => Brep.CreateFromRevSurface(surface, Cap, Cap))).Map(static brep => Seq(brep)).Bracket(),
-            Revolved { Rail: { IsSome: true } rail, Axis: var axis, Angles: var angles, ScaleHeight: var scale } when angles == new Interval(0d, double.Tau) =>
+            { Rail: { IsSome: true } rail, Axis: var axis, Angles: var angles, ScaleHeight: var scale } when angles == new Interval(0d, double.Tau) =>
                 Faced(() => NurbsSurface.CreateRailRevolvedSurface(profile, rail.ValueUnsafe(), axis, scale)),
-            Straight or Revolved or OnRail or OnRails => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, this)),
+            _ => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, revolved)),
         };
 
     internal static IO<Seq<Brep>> Faced(Func<Surface?> make, [CallerArgumentExpression(nameof(make))] string expression = "")

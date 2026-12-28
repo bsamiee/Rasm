@@ -123,14 +123,25 @@ struct Light_sum {
 
 // --- [OFFSCREEN]
 
+namespace {
+
+auto scale_items(CDisplayPipelineAttributes& style, const CRhinoViewport& source, float scale) -> void {
+    std::ranges::for_each(borrowed(source.DisplayPipeline()), [&](const CRhinoDisplayPipeline& shown) { style.m_dpi_scale_override = shown.DpiScale() * scale; });
+}
+
+auto scale_of(const rhino_view_capture& request) -> float { return request.screen_scale > 0.0F ? request.screen_scale : 1.0F; }
+
+}
+
 auto Offscreen::draw(CRhinoDoc& document, const CRhinoViewport& source, const Offscreen_shot& shot) -> std::expected<std::reference_wrapper<CRhinoDib>, values::Rhino_error> {
-    const auto& [camera, attributes, subjects, sections, focus, mask, context, conduits, before_frame, in_frame] = shot;
+    const auto& [camera, attributes, subjects, sections, focus, mask, context, scale, conduits, before_frame, in_frame] = shot;
     const auto size = camera.get().ScreenPortSize();
     const auto render = [&](const ON_ClassId& requested) {
         CDisplayPipelineAttributes style{attributes.get()};
         style.m_contextDrawToDC = context;
         style.m_bDisableConduits = !conduits && !in_frame;
         style.m_bIgnoreHighlights = !subjects || style.m_bIgnoreHighlights;
+        scale_items(style, source, scale);
         CRhinoViewport posed;
         posed.CopyFrom(source, true, false);
         const auto arrange = [&] {
@@ -186,7 +197,6 @@ auto Offscreen::draw(CRhinoDoc& document, const CRhinoViewport& source, const Of
             });
             const bool ready = clone || bind();
             drawing.SetGeometrySource(&document);
-            std::ranges::for_each(parent, [&drawing](const CRhinoDisplayPipeline& shown) { drawing.SetDpiScale(shown.DpiScale()); });
             drawing.SetCustomDrawList(subjects ? *subjects : all);
             drawing.ForceFrameBufferUpdate();
             return require(ready && drawing.GeometrySource() == &document && (prior == nullptr || prior == &drawing) && drawing.GetRhinoVP() == &target_ && drawing.ClassId() == &requested,
@@ -347,6 +357,7 @@ public:
           viewport_{request.viewport},
           document_{request.document},
           samples_{request.samples > 0 ? request.samples : style.RealtimeRenderPasses()},
+          scale_{scale_of(request)},
           conduits_{request.conduits} {
         style_.SetRealtimeRenderPasses(samples_);
         style_.SetShowRealtimeRenderProgressBar(samples_ > 0);
@@ -365,7 +376,8 @@ public:
         };
         const auto draw = [&](CRhinoDoc& document, const CRhinoViewport& source) {
             return show_renderer(source, style_).and_then([&] {
-                return target_.draw(document, source, {.camera = view_.m_vp, .attributes = unshared, .focus = view_, .context = context, .conduits = true, .before_frame = state_samples});
+                return target_.draw(
+                    document, source, {.camera = view_.m_vp, .attributes = unshared, .focus = view_, .context = context, .scale = scale_, .conduits = true, .before_frame = state_samples});
             });
         };
         return events::on_close_document([this](CRhinoDoc&) { stop(); }, document_)
@@ -410,7 +422,7 @@ private:
     auto read_drawn(const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
         return with_viewport(document_, viewport_, [&](CRhinoDoc& document, const CRhinoViewport& source) {
             return require(target_.follows(source), values::Rhino_error::mismatched).and_then([&] {
-                return target_.draw(document, source, {.camera = view_.m_vp, .attributes = style_, .focus = view_, .conduits = true});
+                return target_.draw(document, source, {.camera = view_.m_vp, .attributes = style_, .focus = view_, .scale = scale_, .conduits = true});
             });
         }).and_then([&](const CRhinoDib& picture) { return read_picture(picture, view_.m_vp.ScreenPortSize(), [&](const rhino_pixels& pixels) { return answer(receiver, pixels, true); }); });
     }
@@ -433,6 +445,7 @@ private:
     rhino_uuid viewport_;
     std::uint32_t document_;
     int samples_;
+    float scale_;
     bool conduits_;
     Offscreen target_{};
     events::Close_listener closing_{};
@@ -459,7 +472,9 @@ auto capture_layer(CRhinoDoc& document, const ON_3dmView& view, const CDisplayPi
     const auto picture_with = [&](double gamma) {
         return [&, gamma](const CRhinoDib& picture) { return read_picture(picture, size, [&](const rhino_pixels& pixels) { return publish({.pixels = pixels, .gamma = gamma}); }); };
     };
-    const auto draw_picture = [&] { return shoot({.camera = view.m_vp, .attributes = style, .focus = view, .conduits = request.conduits}, picture_with(gamma_of(document, style))); };
+    const auto draw_picture = [&] {
+        return shoot({.camera = view.m_vp, .attributes = style, .focus = view, .scale = scale_of(request), .conduits = request.conduits}, picture_with(gamma_of(document, style)));
+    };
     const auto draw_light = [&] {
         CDisplayPipelineAttributes deep{style};
         deep.SetDynamicRangeQuality(half_float_range);
@@ -484,7 +499,7 @@ auto capture_layer(CRhinoDoc& document, const ON_3dmView& view, const CDisplayPi
                 .and_then([&](Light_sum& light) { return light.add(pass, sums, static_cast<std::uint32_t>(size.cx)); });
         };
         const auto gather = [&](CRhinoDisplayPipeline& drawn) { return draw_in_pass(drawn, sum); };
-        return shoot({.camera = view.m_vp, .attributes = deep, .focus = view, .conduits = request.conduits, .before_frame = keep_linear, .in_frame = gather},
+        return shoot({.camera = view.m_vp, .attributes = deep, .focus = view, .scale = scale_of(request), .conduits = request.conduits, .before_frame = keep_linear, .in_frame = gather},
             [&](const CRhinoDib&) { return publish({.pixels = light_in(size, sums.contents), .gamma = 1.0}); });
     };
     const auto render_view = [&] {
@@ -492,8 +507,9 @@ auto capture_layer(CRhinoDoc& document, const ON_3dmView& view, const CDisplayPi
         return render.start(CDisplayPipelineAttributes::ContextsForDrawToDC::kViewCapture).and_then([&] { return render.read(request.layer, receiver); });
     };
     const auto draw_masked = [&] {
-        return shaded().and_then(
-            [&](const CDisplayPipelineAttributes& solid) { return shoot({.camera = view.m_vp, .attributes = solid, .mask = request.mask, .conduits = request.conduits}, picture_with(1.0)); });
+        return shaded().and_then([&](const CDisplayPipelineAttributes& solid) {
+            return shoot({.camera = view.m_vp, .attributes = solid, .mask = request.mask, .scale = scale_of(request), .conduits = request.conduits}, picture_with(1.0));
+        });
     };
     const auto measure = [&] {
         return shaded().and_then([&](const CDisplayPipelineAttributes& solid) {
@@ -509,7 +525,9 @@ auto capture_layer(CRhinoDoc& document, const ON_3dmView& view, const CDisplayPi
             [&](magic_enum::enum_constant<rhino_view_layer_light>) { return renders ? render_view() : require(shades_linear(document, style), values::Rhino_error::unsupported).and_then(draw_light); },
             [&](magic_enum::enum_constant<rhino_view_layer_mask>) { return draw_masked(); },
             [&](magic_enum::enum_constant<rhino_view_layer_lines>) {
-                return draw_lines(document, view, style, request, [&](const rhino_pixels& pixels) { return publish({.pixels = pixels, .gamma = 1.0}); });
+                CDisplayPipelineAttributes used{style};
+                static_cast<void>(viewport_in(document, request.viewport).transform([&](const CRhinoViewport& source) { scale_items(used, source, scale_of(request)); }));
+                return draw_lines(document, view, used, request, [&](const rhino_pixels& pixels) { return publish({.pixels = pixels, .gamma = 1.0}); });
             },
             [&](magic_enum::enum_constant<rhino_view_layer_depth>) { return measure(); }
         });

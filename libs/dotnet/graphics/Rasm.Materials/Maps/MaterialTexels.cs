@@ -82,7 +82,7 @@ public static class MaterialTexels {
     // --- [PROPERTIES]
 
     extension(MaterialProperty property) {
-        public MaterialChannel Channel => s_channels[property];
+        internal MaterialChannel Channel => s_channels[property];
 
         [Description("What a person reads")]
         public string Title => property.Channel.Title;
@@ -124,13 +124,13 @@ public static class MaterialTexels {
         [Description("Share of its base color a body shows with the haze from inside it, 1 where that haze is white or absent")]
         public Vector3 Returned => surface_color(Vector4.One, Vector4.Zero, 0f, surface.haze.AsVector4(), surface.haze_within);
 
-        public material_highlight Core => Stated(surface.roughness, surface.anisotropy);
+        internal material_highlight Core => Stated(surface.roughness, surface.anisotropy);
 
-        public material_highlight Haze => Stated(surface.haze_roughness, surface.haze_anisotropy);
+        internal material_highlight Haze => Stated(surface.haze_roughness, surface.haze_anisotropy);
 
-        public material_highlight Coat => Stated(surface.coat_roughness, surface.coat_anisotropy);
+        internal material_highlight Coat => Stated(surface.coat_roughness, surface.coat_anisotropy);
 
-        public material_highlight Highlight => material_exchange_highlight(surface);
+        internal material_highlight Highlight => material_exchange_highlight(surface);
 
         public RoughnessLobe SpecularLobe => RoughnessLobe.Of(surface.Highlight);
 

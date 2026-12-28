@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <numbers>
@@ -15,6 +14,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "graphics/shading/vectors.h"
 #include "graphics/vector/contours.h"
 #include "graphics/vector/paths.h"
 #include "metal/operation.hpp"

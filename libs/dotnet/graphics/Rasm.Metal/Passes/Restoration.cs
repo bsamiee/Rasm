@@ -22,17 +22,17 @@ internal static class Restoration {
     // --- [FINISHING]
 
     internal static Work Debanded(Finishing.Debanding deband)
-        => KernelRecord.Dispatch(KernelRecord.Of(new imaging_debanding {
+        => new Work.Kernel(KernelRecord.Of(new imaging_debanding {
             deband = new() { radius = deband.Radius, threshold = deband.Threshold, dither = deband.Dither, step = deband.Stored }, output = deband.Curve.Parameters(deband.Working),
             origin = deband.Origin.Parameters(),
-        }).Called(ShaderFunction.ImagingDeband), deband.Picture);
+        }).Called(ShaderFunction.ImagingDeband), [deband.Picture]);
 
     internal static Work Encoded(Finishing.EncodeGain encode) => Mapped(Gains(encode.Map, encode.Gamut.Luminance), encode.Standard, encode.Alternate);
 
     internal static Work Decoded(Finishing.DecodeGain decode) => Mapped(Gains(decode.Map, Vector3.One) with { weight = decode.Weight, applied = 1u }, decode.Standard, decode.Gain);
 
     private static Work.Kernel Mapped(imaging_gain_map map, Picture standard, Picture other)
-        => KernelRecord.Dispatch(KernelRecord.Of(map).Called(ShaderFunction.ImagingGainMapped), standard, other);
+        => new(KernelRecord.Of(map).Called(ShaderFunction.ImagingGainMapped), [standard, other]);
 
     private static imaging_gain_map Gains(GainMap map, Vector3 luminance) {
         Vector3 Lanes(Vector3 values) => map.PerChannel ? values : new Vector3(values.X);
@@ -48,7 +48,7 @@ internal static class Restoration {
     private static Option<NoiseProfile> Known(ImageFilter.NoiseReduction filter) => filter.Profile.Filter(static held => !held.Sizes.IsEmpty);
 
     internal static Fin<PlannedOperation> Stated(ImageFilter.NoiseReduction filter, Picture input, PixelExtent size)
-        => Known(filter).Traverse(static held => PixelFrame.Row([new Vector4(held.Shot, held.Read, 0f, 1f), .. held.Sizes.Map(static size => new Vector4(size.Light, size.Color, 0f, 1f))], new PixelContent.Values()).Map(Picture.Of)).As()
+        => Known(filter).Traverse(static held => Picture.Table([new Vector4(held.Shot, held.Read, 0f, 1f), .. held.Sizes.Map(static size => new Vector4(size.Light, size.Color, 0f, 1f))])).As()
             .Map(profile => PlannedOperation.Of(nameof(Planners.imaging_noise_plan), Settings(filter), imaging_noise_role.quiet, [(imaging_noise_role.picture, input), (imaging_noise_role.profile, profile)]) with { Size = size.Fitted(s_widest) });
 
     [Description("The noise of a picture, its strength and then its power at each size of grain")]
@@ -124,7 +124,7 @@ internal static class Restoration {
                 Picture.Generated generated => generated.Extent,
                 Picture.Image { Source: PixelSource.Frame { Data.Extent: var extent } } => extent,
                 Picture.Point point => Taps(point.Input),
-                _ => textures(drawn).Bind(static texture => PixelExtent.Validated((int)texture.Width, (int)texture.Height)),
+                _ => textures(drawn).Bind(static texture => texture.Dimensions),
             };
     }
 }

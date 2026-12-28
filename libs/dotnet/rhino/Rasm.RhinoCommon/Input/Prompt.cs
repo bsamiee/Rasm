@@ -107,7 +107,7 @@ public abstract record Prompt<T>(string Text) {
                             from routed in Routes.Change.Filter(_ => result is (GetResult.Timeout, true)).Match(
                                 Some: static change => change.Then,
                                 None: () => Routed(getter, result.Got, answers, opened))
-                            select routed).Ensuring(IO.lift(getter.ClearCommandOptions))
+                            select routed).Ensuring(PromptOptions.Cleared(getter))
             select answer).Bracket().OnMainThread;
 
     public IO<T> Run<TValue>(RhinoDoc doc, Func<string, IO<(Rhino.Commands.Result Result, TValue Value)>> get, Func<TValue, IO<T>> answered)

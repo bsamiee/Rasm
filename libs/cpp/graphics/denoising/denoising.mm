@@ -574,23 +574,23 @@ private:
             const auto bind = [&](const char* name, const Plane& plane) {
                 filter.setImage(name, device_.newBuffer(plane.buffer), plane.channels(), setup.width, setup.height, plane.offset, pixel_bytes(plane.format), plane.row);
             };
-            const auto bind_image = [&] {
-                switch (pass.kind) {
+            const auto image_slot = [](denoising_kind kind) static -> std::string_view {
+                switch (kind) {
                 case denoising_kind_beauty:
                 case denoising_kind_lightmap:
                 case denoising_kind_directional_lightmap:
-                    return bind("color", pass.image);
+                    return "color";
                 case denoising_kind_albedo:
-                    return bind("albedo", pass.image);
+                    return "albedo";
                 case denoising_kind_normal:
-                    return bind("normal", pass.image);
+                    return "normal";
                 }
             };
             const auto built = [&] {
                 filter.commit();
                 return answered(device_);
             };
-            bind_image();
+            bind(image_slot(pass.kind).data(), pass.image);
             std::ranges::for_each(pass.albedo, std::bind_front(bind, "albedo"));
             std::ranges::for_each(pass.normal, std::bind_front(bind, "normal"));
             bind("output", pass.output);

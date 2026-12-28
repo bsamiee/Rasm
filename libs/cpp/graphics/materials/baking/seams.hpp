@@ -47,6 +47,10 @@ struct Seams {
 
     auto extents() const -> std::array<metal_grid_origin, 2U>;
 
+    MEANING("Bytes of the lines it finds, and of the search for one") auto held_bytes() const -> Held_bytes;
+
+    MEANING("Times a tile is formed, once for each repeat a cut of the whole tile may lay over it") auto copies(const Tile& tile) const -> std::ptrdiff_t;
+
     auto find(std::uint32_t axis, metal_grid_origin cut) -> void;
 
     MEANING("One surface of the program over a tile, closed along the cuts it reaches") auto form(const Tile& tile, std::size_t count) -> id<MTLBuffer>;

@@ -129,7 +129,7 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AReaderWithOneHighlightTakesTheHazeOfAFaceIntoItsRoughnessAndOfABodyIntoItsColor() {
-        foreach (MaterialFormat format in new MaterialFormat[] { new TextureSet(), new MaterialX { Profile = TextureProfile.Unreal } }) {
+        foreach (MaterialFormat format in new MaterialFormat[] { new TextureSet(), new MaterialX { Textures = TextureSet.Unreal } }) {
             material_texel texel = Sampled((await ReturnedAsync(format, s_hazed, $"steel{format.Extensions[0]}")).Maps, 0);
             Expect.Close(new(0.5f, 0.45f, 0.425f, 1f), texel.Values(MaterialProperty.Color), 5e-3f);
             Expect.Close([0.3512f, 0f], [texel.surface.roughness, texel.surface.haze[3]], 5e-3f);

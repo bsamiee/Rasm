@@ -363,8 +363,8 @@ def drawn(comparison: Comparison, sessions: Iterable[Session], /) -> Outcome[tup
 
     def kept(at: int, codes: Codes, /) -> Outcome[Path]:
         path, (_, spoiled) = rows[at]
-        coarse = codes[::6, ::6] // 32 * 32 + 16
-        return write_codes(path, numpy.repeat(numpy.repeat(coarse, 6, 0), 6, 1)[: codes.shape[0], : codes.shape[1]] if spoiled else codes)
+        down, across = (numpy.arange(count) // 6 * 6 for count in codes.shape[:2])
+        return write_codes(path, codes[down][:, across] // 32 * 32 + 16 if spoiled else codes)
 
     return visited(((frame, comparison.source(frame)) for _, (frame, _) in rows), kept)
 

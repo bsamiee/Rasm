@@ -88,8 +88,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         return flight.speed * (metal::is_null_texture(flow) ? float3(effect_swirls(place.xy, flight.swirls, flight.seed), 0.0F) : read());
     };
     const float3 from(before.place);
-    const float3 middle = from + velocity(from) * (0.5F * flight.interval);
-    const float3 way = velocity(middle);
+    const float3 way = midway(from, flight.interval, velocity);
     const float3 next = from + way * flight.interval;
     const float3 relative = next - low;
     const float left = before.left - ending * flight.interval;

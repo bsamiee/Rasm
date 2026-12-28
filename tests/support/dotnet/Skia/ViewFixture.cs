@@ -12,7 +12,7 @@ namespace Rasm.Testing;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 public sealed class ViewFixture : IDisposable {
-    private readonly FontCollection _fonts = new();
+    private readonly FontCatalog _fonts = new();
     private readonly Lazy<SolvedTheme> _theme;
 
     public ViewFixture() {

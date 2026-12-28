@@ -12,6 +12,7 @@
 #include "bake.h"
 #include "design.h"
 #include "geometry/meshes/body.h"
+#include "graphics/imaging/camera/lens.h"
 #include "graphics/scheduling/pace.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spectra.h"
@@ -103,7 +104,9 @@ typedef struct SUBJECT(form) material_shape {
     const material_surface* surfaces MEANING("Material of each slot of a mesh, the last one for any slot past them. Every other form takes the first");
     size_t surface_count;
     material_form form;
-    uint32_t cells MEANING("Cells along the longer side of the relief, 0 for one on each texel up to 1,024");
+    uint32_t cells
+        MEANING("Cells along the longer side of the grid a sphere, a cube or given positions are built of, 0 for as many as the curve needs, or one on each texel of the positions up to 1,024. "
+                "Relief is as fine as its maps on any of them, and a plane or a mesh takes none");
     packed_float2 origin PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Corner of the form on the maps");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Part of the surface the form shows, running right and down as seen from outside. 0 for the extent of the maps");
     float thickness PARAMETER(
@@ -170,6 +173,9 @@ typedef struct material_shot {
     material_sampling sampling;
     uint32_t centered MEANING("1 to send every ray through the shifted middle of its pixel, as an outside temporal scaler asks. 0 spreads them over the pixel");
     uint32_t restarts MEANING("1 to forget what the texture holds, as for one whose pixels came from elsewhere");
+    Lens_focus focus MEANING("Lens the light comes through, with a round opening as wide as its focal length over its f-number, in meters of the scene. An f-number of 0 is a pinhole, which draws "
+                             "everything sharp. "
+                             "The width of the picture stays that of the camera, and the planes beside the light stay those of the ray through the middle of the lens");
 } material_shot;
 
 typedef struct material_picture {

@@ -7,9 +7,10 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Runtime;
-using UnitsNet;
 
 namespace Rasm.RhinoCommon.Display.Drawing;
+
+using UnitsNet;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

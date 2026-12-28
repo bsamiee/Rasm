@@ -56,33 +56,43 @@ public readonly ref struct PixelView {
 
     public Fin<Bitmap> ToBitmap() {
         fixed (byte* data = Bytes)
-            return Convert((nint)data, Size, Stride, Format.Layout, BottomUp);
+            return Filled((nint)data, Size, Stride, Format.Layout, BottomUp);
 
-        static Fin<Bitmap> Convert(nint data, Size size, int stride, SKColorType layout, bool bottomUp)
+        static Fin<Bitmap> Filled(nint data, Size size, int stride, SKColorType layout, bool bottomUp)
             => Try.lift(() => new Bitmap(size.Width, size.Height, PixelFormat.Format32bppArgb)).Run()
-                .Bind(bitmap => Try.lift(Fin<Bitmap> () => {
-                    BitmapData locked = bitmap.LockBits(new Rectangle(System.Drawing.Point.Empty, size), ImageLockMode.WriteOnly, bitmap.PixelFormat);
-                    try {
-                        SKImageInfo info = new(size.Width, size.Height, layout, SKAlphaType.Unpremul);
-                        using SKPixmap source = new(info, data, stride);
-                        int step = bottomUp ? -locked.Stride : locked.Stride;
-                        nint start = locked.Scan0 + (bottomUp ? (nint)(size.Height - 1) * locked.Stride : 0);
-                        SKImageInfo block = new(size.Width, step > 0 ? size.Height : 1, SKColorType.Bgra8888, SKAlphaType.Unpremul);
-                        for (int y = 0; y < size.Height; y += block.Height) {
-                            nint destination = start + (nint)y * step;
-                            if (!source.ReadPixels(block, destination, int.Abs(step), 0, y))
-                                return Fault.Of(RhinoReason.Declined, info, y);
-                        }
-
-                        return bitmap;
-                    } finally {
-                        bitmap.UnlockBits(locked);
-                    }
-                }).Run().MapFail(error => {
-                    bitmap.Dispose();
+                .Bind(picture => Convert(data, size, stride, layout, bottomUp, picture, System.Drawing.Point.Empty).Map(_ => picture).MapFail(error => {
+                    picture.Dispose();
                     return error;
                 }));
     }
+
+    [Description("Writes the pixels at their place in a larger picture")]
+    public Fin<Unit> Write(Bitmap picture, System.Drawing.Point at) {
+        fixed (byte* data = Bytes)
+            return Convert((nint)data, Size, Stride, Format.Layout, BottomUp, picture, at);
+    }
+
+    private static Fin<Unit> Convert(nint data, Size size, int stride, SKColorType layout, bool bottomUp, Bitmap picture, System.Drawing.Point at)
+        => Fault.Unless(new Rectangle(System.Drawing.Point.Empty, picture.Size).Contains(new Rectangle(at, size)), RhinoReason.OutOfRange, (at, size, picture.Size))
+            .Bind(_ => Try.lift(Fin<Unit> () => {
+                BitmapData locked = picture.LockBits(new Rectangle(System.Drawing.Point.Empty, picture.Size), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+                try {
+                    SKImageInfo info = new(size.Width, size.Height, layout, SKAlphaType.Unpremul);
+                    using SKPixmap source = new(info, data, stride);
+                    int step = bottomUp ? -locked.Stride : locked.Stride;
+                    nint start = locked.Scan0 + (nint)(at.Y + (bottomUp ? size.Height - 1 : 0)) * locked.Stride + (nint)at.X * sizeof(uint);
+                    SKImageInfo block = new(size.Width, step > 0 ? size.Height : 1, SKColorType.Bgra8888, SKAlphaType.Unpremul);
+                    for (int y = 0; y < size.Height; y += block.Height) {
+                        nint destination = start + (nint)y * step;
+                        if (!source.ReadPixels(block, destination, int.Abs(step), 0, y))
+                            return Fault.Of(RhinoReason.Declined, info, y);
+                    }
+
+                    return unit;
+                } finally {
+                    picture.UnlockBits(locked);
+                }
+            }).Run());
 
     internal static Fin<T> Read<T>(object source, Func<PixelView, T> read, NativeEntry<rhino_rows> draw, params ReadOnlySpan<object?> held)
         => Native.Rows<rhino_pixels, Fin<T>>(source, pixels => Read(pixels, read), draw, held)

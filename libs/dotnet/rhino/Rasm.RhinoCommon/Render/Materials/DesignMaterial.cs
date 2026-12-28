@@ -380,8 +380,8 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
         bool waits = cold && Forming.IsSucc && !RhinoApp.IsOnMainThread;
         Option<RhinoDoc> document = Optional(DocumentAssoc);
         return (waits
-                ? +(Shown.Traverse(bake => bake.Unpack(document)).As().Bind(_ => MaterialBake.Of(state, document, (maps, extent) => Standing(state, maps, extent))).Map(static bake => Some(bake))
-                    | @catch(static error => !error.IsCancellation, error => IO.lift(() => Session.Failed(error, Name).Return(Shown))))
+                ? Shown.Traverse(bake => bake.Unpack(document)).As().Bind(_ => MaterialBake.Of(state, document, (maps, extent) => Standing(state, maps, extent))).Map(static bake => Some(bake))
+                    | @catch(static error => !error.IsCancellation, error => IO.lift(() => Session.Failed(error, Name).Return(Shown)))
                 : IO.lift(() => Shown))
             .Bind(held => IO.lift(() => Written(held, state, simulation, generation)))
             >> when(cold && !waits, Follow(state)).As();
@@ -408,8 +408,8 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
         => from document in Live(request)
            from gamma in MaterialBake.Decoding(document)
            from held in Unpacked(document, gamma)
-           from formed in Forming.IsFail ? IO.pure(value: true) : +(Formed(request, document, gamma).Map(static _ => true)
-               | @catch(error => held.IsSome && !error.IsCancellation, error => IO.lift(() => Session.Failed(error, Name).Return(anything: false))))
+           from formed in Forming.IsFail ? IO.pure(value: true) : Formed(request, document, gamma).Map(static _ => true)
+               | @catch(error => held.IsSome && !error.IsCancellation, error => IO.lift(() => Session.Failed(error, Name).Return(anything: false)))
            from settled in when(IO.lift(() => formed && Current(request)), _settled.SwapIO(_ => Some(request.Finish.Formation)).Map(unit)).As()
            select unit;
 

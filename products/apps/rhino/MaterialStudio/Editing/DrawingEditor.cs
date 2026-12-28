@@ -72,8 +72,8 @@ internal static class DrawingEditor {
             select laid);
 
     private static IO<Unit> Read(StudioState state, string path, FilePath file)
-        => from drawing in +(SvgFile.Read(file.To()).OffMainThread | @catch(static error => error.HasReason(ImagingReason.Unsupported), static error =>
-               IO.fail<VectorDrawing>(Error.New(error.Code, LocalText.Write("This drawing holds something that cannot come along: {what}. Turn text into outlines and flatten filters, then choose the file again.", ("what", error.Message)), error))))
+        => from drawing in SvgFile.Read(file.To()).OffMainThread | @catch(static error => error.HasReason(ImagingReason.Unsupported), static error =>
+               IO.fail<VectorDrawing>(Error.New(error.Code, LocalText.Write("This drawing holds something that cannot come along: {what}. Turn text into outlines and flatten filters, then choose the file again.", ("what", error.Message)), error)))
            from slack in IO.lift(Slack(state))
            from places in IO.lift(drawing.Waypoints(slack, state.Bench.Clears))
            from own in IO.lift(Across(places).Filter(static width => width > UnitsNet.Length.Zero).ToFin(Fault.Of(RhinoReason.Missing, nameof(VectorDrawing.Shapes))))

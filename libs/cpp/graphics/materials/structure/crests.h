@@ -89,14 +89,14 @@ private:
         auto integral(const float x) const -> float4 {
             const auto [trough, wide, climb, a] = flank(x);
             const float b = sharpness;
-            const auto filled = [&](const float p) { return p * p * float2(a / 2.0F + b * p / 3.0F, p * (a * a / 3.0F + p * (a * b / 2.0F + b * b * p / 5.0F))); };
+            const auto filled = [&, a = a](const float p) { return p * p * float2(a / 2.0F + b * p / 3.0F, p * (a * a / 3.0F + p * (a * b / 2.0F + b * b * p / 5.0F))); };
             return float4(trough * filled(top) + wide * filled(climb), climb * (a + b * climb), climb > 0.0F ? (a + 2.0F * b * climb) / wide : 0.0F);
         }
 
         auto steepness(const float x) const -> float {
             const auto [trough, wide, climb, a] = flank(x);
             const float b = sharpness;
-            const auto climbed = [&](const float p) { return p * (a * a + p * (2.0F * a * b + p * (4.0F * b * b / 3.0F))); };
+            const auto climbed = [&, a = a](const float p) { return p * (a * a + p * (2.0F * a * b + p * (4.0F * b * b / 3.0F))); };
             return trough * climbed(top) / (lee * (1.0F - lee)) + climbed(climb) / wide;
         }
 
@@ -233,7 +233,7 @@ inline auto material_crests::reached(const float supply) const -> float {
         const bool shown = hiding > 0.0F;
         const auto grains = shown ? with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(around.matter), 1.0F), 1.0F) : held.surface;
         const float hidden = shown ? -expm1(-safe_div((left + laid).value, covered) * hiding) : 1.0F;
-        return held.replaced(recolored(grains, grains.base.rgb * metal::exp(sorting * crest.level.value)), covered * hidden, held.constituent + uint(shown))
+        return held.replaced(recolored(grains, grains.base.rgb * metal::exp(sorting * crest.level.value)), covered * hidden, held.constituent + uint(shown), held.pores, shown ? 1.0F : held.color_ior)
             .with<&Surface_state::surroundings, &Surface_state::height, &Surface_state::coat>(
                 with<&Surface_surroundings::loose>(around, left + laid), mix(held.height, top, Dual<2>(covered * hidden)), top);
     };

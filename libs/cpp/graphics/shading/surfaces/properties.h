@@ -6,47 +6,58 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct metal_surface_properties {
-    simd_float4 base;
-    simd_float4 conductor;
-    packed_float3 edge;
-    float diffuse_roughness;
-    simd_float4 specular;
-    float roughness;
-    float ior;
-    simd_float2 anisotropy;
-    float haze_roughness;
-    float retroreflection;
-    simd_float2 haze_anisotropy;
-    simd_float4 transmission;
-    simd_float4 scattering;
-    float transmission_depth;
-    float dispersion;
-    float thickness;
-    float thin_wall;
-    simd_float4 subsurface;
-    simd_float4 subsurface_radius;
-    simd_float4 coat;
-    float coat_roughness;
-    float coat_ior;
-    simd_float2 coat_anisotropy;
-    float coat_darkening;
-    float coat_thickness;
-    float fuzz_roughness;
-    float opacity;
-    simd_float4 fuzz;
-    float film_thickness;
-    float film_ior;
-    float conductor_weight;
-    float film_weight;
-    simd_float4 emission;
-    simd_float4 haze;
-    simd_float4 fluorescence;
-    simd_float2 fluorescence_band;
-    simd_float2 fuzz_lean;
-    simd_float4 metamerism;
-    float haze_within;
+    simd_float4 base PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color light leaves the body with, linear Rec.709, and its weight");
+    simd_float4 conductor PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Reflectance of the metal at normal incidence, linear Rec.709, where gold and copper pass 1 in red, and its share of the surface");
+    packed_float3 edge PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color at 82 degrees over that head on, linear Rec.709, of the metal and of haze from within");
+    float diffuse_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flattening of the diffuse falloff");
+    simd_float4 specular PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Tint of the dielectric highlight, linear Rec.709, and its weight");
+    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the highlight, stating all relief finer than 0.1 mm, without the coarser relief a texel hides");
+    float ior PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of the body");
+    simd_float2 anisotropy PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Moment of the slopes, its length the strength and half its angle the direction, y down");
+    float haze_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the second highlight");
+    float retroreflection PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the highlight sent back to the light");
+    simd_float2 haze_anisotropy PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Moment of the slopes of the second highlight, its length the strength and half its angle the direction, y down");
+    simd_float4 transmission PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of light through the clear body at its transmission depth, linear Rec.709, and its weight");
+    simd_float4 scattering PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Cloudiness of the clear body, linear Rec.709, and the direction it scatters light in, from backward to forward");
+    float transmission_depth PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth at which the clear body reaches its color");
+    float dispersion PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Reciprocal of the Abbe number, the spread of the refractive index between wavelengths");
+    float thickness PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of the body behind the surface, 0 for a deep one");
+    float thin_wall PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "1 for a sheet seen from both sides, as a window modeled as one open mesh. 0 for a body with a face on either side, as a pane of glass with both its faces");
+    simd_float4 subsurface PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of light leaving beside where it entered, linear Rec.709, and its weight");
+    simd_float4 subsurface_radius PARAMETER(parameter_unit_meter, -1.0F, __FLT_MAX__, "Mean free path for each band, and the direction the body scatters light in, from backward to forward");
+    simd_float4 coat PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the coat, linear Rec.709, and the share it covers");
+    float coat_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the coat");
+    float coat_ior PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of the coat");
+    simd_float2 coat_anisotropy PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Moment of the slopes of the coat, its length the strength and half its angle the direction, y down");
+    float coat_darkening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the coat traps over the body");
+    float coat_thickness PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of the coat that sets its color");
+    float fuzz_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the fibers or dust");
+    float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the texel matter covers");
+    simd_float4 fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of upright fibers or dust, linear Rec.709, and their weight");
+    float film_thickness PARAMETER(parameter_unit_micrometer, 0.0F, __FLT_MAX__, "Thickness of the interference film");
+    float film_ior PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of that film");
+    float conductor_weight PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight of the light the metal reflects");
+    float film_weight PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share the interference film covers");
+    simd_float4 emission PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, __FLT_MAX__, "Color of emitted light, linear Rec.709, and its luminance");
+    simd_float4 haze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the second highlight over that of the whole, linear Rec.709, and its share of it. The first highlight keeps what it leaves");
+    simd_float4 fluorescence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the light given off, linear Rec.709, and the share it gives back of what its fluorescence band absorbs");
+    simd_float2 fluorescence_band PARAMETER(parameter_unit_micrometer, 0.0F, 1.0F, "Center of the band that excites it, and its width at half height");
+    simd_float2 fuzz_lean PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Mean direction the fibers lean to the right and down, its length the sine of their lean");
+    simd_float4 metamerism PARAMETER(parameter_unit_one,
+        -__FLT_MAX__,
+        __FLT_MAX__,
+        "What the spectrum of the body holds beyond the one its color gives, as four amounts of metameric black over the mean of that color. By day it changes nothing");
+    float haze_within PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "Share of the haze that comes back from inside the body, taken from the light the body returns. It stays under a coat, as the flash of figured wood, satin or nacre does. The rest stands on "
+        "the face");
     float reserved;
-    simd_float2 haze_lean;
+    simd_float2 haze_lean PARAMETER(parameter_unit_one,
+        -1.0F,
+        1.0F,
+        "Mean direction the layers or fibers behind the haze from within lean to the right and down inside the body, taken across them, its length the sine of their lean. The flash turns about it");
 } metal_surface_properties;
 
 static_assert(sizeof(metal_surface_properties) == 352U && alignof(metal_surface_properties) == 16U);

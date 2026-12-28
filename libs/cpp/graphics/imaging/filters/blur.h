@@ -239,9 +239,11 @@ struct Overlapping_levels {
 
     auto size(const uint level) const -> float2 { return float2(texture_extent(picture, level)); }
 
+    auto texel_size(const uint level) const -> float2 { return extent / size(level); }
+
     auto held(const uint level) const -> float2 {
-        const float2 cell = extent / size(level);
-        const float2 finest = extent / size(0U);
+        const float2 cell = texel_size(level);
+        const float2 finest = texel_size(0U);
         return (cell * cell - finest * finest) * (imaging_downsample_variance / 3.0F);
     }
 
@@ -270,7 +272,7 @@ struct Streamline {
                 const uint from = most_steps + heading * index;
                 const float2 held = line.knots[from];
                 const float step = side * line.spacing;
-                line.knots[from + heading] = held - step * flow(held - 0.5F * step * flow(held));
+                line.knots[from + heading] = held - step * midway(held, -step, flow);
             });
         };
         walked(1.0F, span.y);
@@ -321,7 +323,7 @@ template <typename Levels, typename Cover>
     const float next = metal::smoothstep(0.75F, 1.0F, depth - float(nearest));
     const auto every_texel = [&](const uint level) __attribute__((always_inline)) {
         const float2 size = levels.size(level);
-        const float2 cell = levels.extent / size;
+        const float2 cell = levels.texel_size(level);
         const float2 center = at / cell;
         return cover(level, [&](const float3 form, const auto weigh) __attribute__((always_inline)) {
             const float high = metal::sqrt(form.y) / cell.y;
@@ -355,7 +357,7 @@ template <typename Levels, typename Cover>
 
 template <typename Levels>
 [[gnu::always_inline]] static inline auto softened(const Levels levels, const float2 at, const float3 spread, const uint reads, const imaging_blur_edge edge) -> float4 {
-    const float2 texel = levels.extent / levels.size(0U);
+    const float2 texel = levels.texel_size(0U);
     const float square = metal::max(texel.x, texel.y) * metal::max(texel.x, texel.y);
     const float middle = 0.5F * (spread.x + spread.y);
     const float apart = metal::length(float2(0.5F * (spread.x - spread.y), spread.z));
@@ -363,7 +365,7 @@ template <typename Levels>
     const float needed = 1.5F * normal_reach * normal_reach * metal::sqrt((middle + apart) / square * metal::max(least / square, 0.36F));
     const float octave = imaging_blur_octave(least / square, needed, float(metal::max(reads, 1U)));
     return across_levels(levels, at, octave, edge, [&](const uint level, const auto summed) __attribute__((always_inline)) {
-        const float2 cell = levels.extent / levels.size(level);
+        const float2 cell = levels.texel_size(level);
         const float2 held = levels.held(level);
         const float narrowest = narrowest_variance * metal::max(cell.x, cell.y) * metal::max(cell.x, cell.y);
         const float widened = metal::max(narrowest - (least - metal::max(held.x, held.y)), 0.0F);
@@ -411,7 +413,7 @@ template <typename Place, typename Levels, typename Weigh>
 
 template <typename Place, typename Levels, typename Shape>
 [[gnu::always_inline]] static inline auto opened(const imaging_blur record, const Place site, const Levels levels, const Shape shape, const float share) -> float4 {
-    const float2 texel = levels.extent / levels.size(0U);
+    const float2 texel = levels.texel_size(0U);
     const float pixel = metal::max(texel.x, texel.y);
     const float2 at = site.position - site.bounds.xy;
     const float2 radius = metal::max(share * metal::abs(float2(record.radius)), faintest * pixel);

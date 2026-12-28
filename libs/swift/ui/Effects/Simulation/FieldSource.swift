@@ -1,3 +1,4 @@
+internal import CoreGraphics
 internal import Encoding
 @unsafe @preconcurrency internal import Metal
 public import Rendering
@@ -50,15 +51,11 @@ extension FieldReading: Codable {
 
     init(from decoder: any Decoder) throws(any Error) {
         let (stated, parts) = (try decoder.container(keyedBy: CodingKeys.self), DesignParts.of(decoder.userInfo))
-        let (solver, reading): ([String: JSONValue], JSONValue) = (try stated.decode(forKey: .by), try stated.decode(forKey: .reading))
+        let (solver, reading): (JSONValue, JSONValue) = (try stated.decode(forKey: .by), try stated.decode(forKey: .reading))
         let cells: Int = try stated.decode(forKey: .cells, default: 128)
-        func made<Source: FieldSource>(by _: Source.Type) throws(RenderingError) -> Self {
-            Self(try parts.decoded(Source.self, from: DesignParts.untagged(solver, by: "solver"), at: "by"), try parts.decoded(Source.Reading.self, from: reading, at: "reading"), cells: cells)
-        }
-        switch parts.kind(of: solver, by: "solver") {
-        case let source as any FieldSource.Type: self = try made(by: source)
-        case .some, nil: throw RenderingError.refused(.init(.unknown, at: solver["solver"]?.text, stating: "This build has no solver named \(solver["solver"]?.text ?? "nothing")"))
-        }
+        func made(by source: some FieldSource) throws(RenderingError) -> Self { Self(source, try parts.decoded(from: reading, at: "reading"), cells: cells) }
+        let source: any FieldSource = try parts.untagged(solver, by: "solver")
+        self = try made(by: source)
     }
 
     func encode(to encoder: any Encoder) throws(any Error) {
@@ -78,18 +75,16 @@ extension FieldSource {
     }
 }
 
-extension AuthoredRecord {
+extension AuthoredRecord.Member {
     internal var drivers: EffectDriver {
-        let asked = pictures.map { picture -> EffectDriver in
-            switch picture.source {
-            case .made(let reading as FieldReading): reading.drivers
-            case .content, .texture, .file, .image, .made: []
-            }
+        switch content {
+        case .picture(let picture): picture.drivers
+        case .field, .following, .rows: read?.drivers ?? []
         }
-        let read: [Field] = fields + controls.map(\.following.field)
-        return EffectDriver(asked + read.map(\.drivers))
     }
 }
+
+extension AuthoredRecord { internal var drivers: EffectDriver { EffectDriver(members.map(\.drivers)) } }
 
 extension Field { public var drivers: EffectDriver { record.drivers.union(isMoving ? .clock : []) } }
 

@@ -66,7 +66,7 @@ extension Workload {
             let disc = try await stage.disc { distance in SIMD4(Float16(distance), Float16(max(0, distance)), Float16(max(0, -distance)), distance < 0 ? 1 : 0) }
             return LayerBody(outline: .shape(.texture(disc), range: 0), surface: nil, styles: .ants())
         }.shows(light: 0.98...1.02, detail: 0.98...1.05, changed: 0.0003...0.01)
-        Self(AlphaOutline(position: .center), "both-sides").with { outline in outline.subject = .cutout }.shows(light: 0.8...1.2, detail: 0.8...1.3, changed: 0.0005...0.05)
+        Self(AlphaOutline(side: 0), "both-sides").with { outline in outline.subject = .cutout }.shows(light: 0.8...1.2, detail: 0.8...1.3, changed: 0.0005...0.05)
         Self(
             RegionSheet(
                 groups: (0..<64).map { index in

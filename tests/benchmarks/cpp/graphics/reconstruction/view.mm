@@ -19,6 +19,7 @@
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "graphics/reconstruction/frames.h"
+#include "graphics/scheduling/outcome.hpp"
 #include "graphics/shading/camera.h"
 #include "metal/buffer.hpp"
 #include "metal/runner.hpp"
@@ -65,8 +66,10 @@ auto view_of(id<MTLDevice> device, Extent extent) -> std::expected<View, std::st
     const auto size = reconstruction_render_size(device, {.width = extent.width, .height = extent.height}, traced_share);
     const Extent traced{.width = size.width, .height = size.height};
     const auto noisy = [&](std::uint32_t frame) {
-        return picture_of(device, traced, [engine = std::make_shared<std::mt19937>(frame), light = std::uniform_real_distribution<float>{0.0F, 2.0F * level}](std::uint32_t, std::uint32_t) mutable {
-            const auto drawn = light(*engine);
+        std::mt19937 engine{frame};
+        std::uniform_real_distribution<float> light{0.0F, 2.0F * level};
+        return picture_of(device, traced, [&](std::uint32_t, std::uint32_t) {
+            const auto drawn = light(engine);
             return Texel::of(drawn, drawn, drawn);
         });
     };
@@ -109,13 +112,14 @@ auto draw(View& view, bool interpolates, bool resets) -> std::expected<double, s
         between.interval = &interval;
         const id<MTLCommandBuffer> commands = [view.queue commandBuffer];
         const auto encode = [&](const reconstruction_frame& stated) {
-            return call<reconstruction_scaler_encode>(view.scaler.get(), &stated, static_cast<id<NSObject>>(commands), static_cast<void**>(nullptr));
+            return commands != nil ? call<reconstruction_scaler_encode>(view.scaler.get(), &stated, static_cast<id<NSObject>>(commands), static_cast<void**>(nullptr))
+                                   : std::expected<void, std::string>{std::unexpect, "Cannot create a reconstruction command buffer"};
         };
         return encode(frame).and_then([&] { return interpolates ? encode(between) : std::expected<void, std::string>{}; }).and_then([&] -> std::expected<double, std::string> {
             [commands commit];
             [commands waitUntilCompleted];
             return commands.status == MTLCommandBufferStatusCompleted ? std::expected<double, std::string>{commands.GPUEndTime - commands.GPUStartTime}
-                                                                      : std::unexpected{std::string{commands.error.localizedDescription.UTF8String}};
+                                                                      : std::unexpected{std::string{graphics::scheduling::text(commands.error.localizedDescription)}};
         });
     }
 }
@@ -144,7 +148,9 @@ auto light_of(const View& view, id<MTLTexture> picture) -> double {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto reconstruct(benchmark::State& state, bool interpolates) -> void {
-    const auto measured = view_of(MTLCreateSystemDefaultDevice(), extent_of(state)).and_then([&](View view) {
+    const id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    auto prepared = device != nil ? view_of(device, extent_of(state)) : std::expected<View, std::string>{std::unexpect, "Cannot find a Metal device"};
+    const auto measured = prepared.and_then([&](View& view) {
         return measure_gpu(state, [&] { return draw(view, interpolates, false); }).and_then([&] { return draw(view, interpolates, true); }).transform([&](double) {
             return std::abs(light_of(view, interpolates ? view.between : view.enlarged) - double{level}) < 0.1 * double{level};
         });

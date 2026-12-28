@@ -12,7 +12,6 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
 
-from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.snapshots.storage import RecordProperty
@@ -114,17 +113,24 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             source_encoding=present(file.path, "raw render source", raw).bind(lambda source: encodings[source.space]),
         )
 
-    def layer(self, view: str | None = None) -> Outcome[Layer]:
+    @property
+    def views(self) -> tuple[str, ...]:
+        """Names the camera views of the picture in render order, none for a render through one camera."""
+        owners = owners_of(self.file)
+        found = owners.get(shown_owner(owners, self.finished) or "", ())
+        return tuple(name for held in found if (name := view_of(self.file, held)))
+
+    def layer(self, view: str | int = 0) -> Outcome[Layer]:
         """Returns the layer `read` decodes, from the file's headers alone."""
         return combined_layer(self.file, view=view, preferred=self.finished)
 
-    def read(self, *, view: str | None = None) -> Outcome[ImageFile]:
-        """Reads final pixels in their captured encoding."""
+    def read(self, *, view: str | int = 0) -> Outcome[ImageFile]:
+        """Reads final pixels in their captured encoding, of a camera view by its name or its place in `views`."""
         return present(self.file.path, "encoding colorspace", self.space).bind(
             lambda space: self.layer(view).bind(partial(combined_image, self.file, self.config)).map(lambda file: msgspec.structs.replace(file, colorspace=space))
         )
 
-    def source(self, *, layer: str | None = None, view: str | None = None) -> Outcome[ImageFile]:
+    def source(self, *, layer: str | None = None, view: str | int = 0) -> Outcome[ImageFile]:
         """Reads the pixels of a view layer before any effect, of the one the render shows unless a layer is named."""
         return present(self.file.path, "raw render source", self.raw).bind(
             lambda raw: (
@@ -260,14 +266,14 @@ def shown_owner(owners: Mapping[str, tuple[Layer, ...]], layer: str | None, /) -
     return next((name for name in (COMPOSITE, "", layer) if name in owners), next(iter(owners), None))
 
 
-def combined_pass(path: Path, config: PyOpenColorIO.Config, /, *, layer: str | None = None, view: str | None = None) -> Outcome[ImageFile]:
+def combined_pass(path: Path, config: PyOpenColorIO.Config, /, *, layer: str | None = None, view: str | int = 0) -> Outcome[ImageFile]:
     """Reads the picture of a multilayer file as associated RGBA, opaque where the file holds no alpha.
 
     Args:
         path: File any program wrote.
         config: Color definitions naming the space its header states.
         layer: View layer to read, the compositor's result or else the first view layer when left out.
-        view: Camera view to read, which a file with several asks for.
+        view: Camera view to read, by its name or its place in render order, the first one when left out.
 
     Returns:
         The picture in the file's color space, or the fault of the file, or of a layer or view it does not hold.
@@ -285,21 +291,23 @@ def combined_image(file: Multilayer, config: PyOpenColorIO.Config, layer: Layer,
     return file.image(layer, combined_channels(layer.channels), config).map(lambda image: msgspec.structs.replace(image, pixels=image.rgba()))
 
 
-def combined_layer(file: Multilayer, *, layer: str | None = None, view: str | None = None, preferred: str | None = None) -> Outcome[Layer]:
-    """Selects a Combined layer by its owner and camera view, the compositor's result first, or a `REQUIRED` fault where a file has several views and none is named."""
-    owners, views = owners_of(file), {index: spec.get_string_attribute("view") or None for index, spec in file.parts.items()}
-    owner = shown_owner(owners, preferred) if layer is None else layer
+def view_of(file: Multilayer, layer: Layer, /) -> str:
+    """Returns the camera view a layer is of, empty in a render through one camera."""
+    return file.parts[layer.part].get_string_attribute("view")
+
+
+def combined_layer(file: Multilayer, *, layer: str | None = None, view: str | int = 0, preferred: str | None = None) -> Outcome[Layer]:
+    """Selects a Combined layer by its owner, the compositor's result first, and by its camera view, the first one where a file lacks the place asked for."""
+    owners = owners_of(file)
 
     def selected(owner: str) -> Outcome[Layer]:
-        match tuple(found for found in owners.get(owner, ()) if view is None or views[found.part] == view):
-            case (found,):
-                return Ok(found)
-            case (first, *rest):
-                return Error(Fault.of(BlenderReason.REQUIRED, f"camera view for {owner}.{COMBINED} in {file.path}", tuple(views[found.part] for found in (first, *rest))))
-            case _:
-                return Error(Fault.of(Reason.ABSENT, file.path, member=f"{owner}.{COMBINED}" + ("" if view is None else f" ({view})")))
+        match view, owners.get(owner, ()):
+            case int(place), found:
+                return present(file.path, f"{owner}.{COMBINED}", next(iter((*found[place : place + 1], *found)), None))
+            case name, found:
+                return present(file.path, f"{owner}.{COMBINED} ({name})", next((held for held in found if view_of(file, held) == name), None))
 
-    return present(file.path, COMBINED, owner).bind(selected)
+    return present(file.path, COMBINED, shown_owner(owners, preferred) if layer is None else layer).bind(selected)
 
 
 def picture_hash(file: Multilayer, layer: str | None = None, /) -> Outcome[ContentHash]:
@@ -309,7 +317,7 @@ def picture_hash(file: Multilayer, layer: str | None = None, /) -> Outcome[Conte
         case ():
             return Error(Fault.of(Reason.ABSENT, file.path, member=COMBINED))
         case found:
-            views = sorted(found, key=lambda held: file.parts[held.part].get_string_attribute("view"))
+            views = sorted(found, key=partial(view_of, file))
             return file.planes(held.picked(combined_channels(held.channels)) for held in views).map(lambda planes: content_hash(CompletedRender, arrays=planes))
 
 

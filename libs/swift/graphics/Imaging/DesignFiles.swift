@@ -21,21 +21,27 @@ extension Design {
 
 extension Design {
     @discardableResult @concurrent public func write(to url: URL, gatheringFiles gathers: Bool = false, using queue: ImagingQueue) async throws(RenderingError) -> Self {
-        let (folder, stem) = (url.deletingLastPathComponent(), url.deletingPathExtension().lastPathComponent)
         let shown = Dictionary(pictures.map { shown in (shown.path, shown.picture) }) { first, _ in first }
-        let named = clips.mapValues { clip in FieldPicture.file(clip) }.merging(shown) { _, picture in picture }.sorted { one, other in one.key < other.key }
-        let files = named.enumerated().map { index, file in (path: file.key, picture: file.value, name: "\(stem)_\(index + 1)") }
-        let paths = try await files.concurrentMap { file async throws(RenderingError) -> (String, String) in
-            (file.path, try await file.picture.saved(in: folder, named: file.name, copies: gathers, by: queue.ciContext))
-        }
-        let design = try naming(Dictionary(uniqueKeysWithValues: paths), relativeTo: folder)
+        let named = clips.mapValues { clip in FieldPicture.file(clip) }.merging(shown) { _, picture in picture }
+        let design = naming(try await named.saved(beside: url, copies: gathers, by: queue.ciContext), relativeTo: url.deletingLastPathComponent())
         try RenderingError.bridging(as: RenderingError.unwritten) { try design.text.write(to: url, atomically: true, encoding: .utf8) }
         return design
     }
 }
 
+extension [String: FieldPicture] {
+    package func saved(beside url: URL, copies: Bool, by context: CIContext) async throws(RenderingError) -> [String: String] {
+        let (folder, stem) = (url.deletingLastPathComponent(), url.deletingPathExtension().lastPathComponent)
+        let files = sorted { one, other in one.key < other.key }.enumerated().map { index, file in (path: file.key, picture: file.value, name: "\(stem)_\(index + 1)") }
+        let paths = try await files.concurrentMap { file async throws(RenderingError) -> (String, String) in
+            (file.path, try await file.picture.saved(in: folder, named: file.name, copies: copies, by: context))
+        }
+        return Dictionary(uniqueKeysWithValues: paths)
+    }
+}
+
 extension FieldPicture {
-    package func saved(in folder: URL, named name: String, copies: Bool, by context: CIContext) async throws(RenderingError) -> String {
+    fileprivate func saved(in folder: URL, named name: String, copies: Bool, by context: CIContext) async throws(RenderingError) -> String {
         let options: [CIImageOption: Any] = holds == .color ? [:] : [.colorSpace: NSNull()]
         switch source {
         case .file(let url): return try await url.placed(in: folder, named: "\(name)_\(url.lastPathComponent)", copies: copies)
@@ -60,10 +66,8 @@ extension FieldPicture {
 
 extension URL {
     fileprivate func placed(in folder: URL, named name: String, copies: Bool) async throws(RenderingError) -> String {
-        let (parts, home) = (standardizedFileURL.pathComponents, folder.standardizedFileURL.pathComponents)
-        let shared = zip(parts, home).prefix { one, other in one == other }.count
-        let steps: [String] = Array(repeating: "..", count: home.count - shared) + parts.dropFirst(shared)
-        return try await copies && shared < home.count ? copied(into: folder, named: name) : steps.joined(separator: "/")
+        let isInside = standardizedFileURL.pathComponents.starts(with: folder.standardizedFileURL.pathComponents)
+        return try await copies && !isInside ? copied(into: folder, named: name) : path(from: folder)
     }
 
     private func copied(into folder: URL, named name: String) async throws(RenderingError) -> String {

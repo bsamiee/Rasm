@@ -1,3 +1,4 @@
+using System.Globalization;
 using MaterialStudio.Delivery;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
@@ -24,10 +25,14 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Eto;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
+using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rhino;
+using SkiaSharp;
 
 namespace MaterialStudio.Library;
 
@@ -101,11 +106,26 @@ internal static class MaterialGallery {
     private static IO<Unit> Asking(StudioState state, Func<MaterialQuery, Fin<MaterialQuery>> change)
         => StudioState.Read(state.Document).Bind(now => IO.lift(change(Query(now)))).Bind(query => state.Bring(bench => bench with { Gallery = query }));
 
-    internal static Fin<IO<Unit>> Dropped(StudioState state, Seq<FileSystemInfo> files)
-        => files.Traverse(static file => FilePath.From(file.FullName)).As().Bind(paths => paths switch {
-            [var file] when IsPhoto(file) => Fin.Succ(Asking(state, query => query.By(Some(file))) >> StudioPanel.Open(state.Document, StudioTools.Find)),
-            _ => MaterialFiles.Dropped(state, files),
-        });
+    internal static Fin<IO<Unit>> Dropped(StudioState state, DataTransfer transfer)
+        => transfer switch {
+            SKData picture => Fin.Succ(Pasted(state, picture)),
+            Seq<FileSystemInfo> files => files.Traverse(static file => FilePath.From(file.FullName)).As().Map(paths => paths switch {
+                [var file] when IsPhoto(file) => Looking(state, file),
+                _ => MaterialFiles.Import(state, paths),
+            }),
+            _ => Fault.Of(SkiaReason.Unfit, transfer),
+        };
+
+    private static IO<Unit> Looking(StudioState state, FilePath photo) => Asking(state, query => query.By(Some(photo))) >> StudioPanel.Open(state.Document, StudioTools.Find);
+
+    private static IO<Unit> Pasted(StudioState state, SKData picture)
+        => from folder in IO.lift(static () => Session.SettingsFolder)
+           from name in IO.lift(() => NamePart.From(string.Create(CultureInfo.InvariantCulture, $"Pasted photo {ContentKeys.Of(nameof(Pasted), picture.AsSpan()):x32}.png")))
+           from file in IO.lift(folder.File([name]))
+           from written in FilePublication.Together([(file, new BlobSource.Bytes(picture.ToArray()))], FileWriteMode.Overwrite)
+           from looked in Looking(state, file)
+           from replaced in Query(state).Photo.Map(static region => region.File).Filter(prior => prior.Folder == folder && prior != file).Traverse(static prior => IO.lift(() => File.Delete(prior.To()))).As()
+           select unit;
 
     private static bool IsPhoto(FilePath file)
         => MaterialSampling.Suggest(file).IsNone && file.Extension.Exists(static extension => PictureFile.Extensions.Contains(extension.To())
@@ -194,6 +214,10 @@ internal static class MaterialGallery {
             Actions = [
                 Row.Run<StudioState>("Photo…", static state => StockDialog.File("Find by Photo", new FileRules(FileChoice.Open), state.Document)
                     .Bind(file => Asking(state, query => query.By(Some(file))))) with { Help = "Or drop one here." },
+                Row.Run<StudioState>("Paste a Photo", static state => IO.lift(static () => EtoTransfer.Copied).OnMainThread.Bind(held => IO.lift(
+                    held.Filter(static transfer => transfer is SKData or Seq<FileSystemInfo>).ToFin(Fault.Of(RhinoReason.Missing, nameof(EtoTransfer.Copied))).Bind(transfer => Dropped(state, transfer)))).Bind(identity)) with {
+                    Help = "A screenshot, or a picture copied from a page or another program.",
+                },
                 Row.Run<StudioState>("Color…", static state => StockDialog.Color("Color to Find", state.Document).Bind(color => Asking(state, query => query.With(Palette.Of(color))))),
                 Row.Run<StudioState>("Color From the Model", static state => Placement.Sampled(state, "Click a surface with the color you want", material =>
                     MaterialTile.Of(MaterialEntry.Of(material)).Look(state.Document).Bind(look => Asking(state, query => query.With(look.Palette))))) with {
@@ -281,7 +305,7 @@ internal static class MaterialGallery {
             Matched = Some<Func<StudioState, MaterialTile, Option<SearchMatch>>>((state, tile) => found.Matches.Find(tile.Key).Map(match => new SearchMatch(Fraction.Clamped((float)match.Score)) {
                 Facts = match.Why.Bind(clue => Reasons(state, tile, clue)) + (tile.IsListed ? [] : Seq(new SearchFact(tile.Source))),
             })),
-            Followed = Some<Func<StudioState, MaterialTile, SearchFact, IO<Unit>>>(static (state, tile, _) => Taken(state, tile)),
+            Followed = Some<Func<StudioState, MaterialTile, SearchFact, IO<Unit>>>(static (state, tile, fact) => Taken(state, tile, fact.Place)),
             Hovered = Some<Func<StudioState, Option<MaterialTile>, IO<Unit>>>(static (state, tile) => IO.lift(tile.Traverse(held => Offered(state, held)).As())
                 .Bind(subject => state.Bring(bench => bench with { Hovered = subject }))),
             Activated = Some<Func<StudioState, MaterialTile, IO<Unit>>>(Activated),
@@ -332,8 +356,8 @@ internal static class MaterialGallery {
                 new SearchFact("color") { Share = Alike(color.Distance) },
                 .. texture.Map(static held => new SearchFact("texture") { Share = Alike(held.Distance) }).ToSeq(),
                 .. texture.Bind(static held => held.Coarseness).Bind(static times => times switch {
-                    >= 1.3f => Some(string.Create(LocalText.Culture, $"about {times:0.#} times coarser")),
-                    <= 1f / 1.3f => Some(string.Create(LocalText.Culture, $"about {1f / times:0.#} times finer")),
+                    >= 1.3f => Some(LocalText.Write("about {times, number} times coarser", ("times", double.Round(times, 1)))),
+                    <= 1f / 1.3f => Some(LocalText.Write("about {times, number} times finer", ("times", double.Round(1d / times, 1)))),
                     _ => Option<string>.None,
                 }).Map(static size => new SearchFact(size)).ToSeq(),
                 .. texture.Bind(static held => held.ImpliedWidth).Map(width => new SearchFact($"if the photo is {state.Units.Format(width)} wide")).ToSeq(),
@@ -352,8 +376,12 @@ internal static class MaterialGallery {
     private static Workbench Tried(Workbench bench, Option<Key> tile, Option<Subject> subject)
         => bench with { Gallery = bench.Gallery with { Tile = tile }, Tried = subject, Hovered = None };
 
-    private static IO<Unit> Taken(StudioState state, MaterialTile tile)
-        => IO.lift(tile.Offered).Bind(subject => StudioState.Open(state.Document, subject is Subject.Draft ? subject with { Id = Guid.NewGuid() } : subject));
+    private static IO<Unit> Taken(StudioState state, MaterialTile tile, Option<string> place = default)
+        => IO.lift(tile.Offered).Bind(subject => StudioState.Open(state.Document, subject is Subject.Draft ? subject with { Id = Guid.NewGuid() } : subject,
+            from at in place
+            from design in tile.Design.ToOption()
+            from control in design.Field(at)
+            select control.Name.IfNone(control.Property.Name)));
 
     private static IO<Unit> Activated(StudioState state, MaterialTile tile)
         => (state.Bench.Tried.IsSome && state.Bench.Gallery.Tile == Some(tile.Key), state.Target.IsSucc) switch {
@@ -373,11 +401,12 @@ internal static class MaterialGallery {
         }.Carried(state.Document);
 
     private static Command<MaterialTile> Keeping(StudioState state, string name, Func<Option<PresetLocation>> to)
-        => Row.Run<MaterialTile>(name, tile =>
-            from place in to().ToFin(Fault.Of(RhinoReason.Missing, nameof(SavedDesigns.Studio)))
-            from design in tile.Design
-            select tile.Seen(state.Document).Bind(seen => SavedDesigns.Keep(state.Document, design, tile.Name, seen, place))) with {
-            Shown = tile => tile.IsDesign && to().Exists(place => tile.Kept.ForAll(preset => preset.Location != Some(place))),
+        => Row.Run<MaterialTile>(name, tile => to().ToFin(Fault.Of(RhinoReason.Missing, nameof(SavedDesigns.Studio))).Map(place =>
+            from appearance in tile.Appearance(state.Document)
+            from seen in tile.Seen(state.Document)
+            from kept in SavedDesigns.Keep(state.Document, appearance, tile.Name, seen, place)
+            select kept)) with {
+            Shown = tile => tile.Keeps && to().Exists(place => tile.Kept.ForAll(preset => preset.Location != Some(place))),
         };
 
     private static IO<Unit> Renamed(StudioState state, MaterialTile tile, string name)
@@ -401,7 +430,7 @@ internal static class MaterialGallery {
         Ref<GalleryContents> contents = Held(doc);
         StateReading<Seq<PresetEntry<SavedDesign>>> saved = SavedDesigns.Library.Of(Some(doc));
         IO<Unit> listed = from presets in saved.Read
-                          let tiles = presets.Map(MaterialTile.Of).Strict()
+                          from tiles in presets.MapM(preset => MaterialTile.Of(doc, preset))
                           from known in MaterialLooks.Know(tiles.Choose(static tile => tile.Kept.Bind(static preset => preset.Value.ToOption()).Bind(static design => design.Look).Map(look => (tile.Content, look))))
                           from kept in contents.Exchange(held => held with { Saved = tiles })
                           select unit;

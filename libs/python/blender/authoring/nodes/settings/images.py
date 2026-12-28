@@ -2,17 +2,15 @@
 
 from collections.abc import Mapping
 from contextlib import ExitStack
-from functools import partial
 from pathlib import Path
 from types import MappingProxyType
 from typing import override
 
 import bpy
 from expression import Ok, Option, Some
-from expression.extra.result import catch
 import msgspec.structs
 
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.structs import BpyStruct, find_struct, struct_at
@@ -24,7 +22,7 @@ from rasm.image_data.settings import ImageSettings
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.settings.contents import NodeSettings, stamped_mark
 from rasm.nodes.trees.links import socket_at
-from rasm.records.faults import combined, Fault, Outcome
+from rasm.records.faults import combined, Outcome
 from rasm.records.hashes import ContentHash
 from rasm.records.transactions import commit
 
@@ -71,7 +69,7 @@ class FileImage(NodeSettings, frozen=True, kw_only=True):
             return placed.bind(lambda _: framed_holder(live)).bind(lambda user: write(user, wanted, scope=rollback)).map(lambda _: None) if wanted else placed
 
         def packed(image: bpy.types.Image) -> Outcome[None]:
-            return catch(image.pack, exception=RuntimeError)().map_error(partial(Fault.of, BlenderReason.REFUSED, image)).bind(lambda _: shown(image))
+            return bpy_call(image, image.pack).bind(lambda _: shown(image))
 
         with ExitStack() as loading:
             loaded = load_image(self.path, self.settings, check_existing=not self.packed, scope=loading)

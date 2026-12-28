@@ -32,7 +32,7 @@ internal static class AppleMovies {
     internal static IO<PictureSequence> Open(string path)
         => from movie in IO.liftAsync(environment => Task.Run(() => Opened(path), environment.Token)).Bind(IO.lift)
            from first in Decoded(movie, 0, path)
-           select Clip.Sequenced(first.Extent, movie.Rate, movie.Count, movie.Metadata, _ => path, index => Decoded(movie, index, path).Map(static frame => (PixelStream)frame));
+           select Clip.Sequenced(first.Extent, movie.Rate, movie.Count, movie.Metadata, _ => path, index => Decoded(movie, index, path).Map(static frame => (PixelReader)frame));
 
     [Description("Light levels of a movie, which its container states in the bytes HEIF has for them")]
     private static FileMetadata Stated(CMFormatDescription format) {
@@ -64,7 +64,7 @@ internal static class AppleMovies {
     private static Fin<Movie> Opened(string path)
         => Try.lift(() => {
             using NSUrl address = NSUrl.FromFilename(path);
-            using AVUrlAsset asset = AVUrlAsset.FromUrl(address, new AVUrlAssetOptions { PreferPreciseDurationAndTiming = true });
+            using AVUrlAsset asset = AVUrlAsset.Create(address, new AVUrlAssetOptions { PreferPreciseDurationAndTiming = true });
             return toSeq(asset.GetTracks(AVMediaTypes.Video)).Head.ToFin(Fault.Of(ImagingReason.UnknownFormat, path)).Map(track => {
                 double shortest = 1d / track.MinFrameDuration.Seconds;
                 double rate = double.Abs(shortest - track.NominalFrameRate) <= SteadyWithin * track.NominalFrameRate ? shortest : track.NominalFrameRate;

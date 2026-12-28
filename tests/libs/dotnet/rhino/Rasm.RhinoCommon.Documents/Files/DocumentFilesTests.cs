@@ -95,6 +95,18 @@ public sealed class DocumentFilesTests(Fixtures fixtures) {
         }
     }
 
+    [Fact]
+    public async Task AModelAnotherRhinoHoldsKeepsItsContentAndIsNamed() {
+        FilePath path = FilePath.From(await fixtures.PathAsync("shared.3dm")).ThrowIfFail();
+        await File.WriteAllTextAsync(path, "theirs", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync($"{path}.rhl", "someone\nelsewhere\n", TestContext.Current.CancellationToken);
+
+        Fault<RhinoReason> refused = await Expect.FailReasonAsync(RhinoHost.Headless(doc => doc.Write([path])), RhinoReason.Taken);
+
+        Assert.Equal((path, true), (Assert.IsType<FilePath>(refused.Subject), refused.Inner.IsSome));
+        Assert.Equal("theirs", await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
+    }
+
     // --- [CONVERSIONS]
 
     [Theory]

@@ -131,3 +131,5 @@ extension MTLDevice {
         }
     }
 }
+
+extension SIMD where Scalar: FloatingPoint { package var isFinite: Bool { indices.allSatisfy { lane in self[lane].isFinite } } }

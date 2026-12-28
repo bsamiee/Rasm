@@ -83,13 +83,13 @@ template <typename Power>
             return held + metal::dot(landed(index, middle * (1.0F + star.bandwidth * (spread - 0.5F))), float4(0.25F));
         }) / float(rounds.count);
     };
-    const auto daylight = [&] {
+    const auto sunlit = [&] {
         const metal_spectral_quadrature range = with<&metal_spectral_quadrature::count>(metal_spectral_quadrature(visible_light), wavelengths);
         const auto light = [&](const Wavelengths at) { return landed(uint4(metal::max((at.length - range.shortest) / at.spacing, 0.0F)), at.length); };
         return observed(range, illuminant_d65, light).reflectance(star.gamut);
     };
     const float3 bands(star.bands);
-    return bands.x > 0.0F ? float3(banded(bands.x), banded(bands.y), banded(bands.z)) : star.dispersion == 0.0F ? float3(banded(airy_wavelength)) : daylight();
+    return bands.x > 0.0F ? float3(banded(bands.x), banded(bands.y), banded(bands.z)) : star.dispersion == 0.0F ? float3(banded(airy_wavelength)) : sunlit();
 }
 
 [[gnu::always_inline]] inline auto star_of_blades(const imaging_diffraction star, const float2 offset, const Diffraction_aperture pupil, const threadgroup Aperture_edge* edges) -> float3 {

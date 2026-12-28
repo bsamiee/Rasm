@@ -83,6 +83,14 @@ def stored(**values: object) -> MaterialMaps:
     return MaterialMaps(settled(packaged_listing()), {name: plane if plane.ndim == 3 else plane.reshape(1, 1, -1) for name, plane in planes.items()})
 
 
+def _bakeable(value: Input, /) -> Expr | float | tuple[float, ...]:
+    """What a bake takes of a property: an output of a graph, a number, or the three lanes of a color."""
+    if isinstance(value, Expr):
+        return value
+    assert isinstance(value, float | tuple)
+    return tuple(map(float, value[:3])) if isinstance(value, tuple) else value
+
+
 def shaded(receiver: bpy.types.Object, uv_map: str) -> MaterialMaps:
     """Bake what the first slot of an object wears over eight texels a side of its first UDIM tile."""
     material = receiver.material_slots[0].material
@@ -224,7 +232,7 @@ def test_lobe_widths_and_medium_survive_the_node_conversion(receiver_uv: Receive
     halved = numpy.tile(numpy.array((0.5, 1.0, 1.0, 1.0))[:, None, None], (1, 4, 1))
     placed = SurfaceFields.from_maps(stored(**{name: halved * numpy.ravel(value) if varying else value for name, value in values.items()}), uv_map=uv.name, name="Lobe").outputs(1.0)
     names = ("specular_roughness", "specular_roughness_anisotropy", "transmission_color", "transmission_scatter", "transmission_depth")
-    bakes = {name: Bake(image=(4, 4), source=held[:3] if isinstance(held := placed[name], tuple) else held) for name in names}
+    bakes = {name: Bake(image=(4, 4), source=_bakeable(placed[name])) for name in names}
     images = settled(run_steps(bake_maps(bpy.context, receiver, bakes, uv_map=uv.name)))
     width, stretch, body, scattered, reach = (settled(read_pixels(images[name]))[2, 2, :3] for name in names)
     assert (width[0], stretch[0]) == pytest.approx((roughness, anisotropy), abs=2e-3)

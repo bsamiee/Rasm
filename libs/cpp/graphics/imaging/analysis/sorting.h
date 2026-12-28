@@ -39,18 +39,4 @@ static_assert(sizeof(imaging_row_sort) == 4U && alignof(imaging_row_sort) == 4U)
 #ifdef __cplusplus
 }
 #endif
-#else
-
-// --- [KEYS]
-
-static inline auto ordered_float(const float value) -> uint {
-    constexpr uint sign = uint(1) << (sizeof(uint) * CHAR_BIT - 1U);
-    const uint bits = as_type<uint>(value);
-    return (bits & sign) != 0U ? 0U - bits : bits | sign;
-}
-
-static inline auto float_of(const uint key) -> float {
-    constexpr uint sign = uint(1) << (sizeof(uint) * CHAR_BIT - 1U);
-    return as_type<float>((key & sign) != 0U ? key ^ sign : 0U - key);
-}
 #endif

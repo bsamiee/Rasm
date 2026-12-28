@@ -49,7 +49,7 @@ struct Kernel {
 };
 
 struct Registration {
-    Registration(std::string_view name, bool grouped, std::array<std::uint32_t, 3U> group, void (*run)(const Bindings& bindings, const Threads& threads));
+    Registration(std::string_view name, bool grouped, std::array<std::uint32_t, 3U> group, void (*_Nonnull run)(const Bindings& bindings, const Threads& threads));
 
     Registration(Registration&&) = delete;
 

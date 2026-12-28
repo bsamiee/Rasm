@@ -1,6 +1,6 @@
 """Render history: stores each render as it finishes, and finds it again from the image or render slot that shows it."""
 
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, field
 import datetime
@@ -19,8 +19,9 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.overlays import RedrawSignal
 from rasm.addons.icons import PreviewKey, PREVIEWS
+from rasm.addons.lifecycle.callbacks import reported_listener
 from rasm.addons.lifecycle.resources import Resource
-from rasm.addons.screens.areas import EditorArea
+from rasm.addons.screens.areas import AreaRef, EditorArea
 from rasm.addons.screens.image_editor import image_editors, show_image, shown_image
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import remove_ids
@@ -40,7 +41,7 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, present, 
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.capture.frames import CompletedRender, picture_hash, RenderOrigin
 from rasm.render.capture.results import Queued, RENDERS, ResultRead
-from rasm.render.capture.slots import holds_picture, shown_slot
+from rasm.render.capture.slots import active_slot, holds_picture, shown_slot
 from rasm.render.delivery.deliverables import FinishedPicture
 from rasm.render.execution.replay import own_settings
 from rasm.render.execution.slots import RENDER_HISTORY
@@ -66,6 +67,7 @@ class RenderHistory:
     _opened: dict[ContentHash, tuple[str, StoredRender, CompletedRender]] = field(default_factory=dict, init=False)
     _keys: dict[int, ContentHash] = field(default_factory=dict, init=False)
     _items: dict[ContentHash, int] = field(default_factory=dict, init=False)
+    _editors: Mapping[AreaRef, ContentHash] = field(default_factory=dict, init=False)
 
     # --- [READS]
 
@@ -107,6 +109,10 @@ class RenderHistory:
         origin = RenderOrigin.of(scene)
         return option.of_optional(next((render for render in self.stored.latest(self._named(scene.session_uid), origin) if render.origin.camera_name == origin.camera_name), None))
 
+    def rendered(self, scene: bpy.types.Scene, /) -> bool:
+        """Whether a render slot or the history holds a picture of a scene through its camera."""
+        return _filled_slot(scene).is_some() or self.latest(scene).is_some()
+
     def versions(self, scene: bpy.types.Scene, /) -> tuple[tuple[str, ContentHash | int], ...]:
         """Names every render of a scene's frame through its camera: the stored ones by key, newest first, then those a slot alone holds by number."""
         session, origin, renders = self._named(scene.session_uid), RenderOrigin.of(scene), self.stored.renders
@@ -138,31 +144,56 @@ class RenderHistory:
         latest = self.selected(context).or_else_with(lambda faults: context_member(context, bpy.types.Scene).bind(lambda scene: self.latest(scene).to_result_with(lambda: faults)))
         return latest.map(lambda render: (self.finished(render),))
 
+    def picture(self, scene: bpy.types.Scene, /) -> Outcome[bpy.types.Image | None]:
+        """Returns the image of the latest render of a scene, the render slot of the scene where that holds it and the stored render elsewhere, or `None` before the first one."""
+        slot = _filled_slot(scene)
+        held = slot.bind(lambda shown: option.of_optional(RENDERS[self.addon].number(shown))).bind(lambda number: option.of_optional(self._keys.get(number)))
+        match self.latest(scene):
+            case Some(render) if slot.is_none() or held.filter(lambda key: key != render.key).is_some():
+                return self.opened(render)
+            case _:
+                return Ok(scene.render_image if slot.is_some() else None)
+
     def show(self, context: bpy.types.Context, render: StoredRender, /) -> Outcome[bpy.types.Image]:
         """Opens a stored render in the current Image Editor, or in the one showing renders from any other editor."""
+        return self.opened(render).bind(partial(show_image, context))
+
+    def opened(self, render: StoredRender, /) -> Outcome[bpy.types.Image]:
+        """Returns the image of a stored render, loaded once."""
         settings = ImageSettings(colorspace=render.space, use_view_as_render=scene_referred(PyOpenColorIO.GetCurrentConfig(), render.space))
-        opened = self.images.acquire(
+        return self.images.acquire(
             self.addon.manifest.id,
             lambda: load_image(self.stored.files(render.key).frame, settings, check_existing=False),
             fill=lambda image: bpy_call(image, image.rename, render.title).map(lambda _: image),
             content=render.key,
         )
-        return opened.bind(partial(show_image, context))
 
     def follow(self) -> Outcome[None]:
-        """Shows each editor of renders the latest one of the scene in its window, nothing while that scene has none."""
+        """Shows each editor of renders the latest one of the scene in its window. An editor is empty over a scene without one, and follows on from there."""
 
         def followed(at: EditorArea, space: bpy.types.SpaceImageEditor) -> Outcome[object]:
             with at.override:
-                match self.latest(at.window.scene):
-                    case Some(render) as found:
-                        return Ok(None) if self.shown(bpy.context) == found else self.show(bpy.context, render)
-                    case _:
-                        return write(space, {"image": at.window.scene.render_image})
+                return self.picture(at.window.scene).bind(lambda image: write(space, {"image": image}))
 
-        held = tuple((at, space) for at in image_editors().areas() if isinstance(space := at.area.spaces.active, bpy.types.SpaceImageEditor))
-        shows = ((at, space) for at, space in held if space.image is not None and (space.image.type == "RENDER_RESULT" or self.key(space.image).is_some()))
+        shows = ((at, space) for at, space in _image_spaces() if space.image is None or space.image.type == "RENDER_RESULT" or self.key(space.image).is_some())
         return accumulated(starmap(followed, shows)).map(lambda _: None)
+
+    def note_editors(self) -> None:
+        """Remembers which editors show a stored render, as an undo to before that was opened takes its image."""
+        self._editors = {ref: key for at, space in _image_spaces() if space.image is not None for key in self.key(space.image).to_list() for ref in at.ref.to_list()}
+
+    def refill_editors(self) -> Outcome[Option[str]]:
+        """Shows the stored renders again in the editors an undo emptied."""
+
+        def refilled(at: EditorArea, key: ContentHash) -> Outcome[object]:
+            match at.area.spaces.active, self.stored.get(key):
+                case bpy.types.SpaceImageEditor(image=None) as space, Some(render):
+                    with at.override:
+                        return self.opened(render).bind(lambda image: write(space, {"image": image}))
+                case _:
+                    return Ok(None)
+
+        return accumulated(refilled(at, key) for ref, key in self._editors.items() for at in ref.resolve().to_list()).map(lambda _: NOTHING)
 
     def _named(self, scene: int, /) -> str:
         return f"{self._session}-{scene}"
@@ -188,7 +219,7 @@ class RenderHistory:
             def linked(held: StoredRender) -> None:
                 numbers = RENDERS[self.addon].held
                 self._keys = {number: known for number, known in self._keys.items() if number in numbers} | ({} if completed.number is None else {completed.number: held.key})
-                self.addon.log.faults(self.stored.trim(capacity, session, origin))
+                self.addon.log.faults(self.stored.trim(capacity, {self._named(scene.session_uid) for scene in bpy.data.scenes}, origin.blend_file))
 
             return self.stored.add(render, filled).map(linked)
 
@@ -242,6 +273,14 @@ class RenderHistory:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def _filled_slot(scene: bpy.types.Scene, /) -> Option[bpy.types.RenderSlot]:
+    return active_slot(scene).filter(lambda slot: slot.has_result)
+
+
+def _image_spaces() -> Iterator[tuple[EditorArea, bpy.types.SpaceImageEditor]]:
+    return ((at, space) for at in image_editors().areas() if isinstance(space := at.area.spaces.active, bpy.types.SpaceImageEditor))
+
+
 def scene_referred(config: PyOpenColorIO.Config, space: str, /) -> bool:
     """Whether colors of a space are light of the scene, which a view still shows, and not the colors of a display or data."""
     found = option.of_optional(config.getColorSpace(space)).filter(lambda held: not held.isData())
@@ -251,8 +290,7 @@ def scene_referred(config: PyOpenColorIO.Config, space: str, /) -> bool:
 def _write_picture(render: CompletedRender, path: Path, /) -> Outcome[Path]:
     """Writes a render at the size Blender draws previews, the first camera view of a stereo one."""
     side = bpy.app.render_preview_size
-    view = option.of_optional(next(filter(None, (spec.get_string_attribute("view") for spec in render.file.parts.values())), None))
-    return render.read(view=view).bind(lambda file: file.fitted((side, side))).bind(lambda file: file.written(path, Storage(depth=Depth.HALF), {}, render.config))
+    return render.read().bind(lambda file: file.fitted((side, side))).bind(lambda file: file.written(path, Storage(depth=Depth.HALF), {}, render.config))
 
 
 @contextmanager
@@ -264,6 +302,10 @@ def _history(addon: Addon, /) -> Generator[RenderHistory]:
         changed = scope.enter_context(addon.scheduler.deferred(released, captured=lambda _gone: None))
         history = RenderHistory(addon=addon, stored=StoredRenders(folder=addon.folder / "history", log=addon.log, changed=changed))
         scope.enter_context(ResultRead(capture=history.prepare, codes=True, queued=Queued.STILLS).declarations(addon))
+        refill = scope.enter_context(addon.scheduler.deferred(history.refill_editors, captured=lambda: None))
+        events = bpy.app.handlers
+        addon.listeners.attached(scope, reported_listener(addon, history, lambda *_: history.note_editors()), events.undo_pre, events.redo_pre)
+        addon.listeners.attached(scope, lambda *_: refill(), events.undo_post, events.redo_post)
         yield history
 
 

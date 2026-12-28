@@ -9,8 +9,9 @@
 #include <functional>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <ranges>
-#include <span>
+#include <vector>
 
 #include "data/outcomes/borrowed.hpp"
 #include "distance_transform.h"
@@ -19,12 +20,17 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 
 namespace graphics::imaging {
 
 namespace {
 
 using data::outcomes::borrowed;
+using scheduling::any_size;
+using scheduling::around;
 using scheduling::as_role;
 using scheduling::chain_of;
 using scheduling::constant;
@@ -39,7 +45,9 @@ using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::sized;
+using scheduling::standing_whole;
 using scheduling::supplies;
+using scheduling::texels;
 using scheduling::within;
 using scheduling::within_limits;
 
@@ -57,6 +65,17 @@ struct Drawn {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PARTS]
+
+auto whole_of(const metal_grid_origin& stated, const scheduling_request& request) -> metal_grid_origin {
+    return stated.x != 0U && stated.y != 0U ? stated : metal_grid_origin{.x = request.width, .y = request.height};
+}
+
+auto lies_within(scheduling::Control_name across, scheduling::Control_name down, const metal_grid_origin& origin, const metal_grid_origin& whole, const scheduling_request& request)
+    -> std::expected<void, scheduling_refusal> {
+    return every(within(across, origin.x, 0.0, static_cast<double>(whole.x) - request.width), within(down, origin.y, 0.0, static_cast<double>(whole.y) - request.height));
+}
 
 // --- [EDGES]
 
@@ -94,18 +113,25 @@ auto planned(const imaging_edge_trace& trace, const scheduling_request& request)
 
 // --- [LINES]
 
-auto planned(const imaging_coherent_lines& lines, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return within_limits(lines).transform([&] {
+auto planned(const imaging_coherent_lines& stated, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    auto lines = stated;
+    lines.whole = whole_of(stated.whole, request);
+    const bool part = lines.whole.x != request.width || lines.whole.y != request.height;
+    return every(within_limits(stated), lies_within("origin.x", "origin.y", lines.origin, lines.whole, request), supplies(request, imaging_coherent_lines_role_form, "form", part)).transform([&] {
         Plan plan{request, imaging_coherent_lines_role_drawing};
         const auto content = plan.picture(scheduling_format_rgba16_float);
         const auto picture = plan.supplied(imaging_coherent_lines_role_picture);
-        const auto given = plan.supplied(imaging_coherent_lines_role_form);
+        const auto given = plan.supplied(imaging_coherent_lines_role_form, standing_whole(any_size(plan.picture(scheduling_format_any))));
         const auto along = given != Resource::none ? given : form(plan, {{.picture = picture}}, content, lines.structure);
         const Record record{lines};
-        const auto response = plan.run({.function = "imaging_line_response", .cut = scheduling_axis_flags_all}, content, {.resources = {picture, along}, .records = {record}});
+        const auto response = plan.run({.function = "imaging_line_response", .cut = scheduling_axis_flags_all},
+            content,
+            {.resources = {picture, along},
+                .records = {record},
+                .reach = {around(texels(imaging_line_surround_reach * lines.width * (1.0F + 1.0F / static_cast<float>(line_profile_taps)) + 2.0F)), Reach{}}});
         plan.output({.function = "imaging_line_joined", .cut = scheduling_axis_flags_all},
             as_role(imaging_coherent_lines_role_drawing, plan.picture(scheduling_format_any)),
-            {.resources = {picture, response}, .records = {record}});
+            {.resources = {picture, response}, .records = {record}, .reach = {Reach{}, around(texels(lines.width * lines.coherence + 1.0F))}});
         return plan;
     });
 }
@@ -133,12 +159,27 @@ auto carried(const imaging_contours& contours, const scheduling_request& request
         return every(supplies(request, imaging_contour_role_guide + row - 1U, "marks", true, row), within("marks.limit", mark.limit, least, most, row));
     };
     return every(sized(request, longest),
+        lies_within("sheet.origin.x", "sheet.origin.y", contours.sheet.origin, whole_of(contours.sheet.whole, request), request),
         within("stroke_count", contours.stroke_count, 1.0, guides),
         within("mark_count", contours.mark_count, marked, marked),
         within("marks", marked + followed, 1.0, guides),
-        within_limits(contours, contours.sheet.kept))
+        within_limits(contours, contours.sheet.kept, contours.sheet.widest))
         .and_then([&] { return each_row(strokes, drawable); })
         .and_then([&] { return each_row(marks, guided); });
+}
+
+struct Line_reach {
+    std::uint16_t stray{};
+    std::uint16_t site{};
+};
+
+auto line_reach(const imaging_contour_stroke& stroke, float widest) -> std::optional<Line_reach> {
+    constexpr auto noisiest = 1.5F;
+    constexpr auto beside = 3.0F;
+    const bool follows = stroke.fields != nullptr;
+    const auto width = follows ? widest : stroke.line.width;
+    const auto stray = noisiest * (follows ? widest : stroke.line.wobble) + 1.0F;
+    return follows && widest <= 0.0F ? std::nullopt : std::optional{Line_reach{.stray = texels(stray), .site = texels(width + beside)}};
 }
 
 auto searched(Plan& plan, const imaging_contours& contours, Resource depth, const Drawn& held, std::uint32_t stroke) -> Resource {
@@ -163,7 +204,7 @@ auto searched(Plan& plan, const imaging_contours& contours, Resource depth, cons
         };
         return plan.run({.function = "imaging_contour_marks", .cut = scheduling_axis_flags_all},
             plan.picture(scheduling_format_rgba32_float),
-            {.resources = {std::from_range, reads}, .records = {Record{search}}});
+            {.resources = {std::from_range, reads}, .records = {Record{search}}, .reach = {around(1U), Reach{}, Reach{}, around(1U), around(1U), around(1U), around(1U), around(2U)}});
     });
 }
 
@@ -182,15 +223,24 @@ auto drawn(const imaging_contours& contours, const scheduling_request& request) 
         const imaging_distance_transform sought{
             .threshold = 0.0F, .first = 0b0001U, .second = sided ? 0b0010U : 0U, .complement = 0U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}
         };
-        const auto labels = Nearest_sites::of(plan, sought, marks, request.width, request.height).labels(plan, plan.picture(scheduling_format_rgba16_unorm));
+        const auto reach = line_reach(stroke, contours.sheet.widest);
+        const auto labels = Nearest_sites::of(plan, sought, marks, request.width, request.height, {}, reach.transform([](const Line_reach& texels) static {
+            return texels.site;
+        })).labels(plan, plan.picture(scheduling_format_rgba16_unorm));
         const auto chain = chain_of(stroke.fields);
-        const imaging_contour_sheet sheet{.lens = contours.sheet.lens, .canvas = contours.sheet.canvas, .paper = last ? contours.sheet.paper : packed_float4{}, .kept = contours.sheet.kept};
+        auto sheet = contours.sheet;
+        sheet.paper = last ? sheet.paper : packed_float4{};
+        sheet.widest = stroke.fields != nullptr ? sheet.widest : 0.0F;
+        sheet.whole = whole_of(sheet.whole, request);
+        const auto read =
+            reach.transform([](const Line_reach& texels) static { return std::vector{around(texels.stray), around(static_cast<std::uint16_t>(texels.stray + texels.site)), Reach{}, Reach{}}; });
         const auto layer = plan.run({.function = "imaging_contour_drawn", .cut = scheduling_axis_flags_all},
             last ? as_role(imaging_contour_role_drawing, plan.picture(scheduling_format_any)) : plan.picture(scheduling_format_rgba16_float),
             {.resources = {labels, marks, held.layer, last ? under : Resource::none},
                 .records = {Record{stroke.line}, Record{sheet}, Record{chain.bytes}},
                 .constants = {chain.form},
-                .handles = chain.handles(plan, held.picture, 2U)});
+                .handles = chain.handles(plan, held.picture, 2U),
+                .reach = read.value_or(std::vector<Reach>{})});
         return Drawn{.marks = marks, .layer = layer, .mark = held.mark + stroke.marks, .picture = held.picture + chain.pictures};
     };
     static_cast<void>(std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(strokes.size())), Drawn{.picture = first_picture}, over));

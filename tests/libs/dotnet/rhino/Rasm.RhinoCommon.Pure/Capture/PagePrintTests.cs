@@ -14,9 +14,9 @@ public sealed class PagePrintTests {
     public void AFittedSheetTakesTheNextScaleOnceThePrinterCannotReachItsFrame(double margin, int reduction) {
         Sheet sheet = new(SheetSize.A1, SheetOrientation.Landscape);
         UnitsNet.Length side = UnitsNet.Length.FromMillimeters(margin);
-        PrintPaper paper = PrintPaper.Of(new Sheet(SheetSize.A3, SheetOrientation.Landscape)) with { Margins = new PrinterMargins(side, side, side, side) };
+        PrintPaper paper = PrintPaper.Of(new Sheet(SheetSize.A3, SheetOrientation.Landscape));
 
         Assert.Equal(Some(DrawingScale.FromTerms(1, reduction).ThrowIfFail()),
-            PagePrint.Fitted(sheet.Extent, sheet.DrawingSpace, Seq(paper), ScaleSeries.Iso5455, density: 600d).Map(static print => print.Scale));
+            PagePrint.Fitted(sheet.Extent, sheet.DrawingSpace, Seq(paper with { Printable = paper.Printable.Inset(side) }), ScaleSeries.Iso5455, density: 600d).Bind(static print => print.Scale));
     }
 }

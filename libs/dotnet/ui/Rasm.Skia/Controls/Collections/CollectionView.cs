@@ -173,7 +173,25 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(item.Face.Name) },
             }),
             Arrangement.Line or Arrangement.Sentence => Segmented(rows, culture, static item => item.Faced()),
-            Arrangement.Tabs => Tabbed(rows, culture),
+            Arrangement.Tabs => Chosen.Match<View>(
+                Some: chosen => new Tabs(rows.Rows.Map(row => {
+                    ItemViews<T> item = new(this, rows, row, culture);
+                    return new Destination(row.Key, new Item<Key>(item.Face.Name) {
+                        Section = item.Face.Section,
+                        Note = item.Face.Note,
+                        Appearance = new DrawnAppearance { Icon = Some(item.Face.Icon), Picture = item.Face.Picture },
+                        Progress = item.Face.Progress,
+                        Pinned = item.Face.Pinned,
+                        Terms = item.Face.Terms,
+                    }, () => item.Body.IfNone(Empty));
+                }), chosen.Focused(held => held.Lead || rows.Keys.Head, static (_, key) => new Selection.One(Some(key)))) {
+                    Order = Ordering(rows.Choice.Members.Value),
+                    Ordered = Ordered,
+                    Removable = Removable,
+                    Hovered = Hovering(rows.Find),
+                    Activated = Activating(rows.Find),
+                },
+                None: () => Segmented(rows, culture, static item => item.Faced())),
             Arrangement.Table => new Table<T>(this, rows, Chooser(rows) with { Highlighted = toHashSet(Hover.ToSeq()) }).Grown(),
         };
     }
@@ -194,27 +212,6 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 Accessibility = new() { Label = item.Face.Name, Help = item.Help },
             });
         }), Transfers(rows));
-
-    private View Tabbed(CollectionRows<T> rows, CultureInfo culture)
-        => Chosen.Match<View>(
-            Some: chosen => new Tabs(rows.Rows.Map(row => {
-                ItemViews<T> item = new(this, rows, row, culture);
-                return new Destination(row.Key, new Item<Key>(item.Face.Name) {
-                    Section = item.Face.Section,
-                    Note = item.Face.Note,
-                    Appearance = new DrawnAppearance { Icon = Some(item.Face.Icon), Picture = item.Face.Picture },
-                    Progress = item.Face.Progress,
-                    Pinned = item.Face.Pinned,
-                    Terms = item.Face.Terms,
-                }, () => item.Body.IfNone(Empty));
-            }), chosen.Focused(held => held.Lead || rows.Keys.Head, static (_, key) => new Selection.One(Some(key)))) {
-                Order = Ordering(rows.Choice.Members.Value),
-                Ordered = Ordered,
-                Removable = Removable,
-                Hovered = Hovering(rows.Find),
-                Activated = Activating(rows.Find),
-            },
-            None: () => Segmented(rows, culture, static item => item.Faced()));
 
     // --- [COLUMNS]
 

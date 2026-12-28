@@ -101,7 +101,7 @@ public sealed record Readout {
         return theme.Host.Fonts.Layout(runs.Map(static row => row.Written), textStyle, quantities.Culture, width: lineWidth.IfNone(float.PositiveInfinity));
     }
 
-    internal Func<LabelPlace, Option<PlacedReadout>> Placer(FontCollection fonts, Option<SolvedTheme> theme, WidgetAppearance appearance, QuantityFormat format,
+    internal Func<LabelPlace, Option<PlacedReadout>> Placer(FontCatalog fonts, Option<SolvedTheme> theme, WidgetAppearance appearance, QuantityFormat format,
         Point2d anchor, Option<float> lineWidth = default, float radians = 0f, bool focused = false) {
         WidgetStyle style = appearance.Style;
         ScalarScope scope = appearance.Scope;

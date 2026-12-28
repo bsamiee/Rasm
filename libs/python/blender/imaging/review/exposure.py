@@ -131,7 +131,7 @@ class Viewport(msgspec.Struct, frozen=True, kw_only=True):
     def of(cls, at: EditorArea) -> Option["Viewport"]:
         """Reads the region and projection of a live viewport."""
         match at.area.spaces.active, at.region:
-            case bpy.types.SpaceView3D() as space, Some(bpy.types.Region(type="WINDOW", data=bpy.types.RegionView3D() as view) as region) if VIEWPORTS.matches(at.area):
+            case bpy.types.SpaceView3D() as space, bpy.types.Region(type="WINDOW", data=bpy.types.RegionView3D() as view) as region if VIEWPORTS.matches(at.area):
                 return Some(cls(at=at, space=space, region=region, projection=view))
             case _:
                 return NOTHING

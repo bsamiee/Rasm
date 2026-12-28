@@ -29,7 +29,7 @@ target_sources(
             BASE_DIRS ../..
             FILES MetalPerformancePrimitives/MetalPerformancePrimitives.h SwiftUI/SwiftUI_Metal.h dispatch.hpp kernels.awk language.rsp lower.cmake lower.sed lower.sh ${libraries}
 )
-target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi PRIVATE rasm-outcomes)
+target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi rasm-shading PRIVATE rasm-outcomes)
 
 # --- [METAL_HOST_CODE]
 

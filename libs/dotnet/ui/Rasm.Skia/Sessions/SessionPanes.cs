@@ -91,7 +91,7 @@ internal sealed class SessionPanes<TState>(
 
         Seq<PaneContent> Recalled(Key slot, Func<SessionView, Seq<PaneContent>> build) {
             Option<Built> kept = _built.Find(slot).Filter(held => !held.Reading.Taken || held.Spot == state.Spot);
-            _ = kept.Iter(held => held.Reading.Latest = state.Spot);
+            _ = kept.Iter(held => held.Reading.Follow(state.Spot));
             return kept.Map(static held => held.Contents).IfNone(() => {
                 SpotReading reading = new(state.Spot);
                 Seq<PaneContent> contents = build(view with { Reading = reading });
@@ -150,7 +150,7 @@ internal sealed class SessionPanes<TState>(
                 Layout = arranged,
                 Query = Some(query),
             }) {
-                Width = arranged.Width,
+                Width = current.Bind(static tool => tool.Width).Filter(_ => arranged.Place is Place.Floating).IfNone(arranged.Width),
                 Height = Covering(arranged),
                 WhileHeld = declared.WhileHeld,
             }, layout, current.Map(static tool => tool.Name), snapshot.Format));
@@ -193,8 +193,8 @@ internal sealed class SessionPanes<TState>(
 
     private static Seq<PaneContent> Received(Interface<TState> declared, Snapshot<TState> snapshot, Seq<PaneContent> contents)
         => declared.Dropped
-            .Map(dropped => Drop.Of<Seq<FileSystemInfo>>((files, _, _) =>
-                CommandState.Resolve(new Command<TState>.Run(state => dropped(state, files)), snapshot) switch {
+            .Map(dropped => new Drop((transfer, _, _) =>
+                CommandState.Resolve(new Command<TState>.Run(state => dropped(state, transfer)), snapshot) switch {
                     CommandState<TState>.Executable { Run: var run } => run,
                     CommandState<TState>.Refused { Reason: var reason } => reason,
                     CommandState<TState>.Offered => Fault.Of(SkiaReason.Missing, typeof(TState)),

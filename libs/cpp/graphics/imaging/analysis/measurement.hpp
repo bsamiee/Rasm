@@ -24,6 +24,7 @@ CONSTANT uint32_t quantities_constant_whole MEANING("1 for all four lanes of a r
 
 CONSTANT uint32_t ranks_most_digits = 1U << 20U;
 CONSTANT uint32_t palette_lanes = 6U;
+CONSTANT uint32_t palette_slots MEANING("Pixels kept to find the one farthest from every color, each the farthest of those that share its place in a row of as many") = 1U << 12U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,6 +32,8 @@ struct Measured_place {
     metal_grid_origin origin MEANING("Pixel of the whole picture at the first pixel of the one given");
     metal_grid_origin whole;
     uint32_t pixels MEANING("Pixels of the region in the whole picture");
+    Sample_region region MEANING("Pixels of the whole picture the reading takes, in whichever part they lie");
+    metal_packed_float3x2 alignment MEANING("Place in the whole picture to place in the second one, both from 0 to 1. All 0 for the same pixel");
 };
 
 struct Placed_reading {
@@ -42,6 +45,17 @@ struct Measured_batch {
     Sample_region region MEANING("Pixels any of the readings takes");
     uint32_t count MEANING("Readings one pass takes from the picture");
     uint32_t first MEANING("Row of the table the first of them goes to, the others below it");
+};
+
+struct Placed_scope {
+    imaging_scope scope;
+    Measured_place place;
+    uint32_t first MEANING("Place of its first bin among those of every scope");
+};
+
+struct Scope_batch {
+    uint32_t count MEANING("Scopes one pass counts");
+    uint32_t bins MEANING("Bins of all of them");
 };
 
 struct Ranked_share {
@@ -62,7 +76,8 @@ struct Ranks_found {
     uint32_t total MEANING("Pixels ranked");
 };
 
-static_assert(sizeof(Placed_reading) == 160U && sizeof(Measured_batch) == 24U && sizeof(Ranked_share) == 8U && sizeof(Ranks_turn) == 16U && sizeof(Ranks_found) == 16U);
+static_assert(sizeof(Placed_reading) == 200U && sizeof(Placed_scope) == 304U && sizeof(Scope_batch) == 8U && sizeof(Measured_batch) == 24U && sizeof(Ranked_share) == 8U && sizeof(Ranks_turn) == 16U
+              && sizeof(Ranks_found) == 16U);
 
 #ifndef __METAL_VERSION__
 #pragma clang assume_nonnull begin

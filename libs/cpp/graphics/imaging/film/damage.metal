@@ -10,14 +10,14 @@
 [[gnu::always_inline]] static inline auto listed_marks(
     const Film_marked marked, const float2 middle, const float2 half_box, const Worker worker, threadgroup metal::atomic_uint& count, threadgroup Film_found (&found)[film_damage_limit_listed]) {
     constexpr uint budget = 0x10000U;
-    static_cast<void>(worker.lane == 0U ? (metal::atomic_store_explicit(&count, 0U, metal::memory_order_relaxed), 0U) : 0U);
+    worker.lane == 0U ? metal::atomic_store_explicit(&count, 0U, metal::memory_order_relaxed) : void();
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(Steps<film_damage_limit_populations>(marked.marking.marks), [&](const uint order) {
         const Nearby_marks held = marked.nearby(order, middle, half_box);
         each_share<budget>(held.count, worker, [&](const uint step) {
             const Film_candidate near = marked.candidate(held, step);
             const uint slot = near.kept ? metal::atomic_fetch_add_explicit(&count, 1U, metal::memory_order_relaxed) : film_damage_limit_listed;
-            static_cast<void>(slot < film_damage_limit_listed ? (found[slot] = near.found, 0U) : 0U);
+            slot < film_damage_limit_listed ? void(found[slot] = near.found) : void();
         });
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);

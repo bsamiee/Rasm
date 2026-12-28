@@ -1,7 +1,6 @@
 using System.Numerics;
 using MaterialStudio.Editing;
 using MaterialStudio.Surfaces;
-using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Geometry.Curves;
 using Rasm.Masonry;
@@ -49,8 +48,8 @@ internal static class BrickSolids {
             from made in walls.MapM(wall => Scopes.Acquired(Scopes.Transfer(wall.Bricks.Map(brick => brick.Solid.Run(state.Units.Tolerances, brick.Piece.Outline)).Strict()).OffMainThread)
                 .Map(solids => (wall.Wall, Parts: solids.Zip(wall.Bricks, (solid, brick) => (Shape: (GeometryBase)solid, Drawn: Some(Drawn(state, finish.Design, brick.Piece)))).Strict())))
             from written in Commits.Commit(state.Document, "Model the Bricks", s_bricks.Replace(state.Document, walls.Map(static wall => wall.Wall), made))
-            from told in Notice.Tell(Messages.Of(typeof(BrickSolids).Assembly).Write(LocalText.Culture,
-                "{count, plural, =0 {There is no brick to model on these walls.} one {# brick is on the layer Bricks. Hide the wall to see it alone.} other {# bricks are on the layer Bricks. Hide the walls to see them alone.}}", ("count", written))
+            from told in Notice.Tell(LocalText.Write(
+                "{count, plural, =0 {There is no brick to model on these walls.} one {{count, number} brick is on the layer Bricks. Hide the wall to see it alone.} other {{count, number} bricks are on the layer Bricks. Hide the walls to see them alone.}}", ("count", written))
                 + LaidSurface.Told(walls.Sum(static wall => wall.Left), "bricks are modeled on flat faces alone"))
             select unit).Bracket();
 

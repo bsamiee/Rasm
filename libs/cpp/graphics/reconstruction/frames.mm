@@ -717,7 +717,7 @@ struct reconstruction_scaler {
                 next.started = true;
                 next.falling = falling;
                 slot(key).place(next);
-                unfollowed = interpolates ? 0U : std::saturating_add(unfollowed, 1U);
+                unfollowed = interpolates ? 0U : std::saturating_add(unfollowed, restarts ? 2U : 1U);
                 return resources;
             });
         });

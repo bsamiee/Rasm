@@ -29,6 +29,10 @@ internal static class Surfaces {
                 relighting_role.light, [(relighting_role.scene, shade.Scene), (relighting_role.depth, view.Points)]),
             SurfaceReading.Fitted fit => PlannedOperation.Of(nameof(Planners.viewport_normal_plan),
                 new viewport_normal_fit { camera = view.Camera.Metric(), reach = (float)fit.Reach.Meters, samples = (uint)fit.Samples }, viewport_normal_role.picture, Seen<viewport_normal_role>(view)),
+            SurfaceReading.Exposure exposure => textures(exposure.Ground.Heights).Map(cells => PlannedOperation.Of(nameof(Planners.viewport_terrain_plan), pins => Models.Exposed(view, exposure, cells, pins),
+                viewport_terrain_role.exposure, [
+                    (viewport_terrain_role.positions, view.Points), (viewport_terrain_role.normals, view.Normals), (viewport_terrain_role.heights, exposure.Ground.Heights),
+                ])),
             SurfaceReading reading => PlannedOperation.Of(nameof(Planners.viewport_measure_plan), pins => Read(view, reading, pins), viewport_measure_role.picture, [
                 .. Seen<viewport_measure_role>(view), (viewport_measure_role.scene, reading is SurfaceReading.Hidden hidden ? Some(hidden.Scene) : None),
             ]),
@@ -60,6 +64,20 @@ internal static class Surfaces {
             SurfacePrint print => Fault.Unless(!print.Marks.IsEmpty && print.Marks.ForAll(static mark => mark.Family.Lengths.Count <= (int)ShadingTypes.hatch_most_dashes), ImagingReason.Miscounted, print.Marks)
                 .Map(_ => PlannedOperation.Of(nameof(Planners.viewport_mark_plan), pins => Laid(view, print, pins), viewport_mark_role.picture,
                     [.. Seen<viewport_mark_role>(view), (viewport_mark_role.tone, drawn.Scene)])),
+            SurfaceLight light => PlannedOperation.Of(nameof(Planners.viewport_lit_plan), new viewport_lighting {
+                camera = view.Camera.Metric(), light = light.Camera.Metric() with { depth = light.Coding.Map(coding => coding.Parameters(light.Camera.Lens)).IfNone(ShaderTypes.Metered) },
+                gain = light.Gain, tolerance = light.Tolerance, surroundings = light.Surroundings,
+            }, viewport_lit_role.picture, [
+                .. Seen<viewport_lit_role>(view), (viewport_lit_role.light, light.Light), (viewport_lit_role.light_depths, light.Depths), (viewport_lit_role.light_identities, light.Identities),
+                (viewport_lit_role.tint, view.Tint), (viewport_lit_role.scene, drawn.Scene),
+            ]),
+            SurfaceBoard board => PlannedOperation.Of(nameof(Planners.viewport_board_plan), new viewport_board {
+                camera = view.Camera.Metric(), plane = Placed(board.Plane, view.Origin), size = new Vector2((float)board.Width.Meters, (float)board.Height.Meters),
+                opacity = board.Opacity, hidden = board.Hidden, back = board.Back, bias = board.Bias,
+            }, viewport_board_role.result, [
+                .. Seen<viewport_board_role>(view), (viewport_board_role.picture, board.Picture), (viewport_board_role.scene, drawn.Scene), (viewport_board_role.nearest, board.Nearest),
+            ]),
+            ModelLayers => Fault.Of(ImagingReason.Unsupported, nameof(ModelLayers)),
         };
 
         PlannedOperation Occluded(AmbientOcclusion search, viewport_occlusion_role wanted, params Seq<(viewport_occlusion_role Role, PlannedSource Source)> beside)
@@ -96,10 +114,7 @@ internal static class Surfaces {
     private static viewport_reflection Mirrored(ViewSurface view, SurfaceReflection mirror)
         => new() {
             camera = view.Camera.Metric(), environment = mirror.Surroundings.Map(view.Working.Linear).IfNone(Vector4.Zero),
-            plane = mirror.Mirror.Map(plane => {
-                (Vector3 across, Vector3 up) = Squared(plane);
-                return new viewport_plane { origin = Apart(plane.Origin, view.Origin), across = across, up = up };
-            }).IfNone(default(viewport_plane)),
+            plane = mirror.Mirror.Map(plane => Placed(plane, view.Origin)).IfNone(default(viewport_plane)),
             tolerance = mirror.Mirror.Map(_ => (float)mirror.Tolerance.Meters).IfNone(float.PositiveInfinity),
             alignment = mirror.Mirror.Map(_ => float.Cos((float)mirror.Turned.Radians)).IfNone(0f),
             reach = (float)mirror.Reach.Meters, thickness = (float)mirror.Thickness.Meters, lift = (float)mirror.Bias.Meters, steps = mirror.Steps,
@@ -186,7 +201,7 @@ internal static class Surfaces {
                 },
                 lamps = pins.Of<metal_light>(lit.Lamps.Map(static lamp => lamp.Parameters()).ToArray()),
             },
-            SurfaceReading.Openness or SurfaceReading.Bounce or SurfaceReading.Shade or SurfaceReading.Fitted => Alone(measure),
+            SurfaceReading.Openness or SurfaceReading.Bounce or SurfaceReading.Shade or SurfaceReading.Fitted or SurfaceReading.Exposure => Alone(measure),
         };
 
         static viewport_measuring Alone(viewport_measure read) => new() { measure = read };
@@ -229,7 +244,7 @@ internal static class Surfaces {
         };
 
     private static viewport_sheet Sheet(ScenePlane plane) {
-        (Vector3 across, Vector3 up) = Squared(plane);
+        (Vector3 across, Vector3 up) = plane.Axes;
         viewport_sheet row = default;
         Place(plane.Origin).CopyTo(row.origin);
         Place((across.X, across.Y, across.Z)).CopyTo(row.across);
@@ -237,10 +252,9 @@ internal static class Surfaces {
         return row;
     }
 
-    private static (Vector3 Across, Vector3 Up) Squared(ScenePlane plane) {
-        Vector3 across = Vector3.Normalize(plane.Across);
-        return (across, Vector3.Normalize(plane.Up - Vector3.Dot(plane.Up, across) * across));
-    }
+    [Description("A plane as it lies in a view measured from a place")]
+    internal static viewport_plane Placed(ScenePlane plane, (double X, double Y, double Z) origin)
+        => new() { origin = Apart(plane.Origin, origin), across = plane.Axes.Across, up = plane.Axes.Up };
 
     private static double[] Place((double X, double Y, double Z) place) => [place.X, place.Y, place.Z];
 
@@ -293,7 +307,7 @@ internal static class Surfaces {
     // --- [ROLES]
 
     [Description("What a view shows, in the roles every plan over a surface begins with")]
-    private static Seq<(TRole Role, PlannedSource Source)> Seen<TRole>(ViewSurface view) where TRole : unmanaged, Enum
+    internal static Seq<(TRole Role, PlannedSource Source)> Seen<TRole>(ViewSurface view) where TRole : unmanaged, Enum
         => Seq((Role: viewport_surface_role.positions, Picture: view.Located ? Some(view.Points) : None), (viewport_surface_role.normals, view.Normals),
                 (viewport_surface_role.identities, view.Identities), (viewport_surface_role.depths, view.Located ? None : Some(view.Points)))
             .Map(static row => (Unsafe.BitCast<viewport_surface_role, TRole>(row.Role), new PlannedSource(row.Picture)));

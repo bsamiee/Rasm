@@ -25,7 +25,9 @@
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/folding.h"
 #include "halftones.h"
 #include "inks.h"
@@ -667,7 +669,7 @@ auto printed(const Shop& shop, const scheduling_request& request) -> Plan {
     const auto paths = rip_paths(plan, shop);
     const auto sheet = formed(plan, shop, view, paths, true);
     const auto inks = ink_table(plan, shop);
-    film_table(plan, shop);
+    const auto _ = film_table(plan, shop);
     const auto pictured = plane(scheduling_format_any, proof.columns, proof.rows);
     const auto tones = separated(plan, shop);
     const Exposing from{
@@ -699,7 +701,7 @@ auto printed(const Shop& shop, const scheduling_request& request) -> Plan {
 
 auto laid_bare(const Shop& shop, const scheduling_request& request) -> Plan {
     Plan plan{request, imaging_print_role_bare_sheet};
-    formed(plan, shop, view_of(shop, request), rip_paths(plan, shop), true);
+    const auto _ = formed(plan, shop, view_of(shop, request), rip_paths(plan, shop), true);
     return plan;
 }
 

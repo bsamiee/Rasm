@@ -31,7 +31,99 @@ struct Cut {
     auto nearer(const Cut other) const -> Cut { return other.distance < distance ? other : *this; }
 };
 
+struct Edge_bound {
+    int2 ends MEANING("Steps of the run whose texels hold the line at that slope, in their order") = 0;
+    int2 slope MEANING("Rise and run of the line, the rise counted downward for the steepest one. No run where nothing holds it") = int2(-1, 0);
+
+    static auto steeper(const int2 first, const int2 second) -> int { return first.x * second.y - second.x * first.y; }
+
+    auto rate() const -> float { return float(slope.x) / float(slope.y); }
+};
+
+struct Edge_run {
+    static constexpr constant int longest = 64;
+    static constexpr constant uint most = 2U * uint(longest) + 1U;
+    static constexpr constant int absent = INT_MIN;
+
+    int first;
+    int last;
+    Edge_bound flattest;
+    Edge_bound steepest;
+    bool2 open;
+
+    auto count() const -> uint { return uint(last - first + 1); }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Inside>
+[[gnu::always_inline]] inline auto edge_beside(const float2 toward, const Cut rough, const Inside inside) -> Cut {
+    const int2 along = metal::abs(toward.x) > metal::abs(toward.y) ? int2(0, 1) : int2(1, 0);
+    const int2 out = int2(metal::sign(toward)) * (1 - along);
+    const auto held_at = [&](const int step, const int height) { return inside(step * along + height * out); };
+    const auto last_height = [&](const int step, const int beside) {
+        const int height = held_at(step, beside) ? beside + int(held_at(step, beside + 1)) : beside - 1;
+        return held_at(step, height) && !held_at(step, height + 1) ? height : Edge_run::absent;
+    };
+    metal::array<int, Edge_run::most> heights{};
+    heights[Edge_run::longest] = last_height(0, 0);
+    const auto extended = [&](const uint index, const Edge_run held) {
+        const bool ahead = (index & 1U) != 0U;
+        const int way = ahead ? 1 : -1;
+        const int step = way * int(index / 2U + 1U);
+        const int height = (ahead ? held.open.y : held.open.x) ? last_height(step, heights[Edge_run::longest + step - way]) : Edge_run::absent;
+        const bool traced = height != Edge_run::absent;
+        const auto bounded = [&](const Edge_bound own, const Edge_bound other, const int sense) {
+            const auto against = [&](const int beside) { return int2(sense * way * (height - heights[Edge_run::longest + beside]) - 1, way * (step - beside)); };
+            const int2 ends = ahead ? int2(own.ends.x, other.ends.y) : int2(own.ends.y, other.ends.x);
+            const int2 one = against(ends.x);
+            const int2 two = against(ends.y);
+            const int lead = Edge_bound::steeper(one, two);
+            const bool leads = lead > 0 || (lead == 0 && one.y < two.y);
+            const int end = leads ? ends.x : ends.y;
+            const int2 slope = leads ? one : two;
+            return Edge_bound::steeper(slope, own.slope) > 0 ? Edge_bound{ahead ? int2(end, step) : int2(step, end), slope} : own;
+        };
+        const Edge_bound flattest = traced ? bounded(held.flattest, held.steepest, 1) : held.flattest;
+        const Edge_bound steepest = traced ? bounded(held.steepest, held.flattest, -1) : held.steepest;
+        heights[Edge_run::longest + step] = height;
+        return traced && flattest.slope.x * steepest.slope.y + steepest.slope.x * flattest.slope.y <= 0
+                   ? Edge_run{ahead ? held.first : step, ahead ? step : held.last, flattest, steepest, held.open}
+                   : Edge_run{held.first, held.last, held.flattest, held.steepest, held.open && bool2(ahead, !ahead)};
+    };
+    const Edge_run run =
+        fold(Steps<Edge_run::most - 1U>(heights[Edge_run::longest] == Edge_run::absent ? 0U : Edge_run::most - 1U), Edge_run{0, 0, {}, {}, bool2(true)}, extended, [](const Edge_run held) {
+            return metal::any(held.open);
+        });
+    const auto lined = [&] {
+        constexpr float straight = 0.3F;
+        constexpr float curved = 0.6F;
+        const float count = float(run.count());
+        const float middle = 0.5F * float(run.first + run.last);
+        const float slope = 0.5F * (run.flattest.rate() - run.steepest.rate());
+        const auto over = [&](const auto start, const auto step) {
+            return fold(Steps<Edge_run::most>(run.count()), start, [&](const uint place, const auto kept) {
+                const int at = run.first + int(place);
+                return step(kept, float(at), float(heights[Edge_run::longest + at]) + 0.5F);
+            });
+        };
+        const float2 band = over(float2(-INFINITY, INFINITY), [&](const float2 kept, const float at, const float height) {
+            const float level = height - slope * at;
+            return float2(metal::max(kept.x, level - 0.5F), metal::min(kept.y, level + 0.5F));
+        });
+        const float3 moments = over(float3(0.0F), [&](const float3 kept, const float at, const float height) { return kept + height * float3(1.0F, at - middle, (at - middle) * (at - middle)); });
+        const float squares = count * count;
+        const float spread = count * (squares - 1.0F) / 12.0F;
+        const float bend = safe_div(180.0F * (count * moments.z - spread * moments.x), squares * (squares - 1.0F) * (squares - 4.0F));
+        const float rise = moments.y / spread;
+        const float2 bow((moments.x - bend * spread) / count - middle * (rise - bend * middle), rise - 2.0F * bend * middle);
+        const float sagitta = metal::abs(bend) * 0.25F * (count - 1.0F) * (count - 1.0F);
+        const float2 line = metal::mix(float2(0.5F * (band.x + band.y), slope), bow, linearstep(straight, curved, sagitta));
+        const float scale = metal::rsqrt(1.0F + line.y * line.y);
+        return Cut{scale * line.x, scale * (float2(out) - line.y * float2(along))};
+    };
+    return run.first < run.last ? lined() : rough;
+}
 
 inline auto whole_extent(constant imaging_mosaic& mosaic) -> float2 { return float2(uint2(mosaic.whole.x, mosaic.whole.y)); }
 
@@ -191,7 +283,9 @@ inline auto region_at(constant imaging_mosaic& mosaic, const metal::texture2d<ui
             const float weight = gaussian_weight(float(metal::dot(float2(step), float2(step))), deviation);
             return held + weight * float4((beside(step) != own ? 1.0F : -1.0F) * float3(float2(step), 1.0F), 1.0F);
         });
-        return lined(-deviation * metal::sqrt(M_PI_2_F) * sum.z / sum.w, safe_normalize(sum.xy));
+        const Cut rough{-deviation * metal::sqrt(M_PI_2_F) * sum.z / sum.w, safe_normalize(sum.xy)};
+        const Cut edge = metal::any(rough.slope != 0.0F) ? edge_beside(rough.slope, rough, [&](const int2 step) { return beside(step) == own; }) : rough;
+        return lined(edge.distance, edge.slope);
     };
     const auto traced = [&] { return meets(int2(1, 0)) || meets(int2(-1, 0)) || meets(int2(0, 1)) || meets(int2(0, -1)) ? fitted() : float4(0.0F); };
     outlines.write(metal::abs(nearest.x) <= reach ? lined(-nearest.x, safe_normalize(nearest.yz)) : traced(), position);

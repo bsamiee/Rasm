@@ -64,14 +64,11 @@ public sealed record OceanFoam([property: Description("Sea it lies on, made in t
     [Description("Time in which half of it is gone. Zero keeps it on breaking crests alone")]
     public NodaTime.Duration HalfLife { get; init; } = NodaTime.Duration.FromSeconds(4);
 
+    internal simulation_foam Record
+        => new() { window = new effect_water_window { center = Center, size = (float)Size.Meters, rings = Rings }, breaking = Breaking, drift = Drift, half_life = (float)HalfLife.TotalSeconds };
+
     internal unsafe BoundScene Bound
-        => new((ocean, pins) => (nint)pins.Of<simulation_foam_scene>(new[] {
-            new simulation_foam_scene {
-                ocean = (simulation_ocean*)ocean, foam = new simulation_foam {
-                    window = new effect_water_window { center = Center, size = (float)Size.Meters, rings = Rings }, breaking = Breaking, drift = Drift, half_life = (float)HalfLife.TotalSeconds,
-                },
-            },
-        })) { Followed = Sea.Read };
+        => new((ocean, pins) => (nint)pins.Of<simulation_foam_scene>(new[] { new simulation_foam_scene { ocean = (simulation_ocean*)ocean, foam = Record } })) { Followed = Sea.Read };
 }
 
 // --- [GROWTH]

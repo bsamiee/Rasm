@@ -5,11 +5,9 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <map>
 #include <optional>
 #include <ranges>
 #include <span>
-#include <utility>
 #include <vector>
 
 #include "delivery.h"
@@ -76,7 +74,7 @@ struct Delivery {
 
     Stages& stages;
     id<MTLBuffer> _Nullable range{};
-    std::map<std::pair<std::uint64_t, std::uint32_t>, id<MTLTexture>> row_tiles{};
+    id<MTLTexture> held_rows MEANING("Rows of one tile on their way into planes, as many as any output has read"){};
 
     auto begin(const Output& output) -> void;
 
@@ -90,7 +88,7 @@ struct Delivery {
 
     auto pad(const Output& output, const Padded_output& padded) -> void;
 
-    auto forget() -> void { row_tiles.clear(); }
+    auto forget() -> void { held_rows = nil; }
 
 private:
     auto pads(const Output& output) const -> bool;

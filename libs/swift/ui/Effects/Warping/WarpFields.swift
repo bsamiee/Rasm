@@ -244,8 +244,9 @@ extension Warp {
 
         public var drivers: EffectDriver {
             switch source {
-            case .field(let followed), .offsets(.field(let followed, _)): Varying(1, follows: followed).drivers
-            case .light, .offsets, .places: []
+            case .light: []
+            case .field(let followed): Varying(1, follows: followed).drivers
+            case .offsets(let plane), .places(let plane, _): plane.drivers
             }
         }
 
@@ -277,6 +278,20 @@ extension Warp {
                 case .grid(let texels, let columns): columns > 0 && !texels.isEmpty && texels.count % columns == 0
                 }
             }
+
+            internal var drivers: EffectDriver {
+                switch self {
+                case .picture(let picture): picture.drivers
+                case .grid: []
+                }
+            }
+
+            internal func rows(in frame: EffectFrame) throws(RenderingError) -> (texels: [SIMD4<Float>], columns: Int)? {
+                switch self {
+                case .picture(let picture): try picture.holding(.data).rows(in: frame)
+                case .grid(let texels, let columns): isWhole ? (texels: texels, columns: columns) : nil
+                }
+            }
         }
 
         public var vectors: Vectors
@@ -285,6 +300,8 @@ extension Warp {
         public var farthest: EffectLength? = nil
         public var border: Border = .open
         public var share: Varying = 1
+
+        public var drivers: EffectDriver { vectors.drivers }
 
         private func carried(_ texels: [SIMD4<Float>], columns: Int, in frame: EffectFrame) -> WarpMap {
             let extent = frame.bounds.size.extent
@@ -295,10 +312,13 @@ extension Warp {
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let bound = farthest.map { length in SIMD2(repeating: Float(frame.points(length)) / frame.bounds.size.extent.min()) } ?? .zero
-            return switch vectors {
+            func held(_ picture: FieldPicture) -> WarpMap { WarpMap(Warp_motion(map: .init(), seconds: Float(seconds), plane: .init(handle: 0), field: field, farthest: bound), in: picture) }
+            return switch (vectors, Result { () throws(RenderingError) in try vectors.rows(in: frame) }) {
             case _ where seconds == 0 || !seconds.isFinite || field.span == 0: []
-            case .picture(let picture): [WarpMap(Warp_motion(map: .init(), seconds: Float(seconds), plane: .init(handle: 0), field: field, farthest: bound), in: picture)]
-            case .grid(let texels, let columns): vectors.isWhole ? [carried(texels, columns: columns, in: frame)] : []
+            case (_, .success(let rows?)): [carried(rows.texels, columns: rows.columns, in: frame)]
+            case (.picture(let picture), .success(nil)): [held(picture)]
+            case (.picture(let picture), .failure(let error)): [held(picture).refused(by: error)]
+            case (.grid, _): []
             }
         }
     }
@@ -309,14 +329,7 @@ extension Warp {
 extension motion_field {
     internal func laid(_ texels: [SIMD4<Float>], columns: Int, over extent: SIMD2<Float>, _ taken: (_ way: SIMD2<Float>, _ trust: Float) -> SIMD2<Float>) -> [SIMD4<Float>] {
         let size = SIMD2(Float(columns), Float(texels.count / columns))
-        let widths = extent / size
-        let scale: SIMD2<Float> =
-            switch fit {
-            case .stretched: .one
-            case .contained: widths / widths.min()
-            case .covering: widths / widths.max()
-            }
-        let covered: SIMD2<Float> = size * scale
+        let covered = size * picture_fitted_scale(fit, extent, size)
         return texels.indices.map { index in
             let cell = SIMD2(Float(index % columns), Float(index / columns))
             let from: SIMD2<Float> = ((cell + 0.5) / size - 0.5) * covered + 0.5 * size

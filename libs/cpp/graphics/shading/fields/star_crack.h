@@ -217,7 +217,7 @@ template <typename Side>
         Radial_crack parent;
         Radial_crack branch;
 
-        auto nearer(const float radius) const -> Radial_crack { return radius > branch.from ? branch : parent; }
+        auto nearer(const float away) const -> Radial_crack { return away > branch.from ? branch : parent; }
     };
 
     constexpr float2 parting(0.3F, 0.45F);

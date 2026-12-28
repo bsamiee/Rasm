@@ -173,7 +173,7 @@ def antialiased(image: Expr, /) -> Expr:
     return Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", image),), socket="Image", socket_type=socket_type_of(image))
 
 
-def slope(height: Expr, frame: FrameSpace, span: Input[float], /) -> Expr:
+def height_slope(height: Expr, frame: FrameSpace, span: Input[float], /) -> Expr:
     """Slope of a height image across and up, per greater frame side, measured over a span each way."""
 
     def read(point: Expr) -> Expr:
@@ -362,11 +362,11 @@ __all__ = [
     "convolved",
     "denoised",
     "filtered",
+    "height_slope",
     "iris_convolved",
     "percentile",
     "ranked",
     "scattered",
-    "slope",
     "statistic",
     "streaked",
     "tiled",

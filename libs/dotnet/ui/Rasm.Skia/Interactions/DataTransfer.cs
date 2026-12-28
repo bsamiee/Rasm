@@ -5,14 +5,15 @@ using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Skia.Sessions;
+using SkiaSharp;
 using Wacton.Unicolour;
 
 namespace Rasm.Skia.Interactions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What a drag or the clipboard carries: items, each by the keys that lead to it, files, text or a color")]
-public readonly union DataTransfer(Seq<Seq<Key>>, Seq<FileSystemInfo>, string, Unicolour) {
+[Description("What a drag or the clipboard carries: items, each by the keys that lead to it, files, text, a color, or a picture as the bytes of a PNG file")]
+public readonly union DataTransfer(Seq<Seq<Key>>, Seq<FileSystemInfo>, string, Unicolour, SKData) {
     private static readonly Atom<(Option<(string Token, DataTransfer Held)> Dragged, Option<(string Token, DataTransfer Held)> Copied)> s_lent =
         Atom((Option<(string Token, DataTransfer Held)>.None, Option<(string Token, DataTransfer Held)>.None));
 
@@ -33,6 +34,11 @@ public readonly union DataTransfer(Seq<Seq<Key>>, Seq<FileSystemInfo>, string, U
             .Map(static FileSystemInfo (path) => Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path)).Strict();
         return entries.IsEmpty ? None : Some<DataTransfer>(entries);
     }
+
+    [Description("What a clipboard holds as text, as a picture or as both. An address beside a picture tells where the picture is from, and any other text beside one is what the picture shows")]
+    public static Option<DataTransfer> Read(Option<string> text, Func<Option<SKData>> picture)
+        => text.Filter(static held => !Uri.IsWellFormedUriString(held, UriKind.Absolute)).Map(static DataTransfer (held) => held)
+            || picture().Map(static DataTransfer (held) => held) || text.Map(static DataTransfer (held) => held);
 
     private static string Lent(DataTransfer value, bool copied) {
         string token = Guid.NewGuid().ToString("N");

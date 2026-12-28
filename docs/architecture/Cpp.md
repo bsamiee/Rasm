@@ -116,7 +116,7 @@ Each declaration takes the narrowest scope its readers need, stated once by the 
 |  [04]   | Units of one package         | `private_headers` file set                          |
 |  [05]   | Packages linking this one    | Interface header file sets                          |
 |  [06]   | Shaders alone                | Body closed behind `__METAL_VERSION__`              |
-|  [07]   | Swift's Clang importer       | `clang_module` file set                             |
+|  [07]   | Swift's Clang importer       | `documents` file set                                |
 |  [08]   | Metal compilers of consumers | `kernels` file set                                  |
 |  [09]   | Foreign runtimes             | Public C declarations and matching exported symbols |
 

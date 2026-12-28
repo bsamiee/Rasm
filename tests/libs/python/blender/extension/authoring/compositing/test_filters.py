@@ -22,7 +22,7 @@ from rasm.compositing.effects.catalog import EffectCatalog, Phase, SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, Mix
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations import filters, shapes
-from rasm.compositing.operations.coordinates import Border, extended, folded, FrameSpace, pin_rows, pinned, Placement
+from rasm.compositing.operations.coordinates import Border, extended, FrameSpace, pin_rows, pinned, Placement, wrapped
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, vector_math
 from rasm.nodes.geometry.evaluation import evaluate_fields
 from rasm.nodes.geometry.fields import named_attribute
@@ -112,7 +112,7 @@ def test_borders_repeat_a_picture_as_openimageio_wraps_it(addon: Addon, eval_gra
         Border.MIRROR: ((0.25, 0.3, 0.75, 0.75), (1.0,) * 4, (0.6, 0.8, 0.8, 0.6), (1.0,) * 4),
     }
     place = named_attribute("place")
-    terms = tuple(combine_xyz(*folded(border, place)) for border in borders)
+    terms = tuple(combine_xyz(*wrapped(border, place)) for border in borders)
     found = settled(evaluate_fields(addon.manifest.id, {"place": numpy.array([-0.25, 0.3, 1.25, 2.75])}, *terms))
     row = numpy.tile(numpy.asarray([(red, 0.0, 0.0, 1.0) for red in (0.2, 0.4, 0.6, 0.8)], dtype=numpy.float32), (4, 1, 1))
 

@@ -4,6 +4,7 @@
 #include "fronts.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/impressions.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/solids.h"
 #include "graphics/shading/fields/field.h"
@@ -51,6 +52,7 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_liquid {
     float rise PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Height above the level that pores draw it to") USUAL(0.0F, 0.1F);
     float porosity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground's volume that is open to the liquid, where the ground itself states less");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of its face");
+    float frozen PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it that froze, on which later snow lies, from which a broom takes nothing and which a thaw takes. 0 for a liquid");
     uint32_t seed SEED("Draw of the waves");
     STAGE
 } material_liquid;
@@ -275,7 +277,23 @@ struct material_run::Course {
             phase_mixed(soaked.surface, liquid, cover), flooded ? uint(material_liquid_constituent_liquid) : held.constituent, top, soaked.pores * metal::mix(1.0F, met, cover));
         return foam(wet, standing);
     };
-    return depth.value > 0.0F ? poured() : soaked;
+    const Surface_state filled = depth.value > 0.0F ? poured() : soaked;
+    const Dual<2> thickness = max(standing + swell, film);
+    const auto iced = [&] {
+        const Snowpack older = Snowpack::of(held, held.coat);
+        const bool snowed = older.depth.value > 0.0F;
+        const bool stands = depth.value > Snowpack::thinnest;
+        const Dual<2> ice = older.joined(thickness, frozen);
+        return filled.with<&Surface_state::surroundings, &Surface_state::hardness, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden>(
+            with<&Surface_surroundings::loose>(held.surroundings, stands ? Dual<2>() : held.surroundings.loose),
+            stands ? body.resistance(held.hardness) : held.hardness,
+            snowed ? held.bed : held.coat,
+            stands                            ? Differential(ice)
+            : snowed && held.ice.value > 0.0F ? held.ice
+                                              : Differential(-ice),
+            snowed ? held.overburden : Differential());
+    };
+    return frozen > 0.0F && thickness.value > Snowpack::thinnest ? iced() : filled;
 }
 
 // --- [DROPS]
@@ -634,8 +652,16 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
             };
             return metal::min3(run.length, run.width, elapsed.value) > 0.0F ? poured() : Dual<2>();
         };
-        const float lower = metal::saturate(metal::dot(safe_normalize(metric_relief(held.site, held.edge).slope), face.way));
-        const Dual<2> hung = hanging > 0.0F && metal::isfinite(held.edge.value) ? exp(min(held.edge, 0.0F) * (1.0F / hanging)) * lower + 1.0F : Dual<2>(1.0F);
+        const auto lower = [&] {
+            const float here = metal::saturate(metal::dot(safe_normalize(metric_relief(held.site, held.edge).slope), face.way));
+            const auto of_the_sides = [&] {
+                const float2 extent = float3(held.unit.half_extent).xy;
+                return metal::dot(metal::abs(raster_plane(held.unit.within) * face.way), extent.yx) / (2.0F * (extent.x + extent.y));
+            };
+            const float seen = outline_seen(held);
+            return seen < 1.0F ? metal::mix(of_the_sides(), here, seen) : here;
+        };
+        const Dual<2> hung = hanging > 0.0F ? bordering(held, -min(held.edge, 0.0F), hanging, held.gap.value) * lower() + 1.0F : Dual<2>(1.0F);
         const auto lines = [&] {
             const Dual<2> drawn = rough(source.site, metal::mix(float3(run.drip), float3(face.run.length), metal::abs(face.down)), brownian, branch(sources.seed, 3U)).without_unresolved_variance();
             return 1.0F + (exp(drawn * parting - 0.5F * parting * parting) - 1.0F) * (run.gathering * frequency_clamp(source.site.footprint() / run.drip));

@@ -37,7 +37,7 @@ _LIMITS: Final = "material:limits"
 _PROPERTIES: Final = "material:properties"
 _IDENTITY: Final = "material:identity"
 _WIRED: Final = frozenset({"conductor", "edge_tint", "scattering", "dispersion", "conductor_weight", "anisotropy", "coat_anisotropy", "coat_thickness"})
-_HAZE: Final = frozenset({"haze", "haze_roughness", "haze_anisotropy", "haze_within"})
+_HAZE: Final = frozenset({"haze", "haze_roughness", "haze_anisotropy", "haze_within", "haze_lean"})
 HIGHLIGHT: Final = _HAZE | {"slope_variance", "slope_covariance", "specular_roughness"}
 """What one highlight that stands for the core and the haze of a surface holds already."""
 _RELIEF: Final = frozenset({"height", "coat_height", "slope", "coat_slope", "slope_variance", "coat_slope_variance", "slope_covariance", "coat_slope_covariance", COVERAGE})
@@ -77,12 +77,15 @@ class OpenPBR(msgspec.Struct, frozen=True, eq=False):
     - `terms`: `(rows, columns, lanes)` by input name, `(1, 1, lanes)` where one value holds everywhere. Lobes of zero weight are left out
     - `axes`: Stretch of the `specular`, `coat` and `haze` highlights as a vector at twice its angle, x right and y up, its length the anisotropy
     - `haze`: Share of the reflection in each band that a second highlight takes, and its roughness, which OpenPBR has no input for
+    - `flash`: Color of the light that fibers or layers inside the body send back along themselves, the share of the body's light it is, and the way out of them x right and y up,
+        bent as light leaves the body. `base_color` holds its mean. Its highlight is that of the haze, and one value of no share stands for a body without it
     - `omitted`: Properties the bake holds that no term carries
     """
 
     terms: Mapping[str, Plane]
     axes: Mapping[str, Plane]
     haze: Plane
+    flash: Plane
     omitted: tuple[str, ...]
 
     @staticmethod
@@ -284,11 +287,13 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             for measure in ("weight", "luminance")
             if term.endswith(measure) and term not in {"base_weight", "specular_weight"} and not self.reach(name)[1, lanes].any()
         )
+        glowing = self.reach("haze_within")[1, 0] * self.reach("haze")[1, 3] > 0.0
         carried = _WIRED | _RELIEF | {name for name, _ in fed.values()} | (frozenset() if share.any() else _HAZE)
         return OpenPBR(
             terms={term: numpy.asarray(plane, numpy.float32) for term, plane in terms.items() if not term.startswith(idle)},
             axes={"specular": along, "coat": across, "haze": crossed},
-            haze=beside(share, wide) if share.any() else numpy.zeros((1, 1, 4), numpy.float32),
+            haze=beside(share, wide) if share.any() or glowing else numpy.zeros((1, 1, 4), numpy.float32),
+            flash=_flash(self) if glowing else numpy.zeros((1, 1, 7), numpy.float32),
             omitted=tuple(name for name in self.listing.stored if name not in carried and (self.reach(name) != numpy.array(self.listing.channels[name].unformed, numpy.float32)).any()),
         )
 
@@ -534,6 +539,13 @@ def _faced(bands: Plane, maps: MaterialMaps, /) -> Plane:
     share = bands * maps["haze"][..., 3:]
     inside = share * maps["haze_within"]
     return (share - inside) / numpy.maximum(1.0 - inside, numpy.finfo(numpy.float32).tiny) if inside.any() else share
+
+
+def _flash(maps: MaterialMaps, /) -> Plane:
+    """Color, share and facing of the light from inside the body, whose fibers or layers seem to lean by the index of the body as much as they do."""
+    body, haze = maps["base_color"], maps["haze"]
+    leaned = maps["geometry_normal"] + beside(maps["haze_lean"] * maps["specular_ior"] * numpy.array((1.0, -1.0), numpy.float32), numpy.zeros((1, 1, 1), numpy.float32))
+    return beside(body[..., :3] * body[..., 3:] * haze[..., :3], haze[..., 3:] * maps["haze_within"], leaned / numpy.linalg.norm(leaned, axis=-1, keepdims=True))
 
 
 def _slope(layer: str, maps: MaterialMaps, /) -> Plane:

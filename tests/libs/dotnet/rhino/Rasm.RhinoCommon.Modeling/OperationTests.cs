@@ -22,13 +22,13 @@ public sealed class OperationTests : IProgress<double> {
         using PolylineCurve touching = new([Point3d.Origin, new(4, 0, 0), new(4, 2, 0), new(8, 2, 0)]);
         using PolylineCurve first = new([Point3d.Origin, new(4, 0, 0), new(4, 3, 0), new(8, 3, 0)]);
         using PolylineCurve last = new([Point3d.Origin, new(4, 0, 0), new(4, 7, 0), new(8, 7, 0)]);
-        using Batch<Shapes<Curve>> batch = await RhinoHost.RunAsync(
+        using Batch<Shapes<GeometryBase>> batch = await RhinoHost.RunAsync(
             new CurveEdit.ChamferCorners(1d, 1d).Each(Reporting, [touching, first, touching, last]));
         Assert.Equal(Seq(Seq(0), Seq(2)), batch.Refused.Map(static row => row.At));
         Assert.All(batch.Refused, static row => Assert.Equal(Some(RhinoReason.OutOfRange), row.Error.Single<Fault<RhinoReason>>().Reason));
         Assert.Equal(Seq(1, 3), batch.Made.Map(static row => row.Source));
         Assert.All(batch.Made, static row => Assert.Equal(
-            4d + (row.Source is 1 ? 3d : 7d) + 2d * double.Sqrt(2d), Assert.Single(row.Made.Values).GetLength(), ModelGrid.Model.Absolute));
+            4d + (row.Source is 1 ? 3d : 7d) + 2d * double.Sqrt(2d), Assert.IsType<Curve>(Assert.Single(row.Made.Values), exactMatch: false).GetLength(), ModelGrid.Model.Absolute));
         Assert.Equal(Seq(0.25d, 0.5d, 0.75d, 1d), toSeq(_reports));
     }
 
@@ -41,7 +41,7 @@ public sealed class OperationTests : IProgress<double> {
             Conversions.Present(point.X is >= 7d, stop).Iter(static source => source.Cancel());
             return point + Vector3d.ZAxis;
         });
-        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new Deformed<Curve>(move).Each(Reporting, [first, second]).RunAsync(stop.Token).AsTask());
+        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new Deformed(move).Each(Reporting, [first, second]).RunAsync(stop.Token).AsTask());
         Assert.Equal(0.5d, Assert.Single(_reports));
         Assert.Equal(Point3d.Origin, first.PointAtStart);
         Assert.Equal(new Point3d(9, 0, 0), second.PointAtEnd);
@@ -52,13 +52,13 @@ public sealed class OperationTests : IProgress<double> {
         using LineCurve good = new(Point3d.Origin, new Point3d(3, 4, 0));
         using LineCurve bad = new(new Point3d(-8, 1, 0), new Point3d(-2, 0, 0));
         FormatException cause = new();
-        Deformed<Curve> move = new(new Morph.Function(point => point.X < 0d ? throw cause : point + Vector3d.ZAxis));
-        using Batch<Shapes<Curve>> batch = await RhinoHost.RunAsync(move.Each(ModelGrid.Model, [bad, good]));
+        Deformed move = new(new Morph.Function(point => point.X < 0d ? throw cause : point + Vector3d.ZAxis));
+        using Batch<Shapes<GeometryBase>> batch = await RhinoHost.RunAsync(move.Each(ModelGrid.Model, [bad, good]));
         (Seq<int> at, Error error) = Assert.Single(batch.Refused);
         Assert.Equal(Seq(0), at);
         Assert.Same(cause, error.ToException());
-        (int source, Shapes<Curve> shapes) = Assert.Single(batch.Made);
+        (int source, Shapes<GeometryBase> shapes) = Assert.Single(batch.Made);
         Assert.Equal(1, source);
-        RhinoHost.PointsClose(new Point3d(3, 4, 1), Assert.Single(shapes.Values).PointAtEnd, ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(new Point3d(3, 4, 1), Assert.IsType<Curve>(Assert.Single(shapes.Values), exactMatch: false).PointAtEnd, ModelGrid.Model.Absolute);
     }
 }

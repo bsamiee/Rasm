@@ -277,11 +277,11 @@ public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
 
     internal static IO<Unit> Imported<T>(
         RhinoDoc doc, FilePath path, Option<Seq<string>> names, Func<File3dm, Seq<T>> rows, Func<T, string> name, Func<T, Transform, IO<Unit>> write)
-        => Archives.Use(path, read =>
-            from stored in IO.lift(() => rows(read.Model))
+        => Archives.Use(path, model =>
+            from stored in IO.lift(() => rows(model))
             let named = stored.ToLookup(name, StringComparer.OrdinalIgnoreCase)
             from chosen in IO.lift(names.Match(Some: wanted => wanted.Traverse(held => toSeq(named[held]).Head.ToFin(Fault.Of(RhinoReason.Missing, held))).As(), None: () => stored))
-            from scaling in Archives.Scaling(read.Model, doc)
+            from scaling in Archives.Scaling(model, doc)
             from written in chosen.IterM(row => write(row, scaling))
             select written, Some((Tables: File3dm.TableTypeFilter.Settings, Objects: File3dm.ObjectTypeFilter.None)));
 

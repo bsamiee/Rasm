@@ -174,8 +174,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
             Seq<Item<T>> picked = held.Mixed ? [] : choices.Rows.Filter(row => selected.Contains(row.Key)).Map(row => choices.Face(row.Item)).Strict();
             Option<string> summary = picked.IsEmpty ? None : Some(context.Format.Listed(picked.Map(static item => item.Name)));
             View face = picked is [var only] ? Choices<T>.Drawn(only)
-                : summary.Map<View>(static text => new Text(text) { Role = TypeRole.Body, MaxLines = 1 })
-                    .IfNone(() => held.Mixed ? Bound.Blank : new Text { Role = TypeRole.Body, MaxLines = 1, Placeholder = Placeholder });
+                : summary.Map<View>(static text => new Text(text) { Role = TypeRole.Body, MaxLines = 1 }).IfNone(() => held.Unset(Placeholder));
             return new FieldFrame(held, face.Stretched(PhysicalAxis.Horizontal)) {
                 Key = new Key.Named(nameof(Menu)).Under(held.Key),
                 Role = StyleRole.Button,
@@ -272,7 +271,7 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
         Option<string> spoken = face.Map(static item => item.Name) || Placeholder;
         Option<IO<Unit>> clear = Clears && Value.Settable && held.IsSome ? Some(Apply(None)) : None;
         View trigger = new Flex(PhysicalAxis.Horizontal,
-            face.Map(Choices<T>.Drawn).IfNone(() => Value.Mixed ? Bound.Blank : new Text { Role = TypeRole.Body, MaxLines = 1, Placeholder = Placeholder }).Stretched(PhysicalAxis.Horizontal),
+            face.Map(Choices<T>.Drawn).IfNone(() => Value.Unset(Placeholder)).Stretched(PhysicalAxis.Horizontal),
             new Layers { Style = StyleRole.Overflow }) {
             Key = new Key.Named(nameof(Pick)).Under(Value.Key),
             Align = UnitPoint.Center,

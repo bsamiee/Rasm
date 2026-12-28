@@ -652,12 +652,12 @@ def paint_photographed(call: Call[LayerChoice]) -> Outcome[OperatorResult]:
 
         return uv_density(context, item, tile.uv_map).bind(scaled)
 
-    def painted(material: bpy.types.Material, tile: PhotographedTile, laid: _Laid, item: bpy.types.Object, /) -> Outcome[object]:
-        name, tools = f"{material.name} {label(layer)}", context.tool_settings
+    def painted(material: bpy.types.Material, tile: PhotographedTile, laid: _Laid, item: bpy.types.Object, tools: bpy.types.ToolSettings, /) -> Outcome[object]:
+        name = f"{material.name} {label(layer)}"
         with ExitStack() as scope:
             still = call_operator(bpy.ops.object.mode_set, {"mode": "OBJECT"})
             image = commit(still.bind(lambda _: unwrapped(item, tile, laid, f"{material.name} Tile")).bind(lambda _: begun(laid, name, scope)), scope)
-        for canvas in image.to_option().to_list() if tools is not None else ():
+        for canvas in image.to_option().to_list():
             LAID[addon][material.session_uid] = msgspec.structs.replace(laid, layers={**laid.layers, layer: IdReference.of(canvas)})
             tools.image_paint.mode, tools.image_paint.canvas = "IMAGE", canvas
             for space in (at.area.spaces.active for at in AreaQuery(space=bpy.types.SpaceView3D).areas()[:1]):
@@ -672,7 +672,8 @@ def paint_photographed(call: Call[LayerChoice]) -> Outcome[OperatorResult]:
 
     def pressed(material: bpy.types.Material, tile: PhotographedTile, /) -> Outcome[object]:
         laid = present(material, "picture to paint over yet", next((held for held in (LAID[addon].get(material.session_uid),) if held is not None and held.picture.size), None))
-        return laid.bind(lambda held: wiped(material, held)) if clear else combined(laid, active_item(context)).bind(partial(painted, material, tile))
+        tools = present(context, "scene to paint in", context.tool_settings)
+        return laid.bind(lambda held: wiped(material, held)) if clear else combined(laid, active_item(context), tools).bind(partial(painted, material, tile))
 
     return _tile(addon, context).bind(lambda held: pressed(*held)).map(lambda _: Finished())
 

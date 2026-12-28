@@ -1,7 +1,10 @@
 """Compositor effects of a scene: the picture a group takes and returns, the evaluations that run it, and its place in the stack."""
 
+from collections.abc import Callable
 from contextlib import ExitStack
 from enum import StrEnum
+from functools import cache
+from itertools import chain
 from typing import Final
 
 import bpy
@@ -9,10 +12,12 @@ from expression import Ok
 
 from rasm.datablocks.animation import clear_animation
 from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.interfaces.sockets import Socket
+from rasm.nodes.trees.editing import set_group_tree
 from rasm.nodes.trees.links import nested
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.transactions import commit, remove_on_exit, unwrap
@@ -64,6 +69,29 @@ def render_trees(scene: bpy.types.Scene, /) -> tuple[bpy.types.NodeTree, ...]:
     return nested((tree for effect in render_effects(scene) if (tree := effect.node_group) is not None), muted=False)
 
 
+def without_outputs(scope: ExitStack, /) -> Callable[[bpy.types.NodeTree], Outcome[bpy.types.NodeTree]]:
+    """Returns what gives a tree with no node that writes a file or publishes a viewer: the tree itself where neither it nor a group inside has one, else a copy the scope removes."""
+
+    @cache
+    def silent(tree: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
+        outputs = tuple(node.name for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile | bpy.types.CompositorNodeViewer) and not node.mute)
+        children = {node.name: group for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeGroup) and (group := node.node_tree) is not None}
+
+        def staged(groups: tuple[bpy.types.NodeTree, ...]) -> Outcome[bpy.types.NodeTree]:
+            changed = tuple((name, held) for (name, source), held in zip(children.items(), groups, strict=True) if source != held)
+            if not (outputs or changed):
+                return Ok(tree)
+
+            def redirected(copy: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
+                return accumulated(chain((write(copy.nodes[name], {"mute": True}) for name in outputs), (set_group_tree(copy.nodes[name], child) for name, child in changed))).map(lambda _: copy)
+
+            return remove_on_exit(scope, bpy.data.node_groups.remove, copy_id(tree)).bind(redirected)
+
+        return accumulated(map(silent, children.values())).bind(staged)
+
+    return silent
+
+
 def add_effect(
     scene: bpy.types.Scene, group: bpy.types.NodeTree, /, *, name: str | None = None, index: int | None = None, enables: frozenset[Enabled] = frozenset(Enabled), scope: ExitStack | None = None
 ) -> Outcome[bpy.types.SceneCompositorEffect]:
@@ -104,4 +132,4 @@ def remove_effect(scene: bpy.types.Scene, effect: bpy.types.SceneCompositorEffec
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["COLOR_INPUT", "COLOR_RESULT", "Enabled", "add_effect", "move_effect", "remove_effect"]
+__all__ = ["COLOR_INPUT", "COLOR_RESULT", "Enabled", "add_effect", "move_effect", "remove_effect", "render_effects", "without_outputs"]

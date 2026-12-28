@@ -12,12 +12,7 @@ namespace Rasm.Skia.Eto;
 [SupportedOSPlatform("windows")]
 internal sealed partial class CoveredWindows : IDisposable {
     [StructLayout(LayoutKind.Sequential)]
-    private struct Edges {
-        internal int Left;
-        internal int Top;
-        internal int Right;
-        internal int Bottom;
-    }
+    private readonly record struct Edges(int Left, int Top, int Right, int Bottom);
 
     private delegate void WindowEvent(nint hook, uint kind, nint window, int part, int child, uint thread, uint time);
 

@@ -39,7 +39,7 @@ from rasm.nodes.interfaces.sockets import Fixed
 from rasm.nodes.settings.images import FileImage, image_texture, ImageFrames
 from rasm.rasters.files.buffers import applied, located, pixels, reduced, srgb_curve
 from rasm.rasters.files.clips import Clip
-from rasm.rasters.files.images import emitted, opened, read_pixels, Subimage
+from rasm.rasters.files.images import emitted, opened, read_channels, Subimage
 from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.noise import Seed
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -131,7 +131,7 @@ class _Stored(msgspec.Struct, frozen=True, kw_only=True):
 
     def read(self) -> Outcome[NDArray[numpy.float32]]:
         """Reads the picture."""
-        return opened(self.path, lambda image: read_pixels(self.path, image, image.spec()))
+        return opened(self.path, lambda image: read_channels(self.path, image, image.spec()))
 
     def write(self, picture: NDArray[numpy.float32], /) -> Outcome[NDArray[numpy.float32]]:
         """Stores the picture in place of an earlier one, and has Blender read the sequences that show it again."""
@@ -293,7 +293,7 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         rounded = {key: part.value for key, part in controls(self) if isinstance(part.value, float | tuple)}
         plain = msgspec.structs.astuple(replace_controls(self, dict.fromkeys(rounded, 0.0)))
         fixed = tuple(value for value in plain if value not in {self.folder, *self.files})
-        numbers = numpy.hstack([*rounded.values(), *(msgspec.structs.astuple(raster.bounds) for raster in stage.rasters)])
+        numbers = numpy.concatenate([numpy.asarray(value, numpy.float64).ravel() for value in (*rounded.values(), *(msgspec.structs.astuple(raster.bounds) for raster in stage.rasters))])
 
         def sourced(means: NDArray[numpy.float32], files: tuple[ContentHash, ...]) -> _Source:
             return _Source(

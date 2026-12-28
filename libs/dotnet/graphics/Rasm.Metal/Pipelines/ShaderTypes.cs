@@ -13,6 +13,7 @@ using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
+using Rasm.Metal.Passes;
 using Riok.Mapperly.Abstractions;
 using TinyEXR;
 using UnitsNet;
@@ -25,7 +26,7 @@ namespace Rasm.Metal.Pipelines;
 internal enum ShaderFunction {
     EffectBackgroundPoints, EffectBackgroundPointsVaried, EffectFlameDrawn, EffectPopulationLayer, EffectPopulationLayerVaried, EffectStarField, EffectStarFieldVaried, ImagingAcesTable,
     ImagingColorMoves, ImagingColorProgram, ImagingColorProgramDrawn, ImagingDeband, ImagingDepth, ImagingDepthVeil, ImagingDifferenceShown,
-    ImagingDigest, ImagingEdgeMatte, ImagingFilmDamage, ImagingFilmGate, ImagingFlickerRemoved, ImagingFringesRemoved, ImagingGainMapped,
+    ImagingEdgeMatte, ImagingFilmDamage, ImagingFilmGate, ImagingFlickerRemoved, ImagingFringesRemoved, ImagingGainMapped,
     ImagingGamutCheck, ImagingGamutFit, ImagingLightLeak, ImagingNegativeDesaturation, ImagingNormals, ImagingOpaque, ImagingOverlaid, ImagingPictureGrain,
     ImagingPremultiplied, ImagingPresentConvert, ImagingPresentConvertArray, ImagingPresentCopy, ImagingPresentCopyArray, ImagingPresentFragment, ImagingPresentPlacedVertex,
     ImagingPresentProjectedVertex, ImagingPresentSectionedFragment, ImagingPresentStep, ImagingPresentVertex, ImagingQuantized, ImagingReciprocal, ImagingReferencePicture,
@@ -111,12 +112,6 @@ public static partial class ShaderTypes {
             }
         }
     }
-
-    internal static Grading_style_parameters Parameters(this GradingStyle style)
-        => new() {
-            saturation_scale = style.SaturationScale, style = style.Map(log: Grading_style_code.log, linear: Grading_style_code.linear, video: Grading_style_code.video),
-            encoding = style.Encoding.Map(static encoding => encoding.Parameters()).IfNone(new Log_curve_parameters()),
-        };
 
     public static shading_camera_lens Parameters(this LensProjection lens)
         => (lens, new shading_camera_lens { width = (uint)lens.Extent.Width, height = (uint)lens.Extent.Height }) switch {
@@ -245,15 +240,19 @@ public static partial class ShaderTypes {
     }
 
     private static Glitch Parameters(this ProceduralField.DamagedSignal source)
-        => new() {
-            blocks = source.Blocks.Parameters(static _ => default), shift = source.Shift, freeze = source.Freeze, heading = source.Heading, split = source.Split, lean = source.Lean, follow = source.Follow,
-            light = new Light_weights { rgb = source.Luminance }, aspect = source.Aspect, snap = source.Snap, band = (float)source.Band, tear = source.Tear, drift = source.Drift,
-            torn = source.Torn, ragged = source.Ragged, strip = (float)source.Strip, evenness = source.Evenness, joint = source.Joint, jitter = source.Jitter, smear = source.Smear,
-            luma = source.Luma, chroma = source.Chroma, stops = source.Stops, wraps = source.Wraps, fall = source.Fall, grain = source.Grain,
-            layout = source.Divided.IsSome ? imaging_glitch_layout.nested : imaging_glitch_layout.scattered, divided = source.Divided.IfNone(0f), speeds = source.Speeds,
-            motion = source.Motion.Map(static motion => motion.Field).IfNone(default(motion_field)), carried = source.Motion.Map(static motion => motion.Seconds).IfNone(0f),
-            wrap = source.Wrap,
+        => source.Settings switch {
+            var stated => new() {
+                blocks = source.Blocks.Parameters(static _ => default), shift = new Vector2(stated.BlockShift.Share, stated.BlockLift.Share), freeze = stated.Freeze,
+                heading = Turned(Vector2.UnitX, stated.Heading), split = Turned(new Vector2(-(float)stated.Split, 0f), -stated.SplitDirection), lean = new Vector3(stated.RedSplit, 0f, -stated.BlueSplit), follow = Vector3.One,
+                light = new Light_weights { rgb = stated.Matrix.Luminance }, aspect = (float)stated.Aspect, snap = stated.Snap.Share, band = (float)stated.TearPeriod, tear = stated.Tear.Share, drift = stated.Drift.Share,
+                torn = stated.Torn, ragged = (float)stated.Ragged, strip = (float)stated.Strip, evenness = stated.Evenness, joint = stated.Joint.Share, jitter = stated.SplitJitter, smear = stated.Slide,
+                luma = stated.LumaCorruption, chroma = stated.ChromaCorruption, stops = stated.CorruptionStops, wraps = stated.Wraps, fall = stated.Fall, grain = stated.Grain,
+                layout = stated.Divided.IsSome ? imaging_glitch_layout.nested : imaging_glitch_layout.scattered, divided = stated.Divided.IfNone(0f), speeds = new Vector2(0.1f, 1f) * stated.Waking.Share,
+                motion = source.Motion.Map(static motion => motion.Field).IfNone(default(motion_field)), carried = (float)stated.Carried.TotalSeconds * source.Motion.Map(static motion => motion.Pace).IfNone(0f), wrap = stated.Wrap,
+            },
         };
+
+    private static Vector2 Turned(Vector2 way, Angle turn) => Vector2.TransformNormal(way, Matrix3x2.CreateRotation((float)turn.Radians));
 
     internal static population_style Parameters(this ShapeStyle source, HashSeed seed, float band)
         => new() {

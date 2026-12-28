@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <numbers>
 #include <ranges>
 #include <utility>
@@ -16,6 +17,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/star_crack.h"
+#include "graphics/shading/vectors.h"
 #include "shatter.h"
 
 namespace graphics::effects {
@@ -37,9 +39,9 @@ using scheduling::within_limits;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Sheet {
-    const char* function;
-    float weight;
-    std::vector<Record> records;
+    const char* function{};
+    float weight{};
+    std::vector<Record> records{};
 };
 
 struct Window {
@@ -48,7 +50,7 @@ struct Window {
 
     static auto of(const effect_transition_frame& frame, const scheduling_request& request) -> Window {
         const simd_float2 output{static_cast<float>(request.width), static_cast<float>(request.height)};
-        const auto stated = [&]() -> Window { return {.origin = {output.x * frame.window.x, output.y * frame.window.y}, .extent = {output.x * frame.window.z, output.y * frame.window.w}}; };
+        const auto stated = [&] -> Window { return {.origin = {output.x * frame.window.x, output.y * frame.window.y}, .extent = {output.x * frame.window.z, output.y * frame.window.w}}; };
         const auto held = frame.window.z > 0.0F ? stated() : Window{.origin = {0.0F, 0.0F}, .extent = output};
         return frame.mirrored != 0U ? Window{.origin = {output.x - held.origin.x - held.extent.x, held.origin.y}, .extent = held.extent} : held;
     }
@@ -136,7 +138,7 @@ auto broken(const effect_transition& transition, const scheduling_request& reque
         });
         return static_cast<std::uint32_t>(static_cast<float>(radials) * std::ranges::fold_left(forks, (2.0F * bands) + 1.0F, std::plus{}));
     };
-    const auto counted = [&]() -> std::expected<Shard_count, scheduling_refusal> {
+    const auto counted = [&] -> std::expected<Shard_count, scheduling_refusal> {
         const auto fewest = std::ceil(opening / widest);
         const auto most = std::ranges::fold_left(std::views::iota(1U, std::uint32_t{field_star_crack_radials} + 1U), 0U, [&](std::uint32_t held, std::uint32_t radials) {
             return parts(radials) <= effect_transition_limit_shards ? radials : held;
@@ -187,7 +189,11 @@ auto stand_at(const Breakage& breakage, std::uint32_t strikes) -> effect_transit
     return grid;
 }
 
-auto over_shards(const char* function, const Breakage& breakage) -> scheduling_pass { return {.function = function, .grid = {breakage.grid.count, 1U, 1U}, .cut = scheduling_axis_flags_x}; }
+auto over_shards(scheduling_pass pass, const Breakage& breakage) -> scheduling_pass {
+    std::ranges::copy(std::array{breakage.grid.count, 1U, 1U}, std::begin(pass.grid));
+    pass.cut = scheduling_axis_flags_x;
+    return pass;
+}
 
 auto shattered(Plan& plan, const Breakage& breakage, scheduling_pass pass, Reads reads) -> void {
     const auto& [still, settings, grid, struck] = breakage;
@@ -199,13 +205,13 @@ auto shattered(Plan& plan, const Breakage& breakage, scheduling_pass pass, Reads
         const auto counts = made.run(
             {.function = "effect_shatter_counts", .grid = {grid.pieces, 1U, 1U}, .cut = scheduling_axis_flags_x}, scheduling::counts(grid.pieces), {.resources = {density}, .records = records});
         const auto sums = scheduling::summed(made, counts, grid.pieces);
-        return made.run(over_shards("effect_shatter_pieces", breakage), std::array{shards, poses}, {.resources = {scheduling::kept(made, sums, grid.pieces), sums, density}, .records = records});
+        return made.run(
+            over_shards({.function = "effect_shatter_pieces"}, breakage), std::array{shards, poses}, {.resources = {scheduling::kept(made, sums, grid.pieces), sums, density}, .records = records});
     };
     const auto pieces = plan.prepared(effect_transition_role_shards, shards, [&](Plan& made) { return made.delivered(effect_transition_role_shards, fallen(made)[0]); });
     const auto standing = plan.prepared(effect_transition_role_poses, poses, [&](Plan& made) {
         const auto first = fallen(made);
-        auto step = over_shards("effect_shatter_step", breakage);
-        step.weight = static_cast<float>(grid.count);
+        const auto step = over_shards({.function = "effect_shatter_step", .weight = static_cast<float>(grid.count)}, breakage);
         return made.delivered(effect_transition_role_poses, std::ranges::fold_left(std::views::indices(struck), first[1], [&](Resource held, std::uint32_t strike) {
             return made.run(step, poses, {.resources = {held, first[0]}, .records = {Record{still}, Record{settings}, Record{stand_at(breakage, strike)}}});
         }));

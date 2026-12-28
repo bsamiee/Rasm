@@ -380,8 +380,12 @@ template <typename Layer, typename Element>
     const float2 extent = site.extent() / site.pixel;
     const float2 point = site.centered() / site.pixel;
     const auto read = elements.scatter(__builtin_offsetof(Glitch, blocks), site.middle(), site.pixel * glitch.scale(extent));
-    const auto field = shading::Motion_reader::over(site.image.texture, glitch.motion, extent);
-    const auto drag = [&](const float2 place) { return field(place + 0.5F * extent, 1.0F); };
+    const bool numbered = site.image.numbers();
+    const auto field = numbered ? shading::Motion_reader::over(site.image.texture, glitch.motion, extent, site.image.size()) : shading::Motion_reader::over(site.image.texture, glitch.motion, extent);
+    const auto drag = [&](const float2 place) {
+        const float2 corner = place + 0.5F * extent;
+        return numbered ? field.followed([&](const float2 point) { return field.weighed(site.image, point); }, corner, 1.0F) : field(corner, 1.0F);
+    };
     const auto tap = [&](const float2 place) {
         const float3 wrapped = wrapped_point(glitch.wrap, glitch.wrap, place, extent, 0.5F * extent);
         return convert_display_encoding(at.clamped(site.bounds.xy + site.pixel * wrapped.xy) * wrapped.z, site.encoding, codes);

@@ -25,6 +25,26 @@ internal import simd
             case .motion(let vectors, _): vectors.isWhole ? .zero : nil
             }
         }
+
+        fileprivate var drivers: EffectDriver {
+            switch self {
+            case .line: []
+            case .motion(let vectors, _): vectors.drivers
+            }
+        }
+
+        fileprivate func headings(in frame: EffectFrame) throws(RenderingError) -> (rows: [SIMD4<Float>], columns: Int) {
+            switch self {
+            case .line: return ([], 0)
+            case .motion(let vectors, let field):
+                switch try vectors.rows(in: frame) {
+                case nil: throw .textureInputs
+                case let held?:
+                    let laid = field.laid(held.texels, columns: held.columns, over: frame.bounds.size.extent) { way, trust in simd_length_squared(way) > 0 ? trust * simd_normalize(way) : .zero }
+                    return (laid, held.columns)
+                }
+            }
+        }
     }
 
     public var measure: imaging_measure = .light
@@ -42,7 +62,7 @@ internal import simd
     public var seed: UInt32 = 0
 
     public var appliesLimit: Bool { true }
-    public var drivers: EffectDriver { hold > 0 ? .clock : [] }
+    public var drivers: EffectDriver { path.drivers.union(hold > 0 ? .clock : []) }
 
     private func record(in frame: EffectFrame, share limit: Double = 1, encoding: shading_color_encoding) -> Spans_parameters? {
         let pixels = length.flatMap { length in UInt32(exactly: (frame.points(length) / Double(frame.context.pixelLength)).rounded(.up)) }
@@ -69,11 +89,9 @@ internal import simd
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let headings: (rows: [SIMD4<Float>], columns: Int, refusal: RenderingError?) =
-            switch path {
-            case .line: ([], 0, nil)
-            case .motion(.picture, _): ([], 0, .textureInputs)
-            case .motion(.grid(let texels, let columns), let field) where columns > 0:
-                (field.laid(texels, columns: columns, over: frame.bounds.size.extent) { way, trust in simd_length_squared(way) > 0 ? trust * simd_normalize(way) : .zero }, columns, nil)
+            switch Result(catching: { () throws(RenderingError) in try path.headings(in: frame) }) {
+            case .success(let held): (held.rows, held.columns, nil)
+            case .failure(let refusal): ([], 0, refusal)
             }
         return record(in: frame, encoding: frame.context.destination.displayEncoding).map { record in
             let (pixels, run) = farthest(record.held, in: frame)

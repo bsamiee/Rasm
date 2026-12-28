@@ -61,6 +61,26 @@ public sealed class DocumentSourceTests(Fixtures fixtures) {
         Assert.Equal(path, Assert.IsType<FilePath>(refused.Subject));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AModelThatIsNewerOrCutShortIsRefusedWithItsReasonAndNeverOpensInPart(bool newer) {
+        const int VersionStart = 24;
+        const int VersionEnd = 32;
+        FilePath path = FilePath.From(await fixtures.PathAsync("received.3dm")).ThrowIfFail();
+        using File3dm model = new();
+        using PointCloud cloud = new(Enumerable.Range(0, 1000).Select(static at => new Point3d(at, 0, 0)));
+        model.Objects.AddPointCloud(cloud);
+        Assert.True(model.Write(path, new File3dmWriteOptions()));
+        byte[] whole = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        byte[] received = newer ? [.. whole[..VersionStart], .. System.Text.Encoding.ASCII.GetBytes($"{990,VersionEnd - VersionStart}"), .. whole[VersionEnd..]] : whole[..(whole.Length / 2)];
+        await File.WriteAllBytesAsync(path, received, TestContext.Current.CancellationToken);
+
+        Fault<RhinoReason> refused = await Expect.FailReasonAsync(new DocumentSource.Read(path).Use(static _ => unitIO), newer ? RhinoReason.Newer : RhinoReason.Unreadable);
+
+        Assert.Equal(path, Assert.IsType<FilePath>(refused.Subject));
+    }
+
     [Fact]
     public async Task DwgOptionsCannotBeSilentlyIgnoredWhenOpeningA3dm() {
         FilePath path = FilePath.From(await fixtures.PathAsync("existing.3dm")).ThrowIfFail();

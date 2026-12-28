@@ -10,13 +10,6 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct PathOutline: Equatable, Sendable {
-    private struct Part {
-        let bounds: CGRect
-        let sides: [effect_layer_side]
-
-        var edge: LayerEdge { LayerEdge(source: .regions, regions: [effect_layer_region(bounds).with { region in region.sides = UInt32(sides.count) }], sides: sides) }
-    }
-
     public let path: Path
     public let size: CGSize?
     public var growth: EffectLength
@@ -31,33 +24,7 @@ public struct PathOutline: Equatable, Sendable {
     }
 
     public static func == (left: Self, right: Self) -> Bool { left.path == right.path && left.size == right.size && left.growth == right.growth }
-}
 
-// --- [DOCUMENTS] -----------------------------------------------------------------------
-
-extension PathOutline: Codable {
-    private enum CodingKeys: CodingKey { case path, size, growth }
-
-    public init(from decoder: any Decoder) throws(any Error) {
-        let stated = try decoder.container(keyedBy: CodingKeys.self)
-        let text: String = try stated.decode(forKey: .path)
-        switch Path(text) {
-        case let path?: self.init(path, drawnIn: try stated.decode(forKey: .size), growth: try stated.decode(forKey: .growth, default: 0))
-        case nil: throw DecodingError.dataCorruptedError(forKey: .path, in: stated, debugDescription: "\(text) is no path. One states the points of a step before its letter: 0 0 m 10 0 l h")
-        }
-    }
-
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        var stated = encoder.container(keyedBy: CodingKeys.self)
-        try stated.encode(path.description, forKey: .path)
-        try stated.encodeIfPresent(size, forKey: .size)
-        try stated.encode(growth, forKey: .growth)
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension PathOutline {
     internal func edge(in frame: EffectFrame) -> LayerEdge {
         let layer = frame.bounds.size
         let scale = size.map { drawn in min(layer.width / drawn.width, layer.height / drawn.height) } ?? 1
@@ -68,7 +35,7 @@ extension PathOutline {
     }
 
     private static func edge(of outline: CGPath, within tolerance: Float) -> LayerEdge {
-        VectorSegment.contours(of: outline, closingOpenSubpaths: true).compactMap { contour -> Part? in
+        let contours = VectorSegment.contours(of: outline, closingOpenSubpaths: true).compactMap { contour -> (bounds: CGRect, sides: [effect_layer_side])? in
             let bends = contour.flatMap { segment in segment.quadratics(within: tolerance) }
             let corners = bends.flatMap { bend in arcs(bend.p0, bend.p1, bend.p2) }
             let held = bends.reduce((least: SIMD2<Float>(repeating: .infinity), most: SIMD2<Float>(repeating: -.infinity))) { held, bend in
@@ -77,12 +44,16 @@ extension PathOutline {
             let bounds = CGRect(x: CGFloat(held.least.x), y: CGFloat(held.least.y), width: CGFloat(held.most.x - held.least.x), height: CGFloat(held.most.y - held.least.y))
             return corners.first.map { first in
                 let closed = corners + [(corner: first.corner, bulge: 0)]
-                return Part(bounds: bounds, sides: closed.enumerated().map { index, side in effect_layer_side(corner: side.corner, bulge: side.bulge, opens: index == 0 ? 1 : 0) })
+                return (bounds, closed.enumerated().map { index, side in effect_layer_side(corner: side.corner, bulge: side.bulge, opens: index == 0 ? 1 : 0) })
             }
-        }.reduce([Part]()) { held, part in
+        }
+        let parts = contours.reduce([(bounds: CGRect, sides: [effect_layer_side])]()) { held, part in
             let (apart, met) = held.partitioned { other in other.bounds.intersects(part.bounds) }
-            return apart + [met.reduce(part) { joined, other in Part(bounds: joined.bounds.union(other.bounds), sides: joined.sides + other.sides) }]
-        }.map(\.edge).joined(source: .regions)
+            return apart + [met.reduce(part) { joined, other in (joined.bounds.union(other.bounds), joined.sides + other.sides) }]
+        }
+        return parts.map { part in
+            LayerEdge(source: .regions, regions: [effect_layer_region(part.bounds).with { region in region.sides = UInt32(part.sides.count) }], sides: part.sides)
+        }.joined(source: .regions)
     }
 
     private static func arcs(_ start: SIMD2<Float>, _ control: SIMD2<Float>, _ end: SIMD2<Float>, depth: Int = 6) -> [(corner: SIMD2<Float>, bulge: Float)] {
@@ -105,5 +76,27 @@ extension PathOutline {
     private static func turned(_ from: SIMD2<Float>, _ to: SIMD2<Float>) -> Float {
         let whole = simd_length(from) * simd_length(to) + simd_dot(from, to)
         return whole > 0 ? (from.x * to.y - from.y * to.x) / whole : .infinity
+    }
+}
+
+// --- [DOCUMENTS] -----------------------------------------------------------------------
+
+extension PathOutline: Codable {
+    private enum CodingKeys: CodingKey { case path, size, growth }
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let stated = try decoder.container(keyedBy: CodingKeys.self)
+        let text: String = try stated.decode(forKey: .path)
+        switch Path(text) {
+        case let path?: self.init(path, drawnIn: try stated.decode(forKey: .size), growth: try stated.decode(forKey: .growth, default: 0))
+        case nil: throw DecodingError.dataCorruptedError(forKey: .path, in: stated, debugDescription: "\(text) is no path. One states the points of a step before its letter: 0 0 m 10 0 l h")
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var stated = encoder.container(keyedBy: CodingKeys.self)
+        try stated.encode(path.description, forKey: .path)
+        try stated.encodeIfPresent(size, forKey: .size)
+        try stated.encode(growth, forKey: .growth)
     }
 }

@@ -211,10 +211,16 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     const Surface_state stood = matter.loose > 0.0F ? holding.strewn(lying * matter.loose, matter.face(shown)) : holding;
     const Dual<2> hidden = area * -expm1(depth * -matter.scattering);
     const Dual<2> open = mix(held.pores, matter.porosity, hidden);
-    const auto cleared = [&] { return held.soaked_under(Pigment::from(float3(shown.color), matter.scattering) * depth.value, matter.ior, matter.porosity, open.value); };
-    const float3 tint = depth.value * matter.porosity > 0.0F ? cleared() : metal::mix(held.soaked_tint, float3(1.0F), hiding(matter));
-    return stood.with<&Surface_state::deposit, &Surface_state::pores, &Surface_state::flakes, &Surface_state::soaked_tint>(
-        held.deposit + (1.0F - held.deposit) * hidden.value, open, held.flakes.thinned(1.0F - hidden.value), held.tinted_beside(cover, tint, area.value));
+    const auto cleared = [&] { return held.soaked_under(held.bands(), Pigment::from(float3(shown.color), matter.scattering) * depth.value, matter.ior, matter.porosity, open.value); };
+    const auto veiled = [&]() -> shading::Soaked_face {
+        const float hides = hiding(matter);
+        return {metal::mix(held.soaked.tint, float3(1.0F), hides), held.soaked.view * (1.0F - hides), held.soaked.roughness, held.soaked.mirror};
+    };
+    return stood.with<&Surface_state::deposit, &Surface_state::color_ior, &Surface_state::pores, &Surface_state::flakes, &Surface_state::soaked>(held.deposit + (1.0F - held.deposit) * hidden.value,
+        held.color_ior_beside(1.0F, matter.porosity, hidden.value),
+        open,
+        held.flakes.thinned(1.0F - hidden.value),
+        held.soaked_beside(cover, depth.value * matter.porosity > 0.0F ? cleared() : veiled(), area.value));
 }
 
 [[gnu::always_inline]] static inline auto stained(const Surface_state held, const material_deposit matter, const Dual<2> depth) -> Surface_state {
@@ -327,7 +333,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
         [&](const float over, const float drawn, const Boolean_level sieve) { return metal::max(over, drawn * sieve.seen + 0.5F * (1.0F - unevenness) * sieve.covered().value); });
     const float left = pressed * (1.0F - held.surroundings.bared(thickness));
     const auto dulled = with<&metal_surface_properties::roughness>(held.surface, metal::max(matter.fresh.roughness, held.surface.roughness));
-    return Deposit{thickness * left}.laid(held.replaced(dulled, left, held.constituent, held.pores), matter, 1.0F, held.constituent);
+    return Deposit{thickness * left}.laid(held.replaced(dulled, left, held.constituent, held.pores, held.color_ior), matter, 1.0F, held.constituent);
 }
 
 #endif

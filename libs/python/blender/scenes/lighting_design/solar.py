@@ -56,11 +56,9 @@ class Site(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the day over the site at a moment, its sun where the air bends it to, seen by a camera that looks along a heading clockwise from true north. An `OUTSIDE` fault holds the height of a sun below the horizon."""
         position = SunPosition.at(self, numpy.array([moment.timestamp()])).apparent()
         azimuth = math.remainder(heading + math.pi - position.azimuth.item(), math.tau)
-        return (
-            Ok(position.elevation.item())
-            .filter_with(lambda height: height >= 0.0, lambda height: Fault.of(Reason.OUTSIDE, moment, f"{math.degrees(height):.1f}°", member="a sun above the horizon"))
-            .map(partial(Rig.daylight, azimuth=azimuth, haze=haze, altitude=self.altitude))
-        )
+        height = Ok(position.elevation.item())
+        risen = height.filter_with(lambda held: held >= 0.0, lambda held: Fault.of(Reason.OUTSIDE, moment, f"{math.degrees(held):.1f}°", member="a sun above the horizon"))
+        return risen.map(partial(Rig.daylight, azimuth=azimuth, haze=haze, altitude=self.altitude))
 
 
 class SunPosition(ArrayRecord, frozen=True, kw_only=True, eq=False):
@@ -134,21 +132,18 @@ class SolarDay(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def of(cls, site: Site, date: datetime.date) -> Outcome["SolarDay"]:
         """Solves solar noon and horizon crossings on the site clock, `OUTSIDE` fault past its calendar."""
-        zone, day = zoneinfo.ZoneInfo(site.zone), _DAY.total_seconds()
-
-        def local(seconds: float) -> datetime.datetime:
-            return (datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC) + datetime.timedelta(seconds=seconds)).astimezone(zone)
+        zone, day, epoch = zoneinfo.ZoneInfo(site.zone), _DAY.total_seconds(), datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
 
         @catch(exception=OverflowError)
         def solved() -> "SolarDay":
             middle = datetime.datetime.combine(date, datetime.time(12), tzinfo=zone).timestamp()
             days = (math.floor(middle / day) + numpy.arange(1, -2, -1, dtype=numpy.float64)) * day
             events = numpy.asarray(spa.transit_sunrise_sunset(days, math.degrees(site.latitude), math.degrees(site.longitude), delta_t=site.delta_t.total_seconds(), numthreads=1))
-            noon, sunrise, sunset = events[:, numpy.abs(events[0] - middle).argmin()].tolist()
-            if not math.isnan(sunrise):
-                return cls(noon=local(noon), light=Daylight(sunrise=local(sunrise), sunset=local(sunset)))
-            elevation = SunPosition.at(site, numpy.array([noon])).elevation.item()
-            return cls(noon=local(noon), light=Polar.DAY if elevation > math.radians(-0.8333) else Polar.NIGHT)
+            near = events[:, numpy.abs(events[0] - middle).argmin()]
+            noon, *crossings = ((epoch + datetime.timedelta(seconds=seconds)).astimezone(zone) for seconds in near[numpy.isfinite(near)].tolist())
+            if crossings:
+                return cls(noon=noon, light=Daylight(sunrise=crossings[0], sunset=crossings[1]))
+            return cls(noon=noon, light=Polar.DAY if SunPosition.at(site, near[:1]).elevation.item() > math.radians(-0.8333) else Polar.NIGHT)
 
         return solved().map_error(partial(Fault.of, Reason.OUTSIDE, date, member="a day of the calendar"))
 
@@ -165,8 +160,7 @@ class SunPaths(ArrayRecord, frozen=True, kw_only=True, eq=False):
         start = datetime.datetime(year, 1, 1, tzinfo=datetime.UTC).timestamp()
         days = numpy.arange(24, dtype=numpy.float64)[:, None] / 24.0 + numpy.arange(365 + calendar.isleap(year), dtype=numpy.float64) - site.longitude / math.tau
         declination, hour = SunPosition.equatorial(site.longitude, start + days * _DAY.total_seconds(), delta_t=site.delta_t)
-        low = max(float(declination.min()), site.latitude - math.pi / 2.0)
-        high = min(float(declination.max()), site.latitude + math.pi / 2.0)
+        low, high = max(float(declination.min()), site.latitude - math.pi / 2.0), min(float(declination.max()), site.latitude + math.pi / 2.0)
         rows = numpy.linspace(low, high, math.ceil((high - low) / spacing) + 1)[:, None]
         half_day = numpy.arccos(numpy.clip(-math.tan(site.latitude) * numpy.tan(rows), -1.0, 1.0))
         phases = numpy.linspace(-1.0, 1.0, max(1, math.ceil(math.tau / spacing)) + 1)

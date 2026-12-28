@@ -17,7 +17,7 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Startup
 from rasm.addons.registration.declarations import Declarations, declared_by
-from rasm.addons.settings.definitions import hosted, is_stated, property_definitions, PropertyCallbacks, scoped_form, Update
+from rasm.addons.settings.definitions import hosted, is_stated, property_definitions, PropertyCallbacks, scoped_form, UpdateCallback
 from rasm.addons.settings.presets import skipped_paths
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.ids.ownership import Ownership, Persistence
@@ -130,7 +130,7 @@ class GroupValues(msgspec.Struct, frozen=True):
 class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
     """Settings of the enabled add-on on the data-blocks, or other owners, of a type: the registered class and the property holding it."""
 
-    form: type[G]
+    form: Final[type[G]]
     name: str
     owner: type[PropertyOwner]
 
@@ -184,7 +184,7 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         form: type[G],
         owner: type[PropertyOwner],
         seed: Callable[[Addon], Outcome[Snapshot]] | None = None,
-        update: Callable[[Addon], AbstractContextManager[Update]] | None = None,
+        update: Callable[[Addon], AbstractContextManager[UpdateCallback]] | None = None,
         callbacks: Mapping[str, PropertyCallbacks[G]] | Callable[[Addon], Mapping[str, PropertyCallbacks[G]] | AbstractContextManager[Mapping[str, PropertyCallbacks[G]]]] = MappingProxyType({}),
         text: bool = False,
         items: "tuple[Content, ...]" = (),
@@ -237,7 +237,7 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
     def _preferred(self) -> bool:
         return issubclass(self.owner, bpy.types.AddonPreferences)
 
-    def scoped(self, addon: Addon, stack: ExitStack, notify: Update | None = None, /) -> tuple[tuple[type[bpy.types.PropertyGroup], ...], type[G]]:
+    def scoped(self, addon: Addon, stack: ExitStack, notify: UpdateCallback | None = None, /) -> tuple[tuple[type[bpy.types.PropertyGroup], ...], type[G]]:
         """Derive the form and its nested groups for one registration, their callbacks held until the stack closes. `notify` runs after `update`."""
         callbacks = self._callbacks if is_stated(self._callbacks) else self._callbacks(addon)
         updates = tuple(update for update in (stack.enter_context(self.update(addon)) if self.update is not None else None, notify) if update is not None)

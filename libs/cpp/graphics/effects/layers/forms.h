@@ -24,7 +24,7 @@
 typedef struct effect_layer_bend {
     float depth PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Folds by which the noise shifts them") USUAL(0.0F, 1.0F);
     float reach PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points across a feature of that noise, 0 for none") USUAL(0.0F, 512.0F);
-    float turn MEANING("Place in the cycle the noise changes through, a whole number for the same shape again");
+    float turn PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Place in the cycle the noise changes through, a whole number for the same shape again") USUAL(0.0F, 1.0F);
 } effect_layer_bend;
 
 typedef struct effect_layer_swell {
@@ -32,7 +32,7 @@ typedef struct effect_layer_swell {
         USUAL(0.0F, 256.0F);
     float depth PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Points from trough to crest") USUAL(0.0F, 32.0F);
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction across the folds") USUAL(-1.5707963F, 1.5707963F);
-    packed_float2 phase MEANING("Shift across the folds and along them, in folds");
+    packed_float2 phase PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Shift across the folds and along them, in folds") LANES("across", "along") USUAL(0.0F, 1.0F);
     effect_layer_bend wide;
     effect_layer_bend narrow;
     uint32_t seed;
@@ -112,9 +112,9 @@ typedef struct effect_layer_outline {
     float feather PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points over which the silhouette fades, a pixel at least") USUAL(0.0F, 16.0F);
     float growth PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Points the edge stands out of its outline, or back below 0. A noise it follows leaves the edge torn") USUAL(-8.0F, 8.0F);
     uint32_t reserved;
-    field_section_corner_rows corners MEANING("That edge as it is drawn, by rising place, from height 0 at the outline to 1 where the face is reached, in place of the section. Fewer than 2 for the "
-                                              "section. The offset counts from the "
-                                              "first row after the record");
+    field_section_corner_rows corners
+        MEANING("That edge as it is drawn, by rising place, from height 0 at the outline to 1 where the face is reached, places and radii over its width, in place of the "
+                "section. Fewer than 2 for the section. The offset counts from the first row after the record");
 #ifdef __METAL_VERSION__
     auto over(const device effect_layer_region* const regions, const uint count, const float2 extent) const -> Layer_outline {
         return {source, flow, regions, count, float2(center) * extent, 1.0F / metal::max(float2(stretch), FLT_EPSILON), growth};
@@ -151,21 +151,6 @@ struct Rim_shape {
         return float3(level, rate * face.y, rate * (face.z + (section.roundness - 1.0F) * safe_div(face.y * face.y, face.x)));
     }
 };
-
-template <typename Section>
-struct Drawn_rim {
-    Section section;
-
-    auto ends() const -> float2 { return float2(0.0F, 1.0F); }
-
-    auto operator()(const float x) const -> float3 {
-        const Section_moments met = section.ending(x);
-        return float3(met.height, met.slope, met.bend);
-    }
-};
-
-template <typename Section>
-Drawn_rim(Section) -> Drawn_rim<Section>;
 
 // --- [FORMS]
 
@@ -292,8 +277,13 @@ static inline auto beveled(const effect_layer_outline outline, const Shape_conto
     const auto sloped = [&] {
         const Dual<2> inward(-contour.distance / width, -contour.slope / width);
         const auto drawn = [&] {
-            const Drawn_rim rim{drawn_section(reinterpret_cast<const device field_section_corner*>(rows + outline.corners.offset), outline.corners.count, 0.0F)};
-            return at.averaged(Sampled_section{rim}, inward);
+            const device auto* const listed = reinterpret_cast<const device field_section_corner*>(rows + outline.corners.offset);
+            const float risen = metal::abs(outline.rise) / width;
+            const auto corners = [=](const uint index) -> field_section_corner {
+                const field_section_corner own = listed[index];
+                return {own.place, own.height * risen, own.radius};
+            };
+            return at.averaged(drawn_section(corners, outline.corners.count, 0.0F), inward) * (1.0F / risen);
         };
         return outline.corners.count > 1U ? drawn() : at.averaged(Sampled_section<Rim_shape>{{outline.section}}, inward);
     };

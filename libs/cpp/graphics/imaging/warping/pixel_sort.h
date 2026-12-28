@@ -10,6 +10,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/analysis/sorting.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/textures.h"
 #else
 #include "graphics/scheduling/plan.h"
@@ -284,7 +285,7 @@ struct Spans {
                 const float2 way = safe_normalize(seen.offset);
                 return seen.confidence <= 0.0F ? before : metal::dot(way, before) < 0.0F ? -way : way;
             };
-            const float2 way = headed(at + 0.5F * stride * headed(at));
+            const float2 way = midway(at, stride, headed);
             return metal::float2x2(at + stride * way, way);
         };
         metal::array<uint, sort_walk_taps> orders;

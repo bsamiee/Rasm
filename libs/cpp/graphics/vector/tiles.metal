@@ -134,7 +134,7 @@ struct Arrangement {
         const device vector_item& item = drawing.items()[at];
         const vector_stroke stroke = item.stroke != vector_none ? drawing.strokes()[item.stroke] : vector_stroke{};
         const float reach = vector_stroke_reach(stroke);
-        const float grown = stroke.space == vector_width_space_path ? reach : 0.0F;
+        const float grown = stroke.space == vector_width_space_user ? reach : 0.0F;
         const float margin = reach - grown;
         const float4 sides = float4(item.bounds) + float4(-grown, -grown, grown, grown);
         const metal::float3x4 corners(sides.xzxz, sides.yyww, float4(1.0F));
@@ -227,7 +227,7 @@ struct Outline_arc_writer {
     uint capacity;
     uint placed;
 
-    [[gnu::noinline]] auto operator()(const Quadratic_arc traced) const -> void {
+    [[gnu::noinline]] auto operator()(const Quadratic_curve traced) const -> void {
         const float2 start = snap_to_subpixel_grid(traced.start);
         const float2 end = snap_to_subpixel_grid(traced.end);
         const float2 low = metal::min3(start, traced.control, end);
@@ -247,7 +247,7 @@ struct Tile_walk {
     vector_tile_range tiles;
 
     template <typename Cross, typename Turn>
-    auto monotone(const Quadratic_arc arc, const thread Cross& cross, const thread Turn& turn) const -> void {
+    auto monotone(const Quadratic_curve arc, const thread Cross& cross, const thread Turn& turn) const -> void {
         constexpr float side = float(vector_tile_side);
         const int2 low = int2(tiles.first);
         const int2 high = low + int2(tiles.extent);
@@ -290,14 +290,14 @@ struct Tile_walk {
 
     template <typename Cross, typename Turn>
     auto operator()(const vector_arc held, const Cross cross, const Turn turn) const -> void {
-        const Quadratic_arc arc{float2(held.start), float2(held.control), float2(held.end)};
+        const Quadratic_curve arc{float2(held.start), float2(held.control), float2(held.end)};
         const float2 rise = arc.control - arc.start;
         const float2 bend = (arc.end - arc.control) - rise;
         const float2 turns = metal::select(metal::saturate(-rise / bend), float2(0.0F), bend == 0.0F);
         const float3 cuts(metal::min(turns.x, turns.y), metal::max(turns.x, turns.y), 1.0F);
         fold(Steps<3U>(), float3(arc.start, 0.0F), [&](const uint index, const float3 from) {
             const auto piece = [&] {
-                const Quadratic_arc part = arc.between(float2(from.z, cuts[index]));
+                const Quadratic_curve part = arc.between(float2(from.z, cuts[index]));
                 const float2 to = snap_to_subpixel_grid(part.end);
                 monotone({from.xy, metal::clamp(part.control, metal::min(from.xy, to), metal::max(from.xy, to)), to}, cross, turn);
                 return float3(to, cuts[index]);
@@ -453,7 +453,7 @@ struct Clip_cover {
         const auto stroked = [&] {
             const Placed_outline outline = Placed_outline::of(shape);
             const device float* const dashes = rows.drawing.rows<float>(rows.drawing.header().dashes);
-            const bool whole = stroke_pieces(rows.source(shape, item.first_curve),
+            stroke_pieces(rows.source(shape, item.first_curve),
                 rows.drawing.strokes()[item.stroke],
                 dashes,
                 rows.contour_of(curve),
@@ -461,7 +461,6 @@ struct Clip_cover {
                 outline.projection,
                 outline.region,
                 [&](const float2 range, const uint dash) { listed(at, curve, range, dash); });
-            whole ? void() : exceed(totals.most);
         };
         shape.tiles.extent.x > 0U && curve - item.first_curve < item.curve_count ? (item.stroke != vector_none ? stroked() : listed(at, curve, float2(0.0F), 0U)) : void();
     };
@@ -519,7 +518,7 @@ struct Clip_cover {
         const device vector_item& item = rows.drawing.items()[shape.item];
         const bool seen = shape.level == vector_none || (levels[shape.level].flags & vector_level_flags_unseen) == 0;
         const float2 extent(window.extent[0], window.extent[1]);
-        const auto sink = [&](const Quadratic_arc arc, const vector_run run) {
+        const auto sink = [&](const Quadratic_curve arc, const vector_run run) {
             const float2 half_width = metal::abs(float2(run.half_width));
             const float reach = metal::max(half_width.x, half_width.y) + part.reach;
             const bool near = metal::all(metal::min3(arc.start, arc.control, arc.end) - reach <= extent) && metal::all(metal::max3(arc.start, arc.control, arc.end) + reach >= 0.0F);
@@ -536,7 +535,7 @@ struct Clip_cover {
             const Placed_stroke held = Placed_stroke::of(rows.source(shape, item.first_curve), rows.drawing.strokes()[item.stroke], widths, piece, {transform(shape.matrix)}, true);
             Outline_tracer{held.frame.shown(), flatness, sink}.middle(held);
         };
-        seen&& item.stroke != vector_none ? stroked() : void();
+        (seen && item.stroke != vector_none) ? stroked() : void();
     };
     position < metal::min(totals.found.pieces, window.room.pieces) ? traced() : void();
 }
@@ -554,7 +553,7 @@ struct Clip_cover {
         const device vector_placed& shape = placed[arc.placed];
         const vector_tile_range tiles = shape.tiles;
         const uint across = strips_across(tiles);
-        const auto cross = [&](const uint2 tile, const Quadratic_arc, const auto) {
+        const auto cross = [&](const uint2 tile, const Quadratic_curve, const auto) {
             const Strip_place at = strip_at(shape, tile);
             metal::atomic_fetch_or_explicit(&counter(strips[at.strip].crossed), at.bit(), metal::memory_order_relaxed);
         };
@@ -590,7 +589,7 @@ struct Clip_cover {
     const auto traced = [&] {
         const vector_arc arc = arcs[index];
         const vector_tile_range range = placed[arc.placed].tiles;
-        const auto cross = [&](const uint2 tile, const Quadratic_arc, const auto) {
+        const auto cross = [&](const uint2 tile, const Quadratic_curve, const auto) {
             const uint row = shape_tile(placed, strips, arc.placed, tile).row;
             row != vector_none ? void(metal::atomic_fetch_add_explicit(&counter(tiles[row].count), 1U, metal::memory_order_relaxed)) : void();
         };
@@ -690,7 +689,7 @@ struct Clip_cover {
     const uint index = grid_index().x;
     const auto traced = [&] {
         const vector_arc held = arcs[index];
-        const auto cross = [&](const uint2 tile, const Quadratic_arc arc, const auto crossing) {
+        const auto cross = [&](const uint2 tile, const Quadratic_curve arc, const auto crossing) {
             const uint row = shape_tile(placed, strips, held.placed, tile).row;
             const auto stored = [&] {
                 const uint slot = metal::atomic_fetch_sub_explicit(&counter(tiles[row].first), 1U, metal::memory_order_relaxed) - 1U;
@@ -883,9 +882,9 @@ struct Clip_cover {
     const uint index = grid_index().x;
     const auto traced = [&] {
         const vector_arc held = arcs[index];
-        const auto cross = [&](const uint2 tile, const Quadratic_arc arc, const auto) {
+        const auto cross = [&](const uint2 tile, const Quadratic_curve arc, const auto) {
             const Tile_region region{levels, placed, strips, references, {drawing}, {window, tiles, segments, nullptr}, lists[tile_index(window, tile)], tile};
-            const auto kept = [&](const Quadratic_arc run) {
+            const auto kept = [&](const Quadratic_curve run) {
                 const uint slot = increment_count(totals.found.edges, totals.most);
                 slot < window.room.edges ? void(edges[slot] = {packed_float2(run.start), packed_float2(run.control), packed_float2(run.end), packed_float2(0.0F), packed_float2(0.0F), 1.0F}) : void();
             };

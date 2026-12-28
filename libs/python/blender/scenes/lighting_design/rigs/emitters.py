@@ -40,10 +40,7 @@ class Spot(Case, frozen=True, kw_only=True):
 
 
 class Area(Case, frozen=True, kw_only=True):
-    """Flat panel facing the target, `aspect` its width over its height and `spread` the angle Cycles opens its grid to.
-
-    `edge` is the light at its rim over that in the middle, 0.5 for a softbox behind one cloth, and `fade` the light at the upper end of its longer side, or at the lamp's own right, over that at the other. Neither changes its power.
-    """
+    """Flat panel facing the target, `aspect` its width over its height, `spread` the angle Cycles opens its grid to, `edge` the light at its rim over that in the middle, 0.5 behind one cloth, and `fade` that at the upper end of its longer side, or at its own right, over the other end."""
 
     shape: Literal["ELLIPSE", "RECTANGLE"] = "ELLIPSE"
     aspect: Positive = 1.0

@@ -20,8 +20,8 @@
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
-#include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 #include "morphology.hpp"
 
 namespace graphics::imaging {

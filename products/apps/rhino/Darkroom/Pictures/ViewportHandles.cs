@@ -131,7 +131,7 @@ internal static class ViewportHandles {
         PictureKind kind = (view.Proof.Bind(held => editing && held is PicturePreview.Layer { Id: var effect, Mode: LayerProof.Difference } && state.EffectiveStack.Find(effect).IsSome
                 ? Some<PictureKind>(new PictureKind.Film(state.EffectiveStack, effect, Wording.FilmGain(hovered: true), workspace.Theme.Exists(static theme => !theme.Dark))) : None)
             || preview).IfNone(shown);
-        Widget place = editing && view.Loupe && view.Tool.ForAll(tool => tool is PictureTool.Compare or PictureTool.Layers or PictureTool.Changes || (tool is PictureTool.Stops && view.Scope.Signal.IsNone))
+        Widget place = editing && view.Loupe && view.Tool.ForAll(tool => tool is PictureTool.Compare or PictureTool.Layers or PictureTool.Changes || (tool is PictureTool.Stops && view.Scope.Plane.IsNone))
             ? Placed(workspace, frame) : Widget.Empty;
         PictureProjection projection = session.Stage.Active.Filter(_ => view.CornerHeld).Bind(static region =>
                 region.Key is Key.Ordinal seat ? Some<PictureProjection>(new PictureProjection.Screen(seat.Index)) : None)
@@ -191,10 +191,10 @@ internal static class ViewportHandles {
         Workspace state = workspace.Value;
         Rectangle3d sheet = frame.Camera.Sheet;
         WidgetStyle style = new() { Stroke = Some(s_white), Reveal = WidgetReveal.Always, OccludedOpacity = 1d };
-        return state.View.Scope.Signal.IsNone ? Widget.Empty
+        return state.View.Scope.Plane.IsNone ? Widget.Empty
             : (from levels in state.Picture.Levels
-               from held in state.View.Held<PictureTool.Stops>().Bind(static stops => stops.Cell).Filter(cell => state.View.Scope.Signal == Some(cell.Signal))
-               from cell in ToneScope.WaveformAt(levels, held.Signal, cells => held.FromPicture ? cells.At(state.View.Spot, held.Signal.Key) : held.Index)
+               from held in state.View.Held<PictureTool.Stops>().Bind(static stops => stops.Cell).Filter(cell => state.View.Scope == cell.Scope)
+               from cell in ToneScope.WaveformAt(levels, held.Scope, (cells, plane) => held.FromPicture ? cells.At(state.View.Spot, plane) : held.Index)
                select new Widget(Seq(cell.Left, cell.Right).Distinct().Map(edge =>
                        new WidgetPart(new Primitive.Path(sheet.PointAt((float)edge, 0d), sheet.PointAt((float)edge, 1d))) { Role = WidgetRole.Guide, Style = style })
                    + cell.Footprints.Map(area => new WidgetPart(sheet.Cropped(area).Outline()) {
@@ -205,9 +205,8 @@ internal static class ViewportHandles {
                     static (held, at) => held with {
                         View = held.View with {
                             Spot = at,
-                            Tool = Some<PictureTool>(new PictureTool.Stops(from signal in held.View.Scope.Signal
-                                                                           from levels in held.Picture.Levels
-                                                                           from cell in ToneScope.WaveformAt(levels, signal, cells => cells.At(at, signal.Key))
+                            Tool = Some<PictureTool>(new PictureTool.Stops(from levels in held.Picture.Levels
+                                                                           from cell in ToneScope.WaveformAt(levels, held.View.Scope, (cells, plane) => cells.At(at, plane))
                                                                            select cell with { FromPicture = true })),
                         },
                     });

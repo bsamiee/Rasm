@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/materials/cement/formwork.h"
 #include "graphics/materials/structure/lanes.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/weathering/growth.h"
@@ -19,4 +20,5 @@
     APPLY(material_patches) \
     APPLY(material_vine_reading) \
     APPLY(material_wheel_paths) \
+    APPLY(material_lift_joints) \
     APPLY(material_setting)

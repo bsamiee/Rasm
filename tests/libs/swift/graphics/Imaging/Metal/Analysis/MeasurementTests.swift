@@ -21,7 +21,7 @@ internal import Testing
         var drawing = imaging_scope_drawing()
         drawing.scope = .histogram(of: pixels, bins: 1, perStop: 1)
         let counts = try device.buffer(copying: SIMD4<UInt32>.zero)
-        let measurement = PictureMeasurement(rows: [pixels], scope: .init(drawing: drawing))
+        let measurement = PictureMeasurement(rows: [pixels], scopes: [.init(drawing: drawing)])
         _ = try await Renderer.shared(for: device).run([.plan(measurement.plan(of: image, writing: [.tallies: .buffer(counts)]))])
         expectNoDifference(unsafe counts.contents().load(as: SIMD4<UInt32>.self), SIMD4(repeating: UInt32(side * side)))
     }

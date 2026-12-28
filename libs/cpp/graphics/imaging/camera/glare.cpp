@@ -14,6 +14,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/primitives.h"
 
 namespace graphics::imaging {
 
@@ -38,8 +39,8 @@ using scheduling::within_limits;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Gathering {
-    imaging_glare glare;
     scheduling_resource output;
+    imaging_glare glare;
     Resource far;
     metal_grid_origin origin;
     metal_grid_origin whole;
@@ -69,12 +70,8 @@ auto spread_by(const imaging_glare_scene& scene, float side) -> imaging_glare {
     auto glare = scene.glare;
     const auto extinction = glare.air.extinction;
     glare.air.extinction = {scene.strength * extinction.x, scene.strength * extinction.y, scene.strength * extinction.z};
-    glare.spread = std::ranges::fold_left(causes_of(scene), imaging_glare_spread{}, [&](imaging_glare_spread held, const imaging_glare_cause& cause) {
-        const auto own = caused(scene, cause, side);
-        std::ranges::copy(lobes(own), std::span{held.lobes}.subspan(held.count).begin());
-        held.count += own.count;
-        return held;
-    });
+    glare.spread = std::ranges::fold_left(
+        causes_of(scene), imaging_glare_spread{}, [&](const imaging_glare_spread& held, const imaging_glare_cause& cause) { return imaging_glare_with(held, caused(scene, cause, side)); });
     return glare;
 }
 
@@ -157,8 +154,8 @@ auto planned(const imaging_glare_scene& scene, const scheduling_request& request
         const auto last = halvings(glare, plane(scheduling_format_any, whole.x, whole.y));
         const auto reached = scene.halvings + std::uint32_t{imaging_glare_far_overlap};
         const Gathering way{
-            .glare = glare,
             .output = as_role(afar ? imaging_glare_role_far : imaging_glare_role_spread, light),
+            .glare = glare,
             .far = !afar && last > reached ? plan.supplied(imaging_glare_role_far, plane(scheduling_format_any, 0U, 0U)) : Resource::none,
             .origin = scene.origin,
             .whole = whole,

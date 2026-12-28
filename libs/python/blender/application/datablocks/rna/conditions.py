@@ -109,7 +109,7 @@ class Not(Condition, frozen=True, kw_only=True):
         return self.condition.opposed
 
 
-class Count(Condition, frozen=True, kw_only=True):
+class Contains(Condition, frozen=True, kw_only=True):
     """Collection with bounded count of `where` matches."""
 
     collection: Descriptor
@@ -193,4 +193,4 @@ ACTIVE_OBJECT: Final = Present(descriptor=Descriptor.of(bpy.types.ViewLayer, "ob
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ACTIVE_OBJECT", "AddonEnabled", "Condition", "Count", "Equals", "JobRunning", "Present"]
+__all__ = ["ACTIVE_OBJECT", "AddonEnabled", "Condition", "Contains", "Equals", "JobRunning", "Present"]

@@ -202,7 +202,8 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
         """Begins a picture by its columns and rows from what is stated of it, then from its view. A number or a time makes it one of a clip."""
         held = stated.over(Conditions(form=stated.shot.form, elevation=stated.shot.elevation, slowdown=1.0))
         cadence, moving = held.rate or 1.0, (held.index, held.time) != (None, None)
-        usual = {"side": side, "place": place, "columns": size[0], "rows": size[1], "unknown": held.lacking, "time": (held.index or 0) / cadence}
+        moment = {"index": round((held.time or 0.0) * cadence), "time": (held.index or 0) / cadence}
+        usual = {"side": side, "place": place, "columns": size[0], "rows": size[1], "unknown": held.lacking, **moment}
         known = {name: value for name in cls.__struct_fields__ if (value := getattr(held, name, None)) is not None}
         settled = {"rate": cadence * moving, "width": held.across(size[0]) or 1.0, "estimated": held.estimated - held.lacking}
         begun = msgspec.convert({**usual, **known, **settled}, cls)
@@ -224,7 +225,7 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
     @property
     def plain(self) -> bool:
         """Whether it is a whole still of the thing itself."""
-        return not (self.crop or self.moving or self.channel)
+        return self.channel is None and not (self.crop or self.moving)
 
     @property
     def identity(self) -> tuple[object, ...]:
@@ -261,7 +262,7 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
     def description(self) -> str:
         """What is known of it, without who made it or the name of a photographed sky, which can be that of a person's file."""
         light = self.light if self.light in {"", *Light} else "photographed sky"
-        named = (self.view, None), (light, Factor.LIGHT), (self.form, Factor.FORM), (self.channel, None), (self.setting, None)
+        named = (self.view or "", None), (light, Factor.LIGHT), (self.form, Factor.FORM), (self.channel or "", None), (self.setting, None)
         still = (f"{self.width:.3g} m across", Factor.WIDTH), (f"{self.elevation:.3g}° elevation", Factor.ELEVATION), (f"{self.thickness or 0.0:.3g} m thick", Factor.THICKNESS)
         slowed = "" if self.slowdown == 1.0 else f"{self.slowdown:.3g} times slower than life"
         clip = ((f"{self.time:g} s", Factor.CADENCE), (f"{self.rate:g} fps", Factor.CADENCE), (slowed, Factor.SPEED), (f"frame {self.index}", None)) if self.moving else ()
@@ -277,7 +278,7 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
         flat = shot.square and self.elevation >= 75.0 and self.form is Form.PANEL and not self.moving and Factor.WIDTH not in self.unknown
         near = (view.attributes for view in View if view.shot.square and not view.shot.rate and finest / SPAN <= view.shot.across <= SPAN * self.width)
         shown = frozenset(own if shot.whole else ()).union(*near) if flat else own
-        lost = (Attribute.MOTION, shot.rate and not self.moving), (Attribute.COLOR, self.gray)
+        lost = (Attribute.MOTION, shot.rate > 0.0 and not self.moving), (Attribute.COLOR, self.gray is not None)
         return shown.difference(attribute for attribute, gone in lost if gone)
 
     def doubts(self, medium: Medium, beside: "Frame", /) -> Iterator[tuple[str, tuple[Attribute, ...]]]:
@@ -322,7 +323,8 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
         across, down = (0.5 * length for length in self.extent)
         match self.form, self.distance:
             case Form.OBJECT, _:
-                return (2.0 * max(across, down),) * 4
+                every = 2.0 * max(across, down)
+                return every, every, every, every
             case _, float(distance) if self.slanted:
                 turn = math.radians(self.elevation)
                 height, back = distance * math.sin(turn), distance * math.cos(turn)
@@ -441,7 +443,7 @@ def requested(side: Side, views: Iterable[View], lights: tuple[Conditions, ...] 
     """
     for view in views:
         shot = view.shot
-        count, size = max(1, round(shot.seconds * shot.rate)), (pixels, pixels) if pixels and shot.pixels == (STILL, STILL) else shot.pixels
+        count, size = max(1, round(shot.seconds * shot.rate)), (pixels, pixels) if pixels is not None and shot.pixels == (STILL, STILL) else shot.pixels
         for stated, place in product(taken_in(view, lights, opaque=thickness is None), range(shot.places)):
             held = Conditions(width=shot.across or None, rate=shot.rate or None, thickness=thickness if stated.light == Light.TRANSMITTED else None)
             first = Frame.of(side, stated.over(held), size, place=place).under(stated.lighting)

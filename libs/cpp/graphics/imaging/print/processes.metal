@@ -231,12 +231,12 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
                 System{metal::float3x3(economy), float4(0.0F, 0.0F, 0.0F, hardness), goal - rgb_to_oklab(seen), limit - total},
                 [&](const uint index, const System held) {
                     const float4 change = leading(index) && open(index) ? changes[index] : float4(0.0F);
-                    const float moved = levels[index] - start(index);
+                    const float strayed = levels[index] - start(index);
                     return System{
                         held.normal + metal::float3x3(change.xyz * change.x, change.xyz * change.y, change.xyz * change.z),
                         held.edge + change * change.w,
-                        held.residual + change.xyz * moved,
-                        held.short_ink + change.w * moved
+                        held.residual + change.xyz * strayed,
+                        held.short_ink + change.w * strayed
                     };
                 });
             const float4 correction = constrained(system.normal, full ? system.edge : float4(0.0F), system.residual, system.short_ink);

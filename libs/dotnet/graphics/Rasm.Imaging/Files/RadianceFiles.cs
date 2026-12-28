@@ -70,7 +70,7 @@ internal static class RadianceFiles {
            let lines = new Scanlines(stream, header)
            select OpenedImage.Of(header.Metadata, reading => IO.lift(Pixels(lines, header, path, reading)));
 
-    private static Fin<PixelStream> Pixels(Scanlines lines, Header header, string path, ImageReading reading)
+    private static Fin<PixelReader> Pixels(Scanlines lines, Header header, string path, ImageReading reading)
         => from stated in header.Content
            from gain in header.Gain
            from space in header.Find(Format).IfNone(Rgbe) switch {
@@ -82,7 +82,7 @@ internal static class RadianceFiles {
                ? PixelExtent.Validated(header.Lines.Count, header.Samples.Count) : PixelExtent.Validated(header.Samples.Count, header.Lines.Count)
            let light = space * Matrix4x4.CreateScale(gain)
            let content = reading.Values ? new PixelContent.Values() : stated
-           select PixelStream.Decoded(extent, content, path, reading.Partial, (region, canvas, token) => lines.Fill(region, light, canvas, token).AsEnumerable());
+           select PixelReader.Decoded(extent, content, path, reading.Partial, (region, canvas, token) => lines.Fill(region, light, canvas, token).AsEnumerable());
 
     private static Fin<Header> Opened(Stream stream, string path) {
         Seq<string> lines = toSeq(Enumerable.InfiniteSequence(0, 1).Select(_ => Line()).TakeWhile(static line => line.Length > 0)).Strict();

@@ -7,9 +7,11 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <format>
 #include <span>
 #include <string>
 
+#include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/queue.hpp"
 #include "layouts/current/digest.h"
@@ -49,9 +51,11 @@ TEST_CASE("a shader library built from headers with a moved field is refused and
         const auto host = GENERATE(0UZ, 1UZ);
         const auto shaders = GENERATE(0UZ, 1UZ);
         CAPTURE(host, shaders);
-        const std::string path = [NSString stringWithFormat:@"%@-%s.metallib", NSBundle.mainBundle.executablePath, builds[shaders].layout].fileSystemRepresentation;
+        const auto path = std::format("{}-{}.metallib", text(NSBundle.mainBundle.executablePath), builds[shaders].layout);
         const scheduling_shaders built{.path = path.c_str(), .bytes = nullptr, .size = 0U};
-        const auto opened = Queue::open([MTLCreateSystemDefaultDevice() newMTL4CommandQueue], { .shaders = std::span{&built, 1UZ}, .layout = builds[host].digest });
+        const auto commands = required([MTLCreateSystemDefaultDevice() newMTL4CommandQueue], "Metal command queue");
+        REQUIRE(commands.has_value());
+        const auto opened = Queue::open(*commands, {.shaders = std::span{&built, 1UZ}, .layout = builds[host].digest});
         CHECK(opened.has_value() == (host == shaders));
         CHECK((opened ? Cause::unsupported : opened.error().cause) == Cause::unsupported);
     }

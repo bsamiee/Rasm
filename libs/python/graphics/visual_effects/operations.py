@@ -1,16 +1,17 @@
-"""Operations of the native library by name, their pictures and the results that feed the next."""
+"""Operations of native libraries by name, their pictures and the results that feed the next."""
 
 from collections.abc import Iterable, Iterator, Mapping
 import ctypes
 from functools import cached_property
 from itertools import chain
-from typing import Final
+from typing import Final, Self
 
 from expression import Error, Ok
 import msgspec
 
 from rasm.bindings.library import Handle
-from rasm.bindings.metal import Texture, Volume
+from rasm.bindings.listing import Field
+from rasm.bindings.metal import Buffer, Texture, Volume
 from rasm.bindings.values import Records
 from rasm.records.faults import combined, Fault, keyed, named, Outcome, Reason
 
@@ -19,6 +20,8 @@ from rasm.records.faults import combined, Fault, keyed, named, Outcome, Reason
 _PLAN: Final = "_plan"
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+type Input = Texture | Buffer | Result
 
 
 class Stream(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -31,7 +34,7 @@ class Stream(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 class Operation(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """One operation of the native library, stated before it runs.
+    """One operation of a native library, stated before it runs.
 
     - `name`: Operation as `effect_volume`, whose planner is `effect_volume_plan`
     - `record`: Settings by the members of the planner's record. A `Volume` stands where the record takes one, and brings its texture along
@@ -46,7 +49,7 @@ class Operation(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     name: str
     record: Mapping[str, object]
     size: tuple[int, int]
-    inputs: Mapping[str, "Texture | Result | tuple[Texture | Result, ...]"] = msgspec.field(default_factory=dict)
+    inputs: "Mapping[str, Input | tuple[Input, ...]]" = msgspec.field(default_factory=dict)
     targets: Mapping[str, Texture] = msgspec.field(default_factory=dict)
     outputs: tuple[str, ...] = ("picture",)
     format: str = "rgba16_float"
@@ -63,7 +66,7 @@ class Operation(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 class Result(msgspec.Struct, frozen=True, kw_only=True):
-    """A picture one operation makes for another."""
+    """What one operation makes for another, a picture or a buffer."""
 
     operation: Operation
     role: str
@@ -73,27 +76,45 @@ class Planned(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """An operation as the library takes it: its record, and each input and role by the number the library gives it."""
 
     record: ctypes.Structure
-    inputs: Mapping[int, Texture | Result]
+    inputs: Mapping[int, Input]
     targets: Mapping[int, Texture]
     outputs: Mapping[str, int]
 
 
 class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
-    """Operations of the native library by name, read from its listing on any machine."""
+    """Operations of the native library by name, read from its listing on any machine, with those of `others` it draws for."""
 
     records: Records
+    others: tuple[Records, ...] = ()
+
+    @cached_property
+    def _planned(self) -> Mapping[str, Records]:
+        """Operations by name, each with the records of the library that plans it."""
+        return {name.removesuffix(_PLAN): records for records in (self.records, *self.others) for name in records.listing.interface.functions if name.endswith(_PLAN)}
 
     @cached_property
     def operations(self) -> Mapping[str, str]:
         """Operations by name, each with the native record its settings fill."""
-        functions = self.records.listing.interface.functions
-        return {name.removesuffix(_PLAN): signature.parameters[0].type for name, signature in functions.items() if name.endswith(_PLAN)}
+        return {name: records.listing.interface.functions[f"{name}{_PLAN}"].parameters[0].type for name, records in self._planned.items()}
+
+    def joined(self, *others: Records) -> Self:
+        """Returns the catalog with the operations of other libraries."""
+        return msgspec.structs.replace(self, others=tuple(dict.fromkeys((*self.others, *others))))
 
     def roles(self, name: str, /) -> Mapping[str, int]:
         """Roles of an operation, each with the number of its resource."""
-        interface = self.records.listing.interface
+        interface = self._planned.get(name, self.records).listing.interface
         planner = interface.functions.get(f"{name}{_PLAN}")
         return interface.cases[planner.roles] if planner is not None and planner.roles is not None else {}
+
+    def members(self, name: str, /) -> Mapping[str, Field]:
+        """Members of the record an operation is stated by."""
+        records = self._planned.get(name)
+        return {} if records is None else records.listing.interface.records[self.operations[name]].members
+
+    def record(self, name: str, values: Mapping[str, object], place: str = "", /) -> Outcome[ctypes.Structure]:
+        """Builds the record an operation is stated by, as `Records.record` does."""
+        return named(place or "library", name, self._planned).bind(lambda records: records.record(self.operations[name], values, place))
 
     def planned(self, operation: Operation, place: str = "", /) -> Outcome[Planned]:
         """Checks an operation and builds what the library takes, drawing nothing.
@@ -121,21 +142,21 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
             placed = ((first + index, volume.texture) for index, volume in enumerate(volumes))
             return Planned(record=record, inputs=dict(chain(supplied, placed)), targets={number: operation.targets[role] for role, number in targets.items()}, outputs=outputs)
 
-        def stated(kind: str, /) -> Outcome[Planned]:
+        def stated(records: Records, /) -> Outcome[Planned]:
             given = len(_listed(operation.inputs.get("grid", ())))
             grid = named(at, "grid", roles).map(lambda number: number + given) if volumes else Ok(0)
             slots = {volume: volume.numbered(index) for index, volume in enumerate(volumes, given + 1)}
-            record = self.records.record(kind, _replaced(operation.record, slots), place)
+            record = records.record(self.operations[operation.name], _replaced(operation.record, slots), place)
             return combined(numbered(operation.inputs), numbered(operation.targets), keyed((role, returned(role)) for role in operation.outputs), grid, record).map(built)
 
-        return named(place or "library", operation.name, self.operations).bind(stated)
+        return named(place or "library", operation.name, self._planned).bind(stated)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _listed(value: "Texture | Result | tuple[Texture | Result, ...]", /) -> "tuple[Texture | Result, ...]":
-    return (value,) if isinstance(value, Texture | Result) else value
+def _listed(value: Input | tuple[Input, ...], /) -> tuple[Input, ...]:
+    return (value,) if isinstance(value, Texture | Buffer | Result) else value
 
 
 def _volumes(value: object, /) -> Iterator[Volume]:
@@ -170,4 +191,4 @@ def _replaced(value: Mapping[str, object], slots: Mapping[Volume, Volume], /) ->
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Catalog", "Operation", "Result", "Stream"]
+__all__ = ["Catalog", "Input", "Operation", "Result", "Stream"]

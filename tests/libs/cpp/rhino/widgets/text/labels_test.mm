@@ -71,9 +71,9 @@ TEST_CASE("Words stand on a tilted plate drawn before them, and give way to one 
         .box = ON_BoundingBox{ON_3dPoint{middle - 50.0, middle - 50.0, 0.0}, ON_3dPoint{middle + 50.0, middle + 50.0, 0.0}},
         .corners = {},
         .list = {},
+        .part = plate,
         .plane = ON_Plane{ON_3dPoint::Origin, ON_3dVector{1.0, 0.0, -1.0}, ON_3dVector::YAxis},
-        .farthest = top.eye + 50.0,
-        .part = plate
+        .farthest = top.eye + 50.0
     }};
     resolve_candidates(board, {}, panels, view);
     CHECK(words.verdict == expected);

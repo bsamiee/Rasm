@@ -3,9 +3,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Printing;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.Traversals;
-using Rhino;
 using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Capture;
@@ -14,12 +12,12 @@ namespace Rasm.RhinoCommon.Capture;
 
 [SupportedOSPlatform("windows")]
 internal static class GdiPrinting {
-    private const float PerInch = 72f;
+    private const float PerInch = (float)PagePrint.PointsPerInch;
 
-    internal static IO<Unit> Print(RhinoDoc doc, Seq<PdfSource.Blank> pages, string printer, int copies)
-        => from worded in pages.MapM(page => page.Marks.MapM(mark => mark is PageMark.Text text
-               ? FieldText.Format(doc, text.Content).Map(words => (Mark: mark, Words: words)) : IO.pure((Mark: mark, Words: ""))).Map(marks => (page.Print, Marks: marks)))
-           from printed in Printers.Collated(worded, copies, (page, each) => Job(page.Print, page.Marks, printer, each).Bracket())
+    internal static IO<Unit> Print(Seq<PrintedPage> pages, string printer, int copies)
+        => from worded in pages.MapM(static page => page.Capture.Marks.Bind(marks => marks.MapM(mark => mark is PageMark.Text text
+               ? page.Format(text.Content).Map(words => (Mark: mark, Words: words)) : IO.pure((Mark: mark, Words: "")))).Map(marks => (page.Print, Marks: marks)))
+           from printed in Printer.Collated(worded, copies, (page, each) => Job(page.Print, page.Marks, printer, each).Bracket())
            select printed;
 
     private static IO<Unit> Job(PagePrint print, Seq<(PageMark Mark, string Words)> marks, string printer, int copies)
@@ -82,14 +80,11 @@ internal static class GdiPrinting {
             PageMark.Image image => Turned(Placed((image.Corner.X, image.Corner.Y + image.Extent.Height)), image.Rotation, () => ink.DrawImage(image.Bitmap, new RectangleF(0f, 0f, Across(image.Extent.Width), Up(image.Extent.Height)))),
         };
 
-        PointF Placed((UnitsNet.Length X, UnitsNet.Length Y) at) {
-            (UnitsNet.Length x, UnitsNet.Length y) = print.Inked(at);
-            return new((float)x.Inches.ToDouble() * PerInch, (float)(print.Paper.Height - y).Inches.ToDouble() * PerInch);
-        }
+        PointF Placed((UnitsNet.Length X, UnitsNet.Length Y) at) => print.At(at, PerInch);
 
-        float Across(UnitsNet.Length length) => (float)(length.Inches.ToDouble() * print.Reduction.Across) * PerInch;
+        float Across(UnitsNet.Length length) => print.Across(length, PerInch);
 
-        float Up(UnitsNet.Length length) => (float)(length.Inches.ToDouble() * print.Reduction.Up) * PerInch;
+        float Up(UnitsNet.Length length) => print.Up(length, PerInch);
 
         Unit Turned(PointF at, double rotation, Action draw) {
             GraphicsState held = ink.Save();

@@ -135,7 +135,7 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
         return self.frames(numbers, lambda _, codes: Ok(codes[::step, ::step].mean(-1))).map(magnified).map(paced)
 
 
-class Part(msgspec.Struct, frozen=True, kw_only=True):
+class Crop(msgspec.Struct, frozen=True, kw_only=True):
     """What to show of a still, or of the numbered `picture` of a clip: a `region` by its left, top, width and height in upright pixels, the columns and rows it is averaged down to, and the light it is shown with for each of its own.
 
     `gray` shows its luminance alone, in the linear Rec.709 a gray of luminance 1 has, as `gray_tint` reads it from a picture without color.
@@ -212,7 +212,7 @@ def write_clips(
 # --- [READING]
 
 
-def read_parts[T](parts: Iterable[Part], use: Callable[[int, NDArray[numpy.uint8]], Outcome[T]], /, *, clip: Callable[[pathlib.Path], Outcome[Clip]] = Clip.read) -> Outcome[tuple[T, ...]]:
+def read_crops[T](parts: Iterable[Crop], use: Callable[[int, NDArray[numpy.uint8]], Outcome[T]], /, *, clip: Callable[[pathlib.Path], Outcome[Clip]] = Clip.read) -> Outcome[tuple[T, ...]]:
     """Hands over parts of stills and clips with their numbers, as eight-bit RGB codes for an sRGB display, holding one picture at a time and decoding each clip once.
 
     Args:
@@ -224,13 +224,13 @@ def read_parts[T](parts: Iterable[Part], use: Callable[[int, NDArray[numpy.uint8
         What came of each part in the order they were given, or the first fault.
     """
 
-    def still(path: pathlib.Path, at: int, part: Part, /) -> Outcome[tuple[int, T]]:
+    def still(path: pathlib.Path, at: int, part: Crop, /) -> Outcome[tuple[int, T]]:
         left, top, width, height = part.region
         x, y = math.floor(left), math.floor(top)
         window = x, y, math.ceil(left + width - 1e-6) - x, math.ceil(top + height - 1e-6) - y
         return read_display(path, window=window).bind(lambda codes: part.cut(codes, (x, y))).bind(partial(use, at)).map(lambda made: (at, made))
 
-    def seen(path: pathlib.Path, group: tuple[tuple[int, Part], ...], /) -> Outcome[tuple[tuple[int, T], ...]]:
+    def seen(path: pathlib.Path, group: tuple[tuple[int, Crop], ...], /) -> Outcome[tuple[tuple[int, T], ...]]:
         if path.suffix.lower() not in Clip.suffixes:
             return completed(still(path, at, part) for at, part in group)
         numbered = grouped((part.picture, (at, part)) for at, part in group)
@@ -308,4 +308,4 @@ def _displayed(frame: av.VideoFrame, pixel_shape: float, /) -> NDArray[numpy.uin
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Clip", "Part", "read_parts", "write_clips"]
+__all__ = ["Clip", "Crop", "read_crops", "write_clips"]

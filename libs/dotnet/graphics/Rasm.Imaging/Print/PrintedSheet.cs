@@ -214,7 +214,7 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
                })
                from extent in PixelExtent.Validated(int.CreateSaturating(dots.columns), int.CreateSaturating(dots.rows))
                from fits in Fault.Unless((extent.Width + 7L) / 8L <= renderer.Largest.Width && names.Count <= renderer.Largest.Height, ImagingReason.Oversize, extent)
-               select PixelStream.Together(extent, new Rectangle(Point.Empty, new Size(extent.Width, extent.Height)), names.Map(static _ => s_values), region => Dots(region, extent, stated, renderer, labels))
+               select PixelReader.Together(extent, new Rectangle(Point.Empty, new Size(extent.Width, extent.Height)), names.Map(static _ => s_values), region => Dots(region, extent, stated, renderer, labels))
                    .Zip(names, static (coverage, name) => new InkPlate(name, coverage)).Strict();
     }
 

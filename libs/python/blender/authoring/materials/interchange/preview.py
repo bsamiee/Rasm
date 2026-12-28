@@ -31,7 +31,7 @@ from rasm.records.iterables import grouped
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import data_library
 from rasm.textures.materialx.evaluation import graph_samples, SampledImage, Samples
-from rasm.textures.materialx.networks import Network, unwrap
+from rasm.textures.materialx.networks import graph_value, Network
 from rasm.textures.materialx.surfaces import OPENPBR
 
 sdf, sdr, shade, usd = map(import_module, ("pxr.Sdf", "pxr.Sdr", "pxr.UsdShade", "pxr.Usd"))
@@ -211,15 +211,15 @@ def pictures_of(layer: object, config: PyOpenColorIO.Config, /) -> Pictures:
 
     @cache
     def header(path: str, /) -> OpenImageIO.ImageSpec:
-        return unwrap(path, opened(Path(path), lambda source: Ok(source.spec().copy()), straight=True))
+        return graph_value(path, opened(Path(path), lambda source: Ok(source.spec().copy()), straight=True))
 
     @cache
     def pixels(path: str, space: str, /) -> NDArray[numpy.float32]:
-        image = unwrap(path, read_file(Path(path), config, colorspace=space or None, straight=True, subimage=None))
-        planes, data, held = unwrap(path, image.display_pixels()), space == PyOpenColorIO.ROLE_DATA, header(path)
+        image = graph_value(path, read_file(Path(path), config, colorspace=space or None, straight=True, subimage=None))
+        planes, data, held = graph_value(path, image.display_pixels()), space == PyOpenColorIO.ROLE_DATA, header(path)
         order = _channels(held.nchannels, held.alpha_channel, color=not data)
         values = numpy.concatenate((planes, numpy.zeros_like(planes[..., :1]), numpy.ones_like(planes[..., :1])), axis=-1)[..., order]
-        return values if data else applied(unwrap(path, space_processor(config, image.colorspace, REC709_SCENE)), values, straight=True, alpha_channel=3)
+        return values if data else applied(graph_value(path, space_processor(config, image.colorspace, REC709_SCENE)), values, straight=True, alpha_channel=3)
 
     return Pictures(tiles, header, pixels)
 
@@ -386,7 +386,7 @@ class Reduction(Struct, eq=False):
                 whole[name] = bool(whole[name] and numpy.isfinite(pixels).all())
                 if whole[name]:
                     path = folder / assets[name].replace("<UDIM>", tile)
-                    unwrap(path, ImageFile(pixels=pixels, colorspace=_encoding(name)).written(path, Storage(compression=Deflate()), {}, config, straight=True))
+                    graph_value(path, ImageFile(pixels=pixels, colorspace=_encoding(name)).written(path, Storage(compression=Deflate()), {}, config, straight=True))
         return {
             name: Sample(f"./{assets[name]}", frame, _encoding(name), wrap, (0.0, 0.0, 0.0, 1.0), tuple(range(width)), (1.0,) * width, tuple(bias[name].tolist()))
             for name, width in widths.items()

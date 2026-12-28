@@ -5,12 +5,13 @@ import ctypes
 from functools import cached_property
 from itertools import chain, starmap
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, Self
 
 from expression import Error, Ok
+import msgspec
 
-from rasm.bindings.library import NativeLibrary, Progress
-from rasm.bindings.metal import Queue, Texture
+from rasm.bindings.library import Handle, NativeLibrary, Progress
+from rasm.bindings.metal import Buffer, Queue, Texture
 from rasm.records.faults import accumulated, Fault, keyed, named, Outcome, present, Reason
 from rasm.visual_effects.operations import Catalog, Operation, Planned, Result, Stream
 
@@ -18,14 +19,30 @@ from rasm.visual_effects.operations import Catalog, Operation, Planned, Result, 
 
 
 class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, dict=True):
-    """An opened library of visual effects. Any thread draws with it, one at a time with the same stream."""
+    """An opened library of visual effects. Any thread draws with it, one at a time with the same stream.
+
+    `others` are the libraries it draws for as well, and `shaders` holds those of each of their operations.
+    """
 
     shipped: ClassVar[Path] = Path(__file__).with_name("rasm-graphics")
+
+    others: tuple[NativeLibrary[Queue], ...] = ()
+    shaders: Mapping[str, Handle] = {}
 
     @cached_property
     def catalog(self) -> Catalog:
         """Operations it draws. `Records.read(EffectLibrary.shipped).map(Catalog)` gives them on a machine that can draw none."""
-        return Catalog(self.records)
+        return Catalog(self.records).joined(*(library.records for library in self.others))
+
+    def joined(self, library: NativeLibrary[Queue], /) -> Outcome[Self]:
+        """Returns the library drawing the operations of another on its queue as well, as those of a `SolverLibrary` that make sprites of its particles."""
+        source, planned = library.files[-1], Catalog(library.records).operations
+
+        def drawing(shaders: Handle, /) -> Self:
+            functions = {**library.functions, **self.functions}
+            return msgspec.structs.replace(self, others=(*self.others, library), functions=functions, shaders={**self.shaders, **dict.fromkeys(planned, shaders)})
+
+        return self.create("graphics_shaders_create", source.name, self.handle, source={"path": bytes(source)}).map(drawing)
 
     def draw(self, *operations: Operation, pace: Mapping[str, float] | None = None, progress: Progress | None = None) -> Outcome[tuple[Mapping[str, Texture], ...]]:
         """Draws operations in order, with every operation whose results they read before them, and returns once the GPU has finished.
@@ -81,6 +98,8 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
             match planned.inputs.get(role):
                 case Texture() as texture:
                     return {"object": texture, "version": texture.version}
+                case Buffer() as rows:
+                    return {"object": rows}
                 case Result() as source if (number := passed.get(source)) is not None:
                     return {"passed": number, "format": source.operation.format}
                 case Result() as source:
@@ -95,6 +114,7 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
         values = {
             "planner": self.functions[f"{operation.name}_plan"],
             "record": planned.record,
+            "shaders": self.shaders.get(operation.name),
             "request": {"width": columns, "height": rows, "held": _bits(planned.inputs), "wanted": _bits(wanted)},
             "resources": tuple(map(resource, range(max(chain(planned.inputs, wanted), default=-1) + 1))),
             "stream": operation.stream,

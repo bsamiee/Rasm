@@ -177,7 +177,13 @@ TEST_CASE("The highlight on foil lies under its lamp and falls with the square o
     foil.conductor = {0.9F, 0.9F, 0.9F, 1};
     foil.roughness = 0.6F;
     const auto lit_from = [&](float height) {
-        const metal_light lamp{.shape = metal_light_shape_sphere, .center = {across, -down, height}, .across = {2, 0, 0}, .up = {0, 2, 0}, .radiance = {100, 100, 100}};
+        const metal_light lamp{
+            .shape = metal_light_shape_sphere,
+            .center = {.x = across, .y = -down, .z = height},
+            .across = {.x = 2, .y = 0, .z = 0},
+            .up = {.x = 0, .y = 2, .z = 0},
+            .radiance = {.x = 100, .y = 100, .z = 100}
+        };
         auto drawing = body_of(foil);
         drawing.layer.lamps = &lamp;
         drawing.layer.body.light.lamps = 1;
@@ -187,8 +193,9 @@ TEST_CASE("The highlight on foil lies under its lamp and falls with the square o
     const auto near = lit_from(24);
     const auto brightest = std::ranges::max_element(near, {}, red);
     const auto place = static_cast<std::uint32_t>(brightest - near.begin());
+    const auto row = place / side;
     CHECK_THAT(place % side + 0.5, WithinAbs(double{across}, 1.5));
-    CHECK_THAT(place / side + 0.5, WithinAbs(double{down}, 1.5));
+    CHECK_THAT(row + 0.5, WithinAbs(double{down}, 1.5));
     CHECK_THAT(std::ranges::max(lit_from(48) | std::views::transform(red)), WithinRel(0.25 * red(*brightest), 0.1));
 }
 

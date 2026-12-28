@@ -274,7 +274,7 @@ internal sealed record LaidSurface(Seq<LaidFace> Faces, Seq<LaidMesh> Meshes, in
     }
 
     internal static string Told(int left, string reason)
-        => left is 0 ? "" : Messages.Of(typeof(LaidSurface).Assembly).Write(LocalText.Culture, " {count, plural, one {One face is} other {# faces are}} left out, as {reason}.", ("count", left), ("reason", reason));
+        => left is 0 ? "" : LocalText.Write(" {count, plural, one {One face is} other {{count, number} faces are}} left out, as {reason}.", ("count", left), ("reason", reason));
 
     internal static LayoutRequest Request(MaterialFinish finish, Option<MaterialOverrides> own, params Seq<ArcPolygon> outlines) {
         LayoutWall wall = new() { Outlines = outlines };

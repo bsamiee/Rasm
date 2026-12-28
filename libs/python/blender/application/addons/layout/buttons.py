@@ -4,7 +4,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, KW_ONLY
 from functools import partial
-from typing import ClassVar, Final, Literal, TYPE_CHECKING, TypeIs
+from typing import Final, Literal, TYPE_CHECKING, TypeIs
 
 import bpy
 from expression import Ok
@@ -124,13 +124,12 @@ def stop_jobs(call: Call) -> None:
 
 @dataclass(frozen=True, slots=True)
 class JobProgress:
-    """Share done of the operator that runs in steps, with the button `stop`, and nothing while none runs."""
+    """Share done of the operator that runs in steps, with the button of `stop_jobs`, and nothing while none runs."""
 
-    stop: ClassVar[Operator] = stop_jobs
-
-    def declarations(self, _addon: Addon, /) -> Declarations:
+    @staticmethod
+    def declarations(_addon: Addon, /) -> Declarations:
         """Registers the jobs and the button."""
-        return JOBS, self.stop
+        return JOBS, stop_jobs
 
     def drawn(self, _addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Reads the running job at each redraw."""
@@ -166,4 +165,4 @@ def _is_context(name: str, /) -> "TypeIs[rna_enums.OperatorContextItems]":
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Button", "JobProgress"]
+__all__ = ["Button", "JobProgress", "stop_jobs"]

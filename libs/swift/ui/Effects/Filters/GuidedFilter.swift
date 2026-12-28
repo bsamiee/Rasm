@@ -17,6 +17,8 @@ internal import SwiftUI
     public var color: Float = 1
     public var black: Float = 0
 
+    public var drivers: EffectDriver { guide?.drivers ?? [] }
+
     internal func filter(in frame: EffectFrame, averagesRedAlone isScalar: Bool = false, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights) -> imaging_guided_filter {
         imaging_guided_filter(
             radius: Int((frame.points(radius) / Double(frame.context.pixelLength)).rounded()), tolerance: tolerance, reduction: reduction, color: color, black: black, averagesRedAlone: isScalar,

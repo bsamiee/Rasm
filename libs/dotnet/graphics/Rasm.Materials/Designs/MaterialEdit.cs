@@ -82,7 +82,7 @@ internal closed record StageStart(string Stage) {
 
     internal sealed record Given(string Stage, ImmutableArray<byte> Record) : StageStart(Stage);
 
-    internal static StageStart Of<TRecord>(MaterialPreset<TRecord> preset) where TRecord : unmanaged => new Listed(typeof(TRecord).Name, preset.Name);
+    internal static StageStart Of(MaterialPreset preset) => new Listed(preset.Record, preset.Name);
 
     internal static StageStart Of<TRecord>(TRecord record) where TRecord : unmanaged
         => new Given(typeof(TRecord).Name, [.. MemoryMarshal.AsBytes(new ReadOnlySpan<TRecord>(in record))]);
@@ -129,7 +129,7 @@ public sealed class MaterialEdit {
     // --- [STAGES]
 
     [Description("Adds a stage at the end of a list. It takes the surface before it unless on names another")]
-    public static MaterialEdit Add<TRecord>(string name, MaterialPreset<TRecord> preset, StageList? list = null, Option<string> on = default, Option<string> with = default) where TRecord : unmanaged
+    public static MaterialEdit Add(string name, MaterialPreset preset, StageList? list = null, Option<string> on = default, Option<string> with = default)
         => Added(name, StageStart.Of(preset), list, on, with);
 
     public static MaterialEdit Add<TRecord>(string name, TRecord record, StageList? list = null, Option<string> on = default, Option<string> with = default) where TRecord : unmanaged
@@ -172,14 +172,14 @@ public sealed class MaterialEdit {
         => start.At($"{(list ?? StageList.Formed).Place}[]", name, on, with);
 
     [Description("Adds or replaces a field that any control can follow by its name")]
-    public static MaterialEdit Field<TRecord>(string name, MaterialPreset<TRecord> preset) where TRecord : unmanaged => StageStart.Of(preset).At($"fields.{name}", None, None, None);
+    public static MaterialEdit Field(string name, MaterialPreset preset) => StageStart.Of(preset).At($"fields.{name}", None, None, None);
 
     public static MaterialEdit Field<TRecord>(string name, TRecord record) where TRecord : unmanaged => StageStart.Of(record).At($"fields.{name}", None, None, None);
 
     internal static MaterialEdit Field(string name, MaterialRecord record, Option<MaterialPreset> preset = default) => StageStart.Of(record, preset).At($"fields.{name}", None, None, None);
 
-    [Description("Lays the stages of another design here, with the fields and chains they use")]
-    public static MaterialEdit Lay(MaterialDesign part, StageList? list = null) => Of(new Change.Laid((list ?? StageList.Formed).Place, part));
+    [Description("Lays the stages of another design at the end of a list, or in front of the stage at a place, with the fields and chains they use")]
+    public static MaterialEdit Lay(MaterialDesign part, StageList? list = null, Option<string> place = default) => Of(new Change.Laid(place.IfNone(() => (list ?? StageList.Formed).Place), part));
 
     [Description("Lays a listed chain, or one of the design, a number of times. Fields of the design can take the place of its own, and one can count the passes")]
     public static MaterialEdit Chain(string chain, Option<string> name = default, StageList? list = null, Option<string> on = default,

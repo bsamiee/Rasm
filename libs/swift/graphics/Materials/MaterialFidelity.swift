@@ -77,7 +77,8 @@ struct MaterialFindings: Sendable {
     }
 
     func isEndless(_ property: material_property) -> Bool {
-        (0..<(library.properties[property].flatMap { channel in channel.isStored ? channel.lanes : nil } ?? 0)).contains { lane in
+        let lanes: Int = library.properties[property].flatMap { channel in channel.isStored ? channel.lanes : nil } ?? 0
+        return (0..<lanes).contains { lane in
             let range = range(property, lane: lane)
             return max(abs(range.lowerBound), abs(range.upperBound)) == .greatestFiniteMagnitude
         }
@@ -147,8 +148,9 @@ extension MaterialLibrary {
     static func weights(in listed: OrderedDictionary<String, Interchange.Weighed>, naming channels: OrderedDictionary<String, Channel>) throws(RenderingError) -> [material_property: Weight] {
         let rows = try listed.map { address, row throws(RenderingError) -> [(material_property, Weight)] in
             let lane = try TextureProfile.Lane(address, naming: channels)
-            let names: [(String, Bool)] = (row.always ?? []).map { name in (name, true) } + (row.changed ?? []).map { name in (name, false) }
-            return names.compactMap { name, isAlways in channels[name].map { channel in (channel.property, Weight(lane: lane, isAlways: isAlways)) } }
+            let always: [(String, Bool)] = (row.always ?? []).map { name in (name, true) }
+            let changed: [(String, Bool)] = (row.changed ?? []).map { name in (name, false) }
+            return (always + changed).compactMap { name, isAlways in channels[name].map { channel in (channel.property, Weight(lane: lane, isAlways: isAlways)) } }
         }
         return Dictionary(rows.joined()) { first, _ in first }
     }

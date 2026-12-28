@@ -67,10 +67,8 @@ public sealed partial record Volume {
             SizeZ = UnitsNet.Length.Zero,
         };
 
-    private Seq<int> Grids => Seq(Density, Temperature, Burning, Color).Somes();
-
-    [Description("Whether every volume it is read from is among so many given with the picture")]
-    internal bool Given(int volumes) => Grids.ForAll(number => number > 0 && number <= volumes);
+    [Description("Numbers of the volumes it is read from")]
+    internal Seq<int> Grids => Seq(Density, Temperature, Burning, Color).Somes();
 
     internal bool Moves => !Grids.IsEmpty || ((Wind != Vector3.Zero || Noise.Evolution is not 0f) && Variation > 0f) || (Form is VolumeForm.Flame && this is not { Rise: 0f, Turnover: 0f });
 }
@@ -116,11 +114,15 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
            select reach;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => context.View.Map(camera => Some<EffectResult>(Seen(input, camera, context.Guide(PlaneRole.Depth), context)));
+        => context.View.Bind(camera => Seen(input, camera, context.Guide(PlaneRole.Depth), context)).Map(static drawn => Some<EffectResult>(drawn));
 
     [Description("A picture seen through the scene by a camera")]
-    internal Picture Seen(Picture input, Camera camera, Option<Picture> depth, EffectContext context)
-        => context.Field(Lit(input, camera, depth, context)).Converted(s_light, context.Encoding);
+    internal Fin<Picture> Seen(Picture input, Camera camera, Option<Picture> depth, EffectContext context)
+        => Given(context.Volumes.Count).Map(_ => context.Field(Lit(input, camera, depth, context)).Converted(s_light, context.Encoding));
+
+    [Description("Refuses a volume that names one nobody gave with the picture, by its number")]
+    public Fin<Unit> Given(int volumes)
+        => Volumes.Bind(static volume => volume.Grids).Find(number => number < 1 || number > volumes).Match<Fin<Unit>>(Some: static number => Fault.Of(ImagingReason.Missing, (nameof(Volume), number)), None: static () => unit);
 
     private ProceduralField.Volumes Lit(Picture input, Camera camera, Option<Picture> depth, EffectContext context)
         => new(this, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {

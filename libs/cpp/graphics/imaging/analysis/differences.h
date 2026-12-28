@@ -6,6 +6,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/textures.h"
 #else
 #include <stddef.h>
 
@@ -26,7 +27,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_difference_role
     imaging_difference_role_first,
     imaging_difference_role_second,
     imaging_difference_role_picture
-    MEANING("Distance of the two colors in Oklab in x, their step in lightness in y, above 0 where the second is lighter, and the coverage of either in w. A scale over x or y colors it")
+    MEANING("Distance of the two colors in Oklab in x, their step in lightness in y, above 0 where the second is lighter, and the coverage of either in w. A scale over x or y colors it"),
+    imaging_difference_role_selection MEANING("Share of each pixel compared, in red, from a picture of any size over the first one. Where it is 0 neither picture shows anything")
 } imaging_difference_role;
 
 typedef struct imaging_difference {
@@ -34,9 +36,10 @@ typedef struct imaging_difference {
     shading_color_encoding encoding MEANING("Encoding of both pictures");
     uint32_t reach PARAMETER(
         parameter_unit_pixel, 0U, imaging_difference_most_reach, "Pixels around each place searched for its match in the other picture, so an edge moved by less makes no difference") USUAL(0U, 3U);
+    Sample_region region MEANING("Pixels of the picture of differences that are compared, all 0 for every one. No place finds its match beyond them");
 } imaging_difference;
 
-static_assert(sizeof(imaging_difference) == 32U && alignof(imaging_difference) == 4U);
+static_assert(sizeof(imaging_difference) == 48U && alignof(imaging_difference) == 4U);
 
 #ifndef __METAL_VERSION__
 
@@ -63,6 +66,15 @@ struct Step {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("What a picture shows at a place given in shares of another one of so many pixels, moved by its alignment") static inline auto aligned(
+    const metal::texture2d<float, metal::access::read> picture, const metal::float3x2 alignment, const float2 share, const float2 extent) -> float4 {
+    const float2 size = float2(texture_extent(picture));
+    const float2 place = alignment * float3(share, 1.0F);
+    const float2 footprint = size * (metal::abs(alignment[0]) / extent.x + metal::abs(alignment[1]) / extent.y);
+    const auto read = [&] { return metal::any(footprint > 1.0F) ? area_average(picture, place * size, metal::max(footprint, 1.0F)) : bilinear(picture, place * size); };
+    return metal::all(place >= 0.0F && place <= 1.0F) ? read() : float4(0.0F);
+}
 
 [[gnu::always_inline]] static inline auto seen(const float4 light) -> float4 { return float4(rgb_to_oklab(unpremultiply(light).rgb) * light.a, light.a); }
 

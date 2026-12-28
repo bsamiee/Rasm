@@ -268,7 +268,7 @@ public sealed record MeasuredLighting {
     public required Option<Vector3> Rim { get; init; }
 
     [Description("Temperature of the key, none where it is no color of a glowing body")]
-    public required Option<Temperature> Temperature { get; init; }
+    public required Option<Wacton.Unicolour.Temperature> Temperature { get; init; }
 
     [Description("Distance in u'v' between the key and the mean of all, the two answers for the color of the light. Paint decides it where they lie apart")]
     public required float ColorGap { get; init; }

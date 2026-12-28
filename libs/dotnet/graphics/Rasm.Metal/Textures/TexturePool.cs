@@ -5,7 +5,6 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Buffers;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;
@@ -17,7 +16,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Metal.Pictures;
 using Rasm.Storage.Digests;
-using TinyEXR;
+using Rasm.Traversals;
 
 namespace Rasm.Metal.Textures;
 
@@ -115,7 +114,7 @@ public sealed class TexturePool : IDisposable {
             .Bind(lease => Filled(lease, texture => Written(texture, frame, straight)));
 
     [Description("Texture filled from a picture a band at a time, with colors associated with their alpha, so that a large one never stands in memory twice")]
-    public IO<TextureLease> Leased(PixelStream pixels, Option<UInt128> digest = default)
+    public IO<TextureLease> Leased(PixelReader pixels, Option<UInt128> digest = default)
         => IO.lift(() => Leased(new TextureShape(pixels.Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared, digest: digest)).Transferring(
             lease => pixels.ReadRows(AlphaConvention.Associated, (top, rows) => Replaced(lease.Texture, top, rows)).Map(_ => lease),
             static lease => IO.lift(lease.Dispose));
@@ -144,23 +143,6 @@ public sealed class TexturePool : IDisposable {
             storage, layers: (channels + 3) / 4);
 
     internal static MTLPixelFormat Floats(int channels) => channels switch { 1 => MTLPixelFormat.R32Float, 2 => MTLPixelFormat.RG32Float, _ => MTLPixelFormat.RGBA32Float };
-
-    internal Fin<TextureLease> Leased(Lut3D table) => Leased(table, static lattice => lattice.Data);
-
-    internal Fin<TextureLease> Leased(Lut1D table) => Leased(table, static curve => curve.Data);
-
-    private Fin<TextureLease> Leased<T>(T table, Func<T, ReadOnlySpan<float>> colors)
-        => Folded(colors(table).Length / 3).Bind(extent => Leased(extent, texture => {
-            using SpanOwner<Vector4> texels = SpanOwner<Vector4>.Allocate(extent.Width * extent.Height, AllocationMode.Clear);
-            ReadOnlySpan<float> data = colors(table);
-            ReadOnlySpan2D<float> rows = data.AsSpan2D(data.Length / 3, 3);
-            rows.CopyTo(MemoryMarshal.Cast<Vector4, float>(texels.Span[..rows.Height]).AsSpan2D(rows.Height, 4)[.., ..3]);
-            return Replaced(texture, 0, texels.Span);
-        }));
-
-    private Fin<TextureLease> Leased(PixelExtent extent, Func<IMTLTexture, IMTLTexture> write)
-        => Leased(new TextureShape(extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared)
-            .Bind(lease => Filled(lease, texture => Fin.Succ(write(texture))));
 
     private Fin<TextureLease> Leased(TextureShape shape, MTLStorageMode storage, nuint stride = 0, Option<UInt128> digest = default, int layers = 1) {
         using MTLTextureDescriptor descriptor = new() {
@@ -283,10 +265,6 @@ public sealed class TexturePool : IDisposable {
     }
 
     // --- [LAYOUTS]
-
-    internal static Fin<PixelExtent> Folded(int count)
-        => Fault.Unless(count <= (long)MaximumExtent * MaximumExtent, MetalReason.Oversize, count)
-            .Bind(_ => PixelExtent.Validated(int.Min(count, MaximumExtent), (int)((count + (long)MaximumExtent - 1) / MaximumExtent)));
 
     internal static Fin<PixelExtent> Bounded(PixelExtent extent) => Within(extent, MaximumExtent);
 

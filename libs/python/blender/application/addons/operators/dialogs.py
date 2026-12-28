@@ -69,7 +69,12 @@ class Popup[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct
     @classmethod
     def search(cls) -> Self:
         """Search the operator's primary enum and run on the chosen item."""
-        return cls(opening=lambda _call, operator, _event: Ok(bpy.types.WindowManager.invoke_search_popup(operator)))
+
+        def opened(_call: Call[T], operator: bpy.types.Operator, _event: bpy.types.Event) -> Outcome[Flags]:
+            bpy.types.WindowManager.invoke_search_popup(operator)
+            return Ok({"FINISHED"})
+
+        return cls(opening=opened)
 
     @classmethod
     def display(cls, *, width: int = 300, auto_keymap: bool = False) -> Self:

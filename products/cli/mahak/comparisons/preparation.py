@@ -151,8 +151,8 @@ def prepared(catalog: Catalog, subject: Subject, library: Outcome[Shaders], sele
             case ():
                 asked = "; ".join(f"`{medium}` for {medium.lead.removeprefix('Judge ').partition(',')[0].rstrip('.')}" for medium in Medium)
                 return Error(Fault.of(Reason.UNMET, subject.name, f"Name what both are graded as: {asked}", member="--medium"))
-            case medium, *others:
-                return Error(Fault.of(Reason.INVALID, subject.name, f"It is a {medium} and its reference a {others[0]}"))
+            case mediums:
+                return Error(Fault.of(Reason.INVALID, subject.name, f"It is a {mediums[0]} and its reference a {mediums[1]}"))
 
     near = copy.replace(catalog, medium=subject.medium, width=subject.width or catalog.width)
     match reference, subject.reference:

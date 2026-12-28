@@ -358,15 +358,4 @@ public struct Camera: Codable, Equatable, Sendable {
         moved.view_to_world.rows.3 = SIMD4(SIMD3<Float>(eye - origin), 1)
         return Self(origin: origin, placement: moved, depth: depth, visibleHeight: visibleHeight)
     }
-
-    public static func jitter(sample: UInt32) -> SIMD2<Float> {
-        let index = sample &+ 1
-        func radicalInverse(_ base: UInt32) -> Float {
-            let scale = 1 / Double(base)
-            let first = (digits: index, weight: scale)
-            let places = sequence(first: first) { place -> (digits: UInt32, weight: Double)? in place.digits < base ? nil : (place.digits / base, place.weight * scale) }
-            return Float(places.reduce(0.0) { sum, place in sum.addingProduct(Double(place.digits % base), place.weight) })
-        }
-        return SIMD2(radicalInverse(2), radicalInverse(3)) - 0.5
-    }
 }

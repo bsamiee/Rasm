@@ -20,12 +20,12 @@ namespace Rasm.Metal.Pipelines;
 [Description("A lowered graph: the record with its even numbers in place, the chain that answers the others, and the pictures the chain reads by number")]
 internal sealed record FieldChain(ReadOnlyMemory<byte> Record, ReadOnlyMemory<byte> Bytes, Seq<Picture> Pictures) {
     [Description("The record with the chain and the handles of its pictures behind it. A word of the record at the offset states how far on the chain begins")]
-    internal BoundRecord<TBound> Behind<TBound>(Seq<(int Offset, TBound Source)> handles, Func<Picture, TBound> bind, Option<int> offset = default) {
+    internal BoundRecord Behind(Seq<(int Offset, KernelResource Source)> handles, Option<int> offset = default) {
         int start = checked((Record.Length + ShadingTypes.field_alignment - 1) / ShadingTypes.field_alignment * ShadingTypes.field_alignment);
         int stride = Unsafe.SizeOf<metal_table_texture>();
         byte[] bytes = [.. Record.Span, .. new byte[start - Record.Length], .. Bytes.Span, .. new byte[Pictures.Count * stride]];
         offset.Iter(at => MemoryMarshal.Write(bytes.AsSpan(at), (uint)start));
-        return Bytes.IsEmpty ? new(Record, handles) : new(bytes, handles + Pictures.Map((picture, index) => (start + Bytes.Length + index * stride, bind(picture))).Strict());
+        return Bytes.IsEmpty ? new(Record, handles) : new(bytes, handles + Pictures.Map((picture, index) => (start + Bytes.Length + index * stride, (KernelResource)picture)).Strict());
     }
 }
 
@@ -133,9 +133,9 @@ internal static class DrawnEffect {
     [Description("Kernel of an effect whose numbers follow fields, on a canvas where every pixel is a point. Followers count their offsets from the record of the effect. "
         + "A window draws its part of a larger canvas, and what the effect reads behind its record stands in the steps")]
     internal static unsafe Fin<KernelRecord> Of<T>(
-        ShaderFunction even, ShaderFunction varied, Func<Func<KernelSource, metal_table_texture>, T> record, FieldGraph graph, ReadOnlyMemory<byte> colors,
-        Option<(PixelExtent Drawn, PixelExtent Canvas, Point Origin)> window = default, Seq<BoundRecord<KernelSource>> steps = default) where T : unmanaged {
-        BoundRecord<KernelSource> stated = BoundRecord.Of<T, KernelSource>(bind => record(source => bind(source)));
+        ShaderFunction even, ShaderFunction varied, Func<Func<Picture, metal_table_texture>, T> record, FieldGraph graph, ReadOnlyMemory<byte> colors,
+        Option<(PixelExtent Drawn, PixelExtent Canvas, Point Origin)> window = default, Seq<BoundRecord> steps = default) where T : unmanaged {
+        BoundRecord stated = BoundRecord.Of<T>(bind => record(source => bind(source)));
         byte[] whole = [
             .. MemoryMarshal.AsBytes<effect_placement>([
                 new() {
@@ -149,9 +149,9 @@ internal static class DrawnEffect {
         return (graph with { Controls = graph.Controls.Map(static control => control with { Offset = control.Offset + sizeof(effect_placement) }) }).Lowered(whole).Map(chain => new KernelRecord(chain.Bytes.IsEmpty ? even : varied) with {
             Record = new(Placed(chain), []),
             Buffers = [
-                (stated with { Bytes = chain.Record[sizeof(effect_placement)..] }).Followed(steps), new BoundRecord<KernelSource>(colors, []),
-                new BoundRecord<KernelSource>(new byte[int.Max(chain.Pictures.Count, 1) * sizeof(metal_table_texture)],
-                    chain.Pictures.Map(static (picture, index) => (index * sizeof(metal_table_texture), (KernelSource)picture)).Strict()),
+                (stated with { Bytes = chain.Record[sizeof(effect_placement)..] }).Followed(steps), new BoundRecord(colors, []),
+                new BoundRecord(new byte[int.Max(chain.Pictures.Count, 1) * sizeof(metal_table_texture)],
+                    chain.Pictures.Map(static (picture, index) => (index * sizeof(metal_table_texture), (KernelResource)picture)).Strict()),
             ],
         });
 
@@ -173,11 +173,11 @@ internal static class FollowedNumbers {
             => number.Followed.Fold(graph, (held, follows) => held with { Controls = held.Controls.Add(FieldControl.Of(member, follows) with { Offset = start + Field.Offset(member), Reach = reach }) });
     }
 
-    extension<TSource>(BoundRecord<TSource> record) where TSource : notnull {
+    extension(BoundRecord record) {
         [Description("The record with a number following the picture it varies with. The word at the offset states where the chain begins")]
-        internal Fin<BoundRecord<TSource>> Following<TRecord>(VaryingNumber number, Func<Picture, TSource> source, FieldMember<TRecord, float> member, FieldMember<TRecord, uint> start)
+        internal Fin<BoundRecord> Following<TRecord>(VaryingNumber number, FieldMember<TRecord, float> member, FieldMember<TRecord, uint> start)
             where TRecord : unmanaged
             => number.Followed.IsNone ? record : new FieldGraph().Following(number, member).Lowered(record.Bytes)
-                .Map(chain => chain.Behind(record.Handles, source, Some(Field.Offset(start))));
+                .Map(chain => chain.Behind(record.Handles, Some(Field.Offset(start))));
     }
 }

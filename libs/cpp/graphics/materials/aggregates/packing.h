@@ -159,7 +159,7 @@ typedef struct material_grading {
 typedef struct SUBJECT(form) material_particle_shape {
     float flatness PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Mean thickness over breadth") USUAL(0.5F, 0.9F);
     float flatness_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest departure of a particle from it");
-    float elongation PARAMETER(parameter_unit_one, 0.2F, 1.0F, "Mean breadth over length") USUAL(0.6F, 0.9F);
+    float elongation PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Mean breadth over length, 0.1 for a rod or a stem ten times as long as it is wide") USUAL(0.6F, 0.9F);
     float elongation_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest departure of a particle from it");
     float roundness PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Mean radius of a corner over that of the inscribed circle") USUAL(0.1F, 0.9F);
     float roundness_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest departure of a particle from it");
@@ -178,7 +178,7 @@ typedef struct SUBJECT(form) material_particle_shape {
 #ifdef __METAL_VERSION__
     MEANING("Breadth over length, thickness over breadth and roundness of one drawn at these ranks") auto proportions(const float3 draw) const -> float3 {
         const float3 spread(elongation_spread, flatness_spread, roundness_spread);
-        return metal::clamp(float3(elongation, flatness, roundness) + spread * (2.0F * draw - 1.0F), float3(0.2F, 0.05F, 0.05F), float3(1.0F));
+        return metal::clamp(float3(elongation, flatness, roundness) + spread * (2.0F * draw - 1.0F), float3(0.05F), float3(1.0F));
     }
 
     MEANING("Share of the whole body that wear, ribs, rings, a hollow and a break leave") auto solidity() const -> float {
@@ -347,11 +347,18 @@ private:
     static constexpr constant float edge_radius
         MEANING("Radius of the edge two neighboring faces meet in, times the exponent less one, over their distance from the middle, each turned 63.4 degrees from the next") = 3.0776835F;
 
-    static auto corner_exponent(const float roundness) -> float { return 1.0F + metal::mix(edge_radius, 1.0F, roundness) / roundness; }
+    static auto corner_exponent(const float roundness) -> float { return 1.0F + edge_radius / roundness; }
 
     static auto facet_swell(const float exponent) -> float { return metal::powr(1.0F + 0.5F * float(faces) / (exponent + 1.0F), 1.0F / exponent); }
 
-    static auto facet_extent(const float exponent) -> float { return metal::powr(1.0F + 0.5F * float(faces) * metal::powr(1.0F / 3.0F, 0.5F * exponent), -1.0F / exponent); }
+    static constexpr constant float corner_facing MEANING("Cosine between a corner of the body and each of the three faces that meet in it") = 0.7946545F;
+
+    static auto facet_extent(const float exponent) -> float { return metal::powr(1.0F + 3.0F * metal::powr(corner_facing, exponent), -1.0F / exponent); }
+
+    MEANING("Growth of the body its faces are cut from, so that what they leave falls through the same hole and fills as much as the whole one") auto facet_growth() const -> float {
+        const float cap = (shape.facets * shape.facets + shape.facets_spread * shape.facets_spread / 3.0F) * (3.0F - shape.facets) / 4.0F;
+        return metal::exp(float(faces) * shape.breakage * cap / 3.0F);
+    }
 
     auto shaped(const Site site, const float3 normal) const -> Shape;
 
@@ -632,13 +639,13 @@ struct material_packing::Particle {
 
 struct material_packing::Shape {
     metal::float3x3 frame;
+    metal::float3x3 turned MEANING("Axes its faces are cut along, in that frame");
+    metal::float3x4 facets MEANING("How much nearer the middle each face was cut");
     float3 radii;
     float exponent;
     float swell;
     float extent;
-    float height;
-    float3 turn;
-    uint3 chances;
+    float height MEANING("Of its highest point over its middle, along the normal it was shaped for");
 
     static auto oriented(const float3 draw, const float alignment) -> metal::float3x3 {
         const float side = 2.0F * draw.x - 1.0F;
@@ -650,19 +657,14 @@ struct material_packing::Shape {
         return metal::float3x3(aside * turn.x + across * turn.y, across * turn.x - aside * turn.y, pole);
     }
 
-    auto formed(const Site site, const material_particle_shape outline) const -> Particle {
-        const auto span = [&](const uint depths, const uint draws) {
-            const float4 cut = outline.facets + outline.facets_spread * (2.0F * metal::unpack_unorm4x8_to_float(depths) - 1.0F);
-            const float4 chosen = metal::select(float4(0.0F), cut, metal::unpack_unorm4x8_to_float(draws) < outline.breakage);
-            return 1.0F / metal::clamp(1.0F - chosen, 0.01F, 1.0F);
-        };
-        const auto cuts = [&] { return metal::float3x4(span(site.depths.x, chances.x), span(site.depths.y, chances.y), span(site.depths.z, chances.z)); };
-        const metal::float3x4 facets = outline.breakage > 0.0F ? cuts() : metal::float3x4(float4(1.0F), float4(1.0F), float4(1.0F));
+    MEANING("Farthest its whole body reaches along a way, none of its faces cut") auto reach(const float3 way) const -> float { return extent * metal::length(radii * (way * frame)); }
+
+    auto formed(const Site site) const -> Particle {
         const float3 scale = 1.0F / (radii * swell);
         const metal::float3x3 axes(frame[0] * scale.x, frame[1] * scale.y, frame[2] * scale.z);
         const float4 high = metal::max3(facets[0], facets[1], facets[2]);
         const float steepest = scale.z * metal::powr(3.0F, 1.0F / exponent) * metal::max(metal::max(high.x, high.y), metal::max(high.z, high.w));
-        return {metal::transpose(axes * oriented(turn, 0.0F)), site.center, metal::transpose(facets), exponent, extent / swell, steepest};
+        return {metal::transpose(axes * turned), site.center, metal::transpose(facets), exponent, extent / swell, steepest};
     }
 };
 
@@ -703,6 +705,7 @@ struct material_packing::Grade {
     float strayed MEANING("Farthest one of them moves to make room for those beside it, 0 where they stay as they fell");
     uint index;
     uint field;
+    float load MEANING("Volume they would fill in the room coarser ones leave, were none to lie inside another");
 
     auto half_length(const float size) const -> float { return 0.5F * size * longest; }
 
@@ -769,16 +772,43 @@ struct material_packing::Window {
 
 // --- [SHAPE]
 
-inline auto material_packing::shaped(const Site site, const float3 normal) const -> Shape {
+[[gnu::always_inline]] inline auto material_packing::shaped(const Site site, const float3 normal) const -> Shape {
+    constexpr float beside = 0.4472136F;
     const uint4 chances = pcg(site.depths + 1U);
     const float4 form = unit_draws(pcg(site.depths));
     const float3 drawn = shape.proportions(float3(form.xy, unit_draws(chances).w));
-    const float3 radii = site.breadth * float3(1.0F / drawn.x, 1.0F, drawn.y);
-    const metal::float3x3 frame = Shape::oriented(site.lean, site.alignment);
+    const auto span = [&](const uint depths, const uint draws) {
+        const float4 cut = shape.facets + shape.facets_spread * (2.0F * metal::unpack_unorm4x8_to_float(depths) - 1.0F);
+        const float4 chosen = metal::select(float4(0.0F), cut, metal::unpack_unorm4x8_to_float(draws) < shape.breakage);
+        return 1.0F / metal::clamp(1.0F - chosen, 0.01F, 1.0F);
+    };
+    const auto cuts = [&] { return metal::float3x4(span(site.depths.x, chances.x), span(site.depths.y, chances.y), span(site.depths.z, chances.z)); };
     const float exponent = corner_exponent(drawn.z);
-    const float swell = facet_swell(exponent);
-    const float extent = swell * facet_extent(exponent);
-    return {frame, radii, exponent, swell, extent, extent * metal::length(radii * (normal * frame)), form.zwx, chances.xyz};
+    const float swell = facet_growth() * facet_swell(exponent);
+    const Shape whole{
+        .frame = Shape::oriented(site.lean, site.alignment),
+        .turned = Shape::oriented(form.zwx, 0.0F),
+        .facets = shape.breakage > 0.0F ? cuts() : metal::float3x4(float4(1.0F), float4(1.0F), float4(1.0F)),
+        .radii = site.breadth * float3(1.0F / drawn.x, 1.0F, drawn.y),
+        .exponent = exponent,
+        .swell = swell,
+        .extent = swell * facet_extent(exponent),
+        .height = 0.0F
+    };
+
+    const metal::float3x3 facing = Particle::components((whole.radii * swell * (normal * whole.frame)) * whole.turned);
+    const metal::float4x3 planes = metal::transpose(whole.facets);
+    const float3 rises = metal::abs(facing[1]);
+    const float3 falls = metal::abs(facing[2]);
+    const auto greatest = [](const float3 held) { return metal::max3(held.x, held.y, held.z); };
+    const auto total = [](const float3 held) { return held.x + held.y + held.z; };
+    const auto pair = [&](const float3 held) { return total(held) - metal::min3(held.x, held.y, held.z); };
+    const float nearest = metal::max(metal::max(total(rises), total(falls)), metal::max(pair(rises) + greatest(falls), greatest(rises) + pair(falls)));
+    const float shared = nearest * beside / (1.0F + 2.0F * beside);
+    const float3 up = metal::max(rises - shared, 0.0F) / metal::select(planes[0], planes[1], facing[1] > 0.0F);
+    const float3 down = metal::max(falls - shared, 0.0F) / metal::select(planes[2], planes[3], facing[2] > 0.0F);
+    const float corner = (total(up) + total(down)) / (1.0F - beside);
+    return with<&Shape::height>(whole, metal::min(whole.reach(normal), corner));
 }
 
 // --- [GRADES]
@@ -801,10 +831,9 @@ inline auto material_packing::shaped(const Site site, const float3 normal) const
     const float fullest = thinned * (1.0F - metal::log(1.0F + thinned) / (2.0F + thinned));
     const float whole = metal::min(safe_div(volume, form.solidity()), crowding);
     const float2 poured = whole * float2(1.0F, rolled.reach > 0.0F ? metal::min(rolled.content, safe_div(crowding, whole, 1.0F)) : 1.0F);
-    const float cap = (form.facets * form.facets + form.facets_spread * form.facets_spread / 3.0F) * (3.0F - form.facets) / 4.0F;
-    const float body = M_PI_F / 6.0F * slenderness * metal::exp(-float(faces) * form.breakage * cap);
+    const float body = M_PI_F / 6.0F * slenderness;
     const float even = safe_div(1.0F, clustering.ceiling() * richest);
-    const float longest = facet_swell(corner_exponent(form.proportions(1.0F).z)) * facet_extent(corner_exponent(least.z)) / least.x;
+    const float longest = facet_growth() * facet_swell(corner_exponent(form.proportions(1.0F).z)) * facet_extent(corner_exponent(least.z)) / least.x;
     const auto loaded = [&](const uint index, const Loaded& held) __attribute__((always_inline)) {
         const material_grading::Sizes sizes = grading.step(index);
         const float2 share = poured * sizes.share;
@@ -824,7 +853,7 @@ inline auto material_packing::shaped(const Site site, const float3 normal) const
         const auto entered = [&] {
             const float girth = metal::powr(slenderness, 1.0F / 3.0F);
             auto next = held.grades;
-            next[index] = {sizes, inverse, pitch, occupancy, rise, girth, longest, coated * sizes.coarse, yields ? 0.3F * pitch : 0.0F, index, branch(seed, index)};
+            next[index] = {sizes, inverse, pitch, occupancy, rise, girth, longest, coated * sizes.coarse, yields ? 0.3F * pitch : 0.0F, index, branch(seed, index), loads.x};
             return next;
         };
         return Loaded{entered(), held.volume + share, held.surface + safe_div(share, float2(sizes.coarse))};
@@ -921,7 +950,7 @@ template <typename State, typename Rich, typename Sight, typename Step>
                     const auto touching = [&](const Site site, const float slack) {
                         const float3 delta = offset(site.center, 0.0F, open);
                         const float distance = metal::length_squared(delta);
-                        return distance <= form.extent * metal::length(form.radii * (delta * form.frame)) + metal::sqrt(distance) * slack;
+                        return distance <= form.reach(delta) + metal::sqrt(distance) * slack;
                     };
                     const auto settled = [&] {
                         const Site site = rested(grade.strayed > 0.0F ? yielded(cell, center, size, limit) : center);
@@ -966,8 +995,8 @@ template <typename Rich, typename... Around>
     };
 
     constexpr float standing_height = 0.1875F;
-    constexpr float rounded_off = 0.3F;
-    constexpr float deepest_shade = 0.37F;
+    constexpr float deepest_shade = 0.4F;
+    constexpr uint sight_layers = 8U;
     const material_packing bed = laid();
     const material_exposure exposure = wash.settings;
     const float debonding = exposure.debonding;
@@ -999,90 +1028,137 @@ template <typename Rich, typename... Around>
 
     // --- [UNSEEN]
 
+    struct Sightline {
+        metal::array<float3, sight_layers> depths MEANING("Mean depth of the outlines a line of sight ends on in each layer");
+        metal::array<float3, sight_layers> ended MEANING("Share of the lines that end there, over the outlines in a meter");
+        float3 clear MEANING("Share that comes down to the binder") = 1.0F;
+    };
+
     struct Crossed {
-        Dual<2> area;
-        Dual<2> chords;
+        float3 entering MEANING("Outlines a line of sight enters in a meter");
+        float3 solid MEANING("Share of the room they fill");
+    };
+
+    struct Reached {
+        float3 area;
+        float3 depth;
     };
 
     struct Revealed {
         Packed::Fines fines;
-        Dual<2> resolved;
-        Dual<2> area;
-        Dual<2> relief;
+        float3 area;
+        float3 relief;
         float narrow = 0.0F;
         float section = 0.0F;
         float power = 0.0F;
         float shade = 0.0F;
     };
 
+    const auto neighboring = [](const Dual<2>& held) { return held.value + float3(0.0F, held.slope); };
+    const auto differenced = [](const float3 held) { return Dual<2>(held.x, held.yz - held.x); };
     const Dual<2> content = min(clustering.crowd(cut, seed).enriched(rich(cut)).content, safe_div(crowding, bed.volume, 1.0F));
-    const auto covered_by = [&](const Dual<2>& fraction) {
-        const float spread = metal::max(exposure.proud, 0.01F);
-        const Dual<2> within = smoothstep(0.0F, 1.0F, fraction - 0.5F * spread);
-        return within + (smoothstep(0.0F, 1.0F, fraction) - within) / spread;
-    };
+    const float3 amount = neighboring(content);
+    const float3 under = neighboring(removed);
+    const float3 drop = neighboring(opened);
+    const float3 bare = neighboring(max(wash.depth, 0.0F));
+
+    const float3 usual = shape.proportions(0.5F);
+    const float lying = metal::mix(bed.alignment, bed.rolled.alignment, bed.rolled.fading(removed.value, 0.0F));
+    const float polar = (1.0F + lying * (1.0F + lying)) / 3.0F;
+    const float upright = metal::mix(0.5F * (1.0F - polar), polar, normal.z * normal.z);
+    const float thin = usual.y * usual.y;
+    const float slender = 1.0F / (usual.x * usual.x);
+    const float broad = 0.5F * (1.0F + slender);
+    const float tall = metal::sqrt(metal::mix(broad, thin, upright));
+    const float shadow = metal::sqrt(metal::mix(thin * broad, slender, upright));
+    const float leaning = tall * tall / shadow;
+    const float outlined = 1.5F * shadow * usual.x / usual.y;
+
+    const float spread = metal::max(exposure.proud, 0.01F);
     const auto sinking = [&](const material_grading::Sizes& sizes) { return drift(sizes.halvings) + exposure.proud * metal::fdim(metal::min(exposure.recess, grading.coarsest()), sizes.coarse); };
-    const auto crossed = [&](const material_grading::Sizes& sizes) -> Dual<2> {
+    const auto portion = [&](const material_grading::Sizes& sizes, const float3 below) { return (under + below - metal::max(sinking(sizes), 0.0F)) / (tall * sizes.diameter()); };
+    const auto staggered = [&](const auto law, const float3 share) {
+        const float3 within = law(share - 0.5F * spread);
+        return within + (law(share) - within) / spread;
+    };
+    const auto sectioned = [](const float3 share) { return metal::smoothstep(float3(0.0F), float3(1.0F), share); };
+    const auto rimmed = [](const float3 share) {
+        const float3 upper = metal::clamp(share, 0.0F, 0.5F);
+        return 4.0F * upper * (1.0F - upper);
+    };
+    const auto number = [&](const material_grading::Sizes& sizes, const float3 below) {
         const float inverse = 1.0F / sizes.diameter();
-        const float sunk = sinking(sizes);
-        const Dual<2> gathered = sunk < 0.0F ? 1.0F - exp(max(entered, 0.0F) * -inverse) * (sunk * inverse) : Dual<2>(1.0F);
-        const Dual<2> bedded = layer > 0.0F ? saturate((layer - removed) * inverse + 0.5F) : Dual<2>(1.0F);
-        const Dual<2> enriched = 1.0F + bed.rolled.fading(entered, sizes.halvings) * (bed.rolled.content - 1.0F);
-        return content * bedded * gathered * enriched * covered_by((entered - metal::max(sunk, 0.0F)) * inverse) * (bed.volume * sizes.share);
+        const float3 deep = under + below;
+        const float3 gathered = 1.0F - metal::exp(metal::max(deep, 0.0F) * -inverse) * (metal::min(sinking(sizes), 0.0F) * inverse);
+        const float3 bedded = layer > 0.0F ? metal::saturate((layer - deep) * inverse + 0.5F) : float3(1.0F);
+        return amount * bedded * gathered * (1.0F + bed.rolled.fading(deep, sizes.halvings) * (bed.rolled.content - 1.0F));
     };
-    const Crossed whole = each_grade(Crossed{}, [&](const Grade& grains, const Crossed held) {
-        const Dual<2> own = crossed(grains.sizes);
-        return Crossed{held.area + own, held.chords + own * (1.0F / grains.sizes.diameter())};
-    });
-    const Dual<2> path_length = opened * 1.5F;
-    const Dual<2> remaining = max(1.0F - whole.area, 1.0F - crowding);
-    const Dual<2> paths = whole.chords * path_length / remaining;
-    const float clear = metal::exp(-paths.value);
-    const float mean = exprel(-paths.value, clear);
-    const auto shallow = [&] {
-        constexpr int terms = 7;
-        return unrolled<0, terms>(0.0F, [&](const int term, const float higher) { return metal::fma(paths.value, higher, clear) / float(terms + 2 - term); });
+    const auto entering = [&](const Grade& grains, const float3 below) {
+        return staggered(rimmed, portion(grains.sizes, below)) * number(grains.sizes, below) * (grains.load * outlined / grains.sizes.diameter());
     };
-    const float second_moment = paths.value < 0.5F ? shallow() : (2.0F * (mean - clear) / paths.value - clear) / paths.value;
-    const Dual<2> visible_depth = path_length * paths.mapped(mean, -0.5F * metal::fma(paths.value, second_moment, clear), second_moment);
-    const Dual<2> descent = remaining * (visible_depth * (2.0F / 3.0F) - opened * clear) * safe_div(1.0F, 1.0F - remaining.value * clear);
-    const auto domed = [](const float rise) {
-        const float left = metal::max(1.0F - rise, 0.01F);
-        return metal::max(-2.0F * metal::log(left) / (1.0F - metal::min(left * left, 1.0F - FLT_EPSILON)) - 1.0F, 0.0F);
+    const auto opening = [&](const Grade& grains) { return staggered(sectioned, portion(grains.sizes, float3(0.0F))) * number(grains.sizes, float3(0.0F)) * (bed.volume * grains.sizes.share); };
+
+    const bool blurred = each_grade(false, [&](const Grade& grains, const bool held) { return held || resolved(grains).value < 1.0F; });
+    const Steps<sight_layers> layers(blurred && !flat ? sight_layers : 0U);
+    const float3 thickness = drop / float(sight_layers);
+    const auto descended = [&](const uint index, const Sightline& held) __attribute__((always_inline)) {
+        const float3 below = thickness * (float(index) + 0.5F);
+        const Crossed crossed = each_grade(Crossed{}, [&](const Grade& grains, const Crossed so) {
+            return Crossed{so.entering + entering(grains, below), so.solid + sectioned(portion(grains.sizes, below)) * number(grains.sizes, below) * (bed.volume * grains.sizes.share)};
+        });
+        const float3 between = thickness / metal::max(1.0F - crossed.solid, 1.0F - crowding);
+        const float3 run = crossed.entering * between;
+        const float3 left = metal::exp(-run);
+        const float3 mean = exprel(-run, left);
+        Sightline next = held;
+        next.depths[index] = thickness * (float(index) + metal::select((mean - left) / (run * mean), float3(0.5F), run < 0.001F));
+        next.ended[index] = held.clear * between * mean;
+        next.clear = held.clear * left;
+        return next;
     };
-    const Revealed revealed = each_grade(Revealed{}, [&](const Grade& grains, const Revealed& held) __attribute__((always_inline)) {
+    const float3 started = blurred ? each_grade(float3(0.0F), [&](const Grade& grains, const float3 held) { return held + opening(grains); }) : float3(0.0F);
+    const Sightline line = fold(layers, Sightline{.clear = metal::max(1.0F - started, 1.0F - crowding)}, descended);
+    const auto bulging = [](const float rise) {
+        const float left = 1.0F - metal::min(rise, 1.0F);
+        return (1.0F - left * left) / (1.0F + left * left);
+    };
+    const auto unseen = [&](const Grade& grains, const Revealed& held) __attribute__((always_inline)) {
         const float size = grains.sizes.diameter();
-        const Dual<2> shown = crossed(grains.sizes) * (1.0F + visible_depth * (1.0F / size));
+        const float3 level_cut = opening(grains);
+        const Reached reached = fold(layers, Reached{level_cut, float3(0.0F)}, [&](const uint index, const Reached so) {
+            const float3 ended = entering(grains, thickness * (float(index) + 0.5F)) * line.ended[index];
+            return Reached{so.area + ended, so.depth + ended * line.depths[index]};
+        });
         const Dual<2> seen = resolved(grains);
-        const Dual<2> bare = max(wash.depth, 0.0F);
-        const float bared = metal::mix(bare.value / size, standing_height, debonding);
-        const Dual<2> stands = max(bare - min(bare, size) * rounded_off - max(sinking(grains.sizes) - removed, 0.0F) - descent, 0.0F) * (1.0F - debonding) + size * standing_height * debonding;
-        const Dual<2> rise = mix(stands, -size * metal::mix(1.0F / 3.0F, standing_height, debonding), losing);
-        const Dual<2> fine = shown * (1.0F - seen);
-        const float dome = domed(bared) + losing.value * domed(losing.value);
+        const float3 fine = reached.area * (1.0F - neighboring(seen));
+        const float3 standing = metal::min(drop - reached.depth / metal::max(reached.area, FLT_MIN), bare);
+        const float3 kept = metal::mix(standing, float3(size * standing_height), debonding);
+        const float3 rise = metal::mix(kept, float3(-size * metal::mix(1.0F / 3.0F, standing_height, debonding)), neighboring(losing));
+        const float uncovered = metal::clamp(entered.value - metal::max(sinking(grains.sizes), 0.0F), 0.0F, bare.x);
+        const float bared = metal::mix((2.0F - exposure.proud) * uncovered / (tall * size), 2.0F * standing_height, debonding);
+        const float domed = reached.area.x - level_cut.x * (1.0F - debonding);
         return Revealed{
-            held.fines.holding(grains.index, fine),
-            held.resolved + shown * seen,
+            held.fines.holding(grains.index, differenced(fine)),
             held.area + fine,
             held.relief + fine * rise,
-            held.narrow + fine.value / size,
+            held.narrow + fine.x / size,
             held.section + grains.sizes.share * size * size,
-            held.power + shown.value * (1.0F - seen.value * seen.value) * dome,
-            held.shade + fine.value * deepest_shade * -expm1(-4.0F * bared)
+            held.power + leaning * (1.0F - seen.value * seen.value) * (domed * bulging(bared) + reached.area.x * losing.value * bulging(losing.value)),
+            held.shade - (1.0F - seen.value) * domed * expm1(-3.0F * bared)
         };
-    });
-    const Dual<2> fine_area = revealed.area;
-    const Dual<2> available = (1.0F - revealed.resolved).mapped(metal::fma(remaining.value, clear, fine_area.value), 1.0F);
+    };
+    const Revealed revealed = blurred ? each_grade(Revealed{}, unseen) : Revealed{};
+    const float3 available = line.clear + revealed.area;
     const auto porosity = [&] {
         const float section = (M_PI_F / 5.0F) * revealed.section;
         const float scatter = (1.0F - bed.volume) * section / (bed.volume * (section + metal::length(metal::cross(at.dx, at.dy))));
         const Dual<2> crowd = undulation(cut, metal::sqrt(section / bed.volume), branch(seed, material_packing_grades));
         const Dual<2> count = Unevenness<Dual<2>>{crowd, metal::saturate(1.0F - crowd.variance)}(metal::sqrt(metal::log(1.0F + scatter)));
-        return min(count, available / fine_area);
+        return min(count, differenced(available / metal::max(revealed.area, FLT_MIN)));
     };
-    const bool veiled = fine_area.value > 0.0F;
+    const bool veiled = revealed.area.x > 0.0F;
     const Dual<2> density = exposure.hold >= 1.0F && veiled ? porosity() : Dual<2>(1.0F);
-    const Dual<2> binder = at.hidden(revealed.power * density.value) + (veiled ? density * revealed.relief / available : Dual<2>()) - depth;
+    const Dual<2> binder = at.hidden(revealed.power * density.value) + (veiled ? density * differenced(revealed.relief / available) : Dual<2>()) - depth;
 
     // --- [BODIES]
 
@@ -1177,12 +1253,12 @@ template <typename Rich, typename... Around>
             return visible ? before(found, so.first) ? Pair{found, so.first} : Pair{so.first, found} : so;
         };
         const Shape foundation = constrained ? bed.shaped(held.first.site, normal) : Shape{};
-        const Particle coarser = constrained ? foundation.formed(held.first.site, shape) : Particle{};
+        const Particle coarser = constrained ? foundation.formed(held.first.site) : Particle{};
         const bool supported = !flat && loosening && held.first.distance < 0.0F && held.first.attached;
         const float closest = grains.film + 0.5F * seat_depth * grains.sizes.fine * grains.girth;
         const Dual<2> support = !supported ? Dual<2>(FLT_MAX) : held.first.top <= closest ? Dual<2>() : debonding > 0.0F && held.first.top == base ? washed : -crest(held.first, foundation, coarser);
         const auto intersected = [&](const Pair& so, const Site site, const Shape& form) {
-            const Particle body = form.formed(site, shape);
+            const Particle body = form.formed(site);
             const Placement place = placement(site);
             const Grip bond = loosening && !flat ? grip(site, place, form.height, support) : Grip{};
             const bool unbroken = bond.kept > 0.0F && !bond.split;
@@ -1242,7 +1318,7 @@ template <typename Rich, typename... Around>
     const auto sampled = [&](const Seen& seen) -> Drawn {
         const Site site = seen.first.site;
         const Shape form = bed.shaped(site, normal);
-        const Particle body = form.formed(site, shape);
+        const Particle body = form.formed(site);
         const Grade grains = grades[site.grade];
         const float climb = fillet(grains);
         const float seat = seen.first.seat;
@@ -1260,7 +1336,7 @@ template <typename Rich, typename... Around>
         const Dual<2> own = touch == seat ? outline : touch > 0.0F ? Dual<2>() : on_face(body.gauge<true>(normal, touch).edge, place.plane + face);
         const auto parted = [&](const Hit& other, const float part) {
             const auto adjacent = [&] {
-                const Particle grain = bed.shaped(other.site, normal).formed(other.site, shape);
+                const Particle grain = bed.shaped(other.site, normal).formed(other.site);
                 return on_face(grain.gauge<true>(normal, touch).edge, placement(other.site).plane + face);
             };
             return other.distance < INFINITY ? own * (1.0F - part) - adjacent() * part + grains.film * part : Dual<2>(-FLT_MAX);
@@ -1291,9 +1367,9 @@ template <typename Rich, typename... Around>
         const Dual<2> vacancy = lost ? cover.share : Dual<2>();
         const auto bottom = [&] {
             const Dual<2> shift = centroid_shift(nearest, place.plane - washed, width_of(outline));
-            const float limit = metal::max(base, form.height - metal::dot(site.center, normal));
+            const float limit = metal::max(base, form.reach(normal) - metal::dot(site.center, normal));
             const float below = body.crossing(normal, limit, base, shift.value);
-            const auto dome = [&] { return below == limit ? place.center - form.height : crossing(body.gauge<true>(normal, below).skin, place.plane, below, shift); };
+            const auto dome = [&] { return below == limit ? place.center - form.reach(normal) : crossing(body.gauge<true>(normal, below).skin, place.plane, below, shift); };
             return below == base ? -washed : dome();
         };
         const Dual<2> top = !lost ? face : vacancy.value > 0.0F ? bottom() : binder;
@@ -1333,9 +1409,9 @@ template <typename Rich, typename... Around>
         front.body,
         behind.body,
         crossing_faces ? overlapped() : Dual<2>(),
-        veiled ? saturate(density * fine_area / available) : Dual<2>(),
-        with<&Packed::Fines::breadth>(revealed.fines, safe_div(fine_area.value, revealed.narrow, INFINITY)),
-        safe_div(revealed.shade, available.value)
+        veiled ? saturate(density * differenced(revealed.area / available)) : Dual<2>(),
+        with<&Packed::Fines::breadth>(revealed.fines, safe_div(revealed.area.x, revealed.narrow, INFINITY)),
+        safe_div(revealed.shade * deepest_shade * metal::sqrt(leaning), available.x)
     };
 }
 
@@ -1462,7 +1538,8 @@ template <typename Finish, typename... Around>
     const auto grained = [&] {
         const auto grains = with<&material_aggregate::packing>(aggregate, with<&material_packing::film>(sown, sown.film > 0.0F ? sown.film : matrix.skin.thickness));
         return grains(bed,
-            {.settings = with<&material_exposure::cut, &material_exposure::residue>(exposure, exposure.cut + open * coarsest + lost.value, exposure.cut > 0.0F ? 0.0F : exposure.residue),
+            {.settings = with<&material_exposure::cut, &material_exposure::residue>(
+                 exposure, exposure.cut + open * coarsest * (1.0F - exposure.proud) + lost.value, exposure.cut > 0.0F ? 0.0F : exposure.residue),
                 .depth = bare * washed,
                 .hold = exposure.hold,
                 .level = (lost.value - lost).without_unresolved_variance(),

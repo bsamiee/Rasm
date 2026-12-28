@@ -12,13 +12,13 @@ public import SwiftUI
     public static let reeded: [field_section_corner] = []
 
     public static func shouldered(_ share: Float) -> [field_section_corner] {
-        let width = min(max(share, 0), 1) / 2
-        let top = [field_section_corner(place: width, height: 1, rounding: width / 2), field_section_corner(place: 1 - width, height: 1, rounding: width / 2)]
-        return [field_section_corner(place: 0, height: 0, rounding: width / 2)] + (width < 0.5 ? top : Array(top.prefix(1)))
+        let (width, widest) = (min(max(share, 0), 1) / 2, Float(1024))
+        let top = [field_section_corner(place: width, height: 1, radius: widest), field_section_corner(place: 1 - width, height: 1, radius: widest)]
+        return [field_section_corner(place: 0, height: 0, radius: widest)] + (width < 0.5 ? top : Array(top.prefix(1)))
     }
 
-    public static func prism(_ crest: Float = 0.5, rounding: Float = 0) -> [field_section_corner] {
-        [field_section_corner(place: 0, height: 0, rounding: rounding), field_section_corner(place: crest, height: 1, rounding: rounding)]
+    public static func prism(_ crest: Float = 0.5, radius: Float = 0) -> [field_section_corner] {
+        [field_section_corner(place: 0, height: 0, radius: radius), field_section_corner(place: crest, height: 1, radius: radius)]
     }
 
     public var pitch: CGSize = .zero
@@ -30,6 +30,12 @@ public import SwiftUI
     public var crossing: Float = 0
     public var alternation: Float = 0
     public var skew: Angle = .zero
+
+    @unsafe fileprivate func record(spanning unit: Float) -> field_pressing {
+        unsafe field_pressing(
+            corners: field_section_corner_rows(), pitch: unit * SIMD2(Float(pitch.width), Float(pitch.height)), origin: unit * SIMD2(Float(origin.x), Float(origin.y)), turn: Float(angle.radians),
+            depth: unit * Float(depth), fillet: unit * Float(fillet), crossing: crossing, alternation: alternation, skew: Float(skew.radians), path: 0)
+    }
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct LayerFace: Editable, Equatable, Sendable {
@@ -42,11 +48,7 @@ public import SwiftUI
     public var foldsPerSecond: SIMD2<Double> = .zero
     public var changesPerSecond: Double = 0
     public var livesPerSecond: Double = 0
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension LayerFace {
     internal var drivers: EffectDriver { foldsPerSecond != .zero || changesPerSecond != 0 || livesPerSecond != 0 ? .clock : [] }
 
     @unsafe internal func record(in frame: EffectFrame) -> effect_layer_face {
@@ -66,13 +68,5 @@ extension LayerFace {
             (beading.lives, beading.round) = (beading.lives &+ UInt32(truncatingIfNeeded: Int64(exactly: whole) ?? 0), context.round(of: rate) ?? beading.round)
         }
         return unsafe effect_layer_face(pressing: ribs.record(spanning: unit), swell: moved, brushing: grooved, relief: raised, beading: strewn)
-    }
-}
-
-extension LayerRibs {
-    @unsafe fileprivate func record(spanning unit: Float) -> field_pressing {
-        unsafe field_pressing(
-            corners: field_section_corner_rows(), pitch: unit * SIMD2(Float(pitch.width), Float(pitch.height)), origin: unit * SIMD2(Float(origin.x), Float(origin.y)), turn: Float(angle.radians),
-            depth: unit * Float(depth), fillet: unit * Float(fillet), crossing: crossing, alternation: alternation, skew: Float(skew.radians), path: 0)
     }
 }

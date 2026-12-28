@@ -336,6 +336,15 @@ PRESET metal_conductor conductor_lead SOURCE("refractiveindex.info main/Pb/nk/Ma
     .reflectance = {0.65699F, 0.66072F, 0.69313F},
     .edge = {0.77559F, 0.77922F, 0.81352F}
 };
+PRESET metal_conductor conductor_tin SOURCE(
+    "refractiveindex.info main/Sn/nk/Golovashkin-293K, measured from 0.73 um on. Shorter waves are an estimate, the straight line through its first two points carried down") = {
+    .index =
+        {.shortest = 0.38F, .interval = 0.025F, .values = {1.06F, 1.1386F, 1.2171F, 1.2957F, 1.3743F, 1.4529F, 1.5314F, 1.61F, 1.6886F, 1.7671F, 1.8457F, 1.9243F, 2.0029F, 2.0814F, 2.16F, 2.2386F}},
+    .extinction =
+        {.shortest = 0.38F, .interval = 0.025F, .values = {4.7F, 4.8179F, 4.9357F, 5.0536F, 5.1714F, 5.2893F, 5.4071F, 5.525F, 5.6429F, 5.7607F, 5.8786F, 5.9964F, 6.1143F, 6.2321F, 6.35F, 6.4679F}},
+    .reflectance = {0.82661F, 0.82767F, 0.83254F},
+    .edge = {0.82826F, 0.84801F, 0.87285F}
+};
 PRESET metal_conductor conductor_magnesium SOURCE("refractiveindex.info main/Mg/nk/Palm") = {
     .index =
         {.shortest = 0.38F,

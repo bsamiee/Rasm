@@ -184,7 +184,9 @@ template <typename Geometry>
         const float2 uv(mirrored ? 1.0F - seen.x : seen.x, seen.y);
         const metal_pixel_encoding pixels{swiftui_display_encoding(gray, red), metal_pixel_alpha_premultiplied};
         const Packed_lane lane = Packed_lane::above(image, float2(metal::ceil(extent.x), layout.z), extent, pictured > 0.0F);
-        const Image_picture whole{image, pixels, scene.frame.surround, fitted_scale(scene.frame.fit, extent, float2(texture_extent(image))), pictured > 0.0F};
+        const Image_picture whole{
+            image, pixels, scene.frame.surround, float2(picture_fitted_scale(scene.frame.fit, packed_float2(extent), packed_float2(float2(texture_extent(image))))), pictured > 0.0F
+        };
         const Image_picture target = lane.held() ? with<&Image_picture::window, &Image_picture::scale>(whole, lane.beneath(extent), float2(1.0F)) : whole;
         const auto page = [&](const float offset) { return Layer_picture{layer, float4(bounds.x, bounds.y + metal::max(offset, 0.0F), extent), pixels, pixel}; };
         const Layer_picture source = page(separation);

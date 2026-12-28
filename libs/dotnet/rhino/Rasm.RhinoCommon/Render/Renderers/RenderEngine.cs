@@ -78,7 +78,7 @@ public sealed record EngineStart(RhinoDoc Document, RenderTarget Target, CameraV
 
 public sealed record RenderWork(
     [property: Description("Draws one area of a pass and answers the share of it that is done, 1 once more passes would change nothing, none where that is unknown. "
-        + "A picture is as done as its least done area")]
+        + "A picture is as done as its least done area, and a capture waits for one that says so. Rhino's thread waits for the picture, so what is read there comes from `SceneQueue.Reads`")]
     Func<RenderPass, IO<Option<double>>> Pass) {
     public Option<int> Passes { get; init; }
 
@@ -171,7 +171,7 @@ public sealed record RenderProgress(Size Size, Instant Started, int Pass, Option
 
     public bool Converged => Done.Exists(static done => done >= 1d);
 
-    public bool Completed => Failed || (!Locked && Frame.IsSome && Pass > 0 && (Converged || Limit.Map(limit => Pass >= limit).IfNone(ForCapture)));
+    public bool Completed => Failed || (!Locked && Frame.IsSome && Pass > 0 && (Converged || Limit.Map(limit => Pass >= limit).IfNone(ForCapture && Done.IsNone)));
 
     public Option<double> Share => Done || Limit.Map(limit => limit switch { > 0 => double.Clamp((Pass + Portion) / limit, 0d, 1d), _ => 1d });
 

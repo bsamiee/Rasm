@@ -37,3 +37,5 @@ s/\b(const +constant_space|constant_space( +const)?)\b/const/g
 s/\.([xyzw]{2,4}|[rgba]{2,4})\b([^(]|$)/.get_\1()\2/g
 s/\.get_(arg|bag|bar|barb|brag|gab|gag|garb|grab|rag)\(\)/.\1/g
 s/\.get_([xyzw]{2,4}|[rgba]{2,4})\(\)( *([-+*\/%|&^]|<<|>>)?=([^=]|$))/.\1\2/g
+s/\[\[gnu::always_inline(, gnu::flatten)?\]\] ?//g
+s/ ?__attribute__\(\(always_inline\)\)//g

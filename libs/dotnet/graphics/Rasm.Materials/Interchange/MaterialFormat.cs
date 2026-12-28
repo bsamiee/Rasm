@@ -1,11 +1,12 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Numerics;
-using System.Runtime.CompilerServices;
-using System.Runtime.Intrinsics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
-using Rasm.Imaging.Shading;
+using Rasm.Geometry.Meshes;
+using Rasm.Imaging;
+using Rasm.Imaging.Files;
 using Rasm.Materials.Maps;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
@@ -14,97 +15,13 @@ namespace Rasm.Materials.Interchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum Fidelity { Kept, Approximated, Dropped }
-
-public enum FidelityCondition { Varies, ColorVaries, Even, Mixed, AboveOne, Tinted, Weighted, PartClear, PartScattering, Thin, Deep, Covered, Endless }
-
-public sealed record FidelityRule(Fidelity Fidelity) {
-    public Option<FidelityCondition> When { get; init; }
-    public Option<string> As { get; init; }
-    public Option<string> Unit { get; init; }
-    public Option<string> Extension { get; init; }
-    public Option<string> Conversion { get; init; }
-    public Option<string> Reason { get; init; }
-
-    [Description("Rules of a property whose lanes a reader keeps, keeps in part or lacks, one bit each. A color without its weight or a weight without its color loses nothing where the missing one is even and at its default")]
-    public static Seq<FidelityRule> Of(MaterialChannel channel, uint kept, uint reduced, FidelityRule approximated) {
-        uint whole = (1u << channel.Lanes) - 1u;
-        FidelityRule held = approximated with { Fidelity = Fidelity.Kept, Reason = None };
-        return (kept & whole, reduced & whole) switch {
-            (0u, 0u) => [],
-            (var every, _) when every == whole => [held],
-            (0b1000u, _) => [approximated with { When = FidelityCondition.Tinted }, held],
-            (0b0111u, _) => [approximated with { When = FidelityCondition.Weighted }, held],
-            _ => [approximated],
-        };
-    }
-}
-
-public sealed record PropertyFidelity(string Reader, MaterialProperty Property, FidelityRule Rule) {
-    private static readonly FrozenSet<MaterialProperty> s_relief = FrozenSet.ToFrozenSet([
-        MaterialProperty.Height, MaterialProperty.Slope, MaterialProperty.SlopeVariance, MaterialProperty.SlopeCovariance, MaterialProperty.SpreadSlope,
-        MaterialProperty.CoatHeight, MaterialProperty.CoatSlope, MaterialProperty.CoatSlopeVariance, MaterialProperty.CoatSlopeCovariance,
-        MaterialProperty.Displacement, MaterialProperty.Visibility, MaterialProperty.GlintDensity, MaterialProperty.GlintRoughness,
-        MaterialProperty.CoarseGlintDensity, MaterialProperty.CoarseGlintRoughness, MaterialProperty.CoarseGlintShare,
-    ]);
-
-    public bool IsSeen => (int)Property * sizeof(float) < Unsafe.SizeOf<metal_surface_properties>() || Property is >= MaterialProperty.Wall and <= MaterialProperty.WallShare || s_relief.Contains(Property);
-}
-
-public sealed record FidelityTable(string Reader, FidelityRule Otherwise, HashMap<MaterialProperty, Seq<FidelityRule>> Rules) {
-    private sealed record Delivery(string Title, FidelityRule Otherwise, ImmutableDictionary<string, Seq<FidelityRule>> Properties);
-
-    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
-    private sealed record Listing(ImmutableDictionary<string, Delivery> Deliveries);
-
-    private static readonly JsonSerializerOptions s_json = new(JsonSerializerOptions.Strict) {
-        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-        TypeInfoResolver = JsonTypeInfoResolver.Combine(LanguageExtJson.Instance, new DefaultJsonTypeInfoResolver()),
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
-    };
-    private static readonly FrozenDictionary<string, FidelityTable> s_listed = Read(MaterialListing.Source.Span);
-
-    public static FidelityTable Exr => s_listed["exr"];
-    public static FidelityTable OpenPbr => s_listed["open_pbr"];
-    public static FidelityTable PreviewSurface => s_listed["preview_surface"];
-    public static FidelityTable Gltf => s_listed["gltf"];
-    internal static FidelityTable Textures => s_listed["textures"];
-
-    private static FrozenDictionary<string, FidelityTable> Read(ReadOnlySpan<byte> listing) {
-        FrozenDictionary<string, MaterialProperty> names = MaterialListing.Current.Channels.ToFrozenDictionary(static channel => channel.Name, static channel => channel.Property, StringComparer.Ordinal);
-        return (JsonSerializer.Deserialize<Listing>(listing, s_json) ?? throw new JsonException(nameof(FidelityTable))).Deliveries
-            .ToFrozenDictionary(static row => row.Key, row => new FidelityTable(row.Value.Title, row.Value.Otherwise,
-                toHashMap(row.Value.Properties.Select(rules => (names[rules.Key], rules.Value)))), StringComparer.Ordinal);
-    }
-
-    public Seq<MaterialProperty> Stated => material_texel.Stored.Map(static channel => channel.Property).Filter(States).Strict();
-
-    public bool States(MaterialProperty property) => Rules.Find(property).IfNone([Otherwise]).Exists(static rule => rule.Fidelity is not Fidelity.Dropped);
-
-    [Description("Properties a reader holds as such, without those another one takes in")]
-    internal Seq<MaterialProperty> Own => Stated.Filter(static property => property is not (MaterialProperty.SlopeVariance or MaterialProperty.SlopeCovariance
-        or MaterialProperty.CoatSlopeVariance or MaterialProperty.CoatSlopeCovariance or MaterialProperty.CoatThickness)).Strict();
-
-    public Fin<Seq<PropertyFidelity>> Of(MaterialMaps maps) => maps.Stored.Map(Rows);
-
-    internal Seq<PropertyFidelity> Rows(MaterialMaps stored)
-        => material_texel.Stored.Map(static channel => channel.Property).Filter(stored.Matters).Map(property => new PropertyFidelity(Reader, property, Rule(stored, property))).Strict();
-
-    internal FidelityRule Rule(MaterialMaps stored, MaterialProperty property)
-        => Rules.Find(property).IfNone([]).Find(rule => rule.When.ForAll(condition => stored.Meets(condition, property))).IfNone(Otherwise);
-
-    [Description("What a file states beside its surface: constants its reader has no place for, and the finish of a coat a reader with one highlight took into the color")]
-    internal string Statement(MaterialMaps stored, bool finish) {
-        FrozenSet<MaterialProperty> lost = Rows(stored).Filter(row => row.Rule.Fidelity is Fidelity.Dropped
-            || (finish && row.Property is MaterialProperty.Coat or MaterialProperty.CoatIor or MaterialProperty.CoatDarkening)).Map(static row => row.Property).ToFrozenSet();
-        return JsonSerializer.Serialize(MaterialExr.Fields(stored, MaterialExr.Constants(stored).Filter(row => lost.Contains(row.Channel.Property)))
-            .ToSeq().ToImmutableSortedDictionary(static row => row.Key, static row => row.Value, StringComparer.Ordinal), JsonSerializerOptions.Strict);
-    }
-}
-
-public sealed record MaterialImport(string Name, MaterialMaps Maps, Seq<string> Unread) {
+public sealed record MaterialImport(string Name, MaterialMaps Maps, [property: Description("Nodes, files and parts of the source that were not read, by the names it gives them")] Seq<string> Unread) {
     [Description("Width of a repeat the relief in meters was worked out for, where the source states none. Ask for the real one and lay the maps at it")]
     public Option<UnitsNet.Length> AssumedWidth { get; init; }
+
+    [Description("Every material of a file of any format, of a picture, or of a folder or archive of pictures")]
+    public static IO<Seq<MaterialImport>> Open(string path)
+        => IO.lift(() => MaterialFormat.Of(path).ToFin(Fault.Of(ImagingReason.UnknownFormat, path))).Bind(format => format.Read(path));
 }
 
 public abstract record MaterialFormat {
@@ -114,21 +31,25 @@ public abstract record MaterialFormat {
 
     public abstract Seq<string> Extensions { get; }
 
+    [Description("Extensions it also writes")]
     public virtual Seq<string> Written => Extensions;
 
-    public virtual Seq<MaterialProperty> Properties => material_texel.Stored.Map(static channel => channel.Property).Strict();
+    [Description("Properties a file of it can show, for a caller that forms its maps for this format")]
+    public virtual Seq<MaterialProperty> Properties => material_texel.Properties;
 
     public static Option<MaterialFormat> Of(string path)
-        => Listed.Find(format => format.Holds(path)) || Some<MaterialFormat>(new TextureSet()).Filter(_ => Directory.Exists(path));
+        => Listed.Find(format => format.Holds(path)) || Some<MaterialFormat>(new TextureSet()).Filter(_ => Directory.Exists(path) || PictureFile.Extensions.Contains(Path.GetExtension(path)));
 
     public bool Holds(string path) => Extensions.Exists(extension => path.EndsWith(extension, StringComparison.OrdinalIgnoreCase));
 
+    [Description("What a receiver of these maps is left with, one row for each property the material uses")]
     public abstract Fin<Seq<PropertyFidelity>> Fidelity(MaterialMaps maps);
 
     public abstract IO<Seq<(string Name, BlobSource Source)>> Files(MaterialMaps maps, string file);
 
     public abstract IO<Seq<MaterialImport>> Read(string path);
 
+    [Description("Writes the file with the pictures it needs beside it, all of them or none, and gives their paths")]
     public IO<Seq<string>> Write(MaterialMaps maps, string path)
         => from target in IO.lift(() => FilePath.From(Path.GetFullPath(path)))
            from files in Files(maps, Path.GetFileName(target.To()))
@@ -137,80 +58,67 @@ public abstract record MaterialFormat {
            select placed.Map(static file => file.Target.To()).Strict();
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+[Description("What a glTF or USD file shows its material on. Without one it is a sheet of one repeat, or nothing for maps of an object")]
+public sealed class MaterialShape {
+    private readonly Func<MaterialMaps, Fin<Option<MeshBody>>> _body;
 
-internal static class MaterialReading {
-    private static readonly FrozenDictionary<MaterialProperty, (MaterialProperty Weight, int Lane, bool Always)> s_weights = new (MaterialProperty Weight, int Lane, Seq<MaterialProperty> Always, Seq<MaterialProperty> Changed)[] {
-        (MaterialProperty.Conductor, 3, [MaterialProperty.Conductor], [MaterialProperty.EdgeTint, MaterialProperty.ConductorWeight]),
-        (MaterialProperty.Haze, 3, [MaterialProperty.Haze, MaterialProperty.HazeRoughness], [MaterialProperty.HazeAnisotropy, MaterialProperty.HazeWithin, MaterialProperty.HazeLean]),
-        (MaterialProperty.Transmission, 3, [MaterialProperty.Transmission, MaterialProperty.Thickness], [
-            MaterialProperty.TransmissionDepth, MaterialProperty.Scattering, MaterialProperty.TransmissionScatterAnisotropy, MaterialProperty.Dispersion,
-        ]),
-        (MaterialProperty.Subsurface, 3, [MaterialProperty.Subsurface], [MaterialProperty.SubsurfaceRadius, MaterialProperty.SubsurfaceScatterAnisotropy]),
-        (MaterialProperty.Coat, 3, [MaterialProperty.Coat, MaterialProperty.CoatRoughness, MaterialProperty.CoatIor, MaterialProperty.CoatDarkening], [
-            MaterialProperty.CoatAnisotropy, MaterialProperty.CoatThickness, MaterialProperty.CoatSlope, MaterialProperty.CoatSlopeVariance, MaterialProperty.CoatSlopeCovariance,
-        ]),
-        (MaterialProperty.Fuzz, 3, [MaterialProperty.Fuzz, MaterialProperty.FuzzRoughness], [MaterialProperty.FuzzLean]),
-        (MaterialProperty.ThinFilmWeight, 0, [MaterialProperty.ThinFilmThickness, MaterialProperty.ThinFilmIor], []),
-        (MaterialProperty.Emission, 3, [MaterialProperty.Emission], []),
-        (MaterialProperty.Fluorescence, 3, [MaterialProperty.Fluorescence, MaterialProperty.FluorescenceBand], []),
-        (MaterialProperty.GlintDensity, 0, [], [MaterialProperty.GlintRoughness, MaterialProperty.CoarseGlintDensity]),
-        (MaterialProperty.CoarseGlintDensity, 0, [], [MaterialProperty.CoarseGlintRoughness, MaterialProperty.CoarseGlintShare]),
-        (MaterialProperty.WallDepth, 0, [], material_texel.Stored.Map(static channel => channel.Property).Filter(static property => property is >= MaterialProperty.Wall and <= MaterialProperty.WallFrom and not MaterialProperty.WallDepth).Strict()),
-    }.SelectMany(static row => row.Always.Map(property => (Property: property, Gate: (row.Weight, row.Lane, true))) + row.Changed.Map(property => (Property: property, Gate: (row.Weight, row.Lane, false))))
-        .ToFrozenDictionary(static row => row.Property, static row => row.Gate);
+    private MaterialShape(Func<MaterialMaps, Fin<Option<MeshBody>>> body) => _body = body;
 
-    extension(MaterialMaps maps) {
-        internal bool Reaches(MaterialProperty property, int lane = 0) => maps.Range(property).Most[lane] > 0f;
+    public static MaterialShape Alone { get; } = new(static _ => Option<MeshBody>.None);
 
-        internal bool Varies(MaterialProperty property, int lanes = 4)
-            => Enumerable.Range(0, int.Min(lanes, property.Channel.Lanes)).Any(maps.Range(property).Varies);
+    [Description("Flat, at its real size, with as many repeats across and down")]
+    public static MaterialShape Sheet(int across = 1, int down = 1)
+        => new(maps => Fault.Unless(across > 0 && down > 0, ImagingReason.Range, (across, down)).Map(_ => Some(Flat(maps, new Vector2(across, down)))));
 
-        internal bool Matters(MaterialProperty property)
-            => property is MaterialProperty.CoatHeight ? !maps.Levelled
-                : s_weights.TryGetValue(property, out (MaterialProperty Weight, int Lane, bool Always) gate) switch {
-                    true when !maps.Reaches(gate.Weight, gate.Lane) => false,
-                    true when gate.Always => true,
-                    _ => maps.Varies(property) || maps.Range(property).Least != material_texel.Unformed.Values(property),
-                };
+    [Description("The object the maps are for, at its place")]
+    public static MaterialShape Mesh(MeshBody body)
+        => new(_ => from whole in Fault.Unless(!body.Triangles.IsEmpty && !body.Normals.Values.IsEmpty && !body.Coordinates.Values.IsEmpty,
+                        ImagingReason.Missing, (body.Triangles.Length, body.Normals.Values.Length, body.Coordinates.Values.Length))
+                    from split in body.ByVertex()
+                    select Some(split.Framed()));
 
-        private bool Levelled
-            => (maps.Plane(MaterialProperty.CoatHeight), maps.Plane(MaterialProperty.Height)) switch {
-                ( { IsSome: true } outer, { IsSome: true } inner) => (outer, inner).Apply(static (above, below) => above.Matches(below)).As().IfNone(noneValue: false),
-                ( { IsNone: true }, { IsNone: true }) => maps.Range(MaterialProperty.CoatHeight).Least == maps.Range(MaterialProperty.Height).Least,
-                _ => false,
-            };
+    internal static Fin<Option<MeshBody>> Geometry(Option<MaterialShape> stated, MaterialMaps maps)
+        => stated.IfNone(() => maps.Placement is MapPlacement.Unwrapped ? Alone : Sheet())._body(maps);
 
-        internal bool Mixed => maps.Any(MaterialProperty.Conductor, [MaterialProperty.Base, MaterialProperty.ConductorWeight], static (texel, conductor)
-            => conductor.W is > 0f and < 1f && Vector3.GreaterThanAny(
-                Vector3.Abs(texel.surface.@base.AsVector3() * texel.surface.@base[3] - conductor.AsVector3() * texel.surface.conductor_weight), new Vector3(1f / byte.MaxValue)));
-
-        [Description("The largest number stands for a thing that is nowhere near")]
-        private bool Endless(MaterialProperty property)
-            => maps.Range(property) is var range && (Vector4.EqualsAny(Vector4.Abs(range.Least), new Vector4(float.MaxValue)) || Vector4.EqualsAny(Vector4.Abs(range.Most), new Vector4(float.MaxValue)));
-
-        [Description("Range of the numbers a picture can hold, as the largest one would leave no step for the rest")]
-        internal LaneRange Bounded(MaterialProperty property)
-            => maps.Endless(property) ? maps.Range(property, [], static (_, value) => Vector4.ConditionalSelect(Vector4.Equals(Vector4.Abs(value), new Vector4(float.MaxValue)), new Vector4(float.NaN), value))
-                : maps.Range(property);
-
-        internal bool Any(MaterialProperty property, Seq<MaterialProperty> others, Func<material_texel, Vector4, bool> holds)
-            => maps.Range(property, others, (texel, value) => new Vector4(holds(texel, value) ? 1f : 0f)).Most.X > 0f;
-
-        internal bool Meets(FidelityCondition condition, MaterialProperty property) => condition switch {
-            FidelityCondition.Varies => maps.Varies(property),
-            FidelityCondition.ColorVaries => maps.Varies(property, lanes: 3),
-            FidelityCondition.Even => !maps.Varies(property),
-            FidelityCondition.Mixed => maps.Mixed,
-            FidelityCondition.AboveOne => Vector3.GreaterThanAny(maps.Range(property).Most.AsVector3(), Vector3.One),
-            FidelityCondition.Tinted => maps.Range(property) is var range && (range.Least.AsVector3() != Vector3.One || range.Most.AsVector3() != Vector3.One),
-            FidelityCondition.Weighted => maps.Range(property) is var range && (range.Least.W, range.Most.W) != (1f, 1f),
-            FidelityCondition.Endless => maps.Endless(property),
-            FidelityCondition.PartClear => maps.Any(MaterialProperty.Transmission, [], static (_, clear) => clear.W is > 0f and < 1f),
-            FidelityCondition.PartScattering => maps.Any(MaterialProperty.Subsurface, [], static (_, scattered) => scattered.W is > 0f and < 1f),
-            FidelityCondition.Thin => maps.Reaches(MaterialProperty.GeometryThinWalled),
-            FidelityCondition.Covered => !maps.Levelled,
-            FidelityCondition.Deep => maps.Range(property).Most.X is 0f && maps.Range(MaterialProperty.GeometryThinWalled).Least.X < 1f,
+    private static MeshBody Flat(MaterialMaps maps, Vector2 repeats) {
+        Vector2 half = maps.Pitch.Map(pitch => (float)pitch.Meters * new Vector2(maps.Extent.Width, maps.Extent.Height)).IfNone(Vector2.One) * repeats / 2f;
+        uint[] triangles = [0u, 1u, 2u, 0u, 2u, 3u];
+        return new MeshBody(new Vector3[] { new(-half.X, -half.Y, 0f), new(half.X, -half.Y, 0f), new(half.X, half.Y, 0f), new(-half.X, half.Y, 0f) }, triangles) {
+            Normals = new(new[] { Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ }, triangles),
+            Coordinates = new(new Vector2[] { Vector2.Zero, new(repeats.X, 0f), repeats, new(0f, repeats.Y) }, triangles),
         };
     }
+}
+
+// --- [LISTING]
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+internal sealed record FormatListing(
+    ImmutableDictionary<string, FormatListing.Delivery> Deliveries, ImmutableDictionary<string, FormatListing.Gate> Weights, ImmutableDictionary<string, ImmutableDictionary<string, string>> Models,
+    ImmutableDictionary<string, Seq<TextureFile>> Profiles, ImmutableDictionary<string, FormatListing.Kind> FileNames, ImmutableDictionary<string, TextureLane> PackedLetters) {
+    internal sealed record Delivery(string Title, PropertyFidelity Otherwise, ImmutableDictionary<string, Seq<PropertyFidelity>> Properties);
+
+    internal sealed record Gate {
+        public Seq<string> Always { get; init; }
+        public Seq<string> Changed { get; init; }
+    }
+
+    internal sealed record Kind(Seq<string> Names, Seq<TextureLane> Channels) {
+        public Seq<string> FinalLetters { get; init; }
+        public bool Color { get; init; }
+        public Seq<TextureLane> Assumed { get; init; }
+    }
+
+    private static readonly FrozenDictionary<string, MaterialProperty> s_properties = MaterialListing.Current.Channels.ToFrozenDictionary(static channel => channel.Name, static channel => channel.Property, StringComparer.Ordinal);
+
+    internal static JsonSerializerOptions Json { get; } = new(JsonSerializerOptions.Strict) {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, IgnoreReadOnlyProperties = true,
+        TypeInfoResolver = JsonTypeInfoResolver.Combine(LanguageExtJson.Instance, new DefaultJsonTypeInfoResolver()),
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
+    };
+
+    internal static FormatListing Current { get; } = JsonSerializer.Deserialize<FormatListing>(MaterialListing.Source.Span, Json) ?? throw new JsonException(nameof(FormatListing));
+
+    internal static (MaterialProperty Property, int Index) Lane(string name)
+        => name.Split('.') is [var property, var lane] ? (s_properties[property], int.Parse(lane, CultureInfo.InvariantCulture)) : (s_properties[name], 0);
 }

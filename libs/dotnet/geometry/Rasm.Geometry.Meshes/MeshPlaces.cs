@@ -4,10 +4,11 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.ClangSharp;
-using UnitsNet;
 using static Rasm.Geometry.Meshes.MeshCalls;
 
 namespace Rasm.Geometry.Meshes;
+
+using UnitsNet;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

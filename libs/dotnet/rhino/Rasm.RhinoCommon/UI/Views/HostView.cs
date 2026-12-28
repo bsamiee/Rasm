@@ -318,19 +318,3 @@ public class HostFrame : Panel {
         base.Dispose(disposing);
     }
 }
-
-internal sealed class PageFrame(Func<IO<Mounted>> mount) : IDisposable {
-    private readonly Lazy<HostFrame> _frame = new(() => new HostFrame(() => mount().Bind(static mounted => mounted.Styled)));
-
-    internal HostFrame Control => _frame.Value;
-
-    private Option<HostFrame> Opened => _frame.IsValueCreated ? Some(Control) : None;
-
-    internal bool Activated(bool active) => Session.Run((active ? Some(Control) : Opened).Traverse(frame => frame.Hosted.Showing(active)).As()).IsSucc;
-
-    internal Unit Reread() => Opened.Iter(static frame => frame.Hosted.Reread());
-
-    internal bool Run(Func<Mounted, IO<Unit>> step) => Opened.ForAll(frame => frame.Hosted.Run(step));
-
-    public void Dispose() => Opened.Iter(static frame => frame.Dispose());
-}

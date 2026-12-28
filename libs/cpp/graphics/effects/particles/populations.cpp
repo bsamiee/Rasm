@@ -64,7 +64,8 @@ auto walkable(const population_emission& emission) -> std::expected<void, schedu
     const auto tile = double{emission.tile};
     const auto passes = [&](double times) { return across(emission, static_cast<float>(tile / times)).whole() <= budget; };
     const auto tiled = [&] {
-        return passes(0x1p32) ? scheduling::within("emission.tile", tile, 0.0, tile / passing(passes)) : within_visits(emission.population, budget, controls, walked(emission.population, 0.0F, 0.0F));
+        return passes(0x1p32) ? scheduling::within("emission.tile", tile, 0.0, tile / shading::passing(passes))
+                              : within_visits(emission.population, budget, controls, walked(emission.population, 0.0F, 0.0F));
     };
     const auto spaced = [&] { return parted(emission) ? within_visits(emission.population, budget, controls, beside(emission)) : std::expected<void, scheduling_refusal>{}; };
     return (passes(1.0) ? std::expected<void, scheduling_refusal>{} : tiled()).and_then(spaced);

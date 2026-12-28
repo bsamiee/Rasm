@@ -20,7 +20,7 @@ enum { measured_columns = 7 };
 
 enum : uint32_t { imaging_ranks_limit = 1U << 8U, imaging_palette_limit = 1U << 8U, imaging_palette_turn_limit = 1U << 6U };
 
-enum : uint32_t { imaging_scope_planes = 4U, imaging_scope_most_marks = 256U, imaging_scope_most_bins = 65536U };
+enum : uint32_t { imaging_scope_limit = 8U, imaging_scope_planes = 4U, imaging_scope_most_marks = 256U, imaging_scope_most_bins = 65536U };
 
 enum : uint32_t { imaging_tile_threads = 1U << 10U, imaging_tile_most_pixels = 1U << 27U, imaging_patch_most_taps = 64U, imaging_digest_words = 4U, imaging_whole_longest_side = 65535U };
 
@@ -28,9 +28,9 @@ enum : uint32_t { imaging_tile_threads = 1U << 10U, imaging_tile_most_pixels = 1
 
 // --- [ROLES]
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_measurement_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(open))) imaging_measurement_role : uint32_t {
     imaging_measurement_role_picture,
-    imaging_measurement_role_other MEANING("Picture a difference is taken against, with the extent of the first"),
+    imaging_measurement_role_other MEANING("Picture a difference is taken against, with the extent of the first, or whole and of any size where an alignment places it"),
     imaging_measurement_role_selection MEANING("Share of each pixel that counts, in red, from a picture of any size"),
     imaging_measurement_role_quantities
     MEANING("The first three lanes of the first reading, and its weight in alpha, at each pixel or at as many as the measurement samples. Ranks in lanes and palettes are taken from it"),
@@ -45,15 +45,16 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_measurement_rol
             "picture, and their weight in alpha"),
     imaging_measurement_role_entries MEANING("The colors alone, opaque, to paint a picture in. One that no pixel took is the color most of them took"),
     imaging_measurement_role_labels MEANING("For each pixel the place of its color in the palette and its own place in shares of the picture, below 0 in red where it does not count"),
-    imaging_measurement_role_tallies MEANING("Buffer of the whole counts of a scope, plane by plane, row by row"),
-    imaging_measurement_role_drawing MEANING("The scope drawn from its counts"),
+    imaging_measurement_role_tallies MEANING("Buffer of the whole counts of every scope, one after the other, each plane by plane and row by row"),
+    imaging_measurement_role_drawing MEANING("The first scope drawn from its counts"),
+    imaging_measurement_role_counts MEANING("The whole counts of the first scope as a picture of its bins, a plane to a lane"),
+    imaging_measurement_role_cells MEANING("For each pixel the bin of the first scope it falls in, a plane to a lane, below 0 where a plane does not count it"),
     imaging_measurement_role_tones MEANING("Level at the low and at the high share of each tile, in red and green, with 1 in alpha where a tile holds a pixel that counts"),
     imaging_measurement_role_patches MEANING("Mean of the first three lanes of the first reading in each patch, and the weight of its reads in alpha"),
     imaging_measurement_role_sums MEANING("The picture as it is stored, added up along its lines"),
     imaging_measurement_role_digest MEANING("Buffer of four words that tell the texels of one picture from those of another, whatever its reading"),
-    imaging_measurement_role_counts MEANING("The whole counts of a scope as a picture of its bins, a plane to a lane"),
-    imaging_measurement_role_cells MEANING("For each pixel the bin of a scope it falls in, a plane to a lane, below 0 where a plane does not count it"),
-    imaging_measurement_role_score_values MEANING("Values that 1024 even steps of a score from -4 to 4 stand for, in one row, which leads scores back to what was measured")
+    imaging_measurement_role_score_values MEANING("Values that 1024 even steps of a score from -4 to 4 stand for, in one row, which leads scores back to what was measured"),
+    imaging_measurement_role_beside MEANING("Drawing of the second scope, then its counts and its cells, and the same three for each scope after it, as imaging_scope_role names them")
 } imaging_measurement_role;
 
 // --- [READINGS]
@@ -66,7 +67,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_reading : uint3
     imaging_reading_clipping MEANING("1 for each channel outside the limits, then 1 where any is"),
     imaging_reading_difference MEANING("Greatest error of a channel against the second picture, sum of the three errors, sum of their squares, sum of the squares of the second picture"),
     imaging_reading_slope MEANING("Rise of the first measure to the right and up, each times the length of the slope, that length squared, and the steeper of the two rises. The first two over the "
-                                  "third are the slope weighed by its own length"),
+                                  "third are the slope weighed by its own length. No pixel beyond the region or the selection is read, so a region gives what a crop of it does"),
     imaging_reading_errors MEANING("Error of each channel against the second picture, then the greatest amount of a channel in either")
 } imaging_reading;
 
@@ -133,7 +134,10 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_ranks_order : u
 
 typedef struct imaging_palette {
     uint32_t count PARAMETER(parameter_unit_one, 1U, imaging_palette_limit, "Colors to find");
-    uint32_t turns PARAMETER(parameter_unit_one, 1U, imaging_palette_turn_limit, "Times each color moves to the mean of the pixels nearest it. It starts from the pixels at even steps of light")
+    uint32_t turns PARAMETER(parameter_unit_one,
+        1U,
+        imaging_palette_turn_limit,
+        "Times each color moves to the mean of the pixels nearest it. It starts from the pixels at even steps of light, and where no pixel is nearest it, it goes to the one farthest from them all")
         USUAL(8U, 24U);
     uint32_t perceived MEANING("1 to compare colors as they are seen, in Oklab, 0 to compare them as they are stored");
     metal_working_gamut gamut MEANING("Primaries of the linear light the colors are seen in");
@@ -191,8 +195,11 @@ typedef struct imaging_scope_drawing {
 typedef struct imaging_tiles {
     uint32_t columns PARAMETER(parameter_unit_one, 1, pixel_maximum_texture_side, "Tiles across the region of the first reading") USUAL(4, 32);
     uint32_t rows PARAMETER(parameter_unit_one, 1, pixel_maximum_texture_side, "Tiles down that region") USUAL(4, 32);
-    float low PARAMETER(
-        parameter_unit_one, 0.0F, 1.0F, "Share of the pixels of a tile below its low level. 0 with 1 for the high one gives the exact ends, anything between one of 64 even steps of display code");
+    float low PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "Share of the pixels of a tile below its low level. 0 with 1 for the high one gives the exact ends. Anything between finds one of 63 even steps of display code from "
+        "black to white, which go on to 100 times its light");
     float high PARAMETER(parameter_unit_one, 0.0F, 1.0F, "The same for its high level");
 } imaging_tiles;
 
@@ -218,7 +225,8 @@ typedef struct imaging_running_sum {
 typedef struct imaging_part {
     metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of the one given");
     metal_grid_origin whole SUPPLIED("Pixels of the whole picture, 0 where the one given is all of it");
-    Sample_region counted SUPPLIED("Pixels of the whole this part answers for, all 0 for every one given. Parts that overlap, so that a slope finds its neighbors, each count their own");
+    Sample_region counted SUPPLIED("Pixels of the whole this part answers for, all 0 for every one given. A slope needs its neighbors, so parts then overlap by a pixel "
+                                   "at least and each counts its own");
 } imaging_part;
 
 #ifndef __METAL_VERSION__
@@ -244,11 +252,13 @@ typedef struct imaging_measurement {
     const Imaging_followed* _Nullable followed;
     const imaging_ranks* _Nullable ranks;
     const imaging_palette* _Nullable palette;
-    const imaging_scope_view* _Nullable scope;
+    const imaging_scope_view* _Nullable scopes MEANING("Scopes of the picture, all counted as each pixel is read once");
+    size_t scope_count;
     const imaging_tiles* _Nullable tiles;
     const imaging_patches* _Nullable patches;
     const imaging_running_sum* _Nullable sum;
-    uint32_t samples MEANING("Most pixels the quantities are taken of, spread evenly over the picture, 0 for all");
+    metal_packed_float3x2 alignment MEANING("Place in the picture to place in the other one, both from 0 to 1, for differences and errors of what lies elsewhere there. All 0 for the same pixel");
+    uint32_t samples MEANING("Most pixels the quantities, a palette and ranks in lanes are taken of, spread evenly over the picture, 0 for all. A picture and its parts take the same ones");
     imaging_part part MEANING("Place of a part of a picture too large to hold. Its stream holds one picture. Each part, in any order, is asked for the same and answers for all of them so far");
 } imaging_measurement;
 #endif
@@ -268,6 +278,12 @@ MEANING("Passes that answer what a picture holds: readings and their course over
         "roles asked for are worked out. A part of a picture answers all but its course over time, scores, tones of tiles and sums that run along a line. A palette and ranks in lanes then need "
         "samples, and any other rank is exact for a picture in halves and at most 1/2048 of itself too low for another") size_t
 imaging_measurement_plan(const imaging_measurement* _Nonnull measurement, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+MEANING("Role of the drawing, the counts or the cells of a scope, by its place among the scopes from 0 and the role the first one has") static inline uint32_t imaging_scope_role(
+    const uint32_t scope, const imaging_measurement_role role) {
+    const uint32_t first = scope == 0U ? STATIC_CAST(uint32_t, imaging_measurement_role_drawing) : STATIC_CAST(uint32_t, imaging_measurement_role_beside) + 3U * (scope - 1U);
+    return first + STATIC_CAST(uint32_t, role) - STATIC_CAST(uint32_t, imaging_measurement_role_drawing);
+}
 
 static inline uint32_t imaging_scope_bytes(const imaging_scope* _Nonnull scope) { return scope->columns * scope->rows * scope->planes * 4U; }
 

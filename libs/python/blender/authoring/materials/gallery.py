@@ -368,17 +368,20 @@ def keep_material(material: bpy.types.Material, folder: Path, metadata: AssetMet
     look = yield from portion(continued(design, Look.of), start=0.0, share=0.5)
     picture = combined(design, look).bind(lambda formed, seen: seen.square(formed.width, bpy.app.render_preview_size)).map(_displayed)
 
-    def published(live: bpy.types.Material, /) -> Generator[float, None, Outcome[Path]]:
-        preview = live.preview_ensure()
-        for plane in picture.to_option().to_list() if preview is not None else ():
+    def pictured(preview: bpy.types.ImagePreview, /) -> None:
+        for plane in picture.to_option().to_list():
             preview.image_size = plane.shape[1], plane.shape[0]
-            preview.image_pixels_float.foreach_set(numpy.ascontiguousarray(plane[::-1]).ravel())
-        return (yield from publish_assets(folder, name, {live: metadata}, namespace=namespace))
+            preview.image_pixels_float.foreach_set(plane[::-1].ravel().tolist())
+
+    def published(live: bpy.types.Material, /) -> Generator[float, None, Outcome[Path]]:
+        shown = present(live, "preview to be chosen by", live.preview_ensure()).map(pictured)
+        return (yield from continued(shown, lambda _: publish_assets(folder, name, {live: metadata}, namespace=namespace)))
 
     try:
         return (yield from portion(continued(held.resolve(), published), start=0.5, share=0.5))
     finally:
-        seq.iter(_previewed)(held.resolve().to_option().to_list() if picture.is_ok() else ())
+        for live in held.resolve().to_option().to_list() if picture.is_ok() else ():
+            _previewed(live)
 
 
 # --- [COMMANDS]

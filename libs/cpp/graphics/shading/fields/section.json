@@ -1,4 +1,60 @@
 {
+    "field_section": {
+        "wire": {
+            "corners": [
+                { "place": -0.5, "height": 0.5, "radius": 0.5 },
+                { "place": 0.5, "height": 0.5, "radius": 0.5 },
+                { "place": 0.5, "height": -0.5, "radius": 0.5 },
+                { "place": -0.5, "height": -0.5, "radius": 0.5 }
+            ],
+            "closed": 1
+        },
+        "ribbon": {
+            "corners": [
+                { "place": -0.5, "height": 0.03, "radius": 0.03 },
+                { "place": 0.5, "height": 0.03, "radius": 0.03 },
+                { "place": 0.5, "height": -0.03, "radius": 0.03 },
+                { "place": -0.5, "height": -0.03, "radius": 0.03 }
+            ],
+            "closed": 1
+        },
+        "tow": {
+            "corners": [
+                { "place": -0.5, "height": 0.09, "radius": 0.09 },
+                { "height": 0.14, "radius": 1.6 },
+                { "place": 0.5, "height": 0.09, "radius": 0.09 },
+                { "place": 0.5, "height": -0.09, "radius": 0.09 },
+                { "height": -0.14, "radius": 1.6 },
+                { "place": -0.5, "height": -0.09, "radius": 0.09 }
+            ],
+            "closed": 1
+        },
+        "bead": {
+            "corners": [
+                { "height": 0.55, "radius": 0.5 },
+                { "place": 0.46, "height": 0.12, "radius": 0.12 },
+                { "place": 0.52, "radius": 0.08 }
+            ],
+            "mirrored": 1
+        },
+        "vee": { "corners": [{ "height": -0.5 }, { "place": 0.5 }], "mirrored": 1 },
+        "cove": { "corners": [{ "height": -0.5, "radius": 0.5 }, { "place": 0.5, "height": -0.5, "radius": 0.5 }, { "place": 0.5 }], "mirrored": 1 },
+        "reed": { "corners": [{ "height": 0.3, "radius": 0.6 }, { "place": 0.5 }], "mirrored": 1 },
+        "wave": {
+            "corners": [
+                { "height": 0.5, "radius": 0.3 },
+                { "place": 0.5, "height": -0.5, "radius": 0.3 }
+            ]
+        },
+        "dovetail": {
+            "corners": [
+                { "place": 0.1, "height": 0.33, "radius": 0.02 },
+                { "place": 0.03, "radius": 0.02 },
+                { "place": 0.5, "radius": 0.02 }
+            ],
+            "mirrored": 1
+        }
+    },
     "field_pressing": {
         "reeded": { "pitch": [1.0, 0.0], "depth": 0.126, "synonyms": ["ribbed"] },
         "fluted": { "pitch": [1.0, 0.0], "depth": -0.088 },
@@ -7,10 +63,10 @@
         "diamond": { "base": "prismatic", "pitch": [1.0, 1.0], "depth": 0.146 },
         "pyramid": { "base": "diamond", "crossing": 2.0 },
         "cushion": { "pitch": [1.0, 1.0], "depth": 0.15, "crossing": 1.0, "synonyms": ["quilted", "pillow"] },
-        "blocks": { "corners": [{ "rounding": 0.02 }, { "place": 0.08, "height": 1.0, "rounding": 0.04 }, { "place": 0.92, "height": 1.0, "rounding": 0.04 }], "pitch": [1.0, 1.0], "depth": 0.1, "crossing": 2.0, "synonyms": ["waffle"] },
+        "blocks": { "corners": [{ "radius": 0.021 }, { "place": 0.08, "height": 1.0, "radius": 0.101 }, { "place": 0.92, "height": 1.0, "radius": 0.101 }], "pitch": [1.0, 1.0], "depth": 0.1, "crossing": 2.0, "synonyms": ["waffle"] },
         "knurl": {
             "source": "DIN 82, RGE: spirals of 30 degrees to either side of the axis and a profile angle of 90 degrees",
-            "corners": [{ "rounding": 0.03 }, { "place": 0.5, "height": 1.0, "rounding": 0.05 }],
+            "corners": [{ "radius": 0.036 }, { "place": 0.5, "height": 1.0, "radius": 0.062 }],
             "pitch": [1.0, 1.0],
             "turn": 1.0471976,
             "depth": 0.5,
@@ -20,8 +76,8 @@
         },
         "basket": { "base": "cushion", "depth": 0.057, "alternation": 1.0, "synonyms": ["basketweave"] },
         "seersucker": { "pitch": [1.0, 0.0], "depth": 0.1, "alternation": 0.5 },
-        "corrugated": { "corners": [{ "rounding": 0.25 }, { "place": 0.5, "height": 1.0, "rounding": 0.25 }], "pitch": [1.0, 0.0], "depth": 0.5 },
-        "trapezoidal": { "corners": [{ "rounding": 0.03 }, { "place": 0.15, "height": 1.0, "rounding": 0.03 }, { "place": 0.5, "height": 1.0, "rounding": 0.03 }, { "place": 0.65, "rounding": 0.03 }], "pitch": [1.0, 0.0], "depth": 0.15, "synonyms": ["box profile"] },
-        "corduroy": { "corners": [{ "rounding": 0.05 }, { "place": 0.15, "height": 0.6, "rounding": 0.1 }, { "place": 0.5, "height": 1.2, "rounding": 0.3 }, { "place": 0.85, "height": 0.6, "rounding": 0.1 }], "pitch": [1.0, 0.0], "depth": 0.35 }
+        "corrugated": { "corners": [{ "radius": 0.3125 }, { "place": 0.5, "height": 1.0, "radius": 0.3125 }], "pitch": [1.0, 0.0], "depth": 0.6667 },
+        "trapezoidal": { "corners": [{ "radius": 0.084 }, { "place": 0.15, "height": 1.0, "radius": 0.084 }, { "place": 0.5, "height": 1.0, "radius": 0.084 }, { "place": 0.65, "radius": 0.084 }], "pitch": [1.0, 0.0], "depth": 0.15, "synonyms": ["box profile"] },
+        "corduroy": { "corners": [{ "radius": 0.049 }, { "place": 0.15, "height": 0.6, "radius": 0.624 }, { "place": 0.5, "height": 1.2, "radius": 0.51 }, { "place": 0.85, "height": 0.6, "radius": 0.624 }], "pitch": [1.0, 0.0], "depth": 0.35 }
     }
 }

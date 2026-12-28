@@ -10,6 +10,9 @@
 #include <span>
 
 #include "graphics/effects/sky/lightning.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/paths.h"
 #include "metal/operation.hpp"
 
 namespace effects {
@@ -32,7 +35,7 @@ auto bare_bolt(std::span<const field_branch_station> way) -> effect_lightning {
         .way_count = way.size(),
         .channel = {.width = 0.25F},
         .flash = {.strokes = 1U, .decay = 0.01F, .repeat = 1},
-        .gas = {.core = {1, 1, 1}, .halo = {1, 1, 1}, .cooling = {1, 1, 1}},
+        .gas = {.core = {.x = 1, .y = 1, .z = 1}, .halo = {.x = 1, .y = 1, .z = 1}, .cooling = {.x = 1, .y = 1, .z = 1}},
         .light = 8,
         .view =
             {.camera =
@@ -56,7 +59,7 @@ TEST_CASE("A bolt thinner than a pixel sends the light of its whole face, howeve
     };
 
     @autoreleasepool {
-        const auto [across, length] = GENERATE(Placed{0.5F, 0.01F}, Placed{0.9F, 0.3F}, Placed{0.2F, 3}, Placed{0, 80});
+        const auto [across, length] = GENERATE(Placed{.across = 0.5F, .length = 0.01F}, Placed{.across = 0.9F, .length = 0.3F}, Placed{.across = 0.2F, .length = 3}, Placed{.across = 0, .length = 80});
         CAPTURE(across, length);
         const auto way = way_at(across, length);
         const auto bolt = bare_bolt(way);

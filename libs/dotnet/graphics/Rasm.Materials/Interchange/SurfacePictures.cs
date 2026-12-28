@@ -1,13 +1,41 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Video;
 using Rasm.Materials.Maps;
+using static Rasm.Imaging.Shading.ShadingTypes;
 using static Rasm.Materials.MaterialTypes;
 
 namespace Rasm.Materials.Interchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+internal sealed record PackedPicture(string Suffix, MaterialMaps Maps, Seq<MaterialProperty> Sources, Func<material_texel, Vector4> Value, Vector4 Gain, Vector4 Offset) {
+    internal bool Color { get; init; }
+    internal bool Alpha { get; init; }
+    internal OutputDepth Depth { get; init; } = OutputDepth.UInt8;
+    internal FileMetadata Metadata { get; init; } = FileMetadata.Empty;
+
+    internal static string FileName(string stem, string suffix) => $"{stem}_{suffix}{ImageFormat.Png.Extension}";
+
+    internal IO<Unit> Write(Stream stream) => Write(stream, divisor: 1, quality: None);
+
+    internal IO<Unit> Write(Stream stream, int divisor, Option<int> quality) {
+        PixelContent content = Color ? new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb) : new PixelContent.Values();
+        Func<Vector4, Vector4> encode = content.Encoding.Map(ColorEncoding.LinearSrgb.Transform).IfNone(identity);
+        PixelReader whole = Maps.Stream(content, Sources[0], Sources.Tail, (texel, _) => encode(Vector4.Clamp((Value(texel) * Gain) + Offset, Vector4.Zero, Vector4.One)));
+        return from size in IO.lift(PixelExtent.Validated(int.Max(1, whole.Extent.Width / divisor), int.Max(1, whole.Extent.Height / divisor)))
+               from pixels in IO.lift(whole.Reduced(size))
+               let lossless = new PictureFile.Raster(pixels, ImageFormat.Png, Depth) { Alpha = Alpha }
+               from written in quality.Filter(_ => !Alpha).Fold(lossless, static (file, stated) => file with { Format = ImageFormat.Jpeg, Depth = OutputDepth.UInt8, Quality = stated, Color = JpegColor.Ratio444 })
+                   .Write(Metadata with { Density = Maps.Pitch.Map(pitch => 1d / (divisor * (double)pitch.Inches)) }, stream)
+               select written;
+    }
+
+    internal static IO<byte[]> Held(Func<Stream, IO<Unit>> write) => IO.lift(static () => new MemoryStream()).Bind(stream => write(stream).Map(_ => stream.ToArray()));
+}
 
 internal enum LaneFit { Unit, Peak, Span }
 
@@ -30,15 +58,20 @@ internal sealed record SurfacePicture(string Suffix, Seq<MaterialProperty> Sourc
 
     internal static SurfacePicture Normal { get; } = new("normal", [MaterialProperty.Slope], static point => Facing(point.slope)) { Whole = true };
 
+    internal static SurfacePicture Light { get; } = new("emissive", [MaterialProperty.Emission, MaterialProperty.Coat], static point => new Vector4(point.emission, 1f)) { Color = true, Colors = LaneFit.Peak };
+
+    internal static SurfacePicture Coat(float index)
+        => new("clearcoat", [.. Coated, MaterialProperty.CoatRoughness, MaterialProperty.CoatSlopeVariance], point => new Vector4(surface_coat_cover(point.coat, point.coat_index, index), point.coat_roughness, 0f, 1f));
+
     internal static Vector4 Facing(Vector2 slope) => new((material_slope_normal(slope) * 0.5f) + new Vector3(0.5f), 1f);
 
     internal MeasuredPicture Measured(MaterialMaps maps) => new(this, maps, maps.Range(Sources[0], Sources.Tail, (texel, _) => Pack(material_exchanged(texel))));
 }
 
 internal sealed record MeasuredPicture(SurfacePicture Picture, MaterialMaps Maps, LaneRange Range) {
-    internal Vector4 Offset { get; } = new(0f, Picture.Second is LaneFit.Span ? Range.Least.Y : 0f, 0f, 0f);
-
     internal Vector4 Scale { get; } = Fitted(Picture, Range);
+
+    internal Vector4 Bias { get; } = new(0f, Picture.Second is LaneFit.Span ? Range.Least.Y : 0f, 0f, 0f);
 
     private static Vector4 Fitted(SurfacePicture picture, LaneRange range) {
         float strongest = SurfaceModel.Largest(range.Most.AsVector3());
@@ -58,35 +91,14 @@ internal sealed record MeasuredPicture(SurfacePicture Picture, MaterialMaps Maps
 
     internal bool IsMap => Range.Least != Range.Most;
 
-    internal string FileName(string stem) => MaterialPictures.FileName(stem, Picture.Suffix);
+    internal PackedPicture Packed {
+        get {
+            Vector4 varies = Picture.Whole ? Vector4.One : new(Lane(0), Lane(1), Lane(2), Range.Varies(3) ? 1f : 0f);
+            return new(Picture.Suffix, Maps, Picture.Sources, texel => Picture.Pack(material_exchanged(texel)), varies / Scale, Vector4.One - varies - (varies * Bias / Scale)) {
+                Color = Picture.Color, Alpha = Range.Varies(3), Depth = Picture.Wide ? OutputDepth.UInt16 : OutputDepth.UInt8,
+            };
 
-    internal IO<Unit> Write(Stream stream)
-        => Maps.Write(Picture.Sources, texel => Stored(Picture.Pack(material_exchanged(texel))), Picture.Color, Picture.Wide ? OutputDepth.UInt16 : OutputDepth.UInt8, Range.Varies(3), FileMetadata.Empty, stream);
-
-    internal IO<byte[]> Bytes => MaterialPictures.Held(Write);
-
-    private Vector4 Stored(Vector4 value) {
-        Vector4 fitted = (value - Offset) / Scale;
-        Vector3 color = Picture.Color ? ColorVaries ? fitted.AsVector3() : Vector3.One : new Vector3(Lane(0), Lane(1), Lane(2));
-        return Picture.Whole ? value : new Vector4(color, Lane(3));
-
-        float Lane(int index) => Range.Varies(index) ? fitted[index] : 1f;
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class MaterialPictures {
-    internal static string FileName(string stem, string suffix) => $"{stem}_{suffix}{ImageFormat.Png.Extension}";
-
-    internal static IO<byte[]> Held(Func<Stream, IO<Unit>> write) => IO.lift(static () => new MemoryStream()).Bind(stream => write(stream).Map(_ => stream.ToArray()));
-
-    extension(MaterialMaps maps) {
-        internal IO<Unit> Write(Seq<MaterialProperty> sources, Func<material_texel, Vector4> lanes, bool color, OutputDepth depth, bool alpha, FileMetadata metadata, Stream stream) {
-            PixelContent content = color ? new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb) : new PixelContent.Values();
-            Func<Vector4, Vector4> encode = content.Encoding.Map(ColorEncoding.LinearSrgb.Transform).IfNone(identity);
-            return new PictureFile.Raster(maps.Stream(content, sources[0], sources.Tail, (texel, _) => encode(Vector4.Clamp(lanes(texel), Vector4.Zero, Vector4.One))), ImageFormat.Png, depth) { Alpha = alpha }
-                .Write(metadata with { Density = maps.Pitch.Map(static pitch => 1d / (double)pitch.Inches) }, stream);
+            float Lane(int index) => (Picture.Color ? ColorVaries : Range.Varies(index)) ? 1f : 0f;
         }
     }
 }

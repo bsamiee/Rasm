@@ -299,6 +299,7 @@ struct Unit_place {
     uint quarters = 0U;
     uint size MEANING("Entry of the sizes it was laid with, 0 for the unit of the wall") = 0U;
     uint turned MEANING("End of its course where it belongs to the wall that meets this one, 1 the first and 2 the last, 0 where it is its own") = 0U;
+    uint zone MEANING("Zone it was laid in and which copy of it, 0 for the wall around") = 0U;
     float projection MEANING("Distance its face stands proud of the wall line, with all it stands in") = 0.0F;
     metal::packed_uint3 low_joints MEANING("Joint on each lower side, none where the wall ends"){0U, 0U, 0U};
     metal::packed_uint3 high_joints{0U, 0U, 0U};
@@ -306,6 +307,8 @@ struct Unit_place {
     uint parted MEANING("Axes divided so far, a bit for each") = 0U;
     uint inside MEANING("Division its inside follows, none once it is whole") = 1U;
     uint opposite MEANING("Division its last end is laid by where that is another, as in reversed bond") = 0U;
+
+    MEANING("Address and zone, which no other unit of its wall has") auto name() const -> int4 { return int4(int3(address), int(zone)); }
 
     auto divided(const int lane) const -> bool { return ((parted >> uint(lane)) & 1U) != 0U; }
 

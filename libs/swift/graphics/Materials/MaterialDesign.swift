@@ -106,7 +106,8 @@ internal import Synchronization
     public func control(at place: String) -> Control? {
         (steps + fields).lazy.compactMap { step -> Control? in
             let start = [step.place, step.name].compactMap(\.self).first { start in place.hasPrefix("\(start).") }
-            return start.flatMap { start in step.controls.flatMap(\.within).first { control in control.place == step.place + place.dropFirst(start.count) } }
+            let sought: String? = start.map { start in step.place + place.dropFirst(start.count) }
+            return sought.flatMap { sought in step.controls.flatMap(\.within).first { control in control.place == sought } }
         }.first
     }
 
@@ -177,15 +178,9 @@ internal import Synchronization
     // --- [SAVING]
 
     @concurrent public func write(to url: URL, gatheringPictures gathers: Bool = false) async throws(RenderingError) {
-        let folder = url.deletingLastPathComponent()
-        let pictures = OrderedSet(images.compactMap(\.picture))
-        let stem = url.deletingPathExtension().lastPathComponent
-        let paths = try await pictures.elements.indices.concurrentMap { index async throws(RenderingError) -> (FieldPicture, String) in
-            let picture = pictures[index]
-            return (picture, try await picture.saved(in: folder, named: "\(stem)_\(index + 1)", copies: gathers, by: library.pictures.context))
-        }
-        let places = Dictionary(uniqueKeysWithValues: paths)
-        let moved = images.compactMap { image -> Edit? in image.picture.flatMap { picture in places[picture] }.map { path in .write(image.place, path) } }
+        let pictures = Dictionary(images.compactMap { image in image.picture.map { picture in (image.path, picture) } }) { first, _ in first }
+        let paths = try await pictures.saved(beside: url, copies: gathers, by: library.pictures.context)
+        let moved = images.compactMap { image in paths[image.path].map { path in Edit.write(image.place, path) } }
         let design = try moved.isEmpty ? self : applying(moved)
         try RenderingError.bridging(as: RenderingError.unwritten) { try design.text.write(to: url, atomically: true, encoding: .utf8) }
     }
@@ -303,7 +298,7 @@ extension MaterialDesign {
     }
 }
 
-@unsafe private struct ControlReader {
+@safe private struct ControlReader {
     struct Position {
         var path = ""
         var offset = 0
@@ -324,8 +319,9 @@ extension MaterialDesign {
         unsafe stated = Set(UnsafeBufferPointer(start: node.stated, count: node.stated_count).map { place in unsafe String(cString: place) })
         let entries = unsafe UnsafeBufferPointer(start: node.entries, count: node.entry_count).map { entry in unsafe MaterialDesign.Entry(entry) }
         names = Dictionary(entries.compactMap { entry in entry.name.map { name in (entry.place, name) } }) { first, _ in first }
-        unsafe followed = UnsafeBufferPointer(start: node.controls, count: node.control_count).map { control in unsafe (control, false) }
-            + UnsafeBufferPointer(start: node.held, count: node.held_count).map { control in unsafe (control, true) }
+        let moving: [(control: field_control, isHeld: Bool)] = unsafe UnsafeBufferPointer(start: node.controls, count: node.control_count).map { control in unsafe (control, false) }
+        let held: [(control: field_control, isHeld: Bool)] = unsafe UnsafeBufferPointer(start: node.held, count: node.held_count).map { control in unsafe (control, true) }
+        unsafe followed = moving + held
     }
 
     func controls(of part: MaterialLibrary.Stage, in record: UnsafeRawPointer?, beside standard: UnsafeRawPointer?, at position: Position = Position()) -> [MaterialDesign.Control] {
@@ -356,18 +352,19 @@ extension MaterialDesign {
         case .choice:
             let numbers = unsafe parameter.numbers(at: place, count: parameter.lanes)
             let bits = numbers.first.map { number in Int64(number) } ?? 0
-            let chosen = parameter.cases.filter { _, value in value == bits || parameter.flags.contains(.combined) && value != 0 && value & bits == value }
-            return chosen.isEmpty ? .numbers(numbers) : .choice(Array(chosen.keys))
+            let chosen = parameter.cases.filter { choice in choice.value == bits || parameter.flags.contains(.combined) && choice.value != 0 && choice.value & bits == choice.value }
+            return chosen.isEmpty ? .numbers(numbers) : .choice(chosen.map(\.name))
         case .entry, .surface, .field: return unsafe .reference(Int(parameter.numbers(at: place, count: 1).first ?? 0))
         case .picture: return .picture(design.images.first { image in image.place == "\(self.place).\(position.path)" })
         case .word:
             let path = position.path
-            return .word(names[parameter.name == "name" ? String(path.dropLast(path == "name" ? 4 : 5)) : path] ?? "")
+            let named: String = parameter.name == "name" ? String(path.dropLast(path == "name" ? 4 : 5)) : path
+            return .word(names[named] ?? "")
         case .response: return unsafe .response(FieldResponse(place.loadUnaligned(as: field_response.self)))
         case .guide:
             let guide = unsafe place.loadUnaligned(as: material_guide.self)
             return unsafe .guide(FieldResponse(guide.response), field: guide.field == 0 ? nil : Int(guide.field) - 1, lane: guide.lane, extent: SIMD2(guide.extent))
-        case .part: return unsafe .part(part.map { part in unsafe controls(of: part, in: record, beside: standard, at: position) } ?? [])
+        case .part: return .part(part.map { part in unsafe controls(of: part, in: record, beside: standard, at: position) } ?? [])
         case .rows:
             func listed(_ record: UnsafeRawPointer?) -> [UnsafeRawPointer] {
                 let rows = unsafe record.map { record in unsafe (record + position.offset).loadUnaligned(as: field_knot_rows.self) }
@@ -375,7 +372,7 @@ extension MaterialDesign {
                 return unsafe first.map { first in unsafe (0..<Int(rows?.count ?? 0)).map { index in unsafe first + index * (part?.size ?? 0) } } ?? []
             }
             let (rows, usual) = unsafe (listed(record), listed(standard))
-            return unsafe .rows(
+            return .rows(
                 part.map { part in
                     unsafe rows.enumerated().map { index, row in
                         let entry = Position(path: "\(position.path)[\(index)]", rows: UInt32(position.offset) + 1, row: UInt32(index))

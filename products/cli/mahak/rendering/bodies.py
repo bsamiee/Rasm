@@ -11,6 +11,7 @@ from numpy.typing import NDArray
 
 from rasm.datablocks.meshes import write_mesh
 from rasm.datablocks.rna.descriptors import member_values
+from rasm.datablocks.rna.structs import struct_at
 from rasm.records.faults import present
 from rasm.records.transactions import unwrap
 from rasm.textures.materials.listing import Plane
@@ -85,8 +86,9 @@ class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     def marked(self, name: str, cells: NDArray[numpy.bool], /, *, back: bool = False) -> None:
         """States which cells, and whether the back, a layer of the surface covers."""
         covered = numpy.append(numpy.broadcast_to(cells, len(self.quads)), back)[: len(self.mesh.polygons)].astype(numpy.float32)
-        held = self.mesh.attributes
-        unwrap(present(self.mesh, name, held.get(name) or held.new(name, "FLOAT", "FACE"))).data.foreach_set("value", covered)
+        layers = self.mesh.attributes
+        layer = layers.get(name) or layers.new(name, "FLOAT", "FACE")
+        unwrap(present(self.mesh, name, struct_at(layer, "data", bpy.types.bpy_prop_collection))).foreach_set("value", covered)
         self.mesh.update()
 
     def reading(self, box: Box, /) -> NDArray[numpy.bool]:

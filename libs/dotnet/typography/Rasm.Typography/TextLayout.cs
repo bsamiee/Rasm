@@ -73,7 +73,7 @@ public sealed record TextLine {
 public sealed class TextLayout {
     private sealed record Letters(Option<int> Run, SKTextBlob Blob, SKPoint Origin, Seq<SKRect> Through, Seq<SKRect> Under);
 
-    private readonly ConcurrentDictionary<Option<(SKPixelGeometry Geometry, bool Independent)>, Seq<Letters>> _letters = new();
+    private readonly ConcurrentDictionary<Option<(SKPixelGeometry Geometry, bool Independent)>, Lazy<Seq<Letters>>> _letters = new();
     private readonly Lazy<Seq<(GlyphRun Run, SKPoint Origin)>> _glyphs;
     private readonly Lazy<Seq<(int Run, (int Start, int End) Range, SKRect Box)>> _boxes;
     private readonly Lazy<Map<int, Seq<((int Start, int End) Range, SKRect Box)>>> _groups;
@@ -106,7 +106,7 @@ public sealed class TextLayout {
         _lineBottoms = new(() => [.. lines.Map(static line => line.Bottom)]);
     }
 
-    public FontCollection Fonts => Paragraph.Fonts;
+    public FontCatalog Fonts => Paragraph.Fonts;
     public Seq<TextRun> Runs => Paragraph.Runs;
     public TextStyle TextStyle => Paragraph.TextStyle;
     public CultureInfo Culture => Paragraph.Culture;
@@ -155,11 +155,14 @@ public sealed class TextLayout {
             });
         });
 
-    private Seq<Letters> Lettered(SKSurfaceProperties? surface)
-        => _letters.GetOrAdd(Optional(surface).Map(static held => (held.PixelGeometry, held.IsUseDeviceIndependentFonts)),
-            _ => Glyphs.Choose(held => held.Run.Blob(surface).Map(blob => {
+    private Seq<Letters> Lettered(SKSurfaceProperties? surface) {
+        return _letters.GetOrAdd(Optional(surface).Map(static held => (held.PixelGeometry, held.IsUseDeviceIndependentFonts)),
+            static (_, input) => new Lazy<Seq<Letters>>(() => Placed(input.Layout, input.Surface)), (Layout: this, Surface: surface)).Value;
+
+        static Seq<Letters> Placed(TextLayout layout, SKSurfaceProperties? surface)
+            => layout.Glyphs.Choose(held => Optional(held.Run.Blob(surface)).Map(blob => {
                 (Seq<SKRect> through, Seq<SKRect> under) = held.Run.Source.Match(
-                    Some: run => held.Run.Lines(Runs[run].TextStyle.IfNone(TextStyle), blob),
+                    Some: run => held.Run.Lines(layout.Runs[run].TextStyle.IfNone(layout.TextStyle), blob),
                     None: static () => (Seq<SKRect>(), Seq<SKRect>()));
                 return new Letters(held.Run.Source, blob, held.Origin, Moved(through), Moved(under));
 
@@ -167,7 +170,8 @@ public sealed class TextLayout {
                     line.Offset(held.Origin);
                     return line;
                 }).Strict();
-            })).Strict());
+            })).Strict();
+    }
 
     // --- [OUTLINES]
 

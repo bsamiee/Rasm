@@ -64,7 +64,7 @@ struct Focused {
 };
 
 struct Scene {
-    const imaging_defocus& defocus;
+    imaging_defocus defocus;
     imaging_defocus_level level;
     Blurred finest;
     Resource glass;

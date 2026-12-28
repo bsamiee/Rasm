@@ -43,11 +43,11 @@ internal static class ControlEditor {
         (StudioState studio, Option<Key> hovered) = (state.Value, state.Hovered.Filter(_ => !state.Held));
         Seq<SurfaceTarget> walls = studio.Selected.Filter(static row => !row.IsFormed).Map(static row => row.Target).Strict();
         return (from finish in studio.Finish
-                where !walls.IsEmpty && !studio.Bench.Original && state.Session.Shows(StudioTools.Edit) && DesignMaterial.Forming.IsSucc
+                where !walls.IsEmpty && !studio.Bench.Original && (state.Session.Shows(StudioTools.Edit) || state.Session.Shows(StudioTools.Graph)) && DesignMaterial.Forming.IsSucc
                 select Widget.Deferred((nameof(Probe), finish.Formed), Probe(studio.Document, finish), probe =>
                     Widget.Deferred((walls, finish.MappingChannel, finish.Projected(finish.Formed)), new MaterialTarget.Surfaces(walls).Reached(studio.Document).Bind(reached => finish.Repeated(studio.Document, reached)), meshes =>
                         hovered.Bind(key => Place(finish.Design, key)).Map(place => Widget.Deferred((finish.Design, place),
-                            Shown(studio.Document, meshes, +(probe.Rest(finish.Design, place) | @catch(static error => !error.IsCancellation, static _ => IO.pure(Option<MaterialInfluence>.None)))),
+                            Shown(studio.Document, meshes, probe.Rest(finish.Design, place) | @catch(static error => !error.IsCancellation, static _ => IO.pure(Option<MaterialInfluence>.None))),
                             requiredForPresentation: false)).IfNone(Widget.Empty),
                     requiredForPresentation: false),
                 requiredForPresentation: false)).IfNone(Widget.Empty);

@@ -47,7 +47,7 @@ import PyOpenColorIO
 from rasm.rasters.color.processors import named_space, REC709_SCENE, space_processor
 from rasm.rasters.files.buffers import applied, rgba, unassociated
 from rasm.rasters.files.formats import Storage
-from rasm.rasters.files.images import headers, opened, read_pixels
+from rasm.rasters.files.images import headers, opened, read_channels
 from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.textures.errors import TextureReason
@@ -399,7 +399,7 @@ def read_texture(path: Path, layer: str, width: int, encoding: str | None, targe
         indices = tuple(spec.channelindex(selected.qualified(channel)) for channel in selected.channels)
         count, alpha = min(width, len(indices)), spec.alpha_channel
         channels = (*indices[:count], *((alpha,) if not numeric and alpha in indices[count:] else ()))
-        plane = read_pixels(path, reader, spec, subimage=selected.part, channels=channels, window=(spec.full_x, spec.full_y, spec.full_width, spec.full_height))
+        plane = read_channels(path, reader, spec, subimage=selected.part, channels=channels, window=(spec.full_x, spec.full_y, spec.full_width, spec.full_height))
         if encoded is None or numeric:
             return plane
 

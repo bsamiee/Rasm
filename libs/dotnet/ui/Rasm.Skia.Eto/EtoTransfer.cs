@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.Versioning;
 using AppKit;
 using Eto;
@@ -7,6 +8,7 @@ using Rasm.Editing;
 using Rasm.Skia.AppKit;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Interactions;
+using SkiaSharp;
 using Wacton.Unicolour;
 
 namespace Rasm.Skia.Eto;
@@ -39,18 +41,19 @@ public static class EtoTransfer {
         if (data.ControlObject is System.Windows.IDataObject native) System.Windows.Clipboard.SetDataObject(native, copy: true);
     }
 
+    [Description("What the clipboard holds now")]
+    public static Option<DataTransfer> Copied => Read(Clipboard.Instance);
+
     public static Option<DataTransfer> Read(IDataObject source)
         => (OperatingSystem.IsMacOS() ? ReadAppKit(source) : None)
             || DataTransfer.Read(Optional(source.GetString(DataTransfer.Format)))
-            || ReadFiles(source)
-            || Optional(source.Text).Map(static DataTransfer (text) => text);
+            || DataTransfer.Files(toSeq(source.Uris ?? []).Where(static uri => uri.IsAbsoluteUri && uri.IsFile).Select(static uri => uri.LocalPath))
+            || DataTransfer.Read(Optional(source.Text), () => source.ContainsImage
+                ? Optional(source.Image as Bitmap).Map(static picture => SKData.CreateCopy(picture.ToByteArray(ImageFormat.Png))) : None);
 
     [SupportedOSPlatform("macos")]
     private static Option<DataTransfer> ReadAppKit(IDataObject source)
         => Optional((source as Widget)?.ControlObject as NSPasteboard).Bind(AppKitPasteboard.Read);
-
-    private static Option<DataTransfer> ReadFiles(IDataObject source)
-        => DataTransfer.Files(toSeq(source.Uris ?? []).Where(static uri => uri.IsAbsoluteUri && uri.IsFile).Select(static uri => uri.LocalPath));
 
     // --- [DRAGGING]
 
@@ -97,6 +100,7 @@ public static class EtoTransfer {
             string text => ignore(target.Text = text),
             Seq<FileSystemInfo> files => ignore(target.Uris = [.. files.Map(static entry => new Uri(entry.FullName))]),
             Unicolour color => Colored(color),
+            SKData picture => ignore(target.Image = new Bitmap(picture.ToArray())),
         };
 
         Unit Colored(Unicolour color) {

@@ -49,10 +49,11 @@ auto Headless_document::create() -> unsigned int {
 }
 
 auto Headless_document::Close::operator()(unsigned int serial) noexcept -> void {
-    const auto* const found = CRhinoDoc::FromRuntimeSerialNumber(serial);
-    const bool refused = found != nullptr && !found->IsClosing() && !CRhinoDoc::CloseDocument(serial);
-    const auto held = refused ? std::optional{serial} : std::nullopt;
-    std::ranges::for_each(held, [](unsigned int) static noexcept { __builtin_verbose_trap("Rhino headless document", "CloseDocument refused the owned document"); });
+    const auto close = [serial] {
+        const auto* const found = CRhinoDoc::FromRuntimeSerialNumber(serial);
+        return found != nullptr && !found->IsClosing() && !CRhinoDoc::CloseDocument(serial) ? std::optional{serial} : std::nullopt;
+    };
+    std::ranges::for_each(close(), [](unsigned int) static noexcept { __builtin_verbose_trap("Rhino headless document", "CloseDocument refused the owned document"); });
 }
 
 }

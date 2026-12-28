@@ -47,7 +47,7 @@ public sealed record LampMask(Vector3 Center, [property: Description("Half its w
 public closed record SceneSurroundings {
     [Description("Sky, glow along the horizon and an upright strip of light, each a radiance in linear Rec.709 and W/(m² sr). As a photographer lights a sample until stated otherwise")]
     public sealed record Backdrop : SceneSurroundings {
-        private static readonly metal_studio s_usual = MaterialListing.Current.Presets<material_light_rig>().Head.Map(static preset => preset.Value.backdrop).IfNone(default(metal_studio));
+        private static readonly metal_studio s_usual = MaterialListing.Current.Presets<material_light_rig>().Head.Bind(static preset => preset.Value<material_light_rig>()).Map(static rig => rig.backdrop).IfNone(default(metal_studio));
 
         private readonly metal_studio _held;
 
@@ -82,11 +82,11 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
     private const float Radius = 0.5f;
     private const int ConeSteps = 1024;
 
-    private static readonly Func<(UnitsNet.Angle Beam, float Blend), Picture> s_cone = memoUnsafe<(UnitsNet.Angle Beam, float Blend), Picture>(Cone);
+    private static readonly Func<(UnitsNet.Angle Beam, float Blend), Picture> s_cone = memoUnsafe<(UnitsNet.Angle Beam, float Blend), Picture>(Coned);
 
     [Description("Lightings that state lamps and surroundings together, the usual one first. The lamps of any go with the surroundings of any other")]
     public static Seq<Preset<SceneLighting>> Presets { get; } = MaterialListing.Current.Presets<material_light_rig>()
-        .Map(static preset => new Preset<SceneLighting>(preset.Name, preset.Title, Of(preset.Value)) { Source = preset.Source, Synonyms = preset.Synonyms }).Strict();
+        .Choose(static preset => preset.Value<material_light_rig>().Map(rig => new Preset<SceneLighting>(preset.Name, preset.Title, Of(rig)) { Source = preset.Source, Synonyms = preset.Synonyms })).Strict();
 
     [Description("Key and fill as a photographer sets them around a sample of any size")]
     public static SceneLighting Photographic => Presets[0].Value;
@@ -142,7 +142,7 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
             StudioEmitter.Bulb => new EffectLamp.Sphere(center, UnitsNet.Length.FromMeters(distance * float.Sin(half)), radiance),
             StudioEmitter.Sun => new EffectLamp.Distant(lamp.Toward, radiance) { Radius = UnitsNet.Angle.FromRadians(half) },
         }) {
-            Profile = lamp.Coned ? Some(s_cone((lamp.Beam, lamp.Blend))) : None,
+            Profile = lamp.Coned ? Some(Cone(lamp.Beam, lamp.Blend)) : None,
             Emitter = lamp.Temperature.Kelvins > 0d && lamp.Gel.Light == Vector3.One ? Some(new LampEmitter { Spectrum = LampSpectrum.Thermal, Temperature = lamp.Temperature }) : None,
         };
 
@@ -157,7 +157,10 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
         static float Slant(float side) => float.Sqrt(1f + side * side);
     }
 
-    private static Picture Cone((UnitsNet.Angle Beam, float Blend) cone) {
+    [Description("The profile of a spotlight: the whole angle it opens to, and the share of that over which its light falls off toward the rim")]
+    public static Picture Cone(UnitsNet.Angle beam, float blend) => s_cone((beam, blend));
+
+    private static Picture Coned((UnitsNet.Angle Beam, float Blend) cone) {
         float edge = float.Cos(0.5f * (float)cone.Beam.Radians);
         float fade = float.Max((1f - edge) * cone.Blend, float.Epsilon);
         return Picture.Of(PixelFrame.Row([.. Enumerable.Range(0, ConeSteps).Select(at => {

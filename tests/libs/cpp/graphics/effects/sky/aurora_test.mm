@@ -14,6 +14,7 @@
 
 #include "graphics/effects/presets.h"
 #include "graphics/effects/sky/aurora.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/fields/paths.h"
 #include "metal/operation.hpp"
 

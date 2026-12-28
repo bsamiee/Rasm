@@ -43,7 +43,7 @@ public sealed record SceneView(CameraView Camera) {
                 double density = 1d / Quantities.As(print.Dot(DrawingScale.Full), doc.PageUnits);
                 return details.Traverse(detail => {
                     Vector3d frame = detail.Boundary.GetBoundingBox(accurate: false).Diagonal;
-                    return from dots in CaptureRequest.Pixels(frame.X, frame.Y, density, MidpointRounding.ToPositiveInfinity)
+                    return from dots in PagePrint.Pixels(frame.X, frame.Y, density, MidpointRounding.ToPositiveInfinity)
                            from camera in CameraView.Of(detail.Viewport, dots, doc.ModelUnits)
                            select new SceneView(camera) { Viewport = Some(detail.Viewport.Id) };
                 }).As();
@@ -311,7 +311,7 @@ file sealed record ShownScene(ViewportInfo Projection, Size Pixels, double Meter
                }).Strict();
 
         IO<PictureLayer> Layer(Seq<(uint Number, ShownSurface Surface)> drawn)
-            => DepthReading.Read(new DepthSource.Computed(Projection, drawn.Map(static row => new DepthObject(row.Number, row.Surface.Shape)).Strict(), grid) {
+            => DepthReading.Read(new DepthSource.Computed(Projection, drawn.Map(static row => (Id: row.Number, Geometry: (GeometryBase)row.Surface.Shape, Mesh: Option<MeshingParameters>.None)).Strict(), grid) {
                 InwardClippingRegions = Conversions.Present(!Cuts.IsEmpty, Cuts).ToSeq(),
                 IncludeTriangles = true,
             }, static reading => IO.lift((reading.Ids, reading.Triangles).Apply((ids, triangles) => new PictureLayer(reading.Depths, ids, triangles)).As()

@@ -31,12 +31,13 @@ extension Local_tone {
 
     public func plan(
         of scene: any MTLTexture, gains: [Detail_gain] = [], area: Float = 0.125, veil: Float? = nil, density: Float = 0, measuresAir: Bool = true,
-        reading measures: [local_tone_role: any MTLTexture] = [:], into picture: any MTLTexture, keeping findings: [local_tone_role: any MTLTexture] = [:]
+        from origin: metal_grid_origin = .init(), in whole: metal_grid_origin = .init(), reading measures: [local_tone_role: any MTLTexture] = [:], into picture: any MTLTexture,
+        keeping findings: [local_tone_role: any MTLTexture] = [:]
     ) -> Pass.Plan {
         let isGiven = measures[.veil] != nil || measures[.depth] != nil
         return Tone_by_area.plan(
-            self, gains: gains, area: area, veil: veil ?? (isGiven ? 0 : 0x1p-6), density: density, measuresAir: measuresAir, reading: measures.merging([.scene: scene]) { _, scene in scene },
-            writing: findings.merging([.picture: picture]) { _, picture in picture })
+            self, gains: gains, area: area, veil: veil ?? (isGiven ? 0 : 0x1p-6), density: density, measuresAir: measuresAir, origin: origin, whole: whole,
+            reading: measures.merging([.scene: scene]) { _, scene in scene }, writing: findings.merging([.picture: picture]) { _, picture in picture })
     }
 }
 
@@ -48,15 +49,15 @@ extension Depth_veil {
 
 extension Tone_by_area {
     fileprivate static func plan(
-        _ tone: Local_tone, gains: [Detail_gain], area: Float, veil: Float, density: Float, measuresAir: Bool, reading: [local_tone_role: any MTLTexture],
-        writing: [local_tone_role: any MTLTexture]
+        _ tone: Local_tone, gains: [Detail_gain], area: Float, veil: Float, density: Float, measuresAir: Bool, origin: metal_grid_origin = .init(), whole: metal_grid_origin = .init(),
+        reading: [local_tone_role: any MTLTexture], writing: [local_tone_role: any MTLTexture]
     ) -> Pass.Plan {
         Pass.Plan(
             reading: reading.mapValues { texture in .texture(texture) }, writing: writing.mapValues { texture in .texture(texture) }, library: .imaging
         ) { request, storage, size, refusal in
             gains.withUnsafeBufferPointer { gains in
                 let settings = unsafe Self(
-                    tone: tone, gains: gains.baseAddress, gain_count: gains.count, area: area, veil: veil, density: density, measures_air: measuresAir ? 1 : 0)
+                    tone: tone, gains: gains.baseAddress, gain_count: gains.count, area: area, veil: veil, density: density, measures_air: measuresAir ? 1 : 0, origin: origin, whole: whole)
                 return withUnsafePointer(to: settings) { settings in unsafe imaging_local_tone_plan(settings, request, storage, size, refusal) }
             }
         }

@@ -23,6 +23,7 @@ from rasm.materials.designs.nodes import GroupNode
 from rasm.materials.designs.trees import design_trees, DesignTree
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.progress import run_steps
+from rasm.textures.materials.library import MaterialLibrary
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -99,7 +100,6 @@ class LiveDesigns:
         self._window = self._window if window is None else window.as_pointer()
         self.addon.scheduler.repeat(self.advance, persistent=False)
 
-    @property
     def _noticed(self) -> bool:
         """Whether something changed since the pass at work began."""
         return self._met != self._heard
@@ -146,7 +146,7 @@ class LiveDesigns:
         Yields:
             Seconds to the next step.
         """
-        while self._noticed:
+        while self._noticed():
             while self._occupied() or time.monotonic() < self._quiet:
                 yield _WAIT
             self._met, item = self._heard, bpy.context.active_object
@@ -154,10 +154,10 @@ class LiveDesigns:
             if item is not None and designs and (self._edited or item.session_uid in self._asked or any(design.formed for design in designs)):
                 yield from self._formed(item, active=True)
             done = set() if item is None else {item.session_uid}
-            while not self._noticed and (other := self._stale(done)) is not None:
+            while not self._noticed() and (other := self._stale(done)) is not None:
                 done.add(other.session_uid)
                 yield from self._formed(other, active=False)
-            if not self._noticed:
+            if not self._noticed():
                 self._changed.clear()
                 self._asked.clear()
 
@@ -179,8 +179,12 @@ class LiveDesigns:
             Seconds to the next step.
         """
         materials = {design.material for design in _live_designs(item)}
-        read = LIBRARY[self.addon]().bind(lambda library: ObjectBake.of(bpy.context, item, library, slots=materials.__contains__, earlier=self._bake))
-        match read.bind(lambda bake: bake.identity().map(lambda full: (bake, full))):
+
+        def read(library: MaterialLibrary, /) -> Outcome[tuple[ObjectBake, str]]:
+            bake = ObjectBake.of(bpy.context, item, library, slots=materials.__contains__, earlier=self._bake)
+            return bake.bind(lambda held: held.identity().map(lambda full: (held, full)))
+
+        match LIBRARY[self.addon]().bind(read):
             case Error(faults):
                 self.message = faults[0].message
             case Ok((bake, full)):
@@ -189,9 +193,9 @@ class LiveDesigns:
                 if (active or item.session_uid in self._asked) and shows not in {full, coarse}:
                     yield from self._baking(bake.draft, coarse, whole=True)
                 rested = time.monotonic() + (4.0 * _WAIT if active else 0.0)
-                while shows != full and not self._noticed and time.monotonic() < rested:
+                while shows != full and not self._noticed() and time.monotonic() < rested:
                     yield _WAIT
-                if shows != full and not self._noticed and not bake.filed:
+                if shows != full and not self._noticed() and not bake.filed:
                     yield from self._baking(bake, full, whole=False)
 
     def _baking(self, bake: ObjectBake, identity: str, /, *, whole: bool) -> Generator[float]:
@@ -210,7 +214,7 @@ class LiveDesigns:
                 yield 0.0
                 while self._occupied():
                     yield _WAIT
-                if self._noticed and not whole:
+                if self._noticed() and not whole:
                     return
             shown: Outcome[ShownMaps] = run_steps(steps)
         match shown:

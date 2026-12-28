@@ -1,5 +1,5 @@
 {
-    "material_section": {
+    "field_section": {
         "slit_strand": {
             "corners": [
                 { "place": -0.5, "height": -0.39 },
@@ -477,6 +477,28 @@
         "turquoise_enamel": { "base": "blue_enamel", "filler": { "color": [0.05, 0.32, 0.34] } },
         "soiled_bed": { "source": "Dirt and corrosion that settled in an empty cell, a skin over its floor, estimated", "filler": { "color": [0.045, 0.032, 0.022], "roughness": 0.95, "ior": 1.5 }, "place": { "share": 1.0 }, "grooves": 0.05 }
     },
-    "material_layer": { "gilding": { "source": "Fire gilding of a few micrometers, assumed. Cuts and rubbed edges go through it", "share": 1.0, "thickness": 5e-6 } },
+    "material_spots": {
+        "enamel_pores": {
+            "source": "Glass in the cells of two plaques of about 1160 and 1170, Cleveland 1952.462.1 and 1953.274, CC0: open pores of 0.06 to 0.15 mm filled with brown. How many there are is an estimate",
+            "marks": { "base": "specks", "share": 0.004, "size": 0.00015, "least": 0.4, "depth": 0.35, "halvings": 1, "raggedness": 0.1, "seed": 411 },
+            "color": [0.1, 0.055, 0.028],
+            "dark": [0.04, 0.022, 0.012],
+            "opacity": 0.95,
+            "penetration": 0.0001,
+            "roughness": 0.8
+        }
+    },
+    "material_fractures": {
+        "enamel_cracks": {
+            "source": "The same plaques: cracks straight across a band of glass every 1 to 2.5 mm. Their opening is an estimate",
+            "synonyms": ["crazed enamel"],
+            "base": "stained_crazing",
+            "network": { "walls": { "amplitude": 2e-5, "wavelength": 0.002 }, "spacing": 0.0035, "length": 0.0035, "turn": 0.3, "spread": 0.5, "bend": 0.2, "aperture": 2e-5, "zone": 0.0, "zoning": 0.0, "finest": 0.0018, "seed": 412 }
+        }
+    },
+    "material_layer": {
+        "gilding": { "source": "Fire gilding of a few micrometers, assumed. Cuts and rubbed edges go through it", "share": 1.0, "thickness": 5e-6 },
+        "tinning": { "source": "Molten tin wiped over a pan with a cloth, 30 um, estimated. Scouring and stirring go through it", "share": 1.0, "thickness": 3e-5, "leveling": 0.5 }
+    },
     "material_mounting": { "hammered_wire": { "source": "Gold wire hammered into hatched iron, 0.12 mm proud with a round edge, estimated", "share": 1.0, "returning": 1.0, "thickness": 6e-5, "roll": 0.0003 } }
 }

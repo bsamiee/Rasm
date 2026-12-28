@@ -18,6 +18,8 @@
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/location.h"
 #else
+#include <stddef.h>
+
 #include "graphics/scheduling/plan.h"
 #endif
 

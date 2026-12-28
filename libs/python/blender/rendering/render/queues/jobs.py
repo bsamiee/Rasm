@@ -19,6 +19,7 @@ from rasm.addons.addon import Addon
 from rasm.blend_files.paths import rewrite_paths
 from rasm.blend_files.session import BlendFile, open_blend, save_blend
 from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import context_member, struct_at
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.trees.links import nested
@@ -28,6 +29,7 @@ from rasm.records.hashes import content_hash
 from rasm.records.transactions import commit, unwrap
 from rasm.render.capture.frames import source_file
 from rasm.render.capture.results import RENDERS
+from rasm.render.compositor_effects import render_effects
 from rasm.render.execution.engines import samples
 from rasm.render.execution.preflight import file_audit
 from rasm.render.execution.render import NATIVE_RENDERER, render_scope, RenderCall, Renderer
@@ -81,7 +83,8 @@ def render_queue(scopes: tuple[JobScope, ...], folder: Path, /, *, namespace: st
 
     with ExitStack() as rollback:
         rollback.callback(remove_folder, saved)
-        return commit(made_from(scopes).bind(lambda made: accumulated(starmap(job, enumerate(scopes))).bind(partial(queued, made, extension=""))), rollback)
+        ready = call_operator(bpy.ops.ed.flush_edits, {}).bind(lambda _: made_from(scopes))
+        return commit(ready.bind(lambda made: accumulated(starmap(job, enumerate(scopes))).bind(partial(queued, made, extension=""))), rollback)
 
 
 def captured_queue(addon: Addon, renderer: Renderer, plan: Plan, folder: Path, /) -> Outcome[RenderQueue]:
@@ -152,7 +155,7 @@ def hold_beside(held: ExitStack, scene: bpy.types.Scene, folder: Path, /, *, nam
 
 def separate_effect_files(scene: bpy.types.Scene, managed: bpy.types.NodeTree | None, /) -> None:
     """Has the File Output nodes of an artist's effects write into a folder named for the job, where nothing in their path tells two jobs apart."""
-    effects = nested(entry.node_group for entry in scene.compositor_effects if entry.enable_for_render and entry.node_group is not None and entry.node_group != managed)
+    effects = nested(tree for effect in render_effects(scene) if (tree := effect.node_group) is not None and tree != managed)
 
     def separated(node: bpy.types.CompositorNodeOutputFile) -> None:
         fields = catch(lambda: (*Formatter().parse(node.directory), *Formatter().parse(node.file_name)), exception=ValueError)().default_value(())

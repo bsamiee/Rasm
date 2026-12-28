@@ -28,6 +28,8 @@ public import Rendering
     public var bounced: FieldPicture? = nil
     public var shadowRays: Int = 1
 
+    public var drivers: EffectDriver { [depth, normals, albedo, light, hidden, open, bounced].compactMap(\.self).drivers }
+
     private var record: Relighting {
         Relighting(
             view: .init(), level: .init(level), retained: retained, ambient: .init(ambient), bounce: bounce, sky: .init(sky), discontinuity: discontinuity, shadow_bias: shadowBias,

@@ -10,6 +10,7 @@ using Rasm.Geometry.Meshes;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Depth;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
@@ -45,6 +46,17 @@ public sealed record ScenePicture([property: Description("Linear light with cove
     [Description("Texture this view was drawn into before, for one that goes through a ring of them. Omit for the same texture. Motion counts from there and a denoised picture keeps its frames, while other light starts anew")] public Option<IMTLTexture> Follows { get; init; }
     [Description("Forgets the samples the light holds, as for a texture whose pixels came from elsewhere")] public bool Restarts { get; init; }
 
+    [Description("Its light as a view of any other camera lays it over the same surfaces, for a scene of one camera drawn with its depths. The frame is the one that drew it")]
+    public Fin<SurfaceLight> From(SceneFrame frame) {
+        return from view in frame.Views is [var only] ? Fin.Succ(only) : Fault.Of(MetalReason.Unsupported, frame.Views.Count)
+               from depths in Plane(PlaneRole.Depth).ToFin(Fault.Of(MetalReason.Missing, PlaneRole.Depth))
+               select new SurfaceLight(Picture.Of(TextureLease.Lent(Radiance), new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.LinearSrgb)), view.Camera, depths) {
+                   Coding = view.Depth, Identities = Plane(PlaneRole.ObjectId),
+               };
+
+        Option<Picture> Plane(PlaneRole role) => Planes.TryGetValue(role, out FrameTexture held) ? Some(Picture.Of(TextureLease.Lent(held.Texture), new PixelContent.Values())) : None;
+    }
+
     internal unsafe Fin<material_picture> Parameters {
         get {
             return Fault.Unless(toSeq(Planes.Keys).ForAll(static role => Drawn.Exists(drawn => drawn == role)), MetalReason.Unsupported, nameof(Planes)).Map(_ => new material_picture {
@@ -76,10 +88,16 @@ public sealed class SceneFrame : IDisposable {
         => (_renderer, Picture, Samples, Views, Bounds) = (renderer, picture, samples, views, bounds);
 
     public IO<PixelFrame> Pixels
+        => Read(held => new PixelFrame(default, held.Shape.Extent, held.Shape.Extent, new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.LinearSrgb), pixels => held.Texels<float>().CopyTo(pixels)));
+
+    [Description("Writes its pixels, four numbers each from the top left, into memory of the caller, so whoever shows every frame keeps one buffer")]
+    public IO<Unit> CopyTo(Memory<float> pixels) => Read(held => fun(() => held.Texels<float>().CopyTo(pixels.Span))());
+
+    private IO<T> Read<T>(Func<TextureLease, T> read)
         => (from floating in IO.lift(Fault.Unless(Picture.Shape.Format is MTLPixelFormat.RGBA32Float, MetalReason.Unsupported, Picture.Shape.Format))
             from held in use(_renderer.Mapped(Picture))
-            from frame in IO.lift(() => new PixelFrame(default, held.Shape.Extent, held.Shape.Extent, new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.LinearSrgb), pixels => held.Texels<float>().CopyTo(pixels)))
-            select frame).Bracket();
+            from value in IO.lift(() => read(held))
+            select value).Bracket();
 
     public void Dispose() => Picture.Dispose();
 }
@@ -115,11 +133,11 @@ public sealed class SceneRenderer : IDisposable {
             .Bind(stream => stream.Follow(stream.Ask(), new(renderer, scene, target, sampling ?? new(), pace ?? WorkPace.Shared) { Lighting = Some(lighting) })).Bracket()))
             .Bind(static frame => IO.lift(frame.ToFin(Errors.Cancelled)));
 
-    [Description("The picture of a subject that is turned, edited or refined, as a moving one unless its sampling is stated. A subject is one picture on screen, so a material shown in two places or sizes is two. It goes on from what the subject already holds, so samples gather until the scene changes, an edit forms again only what it reached, and a lamp that moves leaves the surroundings as they are. A newer call ends this one after the sample under way with the picture it made, and answers none where this one still waited. Each earlier picture goes to `shown`, which keeps it by retaining its lease")]
-    public IO<Option<SceneFrame>> Follow(object subject, MaterialScene scene, SceneTarget target, Func<SceneFrame, IO<Unit>>? shown = null, SceneSampling? sampling = null, WorkPace? pace = null)
+    [Description("The picture of a subject that is turned, edited or refined, as a moving one unless its sampling is stated. A subject is one picture on screen, so a material shown in two places or sizes is two. It goes on from what the subject already holds, so samples gather until the scene changes, an edit forms again only what it reached, and a lamp that moves leaves the surroundings as they are. A newer call ends this one after the sample under way with the picture it made, and answers none where this one still waited. Each earlier picture goes to `shown`, which keeps it by retaining its lease. A host with a loop of its own states how many pictures a call draws before it answers, and calls again for the next")]
+    public IO<Option<SceneFrame>> Follow(object subject, MaterialScene scene, SceneTarget target, Func<SceneFrame, IO<Unit>>? shown = null, SceneSampling? sampling = null, WorkPace? pace = null, int steps = int.MaxValue)
         => (from stream in use(IO.lift(() => Kept(_streams, subject, _ => new SceneStream(Library, _opened))))
             from asked in IO.lift(() => stream.Value.Ask())
-            from frame in Apart(Library.Renderer.Bind(renderer => stream.Value.Follow(asked, new(renderer, scene, target, sampling ?? SceneSampling.Moving, pace ?? WorkPace.Shared) { Shown = shown })))
+            from frame in Apart(Library.Renderer.Bind(renderer => stream.Value.Follow(asked, new(renderer, scene, target, sampling ?? SceneSampling.Moving, pace ?? WorkPace.Shared) { Shown = shown, Steps = steps })))
             select frame).Bracket();
 
     [Description("Surroundings of a rig as a scene is lit by them, for kernels of the caller. The maps leave out the sun of a panorama, which comes beside them as a lamp, dark where none stands out")]
@@ -156,6 +174,8 @@ internal sealed record SceneRequest(MetalRenderer Renderer, MaterialScene Scene,
     internal Option<NativeLighting> Lighting { get; init; }
 
     internal Func<SceneFrame, IO<Unit>>? Shown { get; init; }
+
+    internal int Steps { get; init; } = int.MaxValue;
 }
 
 internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO<PixelFrame>> opened) : IDisposable {
@@ -289,14 +309,14 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
             _drawn = None;
             return follows ? standing.Native.Samples(aim.Picture.Radiance) : 0u;
         })
-               from held in Enumerable.InfiniteSequence(0, 1).FoldWhileM((Samples: start, Drawn: start > 0u), (state, _) => state.Drawn && (state.Samples >= goal || asked.IsCancellationRequested)
+               from held in Enumerable.InfiniteSequence(0, 1).FoldWhileM((Samples: start, Drawn: start > 0u), (state, step) => state.Drawn && (state.Samples >= goal || step >= request.Steps || asked.IsCancellationRequested)
                    ? IO.pure(Next.Done<(uint Samples, bool Drawn), (uint Samples, bool Drawn)>(state))
                    : Step(state.Drawn, Added(state.Samples))
                        .Bind(total => (total < goal ? Shown(total) : unitIO).Map(_ => Next.Loop<(uint Samples, bool Drawn), (uint Samples, bool Drawn)>((total, true)))))
                select held.Samples;
 
         uint Added(uint held)
-            => held is 0u ? 1u : request.Shown is null ? goal - held : uint.Min(uint.Clamp(held, 1u, uint.Max(sampling.Step, 1u)), goal - held);
+            => held is 0u ? 1u : request is { Shown: null, Steps: int.MaxValue } ? goal - held : uint.Min(uint.Clamp(held, 1u, uint.Max(sampling.Step, 1u)), goal - held);
 
         IO<uint> Step(bool drawn, uint samples)
             => IO.lift(environment => {

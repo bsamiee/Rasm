@@ -19,7 +19,7 @@ internal static class WarpMaps {
     [Description("Strokes a pixel walks through itself. A plane of offsets holds a longer list")]
     private const int StrokesInChain = 64;
 
-    private static readonly BoundRecord<KernelResource> s_moment = new(default, []);
+    private static readonly BoundRecord s_moment = new(default, []);
     private static readonly Seq<PlaneRole> s_mixed = [
         PlaneRole.Roughness, PlaneRole.Alpha, PlaneRole.Mask, PlaneRole.Reactive, PlaneRole.Exposure, PlaneRole.DenoiseStrength, PlaneRole.GainMap,
     ];
@@ -41,7 +41,7 @@ internal static class WarpMaps {
     [Description("Draws an image a pass holds through a warp into another")]
     internal static IO<Unit> Drawn(CommandScope scope, MPSImage source, MPSImage destination, Warp warp)
         => from moved in IO.lift(from held in TextureLease.Lent(source.Texture)
-                                 from extent in PixelExtent.Validated((int)destination.Width, (int)destination.Height)
+                                 from extent in destination.Dimensions
                                  from picture in Moved(Picture.Of(held, new PixelContent.Values()), warp, extent: Some(extent))
                                  select picture)
            from drawn in scope.Drawn(moved, destination)
@@ -60,18 +60,18 @@ internal static class WarpMaps {
 
     // --- [CHAINS]
 
-    private static Fin<BoundRecord<KernelResource>> Chained(Warp warp, Picture input, Option<PixelExtent> source = default)
+    private static Fin<BoundRecord> Chained(Warp warp, Picture input, Option<PixelExtent> source = default)
         => from counted in Fault.Unless(warp.Moments.Count <= InternalMetalTypes.warp_most_moments, ImagingReason.Miscounted, warp.Moments.Count)
            from chains in warp.Moments.Traverse(maps => Within(maps, warp.Sampler, input).Bind(held => held.Traverse(map => Step(map, input)).As())
                .Map(static steps => s_moment.Followed(steps))).As()
-           from record in BoundRecord.Of<Warp_sampling, KernelResource>(bind => new Warp_sampling {
+           from record in BoundRecord.Of(bind => new Warp_sampling {
                softened = warp.Softened.Map<metal_table_texture>(picture => bind(picture)).IfNone(default(metal_table_texture)),
                sampling = warp.Sampler.Sampling, reach = warp.Sampler.Sampling.Reach, overshoot = 0.75f, across = warp.Sampler.Across, down = warp.Sampler.Down,
                share = warp.Share.Value, feather = warp.Seam, dispersion = warp.Dispersion, axis = warp.Fringe.Map(static lens => lens.Axis).IfNone(Vector2.Zero),
                fringe = warp.Fringe.Map(static lens => lens.Amount).IfNone(0f), fringe_power = warp.Fringe.Map(static lens => lens.Power).IfNone(0f), taps = (uint)warp.Taps,
                shutter = warp.Shutter.Parameters(), moments = (uint)warp.Moments.Count, frames = (uint)warp.Earlier.Count + 1u,
                region = source.Map(static held => new Sample_region { right = held.Width, bottom = held.Height }).IfNone(default(Sample_region)),
-           }).Followed(chains).Following(warp.Share, static plane => plane, static (ref Warp_sampling held) => ref held.share, static (ref Warp_sampling held) => ref held.fields)
+           }).Followed(chains).Following(warp.Share, static (ref Warp_sampling held) => ref held.share, static (ref Warp_sampling held) => ref held.fields)
            select record;
 
     [Description("A chain the kernel can walk, the first maps of a longer one held as a picture of the places they reach")]
@@ -82,11 +82,11 @@ internal static class WarpMaps {
 
     // --- [MAPS]
 
-    private static Fin<BoundRecord<KernelResource>> Step(WarpMap map, Picture input) {
+    private static Fin<BoundRecord> Step(WarpMap map, Picture input) {
         return Stated().Bind(record => record.Following(
-            map.Share, static plane => plane, static (ref Warp_map held) => ref held.share, static (ref Warp_map held) => ref held.fields));
+            map.Share, static (ref Warp_map held) => ref held.share, static (ref Warp_map held) => ref held.fields));
 
-        Fin<BoundRecord<KernelResource>> Stated()
+        Fin<BoundRecord> Stated()
             => map switch {
                 WarpMap.Homography plane => Record(new Warp_homography { map = Of(warp_map_code.homography), matrix = plane.Matrix }),
                 WarpMap.Faces { Planes: var planes } => Listed(warp_map_code.faces, planes.Map(static plane => new Warp_face { onto = plane.Onto, shown = plane.Taken })),
@@ -133,14 +133,14 @@ internal static class WarpMaps {
             WrapMode.Mirror => warp_edge.mirror,
         };
 
-        static Fin<BoundRecord<KernelResource>> Record<T>(T record) where T : unmanaged => BoundRecord.Of<T, KernelResource>(record);
+        static Fin<BoundRecord> Record<T>(T record) where T : unmanaged => BoundRecord.Of<T>(record);
 
-        Fin<BoundRecord<KernelResource>> Listed<T>(warp_map_code kind, Seq<T> rows) where T : unmanaged
+        Fin<BoundRecord> Listed<T>(warp_map_code kind, Seq<T> rows) where T : unmanaged
             => Fault.Unless(rows.Count <= InternalMetalTypes.warp_most_rows, ImagingReason.Miscounted, (kind, rows.Count))
-                .Map(_ => BoundRecord.Of<Warp_rows, KernelResource>(new Warp_rows { map = Of(kind), count = (uint)rows.Count }).Joined<T>([.. rows]));
+                .Map(_ => BoundRecord.Of(new Warp_rows { map = Of(kind), count = (uint)rows.Count }).Joined<T>([.. rows]));
 
-        Fin<BoundRecord<KernelResource>> Read(Picture plane, warp_reading reading, Matrix4x4 gain, float carried = 0f)
-            => BoundRecord.Of<Warp_picture, KernelResource>(bind => new Warp_picture {
+        Fin<BoundRecord> Read(Picture plane, warp_reading reading, Matrix4x4 gain, float carried = 0f)
+            => BoundRecord.Of(bind => new Warp_picture {
                 map = Of(warp_map_code.picture), reading = reading, plane = bind(plane), gain = gain, sampling = Sampling.Linear, reach = Sampling.Linear.Reach, carried = carried,
             });
     }

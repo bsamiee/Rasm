@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -63,6 +64,19 @@ auto axis_of(const imaging_resizing& resizing, const scheduling_resource& output
     };
 }
 
+auto read_along(const Resized_axis& axis, std::uint32_t pixels) -> std::array<std::int32_t, 2> {
+    const auto breadth = static_cast<double>(axis.texels) / axis.whole;
+    const auto reach = double{resampling_reach(axis.shape, static_cast<float>(breadth))} + 1.0;
+    const auto first = axis.mirrored != 0U ? axis.whole - axis.origin - pixels : axis.origin;
+    const auto low = std::floor((static_cast<double>(first) + 0.5) * breadth - reach);
+    const auto high = std::floor((static_cast<double>(first) + pixels - 0.5) * breadth + reach) + 1.0;
+    const auto most = static_cast<double>(axis.texels);
+    const bool turns_over = (axis.beyond == metal_wrap_mode_code_periodic || axis.beyond == metal_wrap_mode_code_mirror) && (low < 0.0 || high > most);
+    const auto start = turns_over ? 0.0 : std::clamp(low, 0.0, most - 1.0);
+    const auto end = turns_over ? most : std::clamp(high, start + 1.0, most);
+    return {axis.first + static_cast<std::int32_t>(start), axis.first + static_cast<std::int32_t>(end)};
+}
+
 auto planned(const imaging_resizing& resizing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr double longest = pixel_maximum_texture_side;
     constexpr double farthest = std::numeric_limits<std::int32_t>::max();
@@ -116,11 +130,26 @@ auto resized(Plan& plan, Resource picture, const imaging_resizing& resizing, con
                     {constant(resizing_constant_filter, axis.shape.filter),
                         constant(resizing_constant_reads_color, colored && &axis == &steps.front()),
                         constant(resizing_constant_writes_color, colored && last)},
-                .reach = axis.mirrored + axis.transposed != 0U ? std::vector<Reach>{} : std::vector{axis.upright != 0U ? Reach{.down = pixels} : Reach{.across = pixels}}});
+                .reach = {axis.upright != 0U ? Reach{.down = pixels} : Reach{.across = pixels}}});
     });
 }
 
 // --- [INTERFACE]
+
+extern "C" auto imaging_resizing_source(const imaging_resizing* resizing, std::uint32_t width, std::uint32_t height) noexcept -> Sample_region {
+    const auto part = plane(scheduling_format_any, width, height);
+    const auto across = axis_of(*resizing, part, 0U);
+    const auto down = axis_of(*resizing, part, 1U);
+    const auto held = [](std::array<std::int32_t, 2> read, std::uint32_t side) {
+        const auto last = static_cast<std::int32_t>(side) - 1;
+        const auto start = std::clamp(read[0], 0, last);
+        return std::array{start, std::clamp(read[1], start + 1, last + 1)};
+    };
+    const bool transposed = across.transposed != 0U;
+    const auto columns = held(transposed ? read_along(down, height) : read_along(across, width), resizing->columns);
+    const auto rows = held(transposed ? read_along(across, width) : read_along(down, height), resizing->rows);
+    return {.left = columns[0], .top = rows[0], .right = columns[1], .bottom = rows[1]};
+}
 
 extern "C" auto imaging_resizing_plan(const imaging_resizing* resizing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return planned(*resizing, *request); }, storage, size, refusal);

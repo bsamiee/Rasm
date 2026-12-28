@@ -65,24 +65,22 @@ def converted_color(key: Identifier, config: PyOpenColorIO.Config, source: str, 
 
 
 def convert_to_display(image: Input, view: DisplayView, /, *, invert: Input = False, emulation: EmulationMode = "AUTO", key: Identifier | None = None) -> Expr:
-    """Applies the display transform, exposure in stops, and gamma or reverses those operations."""
-    node_members = display_view_properties(view, emulation=emulation, exposure=False)
+    """Applies the display transform, after exposure in stops and ahead of gamma, or takes a picture formed that way back to scene light."""
 
-    def scaled(source: Input, exposure: float) -> Expr:
-        return vector_math("SCALE", source, 2.0**exposure)
+    def exposed[T: Input](source: T, stops: float) -> T | Expr:
+        return source if stops == 0.0 else vector_math("SCALE", source, 2.0**stops)
 
-    def gamma(source: Input, exponent: float) -> Expr:
-        return Expr(kind=bpy.types.ShaderNodeGamma, inputs=(("Color", source), ("Gamma", exponent)), socket="Color", socket_type=bpy.types.NodeSocketColor)
+    def powered[T: Input](source: T, exponent: float) -> T | Expr:
+        return source if exponent == 1.0 else Expr(kind=bpy.types.ShaderNodeGamma, inputs=(("Color", source), ("Gamma", exponent)), socket="Color", socket_type=bpy.types.NodeSocketColor)
 
-    exposed, graded = view.exposure != 0.0, view.gamma != 1.0
+    def directed[T: Input](forward: T, inverse: T) -> T | Expr:
+        return forward if invert is False or forward is inverse else inverse if invert is True else where(invert, inverse, forward)
 
-    def directed[T: Input](source: T, forward: T | Expr, inverse: T | Expr) -> T | Expr:
-        return inverse if invert is True else forward if invert is False else where(invert, inverse, forward) if exposed or graded else source
-
-    entering = directed(image, scaled(image, view.exposure) if exposed else image, gamma(image, view.gamma) if graded else image)
-    node = Expr(kind=bpy.types.CompositorNodeConvertToDisplay, inputs=(("Image", entering), ("Invert", invert)), members=node_members, socket="Image", socket_type=bpy.types.NodeSocketColor)
+    inputs = ("Image", directed(exposed(image, view.exposure), powered(image, view.gamma))), ("Invert", invert)
+    members = display_view_properties(view, emulation=emulation, exposure=False)
+    node = Expr(kind=bpy.types.CompositorNodeConvertToDisplay, inputs=inputs, members=members, socket="Image", socket_type=bpy.types.NodeSocketColor)
     formed = node if key is None else node.keyed(key)
-    return directed(formed, gamma(formed, view.inverse_gamma) if graded else formed, scaled(formed, -view.exposure) if exposed else formed)
+    return directed(powered(formed, view.inverse_gamma), exposed(formed, -view.exposure))
 
 
 # --- [ALPHA]

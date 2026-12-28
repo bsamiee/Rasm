@@ -1,9 +1,12 @@
 {
-    "Press Enter when done": "اضغط Enter عند الانتهاء",
+    "Press Enter when done": "اضغط على مفتاح \u2066Enter\u2069 عند الانتهاء",
     "Do not show again": "عدم الإظهار مرة أخرى",
     "Undo": "تراجع",
     "Redo": "إعادة",
     "Clear": "مسح",
+    "Back": "السابق",
+    "Next": "التالي",
+    "Presets": "الإعدادات المسبقة",
     "Move": "نقل",
     "Limit": "الحد",
     "  all {0}": "  الكل {0}",

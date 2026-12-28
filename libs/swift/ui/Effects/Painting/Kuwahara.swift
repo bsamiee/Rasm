@@ -16,6 +16,7 @@ internal import SwiftUI
     public var form: FieldPicture? = nil
 
     public var appliesLimit: Bool { true }
+    public var drivers: EffectDriver { [regions, form].compactMap(\.self).drivers }
 
     private func placed(in frame: EffectFrame, share: Double = 1) -> imaging_kuwahara {
         var placed = brush

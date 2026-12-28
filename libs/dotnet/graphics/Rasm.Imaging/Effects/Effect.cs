@@ -54,11 +54,14 @@ public interface IEffect<TSelf> : IEffect where TSelf : class, IEffect<TSelf> {
 
     public EffectContext After(float mix, EffectContext context) => context;
 
+    [Description("Looks at the scene from beside the camera that the effect reads at the moment of a picture. It goes without one no host gives")]
+    public Seq<SceneSight> Sights(EffectContext context) => [];
+
     [Description("How far the effect reads around a pixel once what it measures is stated, none when it needs the whole picture")]
     public Option<EffectReach> Reach(EffectContext context) => None;
 
     [Description("Takes what the effect measures in all of the picture that reaches it and states it in the settings, so parts drawn on their own share it. None where nothing is left to measure")]
-    public Option<Func<PixelStream, IRenderer, IO<TSelf>>> Measuring() => None;
+    public Option<Func<PixelReader, IRenderer, IO<TSelf>>> Measuring() => None;
 
     [Description("Setting the effect around the hue of a light, none where it acts on no hue")]
     public Option<Func<Vector3, Fin<TSelf>>> AroundHue() => None;
@@ -108,7 +111,7 @@ public closed record EffectResult {
                 pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending, lit),
             Movement { Warp: var warp, Finish: var finish } =>
                 from placed in effect.Blend == BlendingMode.Normal || finish.IsSome ? Placed(warp, masks, effect, context) : warp
-                let warped = input.Through(placed with { Taps = context.Rendering ? int.Max(warp.Taps, 256) : warp.Taps })
+                let warped = input.Through(placed with { Taps = context.Live ? warp.Taps : int.Max(warp.Taps, 256) })
                 from combined in finish.Match(
                     Some: step => step(warped).Map(finished => effect.Blend.Mixed(warped, finished.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending).IfNone(warped)),
                     None: () => effect.Blend == BlendingMode.Normal ? warped : effect.Blend.Mixed(input, warped, effect.Mixed, masks, context.Blending).IfNone(input))
@@ -289,11 +292,13 @@ public abstract record Effect(Guid Id) {
 
     public abstract EffectNeeds Needs { get; }
 
+    internal abstract Seq<SceneSight> Sights(EffectContext context);
+
     public abstract TResult Read<TResult>(EffectReader<TResult> reader);
 
     public abstract Option<Func<Vector3, Fin<Effect>>> AroundHue();
 
-    internal abstract Option<Func<PixelStream, IRenderer, IO<Effect>>> Measuring();
+    internal abstract Option<Func<PixelReader, IRenderer, IO<Effect>>> Measuring();
 
     private protected Option<EffectReach> PlaceReach(EffectContext context)
         => Where.Cons(Mix.Follows.ToSeq()).Traverse(place => place.Reach(context)).As().Map(static reaches => reaches.Fold(new EffectReach(0), static (held, reach) => held | reach));
@@ -331,15 +336,18 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
                 + Motions.Fold(EffectNeeds.None, static (needs, motion) => needs + motion.Clock.Needs)
             : EffectNeeds.None;
 
+    internal override Seq<SceneSight> Sights(EffectContext context)
+        => Runs ? Motions.FoldM(State, (held, motion) => motion.Moved(held, context)).As().Map(state => state.Idle ? [] : state.Sights(context)).IfFail(Seq<SceneSight>()) : [];
+
     public override TResult Read<TResult>(EffectReader<TResult> reader) => reader.Read(this);
 
     public override Option<Func<Vector3, Fin<Effect>>> AroundHue()
         => State.AroundHue().Map<Func<Vector3, Fin<Effect>>>(around => light =>
             Fault.Unless(HueRange.HasHue(light), ImagingReason.Range, light).Bind(_ => around(light)).Map(Effect (state) => this with { State = state }));
 
-    internal override Option<Func<PixelStream, IRenderer, IO<Effect>>> Measuring()
+    internal override Option<Func<PixelReader, IRenderer, IO<Effect>>> Measuring()
         => Runs && !State.Idle
-            ? State.Measuring().Map<Func<PixelStream, IRenderer, IO<Effect>>>(measuring => (picture, renderer) => measuring(picture, renderer).Map(Effect (state) => this with { State = state }))
+            ? State.Measuring().Map<Func<PixelReader, IRenderer, IO<Effect>>>(measuring => (picture, renderer) => measuring(picture, renderer).Map(Effect (state) => this with { State = state }))
             : None;
 
     internal override Fin<Option<EffectStep>> Stepped(Picture input, EffectContext context, Func<int, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> ahead)

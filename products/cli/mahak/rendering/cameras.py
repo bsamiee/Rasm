@@ -52,13 +52,13 @@ class Camera(msgspec.Struct, frozen=True, kw_only=True):
         return 0.0, -math.cos(self.elevation), math.sin(self.elevation)
 
     def placed(self, scene: bpy.types.Scene, /) -> None:
-        """Films a scene through the camera."""
-        data, toward = bpy.data.cameras.new("camera"), Vector(self.direction)
+        """Films a scene through the camera, whose rows run along the x axis of the window at any height."""
+        data = bpy.data.cameras.new("camera")
         data.type, data.sensor_fit = "PERSP" if self.nearness else "ORTHO", "HORIZONTAL"
         data.ortho_scale, data.angle = self.width, 2.0 * math.atan(0.5 * self.width / self.away)
         data.clip_start, data.clip_end = 0.01 * self.away, 100.0 * self.away
         held = unwrap(create_object("camera", data, scene.collection))
-        held.location, held.rotation_euler = Vector((*self.target, 0.0)) + self.away * toward, toward.to_track_quat("Z", "Y").to_euler()
+        held.location, held.rotation_euler = Vector((*self.target, 0.0)) + self.away * Vector(self.direction), (0.5 * math.pi - self.elevation, 0.0, 0.0)
         scene.camera, (scene.render.resolution_x, scene.render.resolution_y) = held, self.size
 
     # --- [PARTS]

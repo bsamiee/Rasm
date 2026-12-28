@@ -104,8 +104,9 @@ auto room_for(id<MTLDevice> device, Extent extent, const Work& work) -> id<MTLRe
         [&](const std::function<bool(std::span<const Texel>)>&) -> id<MTLResource> { return picture_of(device, work.size.value_or(extent)); },
         [&](const std::vector<std::uint32_t>& words) -> id<MTLResource> {
             const auto most = std::ranges::fold_left(work.given, words.size(), [](std::size_t held, const Given& given) static {
-                const auto* const items = std::get_if<std::vector<std::uint32_t>>(&given.content);
-                return std::max(held, items != nullptr ? items->size() : 0UZ);
+                return given.content.visit(Overloaded{
+                    [held](const std::vector<std::uint32_t>& items) { return std::max(held, items.size()); }, [held](const std::function<Texel(std::uint32_t, std::uint32_t)>&) { return held; }
+                });
             });
             return [device newBufferWithLength:most * sizeof(std::uint32_t) options:MTLResourceStorageModeShared];
         }
@@ -161,8 +162,8 @@ auto record_passes(benchmark::State& state, const Queue& queue, std::span<const 
     });
 }
 
-auto inspected(benchmark::State& state, id<MTL4CommandQueue> commands, const graphics_operation& stated) -> std::expected<void, std::string> {
-    const auto folder = std::filesystem::temp_directory_path() / NSUUID.UUID.UUIDString.UTF8String;
+auto inspected(benchmark::State& state, id<MTL4CommandQueue> commands, const graphics_operation& stated, const std::filesystem::path& temporary) -> std::expected<void, std::string> {
+    const auto folder = temporary / graphics::scheduling::text(NSUUID.UUID.UUIDString);
     const scheduling_shaders shaders{.path = GRAPHICS_SHADERS, .bytes = nullptr, .size = 0U};
     auto bound = std::views::counted(stated.resources, static_cast<std::ptrdiff_t>(stated.resource_count))
                  | std::views::transform([](const graphics_resource& given) static { return Bound{.resource = given.object}; })
@@ -227,11 +228,13 @@ auto picture_of(id<MTLDevice> device, Extent extent, const std::function<Texel(s
     return picture;
 }
 
-auto write_texels(id<MTLTexture> picture, const std::function<Texel(std::uint32_t, std::uint32_t)>& texel) -> void {
-    const auto texels = std::views::indices(picture.width * picture.height)
-                        | std::views::transform([&](std::size_t at) { return texel(static_cast<std::uint32_t>(at % picture.width), static_cast<std::uint32_t>(at / picture.width)); })
-                        | std::ranges::to<std::vector>();
-    [picture replaceRegion:MTLRegionMake2D(0U, 0U, picture.width, picture.height) mipmapLevel:0U withBytes:texels.data() bytesPerRow:picture.width * sizeof(Texel)];
+auto write_texels(id<MTLTexture> _Nullable target, const std::function<Texel(std::uint32_t, std::uint32_t)>& texel) -> void {
+    std::ranges::for_each(std::views::repeat(target, target != nil ? 1 : 0), [&](id<MTLTexture> _Nonnull picture) {
+        const auto texels = std::views::indices(picture.width * picture.height)
+                            | std::views::transform([&](std::size_t at) { return texel(static_cast<std::uint32_t>(at % picture.width), static_cast<std::uint32_t>(at / picture.width)); })
+                            | std::ranges::to<std::vector>();
+        [picture replaceRegion:MTLRegionMake2D(0U, 0U, picture.width, picture.height) mipmapLevel:0U withBytes:texels.data() bytesPerRow:picture.width * sizeof(Texel)];
+    });
 }
 
 auto texels_of(id<MTLTexture> picture) -> std::vector<Texel> {
@@ -242,7 +245,8 @@ auto texels_of(id<MTLTexture> picture) -> std::vector<Texel> {
 
 // --- [MEASUREMENT]
 
-auto measure_gpu(benchmark::State& state, const std::function<std::expected<double, std::string>()>& submit, benchmark::IterationCount batch) -> std::expected<void, std::string> {
+auto measure_gpu(benchmark::State& state, const std::function<std::expected<double, std::string>()>& submit, benchmark::IterationCount batch, std::chrono::steady_clock::time_point (&now)() noexcept)
+    -> std::expected<void, std::string> {
     const id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     const auto timed = [&submit] {
         return submit().and_then([](double seconds) static {
@@ -255,9 +259,9 @@ auto measure_gpu(benchmark::State& state, const std::function<std::expected<doub
         .and_then([&] {
             allocated = device.currentAllocatedSize;
             return measure_batch(state, batch, [&] {
-                const auto started = std::chrono::steady_clock::now();
+                const auto started = now();
                 const auto submitted = timed();
-                wall += std::chrono::steady_clock::now() - started;
+                wall += now() - started;
                 return submitted.transform([&](double seconds) { state.SetIterationTime(seconds); }).transform_error([&](const std::string& failure) {
                     state.SkipWithError(failure);
                     return failure;
@@ -270,7 +274,7 @@ auto measure_gpu(benchmark::State& state, const std::function<std::expected<doub
         });
 }
 
-auto run_plan(benchmark::State& state, Extent extent, const Work& work) -> void {
+auto run_plan(benchmark::State& state, Extent extent, const Work& work, std::filesystem::path (&temporary)()) -> void {
     @autoreleasepool {
         constexpr auto timed_ticks = 1000.0;
         constexpr auto most_repeats = 256.0;
@@ -278,7 +282,9 @@ auto run_plan(benchmark::State& state, Extent extent, const Work& work) -> void 
         const id<MTL4CommandQueue> commands = [device newMTL4CommandQueue];
         const scheduling_opening opening{.kept = work.renewed ? 1U : 0U};
         std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_close>> session{};
-        const auto measured = call<graphics_session_open>(commands, &opening, std::out_ptr(session)).and_then([&] {
+        const auto opened =
+            commands != nil ? call<graphics_session_open>(commands, &opening, std::out_ptr(session)) : std::expected<void, std::string>{std::unexpect, "Cannot create a Metal command queue"};
+        const auto measured = opened.and_then([&] {
             const std::unique_ptr<graphics_stream, std::constant_wrapper<graphics_stream_destroy>> stream{work.followed ? graphics_stream_create() : nullptr};
             const auto held = work.given | std::views::transform([&](const Given& given) { return resource_of(device, extent, given); }) | std::ranges::to<std::vector>();
             const id<MTLResource> made = room_for(device, extent, work);
@@ -313,7 +319,7 @@ auto run_plan(benchmark::State& state, Extent extent, const Work& work) -> void 
                     state.counters["gpu_peak_bytes"] = benchmark::Counter{static_cast<double>(graphics_session_usage_read(session.get()).peak)};
                     return holds(work, made);
                 })
-                .and_then([&](bool right) { return inspected(state, commands, operation).transform([right] { return right; }); });
+                .and_then([&](bool right) { return inspected(state, commands, operation, temporary()).transform([right] { return right; }); });
         });
         verify(state, measured.value_or(false), measured.error_or("The operation made another result than its record states"));
     }

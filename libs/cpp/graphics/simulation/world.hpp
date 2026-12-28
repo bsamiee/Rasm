@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Metal/Metal.h>
+#include <objc/objc.h>
 
 #include <algorithm>
 #include <array>
@@ -22,10 +23,11 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "world.h"
@@ -48,8 +50,7 @@ struct Lease {
 
 class Pool {
 public:
-    explicit Pool(scheduling::Memory memory)
-        : memory_{memory} {}
+    explicit Pool(scheduling::Memory memory);
 
     Pool(Pool&&) = delete;
 
@@ -73,6 +74,8 @@ private:
         std::weak_ptr<const Lease> lease{};
         std::uint64_t turn{};
     };
+
+    auto drop(std::predicate<const Entry&> auto spent) -> void;
 
     scheduling::Memory memory_;
     mutable std::mutex access_{};
@@ -109,10 +112,10 @@ template <typename Solver>
 class Track;
 
 struct Step {
-    const scheduling::Queue& queue;
-    scheduling::Schedule& schedule;
-    Pool& pool;
-    std::vector<std::shared_ptr<const void>>& retained;
+    std::reference_wrapper<const scheduling::Queue> queue;
+    std::reference_wrapper<scheduling::Schedule> schedule;
+    std::reference_wrapper<Pool> pool;
+    std::reference_wrapper<std::vector<std::shared_ptr<const void>>> retained;
     Moment moment;
     std::uint64_t order;
     bool begins{};
@@ -150,7 +153,7 @@ struct Present {
 
     auto free(std::int64_t frame) const -> bool { return frame == standing || frame == first || frame == last; }
 
-    auto needs(std::int64_t frame) const -> bool { return frame == standing || (first <= frame && frame <= last); }
+    auto keeps(std::int64_t frame, std::int64_t spacing) const -> bool { return frame == standing || (first <= frame && frame <= last) || (spacing != 0 && frame % spacing == 0); }
 };
 
 struct Start {
@@ -188,13 +191,13 @@ public:
     auto cut(std::int64_t first) -> void;
     auto retire() -> void;
 
-    auto weight(const Present& present) const -> std::size_t;
+    auto weight(std::int64_t spacing, const Present& present) const -> std::size_t;
     auto thin(std::int64_t spacing, const Present& present) -> void;
 
     auto named() const -> std::size_t { return brought_ - scenes_.rbegin()->second.bytes; }
 
     auto oldest(std::int64_t present) const -> std::optional<std::int64_t>;
-    auto forget() -> void;
+    auto forget() -> std::size_t;
 
 protected:
     struct Scene_entry {
@@ -215,14 +218,24 @@ protected:
     auto opens(std::int64_t standing, std::int64_t target) const -> std::int64_t;
     auto change(std::int64_t frame, Scene_entry next) -> void;
 
-    auto current(std::int64_t frame) const -> const void* _Nullable { return running_ && running_->first == frame && frame >= settled_ ? running_->second.held.get() : nullptr; }
+    auto current(std::int64_t frame) const -> std::optional<const std::shared_ptr<const void>&> {
+        const auto& held = running_.state.held;
+        return held != nullptr && running_.frame == frame && frame >= settled_ ? std::optional<const std::shared_ptr<const void>&>{held} : std::nullopt;
+    }
 
 private:
-    virtual auto solved(Step& step, const void* scene, const void* _Nullable before) const -> std::expected<State_entry, scheduling::Failure> = 0;
-    virtual auto checked(const void* state) const -> std::expected<void, scheduling::Failure> = 0;
+    struct Running {
+        std::int64_t frame{};
+        State_entry state{};
+    };
+
+    virtual auto solved(Step& step, const Scene_entry& scene, const std::shared_ptr<const void>& before) const -> std::expected<State_entry, scheduling::Failure> = 0;
+    virtual auto checked(const std::shared_ptr<const void>& state) const -> std::expected<void, scheduling::Failure> = 0;
     virtual auto joined(const Scene_entry& held, const Scene_entry& next) const -> Scene_entry = 0;
 
-    auto scene_at(std::int64_t frame) const -> std::optional<const Scene_entry&>;
+    auto scene_at(std::int64_t frame) const -> const Scene_entry&;
+
+    auto forgot(std::int64_t frame) const -> bool { return forgotten_ && frame < scenes_.begin()->first; }
 
     std::uint64_t order_;
     bool forgotten_{};
@@ -230,7 +243,7 @@ private:
     std::int64_t spent_{};
     std::int64_t settled_{};
     std::size_t brought_{};
-    std::optional<std::pair<std::int64_t, State_entry>> running_{};
+    Running running_{};
     std::map<std::int64_t, Scene_entry> scenes_{};
     std::map<std::int64_t, State_entry> states_{};
 };
@@ -252,26 +265,26 @@ auto began(const Solver& solver, Step& step, const typename Solver::Scene& scene
     return solver.blank(step, scene);
 }
 
-template <Solves Solver>
-auto proven(const Solver&, const typename Solver::State&) -> std::expected<void, scheduling::Failure> {
+template <typename State>
+auto proven(const State&) -> std::expected<void, scheduling::Failure> {
     return {};
 }
 
-template <Solves Solver>
-    requires requires(const Solver& solver, const typename Solver::State& state) { solver.checked(state); }
-auto proven(const Solver& solver, const typename Solver::State& state) -> std::expected<void, scheduling::Failure> {
-    return solver.checked(state);
+template <typename State>
+    requires requires(const State& state) { state.checked(); }
+auto proven(const State& state) -> std::expected<void, scheduling::Failure> {
+    return state.checked();
 }
 
-template <Solves Solver>
-auto merged(const Solver&, const typename Solver::Scene&, const typename Solver::Scene& next) -> typename Solver::Scene {
+template <typename Scene>
+auto merged(const Scene&, const Scene& next) -> Scene {
     return next;
 }
 
-template <Solves Solver>
-    requires requires(const Solver& solver, const typename Solver::Scene& scene) { solver.joined(scene, scene); }
-auto merged(const Solver& solver, const typename Solver::Scene& held, const typename Solver::Scene& next) -> typename Solver::Scene {
-    return solver.joined(held, next);
+template <typename Scene>
+    requires requires(const Scene& scene) { scene.joined(scene); }
+auto merged(const Scene& held, const Scene& next) -> Scene {
+    return held.joined(next);
 }
 
 template <typename Solver>
@@ -283,8 +296,7 @@ public:
     auto solver() const -> const Solver& { return solver_; }
 
     auto running(std::int64_t frame) const -> std::optional<const typename Solver::State&> {
-        const auto* const found = static_cast<const typename Solver::State*>(current(frame));
-        return found != nullptr ? std::optional<const typename Solver::State&>{*found} : std::nullopt;
+        return current(frame).and_then([](const std::shared_ptr<const void>& held) static { return std::optional<const typename Solver::State&>{state_of(held)}; });
     }
 
 private:
@@ -296,19 +308,19 @@ private:
         return {.held = held, .needs = needs, .bytes = sizeof(typename Solver::Scene)};
     }
 
-    static auto scene_of(const void* held) -> const typename Solver::Scene& { return *static_cast<const typename Solver::Scene*>(held); }
+    static auto scene_of(const Scene_entry& entry) -> const typename Solver::Scene& { return *static_cast<const typename Solver::Scene*>(entry.held.get()); }
 
-    static auto state_of(const void* held) -> const typename Solver::State& { return *static_cast<const typename Solver::State*>(held); }
+    static auto state_of(const std::shared_ptr<const void>& held) -> const typename Solver::State& { return *static_cast<const typename Solver::State*>(held.get()); }
 
-    auto solved(Step& step, const void* scene, const void* _Nullable before) const -> std::expected<State_entry, scheduling::Failure> override {
+    auto solved(Step& step, const Scene_entry& scene, const std::shared_ptr<const void>& before) const -> std::expected<State_entry, scheduling::Failure> override {
         return (before != nullptr ? solver_.stepped(step, scene_of(scene), state_of(before)) : began(solver_, step, scene_of(scene))).transform([&](typename Solver::State state) {
             return State_entry{.held = std::make_shared<const typename Solver::State>(std::move(state)), .bytes = step.bytes};
         });
     }
 
-    auto checked(const void* state) const -> std::expected<void, scheduling::Failure> override { return proven(solver_, state_of(state)); }
+    auto checked(const std::shared_ptr<const void>& state) const -> std::expected<void, scheduling::Failure> override { return proven(state_of(state)); }
 
-    auto joined(const Scene_entry& held, const Scene_entry& next) const -> Scene_entry override { return stored(merged(solver_, scene_of(held.held.get()), scene_of(next.held.get()))); }
+    auto joined(const Scene_entry& held, const Scene_entry& next) const -> Scene_entry override { return stored(merged(scene_of(held), scene_of(next))); }
 
     Solver solver_;
 };
@@ -364,7 +376,7 @@ public:
 
     auto release(std::uint64_t order) -> void;
 
-    auto advance(double time, scheduling_pace pace, const std::uint32_t* _Nullable cancelled, double* _Nullable share) -> std::expected<void, scheduling::Failure>;
+    auto advance(double time, const scheduling::Submission& asked) -> std::expected<void, scheduling::Failure>;
     auto earliest() const -> double;
     auto frame() const -> std::shared_ptr<const Frame>;
 
@@ -380,7 +392,7 @@ private:
     auto prune() -> void;
     auto runs(std::int64_t target) const -> std::vector<Run>;
     auto horizon() const -> std::int64_t;
-    auto solved(scheduling::Schedule& schedule, std::span<const Run> runs, std::int64_t target, double* _Nullable share) -> std::expected<void, scheduling::Failure>;
+    auto solved(scheduling::Schedule& schedule, std::span<const Run> runs, std::int64_t target, std::optional<double&> share) -> std::expected<void, scheduling::Failure>;
     auto settle(const Present& present) -> void;
     auto publish() -> void;
 
@@ -418,9 +430,11 @@ struct Handle {
     Handle(std::shared_ptr<World> home, Solver solver, typename Solver::Scene scene)
         : world{std::move(home)}, track{world->make(std::move(solver), std::move(scene))} {}
 
-    Handle(Handle&&) = delete;
+    Handle(Handle&&) = default;
 
-    ~Handle() { world->release(track->order()); }
+    ~Handle() {
+        std::ranges::for_each(data::outcomes::borrowed(world.get()), [this](World& home) { home.release(track->order()); });
+    }
 
     template <typename Stated>
     auto edit(const Stated& stated) const -> std::expected<void, scheduling::Failure> {
@@ -461,12 +475,16 @@ auto accepted(const scheduling::Operation& operation) -> std::expected<std::opti
 
 // --- [SOLVERS]
 
-template <typename Held, typename Stated, typename... Given>
-auto created(const simulation_world& world, const Stated& stated, Held* _Nullable* _Nonnull made, const Given&... given) -> std::expected<void, scheduling::Failure> {
-    return [&]<typename Solver>(std::type_identity<Handle<Solver>>) {
-        Solver solver{given...};
-        return world.held->scene(solver, stated).transform([&](typename Solver::Scene first) { *made = new Held{.held = {world.held, std::move(solver), std::move(first)}}; });
-    }(std::type_identity<decltype(Held::held)>{});
+template <typename Held, typename Stated, typename... Controls>
+auto created(const simulation_world& world, const Stated& stated, Held* _Nullable* _Nonnull made, void* _Nullable* _Nullable error, const Controls&... controls) noexcept -> scheduling_status {
+    return scheduling::reported(error, [&] {
+        return [&]<typename Solver>(std::type_identity<Handle<Solver>>) {
+            Solver solver{controls...};
+            return world.held->scene(solver, stated).transform([&](typename Solver::Scene first) {
+                *made = std::make_unique<Held>(Held{.held = {world.held, std::move(solver), std::move(first)}}).release();
+            });
+        }(std::type_identity<decltype(Held::held)>{});
+    });
 }
 
 }

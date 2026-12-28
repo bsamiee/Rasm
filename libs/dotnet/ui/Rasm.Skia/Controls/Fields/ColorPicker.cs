@@ -60,14 +60,11 @@ internal sealed class ColorChannels {
         (double low, double high) = Layout.Channels[axes.X].Scale.Limits;
         (double bottom, double top) = Layout.Channels[axes.Y].Scale.Limits;
         double middle = double.Lerp(bottom, top, 0.5d);
+        double pure = Space is ColourSpace.Hwb ? bottom : top;
         Unicolour Color(double x, double y, double opacity = 1d) => Make(With(With(point, axes.X, x), axes.Y, y), opacity);
         return Space switch {
-            ColourSpace.Hsb or ColourSpace.Okhsv => [
-                ColorPicker.Spread(Color(low, top), Color(high, top), Space),
-                ColorPicker.Spread(Css.Black.WithAlpha(0d), Css.Black, angle: 90f),
-            ],
-            ColourSpace.Hwb => [
-                ColorPicker.Spread(Color(low, bottom), Color(high, bottom), Space),
+            ColourSpace.Hsb or ColourSpace.Okhsv or ColourSpace.Hwb => [
+                ColorPicker.Spread(Color(low, pure), Color(high, pure), Space),
                 ColorPicker.Spread(Css.Black.WithAlpha(0d), Css.Black, angle: 90f),
             ],
             ColourSpace.Oklab or ColourSpace.Lab => [

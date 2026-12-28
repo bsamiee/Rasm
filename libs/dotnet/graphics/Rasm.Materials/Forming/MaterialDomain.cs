@@ -176,7 +176,7 @@ public closed record GivenOutline {
                 word => names.Find(name => string.Compare(name, word, CultureInfo.InvariantCulture, CompareOptions.IgnoreCase | CompareOptions.IgnoreSymbols) is 0));
             Vector3 spread = Around(pieces.Map(static piece => piece.Outline)).Map(static box => new Vector3((float)box.Size.X, (float)box.Size.Y, 0f)).IfNone(Vector3.Zero);
             return new Drawing(pieces.Map(piece => new DrawnUnit(piece.Outline) { Lot = piece.Words.Head.Map(Entry), Kind = piece.Words.Last.Map(Entry) }).Strict()) {
-                Rule = VectorFillRule.EvenOdd, Stock = new Region_stock { spread = spread, seed = seed }, Unmatched = toSeq(known).Filter(static word => word.Value.IsNone).Map(static word => word.Key).Strict(),
+                Rule = VectorFillRule.EvenOdd, Stock = new RegionStock { SpreadMeters = spread, Seed = seed }, Unmatched = toSeq(known).Filter(static word => word.Value.IsNone).Map(static word => word.Key).Strict(),
             };
 
             LayoutEntry Entry(string word) => LayoutEntry.Of(known[word].IfNone(word));
@@ -212,15 +212,46 @@ public closed record GivenOutline {
     }
 
     [Description("Where in the raw block each unit is cut from, and how it is laid")]
-    public Region_stock Stock { get; init; }
+    public RegionStock Stock { get; init; } = new();
 
     internal unsafe material_outline Parameters(MaterialLibrary library, PinnedMemory pins)
         => this switch {
             Mask mask => new() {
-                mask = library.Address(mask.Texture, pins), channel = mask.Channel, level = mask.Level, diagonal = mask.Diagonal ? 1u : 0u, capacity = mask.Capacity.IfNone(0u), stock = Stock,
+                mask = library.Address(mask.Texture, pins), channel = mask.Channel, level = mask.Level, diagonal = mask.Diagonal ? 1u : 0u, capacity = mask.Capacity.IfNone(0u), stock = Stock.Parameters(),
             },
-            Drawing drawing => new() { drawing = drawing.Parameters(pins), stock = Stock },
+            Drawing drawing => new() { drawing = drawing.Parameters(pins), stock = Stock.Parameters() },
         };
+}
+
+[Description("Matter that water carries down the relief, as rust or dirt. Fields and stages read it as what washed over a place")]
+public sealed record MaterialWash(
+    [property: Description("What it carries off, as oxide or deposit")] MaterialProperty Property, ReliefMeasure.Downhill Way,
+    [property: Description("Path covered where the way has length 1, below 0 to carry uphill")] UnitsNet.Length Distance) {
+    private const float Unlimited = 1e6f;
+
+    [Description("Which number of the property, from 0")]
+    public int Lane { get; init; }
+
+    [Description("Turn from the way. A quarter turn follows the contours")]
+    public UnitsNet.Angle Turn { get; init; }
+
+    [Description("Distance over which the load falls to 1/e. Omit for one that loses nothing")]
+    public Option<UnitsNet.Length> Decay { get; init; }
+
+    [Description("Samples along the path. Omit for the usual count")]
+    public Option<int> Steps { get; init; }
+
+    [Description("Takes the highest value on the path, or the lowest. Omit for the mean")]
+    public Option<bool> Highest { get; init; }
+
+    internal material_wash Parameters => new() {
+        property = Property, lane = (uint)Lane,
+        slope = Way.Parameters(),
+        path = new() {
+            angle = (float)Turn.Radians, distance = (float)Distance.Meters, decay = Decay.Map(static held => (float)held.Meters).IfNone(Unlimited), steps = (uint)Steps.IfNone(0),
+            carried = Highest.Map(static highest => highest ? Transport_code.highest : Transport_code.lowest).IfNone(Transport_code.average),
+        },
+    };
 }
 
 [Description("What is known of a surface before it forms, what weathers it, and how the rest is measured. Every map spans the domain, at a size of its own")]
@@ -231,21 +262,21 @@ public sealed record MaterialSurroundings {
     // --- [WEATHERING]
 
     [Description("Erosion and deposition. Omit for a sheltered surface")]
-    public Option<Relief_erosion> Erosion { get; init; }
+    public Option<ReliefErosion> Erosion { get; init; }
 
     [Description("Matter that water carries down the relief")]
-    public Option<material_wash> Wash { get; init; }
+    public Option<MaterialWash> Wash { get; init; }
 
     // --- [MEASURES]
 
-    [Description("Search for the sky. Omit for the usual one, made where something reads the sky")]
-    public Option<Relief_sky_view> SkyView { get; init; }
+    [Description("Search for the sky, with a radius of 0 for a sixteenth of the width the design shows itself at. Omit for the usual one, made where something reads the sky")]
+    public Option<ReliefMeasure.Sky> SkyView { get; init; }
 
     [Description("Size of the finest convexity measured. Omit for the usual one, a 1,024th of the shorter side")]
     public Option<UnitsNet.Length> Finest { get; init; }
 
-    [Description("Passes over the heights found from a map of normals. Omit for the usual 8")]
-    public Option<Relief_relaxation> Relaxation { get; init; }
+    [Description("Cycles that settle the heights found from a map of normals, up to 32, and 0 for what its slopes add up to. Omit for the usual 2")]
+    public Option<int> HeightCycles { get; init; }
 
     [Description("Areas that become regions: a property of the surface, and what makes one region of it. The channel is a lane of that property")]
     public Option<(MaterialProperty Property, RegionRule Rule)> Grouping { get; init; }
@@ -262,10 +293,10 @@ public sealed record MaterialSurroundings {
             supplies = pins.Of<material_supply>(Supplies.Map(supply => supply.Parameters(library, pins)).ToArray()),
             supply_count = (nuint)Supplies.Count,
             passes = new() {
-                relaxation = Pinned(Relaxation),
-                exposure = Pinned(SkyView),
-                weathering = Pinned(Erosion),
-                wash = Pinned(Wash),
+                cycles = Pinned(HeightCycles.Map(static count => (uint)count)),
+                exposure = Pinned(SkyView.Map(static sky => sky.Parameters())),
+                weathering = Pinned(Erosion.Map(static storms => storms.Parameters())),
+                wash = Pinned(Wash.Map(static wash => wash.Parameters)),
                 grouping = Pinned(Grouping.Map(static held => new material_grouping {
                     property = held.Property, lane = (uint)held.Rule.Channel, low = held.Rule.Levels.Low, high = held.Rule.Levels.High, step = float.IsFinite(held.Rule.Step) ? held.Rule.Step : 0f,
                     diagonal = held.Rule.Diagonal ? 1u : 0u, capacity = (uint)held.Rule.Capacity.IfNone(0),

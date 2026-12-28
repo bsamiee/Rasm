@@ -16,9 +16,9 @@ typedef struct SUBJECT(age) shading_climate {
     float latitude PARAMETER(parameter_unit_radian, -1.5707963F, 1.5707963F, "Latitude, below 0 south of the equator");
     float elevation PARAMETER(parameter_unit_meter, -500.0F, 9000.0F, "Height above sea level");
     float temperature PARAMETER(parameter_unit_kelvin, 220.0F, 320.0F, "Mean of the year");
-    float temperature_season PARAMETER(parameter_unit_kelvin, -5.0F, 40.0F, "Midsummer over that mean") USUAL(1.0F, 15.0F);
-    float temperature_day PARAMETER(parameter_unit_kelvin, 0.0F, 20.0F, "Half the way from the coldest hour of a day to the warmest, mean of the year") USUAL(2.0F, 8.0F);
-    float temperature_spread PARAMETER(parameter_unit_kelvin, 0.1F, 20.0F, "Deviation of a day from its season, which decides how often it freezes and thaws") USUAL(2.0F, 5.0F);
+    float temperature_season PARAMETER(parameter_unit_kelvin_difference, -5.0F, 40.0F, "Midsummer over that mean") USUAL(1.0F, 15.0F);
+    float temperature_day PARAMETER(parameter_unit_kelvin_difference, 0.0F, 20.0F, "Half the way from the coldest hour of a day to the warmest, mean of the year") USUAL(2.0F, 8.0F);
+    float temperature_spread PARAMETER(parameter_unit_kelvin_difference, 0.1F, 20.0F, "Deviation of a day from its season, which decides how often it freezes and thaws") USUAL(2.0F, 5.0F);
     float humidity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Relative humidity, mean of the year") USUAL(0.25F, 0.9F);
     float humidity_season PARAMETER(parameter_unit_one, -0.5F, 0.5F, "Midsummer over that mean, below 0 where summers are dry") USUAL(-0.2F, 0.1F);
     float rain PARAMETER(parameter_unit_meter, 0.0F, 12.0F, "Depth of water that falls in a year, snow melted. 0 in a room") USUAL(0.05F, 2.5F);

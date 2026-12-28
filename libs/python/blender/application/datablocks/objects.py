@@ -134,7 +134,7 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
         )
         frames = {} if self.placement is None else {"matrix_parent_inverse": Matrix.Identity(4), "matrix_basis": self.placement}
         return {
-            **{name: tuple(chain.from_iterable(matrix.transposed())) for name, matrix in frames.items()},
+            **{name: tuple(value for row in matrix.transposed() for value in row) for name, matrix in frames.items()},
             **{paths.joined(f"{stack}{paths.item(key)}", path): value for stack, entries in stacks for key, values in entries for path, value in values.items()},
         }
 

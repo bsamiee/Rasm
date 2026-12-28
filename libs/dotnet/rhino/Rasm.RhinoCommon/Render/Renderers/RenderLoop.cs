@@ -93,7 +93,7 @@ internal sealed class RenderLoop {
 
     internal static IO<RenderLoop> Started(RenderOpening opening)
         => Scopes.Started<RenderLoop>(ready => Opened(opening).OnMainThread
-            .Bind(loop => ready(loop) >> (loop.Rendered.Ensuring(opening.Ended)
+            .Bind(loop => ready(loop) >> (loop.Rendered.OffMainThread.Ensuring(opening.Ended)
                 | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, opening.Engine.Caption.English))))).Bracket());
 
     private static IO<RenderLoop> Opened(RenderOpening opening)

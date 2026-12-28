@@ -16,7 +16,7 @@ namespace Rasm.Imaging.Color.Views;
 [SmartEnum<string>]
 public sealed partial class AgXLook {
     public static readonly AgXLook Punchy = new("punchy", [
-        .. (ToneZones.Neutral(GradingStyle.Log) with { Shadows = new GradingRgbmsw(0.2f, 0.2f, 0.2f, 0.35f, 0.4f, 0.3f) }).Graded(GradingStyle.Log).ToSeq(),
+        .. (ToneZones.Neutral(GradingStyle.Log) with { Shadows = new() { Red = 0.2f, Green = 0.2f, Blue = 0.2f, Master = 0.35f, Start = 0.4f, Width = 0.3f } }).Graded(GradingStyle.Log).ToSeq(),
         new ColorTransform.Cdl(Vector3.One, Vector3.Zero, new Vector3(1.0912f), 1f)]);
     public static readonly AgXLook Greyscale = new("greyscale", [LutSpace.Filmic.Back, ViewTransform.AgXGreyscale, LutSpace.Filmic.Into]);
     public static readonly AgXLook VeryHighContrast = new("very-high-contrast", Contrasted(1.57f, 0.9f));

@@ -147,9 +147,8 @@ struct Following_geometry {
         indices.push_back(source);
     }
 
-    auto source_of(const Geometry* _Nullable flattened) const -> int {
-        return borrowed(flattened)
-            .and_then([](const Geometry& held) static { return borrowed(CUD_source_index::Cast(held.GetUserData(ON_CLASS_ID(CUD_source_index)))); })
+    auto source_of(std::optional<const Geometry&> flattened) const -> int {
+        return flattened.and_then([](const Geometry& held) static { return borrowed(CUD_source_index::Cast(held.GetUserData(ON_CLASS_ID(CUD_source_index)))); })
             .transform([this](const CUD_source_index& tag) { return tag.m_index >= 0 && std::cmp_less(tag.m_index, indices.size()) ? indices[static_cast<std::size_t>(tag.m_index)] : -1; })
             .value_or(-1);
     }
@@ -637,6 +636,12 @@ extern "C" rhino_status rhino_multi_blend_create(const ON_Geometry* _Nonnull con
 
 namespace {
 
+auto require_sound(const ON_Geometry& piece) -> std::expected<void, values::Rhino_error> {
+    const auto brep = borrowed(ON_Brep::Cast(&piece));
+    const auto proxy = borrowed(ON_SurfaceProxy::Cast(&piece));
+    return require(brep ? brep->IsValidGeometry() : piece.IsValid() && (!proxy || proxy->ON_SurfaceProxy::IsValid()), values::Rhino_error::invalid);
+}
+
 auto refit(const ON_Geometry& geometry, rhino_fit_kind kind, double tolerance) -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
     const auto linearize = [&]<typename Geometry>(bool (*fit)(const Geometry&, double, Geometry&)) {
         return values::as<Geometry>(geometry).and_then(
@@ -651,9 +656,10 @@ auto refit(const ON_Geometry& geometry, rhino_fit_kind kind, double tolerance) -
                         return require(RhinoStraightenBrep(staged, tolerance) > 0, values::Rhino_error::declined).transform([&staged] { staged.SetTolerancesBoxesAndFlags(false); });
                     });
                 };
-                return brep ? straighten_brep(*brep) : values::as<ON_Surface>(geometry).and_then([&](const ON_Surface& surface) {
-                    return values::modify(std::unique_ptr<ON_Surface>{surface.DuplicateSurface()}, [&](ON_Surface& staged) { return RhinoMakeG1Surface(staged, tolerance); });
-                });
+                const auto straighten_surface = [&](const ON_Surface& source) {
+                    return values::modify(std::unique_ptr<ON_Surface>{source.DuplicateSurface()}, [&](ON_Surface& staged) { return RhinoMakeG1Surface(staged, tolerance); });
+                };
+                return require_sound(geometry).and_then([&] { return brep ? straighten_brep(*brep) : values::as<ON_Surface>(geometry).and_then(straighten_surface); });
             },
             [&](magic_enum::enum_constant<rhino_fit_kind_linearize>) { return linearize(RhinoMakePiecewiseLinearSurface); },
             [&](magic_enum::enum_constant<rhino_fit_kind_polyline>) { return linearize(RhinoMakePiecewiseLinearCurve); }
@@ -688,11 +694,11 @@ auto flattened_in(CRhinoUnroll& unroller, const Unroll_marks& marks) -> values::
             });
         };
         append(std::unique_ptr<ON_Geometry>{brep}, -1);
-        std::ranges::for_each(along, [&](ON_Curve* curve) { append(std::unique_ptr<ON_Geometry>{curve}, marks.curves.source_of(curve)); });
+        std::ranges::for_each(along, [&](ON_Curve* curve) { append(std::unique_ptr<ON_Geometry>{curve}, marks.curves.source_of(borrowed(curve))); });
         std::ranges::for_each(at, [&append](const ON_3dPoint& point) { append(std::make_unique<ON_Point>(point), -1); });
         std::ranges::for_each(labels, [&](ON_TextDot* label) {
             std::unique_ptr<ON_TextDot> dot{label};
-            const int source = marks.dots.source_of(label);
+            const int source = marks.dots.source_of(borrowed(label));
             append(source >= 0 && marks.is_point(source) ? std::unique_ptr<ON_Geometry>{std::make_unique<ON_Point>(dot->CenterPoint())} : std::move(dot), source);
         });
     });
@@ -733,7 +739,7 @@ auto unroll(const ON_Geometry& source, double absolute, double relative, const U
             });
     };
     const auto brep = borrowed(ON_Brep::Cast(&source));
-    return brep ? flatten(*brep) : values::as<ON_Surface>(source).and_then([&](const ON_Surface& surface) { return flatten(surface); });
+    return require_sound(source).and_then([&] { return brep ? flatten(*brep) : values::as<ON_Surface>(source).and_then([&](const ON_Surface& surface) { return flatten(surface); }); });
 }
 
 }
@@ -764,6 +770,14 @@ extern "C" rhino_status rhino_unroll_create(const ON_Geometry* source,
 
 namespace {
 
+constexpr auto crossing_kinds = values::Correspondence{
+    values::Row{.encoded = ON_SSX_EVENT::TYPE::transverse, .decoded = rhino_surface_crossing_kind_transverse},
+    values::Row{.encoded = ON_SSX_EVENT::TYPE::tangent, .decoded = rhino_surface_crossing_kind_tangent},
+    values::Row{.encoded = ON_SSX_EVENT::TYPE::overlap, .decoded = rhino_surface_crossing_kind_overlap},
+    values::Row{.encoded = ON_SSX_EVENT::TYPE::transverse_point, .decoded = rhino_surface_crossing_kind_transverse_point},
+    values::Row{.encoded = ON_SSX_EVENT::TYPE::tangent_point, .decoded = rhino_surface_crossing_kind_tangent_point}
+};
+
 auto crossing_of(ON_SSX_EVENT& event, std::vector<std::unique_ptr<ON_Curve>>& curves) -> rhino_surface_crossing {
     const bool curved = event.IsCurveEvent() || event.IsOverlapEvent();
     const auto harvest = [&](ON_Curve*& slot) {
@@ -778,7 +792,7 @@ auto crossing_of(ON_SSX_EVENT& event, std::vector<std::unique_ptr<ON_Curve>>& cu
         .point = is_point ? std::bit_cast<rhino_point>(event.m_point3d) : rhino_point{},
         .uv_a = is_point ? rhino_vector2d{.x = event.m_pointA.x, .y = event.m_pointA.y} : rhino_vector2d{},
         .uv_b = is_point ? rhino_vector2d{.x = event.m_pointB.x, .y = event.m_pointB.y} : rhino_vector2d{},
-        .kind = values::enumerator_of(static_cast<rhino_surface_crossing_kind>(event.m_type)).value_or(rhino_surface_crossing_kind_unknown),
+        .kind = crossing_kinds.decode(event.m_type).value_or(rhino_surface_crossing_kind_unknown),
         .curve_3d = harvest(event.m_curve3d),
         .curve_a = harvest(event.m_curveA),
         .curve_b = harvest(event.m_curveB)

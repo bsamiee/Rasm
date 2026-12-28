@@ -183,7 +183,7 @@ def crops(width: int, height: int, count: int, seed: int, /, *, size: int = CROP
 
 def cut_alike[P: tuple[Frame, ...]](view: P, squares: Iterable[tuple[int, int, int]], /) -> Iterator[P]:
     """Cuts every picture of a view at the same squares, numbered from 1."""
-    return (type(view)(frame.cut((x, y, size, size), (min(size, CROP),) * 2, crop=nth) for frame in view) for nth, (x, y, size) in enumerate(squares, 1))
+    return (type(view)(frame.cut((x, y, size, size), (min(size, CROP), min(size, CROP)), crop=nth) for frame in view) for nth, (x, y, size) in enumerate(squares, 1))
 
 
 def worded(attributes: Iterable[Attribute], /) -> str:

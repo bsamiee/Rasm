@@ -386,10 +386,9 @@ auto retire(List& list, Authority& authority, Clock::time_point at) -> bool {
 
 auto cancel_modal(List& list, Authority& authority, Clock::time_point at) -> void {
     const bool retired = authority.list.lock().get() == &list && retire(list, authority, at);
-    const auto canceled = retired && authority.announced
-                              ? std::optional{Event{.object = {.document = authority.document, .id = {}}, .kind = rhino_display_event_kind_canceled, .contact = authority.contact}}
-                              : std::nullopt;
-    std::ranges::for_each(canceled, [&list](const Event& event) { notify(list, event); });
+    const Event event{.object = {.document = authority.document, .id = {}}, .kind = rhino_display_event_kind_canceled, .contact = authority.contact};
+    const auto canceled = borrowed(retired && authority.announced ? &event : nullptr);
+    std::ranges::for_each(canceled, [&list](const Event& sent) { notify(list, sent); });
 }
 
 auto take_pointer(List& list, Authority& authority, std::uint32_t part, Clock::time_point now) -> void {

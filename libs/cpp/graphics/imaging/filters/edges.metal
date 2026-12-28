@@ -22,9 +22,6 @@
 constant bool edge_down [[function_constant(edge_constant_down)]];
 
 constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
-constexpr constant float line_deviation = 0.7F;
-constexpr constant float surround_deviation = 1.6F * line_deviation;
-constexpr constant float surround_reach = 2.5F * surround_deviation;
 constexpr constant float line_response_gain = 1.0F / 0.177F;
 constexpr constant float bilinear_variance = 1.0F / 6.0F;
 constexpr constant float farthest_partner = 1.5F;
@@ -173,15 +170,16 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
 
 [[kernel]] void imaging_line_response(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> source [[texture(1)]],
-    metal::texture2d<float, metal::access::read> tensor [[texture(2)]],
+    metal::texture2d<float> tensor [[texture(2)]],
     constant imaging_coherent_lines& lines [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float3 form = tensor.read(position).xyz;
-    const float2 along = Orientation::of(form).along;
     const float2 center = shading::sample_position(position);
-    const float reach = surround_reach * lines.width;
+    const float2 share = (float2(uint2(lines.origin.x, lines.origin.y)) + center) / float2(uint2(lines.whole.x, lines.whole.y));
+    const float3 form = tensor.sample(linear_clamp, share * float2(texture_extent(tensor))).xyz;
+    const float2 along = Orientation::of(form).along;
+    const float reach = imaging_line_surround_reach * lines.width;
     const float spacing = metal::max(metal::min(0.5F * lines.width, 1.0F), reach / float(line_profile_taps));
-    const float2 stated = lines.width * lines.width * float2(line_deviation * line_deviation, surround_deviation * surround_deviation);
+    const float2 stated = lines.width * lines.width * float2(imaging_line_deviation * imaging_line_deviation, imaging_line_surround_deviation * imaging_line_surround_deviation);
     const float2 variance = metal::max(stated - bilinear_variance, 0.25F * stated);
     const auto weighted = [&](const float distance) {
         const float4 texel = source.sample(linear_clamp, center + distance * float2(-along.y, along.x));
@@ -273,17 +271,20 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     const device uchar* fields [[buffer(2)]]) {
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(output);
-    const float2 pixels = float2(extent);
+    const float2 pixels = float2(uint2(sheet.whole.x, sheet.whole.y));
+    const float2 first = float2(uint2(sheet.origin.x, sheet.origin.y));
     const imaging_contour_line plain = line;
     const imaging_canvas canvas = sheet.canvas;
     const auto followed = [&](const float2 at, const float depth) __attribute__((always_inline)) {
-        const Field_site flat = canvas.site(at, pixels);
+        const Field_site flat = canvas.site(first + at, pixels);
         const Field_site site = with<&Field_site::point>(flat, float3(flat.point.xy, depth));
-        return fields_followed(fields, shared_fields(fields_form), site, Field_textures::behind(fields, canvas.lengths(pixels)), plain);
+        const imaging_contour_line found = fields_followed(fields, shared_fields(fields_form), site, Field_textures::behind(fields, canvas.lengths(pixels)), plain);
+        const float widest = sheet.widest > 0.0F ? sheet.widest : INFINITY;
+        return with<&imaging_contour_line::width, &imaging_contour_line::wobble>(found, metal::min(found.width, widest), metal::min(found.wobble, widest));
     };
     const auto wandering = [&] {
         const imaging_contour_line here = followed(shading::sample_position(position), 0.0F);
-        const float2 site = float2(position) / here.spacing;
+        const float2 site = (first + float2(position)) / here.spacing;
         return float2(position) + here.wobble * float2(perlin_noise(site, branch(here.seed, 0U)), perlin_noise(site, branch(here.seed, 1U)));
     };
     const float2 at = plain.wobble > 0.0F ? wandering() : float2(position);
@@ -300,14 +301,14 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
             const imaging_contour_line here = followed(center, depth);
             const auto projected = [&] {
                 const float2 half_pixel = 0.5F * (metal::any(across != 0.0F) ? metal::normalize(across) : float2(1.0F, 0.0F));
-                const float span = metal::distance(view_point(sheet.lens, center - half_pixel, depth), view_point(sheet.lens, center + half_pixel, depth));
+                const float span = metal::distance(view_point(sheet.lens, first + center - half_pixel, depth), view_point(sheet.lens, first + center + half_pixel, depth));
                 return present(span) && span > 0.0F ? metal::min(here.meters / span, here.width) : here.width;
             };
             const float width = here.meters > 0.0F && is_surface(depth) ? projected() : here.width;
             const float aligned = 0.5F * (reach.x + reach.y) + (behind ? -0.5F : 0.5F) * here.alignment * width;
             const float coverage = stroke_coverage(across, metal::abs(paired ? aligned : metal::min(reach.x, reach.y)), width);
             const auto unbroken = [&] {
-                const float shade = normal_survival(-gradient_noise(float2(site) / here.spacing, branch(here.seed, 2U)));
+                const float shade = normal_survival(-gradient_noise((first + float2(site)) / here.spacing, branch(here.seed, 2U)));
                 const float feather = metal::min(1.0F / here.spacing, 0.25F);
                 return metal::smoothstep(here.breaks - feather, here.breaks + feather, shade);
             };

@@ -44,7 +44,7 @@ public sealed class TextEditorStateTests {
 
     [Fact]
     public void AMoveToTheRightGoesRightAcrossAChangeOfDirection() {
-        using FontCollection fonts = new();
+        using FontCatalog fonts = new();
         const string Words = "Tower برج میلاد Tehran";
         TextLayout layout = fonts.Layout([Words], new TextStyle { Size = 13f }, CultureInfo.InvariantCulture);
 

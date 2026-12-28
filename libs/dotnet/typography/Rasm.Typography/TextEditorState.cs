@@ -324,12 +324,9 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
     }
 
     private static int WordStep(string text, int offset, bool forward, Option<TextLayout> layout) {
-        Seq<int> breaks = WordBreaks(text, layout);
+        Seq<int> breaks = TextLayout.Matching(text, layout).Map(static set => set.Paragraph.WordBoundaries).IfNone(() => TextBoundaries.Words(text));
         return forward
             ? breaks.Find(stop => stop > offset && !text.AsSpan(offset..stop).IsWhiteSpace()).IfNone(text.Length)
             : breaks.TakeWhile(stop => stop < offset).Rev().Find(stop => !text.AsSpan(stop..offset).IsWhiteSpace()).IfNone(0);
     }
-
-    private static Seq<int> WordBreaks(string text, Option<TextLayout> layout)
-        => TextLayout.Matching(text, layout).Map(static set => set.Paragraph.WordBoundaries).IfNone(() => TextBoundaries.Words(text));
 }

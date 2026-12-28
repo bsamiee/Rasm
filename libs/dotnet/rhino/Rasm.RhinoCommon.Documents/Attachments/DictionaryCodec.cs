@@ -282,7 +282,7 @@ public static class AttachedData {
     public static IO<Seq<T>> Read<T>(File3dm archive, Guid plugIn, Func<BinaryArchiveReader, IO<T>> read)
         => from environment in IO.env
            from entries in IO.lift(() => Conversions.Rows(archive.PlugInData).Filter(data => data.PlugInId == plugIn).Strict())
-           from values in entries.MapM(entry => Calls.Captured<T>(answer => IO.lift(() => Fault.Unless(
+           from values in entries.MapM(entry => Calls.Answered<T>(answer => IO.lift(() => Fault.Unless(
                archive.PlugInData.TryRead(entry, (_, reader) => {
                    answer(read(reader).RunSafe(environment)
                        .Bind(value => Fault.Unless(!reader.ReadErrorOccured, RhinoReason.Unreadable, plugIn).Map(_ => value)));

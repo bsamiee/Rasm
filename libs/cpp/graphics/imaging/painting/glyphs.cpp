@@ -85,13 +85,15 @@ auto places_along(Plan& plan, const imaging_glyph_page& page, const Celled& cell
     const auto ranked = std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(std::bit_width(cells))), links, [&](Resource held, std::uint32_t) {
         return plan.run({.function = "imaging_glyph_jumps"}, table(scheduling_format_rgba32_uint), {.resources = {held}});
     });
-    const auto count = celled.columns * celled.rows;
-    auto counted = scheduling::counts(count);
+    const auto numbers = (celled.columns * celled.rows) + 1U;
+    auto counted = scheduling::counts(numbers);
     counted.zeroed = 1U;
+    const auto heads = plan.scratch(counted);
     const auto lengths = plan.scratch(counted);
     const auto over = [&](const char* function) { return scheduling_pass{.function = function, .grid = {celled.columns, celled.rows, 1U}, .cut = scheduling_axis_flags_all}; };
-    plan.update(over("imaging_glyph_lengths"), lengths, {.resources = {ranked}});
-    plan.update(over("imaging_glyph_places"), kept.next, {.resources = {ranked, scheduling::summed(plan, lengths, count)}}, scheduling_access_written);
+    plan.update(over("imaging_glyph_heads"), heads, {.resources = {ranked}, .records = {Record{page}}});
+    plan.update(over("imaging_glyph_lengths"), lengths, {.resources = {ranked, kept.previous, heads}});
+    plan.update(over("imaging_glyph_places"), kept.next, {.resources = {ranked, celled.sites.table, scheduling::summed(plan, lengths, numbers), heads}}, scheduling_access_written);
     return kept.next;
 }
 
@@ -111,7 +113,7 @@ auto carried(const imaging_glyph_page& page, const scheduling_request& request) 
         within("side", page.side, 1.0, imaging_glyph_side),
         within("count", page.count, 1.0, grid_longest_side),
         within("weights", page.weights, 0.0, page.count),
-        within("letters", page.letters, reads ? 1.0 : 0.0, double{grid_longest_side} * grid_longest_side),
+        within("letters", page.letters, reads ? 1.0 : 0.0, double{grid_longest_side} * double{grid_longest_side}),
         within_limits(page, page.size, page.aspect, page.areas),
         stands_on_rows(page) && !stood ? within_limits(page, page.rows) : std::expected<void, scheduling_refusal>{});
 }

@@ -150,7 +150,7 @@ struct Surveys {
 
     auto plan(const Program& program, const Evaluations& evaluations, std::span<const Forming_plan> formings) -> void;
 
-    auto ask(Wanted_measures more) -> void;
+    auto ask(Wanted_measures more) -> bool;
 
     auto forget() -> void;
 
@@ -164,7 +164,8 @@ struct Surveys {
 
     auto covers(const Relief_survey& survey, const Window& need) const -> bool;
 
-    auto needs_of(const Window& window, std::size_t count) const -> std::map<std::size_t, Window>;
+    MEANING("Surveys a surface over a window reads, each with the texels it has to answer for. One of the whole domain is made ahead of every window, so what lies under it is needed no more") auto
+    needs_of(const Window& window, std::size_t count) const -> std::map<std::size_t, Window>;
 
     auto bytes_over(const Relief_survey& survey, const Window& over) const -> Held_bytes;
 
@@ -203,8 +204,6 @@ private:
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto search_weight(const Relief_sky_view& search, float texel) -> double;
 
 auto convexity_radii(const Program& program) -> std::vector<float>;
 

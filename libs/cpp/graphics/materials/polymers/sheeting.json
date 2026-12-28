@@ -24,10 +24,10 @@
         "tape_hairlines": { "source": "Estimated: lines as wide as the tape is thick, 40 thicknesses apart", "length": 1.0, "width": 5e-5, "depth": 2e-6, "depth_spread": 1.0, "density": 0.9, "pitch": 0.002, "wander": 0.3, "seed": 35 },
         "pulls": { "length": 0.03, "length_spread": 1.5, "width": 0.0012, "width_spread": 1.2, "depth": 3e-5, "depth_spread": 1.0, "curvature_spread": 4.0, "orientation_spread": 0.12, "density": 0.5, "density_spread": 2.0, "taper": 1.0, "seed": 33 },
         "crepe": {
-            "source": "Depth beside the 50 um derived for general-grade masking paper, Adhesives magazine. Pitch assumed",
+            "source": "15 to 30 lines an inch across the tape, US 2941661. Depth beside the 50 um derived for general-grade masking paper, Adhesives magazine",
             "length": 0.007,
             "length_spread": 1.0,
-            "width": 0.0006,
+            "width": 0.0014,
             "width_spread": 0.7,
             "depth": 4.5e-5,
             "depth_spread": 0.7,
@@ -39,6 +39,7 @@
             "taper": 1.0,
             "seed": 34
         },
+        "superfine_crepe": { "base": "crepe", "source": "40 to 60 lines an inch, US 3503495. Depth beside the 19 um derived for an ultra smooth paper, Adhesives magazine", "length": 0.004, "width": 0.00065, "depth": 1.7e-5, "seed": 36 },
         "linen_emboss": {
             "source": "Linen wallcovering, assumed",
             "length": 0.03,
@@ -147,14 +148,14 @@
         },
         "brown_tape": {
             "base": "clear_tape",
-            "source": "Color and pockets as the tape above. Adhesive that wets two fifths of the face in specks half a millimeter apart, estimated",
+            "source": "Color and pockets as the tape above. Adhesive that wets a quarter of the face in specks 0.3 mm apart, estimated",
             "body": "brown_tape",
             "pulls": "pulls",
             "roughness": 0.12,
             "contact": {
                 "air": [
                     { "share": 0.1, "size": 0.004, "finest": 0.001, "hurst": 1.0, "border": 0.00015, "direction": 1.5708, "stretch": 1.6 },
-                    { "share": 0.6, "size": 0.0005, "finest": 0.0001, "hurst": 1.0, "seed": 1 }
+                    { "share": 0.75, "size": 0.0003, "finest": 0.00006, "hurst": 1.0, "seed": 1 }
                 ]
             },
             "seed": 3
@@ -171,6 +172,17 @@
             "soiling": 0.25,
             "soiled": 0.0006,
             "seed": 9
+        },
+        "fine_line_tape": {
+            "synonyms": ["painter's tape", "automotive masking tape"],
+            "base": "masking_tape",
+            "source": "Calendered backing of 0.11 to 0.13 mm in superfine crepe, US 3503495. Tear, air and dust as in the common tape",
+            "strip": { "tear": 0.0008 },
+            "pulls": "superfine_crepe",
+            "thickness": 0.00012,
+            "roughness": 0.5,
+            "contact": { "following": 0.7, "air": [{ "share": 0.06, "size": 0.004, "border": 0.0008 }], "lift": 3e-5 },
+            "seed": 10
         },
         "duct_tape": {
             "source": "3M 3900 of 0.19 mm, 3m.com. Estimated: threads that stand half the distance between lengthwise ones out of a tear, a lip as deep as that distance, the tear and how pale it turns",

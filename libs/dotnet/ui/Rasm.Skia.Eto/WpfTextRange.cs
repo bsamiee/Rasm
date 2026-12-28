@@ -80,10 +80,10 @@ internal sealed class WpfTextRange(WpfElementPeer owner, int start, int end,
 
     public string GetText(int maxLength) {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxLength, -1);
-        return owner.Text.Content.Map(content => {
+        return WpfElementPeer.Stated(owner.Text.Content.Map(content => {
             (int from, int to) = Range(content.Length);
             return content.Substring(from, maxLength < 0 ? to - from : int.Min(to - from, maxLength));
-        }).IfNone("");
+        }));
     }
 
     // --- [SELECTION]

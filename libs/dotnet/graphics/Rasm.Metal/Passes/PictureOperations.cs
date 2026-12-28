@@ -19,6 +19,7 @@ using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Passes;
 
@@ -33,19 +34,19 @@ internal static class PictureOperations {
             ImageFilter.AdaptiveSharpen sharpen => Fault.Unless(
                     sharpen.Amount is >= 0f and < float.PositiveInfinity && sharpen.Radius is >= 0f and < float.PositiveInfinity
                     && sharpen.Onset >= 0f && sharpen.Ceiling >= sharpen.Onset && float.IsFinite(sharpen.Ceiling), ImagingReason.Range, sharpen)
-                .Map(Work (_) => KernelRecord.Dispatch(KernelRecord.Of(sharpen.Parameters(sharpen.Working.Weights)).Called(ShaderFunction.ImagingSharpen), pass.Input)),
+                .Map(Work (_) => new Work.Kernel(KernelRecord.Of(sharpen.Parameters(sharpen.Working.Weights)).Called(ShaderFunction.ImagingSharpen), [pass.Input])),
             ImageFilter.EdgeMatte { Matte: var matte } edge => Fault.Unless(edge.Reach is >= 0f and < float.PositiveInfinity, ImagingReason.Range, edge.Reach)
-                .Map(Work (_) => KernelRecord.Dispatch(KernelRecord.Of(new Edge_matte {
+                .Map(Work (_) => new Work.Kernel(KernelRecord.Of(new Edge_matte {
                     matte = new Threshold_matte {
                         foreground = matte.Foreground, background = matte.Background, threshold = matte.Threshold, softness = matte.Softness, luminance = matte.Working.Luminance,
                     },
                     reach = edge.Reach,
-                }).Called(ShaderFunction.ImagingEdgeMatte), pass.Input)),
+                }).Called(ShaderFunction.ImagingEdgeMatte), [pass.Input])),
             ImageFilter.FringeRemoval fringes => Fault.Unless(fringes.Radius is > 0f and < float.PositiveInfinity && fringes.Contrast is > 0f and < float.PositiveInfinity
                     && fringes.Amount is >= 0f and <= 1f && float.IsFinite(fringes.Hue) && fringes.HueWidth is > 0f and <= 0.5f, ImagingReason.Range, fringes)
-                .Map(Work (_) => KernelRecord.Dispatch(KernelRecord.Of(fringes.Parameters(fringes.Working.Weights)).Called(ShaderFunction.ImagingFringesRemoved), pass.Input)),
+                .Map(Work (_) => new Work.Kernel(KernelRecord.Of(fringes.Parameters(fringes.Working.Weights)).Called(ShaderFunction.ImagingFringesRemoved), [pass.Input])),
             ImageFilter.FlickerRemoval flicker => Fault.Unless(flicker.Amount is >= 0f and <= 1f && flicker.Limit is >= 0f and < float.PositiveInfinity, ImagingReason.Range, flicker)
-                .Map(Work (_) => KernelRecord.Dispatch(KernelRecord.Of(flicker.Parameters()).Called(ShaderFunction.ImagingFlickerRemoved), pass.Input, flicker.Levels, flicker.Steady)),
+                .Map(Work (_) => new Work.Kernel(KernelRecord.Of(flicker.Parameters()).Called(ShaderFunction.ImagingFlickerRemoved), [pass.Input, flicker.Levels, flicker.Steady])),
             ImageFilter.Residual residual => Work.Transform(pass.Input, residual, static (scope, held, source, destination) =>
                 from reference in scope.Image(held.Reference)
                 from estimate in scope.Image(held.Estimate)
@@ -64,17 +65,22 @@ internal static class PictureOperations {
                 stable: filter is not (ImageFilter.Hatched { Lead.Motion.IsSome: true } or ImageFilter.Stippled { Lead.Motion.IsSome: true } or ImageFilter.Painted { Lead.Motion.IsSome: true })),
         };
 
+    [Description("Work of a field a plan draws. What its settings refuse by themselves is refused here, before anything is recorded")]
+    internal static Fin<Work> Plan(ProceduralField field, PixelExtent extent)
+        => Stated(field, extent, Unread).Map(static _ => unit).BindFail(static Fin<Unit> (error) => error.HasReason(ImagingReason.Unsupported) ? unit : error)
+            .Map(_ => Work.Operation(field, extent, Stated));
+
     [Description("How far a step over a picture of a size reads around a pixel, refused where the whole picture decides")]
-    internal static Fin<EffectReach> Reach(PictureStep step, PixelExtent whole) {
-        return step switch {
+    internal static Fin<EffectReach> Reach(PictureStep step, PixelExtent whole)
+        => step switch {
             ImageFilter.Worn worn => Films.Reach(worn),
             ImageFilter filter => Stated(filter, new Picture.Frame(), whole, Unread).Bind(operation => operation.Reach(whole, filter.GetType())),
             ProceduralField field => Stated(field, whole, Unread).Bind(operation => operation.Reach(whole, field.GetType())),
             QuantizationScheme scheme => QuantizationKernels.Reach(scheme),
         };
 
-        static Fin<IMTLTexture> Unread(Picture picture) => Fault.Of(ImagingReason.Unsupported, picture.GetType());
-    }
+    [Description("Stands for a texture where an operation is asked about ahead of its pictures")]
+    private static Fin<IMTLTexture> Unread(Picture picture) => Fault.Of(ImagingReason.Unsupported, picture.GetType());
 
     // --- [FILTERS]
 
@@ -105,9 +111,9 @@ internal static class PictureOperations {
                 radius = (float)extremum.Radius,
                 shape = extremum.Shape.Map(row: imaging_extremum_shape.row, column: imaging_extremum_shape.column, square: imaging_extremum_shape.square, octagon: imaging_extremum_shape.octagon),
             }, imaging_extremum_role.extreme, [(imaging_extremum_role.picture, input)]),
-            ImageFilter.Dilate dilate => PixelFrame.Row([.. dilate.Probe.Select(Vector4.CreateScalar)], new PixelContent.Values(), dilate.Width).Map(heights => PlannedOperation.Of(nameof(Planners.imaging_extremum_plan),
+            ImageFilter.Dilate dilate => Picture.Table([.. dilate.Probe.Select(Vector4.CreateScalar)], dilate.Width).Map(heights => PlannedOperation.Of(nameof(Planners.imaging_extremum_plan),
                 new imaging_extremum { radius = 1f, shape = imaging_extremum_shape.table, columns = (uint)dilate.Width, rows = (uint)dilate.Height }, imaging_extremum_role.extreme,
-                [(imaging_extremum_role.picture, input), (imaging_extremum_role.table, Picture.Of(heights))])),
+                [(imaging_extremum_role.picture, input), (imaging_extremum_role.table, heights)])),
             ImageFilter.NoiseReduction noise => Restoration.Stated(noise, input, size),
             ImageFilter.Defects defects => Restoration.Stated(defects, input, size),
             ImageFilter.Repair repair => Restoration.Stated(repair, input, size),
@@ -254,12 +260,19 @@ internal static class PictureOperations {
             StreamFrame frame => Streams.Stated(frame, size, textures),
             ProceduralField.GroundWeather ground => Grounds.Stated(ground),
             ProceduralField.Sea sea => Waters.Stated(sea),
+            ProceduralField.LightNet net => PlannedOperation.Of(nameof(Planners.effect_light_net_plan), new effect_light_net_scene {
+                net = net.Settings.Parameters(working: Gamut.StandardRgb), seconds = net.Time,
+                margin = net.Window.Map(held => -new Vector4(
+                    held.Origin.X, held.Origin.Y, held.Extent.Width - held.Origin.X - size.Width, held.Extent.Height - held.Origin.Y - size.Height)).IfNone(Vector4.Zero),
+            }, effect_light_net_role.picture, [(effect_light_net_role.scene, net.Scene)]),
             ProceduralField.Volumes volumes => LitVolumes.Stated(volumes),
             ProceduralField.Bolt bolt => Bolts.Stated(bolt),
             ProceduralField.IndirectLight light => PlannedOperation.Of(nameof(Planners.effect_indirect_light_plan),
                 light.Settings.Parameters(working: Gamut.StandardRgb, source: default, destination: default), effect_indirect_light_role.picture,
-                [(effect_indirect_light_role.scene, light.Scene), (effect_indirect_light_role.sources, light.Sources), (effect_indirect_light_role.walls, light.Walls)]),
+                [(effect_indirect_light_role.scene, light.Scene), (effect_indirect_light_role.sources, light.Sources), (effect_indirect_light_role.walls, light.Walls),
+                    (effect_indirect_light_role.normals, light.Normals)]),
             ProceduralField.SkyView sky => Atmospheres.Stated(sky),
+            ProceduralField.Sunlight sunlight => Atmospheres.Stated(sunlight),
             ProceduralField.Fog fog => Atmospheres.Stated(fog),
             ProceduralField.SkyProfile sky => Found(imaging_sky_role.profile, new imaging_sky { band = sky.Band }, sky.Input, [(imaging_sky_role.matte, sky.Matte)], textures),
             ProceduralField.SkyKey sky => Found(imaging_sky_role.sky, new imaging_sky { band = 1f, retention = sky.ReachRetention }, sky.Input, [
@@ -273,12 +286,12 @@ internal static class PictureOperations {
             }, imaging_noise_mask_role.mask),
             Finishing or DrawnIsolines or Matching or Printing or Tiling or VectorView or ProceduralField.DepthVeil or ProceduralField.DepthMeters or ProceduralField.UnitNormals
                 or ProceduralField.PaintedFlame or ProceduralField.Slice or ProceduralField.Starfield or ProceduralField.ScatterSites or ProceduralField.PopulationLayer or ProceduralField.ReferencePicture
-                or ProceduralField.DensityLayer or ProceduralField.ColorFieldLayer or ProceduralField.DamagedSignal or ProceduralField.STMap => Fault.Of(ImagingReason.Unsupported, field.GetType()),
+                or ProceduralField.DensityLayer or ProceduralField.ColorFieldLayer or ProceduralField.DamagedSignal or ProceduralField.STMap or SurfacePlane => Fault.Of(ImagingReason.Unsupported, field.GetType()),
         };
 
     private static Fin<PlannedOperation> Found(
         imaging_sky_role written, imaging_sky asked, Picture input, Seq<(imaging_sky_role Role, PlannedSource Source)> beside, Func<Picture, Fin<IMTLTexture>> textures)
-        => textures(input).Bind(static scene => PixelExtent.Validated((int)scene.Width, (int)scene.Height))
+        => textures(input).Bind(static scene => scene.Dimensions)
             .Map(size => PlannedOperation.Of(nameof(Planners.imaging_sky_plan), asked, written, [(imaging_sky_role.picture, input), .. beside]) with { Size = size });
 }
 

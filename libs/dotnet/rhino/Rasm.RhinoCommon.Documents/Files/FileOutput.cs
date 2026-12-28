@@ -129,10 +129,9 @@ public sealed record FileOutput(OutputFolder Folder, Stem Stem, FileWriteMode Mo
         => FilePublication.Serialized(new FolderAddress(address.Folder, Owner: FolderOwner.Caller), purpose, Plan(address, names).Bind(publish));
 
     public static IO<Unit> EnsureFolder(FolderPath folder)
-        => Archives.OffThread(IO.lift(() => ignore(Directory.CreateDirectory(folder)))
-            .MapFail(error => error.HasException<IOException>() || error.HasException<UnauthorizedAccessException>()
-                ? Fault.Of(RhinoReason.Unwritable, folder, inner: error)
-                : error));
+        => IO.lift(() => ignore(Directory.CreateDirectory(folder)))
+            .MapFail(error => error.HasException<IOException>() || error.HasException<UnauthorizedAccessException>() ? Fault.Of(RhinoReason.Unwritable, folder, inner: error) : error)
+            .OffMainThread;
 
     public IO<Seq<(OutputName Name, FilePath Path)>> Resolve(RhinoDoc doc, Seq<OutputName> names)
         => from plan in Plan(doc, names)
@@ -164,42 +163,18 @@ public static partial class FileViewer {
 
     [SupportedOSPlatform("windows")]
     private static IO<Unit> RevealWindows(Seq<FilePath> files)
-        => Archives.OffThread(
-            toSeq(files.Distinct().GroupBy(static file => file.Folder.To(), StringComparer.OrdinalIgnoreCase))
-                .MapM(static group => IO.lift(() => {
-                    Seq<FilePath> items = toSeq(group).Strict();
-                    if (items is [var first, ..])
-                        RevealFolder(first.Folder, items);
-                }))
-                .Map(unit));
+        => toSeq(files.Distinct().GroupBy(static file => file.Folder, static file => file.To())).IterM(static group => IO.lift(() => RevealFolder(group.Key, [.. group]))).OffMainThread;
 
     [SupportedOSPlatform("windows")]
-    private static void RevealFolder(FolderPath folder, Seq<FilePath> group) {
-        nint folderPidl = ILCreateFromPathW(folder.To());
-        System.Collections.Generic.List<nint> owned = [];
+    private static void RevealFolder(FolderPath folder, string[] files) {
+        nint shown = ILCreateFromPathW(folder.To());
+        nint[] items = System.Array.FindAll(System.Array.ConvertAll(files, ILCreateFromPathW), static item => item is not 0);
         try {
-            if (folderPidl is not 0) {
-                nint[] children = new nint[group.Count];
-                int count = 0;
-                foreach (FilePath file in group) {
-                    nint itemPidl = ILCreateFromPathW(file.To());
-                    if (itemPidl is not 0) {
-                        owned.Add(itemPidl);
-                        children[count++] = ILFindLastID(itemPidl);
-                    }
-                }
-
-                int hr = SHOpenFolderAndSelectItems(folderPidl, (uint)count, count > 0 ? children : null, 0u);
-                if (hr >= 0) return;
-            }
+            if (shown is 0 || SHOpenFolderAndSelectItems(shown, (uint)items.Length, System.Array.ConvertAll(items, ILFindLastID), 0u) < 0)
+                Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = false, ArgumentList = { "/select,", files[0] } })?.Dispose();
         } finally {
-            foreach (nint pidl in owned) ILFree(pidl);
-            if (folderPidl is not 0) ILFree(folderPidl);
+            System.Array.ForEach<nint>([.. items, shown], ILFree);
         }
-
-        _ = group.Head.Iter(static first => {
-            using Process? window = Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = false, ArgumentList = { "/select,", first.To() } });
-        });
     }
 
     [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
@@ -212,6 +187,5 @@ public static partial class FileViewer {
     private static partial void ILFree(nint pidl);
 
     [LibraryImport("shell32.dll")]
-    private static partial int SHOpenFolderAndSelectItems(
-        nint pidlFolder, uint cidl, [MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] nint[]? apidl, uint dwFlags);
+    private static partial int SHOpenFolderAndSelectItems(nint pidlFolder, uint cidl, [MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] nint[] apidl, uint dwFlags);
 }

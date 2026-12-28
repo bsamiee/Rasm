@@ -48,7 +48,7 @@ typedef struct SUBJECT(form) effect_layer_region {
     float range PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points a distance of 1 in that picture stands for, or points its levels span to each side of the outline");
     float growth MEANING("Points the outline grows, or shrinks below 0") USUAL(-4.0F, 4.0F);
     effect_layer_tracing tracing MEANING("What the picture beside the layer says of the outline");
-    uint32_t first_side MEANING("First of its effect_layer_side rows in the list of the layer. A shader counts them, in rows of that size, from the first row after the record");
+    uint32_t first_side MEANING("First of its effect_layer_side rows in the list of the layer. Behind a record, bytes to it from the first row there");
     uint32_t sides PARAMETER(parameter_unit_one, 0U, effect_layer_most_sides, "Rows that draw its outline, 0 for none. Contours inside each other leave holes");
     uint32_t reserved[2];
 } effect_layer_region;
@@ -195,7 +195,7 @@ static inline auto region_outside(const float2 point, const effect_layer_region 
 static inline auto region_contour(const Site at, const effect_layer_region region) -> Shape_contour {
     const float2 point = at.local();
     const auto walled = [&]() -> Shape_contour {
-        const device effect_layer_side* const rows = at.items<effect_layer_side>() + region.first_side;
+        const device effect_layer_side* const rows = reinterpret_cast<const device effect_layer_side*>(at.payload + region.first_side);
         const Closed_outline walked = fold(Steps<effect_layer_most_sides>(region.sides), Closed_outline{}, [&](const uint index, const Closed_outline held) {
             const effect_layer_side row = rows[index];
             const float3 corner(float2(row.corner), row.bulge);

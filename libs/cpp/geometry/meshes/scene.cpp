@@ -58,8 +58,8 @@ struct Rows {
     std::span<const std::array<float, 2>> coordinates;
     std::span<const std::uint32_t> slots;
     std::span<const std::uint32_t> parts;
-    mesh_frame frame;
-    std::array<std::uint64_t, 2> digest;
+    mesh_frame frame{};
+    std::array<std::uint64_t, 2> digest{};
 
     auto size() const -> double { return static_cast<double>(positions.size() + triangles.size() + 1UZ); }
 };
@@ -90,19 +90,19 @@ private:
 };
 
 struct Preparing {
-    std::size_t first;
+    std::size_t first{};
     std::expected<std::shared_ptr<const Shape>, mesh_status> shape;
 };
 
 struct Stand {
-    const Shape* _Nonnull shape;
-    std::array<float, 12> frame;
+    const Shape* _Nullable shape{};
+    std::array<float, 12> frame{};
     Eigen::AlignedBox3f bounds;
 };
 
 struct Passage {
-    float from;
-    std::uint32_t left;
+    float from{};
+    std::uint32_t left{};
     std::optional<Hit> end;
 };
 

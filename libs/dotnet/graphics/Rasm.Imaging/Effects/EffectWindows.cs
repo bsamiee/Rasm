@@ -68,11 +68,11 @@ internal sealed record EffectWindows {
     private long After(int side) => ((long)side * Reduction + Reach.Pixels + Reach.Grid - 1L) / Reach.Grid * Reach.Grid;
 
     [Description("Pictures drawn together as they are read, by a function that is given a part and the window around it. Where windows overlap far, more rows are drawn at once than are asked for")]
-    internal Fin<Seq<PixelStream>> Streams(Rectangle shown, Seq<PixelContent> contents, Func<Rectangle, Rectangle, IO<Seq<PixelFrame>>> draw) {
+    internal Fin<Seq<PixelReader>> Streams(Rectangle shown, Seq<PixelContent> contents, Func<Rectangle, Rectangle, IO<Seq<PixelFrame>>> draw) {
         Atom<Option<(Rectangle Part, Seq<PixelFrame> Frames)>> latest = Atom(Option<(Rectangle Part, Seq<PixelFrame> Frames)>.None);
         int ahead = int.Max(1, (int)long.Min(2L * Reach.Pixels, HeldBytes / (16L * shown.Width * int.Max(1, contents.Count))));
         return from whole in PixelExtent.Validated(Parts.Width, Parts.Height)
-               from streams in contents.Map((content, index) => new PixelStream(whole, shown, content, region =>
+               from streams in contents.Map((content, index) => new PixelReader(whole, shown, content, region =>
                    from drawn in latest.ValueIO
                    from frames in drawn.Filter(row => row.Part.Contains(region)).Match(
                        Some: static row => IO.pure(row.Frames),
@@ -94,7 +94,7 @@ internal sealed record EffectWindows {
 
 [Description("A picture of any size that a chain of effects draws in windows, which come out as they do in the whole. Open gives what the chain starts from in a window: the picture, what is known of it and its pixels. Without a window it gives that for all of the picture, whose pixels nothing reads. Read gives the picture as its first effect finds it")]
 public sealed record WindowedPicture(PixelExtent Extent, IRenderer Renderer, EffectFiles Files,
-    Func<Option<Rectangle>, IO<(Picture Input, EffectContext Context, FramePixels Pixels)>> Open, IO<PixelStream> Read) {
+    Func<Option<Rectangle>, IO<(Picture Input, EffectContext Context, FramePixels Pixels)>> Open, IO<PixelReader> Read) {
     internal const long DrawnPixels = 1L << 26;
 
     private static readonly PixelContent s_numbers = new PixelContent.Values();
@@ -109,7 +109,7 @@ public sealed record WindowedPicture(PixelExtent Extent, IRenderer Renderer, Eff
     public IO<Unit> Accepts(EffectChain chain) => Planned(chain, None).Map(static _ => unit);
 
     [Description("Part of the picture after a chain, as the pictures chosen of its graph. Each is drawn a window at a time as it is read")]
-    public IO<(Seq<PixelStream> Pictures, T Value)> Through<T>(EffectChain chain, Rectangle part, Func<EffectGraph, Fin<(Seq<(Picture Pass, ColorEncoding Encoding)> Pictures, T Value)>> choose)
+    public IO<(Seq<PixelReader> Pictures, T Value)> Through<T>(EffectChain chain, Rectangle part, Func<EffectGraph, Fin<(Seq<(Picture Pass, ColorEncoding Encoding)> Pictures, T Value)>> choose)
         => from accepted in Accepts(chain)
            from name in IO.lift(static () => MemoryMarshal.Read<UInt128>(Guid.NewGuid().ToByteArray()))
            let sweeps = Sweeping(name, Atom(HashMap<UInt128, Seq<PixelFrame>>()))
@@ -145,7 +145,7 @@ public sealed record WindowedPicture(PixelExtent Extent, IRenderer Renderer, Eff
         Seq<Picture> Swept(EffectGraph graph, UInt128 key, EffectSweep sweep) {
             UInt128 named = new XxHash128().Integer(name).Integer(key).Integer(sweep.Reduction).GetCurrentHashAsUInt128();
             return toSeq(Range(0, sweep.Count)).Map(Picture (index) => new Picture.Image(new PixelSource.Deferred(
-                new XxHash128().Integer(named).Integer(index).GetCurrentHashAsUInt128(), s_numbers, Kept(graph, named, sweep).Map(frames => (PixelStream)frames[index])))).Strict();
+                new XxHash128().Integer(named).Integer(index).GetCurrentHashAsUInt128(), s_numbers, Kept(graph, named, sweep).Map(frames => (PixelReader)frames[index])))).Strict();
         }
 
         IO<Seq<PixelFrame>> Kept(EffectGraph graph, UInt128 named, EffectSweep sweep)
@@ -177,12 +177,12 @@ public sealed record WindowedPicture(PixelExtent Extent, IRenderer Renderer, Eff
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class PixelStreamEffects {
-    extension(PixelStream picture) {
+public static class PixelReaderEffects {
+    extension(PixelReader picture) {
         [Description("The picture through effects, drawn a window at a time as it is read, so one larger than memory is cleaned, graded and saved. An effect that needs all of it at once is refused by its key")]
-        public IO<PixelStream> With(IRenderer renderer, params Seq<IEffect> effects) => picture.With(renderer, EffectCatalog.Standard.Chain(effects));
+        public IO<PixelReader> With(IRenderer renderer, params Seq<IEffect> effects) => picture.With(renderer, EffectCatalog.Standard.Chain(effects));
 
-        public IO<PixelStream> With(IRenderer renderer, Fin<EffectChain> chain) {
+        public IO<PixelReader> With(IRenderer renderer, Fin<EffectChain> chain) {
             return from effects in IO.lift(chain)
                    from whole in IO.lift(picture.Rebased())
                    let stated = whole.Content.Encoding.IfNone(ColorEncoding.Srgb)
@@ -200,7 +200,7 @@ public static class PixelStreamEffects {
                        })
                    select drawn.Pictures[0];
 
-            static IO<(Picture Input, EffectContext Context, FramePixels Pixels)> Opened(PixelStream whole, ColorEncoding stated, EffectContext known, Rectangle area)
+            static IO<(Picture Input, EffectContext Context, FramePixels Pixels)> Opened(PixelReader whole, ColorEncoding stated, EffectContext known, Rectangle area)
                 => from size in IO.lift(PixelExtent.Validated(area.Width, area.Height))
                    from pixels in whole.Cut(area)
                    select (Lit(new Picture.Frame(), stated, known), known with { Extent = size, Window = Some((whole.Extent, area.Location)) }, new FramePixels(size) { Frame = pixels.Rebased() });

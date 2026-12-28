@@ -7,9 +7,11 @@
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/flakes.h"
 #include "graphics/shading/surfaces/location.h"
@@ -302,12 +304,13 @@ struct Surface_state {
     float gap_depth MEANING("Meters the joint lies below the faces, above 0 where it waits to be cut and below 0 once it was");
     Filtered cells MEANING("Share of the body hollow in cells too fine for a filler, a scratch or the eye, which pores counts too"){};
     float moisture_ior MEANING("Refractive index of that liquid") = 1.333F;
-    float3 soaked_tint MEANING("Color of the face once that liquid fills its pores, over that of one body wetted alike, as a wash, a crust or scum turns clear over what it hides dry") = 1.0F;
+    shading::Soaked_face soaked MEANING("What the face shows once that liquid fills its pores"){};
     float local_visibility = 1.0F;
     shading::Flakes flakes MEANING("Facets of the face that flash on their own, fine and coarse"){};
     uint element;
     uint part;
     uint constituent;
+    float color_ior MEANING("Refractive index of the face its color was worked out through, as that of a film of paint, 1 where the color is that of the body itself") = 1.0F;
     Band_spectrum conductor MEANING("Reflectance of the metal in 8 bands, 0 where only its color is known"){};
     Differential strain{};
     Surface_fold fold MEANING("Nearest fold of the sheet, which pile, hairs and broken threads part along"){};
@@ -355,34 +358,88 @@ struct Surface_state {
         return conducted > 0.0F ? body + metal_bands() * conducted : body;
     }
 
-    MEANING("Tint of this ground soaked under a porous film, whose pores and its own leave that share of the face open") [[gnu::always_inline]] auto soaked_under(
-        const Pigment film, const float index, const float porosity, const float open) const -> float3 {
-        const auto left = [&](const float solid, const float hollow) { return shading::imbibed_scattering(solid, shading::drinking_share(hollow), moisture_ior); };
-        const auto soaked = [](const Band_spectrum dry, const float scattered) {
-            const Pigment body = Pigment::from(dry);
-            return Pigment{body.absorption, body.scattering * scattered}.opaque().color();
-        };
-        const Band_spectrum ground = bands();
-        const Band_spectrum beneath = Band_spectrum::reflecting(metal::saturate(soaked(ground, left(surface.ior, pores.value)) * soaked_tint));
-        const float3 seen = Pigment{film.absorption, film.scattering * left(index, porosity)}.over(beneath).color();
-        return safe_div(seen, soaked(film.over(ground), left(index, open)), float3(1.0F));
+    MEANING("Share of its face a film laid on it takes away: all of one its color was worked out through, and of any other body as much as its pores leave closed") auto closed_face() const -> float {
+        return (color_ior > 1.0F ? 1.0F : 1.0F - shading::drinking_share(pores.value)) * (1.0F - surface.conductor.a) * (1.0F - surface.transmission.a);
     }
 
-    MEANING("Tint of a place that shows this face and another, each weighed by the light its dry body sends back") [[gnu::always_inline]] auto tinted_beside(
-        const metal_surface_properties other, const float3 tint, const float share) const -> float3 {
+    MEANING("Light its matter sends into a film of that index laid on it, for a color it shows bare, where the film melts into that share of its face") auto entered(
+        const Band_spectrum shown, const float film, const float fused = 0.0F) const -> Band_spectrum {
+        const float closed = (1.0F - fused) * closed_face();
+        const auto within = [&](const float4 band) { return saunderson_internal(band, color_ior > 1.0F ? color_ior : film); };
+        return closed > 0.0F ? mix(shown, shown.mapped(within), closed) : shown;
+    }
+
+    MEANING("Index of the face a texel counts where it shows this color and another over that share. A body beside a film counts by as much of its face as its pores leave closed") auto
+    color_ior_beside(const float other, const float open, const float share) const -> float {
+        const float most = metal::max(color_ior, other);
+        const auto counted = [&](const float index, const float hollow) { return index > 1.0F ? index : metal::mix(most, 1.0F, shading::drinking_share(hollow)); };
+        return share <= 0.0F ? color_ior : share >= 1.0F || most <= 1.0F ? other : metal::mix(counted(color_ior, pores.value), counted(other, open), share);
+    }
+
+    MEANING("What this surface shows soaked under a porous film, by the light the ground sends into it dry. Pores of the film and of the surface leave that share of the face open")
+    [[gnu::always_inline]] auto
+    soaked_under(const Band_spectrum ground, const Pigment film, const float index, const float porosity, const float open) const -> shading::Soaked_face {
+        const auto strength = [](const float3 color) { return metal::dot(color, float3(1.0F / 3.0F)); };
+        const auto left = [&](const float matter, const float filled) { return shading::imbibed_scattering(matter, filled, moisture_ior); };
+        const auto cleared = [](const Pigment body, const float scattered) { return Pigment{body.absorption, body.scattering * scattered}; };
+        const Pigment wet = cleared(film, left(index, shading::drinking_share(porosity)));
+        const auto body = [&]() -> shading::Soaked_face {
+            const auto wetted = [&](const Band_spectrum dry, const float matter, const float hollow) {
+                return cleared(Pigment::from(dry), left(matter, shading::drinking_share(hollow))).opaque().color();
+            };
+            const bool across = surface.transmission.a > 0.0F;
+            const auto passed = [&](const Pigment layer) {
+                const float straight = metal::exp((across ? -1.0F : -2.0F) * layer.scattering.longer.x);
+                return across ? metal::mix(strength(shading::layer_light(layer).transmitted), 1.0F, straight) : straight;
+            };
+            const Band_spectrum beneath = Band_spectrum::reflecting(metal::saturate(wetted(ground, surface.ior, pores.value) * soaked.tint));
+            const float shown = passed(wet);
+            return {
+                safe_div(wet.over(beneath).color(), wetted(film.over(ground), index, open), float3(1.0F)),
+                soaked.view * shown + metal::max(surface.conductor.a, surface.transmission.a) * metal::max(shown - passed(film), 0.0F),
+                soaked.view > 0.0F ? soaked.roughness : surface.roughness,
+                soaked.view > 0.0F           ? soaked.mirror
+                : surface.conductor.a > 0.0F ? metal_bands().color()
+                                             : float3(0.0F)
+            };
+        };
+        const auto wall = [&]() -> shading::Soaked_face {
+            const auto wetted = [&](const shading::Sheet dry, const float matter, const float hollow) {
+                return shading::layer_light(cleared(shading::layer_of(dry, surface.metamerism), left(matter, float(hollow > 0.0F))));
+            };
+            const shading::Sheet bare = shading::sheet_light(surface);
+            const shading::Sheet under = wetted(bare, surface.ior, pores.value);
+            const shading::Sheet seen = laid_over(shading::layer_light(wet), shading::Sheet{under.reflected * soaked.tint, metal::max(under.transmitted + soaked.view, 0.0F)});
+            const shading::Sheet alike = wetted(laid_over(shading::layer_light(film), bare), index, open);
+            return {safe_div(seen.reflected, alike.reflected, float3(1.0F)), strength(seen.transmitted - alike.transmitted), surface.roughness};
+        };
+        return surface.thin_wall > 0.0F ? wall() : body();
+    }
+
+    MEANING("What a place shows soaked that has this face and another, their tints each weighed by the light its dry body sends back") [[gnu::always_inline]] auto soaked_beside(
+        const metal_surface_properties other, const shading::Soaked_face wet, const float share) const -> shading::Soaked_face {
         const auto matte = [](const auto& at) { return at.base.rgb * ((1.0F - at.conductor.a) * (1.0F - at.transmission.a) * at.base.a * at.opacity); };
         const float3 own = matte(surface) * (1.0F - share);
         const float3 beside = matte(other) * share;
-        return safe_div(own * soaked_tint + beside * tint, own + beside, float3(1.0F));
+        const float2 view(soaked.view * (1.0F - share), wet.view * share);
+        const auto shown = metal::abs(view.y) > metal::abs(view.x) ? wet : soaked;
+        return {safe_div(own * soaked.tint + beside * wet.tint, own + beside, float3(1.0F)), view.x + view.y, shown.roughness, shown.mirror};
     }
 
     [[gnu::always_inline]] auto dominated_by(const metal_surface_properties other, const float share) const -> bool { return other.opacity * share > surface.opacity * (1.0F - share); }
 
-    [[gnu::always_inline]] auto replaced(const metal_surface_properties other, const Dual<2> share, const uint kind, const Dual<2> open = 0.0F) const -> Surface_state {
+    MEANING("Another matter in view over that share, open to liquids by its own pores, whose color was worked out through a face of that index. One that is this matter changed passes both on")
+    [[gnu::always_inline]] auto
+    replaced(const metal_surface_properties other, const Dual<2> share, const uint kind, const Dual<2> open = 0.0F, const float index = 1.0F) const -> Surface_state {
         const Dual<2> left = mix(pores, open, share);
         const float kept = safe_div(metal::min(left.value, pores.value), pores.value, 1.0F);
-        return with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::cells, &Surface_state::soaked_tint>(
-            phase_mixed(surface, other, share.value), dominated_by(other, share.value) ? kind : constituent, left, cells.field() * kept, tinted_beside(other, float3(1.0F), share.value));
+        return with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::color_ior, &Surface_state::pores, &Surface_state::cells, &Surface_state::soaked>(
+            phase_mixed(surface, other, share.value),
+            dominated_by(other, share.value) ? kind : constituent,
+            color_ior_beside(index, open.value, share.value),
+            left,
+            cells.field() * kept,
+            soaked_beside(other, {}, share.value));
     }
 
     [[gnu::always_inline]] auto raised(const Dual<2> rise) const -> Surface_state { return with<&Surface_state::height, &Surface_state::coat>(height + rise, coat + rise); }
@@ -470,6 +527,35 @@ template <typename Stage>
     return {.surface = dielectric_surface(), .surroundings = surroundings, .site = at, .stock = at, .period = period, .unit = {.within = at * float3(1.0F, -1.0F, 1.0F)}};
 }
 
+// --- [PIECES]
+
+MEANING("Share of the outline of its piece a texel still shows, none of one smaller than it") [[gnu::always_inline]] static inline auto outline_seen(const Surface_state held) -> float {
+    const float2 extent = float3(held.unit.half_extent).xy;
+    return present(extent) ? frequency_clamp(0.5F * held.site.footprint() / metal::min(extent.x, extent.y)) : 1.0F;
+}
+
+MEANING("How near a place that far inside a piece lies to its border: 1 there and 1/e at the reach. A layout answers a way in that grows with the texel once the piece is smaller than one, so this "
+        "turns into the mean over the piece, and over the joint around it where that is asked for") [[gnu::always_inline]] static inline auto
+bordering(const Surface_state held, const Dual<2> inward, const float reach, const float joint = 0.0F) -> Dual<2> {
+    const float closeness = safe_div(1.0F, reach);
+    const float near = reach > 0.0F ? metal::exp(-inward.value * closeness) : 0.0F;
+    const auto over_the_piece = [&] {
+        const float2 extent = float3(held.unit.half_extent).xy;
+        const float narrow = metal::min(extent.x, extent.y);
+        const float part = reach / narrow;
+        const float slender = narrow / metal::max(extent.x, extent.y);
+        const float gone = -expm1(-1.0F / part);
+        const float2 around = extent + 0.5F * joint;
+        const float mean = part * (gone * (1.0F + slender) - 2.0F * slender * (part * gone - 1.0F + gone));
+        return 1.0F - extent.x * extent.y / (around.x * around.y) * (1.0F - mean);
+    };
+    const float seen = reach > 0.0F ? outline_seen(held) : 1.0F;
+    const Dual<2> resolved = inward.mapped(near, -near * closeness, near * closeness * closeness);
+    return seen < 1.0F ? mix(Dual<2>(over_the_piece()), resolved, seen) : resolved;
+}
+
+// --- [TEXELS]
+
 template <typename T>
 static inline auto number_of(const T held) {
     return held.value;
@@ -490,7 +576,7 @@ static inline auto number_of(const float held) -> float { return metal::min(held
     const auto& around = held.surroundings;
     const auto coat = metric_relief(held.site, held.coat);
     const auto directional = [](const metal::float2x2 covariance) { return float2(covariance[0].x - covariance[1].y, covariance[0].y + covariance[1].x); };
-    const auto surface = held.pores.value * held.moisture.value > 0.0F ? shading::wetted(held.surface, held.pores.value, held.moisture.value, held.moisture_ior, held.soaked_tint) : held.surface;
+    const auto surface = held.pores.value * held.moisture.value > 0.0F ? shading::wetted(held.surface, held.pores.value, held.moisture.value, held.moisture_ior, held.soaked) : held.surface;
     const auto base = around.loose.value > 0.0F && surface.coat.a <= 0.0F ? coat : metric_relief(held.site, held.height);
     const bool visible = coverage * surface.opacity > 0.0F;
     const auto named = [&](const uint key) { return visible ? float(key) : 0.0F; };

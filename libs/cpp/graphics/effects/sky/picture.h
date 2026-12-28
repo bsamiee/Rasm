@@ -4,7 +4,6 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/textures.h"
@@ -34,7 +33,8 @@ typedef enum __attribute__((enum_extensibility(open))) effect_sky_role : uint32_
     effect_sky_role_air MEANING("Light the air sends from before the scene, linear. None where nothing stands, as the sky holds it there"),
     effect_sky_role_transmission MEANING("Share of the scene's light that passes the air"),
     effect_sky_role_distances MEANING("Mean distance that light comes from in meters, and the mean of its square"),
-    effect_sky_role_sunlight MEANING("Share of its light that reaches each surface from the body that shines strongest on the eye, the moon at night"),
+    effect_sky_role_sunlight MEANING("Share that reaches each surface past the clouds of the lamp effect_sky_lights_read gives for the body that shines strongest on the eye, the moon at night. "
+                                     "The level takes it where that lies before the surfaces or none stand"),
     effect_sky_role_air_depth MEANING("Light lost from a height toward an angle"),
     effect_sky_role_air_scattering MEANING("Light the air sends on many times, by height and angle to a body"),
     effect_sky_role_light MEANING("Light of the clear sky in every direction, without the bodies themselves. sky_light reads it"),
@@ -66,6 +66,7 @@ typedef struct effect_sky_scene {
     shading_color_encoding encoding MEANING("Encoding of the finished picture. Every other role is linear");
     float most PARAMETER(parameter_unit_one, 0x1p-126F, INFINITY, "Greatest value the picture holds. 65504 for halves, which can dim the disc of the sun");
     float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time on the clock of the picture, by which wind carries the clouds and they grow");
+    float level PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Height of open ground or water, which sunlight is told for beside the surfaces of the scene");
     uint32_t fog_count PARAMETER(parameter_unit_one, 0, effect_sky_most_fogs, "Painted fogs, laid over the finished picture in their order");
     const effect_cloud_drawing* _Nullable clouds MEANING("Decks of cloud, null for a clear sky");
     const effect_sky_fog* _Nullable fogs;
@@ -79,13 +80,14 @@ typedef struct effect_sky_lens {
     shading_color_encoding encoding;
     float most MEANING("Greatest value the target holds");
     uint32_t discs;
+    float level MEANING("Height of open ground or water");
 } effect_sky_lens;
 
-static_assert(sizeof(effect_sky_lens) == 12U + sizeof(shading_camera_view) && alignof(effect_sky_lens) == 4U && __builtin_offsetof(effect_sky_lens, encoding) == sizeof(shading_camera_view));
+static_assert(sizeof(effect_sky_lens) == 16U + sizeof(shading_camera_view) && alignof(effect_sky_lens) == 4U && __builtin_offsetof(effect_sky_lens, encoding) == sizeof(shading_camera_view));
 
 #ifndef __METAL_VERSION__
 
-static_assert(sizeof(effect_sky_scene) == 984U + sizeof(shading_camera_view) && alignof(effect_sky_scene) == 8U && __builtin_offsetof(effect_sky_scene, view) == 944U);
+static_assert(sizeof(effect_sky_scene) == 992U + sizeof(shading_camera_view) && alignof(effect_sky_scene) == 8U && __builtin_offsetof(effect_sky_scene, view) == 944U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

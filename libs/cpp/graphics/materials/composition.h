@@ -230,8 +230,10 @@ inline auto material_contribution::lanes() const -> bool4 {
         rows.held[row] = metal::select(own, replaces ? other : meeting(Field_sample(own), Field_sample(other), Field_sample(float4(1.0F))).value, lanes());
         const bool measured = replaces && held.conductor.total() + second.conductor.total() > 0.0F;
         const auto alloyed = [&] { return measured ? mix(held.metal_bands(), second.metal_bands(), share.value) : Band_spectrum(); };
-        return held.with<&Surface_state::surface, &Surface_state::conductor>(
-            phase_mixed(held.surface, *reinterpret_cast<const thread metal_surface_properties*>(&rows), share.value), named == uint(material_property_conductor) ? alloyed() : held.conductor);
+        return held.with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::color_ior>(
+            phase_mixed(held.surface, *reinterpret_cast<const thread metal_surface_properties*>(&rows), share.value),
+            named == uint(material_property_conductor) ? alloyed() : held.conductor,
+            replaces && named == uint(material_property_base) ? held.color_ior_beside(second.color_ior, second.pores.value, share.value) : held.color_ior);
     };
     const auto relieved = [&] {
         const Dual<2> raised = second.height + (counted ? Dual<2>() : lift);
@@ -396,8 +398,9 @@ MEANING("One property stated without a second surface, an identity by its name")
         &Surface_state::surroundings,
         &Surface_state::conductor,
         &Surface_state::cells,
+        &Surface_state::color_ior,
         &Surface_state::moisture_ior,
-        &Surface_state::soaked_tint,
+        &Surface_state::soaked,
         &Surface_state::body_hardness,
         &Surface_state::spread,
         &Surface_state::local_visibility,
@@ -407,8 +410,9 @@ MEANING("One property stated without a second surface, an identity by its name")
         around,
         first.surface.conductor.a + second.surface.conductor.a > 0.0F ? alloyed() : seen.conductor,
         area(first.cells, second.cells),
+        first.color_ior_beside(second.color_ior, second.pores.value, share.value),
         Mixture::of(share.value, {first.pores.value * first.moisture.value, second.pores.value * second.moisture.value}).mean(first.moisture_ior, second.moisture_ior),
-        first.tinted_beside(second.surface, second.soaked_tint, share.value),
+        first.soaked_beside(second.surface, second.soaked, share.value),
         first.body_hardness + second.body_hardness > 0.0F ? solid(borne(first), borne(second)) : 0.0F,
         spread_of(first, second, float4(float3(share.value), heated.weights.y), float4(float3(share.variance), heated.weights.x * heated.weights.y)),
         area(first.local_visibility, second.local_visibility),
@@ -482,6 +486,8 @@ inline auto material_texture::operator()(const Surface_state held) const -> Surf
         .raised((leans() ? leaning() : Dual<2>(height)) * color.a);
 }
 
-inline auto material_displacement::operator()(const Surface_state held) const -> Surface_state { return held.raised(height); }
+inline auto material_displacement::operator()(const Surface_state held) const -> Surface_state {
+    return held.raised(height).with<&Surface_state::bed>(held.ice.value != 0.0F ? held.bed + height : held.bed);
+}
 
 #endif

@@ -11,13 +11,14 @@ using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Pictures;
 
 namespace Rasm.Metal.Commands;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("What stands in a role of a plan: a picture, rows or a volume of the graph, pictures copied for it, or what a pass already holds. None leaves the role empty")]
-internal readonly union PlannedSource(Option<Picture>, Picture, KernelResource, PictureCopies, MPSImage, Option<IMTLTexture>, IMTLResource) {
+internal readonly union PlannedSource(Option<Picture>, Picture, KernelResource, PictureCopies, MPSImage, Option<IMTLTexture>, BufferRange, IMTLResource) {
     internal static PlannedSource Of<T>(Option<T> resource) where T : KernelResource => resource.Map(static held => new PlannedSource((KernelResource)held)).IfNone(new PlannedSource(Option<Picture>.None));
 }
 
@@ -41,7 +42,7 @@ internal sealed record PlannedResource(uint Role, Option<IMTLResource> Object, b
 }
 
 internal sealed record PlannedWindow(Option<int> Across, Option<int> Down, int Step, [property: Description("Pictures of a stream that decide one, as scheduling_plan counts them")] uint Earlier,
-    [property: Description("Pairs a picture hands on as it got them")] ulong Carried, [property: Description("Size of the picture it was asked for")] Option<PixelExtent> Size);
+    [property: Description("Pairs a picture hands on as it got them")] ulong Carried, [property: Description("Size of the picture it was asked for")] Option<PixelExtent> Size, [property: Description("Length of the buffer it was asked for")] ulong Bytes);
 
 [Description("An operation of the native library: its plan, its record, the roles it writes and what stands in the roles it reads. Stated once, it draws, runs for a caller, and says how far it reads and how large its result is")]
 internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMemory, nint> Record, Seq<uint> Written, Seq<(uint Role, PlannedSource Source)> Read) {
@@ -50,7 +51,7 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
     [Description("Names what goes on from the frame before")] internal Option<object> Kept { get; init; }
     [Description("Roles left out where it is asked how far it reads, as what stands there is read at each pixel alone or is no part of the picture")] internal Seq<uint> Beside { get; private init; }
     [Description("Roles of what the library prepares once, which count as filled where it is asked")] internal Seq<uint> Prepared { get; private init; }
-    [Description("Textures the record itself names by their handles")] internal Seq<IMTLResource> Reached { get; init; }
+    [Description("What the record or the rows it reads name by address or handle alone, as the buffers of a mesh")] internal Seq<PlannedSource> Reached { get; init; }
     [Description("Library whose shaders the plan names")] internal Assembly Library { get; init; } = typeof(PlannedOperation).Assembly;
 
     internal static unsafe PlannedOperation Of<T, TRole>(string planner, Func<PinnedMemory, T> record, Seq<TRole> written, Seq<(TRole Role, PlannedSource Source)> read = default)
@@ -78,14 +79,16 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
         => new(new KernelPlan(Library, Planner, extent, () => {
             PinnedMemory pins = new();
             return (Record(pins), pins);
-        }) { Reads = Read.Choose(static row => Resource(row.Source).Map(resource => (row.Role, resource))).Strict(), Writes = Written, Version = version, Kept = Kept }, outputs);
+        }) {
+            Reads = Read.Choose(static row => Resource(row.Source).Map(resource => (row.Role, resource))).Strict(), Reached = Reached.Choose(Resource).Strict(), Writes = Written, Version = version, Kept = Kept,
+        }, outputs);
 
     private static Option<KernelResource> Resource(PlannedSource source)
         => source switch {
             Option<Picture> picture => picture.Map(static held => (KernelResource)held),
             Picture picture => picture,
             KernelResource resource => resource,
-            PictureCopies or MPSImage or Option<IMTLTexture> or IMTLResource => None,
+            PictureCopies or MPSImage or Option<IMTLTexture> or BufferRange or IMTLResource => None,
         };
 
     // --- [QUESTIONS]
@@ -108,7 +111,7 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
             = (delegate* unmanaged[Cdecl]<void*, scheduling_request*, void*, nuint, scheduling_refusal*, nuint>)Planner;
         using PinnedMemory pins = new();
         void* record = (void*)Record(pins);
-        Seq<uint> filled = Read.Filter(row => row.Source is not (Option<Picture> { IsNone: true } or PictureCopies { Pictures.IsEmpty: true }) && !Beside.Exists(role => role == row.Role)).Map(static row => row.Role) + Prepared;
+        Seq<uint> filled = Read.Filter(row => row.Source is not (Option<Picture> { IsNone: true } or Option<IMTLTexture> { IsNone: true } or PictureCopies { Pictures.IsEmpty: true }) && !Beside.Exists(role => role == row.Role)).Map(static row => row.Role) + Prepared;
         scheduling_request request = Request(size, filled.Map(static role => new PlannedResource(role, None, Filled: true)) + Written.Map(static role => new PlannedResource(role, None, Filled: false))) with { kept = kept };
         scheduling_refusal refusal = default;
         nuint bytes = plan(record, &request, null, 0, &refusal);
@@ -122,11 +125,12 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
         }
     }
 
-    private unsafe PlannedWindow Stated(scheduling_plan* plan)
-        => new(SchedulingOutcome.Counted(plan->reach[0]), SchedulingOutcome.Counted(plan->reach[1]), (int)plan->step, plan->earlier, plan->carried,
-            toSeq(new ReadOnlySpan<scheduling_resource>(plan->resources, (int)plan->resource_count).ToArray())
-                .Find(resource => resource.source is scheduling_source.caller && Written.Exists(role => role == resource.role))
-                .Bind(static resource => PixelExtent.Validated((int)resource.extent[0], (int)resource.extent[1]).ToOption()));
+    private unsafe PlannedWindow Stated(scheduling_plan* plan) {
+        Option<scheduling_resource> written = toSeq(new ReadOnlySpan<scheduling_resource>(plan->resources, (int)plan->resource_count).ToArray())
+            .Find(resource => resource.source is scheduling_source.caller && Written.Exists(role => role == resource.role));
+        return new(SchedulingOutcome.Counted(plan->reach[0]), SchedulingOutcome.Counted(plan->reach[1]), (int)plan->step, plan->earlier, plan->carried,
+            written.Bind(static resource => PixelExtent.Validated((int)resource.extent[0], (int)resource.extent[1]).ToOption()), written.Map(static resource => resource.bytes).IfNone(0UL));
+    }
 
     internal static unsafe Fault<MetalReason> Refused(scheduling_refusal refusal)
         => Optional(Marshal.PtrToStringUTF8((nint)refusal.control)).Match(
@@ -141,6 +145,7 @@ internal sealed unsafe class PlannedCall(PlannedOperation operation, PixelExtent
     private readonly List<NativeResource> _held = [];
     private readonly graphics_resource[] _roles = new graphics_resource[resources.Map(static resource => (int)resource.Role + 1).Max(0)];
 
+    internal Seq<IMTLResource> Reached { get; init; }
     internal Option<GraphicsStream> Stream { get; init; }
     internal Option<GraphicsShaders> Shaders { get; init; }
 
@@ -156,7 +161,7 @@ internal sealed unsafe class PlannedCall(PlannedOperation operation, PixelExtent
                 shaders = (graphics_shaders*)Held(Shaders.Map(static shaders => shaders.Native)),
                 request = PlannedOperation.Request(size, resources),
                 resources = _pins.Of<graphics_resource>(_roles), resource_count = (nuint)_roles.Length,
-                reached = (void**)_pins.Of<nint>(operation.Reached.Map(static held => (nint)held.Handle).ToArray()), reached_count = (nuint)operation.Reached.Count,
+                reached = (void**)_pins.Of<nint>(Reached.Map(static held => (nint)held.Handle).ToArray()), reached_count = (nuint)Reached.Count,
                 stream = (graphics_stream*)Held(Stream.Map(static stream => stream.Native)),
             },
         });

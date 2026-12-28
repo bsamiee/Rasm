@@ -168,27 +168,31 @@ def read_image(
     Returns:
         Ok(pixels with their color space and the file's header), or the fault of the image, file or conversion.
     """
-    linear = working_space().resolved(config).or_else_with(lambda _: color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR))
 
     def converted(file: ImageFile) -> Outcome[ImageFile]:
         if _holds_data(file, config):
             return Ok(file)
-        target = (linear if working is None else color_space(config, working)).map(PyOpenColorIO.ColorSpace.getName)
+        target = (_linear_space(config) if working is None else color_space(config, working)).map(PyOpenColorIO.ColorSpace.getName)
         return target.bind(lambda name: space_processor(config, file.colorspace, name).map(lambda cpu: file.transformed(cpu, name, straight=image.alpha_mode == "CHANNEL_PACKED")))
 
     def buffered(space: PyOpenColorIO.ColorSpace) -> Outcome[ImageFile]:
         return read_pixels(image).map(lambda pixels: ImageFile(pixels=premultiplied(pixels) if straight_alpha(image) else numpy.ascontiguousarray(pixels), colorspace=space.getName()))
-
-    def held(space: PyOpenColorIO.ColorSpace) -> Outcome[ImageFile]:
-        """Blender converts a float file to the working space as it reads it."""
-        return (linear if image.is_float and image.source != "GENERATED" and not space.isData() else Ok(space)).bind(buffered)
 
     if source is not None:
         return color_space(config, source).bind(buffered).bind(converted)
     disk = source_file(image, image_user=image_user) if image_user is not None or not image.has_data else NOTHING
     if image_user is not None and image.source in {"SEQUENCE", "TILED"} and disk.is_none():
         return Error(Fault.of(Reason.ABSENT, image, member=image.filepath_from_user(image_user=image_user)))
-    return disk.map(lambda path: _decoded(path, image, config)).default_with(lambda: image_colorspace(image, config).bind(held)).bind(converted)
+    return disk.map(lambda path: _decoded(path, image, config)).default_with(lambda: buffer_space(image, config).bind(buffered)).bind(converted)
+
+
+def buffer_space(image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Outcome[PyOpenColorIO.ColorSpace]:
+    """Returns the color space of the pixels Blender holds, that of the file but for one of floats, which Blender converts to the working space as it reads it."""
+    return image_colorspace(image, config).bind(lambda space: _linear_space(config) if image.is_float and image.source != "GENERATED" and not space.isData() else Ok(space))
+
+
+def _linear_space(config: PyOpenColorIO.Config, /) -> Outcome[PyOpenColorIO.ColorSpace]:
+    return working_space().resolved(config).or_else_with(lambda _: color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR))
 
 
 def source_file(image: bpy.types.Image, /, *, image_user: bpy.types.ImageUser | None = None) -> Option[Path]:

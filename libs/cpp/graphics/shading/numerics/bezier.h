@@ -48,7 +48,7 @@ struct Polyline_nearest {
     }
 };
 
-struct Quadratic_arc {
+struct Quadratic_curve {
     float2 start;
     float2 control;
     float2 end;
@@ -82,7 +82,7 @@ struct Quadratic_arc {
 
     auto velocity(const float t) const -> float2 { return 2.0F * sampled(float2(t), start, control, end).tangent; }
 
-    auto between(const float2 range) const -> Quadratic_arc { return {at(range.x), metal::mix(metal::mix(start, control, range.x), metal::mix(control, end, range.x), range.y), at(range.y)}; }
+    auto between(const float2 range) const -> Quadratic_curve { return {at(range.x), metal::mix(metal::mix(start, control, range.x), metal::mix(control, end, range.x), range.y), at(range.y)}; }
 
     auto winding(const float2 point) const -> int {
 #pragma METAL fp math_mode(safe)
@@ -163,7 +163,7 @@ struct Quadratic_arc {
         };
 
         const auto nearest = fold(steps, Nearest{reach * reach, 0}, [&](const uint index, const Nearest held) __attribute__((always_inline)) {
-            const Quadratic_arc arc = arc_at(index);
+            const Quadratic_curve arc = arc_at(index);
             const float2 low = metal::min3(arc.start, arc.control, arc.end) - point;
             const float2 high = metal::max3(arc.start, arc.control, arc.end) - point;
             const bool crossed = high.x > 0.0F && low.y <= 0.0F && high.y > 0.0F;
@@ -343,7 +343,7 @@ struct Cubic_lengths {
 
 // --- [APPROXIMATION]
 
-static inline auto arc_between(const Boundary from, const Boundary to) -> Quadratic_arc {
+static inline auto arc_between(const Boundary from, const Boundary to) -> Quadratic_curve {
 #pragma METAL fp math_mode(safe)
     constexpr float longest = 4.0F;
     const float2 chord = to.point - from.point;

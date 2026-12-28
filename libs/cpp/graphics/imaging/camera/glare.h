@@ -225,6 +225,14 @@ MEANING("Lobes of one cause in pixels, for a picture whose shorter side holds so
     return stated;
 }
 
+MEANING("Lobes of both, up to the most one spread holds") static inline imaging_glare_spread imaging_glare_with(imaging_glare_spread held, const imaging_glare_spread added) {
+    for (uint32_t index = 0U; index < added.count && held.count < imaging_glare_lobe_limit; ++index) {
+        held.lobes[held.count] = added.lobes[index];
+        held.count += 1U;
+    }
+    return held;
+}
+
 // --- [PLAN]
 
 #pragma clang assume_nonnull begin
@@ -232,8 +240,8 @@ MEANING("Lobes of one cause in pixels, for a picture whose shorter side holds so
 ROWS(imaging_glare_cause);
 
 typedef struct SUBJECT(light) imaging_glare_scene {
-    imaging_glare glare;
     imaging_glare_cause_rows causes MEANING("What spreads the light, each cause by a law of its own. Their light adds");
+    imaging_glare glare;
     float strength PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on the light the causes and the air take from its place, up to all of it") USUAL(0.0F, 4.0F);
     float size PARAMETER(parameter_unit_one, 1.0e-3F, 1000.0F, "Factor on the distances the causes spread it over") USUAL(0.25F, 4.0F);
     uint32_t halvings SUPPLIED("Times the whole picture was halved to the copy its far light is gathered over");

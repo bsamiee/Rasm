@@ -24,12 +24,13 @@ internal import simd
     public var paper: EffectColor = .white
     public var form: FieldPicture? = nil
 
+    public var drivers: EffectDriver { form?.drivers ?? [] }
     public var authoredColors: [EffectColor] { [ink, paper] }
 
     private func lines(in frame: EffectFrame, over working: PixelColorSpace = .extendedLinearSRGB) -> imaging_coherent_lines {
         imaging_coherent_lines(
             ink: frame.context.light(ink, in: working), paper: frame.context.light(paper, in: working), light: .init(working.gamut.luminanceWeights), width: frame.pixels(width), threshold: threshold,
-            softness: softness, coherence: coherence, fill: fill, structure: imaging_structure(deviation: frame.pixels(smoothing)))
+            softness: softness, coherence: coherence, fill: fill, structure: imaging_structure(deviation: frame.pixels(smoothing)), origin: .init(), whole: .init())
     }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { lines(in: frame).refusals }
@@ -49,7 +50,7 @@ internal import simd
     public var motion: motion_field = motion_field()
     public var clock: SimulationClock = SimulationClock(stepsPerSecond: 24)
 
-    internal var drivers: EffectDriver { pictures[.motion] == nil ? [] : .clock }
+    internal var drivers: EffectDriver { pictures.values.drivers.union(pictures[.motion] == nil ? [] : .clock) }
 
     internal func course(_ course: imaging_course, at step: SimulationStep) -> imaging_course {
         var course = course
@@ -94,7 +95,10 @@ internal import simd
     public var seed: UInt32 = 0
 
     public var clock: SimulationClock { guides.clock }
-    public var drivers: EffectDriver { guides.drivers }
+    public var drivers: EffectDriver {
+        let laid: [FieldPicture?] = grounds.flatMap { ground in [ground.form, ground.area] }
+        return EffectDriver([laid.compactMap(\.self).drivers, map?.drivers ?? [], guides.drivers])
+    }
     public var authoredColors: [EffectColor] { [ink, paper] }
 
     private var isStraight: Bool {

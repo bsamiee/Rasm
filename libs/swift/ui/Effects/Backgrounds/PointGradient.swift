@@ -5,6 +5,7 @@ internal import Imaging
 internal import Interface
 internal import MemberwiseInit
 internal import Rendering
+public import ShadingLayout
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -19,7 +20,7 @@ internal import SwiftUI
     public var points: [Point] = [Point(position: SIMD2(0.18, 0.2), color: .clear), Point(position: SIMD2(0.84, 0.74), color: .stated(.teal.opacity(0.48)))]
     public var falloff: Float = 3.2
     public var turnsPerSecond: Double = 0
-    public var mixing: effect_background_mixing = .oklab
+    public var mixing: shading_color_mixing = .oklab
     public var grain: effect_background_grain = .hidden
 
     public var drivers: EffectDriver { turnsPerSecond != 0 && points.contains { point in point.orbit != .zero } ? .clock : [] }

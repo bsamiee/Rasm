@@ -31,7 +31,11 @@ internal import SwiftUI
 
     private var colors: (ink: EffectColor, paper: EffectColor) { (ink ?? .light(drawing.ink, opacity: drawing.inking), paper ?? .light(drawing.paper, opacity: drawing.covering)) }
 
-    public var drivers: EffectDriver { settles || motion != nil ? .clock : [] }
+    public var drivers: EffectDriver {
+        let clock: EffectDriver = settles || motion != nil ? .clock : []
+        let read: EffectDriver = [form, stamp].compactMap(\.self).drivers
+        return read.union(clock).union(motion?.drivers ?? [])
+    }
     public var authoredColors: [EffectColor] { [colors.ink, colors.paper] }
 
     private func placed(in frame: EffectFrame, over space: PixelColorSpace = .extendedLinearSRGB) -> imaging_stipple {

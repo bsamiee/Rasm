@@ -23,7 +23,7 @@ internal static class AppleFiles {
            from metadata in Described(original, name)
            select OpenedImage.Of(metadata, reading => Pixels(original, name).Map(pixels => reading.Values ? pixels.As(new PixelContent.Values()) : pixels));
 
-    private static IO<PixelStream> Pixels(Original original, string name)
+    private static IO<PixelReader> Pixels(Original original, string name)
         => from plain in use(static () => new NSDictionary())
            from stored in use(IO.lift(() => Optional(original.Image(plain)).ToFin(Fault.Of(ImagingReason.Unreadable, name))))
            from image in use(IO.lift(() => Optional(original.Image(new CIImageInitializationOptions { ApplyOrientationProperty = true }.Dictionary)).ToFin(Fault.Of(ImagingReason.Unreadable, name))))
@@ -32,7 +32,7 @@ internal static class AppleFiles {
            from space in use(IO.lift(() => AppleColorSpaces.Of(encoding)))
            from extent in IO.lift(PixelExtent.Validated((int)image.Extent.Width, (int)image.Extent.Height))
            let content = new PixelContent.Colors(AlphaConvention.Associated, encoding) { Headroom = float.Max(1f, image.ContentHeadroom) }
-           select PixelStream.Declared(extent, content) with { Read = region => image.ToFrame(content, space, region) };
+           select PixelReader.Declared(extent, content) with { Read = region => image.ToFrame(content, space, region) };
 
     private static IO<FileMetadata> Described(Original original, string name)
         => (from source in use(IO.lift(() => Optional(original.Source()).ToFin(Fault.Of(ImagingReason.Unreadable, name))))

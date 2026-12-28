@@ -4,7 +4,7 @@ from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 import graphlib
 from inspect import get_annotations
-from types import FunctionType, MappingProxyType
+from types import FunctionType, MappingProxyType, prepare_class
 from typing import Final, get_args, Literal, Never, ReadOnly, TypedDict, TypeGuard, TypeIs
 
 import bpy
@@ -22,7 +22,7 @@ from rasm.records.iterables import reachable
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type EnumRow = tuple[str, str, str] | tuple[str, str, str, int] | EnumItem | EnumItem[int] | None
-type Update = Callable[[BpyStruct, bpy.types.Context], None]
+type UpdateCallback = Callable[[BpyStruct, bpy.types.Context], None]
 
 
 class PropertyCallbacks[T: BpyStruct = BpyStruct](TypedDict, total=False):
@@ -105,9 +105,21 @@ def redeclared(prop: bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types
             return replaced_keywords(bpy.props.EnumProperty(items=enum_items(prop.enum_items)), text | flags)
 
 
+def subclass[T](base: type[T], name: str, members: Mapping[str, object], /) -> type[T]:
+    """Return a class of a name that derives from another one and has these members."""
+    bases = (base,)
+    factory, namespace, keywords = prepare_class(name, bases)
+    derived: object = factory(name, bases, {**namespace, **members}, **keywords)
+    match derived:
+        case type() if issubclass(derived, base):
+            return derived
+        case _:
+            raise TypeError(derived)
+
+
 def annotated_subclass[T](form: type[T], name: str, annotations: Mapping[str, object], /) -> type[T]:
     """Return a subclass with annotations of its own, in the module of the class it derives from."""
-    return type(name, (form,), {"__module__": form.__module__, "__annotations__": dict(annotations)})
+    return subclass(form, name, {"__module__": form.__module__, "__annotations__": dict(annotations)})
 
 
 def group_target(definition: bpy.props._PropertyDeferred, /) -> type[bpy.types.PropertyGroup] | None:
@@ -130,7 +142,7 @@ def hosted(
     *,
     remap: Mapping[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = MappingProxyType({}),
     callbacks: PropertyCallbacks[Never] | None = None,
-    update: Update | None = None,
+    update: UpdateCallback | None = None,
 ) -> bpy.props._PropertyDeferred:
     """Bind callbacks and resolve the registered targets of pointer and collection properties."""
     supplied = callbacks or {}
@@ -139,7 +151,7 @@ def hosted(
     target = group_target(definition)
     pointed = remap.get(target, target) if target is not None else None
 
-    def notifying(notify: Update, /) -> dict[str, object]:
+    def notifying(notify: UpdateCallback, /) -> dict[str, object]:
         prior = keywords.get("update")
 
         def updated(owner: BpyStruct, context: bpy.types.Context) -> None:
@@ -194,7 +206,7 @@ def is_stated(callbacks: object, /) -> TypeIs[Mapping[str, PropertyCallbacks[Nev
 
 
 def scoped_form[G: bpy.types.PropertyGroup](
-    addon: Addon, form: type[G], callbacks: Mapping[str, PropertyCallbacks[Never]], update: Update | None = None, /, *, scope: str = ""
+    addon: Addon, form: type[G], callbacks: Mapping[str, PropertyCallbacks[Never]], update: UpdateCallback | None = None, /, *, scope: str = ""
 ) -> tuple[tuple[type[bpy.types.PropertyGroup], ...], type[G]]:
     """Derive a form and its nested groups for one registration, the groups first and the form last, leaving their classes as they were."""
     dependencies = {group: tuple(group_targets(group)) for group in reachable((form,), group_targets)}
@@ -211,14 +223,14 @@ def scoped_form[G: bpy.types.PropertyGroup](
     return (*groups.values(), derived), derived
 
 
-def reconciling[T: bpy.types.ID](kind: type[T], write: Callable[[IdReference[T], Addon], Outcome[Option[str]]], /) -> Callable[[Addon], AbstractContextManager[Update]]:
+def reconciling[T: bpy.types.ID](kind: type[T], write: Callable[[IdReference[T], Addon], Outcome[Option[str]]], /) -> Callable[[Addon], AbstractContextManager[UpdateCallback]]:
     """Return the update of settings on data-blocks of a kind that runs `write` once per changed block on the next pass of the main loop.
 
     The text it returns names the undo step.
     """
 
     @contextmanager
-    def deferring(addon: Addon) -> Generator[Update]:
+    def deferring(addon: Addon) -> Generator[UpdateCallback]:
         with addon.scheduler.deferred(write) as deferred:
 
             def updated(owner: BpyStruct, _context: bpy.types.Context) -> None:
@@ -235,4 +247,4 @@ def reconciling[T: bpy.types.ID](kind: type[T], write: Callable[[IdReference[T],
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PropertyCallbacks", "Update", "property_definitions", "reconciling", "redeclared"]
+__all__ = ["PropertyCallbacks", "UpdateCallback", "property_definitions", "reconciling", "redeclared"]

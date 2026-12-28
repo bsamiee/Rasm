@@ -55,8 +55,8 @@ extension ViewportSurfaces {
             return (turn, suns.isEmpty ? [viewport_sun()] : Array(suns[rays]))
         }
         @Sendable func pass(_ number: Int, from before: (any MTLTexture)?, into sum: any MTLTexture) -> Pass {
-            let inputs: [(any MTLTexture)?] = [values, sum] + places + [before]
-            let bindings = Pass.bindings(inputs, buffers: [.value(turns[number].record), .accelerationStructure(scene.structure, accesses: read), .array(turns[number].suns)])
+            let inputs: [[(any MTLTexture)?]] = [[values, sum], places, [before]]
+            let bindings = Pass.bindings(Array(inputs.joined()), buffers: [.value(turns[number].record), .accelerationStructure(scene.structure, accesses: read), .array(turns[number].suns)])
             return Pass("viewport_exposed", bindings: bindings, library: Self.library)
         }
         switch turns.count {

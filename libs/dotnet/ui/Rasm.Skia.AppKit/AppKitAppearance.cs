@@ -31,7 +31,7 @@ public static class AppKitAppearance {
 
     // --- [READING]
 
-    public static IO<HostAppearance> Read(NSView view, FontCollection fonts)
+    public static IO<HostAppearance> Read(NSView view, FontCatalog fonts)
         => IO.lift(() => AppKitPaneHost.Main.Run(() => {
             NFloat size = NSFont.SystemFontSize;
             StrongBox<Option<ColorScheme>> scheme = new();

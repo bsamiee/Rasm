@@ -8,7 +8,6 @@
 #include <atomic>
 #include <cstddef>
 #include <expected>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -60,10 +59,10 @@ struct Protected_region::Queue {
 
     auto drain() noexcept -> void {
         const Protected_region region;
-        std::ranges::for_each(gate.run([this] noexcept { return borrowed(tail.load(std::memory_order::relaxed)); }), [this](Retire_node& last) {
-            iterate(std::ref(last), [this](std::reference_wrapper<Retire_node> until) {
+        const auto _ = iterate(gate.run([this] noexcept { return borrowed(tail.load(std::memory_order::relaxed)); }), [this](const std::optional<Retire_node&>& until) {
+            return until.and_then([this](Retire_node& last) {
                 auto retired = pop();
-                const auto remaining = retired && retired.get() != &until.get() ? std::optional{until} : std::nullopt;
+                const auto remaining = retired && retired.get() != &last ? std::make_optional(borrowed(&last)) : std::nullopt;
                 contain([&] { retired.reset(); });
                 return remaining;
             });

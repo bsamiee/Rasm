@@ -2,6 +2,7 @@
 Name: ReconstructionLayout
 Tags:
     - { Name: history_role, EnumKind: CFClosedEnum }
+    - { Name: reconstruction_scaler, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
 Globals:
     - { Name: frame_history_live, SwiftName: Frame_history.live }
     - { Name: frame_history_still, SwiftName: Frame_history.still }

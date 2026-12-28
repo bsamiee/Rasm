@@ -12,6 +12,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Storage.Digests;
 
 namespace Rasm.Materials.Maps;
 
@@ -54,11 +55,7 @@ public sealed record MaterialMaps {
         _derived = memoUnsafe<MaterialProperty, LaneRange>(property => Range(property, [], static (_, value) => value));
     }
 
-    public Option<UnitsNet.Length> Pitch => Placement switch {
-        MapPlacement.Tile tile => tile.Width.Map(width => width / Extent.Width),
-        MapPlacement.Unwrapped map => map.Pitch,
-        MapPlacement.Constant => None,
-    };
+    public Option<UnitsNet.Length> Pitch => Placement.Pitched(Extent);
 
     // --- [CREATION]
 
@@ -188,10 +185,10 @@ public sealed record MaterialMaps {
 
     // --- [EVALUATION]
 
-    public PixelStream Stream(MaterialProperty property)
+    public PixelReader Stream(MaterialProperty property)
         => Holds(property) ? Covering(property).Stream : Stream(new PixelContent.Values(), property, [], static (_, value) => value);
 
-    public PixelStream Stream(PixelContent content, MaterialProperty input, Seq<MaterialProperty> others, Func<material_texel, Vector4, Vector4> value) {
+    public PixelReader Stream(PixelContent content, MaterialProperty input, Seq<MaterialProperty> others, Func<material_texel, Vector4, Vector4> value) {
         Action<int, int, Span<Vector4>> line = Lines(input, others, value);
         return new(Extent, Window, content, region => IO.lift(() => Framed(region, content, line)));
     }
@@ -287,10 +284,10 @@ public sealed record MaterialMaps {
     }
 
     public XxHash128 Digest(XxHash128 hash)
-        => hash.ExtentValue(Extent).Integer(Window.X).Integer(Window.Y).Integer(Window.Width).Integer(Window.Height)
-            .Bytes(MemoryMarshal.AsBytes([Values.Texel])).Sequence(toSeq(Values.Lanes.Order()), static (held, lane) => held.Integer(lane))
-            .Sequence(toSeq(Values.Varying.Order()), static (held, lane) => held.Integer(lane))
-            .Sequence(toSeq(Planes), static (held, plane) => plane.Digest(held.Integer((int)plane.Property)));
+        => hash.Integer(Extent.Width).Integer(Extent.Height).Integer(Window.X).Integer(Window.Y).Integer(Window.Width).Integer(Window.Height)
+            .Bytes(MemoryMarshal.AsBytes([Values.Texel])).Rows(toSeq(Values.Lanes.Order()), static (held, lane) => held.Integer(lane))
+            .Rows(toSeq(Values.Varying.Order()), static (held, lane) => held.Integer(lane))
+            .Rows(toSeq(Planes), static (held, plane) => plane.Digest(held.Integer((int)plane.Property)));
 
     // --- [PICTURES]
 

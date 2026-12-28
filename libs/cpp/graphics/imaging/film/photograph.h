@@ -75,6 +75,7 @@ typedef struct Film_passage {
 typedef struct SUBJECT(tone) Film_photograph {
     Film_process process;
     Film_gauge gauge;
+    Film_gauge print_gauge MEANING("Film the print is made on, which gives its pitch and direction. A pitch of 0 is a print on the gauge of the camera, enlarged with it");
     Film_exposure exposure;
     double seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time of the shot at which the frame is seen");
     int32_t first MEANING("Number the first frame of the shot has on the strip");
@@ -96,7 +97,6 @@ typedef struct SUBJECT(tone) Film_photograph {
     Film_finish finish;
     Film_strip camera;
     Film_strip print MEANING("Strip of the print, read where the process names a stock to print on");
-    Film_gauge print_gauge MEANING("Film the print is made on, which gives its pitch and direction. A pitch of 0 is a print on the gauge of the camera, enlarged with it");
     Film_passage taking MEANING("Gate of the camera. A hair in it keeps its place in the scene through every later stage");
     Film_passage showing MEANING("Gate of the projector or scanner");
     const Light_leak* _Nullable leaks MEANING("Light that reached the camera film past the lens");

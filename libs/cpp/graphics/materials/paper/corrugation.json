@@ -1,21 +1,16 @@
 {
     "field_pressing": {
-        "a_flute": {
-            "source": "FEFCO: 4.8 mm and 110 flutes a meter. Round tips that meet halfway take up 1.52 of medium, 1.28 for B, 1.43 for C and 1.26 for E, where FEFCO lists 1.50 to 1.55, 1.30 to 1.35, 1.40 to 1.45 and 1.20 to 1.35",
-            "corners": [{ "rounding": 0.25 }, { "place": 0.5, "height": 2.0, "rounding": 0.25 }],
-            "pitch": [0.00909, 0.0],
-            "depth": -0.0048
-        },
-        "b_flute": { "source": "FEFCO: 2.4 mm and 150 flutes a meter", "base": "a_flute", "pitch": [0.00667, 0.0], "depth": -0.0024 },
-        "c_flute": { "source": "FEFCO: 3.6 mm and 130 flutes a meter", "base": "a_flute", "pitch": [0.00769, 0.0], "depth": -0.0036 },
-        "e_flute": { "source": "FEFCO: 1.2 mm and 290 flutes a meter", "base": "a_flute", "pitch": [0.00345, 0.0], "depth": -0.0012 }
+        "a_flute": { "source": "FEFCO: 4.8 mm and 110 flutes a meter, taking up 1.50 to 1.55 of medium. Straight flanks between round tips of 1.38 mm take up 1.525", "corners": [{ "radius": 0.1513 }, { "place": 0.5, "height": 1.5009, "radius": 0.1513 }], "pitch": [0.00909, 0.0], "depth": -0.0048 },
+        "b_flute": { "source": "FEFCO: 2.4 mm and 150 flutes a meter, taking up 1.30 to 1.35. Round tips of 1.76 mm that meet halfway take up 1.32", "base": "a_flute", "corners": [{ "radius": 0.2637 }, { "place": 0.5, "height": 4.1474, "radius": 0.2637 }], "pitch": [0.00667, 0.0], "depth": -0.0024 },
+        "c_flute": { "source": "FEFCO: 3.6 mm and 130 flutes a meter, taking up 1.40 to 1.45. Tips of 1.15 mm take up 1.425", "base": "a_flute", "corners": [{ "radius": 0.1493 }, { "place": 0.5, "height": 1.4262, "radius": 0.1493 }], "pitch": [0.00769, 0.0], "depth": -0.0036 },
+        "e_flute": { "source": "FEFCO: 1.2 mm and 290 flutes a meter, taking up 1.20 to 1.35. Tips of 0.80 mm take up 1.275", "base": "a_flute", "corners": [{ "radius": 0.2324 }, { "place": 0.5, "height": 1.8189, "radius": 0.2324 }], "pitch": [0.00345, 0.0], "depth": -0.0012 }
     },
     "material_corrugation": {
         "medium_b": { "flutes": "b_flute", "unevenness": 0.04, "seed": 2 },
         "medium_c": { "flutes": "c_flute", "unevenness": 0.04, "seed": 1 },
-        "washboard_b": { "source": "Liner over a B flute, sinking 10 to 100 um, Holmvall and Uesaka. 35 um chosen. Glue over 16 to 20 percent of the pitch, US20080317940A1", "flutes": { "pitch": [0.00667, 0.0], "depth": -3.5e-5, "fillet": 0.0006 }, "unevenness": 0.2, "seed": 4 },
-        "washboard_c": { "source": "Liner over a C flute, sinking 10 to 100 um, Holmvall and Uesaka. 45 um chosen. Glue over 15 to 19 percent of the pitch, US20080317940A1", "flutes": { "pitch": [0.00769, 0.0], "depth": -4.5e-5, "fillet": 0.00066 }, "unevenness": 0.2, "seed": 3 },
-        "washboard_e": { "source": "Liner over an E flute, 15 um chosen from the same range. Glue over 19 to 24 percent of the pitch, US20080317940A1", "flutes": { "pitch": [0.00345, 0.0], "depth": -1.5e-5, "fillet": 0.00037 }, "unevenness": 0.2, "seed": 5 }
+        "washboard_b": { "source": "Liner over a B flute, sinking 10 to 100 um, Holmvall and Uesaka. 35 um chosen. Glue over 16 to 20 percent of the pitch, US20080317940A1", "flutes": { "pitch": [0.00667, 0.0], "depth": -3.5e-5, "fillet": 0.0286 }, "unevenness": 0.2, "seed": 4 },
+        "washboard_c": { "source": "Liner over a C flute, sinking 10 to 100 um, Holmvall and Uesaka. 45 um chosen. Glue over 15 to 19 percent of the pitch, US20080317940A1", "flutes": { "pitch": [0.00769, 0.0], "depth": -4.5e-5, "fillet": 0.0282 }, "unevenness": 0.2, "seed": 3 },
+        "washboard_e": { "source": "Liner over an E flute, 15 um chosen from the same range. Glue over 19 to 24 percent of the pitch, US20080317940A1", "flutes": { "pitch": [0.00345, 0.0], "depth": -1.5e-5, "fillet": 0.0213 }, "unevenness": 0.2, "seed": 5 }
     },
     "material_flute": {
         "a": { "source": "Billerud Flute S, 2026: 0.19 mm at 112 g/m2 and 0.215 mm at 125", "flutes": "a_flute", "caliper": 0.0002 },

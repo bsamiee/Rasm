@@ -197,7 +197,7 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [20]   | `NxWorkload` (`Sources`)                              | Workload a restore of the project installs from the feeds it names          |
 |  [21]   | `ConsumerItem`                                        | XML of an MSBuild item each project installing the package gets             |
 |  [22]   | `RecordHeader`, `RecordType`, `RecordForm`            | Typed records of listed headers by `Namespace`, the code filling them, both |
-|  [23]   | `RecordEnumeration` (`Declaration`)                   | .NET enum of a C one, written from its listing and taken by every binding   |
+|  [23]   | `RecordEnumeration`, `RecordName` (`Declaration`)     | .NET enum every binding takes for a C one, and name of a listed record      |
 
 Catalog rules (`Directory.Packages.props`):
 - Rows sit under `ItemGroup` labels named by field, each with one comment stating what the package supplies

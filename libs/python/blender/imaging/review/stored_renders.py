@@ -1,6 +1,6 @@
 """Finished renders on disk, one folder each, which every open Blender reads and changes without a list they share."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import partial
@@ -21,6 +21,7 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
 from rasm.records.files import atomic_write, copy_files, make_folder, read_with, RecordFile, remove_folder, Update
 from rasm.records.hashes import ContentHash
+from rasm.records.iterables import grouped
 from rasm.records.locks import with_lock
 from rasm.records.names import label
 from rasm.render.capture.frames import RenderOrigin, RenderSource
@@ -259,11 +260,14 @@ class StoredRenders:
         self._looked_again()
         return removed.map(lambda _: None)
 
-    def trim(self, capacity: int, session: str, scene: RenderOrigin, /) -> Outcome[None]:
-        """Removes the oldest renders without a note past a number of them. The last render of each camera of `scene` stays with the one before it, however many cameras there are."""
-        unnoted = tuple(render for render in self._looked_again() if not render.note)
-        kept = {held.key for render in self.latest(session, scene) for held in (render, *self.before(render).to_list())}
-        return self.remove(tuple(render.key for render in islice(unnoted, capacity, None) if render.key not in kept))
+    def trim(self, capacity: int, sessions: Collection[str], blend_file: str, /) -> Outcome[None]:
+        """Removes the oldest renders without a note past a number of them, and never the last two through a camera of a scene of `sessions` or of a saved file."""
+        renders = self._looked_again()
+        own = (render for render in renders if render.session in sessions or (blend_file and render.origin.blend_file == blend_file))
+        views = grouped(((render.origin.scene_name, render.origin.camera_name), render.key) for render in own)
+        kept = {key for keys in views.values() for key in keys[:2]}
+        unnoted = (render.key for render in renders if not render.note)
+        return self.remove(tuple(key for key in islice(unnoted, capacity, None) if key not in kept))
 
     def clear(self) -> Outcome[int]:
         """Removes the folder with everything in it, files no render lists included, and returns the bytes that frees."""

@@ -16,7 +16,7 @@ internal import simd
     public var tearsPerSecond: Double = 12
     public var motion: FieldPicture? = nil
 
-    public var drivers: EffectDriver { tearsPerSecond > 0 ? blocks.drivers.union(.clock) : blocks.drivers }
+    public var drivers: EffectDriver { blocks.drivers.union(motion?.drivers ?? []).union(tearsPerSecond > 0 ? .clock : []) }
     public var withoutFlashes: Self { with { glitch in glitch.tearsPerSecond = 0 } }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
@@ -30,7 +30,7 @@ internal import simd
         let moved = side * (simd_abs(held.shift) * max(1, abs(held.follow.x), abs(held.follow.y), abs(held.follow.z)) + slid)
         return EffectDraw(
             glitch, members: blocks.members(at: \.blocks), picture: motion?.holding(.data), reach: CGSize(width: CGFloat(moved.x), height: CGFloat(moved.y)),
-            needsTextures: motion != nil, refusal: frame.refusal(of: glitch, by: unsafe imaging_glitch_fits))
+            refusal: frame.refusal(of: glitch, by: unsafe imaging_glitch_fits))
     }
 }
 

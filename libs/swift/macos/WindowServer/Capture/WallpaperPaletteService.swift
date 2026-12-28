@@ -43,10 +43,11 @@ internal import Tagged
         self.init(
             currentInstant: { .now },
             read: { display throws(WindowServerError) in
+                let renderer = try capture.imagingQueue.map { queue throws(WindowServerError) in try WindowServerError.catching { try Renderer.shared(for: queue.device) } }
                 let pictured: Result<ImagePalette?, RenderingError> =
                     switch await Self.picture(on: display) {
                     case let file? where Self.isStill(file):
-                        await Result { () async throws(RenderingError) in try await ImagePalette.extract(from: .file(file), count: swatchCount, context: capture.imagingQueue?.ciContext) }
+                        await Result { () async throws(RenderingError) in try await ImagePalette.extract(from: .file(file), count: swatchCount, using: renderer) }
                     case .some, nil: .success(nil)
                     }
                 switch pictured {
@@ -59,7 +60,7 @@ internal import Tagged
                 let palette: ImagePalette? =
                     switch shot {
                     case let shot?:
-                        try await WindowServerError.catching { try await ImagePalette.extract(from: CIImage(cgImage: shot.image), count: swatchCount, context: capture.imagingQueue?.ciContext) }
+                        try await WindowServerError.catching { try await ImagePalette.extract(from: CIImage(cgImage: shot.image), count: swatchCount, using: renderer) }
                     case nil: nil
                     }
                 return (shot?.windowID, palette)

@@ -13,7 +13,6 @@
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/kernel.h"
 #include "lens.h"
-#include "lens.hpp"
 
 namespace graphics::imaging {
 
