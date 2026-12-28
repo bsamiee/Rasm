@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Eto.Drawing;
 using Eto.Forms;
 using Grasshopper2.Doc;
@@ -40,6 +41,10 @@ public sealed record CanvasCommand {
     public static CanvasCommand Run(Nomen nomen, Func<Canvas, IO<Unit>> body) => new(nomen, new CanvasAction.Run(body));
 
     public static CanvasCommand Run(Nomen nomen, Func<Canvas, SelectionResult, IO<Unit>> body) => new(nomen, new CanvasAction.Picked(body));
+
+    [Description("Runs the edits as one undo step named after the command")]
+    public static CanvasCommand Edit(Nomen nomen, params Seq<DocumentEdit> edits)
+        => Run(nomen, canvas => canvas.Document.Edit(nomen.Name, edits).Map(unit)) with { Enabled = static canvas => canvas.Document is not null };
 
     public static CanvasCommand Toggle(Nomen nomen, Preference<bool> state) => new(nomen, new CanvasAction.Toggle(state));
 
@@ -134,10 +139,7 @@ public sealed record CanvasCommand {
     // --- [READY]
 
     public static Seq<CanvasCommand> Arrangement
-        => ObjectPlacement.Usual.Map(static place => Run(place(SnappingSettings.Default).Nomen, canvas =>
-            from placement in IO.lift(() => place(SnappingSettings.Current))
-            from edited in canvas.Document.Edit((placement.Nomen.Name, "Objects"), DocumentEdit.Arrange(ObjectQuery.Selected(), placement))
-            select unit) with {
+        => ObjectPlacement.Usual.Map(static place => Edit(place.Nomen, DocumentEdit.Arrange(ObjectQuery.Selected(), place)) with {
             Menu = true,
             Requires = static actions => actions.AllowDrag,
             Enabled = static canvas => canvas.Document is { Objects.SelectedCount: > 0 },

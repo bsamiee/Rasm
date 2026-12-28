@@ -21,7 +21,7 @@ namespace Rasm.Grasshopper.Tests.Files;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class DocumentFilesTests(Fixtures fixtures) {
+public sealed class DefinitionFilesTests(Fixtures fixtures) {
     private static readonly Saving s_saving = new() { Contents = FileContents.Objects };
 
     private async Task<FilePath> PathAsync(string name) => FilePath.From(await fixtures.PathAsync(name)).ThrowIfFail();

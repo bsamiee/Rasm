@@ -11,7 +11,7 @@ namespace Rasm.RhinoCommon.Documents.Tests.Blocks;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class PlansTests {
+public sealed class PlannedDefinitionTests {
     private static readonly Gen<(int Count, bool[,] Edges, int[] Order, Point3d BasePoint, Transform Xform)> s_nesting =
         from count in Gen.Int[2, 6]
         from edges in Gen.Bool.Array2D[count, count]
@@ -39,7 +39,7 @@ public sealed class PlansTests {
                 ])).Strict();
 
             (string[] installed, (string Parent, string Child)[] links) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-                from written in Plans.Reconcile(doc, plans)
+                from written in Definitions.Reconcile(doc, plans)
                 let rows = doc.InstanceDefinitions.Where(static row => !row.IsDeleted).OrderBy(static row => row.Index).ToArray()
                 select (rows.Select(static row => row.Name).ToArray(),
                     rows.SelectMany(row => row.GetObjects().Select(static member => member.Geometry).OfType<InstanceReferenceGeometry>()
@@ -55,8 +55,8 @@ public sealed class PlansTests {
     [Fact]
     public async Task ADefinitionCycleReportsItsMembersWithoutTheAcyclicDependents() {
         Fault<RhinoReason> ring = await Expect.FailReasonAsync(RhinoHost.Headless(static doc =>
-            Plans.Plan(doc, [Block("Canopy", Holding("Ring")), Block("Ring", Holding("Rib")), Block("Rib", Holding("Ring"))])), RhinoReason.Repeated);
-        Fault<RhinoReason> knot = await Expect.FailReasonAsync(RhinoHost.Headless(static doc => Plans.Plan(doc, [Block("Knot", Holding("Knot"))])), RhinoReason.Repeated);
+            Definitions.Plan(doc, [Block("Canopy", Holding("Ring")), Block("Ring", Holding("Rib")), Block("Rib", Holding("Ring"))])), RhinoReason.Repeated);
+        Fault<RhinoReason> knot = await Expect.FailReasonAsync(RhinoHost.Headless(static doc => Definitions.Plan(doc, [Block("Knot", Holding("Knot"))])), RhinoReason.Repeated);
 
         Assert.Equal(["Rib", "Ring"], Assert.IsType<Seq<string>>(ring.Subject).Order(StringComparer.Ordinal), StringComparer.Ordinal);
         Assert.Equal("Knot", Assert.Single(Assert.IsType<Seq<string>>(knot.Subject)));
@@ -67,8 +67,8 @@ public sealed class PlansTests {
         using Point mark = new(Point3d.Origin);
         PlannedMember shape = new PlannedMember.Shape(mark);
         (Fin<RowChanges> unknown, Fin<RowChanges> unset, int count) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from unknown in Plans.Reconcile(doc, [Block("Datum", shape), Block("Facade", shape, shape, Holding("Unknown"))]).Try().Run().As()
-            from unset in Plans.Reconcile(doc, [Block("Datum", shape), Block("Facade", shape, shape, new PlannedMember.Instance("Datum", Transform.Unset))]).Try().Run().As()
+            from unknown in Definitions.Reconcile(doc, [Block("Datum", shape), Block("Facade", shape, shape, Holding("Unknown"))]).Try().Run().As()
+            from unset in Definitions.Reconcile(doc, [Block("Datum", shape), Block("Facade", shape, shape, new PlannedMember.Instance("Datum", Transform.Unset))]).Try().Run().As()
             select (unknown, unset, doc.InstanceDefinitions.Count)));
 
         Fault<RhinoReason> missing = Expect.FailedReason(unknown, RhinoReason.Missing);
@@ -85,7 +85,7 @@ public sealed class PlansTests {
         using Point point = new(Point3d.Origin);
         PlannedMember link = new PlannedMember.Instance("Bracket", Transform.Identity) { Attributes = [AttributeSteps.Decals(new DecalEdit.Remove(1))] };
         (Fin<RowChanges> outcome, string[] names) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from written in Plans.Reconcile(doc, [Block("Shelf", link), Block("Bracket", new PlannedMember.Shape(point))]).Try().Run().As()
+            from written in Definitions.Reconcile(doc, [Block("Shelf", link), Block("Bracket", new PlannedMember.Shape(point))]).Try().Run().As()
             select (written, doc.InstanceDefinitions.Where(static row => !row.IsDeleted).Select(static row => row.Name).ToArray())));
 
         Assert.Equal(1u, Assert.IsType<uint>(Expect.FailedReason(outcome, RhinoReason.Missing).Subject));
@@ -101,7 +101,7 @@ public sealed class PlansTests {
             from index in IO.lift(() => doc.InstanceDefinitions.Add("Datum", "", Point3d.Origin, [first]))
             let prior = doc.InstanceDefinitions[index].Id
             let placed = doc.Objects.AddInstanceObject(index, placement)
-            from updated in Plans.Reconcile(doc, [Block("Datum", new PlannedMember.Shape(moved))])
+            from updated in Definitions.Reconcile(doc, [Block("Datum", new PlannedMember.Shape(moved))])
             let instance = Assert.IsType<InstanceObject>(doc.Objects.FindId(placed))
             let member = Assert.Single(instance.InstanceDefinition.GetObjects())
             select (prior, instance.InstanceDefinition.Id, instance.InstanceXform * Assert.IsType<Point>(member.Geometry).Location)));
@@ -117,9 +117,9 @@ public sealed class PlansTests {
         using Point original = new(new Point3d(2d, 3d, 5d));
         using Point replacement = new(new Point3d(7d, 11d, 13d));
         (Guid child, bool spared, Guid restored) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from made in Plans.Reconcile(doc, [Block("Parent", Holding("Child")), Block("Child", new PlannedMember.Shape(original))])
+            from made in Definitions.Reconcile(doc, [Block("Parent", Holding("Child")), Block("Child", new PlannedMember.Shape(original))])
             let child = Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.Find("Child")).Id
-            from changed in Plans.Reconcile(doc, [Block("Parent", new PlannedMember.Shape(replacement))], purge ? Prune.Purge : Prune.Delete)
+            from changed in Definitions.Reconcile(doc, [Block("Parent", new PlannedMember.Shape(replacement))], purge ? Prune.Purge : Prune.Delete)
             let spared = doc.InstanceDefinitions.Find(child, ignoreDeletedInstanceDefinitions: true) is not null
             from undone in IO.lift(() => Assert.True(doc.Undo()))
             let parent = Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.Find("Parent"))
@@ -144,16 +144,16 @@ public sealed class PlansTests {
                 => PlacedRecord.Names(Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(id)))
                     .Map(names => toHashSet(Members(id).Select(member => (names[member.Id], survey.Read(member).ThrowIfFail(), course.Read(member).ThrowIfFail())))).ThrowIfFail();
 
-            return from made in Plans.Reconcile(doc, Panel(17, single))
+            return from made in Definitions.Reconcile(doc, Panel(17, single))
                    let panel = Assert.Single(made.Created).Id
                    let original = Members(panel).Select(static member => member.Id).ToArray()
                    from surveyed in Definitions.EditMembers(doc, panel, member => [survey.Save<ObjectAttributes>(System.Array.IndexOf(original, member.Id))])
-                   from untouched in Plans.Plan(doc, Panel(17, single))
-                   from changed in Plans.Reconcile(doc, Panel(18, single))
+                   from untouched in Definitions.Plan(doc, Panel(17, single))
+                   from changed in Definitions.Reconcile(doc, Panel(18, single))
                    let recorded = Stored(panel)
-                   from oneShape in Plans.Reconcile(doc, Panel(18, reshaped))
+                   from oneShape in Definitions.Reconcile(doc, Panel(18, reshaped))
                    let redrawn = Stored(panel)
-                   from settled in Plans.Plan(doc, Panel(18, reshaped))
+                   from settled in Definitions.Plan(doc, Panel(18, reshaped))
                    from observed in IO.lift(() => {
                        HashSet<(Guid First, Option<int> Survey, Option<int> Course)> expected = toHashSet(original.Select(static (id, index) => (id, Some(index), Some(18))));
                        Assert.Empty(untouched);

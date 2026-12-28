@@ -153,7 +153,7 @@ public sealed record Crossing(Option<Operand> Other = default) : IOperation<Oper
         Seq<object> against = others.IfNone(subjects);
         return (subjects.Count, against.Count) switch {
             (1, 1) => IO.pure(Seq((First: 0, Second: 0))),
-            _ when (subjects + against).ForAll(static item => item is GeometryBase) => Search.Overlaps(Boxes(subjects), tolerance, others.Map(Boxes)),
+            _ when (subjects + against).ForAll(static item => item is GeometryBase) => SpatialSearch.Overlaps(Boxes(subjects), tolerance, others.Map(Boxes)),
             _ => IO.pure(toSeq(
                 from first in Enumerable.Range(0, subjects.Count)
                 from second in Enumerable.Range(0, against.Count)
@@ -430,7 +430,7 @@ public sealed record Crossing(Option<Operand> Other = default) : IOperation<Oper
 
     private IO<T> Predicate<T>(Conditions conditions, Operand subject, Func<Seq<Mesh>, IEnumerable<Mesh>?, TextLog, CancellationToken, (bool Found, T Result)> read)
         => OnMeshes(conditions, subject, (first, second, token) =>
-            from built in IO.lift(() => Native.Available ? Search.Indexed([.. first, .. second.IfNone([])], token) : unit)
+            from built in IO.lift(() => Native.Available ? SpatialSearch.Indexed([.. first, .. second.IfNone([])], token) : unit)
             from answer in IO.lift(Fin<T> () => {
                 using TextLog log = new();
                 (bool found, T result) = read(first, second.Map(static meshes => meshes.AsEnumerable()).ValueUnsafe(), log, token);
@@ -442,7 +442,7 @@ public sealed record Crossing(Option<Operand> Other = default) : IOperation<Oper
         => OnMeshes(conditions, subject, (first, second, token) => {
             Seq<(Mesh Mesh, object Source, int Index)> subjects = Distinct(first, subject.Geometry);
             Option<Seq<(Mesh Mesh, object Source, int Index)>> others = second.Map(meshes => Distinct(meshes, Other.Map(static other => other.Geometry).IfNone([])));
-            return from candidates in Search.Overlaps(Boxes(subjects.Map(static row => row.Mesh)), clearance, others.Map(static rows => Boxes(rows.Map(static row => row.Mesh))))
+            return from candidates in SpatialSearch.Overlaps(Boxes(subjects.Map(static row => row.Mesh)), clearance, others.Map(static rows => Boxes(rows.Map(static row => row.Mesh))))
                    from found in IO.lift(() => toSeq(candidates.AsEnumerable()
                        .TakeWhile(_ => !token.IsCancellationRequested)
                        .Select(pair => (A: subjects[pair.First], B: others.IfNone(subjects)[pair.Second]))

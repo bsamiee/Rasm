@@ -7,7 +7,7 @@ namespace Rasm.RhinoCommon.Modeling.Benchmarks.Intersections;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Intersections")]
-public class SearchBenchmarks {
+public class SpatialSearchBenchmarks {
     private const int Queries = 512;
 
     private IO<Seq<Seq<int>>>? _search;
@@ -29,7 +29,7 @@ public class SearchBenchmarks {
             Vector3d radius = new(reach, reach, reach);
             return new BoundingBox(center - radius, center + radius);
         }).Strict();
-        _search = Search.Within(boxes, regions.Map(static Operand (region) => region).Strict());
+        _search = SpatialSearch.Within(boxes, regions.Map(static Operand (region) => region).Strict());
         _expected = regions.Map(region => toSeq(
             from box in boxes.Index()
             where BoundingBox.Intersection(box.Item, region).IsValid

@@ -188,11 +188,11 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
     public static IO<int> ReleaseAll(RhinoDoc doc, Seq<PlacedObject> pieces) => s_units.Remove(doc, pieces, Some(ObjectModes.Ignored)).Map(static gone => gone.Sum(static held => held.Value.Count));
 
     [Description("Explodes blocks and gives each piece what its instance stated for it, which Rhino's own Explode drops")]
-    public static IO<Seq<Guid>> Explode(RhinoDoc doc, ObjectTarget instances, bool nested = false, Option<PieceVisibility> visibility = default, bool deleteInstances = true)
+    public static IO<Seq<Guid>> Explode(RhinoDoc doc, ObjectTarget instances, bool nested = false, Func<PlacedObject, bool>? filter = null, bool deleteInstances = true)
         => from seeds in s_seeds.Carried(doc, instances)
            from units in s_units.Carried(doc, instances)
            from drawings in s_drawings.Carried(doc, instances)
            from strokes in s_strokes.Carried(doc, instances)
-           from made in Instances.Explode(doc, instances, nested, visibility, deleteInstances, piece => seeds(piece) + units(piece) + drawings(piece) + strokes(piece))
+           from made in Instances.Explode(doc, instances, nested, filter, deleteInstances, piece => seeds(piece) + units(piece) + drawings(piece) + strokes(piece))
            select made;
 }

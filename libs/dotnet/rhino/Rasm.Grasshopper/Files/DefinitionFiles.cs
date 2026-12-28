@@ -58,7 +58,7 @@ public sealed record Saving {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class DocumentFiles {
+public static class DefinitionFiles {
     extension(Document) {
         public static IO<Document> Open(DefinitionSource source, Opening? opening = null) {
             Opening options = opening ?? new Opening();

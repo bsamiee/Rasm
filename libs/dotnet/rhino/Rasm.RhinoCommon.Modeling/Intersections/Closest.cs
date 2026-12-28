@@ -77,7 +77,7 @@ public sealed record Closest(params Seq<GeometryBase> To) {
 
     private IO<Option<ClosestPair>> Beside(Curve curve, Seq<GeometryBase> candidates, double reach)
         => from token in cancelToken
-           from indexed in IO.lift(() => Native.Available ? Search.Indexed(candidates.Add(curve), token) : unit)
+           from indexed in IO.lift(() => Native.Available ? SpatialSearch.Indexed(candidates.Add(curve), token) : unit)
            from found in IO.lift(Fin<Option<ClosestPair>> () => {
                bool hit = curve.ClosestPoints(candidates, out Point3d onCurve, out Point3d onOther, out int which, reach);
                return hit switch {

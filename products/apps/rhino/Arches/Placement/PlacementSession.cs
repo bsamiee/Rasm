@@ -92,10 +92,8 @@ internal sealed record RingProportions(ArchRing Share) {
             : new(new ArchRing(1d / 12d, 0.25)) { Deepest = Some(0.8) };
 
     public ArchRing Sized(double span, double metres)
-        => Share with {
+        => Share.Scaled(1d / metres, 1d, 1d / metres) with {
             Crown = double.Max(Share.Crown * span, LeastCrown / metres),
-            Joint = Share.Joint / metres,
-            Step = Share.Step / metres,
             Depth = Deepest.Map(deepest => double.Min(Share.Depth * span, deepest / metres)).IfNone(Share.Depth * span),
         };
 
@@ -105,7 +103,7 @@ internal sealed record RingProportions(ArchRing Share) {
     }
 
     public RingProportions Remembered(ArchRing ring, double span, double metres, bool walled, bool typed) {
-        ArchRing share = ring with { Crown = ring.Crown / span, Joint = ring.Joint * metres, Step = ring.Step * metres, Depth = ring.Depth / span };
+        ArchRing share = ring.Scaled(metres, 1d, metres) with { Crown = ring.Crown / span, Depth = ring.Depth / span };
         return walled || (!typed && Deepest.IsSome && ring.Depth.Equals(Sized(span, metres).Depth))
             ? this with { Share = share with { Depth = Share.Depth }, LeastCrown = 0d }
             : new(share);
@@ -177,7 +175,7 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
     public Option<PlacementSite> Site { get; init; }
 
     public ArchType Type => Shape.Type;
-    public int Rings => Edits.Find(ArchParameters.Rings.Key).Bind(static edit => edit.Target is int rings ? Some(rings) : None).IfNone(Ring.Share.Rings);
+    public int Rings => Edits.Find(ArchParameters.Rings.Key).Bind(static edit => edit.Target is int rings ? Some(rings) : None).IfNone(Ring.Share.Orders.Count);
 
     public static PlacementSession First(ArchType type) => new(ArchShape.First(type), RingProportions.Of(type));
 

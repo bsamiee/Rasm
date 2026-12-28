@@ -36,7 +36,7 @@ internal sealed record CutArch(Guid Id, Arch State);
 internal sealed record WallCuts(Guid Wall, Seq<CutArch> Arches, Seq<Point3d> Corners);
 
 internal sealed record CutWall(WallCuts Cuts, GeometryBase Whole) {
-    private static readonly DictionaryCodec<WallCuts> s_cuts = DictionaryCodec.Json<WallCuts>(nameof(WallCuts), version: 1);
+    private static readonly DictionaryCodec<WallCuts> s_cuts = DictionaryCodec.Json<WallCuts>(nameof(WallCuts), version: 2);
 
     private static readonly ICache<uint, Fin<Option<CutWall>>> s_walls = new ConcurrentLruBuilder<uint, Fin<Option<CutWall>>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 

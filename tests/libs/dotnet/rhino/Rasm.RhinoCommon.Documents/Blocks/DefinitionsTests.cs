@@ -61,7 +61,7 @@ public sealed class DefinitionsTests {
                        from idle in Definitions.EditMembers(doc, definition, static _ => [])
                        let unchanged = Ids(definition)
                        from reshaped in Definitions.ModifyGeometry(doc, definition, [new GeometryPair(added, None), new GeometryPair(second, None), new GeometryPair(first, None)])
-                       from moved in Definitions.MoveBasePoint(doc, definition, Point3d.Origin + datum)
+                       from moved in Definitions.Move(doc, definition, new Plane(Point3d.Origin + datum, Vector3d.XAxis, Vector3d.YAxis))
                        from renamed in Definitions.EditMembers(doc, definition, static _ => [Step.Set(static (ObjectAttributes held) => held.Name, "Kept")])
                        let after = Known(Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(definition)))
                        from placed in Instances.Place(doc, definition, [Transform.Identity, Transform.Translation(20, 0, 0)])

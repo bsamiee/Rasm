@@ -36,6 +36,7 @@ public sealed class CrossingTests {
         using LineCurve second = new(new Line(new Point3d(2, 0, 0), new Point3d(8, 0, 0)), -9d, -3d);
         using CrossingShapes met = await RhinoHost.RunAsync(new Crossing(second).Run(ModelGrid.Model, first));
         using CrossingShapes before = await RhinoHost.RunAsync(new Crossing(second) { Within = (Some(new Interval(7, 10)), None) }.Run(ModelGrid.Model, first));
+        using CrossingShapes inside = await RhinoHost.RunAsync(new Crossing(second) { Within = (Some(new Interval(16, 18)), None) }.Run(ModelGrid.Model, first));
         Point3d query = new(5, 1, 0);
         _ = Expect.FailedReason(before.Nearest(query), RhinoReason.Missing);
         Assert.All(Seq(double.NaN, double.PositiveInfinity, RhinoMath.UnsetValue), x => Expect.FailedReason(met.Nearest(new Point3d(x, 1, 0)), RhinoReason.Invalid));
@@ -46,6 +47,12 @@ public sealed class CrossingTests {
         Assert.Equal(23d, own.T1, ModelGrid.Model.Absolute);
         Assert.Equal(-9d, other.T0, ModelGrid.Model.Absolute);
         Assert.Equal(-3d, other.T1, ModelGrid.Model.Absolute);
+        Contact held = Assert.Single(inside.Contacts);
+        Interval part = Assert.Single(held.Span.ToSeq());
+        Assert.Equal(Some(ContactKind.Overlap), held.Kind);
+        Assert.Same(held, inside.Nearest(query).ThrowIfFail().Contact);
+        Assert.Equal(16d, part.T0, ModelGrid.Model.Absolute);
+        Assert.Equal(18d, part.T1, ModelGrid.Model.Absolute);
     }
 
     // --- [SURFACES]

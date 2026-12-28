@@ -55,7 +55,7 @@ public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<in
             _ => Calls.OnGeometry(sources,
                 from curves in IO.lift(Shapes<Curve>.Typed(sources))
                 from ends in IO.lift(() => curves.Bind(static curve => Seq(curve.PointAtStart, curve.PointAtEnd)).Strict())
-                from near in Search.Within(ends, ends, conditions.Tolerances.Absolute)
+                from near in SpatialSearch.Within(ends, ends, conditions.Tolerances.Absolute)
                 select Network(curves, near, dual)),
         };
 

@@ -43,7 +43,7 @@ internal static class SavedDesigns {
            from followed in Library.Follow
            select unit;
 
-    internal static string Source(Preset<SavedDesign> preset)
+    internal static string Source(PresetEntry<SavedDesign> preset)
         => preset.Location.Map(static location => location switch {
             PresetLocation.User => "Mine",
             PresetLocation.Document => "Mine, kept with this model",
@@ -64,7 +64,7 @@ internal static class SavedDesigns {
 
     // --- [DESIGNS]
 
-    internal static Fin<MaterialDesign> Read(Preset<SavedDesign> preset)
+    internal static Fin<MaterialDesign> Read(PresetEntry<SavedDesign> preset)
         => from saved in preset.Value
            from design in MaterialDesign.From(saved.Text)
            select (preset.Location.Bind(static location => location is PresetLocation.Shared { Folder: var folder } ? Some(folder.To()) : None) || saved.Folder)

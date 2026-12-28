@@ -63,7 +63,7 @@ public sealed record PlantSymbol {
 
     public static Seq<(double X, double Y)> Lobed(int lobes, double depth) => Rim(lobes * 8, turn => 1d - depth * (1d - double.Abs(double.SinPi(lobes * turn / 2d))));
 
-    public static Seq<(double X, double Y)> Spiked(int points, double depth) => Rim(points * 2, turn => double.IsEvenInteger(double.Round(turn * points)) ? 1d : 1d - depth);
+    public static Seq<(double X, double Y)> Spiked(int points, double depth) => Rim(points * 2, turn => double.IsEvenInteger(double.Round(turn * points, MidpointRounding.ToEven)) ? 1d : 1d - depth);
 
     public static Seq<Seq<(double X, double Y)>> Spokes(int count, double inner, double outer)
         => toSeq(Range(0, count)).Map(at => Seq(Polar(2d * at / count, inner), Polar(2d * at / count, outer))).Strict();

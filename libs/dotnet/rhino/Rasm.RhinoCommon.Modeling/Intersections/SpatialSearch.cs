@@ -87,7 +87,7 @@ public sealed record Duplicates(Plane Plane) : IOperation<Seq<GeometryBase>, Dup
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Search {
+public static class SpatialSearch {
     public static IO<Seq<(int First, int Second)>> Overlaps(Seq<BoundingBox> boxes, double distance, Option<Seq<BoundingBox>> against = default)
         => (from valid in IO.lift(Fault.Unless(distance is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, distance))
             from tree in Planted(boxes)
