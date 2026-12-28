@@ -340,11 +340,43 @@
                 { "stage": "material_concrete", "base": "board_marked", "form": "splintered_oak", "ties": "sleeved" }
             ]
         },
-        "charred_timber_formed_concrete_wall": {
-            "synonyms": ["burnt formwork"],
-            "source": "Timber burnt out of its wall, whose soot and relief stay. Estimates",
-            "width": 1.8,
-            "stages": [{ "chain": "sawn_board_form" }, { "stage": "material_charring", "base": "alligator" }, { "stage": "material_concrete", "base": "board_marked", "form": { "transfer": 1.0, "stain": 0.2, "fibers": 0.03 } }]
+        "charred_log_formed_concrete_wall": {
+            "synonyms": ["burnt formwork", "tamped concrete"],
+            "source": "Concrete tamped by hand in layers of 0.5 m against trunks burnt out of it, as published for the Bruder Klaus chapel. Its paste is open at the foot of a layer, torn between two trunks, and blackest beside the tear. Every other number is an estimate",
+            "width": 2.0,
+            "fields": {
+                "layer": { "stage": "field_ramp", "past": "repeated", "start": [0.0, 0.0, 0.0], "end": [0.0, 0.5, 0.0] },
+                "loose": { "stage": "material_patches", "share": 0.5, "size": 0.12, "hurst": 0.4, "border": 0.04, "seed": 95 },
+                "lean": { "stage": "field_combination", "operation": "product", "first": "loose", "other": 0.14, "share": 1.0 },
+                "foot": { "stage": "field_combination", "operation": "sum", "first": "layer", "second": "lean", "share": 1.0 },
+                "trunk": { "stage": "material_edge" }
+            },
+            "stages": [
+                { "stage": "material_units", "base": "log_form" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "wood": "spruce", "stem": "conifer", "grain": "straight", "trees": 12 },
+                { "stage": "material_charring", "base": "torched" },
+                {
+                    "stage": "material_concrete",
+                    "base": "poured",
+                    "vibration": 0.0,
+                    "lifts": { "height": 0.5, "seam": 0.002, "bleed": 0.3, "depth": 0.12, "tone": 0.05, "seed": 9 },
+                    "exposure": { "recess": { "field": "foot", "knots": [[0.3, 0.0], [0.5, 0.008]], "blend": "linear" }, "fillet": 0.001 },
+                    "form": {
+                        "transfer": 1.0,
+                        "thirst": 0.1,
+                        "stain": { "field": "trunk", "knots": [[0.0, 0.5], [0.05, 0.08]], "blend": "linear" },
+                        "variety": 0.4,
+                        "joint": "groove",
+                        "opened": 0.85,
+                        "run": 0.09,
+                        "leakage": 0.018,
+                        "washout": 0.028,
+                        "seed": 9
+                    },
+                    "ties": { "base": "sleeved", "fixings": { "spacing": [0.5, 0.5], "margin": [0.25, 0.25] }, "radius": 0.03, "plugged": 1.0, "plug_rise": 0.008, "plug": { "body": { "color": [0.32, 0.36, 0.33], "roughness": 0.08, "ior": 1.52, "hardness": 0.55 } } }
+                }
+            ]
         },
         "bamboo_formed_concrete_wall": {
             "source": "A wall cast against split and whole canes. Estimates",
