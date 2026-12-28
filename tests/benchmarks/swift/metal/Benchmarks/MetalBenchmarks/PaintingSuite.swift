@@ -14,6 +14,8 @@ private let mosaics = [
     EffectCase(MediaEffect.ASCIIMosaic(), answer: changes(light: 0.05...1.2, detail: 0.02...4, touched: 0.95...1, balance: nil))
 ]
 
+private let brush = EffectCase(Kuwahara(), answer: changes(detail: 0.01...0.6))
+
 private func hatchLayers(_ count: Int) -> [Hatch_layer] {
     (0..<count).map { index in
         let order = Float(index)
@@ -57,4 +59,4 @@ private let stipples = [1_024, 8_192].map { dots in
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-internal func registerPainting() { registerEffects(mosaics + hatchings + stipples + [watercolor]) }
+internal func registerPainting() { registerEffects(mosaics + hatchings + stipples + [brush, watercolor]) }

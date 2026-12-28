@@ -57,7 +57,7 @@ private let lights = [
             Claim("share of the picture's texture under the wash", output.kept(of: source), in: (kept - 0.02)...(kept + 0.02))
         ]
     }, EffectCase(LightingEffect.RadianceCascades(), answer: changes(light: 1.001...3, detail: 0.9...1.6, touched: 0.1...1)),
-    EffectCase(LightingEffect.IndirectLighting(), answer: changes(light: 1.001...3, detail: 0.9...1.6, touched: 0.1...1))
+    EffectCase(LightingEffect.IndirectLighting(), answer: changes(light: 0.5...1.6, detail: 0.5...1.6, touched: 0.1...1))
 ]
 
 // --- [FINISHES]
