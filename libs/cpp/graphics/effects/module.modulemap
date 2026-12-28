@@ -1,4 +1,5 @@
 module EffectsLayout {
+    use ChartsLayout
     use ImagingLayout
     use ReconstructionLayout
     use SchedulingLayout

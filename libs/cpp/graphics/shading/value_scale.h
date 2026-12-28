@@ -95,6 +95,14 @@ static inline float value_scale_at_coordinate(const value_scale scale, const flo
     return coordinate;
 }
 
+MEANING("Way between two values where the scale is straight, the short way round where they repeat")
+
+static inline float value_scale_rise(const value_scale scale, const float from, const float to) {
+    const float rise = SCALAR(fabs)(value_scale_coordinate(scale, to) - value_scale_coordinate(scale, from));
+    const float turn = scale.period > 0.0F ? value_scale_coordinate(scale, scale.period) : 0.0F;
+    return turn > 0.0F ? SCALAR(fmin)(rise, SCALAR(fabs)(turn - rise)) : rise;
+}
+
 static inline float value_scale_fraction(const value_scale scale, const float coordinate) {
     const float low = value_scale_coordinate(scale, scale.lowest);
     const float span = value_scale_coordinate(scale, scale.highest) - low;
@@ -337,6 +345,13 @@ struct Value_colors {
         };
         const float turned = scale.period > 0.0F ? metal::abs(change / (scale.highest - scale.lowest)) : 0.0F;
         return change != 0.0F && scale.period <= 0.0F ? straight() : over(share(value), turned);
+    }
+
+    auto across(const float value, const float2 slope) const -> float4 {
+        const float level = value_scale_coordinate(scale, value);
+        const float half_step = 0.5F * (slope.x + slope.y);
+        const auto change = [&] { return value_scale_at_coordinate(scale, level + half_step) - value_scale_at_coordinate(scale, level - half_step); };
+        return at(value, half_step > 0.0F ? change() : 0.0F);
     }
 };
 

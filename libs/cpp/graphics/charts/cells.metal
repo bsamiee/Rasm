@@ -62,21 +62,16 @@ static inline auto stretched(const metal::texture2d<float, metal::access::read> 
     const float3 center = measured(place);
     const float value = center.x / center.y;
     const auto valued = [&] {
-        const float level = value_scale_coordinate(settings.scale, value);
-        const float turn = settings.scale.period > 0.0F ? value_scale_coordinate(settings.scale, settings.scale.period) : 0.0F;
         const auto steep = [&](const float2 step) {
             const auto away = [&](const float2 toward) {
                 const float3 beside = measured(located(toward));
-                const float rise = metal::abs(value_scale_coordinate(settings.scale, beside.x / beside.y) - level);
-                return beside.y > 0.0F ? (turn > 0.0F ? metal::min(rise, metal::abs(turn - rise)) : rise) : NAN;
+                return beside.y > 0.0F ? value_scale_rise(settings.scale, value, beside.x / beside.y) : NAN;
             };
             const float least = metal::precise::fmin(away(step), away(-step));
             return metal::isfinite(least) ? least : 0.0F;
         };
         const float2 slope(steep(float2(1.0F, 0.0F)), steep(float2(0.0F, 1.0F)));
-        const float half_step = 0.5F * (slope.x + slope.y);
-        const auto change = [&] { return value_scale_at_coordinate(settings.scale, level + half_step) - value_scale_at_coordinate(settings.scale, level - half_step); };
-        const float4 answered = colors.at(value, half_step > 0.0F ? change() : 0.0F);
+        const float4 answered = colors.across(value, slope);
         const auto tinted = [&] {
             const int2 cell = metal::clamp(lattice.cell(place), int2(0), int2(lattice.counts) - 1);
             const float4 tint = tints.read(lattice.texel(uint2(cell)));
@@ -84,7 +79,7 @@ static inline auto stretched(const metal::texture2d<float, metal::access::read> 
         };
         const float light = metal::is_null_texture(tones) ? 1.0F : metal::mix(settings.tones.x, settings.tones.y, charts::stretched(tones, at, extent)[uint(settings.tone) & 3U]);
         const float4 color = metal::is_null_texture(tints) ? answered : tinted();
-        const float ink = charts::isoline_ink(settings.lines, settings.scale, level, slope);
+        const float ink = charts::isoline_ink(settings.lines, settings.scale, value, slope);
         const float kept = ink > 0.0F && !metal::is_null_texture(labels) ? 1.0F - metal::saturate(charts::stretched(labels, at, extent).r) : 1.0F;
         return source_over(premultiply(float4(color.rgb * light, color.a)), premultiply(float4(settings.lines.ink), ink * kept));
     };

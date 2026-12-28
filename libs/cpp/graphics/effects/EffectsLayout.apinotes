@@ -19,7 +19,6 @@ Tags:
     - { Name: shader_image_pairing, EnumKind: CFClosedEnum }
     - { Name: shader_particle_emitter, EnumKind: CFClosedEnum }
     - { Name: shader_particle_occasion, EnumKind: CFClosedEnum }
-    - { Name: shader_comparison_mode, EnumKind: CFClosedEnum }
     - { Name: shader_glyph_look, EnumKind: CFClosedEnum }
 Globals:
     - { Name: effect_foil_relief_flat, SwiftName: effect_foil_relief.flat }

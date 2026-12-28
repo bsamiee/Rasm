@@ -37,7 +37,7 @@ extension chart_column {
 
     func pass(_ colors: [field_knot], blend: field_blend = .linear) -> Pass {
         var drawn = unsafe record
-        unsafe drawn.colors = field_response(knots: field_knot_rows(first: nil, count: UInt32(colors.count), offset: 0), blend: blend, measure: .value)
+        unsafe drawn.colors = field_response(of: colors, blend: blend)
         return unsafe EffectLibrary.pass("chart_scaled_colors", textures: [target, values, covered, labels, tones, tints], buffers: [.value(drawn), .array(colors, accesses: [])])
     }
 }

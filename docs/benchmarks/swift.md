@@ -199,7 +199,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Vector` `VectorDrawing.init`: `VectorRows` copies an outline again for each shape that names it (`alloc_bytes`)
 - `Vector` `Pass.vector`: `VectorScene.prepared` runs its counting passes again for a scene it holds, or a changed scene counts more than twice (`gpu_ns`)
 - `Vector` `VectorDeposit.drawn`: `vector_deposit` evaluates the page or the grain more than once a pixel (`gpu_ns`)
-- `Visualization` `RasterVisualization.compare`: `image_compare` widens its alignment search (`gpu_ns`)
+- `Charts` `ScaledColors.encode`: `differences::between` searches on past a match no eye can tell apart (`gpu_ns`)
 - `Visualization` `PictureLayer.passes`: `chart_scaled_colors` takes neighbor taps in place of the analytic corner (`gpu_ns`)
 - `Visualization` `RasterVisualization.hillshade`: `viewport_lit` works the slope out for each lamp (`gpu_ns`)
 - `Visualization` `PictureRing.appendAndDraw`: `PictureRing.appending` rewrites the ring per append (`gpu_ns`)

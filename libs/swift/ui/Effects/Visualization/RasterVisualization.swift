@@ -12,51 +12,6 @@ public import simd
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum RasterVisualization: Sendable {
-    public enum Comparison: Equatable, Sendable {
-        case split(location: Float, along: Axis)
-        case blink(showSecond: Bool)
-        case perceptual(tolerance: Float, gain: Float, alignmentRadius: UInt8)
-        case signedLightness(tolerance: Float, gain: Float, alignmentRadius: UInt8)
-
-        internal func record(alignment: metal_packed_float3x2, colors: UInt32) -> shader_image_comparison {
-            let difference = { (mode: shader_comparison_mode, tolerance: Float, gain: Float, reach: UInt8) in
-                shader_image_comparison(alignment: alignment, mode: mode, vertical: 0, divider: 0, tolerance: max(0, tolerance), gain: max(0, gain), reach: UInt32(reach), colors: colors)
-            }
-            let divided = { (divider: Float, axis: Axis) in
-                shader_image_comparison(alignment: alignment, mode: .split, vertical: axis == .vertical ? 1 : 0, divider: divider, tolerance: 0, gain: 0, reach: 0, colors: colors)
-            }
-            return switch self {
-            case .split(let divider, let axis): divided(RasterVisualization.unit(divider), axis)
-            case .blink(let second): divided(second ? -1 : 2, .horizontal)
-            case .perceptual(let tolerance, let gain, let reach): difference(.perceptual, tolerance, gain, reach)
-            case .signedLightness(let tolerance, let gain, let reach): difference(.signed_lightness, tolerance, gain, reach)
-            }
-        }
-    }
-
-    public static func compare(
-        _ reference: any MTLTexture, with candidate: any MTLTexture, into target: any MTLTexture, mode: Comparison, ramp: VisualizationRamp, alignment: simd_float3x3 = matrix_identity_float3x3
-    ) throws(RenderingError) -> [Pass] {
-        let columns = metal_packed_float3x2(rows: (SIMD2(alignment[0].x, alignment[0].y), SIMD2(alignment[1].x, alignment[1].y), SIMD2(alignment[2].x, alignment[2].y)))
-        let record = mode.record(alignment: columns, colors: ramp.count)
-        let most = Int(shader_comparison_most_reach)
-        try RenderingError.require(Int(record.reach) <= most, .capacity(Int(record.reach), limit: most))
-        let compared = { (first: any MTLTexture, second: any MTLTexture) in
-            EffectLibrary.pass("image_compare", textures: [target, first, second], buffers: [.value(record), .array(ramp.stops, accesses: [])])
-        }
-        let perceived = { (picture: any MTLTexture) throws(RenderingError) in
-            let output = try scratch(on: target.device, .rgba16Float, width: picture.width, height: picture.height, label: "ComparedOklab")
-            return (texture: output, pass: EffectLibrary.pass("image_oklab", textures: [output, picture]))
-        }
-        switch record.mode {
-        case .split: return [compared(reference, candidate)]
-        case .perceptual, .signed_lightness:
-            let first = try perceived(reference)
-            let second = try perceived(candidate)
-            return [first.pass, second.pass, compared(first.texture, second.texture)]
-        }
-    }
-
     public static func hillshade(
         _ terrain: any MTLTexture, into target: any MTLTexture, cellSize: SIMD2<Float>, exaggeration: Float, lights: [TerrainLight], ramp: VisualizationRamp, ambient: Float = 0.25,
         strength: Float = 1, aspectWeight: Float = 0.25
