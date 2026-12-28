@@ -112,8 +112,9 @@ pub(super) fn is_due(state: &ProjectState, pool: &Pool<'_>, now: u64) -> bool {
 
 fn plan(state: &ProjectState, pool: &Pool<'_>, listed: Option<&BTreeMap<&str, &Sandbox>>, now: u64) -> Plan {
     let Pool { project, requirements, .. } = pool;
-    let limited = state.has_no_start(now);
-    let ttl = lease::idle_ttl(&project.settings, limited);
+    let resume = state.starts_free_at.unwrap_or_default().max(now);
+    let limited = resume > now;
+    let ttl = project.settings.idle_seconds().map(|idle| idle + (resume - now).div_ceil(1000));
     let observed_running = |member: &Member| member.id.as_deref().and_then(|id| listed?.get(id)).is_some_and(|sandbox| sandbox.owned() && sandbox.state == SandboxState::Running);
     let can_discard = |member: &Member| listed.is_none() || observed_running(member);
     let live = inventory(state, requirements, now, observed_running).collect_vec();
@@ -152,7 +153,12 @@ fn plan(state: &ProjectState, pool: &Pool<'_>, listed: Option<&BTreeMap<&str, &S
     let renew = iter::chain(retained.iter().map(|(member, ..)| *member), kept.iter().map(|(member, ..)| *member))
         .filter_map(|member| {
             let id = member.id.as_ref()?;
-            (!retiring.contains(id.as_str()) && (member.auto_stop.is_some() != ttl.is_some() || !member.running(now))).then(|| id.clone())
+            let due = match (member.auto_stop, project.settings.idle_ms()) {
+                (Some(stop), Some(idle)) => stop.at_ms <= resume || !limited && stop.at_ms.saturating_sub(now) > idle,
+                (None, None) => false,
+                (Some(_), None) | (None, Some(_)) => true,
+            };
+            (due && !retiring.contains(id.as_str())).then(|| id.clone())
         })
         .collect();
     let discard = iter::chain(surplus, retiring.into_iter().map(str::to_owned)).collect();

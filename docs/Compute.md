@@ -23,7 +23,7 @@ Build with `nx build navgan --configuration=release`. The `dist_fat_lto` profile
 | [INDEX] | [CALL]                                        | [EFFECT]                                                                                       |
 | :-----: | :-------------------------------------------- | :--------------------------------------------------------------------------------------------- |
 |  [01]   | `navgan start`                                | Wait for this checkout's sandbox and its SSH connection                                       |
-|  [02]   | `navgan run`                                  | Synchronize the Git working tree                                                              |
+|  [02]   | `navgan run`                                  | Synchronize the Git working tree and run setup. Dependency preparation waits for a command     |
 |  [03]   | `navgan run nx build <project>`               | Synchronize and run the words through `[run] script`                                         |
 |  [04]   | `navgan run -- <program> <arg>`               | Run a quoted argument list without the project's script                             |
 |  [05]   | `navgan run --commit <rev> -- <program>`       | Run a commit on a spare. Keep its changes as a patch in the caller's Git directory              |
@@ -60,7 +60,18 @@ Forge puts links before the real tools on `PATH`. Linked programs use Boat when 
 - Ogden uses the project account for linked commands. The Mac has no transparent Boat account. Its linked tools fall through to local programs. An explicit `navgan run` can use Boat credentials without enabling linked routing.
 - Keep a short related sequence on one warm checkout. When the work is complete, fetch any ignored outputs from the member that produced them. Run `navgan release` before removing the worktree. Forge can also release the checkout when its last T3 thread settles.
 
-### [02.2]-[OTHER_SYSTEMS]
+### [02.2]-[WORKTREES]
+
+[Forge](https://github.com/bsamiee/Parametric_Forge/blob/main/modules/dev/envs/flakenv.nix) sets T3’s project scripts. A new Mac worktree runs `dev-setup` in the default shell. On Ogden the first linked command acquires a worker. T3 runs `navgan release` when the last thread using that checkout settles. Release before removing a worktree by hand.
+
+Shell entry selects tools for the current directory. A setup terminal cannot export its environment to the agent. Plain `python` runs on the caller, even when linked `uv` and `dev-setup` run on Boat. Moving to a temporary directory can leave the project shell entirely.
+
+- For project Python on Boat, run `navgan run python script.py` from the checkout. For Blender from the root, use `navgan run -- flakenv exec --dev-shell blender -- python script.py`.
+- For a temporary script, stay in the checkout and use [scratch](#024-probes). Include the inputs the script reads. Host mounts and other worktrees stay on the caller.
+- For host files, run `NAVGAN=1 flakenv exec -- dev-setup uv` from the root when the local environment needs preparation. Then run `flakenv exec -- python /path/to/script.py` from the same root. See [Python](Python.md) for Blender’s separate environment.
+- Each checkout owns its local virtual environments. A sibling’s interpreter can load that sibling’s sources. A sandbox restores its own Linux environments from the base and updates them on demand.
+
+### [02.3]-[OTHER_SYSTEMS]
 
 Sandboxes are Linux x86-64. Run GPU timings, Xcode builds and native Mac integration in the caller's Mac session or through `run-on darwin`.
 
@@ -73,7 +84,7 @@ Sandboxes are Linux x86-64. Run GPU timings, Xcode builds and native Mac integra
 - Linux checks can type-check AppKit and SwiftUI with the shell's macOS SDK. Xcode builds, tests that load macOS applications and GPU benchmarks still need a Mac.
 - GitHub selects its runners from `CI_RUNNERS`. A job needing sandbox contents can run a commit explicitly. Host-only effects such as installs can use `fetch` to bring an ignored build output back.
 
-### [02.3]-[PROBES]
+### [02.4]-[PROBES]
 
 Launch heavy portable probes from the project checkout. In a shared checkout, use `navgan run --commit HEAD <program> <args>` for committed inputs or `navgan run --scratch <dir> <program> <args>` for a separate directory of inputs. Both resolve `HEAD` once and use a spare sandbox while other callers edit the working tree.
 
@@ -116,7 +127,8 @@ Names start with a lowercase ASCII letter or digit and contain up to 60 lowercas
 
 - `[sync] remote` selects a Git remote by name. Git’s sole remote or `origin` supplies the default. Full transfers include tags and the selected remote’s default branch, preserving its symbolic reference.
 - Setup runs in file order when the boot or the setup definition changes. A passing optional `check` skips that step. The default step timeout is 600 seconds. Changes to step settings or the fixed preparation environment invalidate the corresponding stamps.
-- Ensure keys include command text and the contents Git pathspecs match. A key change or a failed check reruns the step. `key_checkout = true` includes caller checkout identity and skips preparation for builders and spares. With no file keys, a passing check can record an initial ensure stamp without running the command.
+- Navgan matches each step’s `key_files` together against the synchronized Git index. The key includes the step definition and the matched paths, modes and object IDs. Exclusions apply to the whole set. Ignored local files contribute nothing.
+- A key change or a failed check reruns the step. `key_checkout = true` includes the caller’s checkout identity, even on a spare. Base builders skip these steps. With no file keys, a passing check can record an initial ensure stamp without running the command.
 - The runner starts services whose readiness checks fail and waits for them to pass. `status` can report running and ready states for services in the last recorded command specification.
 - `[run.env]` sets variables for preparation and commands. `pass_env` forwards named caller variables or names matching a trailing `*` to commands. Navgan reserves `BOAT_` and `NAVGAN` variables. Caller values stay out of preparation keys.
 
@@ -154,9 +166,9 @@ Set `sandboxes.account.defaults.max_sandboxes` in the host row to size each proj
 - The checkout prefers its assigned sandbox. Workers must fit the request’s machine size and environment. The pool ranks free spares by machine speed, CPU steal, previous checkout use and matching preparation steps.
 - A waiting command can start a worker when no ready or arriving worker can serve it. A worker on loan is busy. The helper connects the worker and leaves preparation to the requesting command, which uses the actual snapshot. Only successful preparation records ready steps.
 - The pool can retain a used secondary worker for an active checkout, up to `spares`. The allowance never initiates a start. An unused arrival whose request disappeared goes through surplus cleanup. Releasing the checkout lets the pool retire surplus workers. Boat’s native auto-stop still covers interrupted callers.
-- When Boat limits new starts, a command can borrow a compatible idle sandbox and keep its previous assignment intact. The pool clears auto-stop while starts are exhausted and restores it when starts return. Unsynced sessions require the assigned checkout.
-- Ordinary sandboxes use Boat's native auto-stop with snapshots disabled. The engine renews the deadline when it acquires a sandbox that needs more time, and continues renewal after the command starts. An idle sandbox can stop when its caller is offline. The helper can delete surplus spares earlier.
-- A ready SSH connection can serve a restore while Boat fetches remaining files. Forge mounts overlays under `/run` and links package and output paths there so retiring a restore mount leaves those overlays available.
+- When Boat limits new starts, a command can borrow a compatible idle sandbox and keep its previous assignment intact. The pool extends idle deadlines that would expire during the wait through the next start window plus the configured idle time. Unsynced sessions require the assigned checkout.
+- Ordinary workers use [Boat auto-stop](https://docs.boat.dev/long-running-tasks/auto-stop) with snapshots disabled. A connection renews the deadline through preparation, execution and file transfer. Builders renew their one-hour timer through the snapshot save. An idle sandbox can stop when its caller is offline. The helper can delete surplus spares earlier.
+- A ready SSH connection can serve a restore while Boat fetches remaining files. Forge mounts overlays under `/run` and links package and output paths there. Navgan reopens the checkout before each preparation step so later installers see the current mount when Boat retires the restore filesystem.
 - Each acquisition runs on one sandbox. A `[run.shards]` row can instead send a command's parts to separate sandboxes. A list of argument lists fixes the split. A single argument list with `<index>` and `<count>` uses measured command durations and startup cost to size the split within `max_sandboxes`. The estimate uses observed cold preparation, including runs that exited unsuccessfully, and falls back to provisioning history when those samples are absent. Setting `spares` to zero still permits profitable splits. The output identifies each shard and the overall exit code is the highest result. Only a failure to start the child process permits another attempt. A command that returns 125 runs once. Commands with redirected input run as a single invocation.
 
 ### [04.1]-[BASES_AND_ENVIRONMENTS]
@@ -170,7 +182,7 @@ The helper refreshes missing, aged or changed bases from the locally known tip o
 - Forge supplies one project environment per repository from [the cloud program](../infra/cloud-resources.ts). It installs private registry settings there, including `.docker/config.json` where configured. Runs attempt to move a sandbox to the current version of its environment.
 - `[run] github_token = true` separately supplies a command-scoped GitHub credential where available. Checkout sync itself transfers Git objects from the caller.
 - The helper refreshes a base when its recipe changes. Use `stale_inputs` for Git pathspecs whose matching changes also warrant a refresh. Leave it unset where rerunning one install step costs less than building the whole base.
-- Keep widely reused downloads in base images and compiled results in shared stores. Forge packs and mounts the Nix closure, toolchain stores and declared output directories. The ensure step named `outputs` resets declared build folders to their base state when the sandbox serves a different checkout.
+- Keep widely reused downloads in base images and compiled results in shared stores. Forge packs and mounts the Nix closure, toolchain stores and declared output directories. When a different checkout takes a worker, `outputs` remounts packed build folders and removes unpacked Cargo target files. Package stores and Python environments stay warm.
 - `devSandbox.docker` runs Forge's Docker engine on the same sandbox as its suites. It starts after the tools are available. Suites fetch the images they use, and ordinary sandbox loss removes its local containers.
 
 ## [05]-[TRANSFERS]

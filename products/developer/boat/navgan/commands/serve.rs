@@ -1,12 +1,11 @@
 use core::cell::Cell;
 use core::time::Duration;
 use core::{fmt, mem};
-use std::sync::OnceLock;
 
 use futures::stream::{self, StreamExt as _};
 use itertools::Itertools as _;
 use rasm_boat::access::HostedPort;
-use rasm_boat::{Client, ErrorKind, ProviderError, Sandbox, SandboxState};
+use rasm_boat::{ErrorKind, ProviderError, Sandbox, SandboxState};
 use rasm_ssh::forward::{Bind, Forward};
 use tokio::sync::watch;
 use tokio::task::spawn_blocking;
@@ -16,16 +15,16 @@ use tokio_util::task::AbortOnDropHandle;
 
 use super::CommandError;
 use super::session::Connection;
+use crate::Context;
 use crate::cli::{Invocation, ServeArgs};
 use crate::errors::AppError;
 use crate::output::{self, Named, Seconds};
 use crate::pool::{Pool, lease};
 use crate::project::Workspace;
 use crate::signals::Interrupts;
-use crate::state::{ForwardKind, Requirements, Service, ServiceForward, Store};
+use crate::state::{ForwardKind, Requirements, Role, Service, ServiceForward, Store};
 use crate::sync::{Caller, CancelProbe, CancelState};
 use crate::transport::{TransferError, forward_url};
-use crate::{Context, system};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -83,47 +82,22 @@ impl ServeArgs {
 }
 
 pub(super) struct ServiceMonitor<'run> {
-    polling: OnceLock<AbortOnDropHandle<()>>,
-    stopped: watch::Sender<Option<(String, SandboxState)>>,
+    pub(super) stopped: watch::Receiver<Option<(String, SandboxState)>>,
     interrupts: &'run Interrupts,
     cap: Option<(Instant, f64)>,
     fired: Cell<bool>,
 }
 
 impl<'run> ServiceMonitor<'run> {
-    pub(super) fn new(interrupts: &'run Interrupts, serve: Option<&ServeArgs>) -> Self {
+    pub(super) fn new(interrupts: &'run Interrupts, serve: Option<&ServeArgs>, connection: &Connection<'_>) -> Self {
         let cap = serve.map(|serve| serve.max_minutes).filter(|&minutes| minutes > 0.0).map(|minutes| (Instant::now(), minutes));
-        Self { polling: OnceLock::new(), stopped: watch::Sender::new(None), interrupts, cap, fired: Cell::new(false) }
+        Self { stopped: connection.stopped.clone(), interrupts, cap, fired: Cell::new(false) }
     }
 
     pub(super) const fn fired(&self) -> bool { self.fired.get() }
 
-    pub(super) fn arm(&self, connection: &Connection<'_>) {
-        self.polling.get_or_init(|| {
-            let Pool { provider, store, project, .. } = connection.pool;
-            let ttl = project.settings.idle_seconds();
-            let interval = ttl.map_or(Duration::from_mins(1), |seconds| Duration::from_secs((seconds / 2).max(1)));
-            let id = connection.taken.target.alias().to_owned();
-            let stopped = self.stopped.clone();
-            let polling = stream::repeat((id.clone(), provider.clone(), store.clone(), ttl, interval)).filter_map(async |(asked, client, state, renewal, delay)| {
-                time::sleep(delay).await;
-                match spawn_blocking(move || heartbeat(&asked, &client, &state, renewal)).await {
-                    Ok(result) => result,
-                    Err(error) => {
-                        tracing::warn!(error = %std::error::Report::new(&error), "sandbox heartbeat interrupted");
-                        None
-                    }
-                }
-            });
-            AbortOnDropHandle::new(tokio::spawn(async move {
-                let state = polling.boxed().next().await.map(|state| (id, state));
-                stopped.send_replace(state);
-            }))
-        });
-    }
-
     pub(super) async fn while_running<T>(&self, operation: impl Future<Output = Result<T, AppError>>) -> Result<T, AppError> {
-        let mut stopped = self.stopped.subscribe();
+        let mut stopped = self.stopped.clone();
         let failure = async { stopped.wait_for(Option::is_some).await.ok().and_then(|state| state.as_ref().map(stopped_error)) };
         tokio::select! {
             biased;
@@ -170,12 +144,23 @@ pub(crate) fn run(ctx: &Context, mut serve: ServeArgs) -> Result<u8, AppError> {
     }
 }
 
-fn heartbeat(id: &str, provider: &Client, store: &Store, ttl_seconds: Option<u64>) -> Option<SandboxState> {
-    let renewal = store
-        .load()
-        .inspect_err(|error| tracing::warn!(error = %std::error::Report::new(error), "could not read start availability"))
-        .map_or(ttl_seconds, |state| ttl_seconds.filter(|_| !state.has_no_start(system::now_ms())));
-    observed(&renewal.map_or_else(|| provider.require(id), |ttl| lease::set_ttl(provider, store, id, Some(ttl), true)))
+pub(super) fn monitor(pool: &Pool<'_>, id: &str, role: Role, stopped: watch::Sender<Option<(String, SandboxState)>>) -> AbortOnDropHandle<()> {
+    let ttl = role.ttl(&pool.project.settings);
+    let interval = ttl.map_or(Duration::from_mins(1), |seconds| Duration::from_secs(seconds / 3));
+    let id = id.to_owned();
+    let (asked, provider, store) = (id.clone(), pool.provider.clone(), pool.store.clone());
+    let heartbeat = move || observed(&ttl.map_or_else(|| provider.require(&asked), |seconds| lease::set_ttl(&provider, &store, &asked, Some(seconds), true)));
+    let polling = stream::repeat((heartbeat, interval)).filter_map(async |(renew, delay)| {
+        time::sleep(delay).await;
+        spawn_blocking(renew).await.unwrap_or_else(|error| {
+            tracing::warn!(error = %std::error::Report::new(&error), "sandbox heartbeat interrupted");
+            None
+        })
+    });
+    AbortOnDropHandle::new(tokio::spawn(async move {
+        let state = polling.boxed().next().await.map(|state| (id, state));
+        stopped.send_replace(state);
+    }))
 }
 
 pub(super) fn stopped_state(connection: &Connection<'_>) -> Option<SandboxState> { observed(&connection.pool.provider.require(connection.taken.target.alias())) }
