@@ -92,8 +92,8 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
             from hosting in atomIO(Option<SolvedTheme>.None)
             from window in IO.lift(() => Optional(RhinoEtoApp.MainWindowForDocument(document))).OnMainThread
             let appearance = live.ValueIO.Bind(active => when(active,
-                RhinoAppearance.Solved(document, shaping).Bind(theme => hosting.SwapIO(_ => theme)).Map(unit)).As())
-            from themed in RhinoAppearance.Applied(window.Map<Control>(static control => control), appearance)
+                HostTheme.Solved(document, shaping).Bind(theme => hosting.SwapIO(_ => theme)).Map(unit)).As())
+            from themed in HostTheme.Applied(window.Map<Control>(static control => control), appearance)
             from tracked in history.Watch(document)
             from refreshed in WidgetHost.Refresh(live.ValueIO.Bind(active => active ? refresh.ValueIO.Bind(static held => held) : unitIO))
             from transient in atomIO(Widget.Empty)

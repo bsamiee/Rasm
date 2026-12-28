@@ -121,20 +121,6 @@ public sealed unsafe class SimulationLibrary : MetalHandle {
             return NativeMethods.simulation_potential_solve(Native, &stated, Pace, error);
         });
 
-    // --- [NEIGHBORS]
-
-    public static Fin<nuint> NeighborOffsetBytes(neighbor_grid grid)
-        => NativeMethods.simulation_neighbors_size_read(&grid) switch {
-            0 => Fault.Of(MetalReason.Invalid, grid),
-            var bytes => bytes,
-        };
-
-    public IO<Unit> Index(IMTLBuffer points, uint count, neighbor_grid grid, IMTLBuffer offsets, IMTLBuffer ordered)
-        => Run(grid, error => {
-            neighbor_grid stated = grid;
-            return NativeMethods.simulation_neighbors_index(Native, Pointer(points), count, &stated, Pointer(offsets), Pointer(ordered), Pace, error);
-        });
-
     // --- [STATUS]
 
     private IO<Unit> Run(object subject, NativeCall call) => IO.lift(() => Retained(() => Called(call, subject)));

@@ -152,7 +152,7 @@ public sealed record PlugInDefinition : IPlugInDefinition {
            from plugIn in IO.lift(session.PlugIn)
            let body = session.Assembly
            from dependencies in InstalledPlugIns.Load(Dependencies)
-           let root = HostLifecycle.PackageFolder().ToOption() || FilePath.From(body.Location).ToOption().Map(static file => file.Folder)
+           let root = PlugInFolders.Package().ToOption() || FilePath.From(body.Location).ToOption().Map(static file => file.Folder)
            from folders in AssemblyFolders.MapM(folder => IO.lift(folder switch {
                OutputFolder.Absolute { Folder: var absolute } => absolute,
                OutputFolder.BesideDocument { Segments: var segments } => root

@@ -127,10 +127,3 @@ public sealed class PlugInBody {
 file sealed class ShutdownTrigger(Func<Fin<Unit>> stop) : IDisposable {
     public void Dispose() => ignore(stop());
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-public static partial class PlugInShell {
-    public static PlugInBody PlugIn<TDefinition>(PlugIn host, HostMembers members, Seq<Registration> registered) where TDefinition : IDefined<PlugInDefinition>
-        => new(host, typeof(TDefinition).Assembly, TDefinition.Definition, members, registered);
-}

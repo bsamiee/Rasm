@@ -79,7 +79,7 @@ public static class MetalImages {
         return Fault.Unless(texture.Device.Handle == device.Device.Handle, RhinoReason.Mismatched, (texture.Device.Name, device.Device.Name))
             .Bind(_ => Fault.Unless(texture.Usage is MTLTextureUsage.Unknown || texture.Usage.HasFlag(MTLTextureUsage.ShaderRead), RhinoReason.Unsupported, texture.Usage))
             .Bind(_ => {
-                using SKGraphiteBackendTexture? backend = SKGraphiteBackendTexture.CreateMetal(info.Width, info.Height, reference.Reading(device.Queue).Handle);
+                using SKGraphiteBackendTexture? backend = SKGraphiteBackendTexture.CreateMetal(info.Width, info.Height, reference.Detached().Handle);
                 return Optional(backend)
                     .Bind(target => Optional(SKImage.FromTexture(device.Recorder, target, info.ColorType, info.AlphaType, info.ColorSpace, reference.Dispose)))
                     .ToFin(Fault.Of(RhinoReason.Declined, reference.Shape));

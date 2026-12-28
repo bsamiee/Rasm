@@ -61,7 +61,7 @@ public sealed class VectorPathTests {
     [InlineData(true, true, 1d, 1.5d)]
     [InlineData(true, false, 0d, -1.5d)]
     public void FlagsChooseTheCenterAndTheWayAnArcTurns(bool large, bool sweep, double center, double halfTurns) {
-        EllipticalArc arc = new VectorSegment.Arc(1d, -1d, 0d, large, sweep, Complex.ImaginaryOne).Centered(Complex.One).IfNone(() => throw new InvalidOperationException());
+        EllipticalArc arc = new VectorSegment.Arc(1d, -1d, 0d, large, sweep, Complex.ImaginaryOne).Centered(Complex.One).ToFin().ThrowIfFail();
         Expect.Close(new Complex(center, center), arc.Center, 1e-14d);
         Expect.Close(halfTurns * double.Pi, arc.Sweep, 1e-14d);
         Expect.Close(Complex.One, arc.At(0d), 1e-14d);
@@ -143,5 +143,5 @@ public sealed class VectorPathTests {
         Assert.All(Seq(curve.Domain.Start, curve.Domain.End), end => Expect.Close(new Complex(1d, 2d), new Complex(curve.At(end).X, curve.At(end).Y), 1e-12d));
     }
 
-    private static (Complex Low, Complex High) Boxed(VectorPath path) => path.Bounds.IfNone(() => throw new InvalidOperationException());
+    private static (Complex Low, Complex High) Boxed(VectorPath path) => path.Bounds.ToFin().ThrowIfFail();
 }

@@ -141,7 +141,7 @@ public closed record ColorModifier {
     private static readonly Unicolour s_white = new(ColourSpace.Oklch, 1d, 0d, 0d);
     private static readonly Unicolour s_black = new(ColourSpace.Oklch, 0d, 0d, 0d);
 
-    internal static bool IsDark(Unicolour ground) => ground.Contrast(s_white) > ground.Contrast(s_black);
+    public static bool IsDark(Unicolour ground) => ground.Contrast(s_white) > ground.Contrast(s_black);
 
     internal Seq<ThemeKey> Sources(bool dark)
         => this switch {
@@ -348,9 +348,9 @@ public sealed record RhinoTheme(string Name) {
 
     // --- [RESOLUTION]
 
-    internal static IO<HashMap<ThemeKey, Unicolour>> HostPalette => IO.lift(static () => toHashMap(Live(s_settings).Map(static row => (row.Key, ToUnicolour(row.Color))))).OnMainThread;
+    public static IO<HashMap<ThemeKey, Unicolour>> HostPalette => IO.lift(static () => toHashMap(Live(s_settings).Map(static row => (row.Key, ToUnicolour(row.Color))))).OnMainThread;
 
-    internal static Fin<Unicolour> Resolved(ColorBinding binding, Func<ThemeKey, Fin<Unicolour>> color, Unicolour ground, double floor)
+    public static Fin<Unicolour> Resolved(ColorBinding binding, Func<ThemeKey, Fin<Unicolour>> color, Unicolour ground, double floor)
         => binding.Resolved(
             key => key switch {
                 ThemeKey.Ground => ground,
@@ -360,11 +360,11 @@ public sealed record RhinoTheme(string Name) {
             ColorModifier.IsDark(ground),
             floor);
 
-    internal static ThemeKey ViewportBackground { get; } = new ThemeKey.Setting(ColorSetting.Of(static () => AppearanceSettings.ViewportBackgroundColor));
+    public static ThemeKey ViewportBackground { get; } = new ThemeKey.Setting(ColorSetting.Of(static () => AppearanceSettings.ViewportBackgroundColor));
 
-    internal static Unicolour ToUnicolour(System.Drawing.Color color) => new(ColourSpace.Rgb255, color.R, color.G, color.B, color.A / (double)byte.MaxValue);
+    public static Unicolour ToUnicolour(System.Drawing.Color color) => new(ColourSpace.Rgb255, color.R, color.G, color.B, color.A / (double)byte.MaxValue);
 
-    internal static System.Drawing.Color ToColor(Unicolour color) {
+    public static System.Drawing.Color ToColor(Unicolour color) {
         Rgb255 rgb = color.MapToRgbGamut().Rgb.Byte255;
         return System.Drawing.Color.FromArgb(color.Alpha.A255, rgb.R, rgb.G, rgb.B);
     }

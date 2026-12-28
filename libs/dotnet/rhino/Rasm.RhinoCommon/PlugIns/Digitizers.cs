@@ -47,14 +47,3 @@ public sealed class DigitizerBody {
             : Scopes.Clear(_device)).Scoped().OnMainThread,
             $"{nameof(DigitizerPlugIn)}.{nameof(EnableDigitizer)}").IsSucc;
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-public static partial class PlugInShell {
-    public static (PlugInBody PlugIn, DigitizerBody Digitizer) Digitizer<TDefinition>(DigitizerPlugIn host, HostMembers members, Seq<Registration> registered)
-        where TDefinition : IDefined<DigitizerDefinition> {
-        DigitizerDefinition definition = TDefinition.Definition;
-        PlugInBody plugIn = new(host, typeof(TDefinition).Assembly, definition.PlugIn, members, registered);
-        return (plugIn, new DigitizerBody(definition, host, plugIn.Owner));
-    }
-}

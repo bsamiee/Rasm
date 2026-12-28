@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Metal;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 
@@ -8,21 +9,29 @@ namespace Rasm.Metal.Frames;
 
 [Description("Work a renderer has committed. What it reads and writes stays until the GPU ends, whether or not anyone waits")]
 public sealed class Submission : IDisposable {
-    private readonly CommandStream _stream;
+    private readonly IMTLCommandBuffer _command;
 
-    internal Submission(CommandStream stream) => _stream = stream;
+    private Submission(IMTLCommandBuffer command) => _command = command;
+
+    [Description("Commits a command buffer unless its owner already has, to be waited for as a renderer's own work is")]
+    public static IO<Submission> Of(IMTLCommandBuffer command)
+        => IO.lift(() => {
+            ignore(CommandStream.SubmitAsync(command));
+            return new Submission(command);
+        });
 
     [Description("Waits for the GPU. Cancelling ends the wait and leaves the work running")]
     public IO<Unit> Completed
-        => IO.liftAsync(environment => CommandStream.SubmitAsync(_stream, environment.Token)).Bind(static outcome => IO.lift(outcome));
+        => IO.liftAsync(environment => CommandStream.SubmitAsync(_command, environment.Token)).Bind(static outcome => IO.lift(outcome));
 
-    [Description("Values measured in the frame, once it has ended")]
-    public IO<HashMap<Picture.Measured, MeasuredValue>> Readings => Completed.Bind(_ => IO.lift(_stream.Measured));
+    [Description("Values measured in the frame, once it has ended. Commands a renderer did not record measure none")]
+    public IO<HashMap<Picture.Measured, MeasuredValue>> Readings
+        => Completed.Bind(_ => IO.lift(() => _command is CommandStream stream ? stream.Measured() : HashMap<Picture.Measured, MeasuredValue>()));
 
     [Description("Time from the first command starting on the GPU to the last one ending")]
     public IO<NodaTime.Duration> Took
-        => Completed.Map(_ => NodaTime.Duration.FromSeconds(
-            double.Max(_stream.GpuEndTime - _stream.FirstTimes.Map(static first => first.GpuStart).IfNone(_stream.GpuStartTime), 0d)));
+        => Completed.Map(_ => NodaTime.Duration.FromSeconds(double.Max(_command.GpuEndTime
+            - Optional(_command as CommandStream).Bind(static stream => stream.FirstTimes).Map(static first => first.GpuStart).IfNone(_command.GpuStartTime), 0d)));
 
-    public void Dispose() => _stream.Dispose();
+    public void Dispose() => _command.Dispose();
 }

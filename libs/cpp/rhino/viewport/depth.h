@@ -43,11 +43,17 @@ typedef struct rhino_depth_snapshot {
     uint32_t document;
 } rhino_depth_snapshot;
 
+typedef struct rhino_depth_hit {
+    rhino_point world;
+    float depth;
+    uint32_t reserved;
+} rhino_depth_hit;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] rhino_status rhino_depth_read(void* pipeline, int32_t frame_height, rhino_region region, float* pixels, size_t count, float* _Nullable nearest, float* _Nullable farthest);
 
-[[gnu::nothrow]] rhino_status rhino_depth_client_read(void* viewport, rhino_screen_point client, float* depth);
+[[gnu::nothrow]] rhino_status rhino_depth_client_read(void* viewport, rhino_screen_point client, rhino_depth_hit* hit);
 
 [[gnu::nothrow]] rhino_status rhino_depth_view_sample(uint32_t document, rhino_uuid viewport, const rhino_depth_view* request, rhino_rows snapshots);
 

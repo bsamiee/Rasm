@@ -81,7 +81,7 @@ public closed record GraphLayoutState {
 public sealed class SolvedGraphLayout {
     private readonly SolvedGeometry _geometry;
 
-    internal GraphSnapshot Snapshot { get; }
+    internal Graph Snapshot { get; }
 
     public HashMap<Key, PlacedGraphNode> Nodes { get; }
     public Seq<PlacedGraphNode> OrderedNodes { get; }
@@ -89,7 +89,7 @@ public sealed class SolvedGraphLayout {
     public HashMap<Socket, PortAnchor> Ports { get; }
     public Seq<PlacedFrame> Frames { get; }
 
-    internal SolvedGraphLayout(GraphSnapshot snapshot, SolvedGeometry geometry) {
+    internal SolvedGraphLayout(Graph snapshot, SolvedGeometry geometry) {
         Snapshot = snapshot;
         _geometry = geometry;
         Ports = SolvedGeometry.Anchors(snapshot, geometry.PortPlacements);
@@ -105,7 +105,6 @@ public sealed class SolvedGraphLayout {
             })).Strict();
     }
 
-    public long Revision => Snapshot.Revision;
     public HashMap<Key, Vector2> Positions => _geometry.Positions;
 
     public HashMap<Key, RoutedWire> Wires => _geometry.Wires;
@@ -165,7 +164,7 @@ internal sealed record SolvedGeometry(
     ILookup<Key, RoutedWire.NoRoute> Unrouted,
     Option<SKRect> Bounds,
     Seq<(Key First, Key Second)> PinConflicts) {
-    internal static HashMap<Socket, PortAnchor> Anchors(GraphSnapshot snapshot, HashMap<Socket, PortPlacement> placements)
+    internal static HashMap<Socket, PortAnchor> Anchors(Graph snapshot, HashMap<Socket, PortPlacement> placements)
         => toHashMap(toSeq(placements.AsIterable()).Choose(pair => snapshot.FindSocket(pair.Key).Map(found => (
             pair.Key, new PortAnchor(pair.Key, found.Port, found.Direction, pair.Value.Anchor, pair.Value.Tangent, pair.Value.Unit) {
                 CollapsedFrame = pair.Value.Frame,
@@ -176,7 +175,7 @@ internal sealed record PortPlacement(Vector2 Anchor, Vector2 Tangent, Vector2 Un
 
 public sealed class LayoutRequest {
     internal sealed record GeometryKey(
-        Seq<(Key Key, Vector2 Size, bool Collapsed, Option<int> Rank, bool Pinned, Seq<(Key Key, bool Output, PortSide Side)> Ports)> Nodes,
+        Seq<(Key Key, Vector2 Size, bool Collapsed, Option<int> Rank, bool Pinned, Seq<(Key Key, bool Output, Option<PortSide> Side)> Ports)> Nodes,
         Seq<(Key Identity, Socket From, Socket To, Seq<Vector2> Relays, Option<RouteMode> Routing, float HitWidth, float Clearance)> Wires,
         Seq<(Key Key, bool Collapsed, Seq<Key> Members, Option<SKRect> ExplicitBounds)> Frames,
         Vector2 Cell,
@@ -187,7 +186,7 @@ public sealed class LayoutRequest {
     private static readonly ICache<GeometryKey, SolvedGeometry> s_cache =
         new ConcurrentLruBuilder<GeometryKey, SolvedGeometry>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 
-    public GraphSnapshot Snapshot { get; }
+    public Graph Snapshot { get; }
     internal GeometryKey Key { get; }
     private Vector2 Cell { get; }
     private PhysicalAxis Flow { get; }
@@ -197,7 +196,7 @@ public sealed class LayoutRequest {
     private HashMap<Key, Vector2> Sizes { get; }
 
     public LayoutRequest(
-        GraphSnapshot snapshot, Vector2 cell, PlotPlane plane, PhysicalAxis flow,
+        Graph snapshot, Vector2 cell, PlotPlane plane, PhysicalAxis flow,
         Option<HashMap<Key, Vector2>> positions = default, Option<GraphLayoutOptions> options = default) {
         GraphLayoutOptions stated = options.IfNone(GraphLayoutOptions.Default);
         Snapshot = snapshot;
@@ -209,18 +208,14 @@ public sealed class LayoutRequest {
         Options = stated with {
             Pinned = stated.Pinned.Filter(Figure.Placeable).AddOrUpdateRange(positions.IfNone([]).Filter(Figure.Placeable).AsIterable()),
         };
-        ILookup<Option<Key>, Key> grouped = snapshot.Nodes.ToLookup(static node => node.Group, static node => node.Key);
-        Groups = snapshot.Frames.Map(frame => (frame, frame switch {
-            NodeFrame.Members members => members.Nodes,
-            NodeFrame.Bounds => toSeq(grouped[Some(frame.Key)]),
-        })).Strict();
+        Groups = snapshot.Frames.Map(static frame => (frame, frame.Nodes)).Strict();
         Sizes = snapshot.Nodes.Fold(HashMap<Key, Vector2>(), (map, node) => map.TryAdd(node.Key, node.Measure(Cell, flow)));
         Key = new GeometryKey(
             snapshot.Nodes.Map(node => (node.Key, Sizes.Find(node.Key).IfNone(Cell), node.Collapsed, node.Rank, node.Pinned,
                 node.Slots.Map(static slot => (slot.Port.Key, slot.Output, slot.Port.Side)).Strict())).Strict(),
             snapshot.Wires.Map(static wire => (wire.Identity, wire.From, wire.To, wire.Relays.Strict(), wire.Routing, wire.HitWidth, wire.Clearance)).Strict(),
             Groups.Map(static group => (group.Frame.Key, group.Frame.Collapsed, group.Members,
-                group.Frame is NodeFrame.Bounds bounds ? Some(bounds.Frame.Standardized) : None)).Strict(),
+                group.Frame.Bounds.Map(static bounds => bounds.Standardized))).Strict(),
             Cell, flow, Orientation, Options);
     }
 
@@ -282,7 +277,7 @@ public sealed class LayoutRequest {
             where !hidden.ContainsKey(node.Key)
             from box in boxes.Find(node.Key).ToSeq()
             from port in Perimeter(box, node.Rows(Flow), None, node.Slots.Map(slot => (
-                new Socket(node.Key, slot.Port.Key), Normal(slot.Port, slot.Output), slot.Port.Side == PortSide.Auto ? Some(slot.Index) : None)))
+                new Socket(node.Key, slot.Port.Key), Normal(slot.Port, slot.Output), slot.Port.Side.IsNone ? Some(slot.Index) : None)))
             select port;
         Seq<(Socket Socket, PortPlacement Placement)> placedPorts = visiblePorts + placedFrames.Bind(static frame => frame.Ports);
         HashMap<Socket, PortPlacement> placements = placedPorts.Fold(HashMap<Socket, PortPlacement>(),
@@ -310,10 +305,8 @@ public sealed class LayoutRequest {
             GraphBounds.Enclosing(visible.Map(static item => item.Bounds) + frames.Map(static frame => frame.Box) + routed.Map(static wire => wire.Bounds)),
             pinConflicts);
 
-        Vector2 Normal(Port port, bool output) {
-            Vector2 normal = port.Side.OutwardTangent(Flow, output);
-            return port.Side == PortSide.Auto && Options.Reverses(Flow) ? -normal : normal;
-        }
+        Vector2 Normal(Port port, bool output)
+            => port.Side.Map(static side => side.Outward).IfNone(() => Flow.With(Vector2.Zero, output == Options.Reverses(Flow) ? -1f : 1f));
 
         Seq<(Socket Socket, PortPlacement Placement)> Perimeter(
             SKRect box, int rows, Option<Key> frame, Seq<(Socket Socket, Vector2 Normal, Option<int> Row)> ports)
@@ -340,7 +333,7 @@ public sealed class LayoutRequest {
         float layerGap = Options.LayerGap.Filter(static gap => gap is >= 0f and < float.PositiveInfinity).IfNone(axis.Of(Cell));
         float sliceGap = Options.SliceGap.Filter(static gap => gap is >= 0f and < float.PositiveInfinity).IfNone(axis.Cross.Of(Cell));
         bool layered = Options.Kind == GraphLayoutKind.Layered;
-        IBidirectionalGraph<Key, SEquatableEdge<Key>> topology = Snapshot.Graph;
+        IBidirectionalGraph<Key, SEquatableEdge<Key>> topology = Snapshot.Topology;
         HashMap<Key, Vector2> pins = toHashMap(toSeq(Sizes.Keys).Choose(key => Options.Pinned.Find(key).Map(at => (key, Mirrored(key, at)))));
         HashMap<Key, int> ranks = Snapshot.Nodes.Choose(node => (Options.Ranks.Find(node.Key) || node.Rank).Map(rank => (node.Key, Rank: rank)))
             .Fold(HashMap<Key, int>(), static (map, item) => map.TryAdd(item.Key, item.Rank));
@@ -580,7 +573,7 @@ public sealed class GraphLayoutSession : IDisposable {
         }
     }
 
-    private SolvedGraphLayout Publish(GraphSnapshot snapshot, SolvedGeometry geometry) {
+    private SolvedGraphLayout Publish(Graph snapshot, SolvedGeometry geometry) {
         SolvedGraphLayout solved = new(snapshot, geometry);
         State = new GraphLayoutState.Ready(solved);
         return solved;

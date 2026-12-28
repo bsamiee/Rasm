@@ -75,7 +75,7 @@ public sealed class Preference<T> where T : notnull {
 
     public IO<Unit> Reset => _reset.IfNone(static () => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, typeof(Preference<T>))));
 
-    internal HostEvent<Unit> Signal { get; }
+    public HostEvent<Unit> Signal { get; }
 
     public StateSource<T> State
         => StateSource.Of(Read, Signal.Feed,
@@ -167,7 +167,7 @@ public static class Preference {
             .Map(static restores => Calls.Each(restores).Map(unit).Uninterrupted)
             .Uninterrupted);
 
-    internal static IO<IO<Unit>> Exchange(IO<Unit> write, IO<Unit> restore)
+    public static IO<IO<Unit>> Exchange(IO<Unit> write, IO<Unit> restore)
         => write.Map(_ => restore) | @catch(error => restore.Uninterrupted
             .MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<IO<Unit>>(error));
 

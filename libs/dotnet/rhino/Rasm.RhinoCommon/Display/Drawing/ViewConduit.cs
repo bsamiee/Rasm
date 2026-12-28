@@ -54,7 +54,8 @@ public sealed record ViewConduit {
     // --- [LIFECYCLE]
 
     public IO<Unit> Enable(Redraw redraw)
-        => Scopes.Owned(IO.env.Bind(scope => new Registration(this, redraw, scope).Open()))
+        => Exclusive && !InCaptures ? IO.fail<Unit>(Fault.Of(RhinoReason.Invalid, Binding))
+            : Scopes.Owned(IO.env.Bind(scope => new Registration(this, redraw, scope).Open()))
             .Bind(active => Binding.Traverse(target => DocumentEvents.Closing.WithHeadless(HeadlessSources.All).In(target.Document)
                 .Within(_ => active.Release).Scoped(Some(active.Scope))
                 .Ensuring(result => result.IsFail ? active.Release : unitIO)).As().Map(unit)).OnMainThread;
