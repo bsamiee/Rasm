@@ -107,24 +107,6 @@ struct Picture_pair {
     auto guided(const float2 uv, const bool smooth) const -> float4 { return value(guide, uv, smooth); }
 };
 
-template <bool Film>
-struct Transmission {
-    metal::texture2d<float> image;
-};
-
-template <bool Film>
-static inline auto transition_drawn(const effect_transition_scene& scene, const Transmission<Film>& through, const Transition_location at, const Picture_pair pair) -> float4 {
-    const Picture sheet = Picture::fitted(through.image, {}, scene, at.extent);
-    const float2 place = sheet.mapped(at.uv);
-    const auto laid = [&] {
-        const float4 light = value(through.image, place);
-        const float coverage = metal::saturate(light.a);
-        const float3 front = Film ? light.rgb - (1.0F - coverage) : light.rgb;
-        return source_over(pair.second(at.uv, at.steps()), float4(front, coverage));
-    };
-    return !sheet.absent(at.uv) && metal::all(place == metal::saturate(place)) ? laid() : pair.first(at.uv, at.steps());
-}
-
 struct Transition_textures {
     metal::texture2d<float, metal::access::write> output [[texture(0)]];
     metal::texture2d<float> first [[texture(1)]];
@@ -157,12 +139,17 @@ struct Transition_textures {
         };
     }
 
-    template <typename Geometry>
-    auto drawn(const uint2 pixel, const effect_transition_scene& scene, const Geometry& geometry) const -> float4 {
+    template <typename Draw>
+    [[gnu::always_inline]] auto composed(const uint2 pixel, const effect_transition_scene& scene, const Draw draw) const -> float4 {
         const Transition_location at = location(pixel, scene);
         const Picture_pair pair = pictures(scene, at.extent);
         const auto endpoint = [&](const bool incoming) { return (incoming ? pair.second : pair.first).endpoint(pixel, at, shading_color_pixel(scene.frame.output)); };
-        return transition_between(scene.timing.progress, endpoint, [&] { return display_encoded(transition_drawn(scene, geometry, at, pair), scene.frame.output); });
+        return transition_between(scene.timing.progress, endpoint, [&] { return display_encoded(draw(at, pair), scene.frame.output); });
+    }
+
+    template <typename Geometry>
+    auto drawn(const uint2 pixel, const effect_transition_scene& scene, const Geometry& geometry) const -> float4 {
+        return composed(pixel, scene, [&](const Transition_location at, const Picture_pair& pair) { return transition_drawn(scene, geometry, at, pair); });
     }
 };
 
@@ -180,7 +167,19 @@ static inline auto written(const Transition_textures textures, const effect_tran
 
 template <bool Film>
 [[kernel]] void effect_transition_exposed(const Transition_textures textures, const metal::texture2d<float> passed [[texture(8)]], const device effect_transition_scene& scene [[buffer(0)]]) {
-    written(textures, scene, Transmission<Film>{passed});
+    const uint2 pixel = grid_position();
+    const auto exposed = [&](const Transition_location at, const Picture_pair& pair) {
+        const Picture sheet = Picture::fitted(passed, {}, scene, at.extent);
+        const float2 place = sheet.mapped(at.uv);
+        const auto laid = [&] {
+            const float4 light = value(passed, place);
+            const float coverage = metal::saturate(light.a);
+            const float3 front = Film ? light.rgb - (1.0F - coverage) : light.rgb;
+            return source_over(pair.second(at.uv, at.steps()), float4(front, coverage));
+        };
+        return !sheet.absent(at.uv) && metal::all(place == metal::saturate(place)) ? laid() : pair.first(at.uv, at.steps());
+    };
+    textures.output.write(textures.composed(pixel, scene, exposed), pixel);
 }
 
 [[kernel]] void effect_transition_arrival(const Transition_textures textures, const device effect_transition_scene& scene [[buffer(0)]]) {
