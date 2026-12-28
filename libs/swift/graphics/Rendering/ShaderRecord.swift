@@ -6,34 +6,23 @@ public import ShadingLayout
 public protocol ShaderRecord: Editable, Sendable {
     static var function: String { get }
     static var library: Pass.Library { get }
-
-    func validate(into target: any MTLTexture) throws(RenderingError)
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ShaderRecord where Self: BitwiseCopyable {
-    public func validate(into _: any MTLTexture) throws(RenderingError) {
-        var record = self
-        switch RecordLayout(of: Self.self).hold(&record).first {
-        case let refusal?: throw .refused(refusal)
-        case nil: ()
-        }
-    }
-}
 
 extension Pass {
     public init<Record: ShaderRecord & BitwiseCopyable>(
         _ record: Record, function: String = Record.function, into target: any MTLTexture, reading inputs: [(any MTLTexture)?] = [],
         attaching handles: [(WritableKeyPath<Record, metal_table_texture>, (any MTLTexture)?)]? = nil, buffers: [Argument?] = [], grid: Grid? = nil
     ) throws(RenderingError) {
-        try record.validate(into: target)
+        var held = record
+        try RenderingError.require(none: RecordLayout(of: Record.self).hold(&held))
         let attached = handles.map { $0.compactMap(\.1) }
         try RenderingError.require(attached?.allSatisfy { $0.textureType == .type2D } ?? true, .textureType(.type2D))
         try RenderingError.requireDisjoint(attached ?? [], from: target)
         let accesses = attached.map { reads in reads.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } }
         let textures: [(any MTLTexture)?] = [target] + inputs
-        let arguments: [Argument?] = [.value(Self.attach(record, handles ?? []), accesses: accesses)] + buffers
+        let arguments: [Argument?] = [.value(Self.attach(held, handles ?? []), accesses: accesses)] + buffers
         self.init(function, bindings: Self.bindings(textures, buffers: arguments), library: Record.library, grid: grid)
     }
 

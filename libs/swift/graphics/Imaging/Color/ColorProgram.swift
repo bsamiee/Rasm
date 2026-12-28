@@ -57,10 +57,7 @@ public struct ImageColorProgram: Sendable {
     private let reads: [any MTLTexture]
 
     public init(_ steps: [ImageColorStep], on device: any MTLDevice, alpha: metal_pixel_alpha = .premultiplied, outputAlpha: metal_pixel_alpha? = nil) throws(RenderingError) {
-        switch steps.lazy.flatMap(\.refusals).first {
-        case let refusal?: throw .refused(refusal)
-        case nil: ()
-        }
+        try RenderingError.require(none: steps.flatMap(\.refusals))
         let encoded = try Self.convertingAlpha(in: steps, from: alpha, to: outputAlpha ?? alpha)
         reads = Array(encoded.lazy.flatMap(\.reads).uniqued(on: { ObjectIdentifier($0) }))
         try RenderingError.require(reads.allSatisfy { texture in texture.device === device }, .sameDevice)

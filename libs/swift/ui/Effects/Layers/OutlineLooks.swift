@@ -116,8 +116,8 @@ public import SwiftUI
         var authoredColors: [EffectColor] { outline.authoredColors }
 
         func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = effect_alpha_outline(width: Float(outline.width.value), reach: Float(outline.maxDistance), alignment: outline.position.rawValue, range: range, margin: frame.margin)
-            let reach = Float(range > 0 ? min(outline.maxDistance, CGFloat(range)) : outline.maxDistance) + Float(frame.context.pixelLength)
+            let record = outline.record(range: range, margin: frame.margin)
+            let reach = (range > 0 ? min(record.held.reach, range) : record.held.reach) + Float(frame.context.pixelLength)
             return EffectDraw(record, members: outline.width.members(at: \.width, reach: .element), colors: [outline.color.displayP3(in: frame.context)], picture: distance, reach: .square(reach))
         }
     }
@@ -131,6 +131,12 @@ public import SwiftUI
     public var drivers: EffectDriver { width.drivers }
     public var authoredColors: [EffectColor] { [color] }
     public var appliesLimit: Bool { true }
+
+    private func record(range: Float = 0, margin: SIMD4<Float> = .zero) -> effect_alpha_outline {
+        effect_alpha_outline(width: Float(width.value), reach: Float(maxDistance), alignment: position.rawValue, range: range, margin: margin)
+    }
+
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { record().refusals + (width.follows?.field.refusals ?? []) }
 
     public func frame(distance: Image, range: CGFloat) -> some DrawnEffect { Drawn(outline: self, distance: .image(distance), range: Float(range)) }
 
