@@ -6,6 +6,8 @@ using Rasm.Materials.Designs;
 using Rasm.Materials.Meshes;
 using Rasm.RhinoCommon.Display.Analysis;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Blocks;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Materials;
@@ -13,6 +15,7 @@ using Rasm.Skia;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Styling;
+using Rasm.Traversals;
 using Rhino;
 using UnitsNet.Units;
 using Wacton.Unicolour.Datasets;
@@ -151,6 +154,24 @@ internal sealed class Building {
                new ColorScale.Continuous(measure.Scale, new ColorRamp.Mapped(Colourmaps.Viridis)).Fitted(new Interval(spread.ValueAt(Extremes), spread.ValueAt(1d - Extremes))), measure.Lane)
            from told in Told(now => now with { Colors = Some(colors) })
            select told;
+
+    // --- [FORMING]
+
+    internal static IO<Seq<ReachedSurface>> Wearing(StudioState state)
+        => IO.lift(state.Stored.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialEntry)))).Bind(entry => new MaterialTarget.Uses(entry.Id).Reached(state.Document));
+
+    private static IO<Seq<ReachedSurface>> Shared(StudioState state, Seq<PlacedObject> changed)
+        => changed.IsEmpty || DesignMaterial.Forming.IsFail ? IO.pure(Seq<ReachedSurface>())
+            : Wearing(state).Bind(rows => rows.Filter(row => row.Placed.Within.IsEmpty && changed.Exists(placed => placed.Path == row.Placed.Path)).Strict()
+                .FilterM(row => new SurfaceTarget(row.Placed.Object.Id, row.Faces.Head.IfNone(ComponentIndex.Unset)).Material(state.Document).Map(static worn => worn is DesignMaterial))).Bracket();
+
+    internal static IO<Unit> Write(StudioState state, string label, Seq<PlacedObject> changed, IO<Unit> edit) {
+        IO<Unit> alone = Commits.Commit(state.Document, label, edit);
+        IO<Seq<ReachedSurface>> unformed = Shared(state, changed);
+        return unformed.Bind(shared => shared.IsEmpty ? alone
+            : +(Forming.Assign(state.Document, shared, (label, edit)).Map(static _ => unit)
+                | @catch(static error => !error.IsCancellation, error => unformed.Bind(left => unless(left.IsEmpty, alone).As()).Map(_ => Session.Failed(error, nameof(ObjectForming))))));
+    }
 
     // --- [CONTROLS]
 

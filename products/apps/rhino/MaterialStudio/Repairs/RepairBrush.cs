@@ -5,7 +5,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -61,14 +60,6 @@ internal sealed class RepairBrush {
                 .Map(static rows => rows.Filter(static row => row.Kept.IsSome).Map(static row => new WallRepairs(row.Placed, new PaintedStrokes(row.Value))).Strict()),
             None: static () => IO.pure(Seq<WallRepairs>()));
 
-    private static IO<Seq<ReachedSurface>> Walls(StudioState state)
-        => IO.lift(state.Stored.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialEntry)))).Bind(entry => new MaterialTarget.Uses(entry.Id).Reached(state.Document));
-
-    private static IO<Seq<ReachedSurface>> Shared(StudioState state, Seq<PlacedObject> painted)
-        => painted.IsEmpty || DesignMaterial.Forming.IsFail ? IO.pure(Seq<ReachedSurface>())
-            : Walls(state).Bind(rows => rows.Filter(row => row.Placed.Within.IsEmpty && painted.Exists(placed => placed.Path == row.Placed.Path)).Strict()
-                .FilterM(row => new SurfaceTarget(row.Placed.Object.Id, row.Faces.Head.IfNone(ComponentIndex.Unset)).Material(state.Document).Map(static worn => worn is DesignMaterial))).Bracket();
-
     internal static IO<Unit> Write(StudioState state, string label, Seq<WallRepairs> later, IO<Unit> written) {
         (HashMap<Seq<Guid>, PaintedStrokes> before, HashMap<Seq<Guid>, PaintedStrokes> after) = (ByPath(state.Painted), ByPath(later));
         Seq<PlacedObject> changed = toSeq((state.Painted + later).Map(static row => row.Placed).DistinctBy(static placed => placed.Path)).Filter(placed => before.Find(placed.Path) != after.Find(placed.Path)).Strict();
@@ -76,11 +67,7 @@ internal sealed class RepairBrush {
             HashSet<Guid> replaced = toHashSet(Rows(before, placed).Map(static row => row.Stroke.Id));
             return new PaintedStrokes((held.Rows.Filter(row => !replaced.Contains(row.Stroke.Id)) + Rows(after, placed)).Strict());
         }).Map(static _ => unit);
-        IO<Unit> alone = Commits.Commit(state.Document, label, edit);
-        IO<Seq<ReachedSurface>> unformed = Shared(state, changed.Filter(placed => !Rows(after, placed).IsEmpty).Strict());
-        return unformed.Bind(shared => shared.IsEmpty ? alone
-            : +(Building.Forming.Assign(state.Document, shared, (label, edit)).Map(static _ => unit)
-                | @catch(static error => !error.IsCancellation, error => unformed.Bind(left => unless(left.IsEmpty, alone).As()).Map(_ => Session.Failed(error, nameof(ObjectForming))))));
+        return Building.Write(state, label, changed.Filter(placed => !Rows(after, placed).IsEmpty).Strict(), edit);
 
         static HashMap<Seq<Guid>, PaintedStrokes> ByPath(Seq<WallRepairs> rows) => toHashMap(rows.Map(static row => (row.Placed.Path, row.Strokes)));
 
@@ -163,7 +150,7 @@ internal sealed class RepairBrush {
     private static IO<Unit> Written(RhinoDoc doc, string label, Func<StudioState, Fin<StudioState>> change) => StudioState.Source(doc).Write(new Commit<StudioState>(label, change));
 
     private static IO<Seq<PlacedObject>> Pieces(StudioState state)
-        => from rows in Walls(state)
+        => from rows in Building.Wearing(state)
            from worn in IO.lift(Fault.Unless(!rows.IsEmpty, RhinoReason.Missing, state.Title))
            select toSeq(rows.Map(static row => row.Placed).DistinctBy(static placed => placed.Path)).Strict();
 
