@@ -518,10 +518,10 @@
             {
                 "base": "hessian",
                 "stage": "material_weave",
-                "warp": { "yarn": { "color": [0.217, 0.16, 0.083], "melange": { "blend": { "color": [0.423, 0.316, 0.163] } }, "looseness": 0.8, "diameter": 0.00175 }, "pitch": 0.0022, "compression": 0.28 },
-                "weft": { "yarn": { "color": [0.217, 0.16, 0.083], "melange": { "blend": { "color": [0.423, 0.316, 0.163] } }, "looseness": 0.8, "diameter": 0.00175 }, "pitch": 0.0022, "compression": 0.28 },
-                "hairs": { "strands": { "density": 0.08 }, "fuzz": 0.3 },
-                "rise": 0.14
+                "warp": { "yarn": { "color": [0.104, 0.073, 0.052], "melange": { "blend": { "color": [0.249, 0.173, 0.119] } }, "looseness": 0.34, "diameter": 0.00193 }, "pitch": 0.0022, "compression": 0.45 },
+                "weft": { "yarn": { "color": [0.104, 0.073, 0.052], "melange": { "blend": { "color": [0.249, 0.173, 0.119] } }, "looseness": 0.34, "diameter": 0.00193 }, "pitch": 0.0022, "compression": 0.45 },
+                "hairs": { "strands": { "density": 0.026 }, "fuzz": 0.3 },
+                "rise": 0.15
             }
         ]
     },
@@ -575,13 +575,15 @@
             {
                 "stage": "material_knit",
                 "base": "cable",
-                "yarn": { "color": [0.15, 0.276, 0.149], "diameter": 0.00224, "shade": 0.124, "unevenness": 0.114, "melange": [{ "color": [0.074, 0.106, 0.043], "share": 0.118 }] },
-                "loop": { "gauge": [0.00353, 0.00332], "compression": 0.32, "depth": 0.49, "height": 1.12, "unevenness": 0.068 },
-                "ribbing": 0.52,
-                "chart": { "wales": 22, "squares": ["ppkkkkppkkkkkkkkppkkpp"] },
+                "yarn": { "color": [0.15, 0.276, 0.149], "diameter": 0.00106, "shade": 0.094, "unevenness": 0.114, "melange": [{ "color": [0.074, 0.106, 0.043], "share": 0.118 }] },
+                "loop": { "gauge": [0.00186, 0.00167], "compression": 0.42, "depth": 0.29, "height": 1.12, "unevenness": 0.068 },
+                "ribbing": 0.29,
+                "chart": { "wales": 32, "squares": ["ppkkkkppkkkkkkppkkkkppkkkkkkppkk"] },
                 "cables": [
-                    { "wales": 2, "first": 2, "courses": 9, "lift": 0.76 },
-                    { "wales": 4, "first": 8, "courses": 15, "lift": -0.91 }
+                    { "wales": 2, "first": 2, "courses": 8, "lift": 0.42 },
+                    { "wales": 3, "first": 8, "courses": 12, "lift": -0.42 },
+                    { "wales": 2, "first": 16, "courses": 8, "start": 4, "lift": -0.42 },
+                    { "wales": 3, "first": 22, "courses": 12, "start": 6, "lift": 0.42 }
                 ]
             }
         ]
