@@ -53,9 +53,8 @@ internal static class ColorKernels {
                 below = style.Mirror ? shading_transfer_below.mirrored : style.PassThru ? shading_transfer_below.kept : shading_transfer_below.continued,
             }, !exponent.Inverted),
             ColorTransform.Cdl cdl => Call(KernelRecord.Of(new imaging_cdl {
-                forward = (!cdl.Inverted).Flag, clamps = cdl.Clamps.Flag, slope = Directed(cdl.Inverted, cdl.Slope),
-                offset = cdl.Offset, power = Directed(cdl.Inverted, cdl.Power),
-                saturation = Directed(cdl.Inverted, new Vector3(cdl.Saturation)).X, luma = ColorTransform.Cdl.Luma,
+                inverted = cdl.Inverted.Flag, clamps = cdl.Clamps.Flag, slope = cdl.Slope, offset = cdl.Offset,
+                power = cdl.Power, saturation = cdl.Saturation, luma = ColorTransform.Cdl.Luma,
             })),
             ColorTransform.FixedFunction { Style: var style, Inverted: var inverted } => [
                 style.Map(
@@ -192,8 +191,6 @@ internal static class ColorKernels {
     }
 
     internal static packed_float3x3 Packed(this Matrix4x4 rows) => new() { c0 = rows.X.AsVector3(), c1 = rows.Y.AsVector3(), c2 = rows.Z.AsVector3() };
-
-    private static Vector3 Directed(bool inverted, Vector3 factor) => inverted ? Vector3.One / Vector3.MaxNumber(factor, new Vector3(0.01f)) : factor;
 
     private static Seq<KernelRecord> Carried(ColorTransform.Moves moves) {
         Seq<(Vector3 From, Vector3 To, Vector3 Reach)> held = moves.Colors.Filter(static row => row.From == row.To).Strict();

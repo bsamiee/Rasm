@@ -129,10 +129,10 @@ extension ColorStep {
     }
 
     public static func cdl(
-        slope: SIMD3<Float> = .one, offset: SIMD3<Float> = .zero, power: SIMD3<Float> = .one, saturation: Float = 1, clamped: Bool = false, in space: imaging_working_space = .logarithm,
+        slope: SIMD3<Float> = .one, offset: SIMD3<Float> = .zero, power: SIMD3<Float> = .one, saturation: Float = 1, clamped: Bool = false, inverted: Bool = false, in space: imaging_working_space = .logarithm,
         _ members: FieldMember<imaging_cdl>...
     ) -> Self {
-        let record = imaging_cdl(forward: 1, clamps: clamped ? 1 : 0, slope: .init(slope), offset: .init(offset), power: .init(power), saturation: saturation, luma: .luminance)
+        let record = imaging_cdl(inverted: inverted ? 1 : 0, clamps: clamped ? 1 : 0, slope: .init(slope), offset: .init(offset), power: .init(power), saturation: saturation, luma: .luminance)
         return Self(record, in: space, members)
     }
 

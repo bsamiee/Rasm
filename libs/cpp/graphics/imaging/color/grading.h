@@ -123,7 +123,7 @@ typedef struct imaging_range {
 } imaging_range;
 
 typedef struct imaging_cdl {
-    uint32_t forward;
+    uint32_t inverted MEANING("1 undoes the correction, 0 applies it");
     uint32_t clamps;
     packed_float3 slope PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on each channel") USUAL(0.5F, 2.0F);
     packed_float3 offset PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Level added to each channel after the slope") USUAL(-0.25F, 0.25F);
@@ -453,18 +453,20 @@ inline auto exposure_applied(const float3 color, const imaging_exposure_stops ex
 inline auto transferred(const float3 color, const imaging_transfer& step) -> float3 { return transfer_applied(color, step.curve, step.inverted != 0U); }
 
 inline auto cdl_applied(const float3 color, const imaging_cdl parameters) -> float3 {
+    const bool inverted = parameters.inverted != 0U;
+    const auto directed = [&](const auto factor) { return inverted ? 1.0F / metal::max(factor, 0.01F) : factor; };
     const auto bounded = [&](const float3 value) { return parameters.clamps != 0U ? metal::saturate(value) : value; };
     const auto raised = [&](const float3 value) __attribute__((always_inline)) {
         const float3 signal = metal::select(value, float3(0.0F), metal::isnan(value));
-        return metal::select(metal::powr(metal::max(bounded(signal), 0.0F), float3(parameters.power)), signal, bool3(parameters.clamps == 0U) && signal < 0.0F);
+        return metal::select(metal::powr(metal::max(bounded(signal), 0.0F), directed(float3(parameters.power))), signal, bool3(parameters.clamps == 0U) && signal < 0.0F);
     };
     const auto saturated = [&](const float3 value) {
         const float luma = metal::dot(value, float3(parameters.luma));
-        return metal::fma(float3(parameters.saturation), value - luma, float3(luma));
+        return metal::fma(float3(directed(parameters.saturation)), value - luma, float3(luma));
     };
-    const float3 slope = float3(parameters.slope);
+    const float3 slope = directed(float3(parameters.slope));
     const float3 offset = float3(parameters.offset);
-    return bounded(parameters.forward != 0U ? saturated(raised(metal::fma(color, slope, offset))) : (raised(saturated(bounded(color))) - offset) * slope);
+    return bounded(inverted ? (raised(saturated(bounded(color))) - offset) * slope : saturated(raised(metal::fma(color, slope, offset))));
 }
 
 inline auto primary_applied(const float3 color, const imaging_primary parameters) -> float3 {
