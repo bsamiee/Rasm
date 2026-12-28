@@ -277,25 +277,12 @@
             {
                 "stage": "material_log",
                 "wood": { "heartwood": [0.105, 0.039, 0.026], "sapwood": [0.174, 0.094, 0.062] },
-                "stem": { "branches": { "limbs": { "whorls": { "spacing": 0.44, "size": 0.169, "life": 0.16 } } } },
+                "stem": { "branches": { "collar": 2.3, "limbs": { "whorls": { "spacing": 0.35, "size": 0.176, "life": 0.23, "count": 6 } } } },
                 "grain": { "base": "straight", "fibers": { "clouding": 0.019, "bundle": 0.0017, "contrast": 0.63 } },
                 "trees": 12,
                 "base": "larch"
             },
-            {
-                "stage": "material_greying",
-                "base": "silver",
-                "checks": { "spacing": 0.024, "depth": 0.0027, "aperture": 0.002 },
-                "years": 2.73,
-                "erosion": 0.00019,
-                "patch": 0.024,
-                "patch_length": 7.4,
-                "mildew_share": 0.13,
-                "unevenness": 0.19,
-                "browned": [0.146, 0.071, 0.05],
-                "wet": 0.186,
-                "color": [0.171, 0.112, 0.089]
-            },
+            { "stage": "material_greying", "base": "silver", "checks": { "spacing": 0.016, "depth": 0.0027, "aperture": 0.002 }, "years": 2.73, "erosion": 0.00046, "patch": 0.033, "patch_length": 7.4, "mildew_share": 0.13, "browned": [0.129, 0.071, 0.034], "wet": 0.186, "color": [0.161, 0.109, 0.078] },
             {
                 "stage": "material_paint",
                 "coats": [
@@ -305,36 +292,14 @@
                         "pigments": { "colorants": [{ "pigment": { "color": [0.409, 0.392, 0.327], "scattering": 200000 }, "share": 0.3 }], "chalking": 0.3, "weather": "chalking" },
                         "strokes": "brush",
                         "seed": 86,
-                        "loss": { "age": 2.31, "torn": { "sizes": { "least": 0.00084, "most": 0.075, "exponent": 1.59, "reach": 0.28, "bare": 0.07, "contrast": 0.21 }, "share": 0.55, "hurst": 0.49, "border": 0.00043, "direction": 1.5708, "stretch": 5.3, "seed": 86 } },
-                        "cracks": {
-                            "base": "aged_paint",
-                            "pattern": {
-                                "network": {
-                                    "walls": { "amplitude": 0.000447, "wavelength": 0.112, "hurst": 0.9 },
-                                    "spacing": 0.01,
-                                    "length": 0.14,
-                                    "attitude": { "strike": 1.5708 },
-                                    "turn": 0.2,
-                                    "spread": 0.8,
-                                    "bend": 0.5,
-                                    "share": 1,
-                                    "aperture_spread": 0.6,
-                                    "scaling": 0.7,
-                                    "finest": 0.0066,
-                                    "division": 1,
-                                    "seed": 84
-                                }
-                            },
-                            "depth": 0,
-                            "spacing": 0.264,
-                            "closest": 20,
-                            "loss": 0.04
-                        }
+                        "loss": { "age": 2.31, "torn": { "sizes": { "least": 0.00084, "most": 0.059, "exponent": 1.67, "reach": 0.28, "bare": 0.07, "contrast": 0.21 }, "share": 0.546, "hurst": 0.376, "border": 0.00043, "direction": 1.5708, "stretch": 6.1, "seed": 86 } },
+                        "cracks": { "base": "aged_paint", "depth": 0, "spacing": 0.264, "closest": 20, "loss": 0.04 }
                     }
                 ]
             },
-            { "stage": "material_stamping", "base": "iron_nails", "section": "head", "shapes": { "rows": { "spacing": [1.25, 0], "margin": [0, 0.032], "stray": 0.0018 }, "extent": [0.022, 0.022] }, "gauge": 0.0037, "piece": { "color": [0.074, 0.041, 0.025], "roughness": 0.61 } },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.12, 0.135, 0.151], "stain": [0.58, 0.55, 0.51] } }, "reach": 0.014 }
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.204, 0.194, 0.212], "stain": [0.38, 0.36, 0.33] } }, "reach": 0.019 },
+            { "stage": "material_stain", "base": "rained", "spacing": 0.39, "raggedness": 0.531, "rim": 0.093, "tide": 0.022, "strength": 0.138, "color": [0.141, 0.086, 0.075], "sizes": { "least": 0.008, "most": 0.205, "exponent": 1.34, "contrast": 0, "bare": 0 }, "seed": 35 },
+            { "stage": "material_stamping", "base": "iron_nails", "section": "head", "shapes": { "rows": { "spacing": [1.25, 0], "margin": [0, 0.032], "stray": 0.0018 }, "extent": [0.022, 0.022] }, "gauge": 0.0049, "piece": { "color": [0.074, 0.041, 0.025], "roughness": 0.61 } }
         ]
     },
     {

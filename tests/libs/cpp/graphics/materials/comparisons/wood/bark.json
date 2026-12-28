@@ -89,29 +89,29 @@
                 "stage": "material_bark",
                 "base": "pine",
                 "variety": 0.16,
-                "girth": { "dilatation": 0.74, "laid": 0.00134, "unevenness": 0.054 },
-                "furrows": { "spread": 0.96, "turn": 0.19, "bend": 0.14, "spacing": 0.083, "length": 0.213, "aperture": 0.0018, "walls": { "amplitude": 0.00173, "wavelength": 0.081, "hurst": 0.67 }, "share": 0.59, "depth": 0.0028, "rounding": 0.3, "aperture_spread": 0.19 },
-                "reach": 0.013,
+                "girth": { "dilatation": 0.74, "laid": 0.00091, "unevenness": 0.076, "splitting": 0.054 },
+                "furrows": { "spread": 0.69, "turn": 0.155, "bend": 0.21, "spacing": 0.047, "length": 0.159, "aperture": 0.00156, "walls": { "amplitude": 0.00232, "wavelength": 0.038, "hurst": 0.59 }, "share": 0.73, "depth": 0.00248, "rounding": 0.3, "aperture_spread": 0.26 },
+                "reach": 0.011,
                 "faces": [
                     { "base": "pine_crown" },
                     {
                         "base": "pine",
-                        "skin": { "relief": 0.00071, "mottle": 0.21, "patch": 0.044, "body": { "color": [0.14, 0.096, 0.063] } },
-                        "fresh": { "color": [0.204, 0.066, 0.023] },
-                        "turned": { "color": [0.179, 0.091, 0.043] },
-                        "scales": { "rhythm": { "thickness": 0.0023, "extent": 7, "variation": 0.54 }, "shedding": { "amplitude": 0.0024, "wavelength": 0.018, "hinge": 0.053 }, "shade": { "contrast": 0.18 }, "steps": { "steepness": 1.49, "curl": 0.00096, "curl_reach": 0.0038 } },
-                        "plates": { "interval": 3.7, "size": [0.06, 0.024], "thickness": 0.0021, "curl": 0.00074 }
+                        "skin": { "relief": 0.00029, "mottle": 0.143, "patch": 0.046, "body": { "color": [0.137, 0.097, 0.067] } },
+                        "fresh": { "color": [0.235, 0.076, 0.019] },
+                        "turned": { "color": [0.146, 0.081, 0.052] },
+                        "scales": { "rhythm": { "thickness": 0.00161, "extent": 14, "variation": 0.43 }, "shedding": { "amplitude": 0.00137, "wavelength": 0.034, "hinge": 0.071 }, "shade": { "contrast": 0.18 }, "steps": { "steepness": 0.94, "curl": 0.00051, "curl_reach": 0.0032 } },
+                        "plates": { "interval": 6.7, "size": [0.047, 0.018], "thickness": 0.00153, "curl": 0.00042, "raggedness": 0.39 }
                     }
                 ],
                 "cork": { "body": { "color": [0.079, 0.051, 0.028] }, "relief": 0.00029 },
-                "motion": { "tilt": 0.046, "rise": 0.0015 }
+                "motion": { "tilt": 0.035, "rise": 0.00084 }
             },
             {
                 "stage": "material_growth",
                 "base": "lichen",
                 "years": { "age": 7.7 },
                 "cover": {
-                    "fronts": { "sites": { "delay": 225, "speed": 0.0017, "speed_spread": 1.2, "raggedness": 0.23, "sizes": { "least": 0.0006, "most": 0.068, "exponent": 0.93, "reach": 0.44, "contrast": 0.42, "bare": 0.16 } }, "preference": { "seam": 0.67, "pit": 0.24, "facing": [0.48, 0.13, 0], "reach": 0.011 } },
+                    "fronts": { "sites": { "delay": 134, "speed": 0.0017, "speed_spread": 1.2, "raggedness": 0.23, "sizes": { "least": 0.0006, "most": 0.068, "exponent": 0.93, "reach": 0.44, "contrast": 0.42, "bare": 0.16 } }, "preference": { "seam": 0.67, "pit": 0.24, "facing": [0.48, 0.13, 0], "reach": 0.011 } },
                     "matter": { "fresh": { "color": [0.319, 0.293, 0.261] }, "aged": { "color": [0.37, 0.34, 0.31] }, "dried": { "color": [0.3, 0.276, 0.24] } },
                     "thickness": 0.00052,
                     "crust": { "relief": 0.13, "crumble": 0.1 }

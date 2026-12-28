@@ -40,12 +40,13 @@
                 "base": "wound_manila",
                 "cords": {
                     "rope": {
-                        "strand": { "color": [0.335, 0.32, 0.289], "melange": { "blend": { "color": [0.36, 0.34, 0.3] } }, "diameter": 0.0317, "ply_twist": -8.42, "twist": -10.1, "plies": 23, "looseness": 0.152, "shade": 0.13, "fiber": { "diameter": 0.00043, "disorder": 0.34 }, "unevenness": 0.071, "ply_press": 0.87 }
+                        "strand": { "color": [0.346, 0.323, 0.288], "melange": [], "diameter": 0.0313, "ply_twist": 0, "twist": -8.2, "plies": 1, "looseness": 0.209, "shade": 0.021, "unevenness": 0.046, "fiber": { "diameter": 0.00044, "disorder": 0.39, "mottle": 0.083, "tuft": 4.37, "run": 8, "relief": 0.143 } },
+                        "compression": 0.485
                     }
                 },
                 "lines": { "pitch": [0.039, 0], "direction": [-0.711, 0] }
             },
-            { "stage": "material_hairs", "base": "manila", "strands": { "width": 0.000109, "length": 0.00295, "density": 0.127, "depth": 0.000037, "curvature_spread": 800 }, "color": { "sections": [{ "color": [0.46, 0.44, 0.41] }] }, "lift": 0.00012, "paling": 0.09 }
+            { "stage": "material_hairs", "base": "manila", "strands": { "width": 0.00029, "length": 0.00254, "density": 1.17, "depth": 0.000183, "curvature_spread": 878 }, "color": { "sections": [{ "color": [0.46, 0.44, 0.41] }] }, "lift": 0.00056, "paling": 0.086, "fuzz": 0.3 }
         ]
     }
 ]

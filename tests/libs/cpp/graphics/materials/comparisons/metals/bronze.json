@@ -44,9 +44,28 @@
         "formed": [
             { "stage": "material_alloy", "base": "bronze" },
             { "stage": "material_metal_finish", "base": "sand_skin", "dents": { "grains": { "share": 1.6, "size": 0.00039, "depth": -0.093 } }, "seed": 290, "waves": [] },
-            { "stage": "material_metal_finish", "base": "gas_pores", "dents": { "pores": { "share": 0.18, "size": 0.00088, "depth": 0.186, "clustering": { "reach": [0.015, 0.015, 0], "contrast": 1.48 } } }, "seed": 291 },
-            { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 },
-            { "stage": "material_tarnish", "base": "handled", "matter": { "fresh": { "color": [0.17, 0.113, 0.069], "roughness": 0.48 }, "ior": 1.86, "scattering": 330000 }, "thickness": 0.202, "spread": 0.14, "size": 0.013, "rubbed": 0.00033, "age": 0, "streak": 0.00062, "hurst": 0.21, "streaking": 0.048 }
+            { "stage": "material_metal_finish", "base": "gas_pores", "dents": { "pores": { "share": 0.21, "size": 0.00088, "depth": 0.223, "clustering": { "reach": [0.015, 0.015, 0], "contrast": 1.48 } } }, "seed": 291 },
+            { "stage": "material_grain_structure", "base": "cast", "slope": 0.009 },
+            { "stage": "material_tarnish", "base": "handled", "matter": { "fresh": { "color": [0.17, 0.113, 0.069], "roughness": 0.48 }, "ior": 1.86, "scattering": 330000 }, "thickness": 0.219, "spread": 0.14, "size": 0.036, "rubbed": 0.00033, "age": 0, "streak": 0.00062, "hurst": 0.357, "streaking": 0.069 },
+            {
+                "stage": "material_stain",
+                "base": "rained",
+                "spacing": 0.0059,
+                "strength": {
+                    "field": { "stage": "material_reading", "property": "oxide" },
+                    "knots": [
+                        [0.16, 0.007],
+                        [0.39, 0.094],
+                        [0.66, 0.007]
+                    ],
+                    "blend": "smooth"
+                },
+                "tide": 0.023,
+                "raggedness": 0.26,
+                "color": [0.102, 0.078, 0.064],
+                "sizes": { "least": 0.00017, "most": 0.00117, "exponent": 1.6, "reach": 0.023, "contrast": 0.81, "bare": 0 },
+                "seed": 7
+            }
         ]
     },
     {

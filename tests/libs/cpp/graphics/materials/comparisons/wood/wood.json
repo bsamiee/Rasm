@@ -63,39 +63,40 @@
         "reference": "Weathered Brown Planks_Poly Haven",
         "width": 1.8,
         "formed": [
-            { "stage": "material_units", "base": "cladding", "size": [4, 0.153], "joint": [0, 0.0058], "tolerance": { "size": [0, 0.00034], "lippage": [0, 0.00061], "bow": 0.000175 }, "edge": { "width": 0.003, "depth": 0.004 }, "depth": 0.012, "bond": "stack" },
+            { "stage": "material_units", "base": "cladding", "size": [4, 0.153], "joint": [0, 0.0041], "tolerance": { "size": [0, 0.00034], "lippage": [0, 0.00061], "bow": 0.000175 }, "edge": { "width": 0.003, "depth": 0.004 }, "depth": 0.015, "bond": "stack" },
             { "stage": "material_sawing", "base": "plain", "dip_scatter": 0.037, "angle": 0.53, "angle_scatter": 0.38, "distance": 0.074 },
             {
                 "stage": "material_log",
                 "base": "larch",
-                "grain": { "fibers": { "bundle": 0.00097, "length": 0.059, "contrast": 0.59, "variety": 0.36, "clouding": 0.143, "cloud": 0.017, "cloud_length": 7.1, "fray": 0.00053, "soaking": 0.16 } },
+                "grain": { "fibers": { "bundle": 0.00148, "length": 0.059, "contrast": 0.49, "variety": 0.36, "clouding": 0.287, "cloud": 0.017, "cloud_length": 7.1, "fray": 0.00053, "soaking": 0.16 } },
                 "wood": { "heartwood": [0.246, 0.138, 0.071], "sapwood": [0.237, 0.163, 0.123], "deposit": [0.163, 0.109, 0.043] },
-                "stem": { "branches": { "limbs": { "whorls": { "spacing": 0.49, "size": 0.122, "life": 0.13 } } } }
+                "stem": { "branches": { "collar": 2.65, "trail": 1.96, "limbs": { "whorls": { "count": 6, "spacing": 0.37, "size": 0.136, "life": 0.16 } } } }
             },
             { "stage": "material_tooling", "base": "bandsawn", "proud": 0.000052 },
             {
                 "stage": "material_greying",
                 "base": "silver",
-                "years": 4.07,
-                "patch": 0.025,
-                "patch_length": 4.7,
-                "unevenness": 0.53,
-                "checks": { "length": 0.068, "aperture": 0.00075, "depth": 0.00134 },
-                "mildew_share": 0.082,
+                "years": 4.27,
+                "patch": 0.018,
+                "patch_length": 6.28,
+                "unevenness": 0.424,
+                "checks": { "spacing": 0.022, "length": 0.098, "aperture": 0.0017, "depth": 0.00219 },
+                "mildew_share": 0.128,
                 "wet": 0.19,
                 "settling": 0.86,
-                "brightness": 0.61,
-                "washing": 1.04,
+                "brightness": 0.674,
+                "washing": 0.84,
                 "browned": [0.233, 0.121, 0.072],
                 "mildew": [0.089, 0.059, 0.043],
-                "color": [0.333, 0.291, 0.251],
-                "erosion": 0.00042,
+                "color": [0.388, 0.35, 0.336],
+                "erosion": 0.00086,
                 "lifetime": 3.24,
                 "splinters": { "length": 0.072, "length_spread": 1.5, "width": 0.004, "width_spread": 0.75, "depth": -0.001, "depth_spread": 0.43, "orientation_spread": 0.024, "density": 0.16, "taper": 0.88, "flat": 0.31, "seed": 43 }
             },
-            { "stage": "material_oiling", "base": "brown", "tint": [0.61, 0.535, 0.46], "roughness": 0.71, "haze": 0.31, "uptake": 0.32 },
-            { "stage": "material_pointing", "base": "floor_dirt" },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.113, 0.142, 0.153], "stain": [0.55, 0.53, 0.51] } }, "reach": 0.011 }
+            { "stage": "material_oiling", "base": "brown", "tint": [0.69, 0.628, 0.595], "roughness": 0.71, "haze": 0.31, "uptake": 0.32 },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.188, 0.185, 0.217], "stain": [0.36, 0.31, 0.27] } }, "reach": 0.008 },
+            { "stage": "material_stain", "base": "rained", "spacing": 0.475, "raggedness": 0.531, "rim": 0.093, "tide": 0.022, "strength": 0.07, "color": [0.21, 0.179, 0.155], "sizes": { "least": 0.008, "most": 0.261, "exponent": 1.34, "contrast": 0, "bare": 0 }, "seed": 53 },
+            { "stage": "material_pointing", "base": "floor_dirt" }
         ]
     },
     {
@@ -104,15 +105,15 @@
         "reference": "Carved Wood_Substance",
         "width": 0.44,
         "formed": [
-            { "stage": "material_sawing", "base": "select_plain", "distance": 0.065, "dip": 0.043, "angle": 0.016, "across": 0.211 },
+            { "stage": "material_sawing", "base": "select_plain", "distance": 0.065, "dip": 0.023, "angle": 0.19, "across": 0.211 },
             {
                 "stage": "material_log",
                 "base": "select_pine",
-                "wood": { "ring": 0.0035, "heartwood": [0.589, 0.366, 0.217], "sapwood": [0.706, 0.481, 0.321], "deposit_share": 0.7, "latewood": 0.17, "living": 0.014, "living_variety": 0.012, "ray_tone": 0.07 },
-                "stem": { "years": { "vigor": 0.22 }, "sweep": 0.037, "swells": { "amplitude": 0.011, "wavelength": 0.115 }, "base": "limby", "radius": 0.392, "branches": { "limbs": { "whorls": { "spacing": 0.23, "count": 4, "size": 0.071, "life": 0.23 } } } },
-                "grain": { "fibers": { "clouding": 0.055, "variety": 0.044, "bundle": 0.00033, "contrast": 0.36, "length": 0.02, "hue": 0.015 } }
+                "wood": { "ring": 0.00374, "heartwood": [0.625, 0.419, 0.272], "sapwood": [0.706, 0.481, 0.321], "deposit_share": 0.7, "latewood": 0.24, "living": 0.014, "living_variety": 0.012, "ray_tone": 0.07 },
+                "stem": { "years": { "vigor": 0.22 }, "sweep": 0.028, "base": "limby", "radius": 0.392, "branches": { "limbs": { "whorls": { "spacing": 0.23, "count": 4, "size": 0.047, "life": 0.244 } }, "color": [0.31, 0.176, 0.079], "stain": 0.306, "collar": 3.32, "trail": 4.18, "bark": 0.00018 } },
+                "grain": { "fibers": { "clouding": 0.055, "variety": 0.044, "bundle": 0.00033, "contrast": 0.43, "length": 0.02, "hue": 0.015 } }
             },
-            { "stage": "material_tooling", "base": "fluted", "proud": 0.00017, "tools": [{ "cut": { "flank": 1, "feed": 0.0238, "nose": 0.0231, "stroke": 0.039, "lift": 0.00245, "stray": 0.414, "runout": 0.00034 }, "lay": { "direction": 1.12 }, "share": 1, "removal": 0.00455, "bridging": 0.11 }] },
+            { "stage": "material_tooling", "base": "fluted", "proud": 0.00041, "tools": [{ "cut": { "flank": 1, "feed": 0.0228, "nose": 0.0231, "stroke": 0.038, "lift": 0.00264, "stray": 0.328, "runout": 0.00034 }, "lay": { "direction": 1.12 }, "share": 1, "removal": 0.00455, "bridging": 0.11 }] },
             { "stage": "material_oiling", "base": "brown", "tint": [0.816, 0.811, 0.81], "roughness": 0.76 }
         ]
     },

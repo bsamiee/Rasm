@@ -138,7 +138,20 @@
         "width": 0.3,
         "formed": [
             { "base": "linen", "stage": "material_weave", "warp": { "yarn": { "color": [0.652, 0.611, 0.574], "diameter": 0.00026 }, "pitch": 0.00036 }, "weft": { "yarn": { "color": [0.652, 0.611, 0.574], "diameter": 0.00026 }, "pitch": 0.00036 }, "distortion": 0.00024, "rise": 0.096 },
-            { "stage": "material_folding", "base": "crumpled", "opening": 0.42, "crushing": { "size": 0.039, "slope": 0.206, "evenness": 0.93, "ratio": 0.67, "patch": 0.068, "count": 5, "width": 0.00122, "wear": 0.067, "seed": 34 } }
+            {
+                "stage": "material_folding",
+                "base": "crumpled",
+                "opening": 0.4,
+                "crushing": { "size": 0.027, "slope": 0.242, "evenness": 0.84, "ratio": 0.63, "count": 4, "width": 0.00019, "wear": 0.059, "seed": 3 },
+                "stiffness": { "softness": 0.087, "relaxation": 0.0042 },
+                "folds": [
+                    { "base": "map_rows", "angle": -0.43, "pitch": 0.1, "wear": 0.043 },
+                    { "base": "map_panels", "angle": 0.35, "wear": 0.035 }
+                ],
+                "wander": 0.00057,
+                "wander_length": 0.018,
+                "pressing": 0.37
+            }
         ]
     },
     {
@@ -621,9 +634,9 @@
             {
                 "stage": "material_knit",
                 "base": "cable",
-                "yarn": { "color": [0.175, 0.299, 0.18], "diameter": 0.00182, "shade": 0.179, "unevenness": 0.107, "melange": [{ "color": [0.345, 0.192, 0.048], "share": 0.061 }], "plies": 3, "ply_twist": -81, "twist": 173, "looseness": 0.16, "fiber": { "mottle": 0.14, "tuft": 2.66 } },
-                "loop": { "gauge": [0.00275, 0.00232], "compression": 0.37, "depth": 0.29, "height": 0.92, "unevenness": 0.047 },
-                "ribbing": 0.39,
+                "yarn": { "color": [0.146, 0.267, 0.137], "diameter": 0.00178, "shade": 0.015, "unevenness": 0.065, "plies": 3, "ply_twist": -81, "twist": 173, "looseness": 0.15, "fiber": { "mottle": 0.16, "tuft": 3.3, "diameter": 0.000051, "run": 14, "relief": 0.18 } },
+                "loop": { "gauge": [0.00275, 0.00232], "compression": 0.31, "depth": 0.41, "height": 0.92, "unevenness": 0.023 },
+                "ribbing": 0.53,
                 "chart": {
                     "wales": 160,
                     "squares": [
@@ -636,15 +649,16 @@
                 "cables": [
                     { "wales": 2, "first": 2, "courses": 10, "lift": 0.36 },
                     { "wales": 3, "first": 8, "courses": 20, "lift": -0.48 },
-                    { "wales": 3, "first": 57, "courses": 7, "wander": 0.24, "returning": 14, "lift": 0.18, "start": 0 },
-                    { "wales": 3, "first": 65, "courses": 7, "wander": -0.24, "returning": 14, "lift": -0.18, "start": 3.5 },
-                    { "wales": 3, "first": 73, "courses": 7, "wander": 0.24, "returning": 14, "lift": 0.18, "start": 0 },
-                    { "wales": 3, "first": 81, "courses": 7, "wander": -0.24, "returning": 14, "lift": -0.18, "start": 3.5 },
-                    { "wales": 3, "first": 89, "courses": 7, "wander": 0.24, "returning": 14, "lift": 0.18, "start": 0 },
-                    { "wales": 3, "first": 97, "courses": 7, "wander": -0.24, "returning": 14, "lift": -0.18, "start": 3.5 },
+                    { "wales": 3, "first": 57, "courses": 7, "wander": 0.192, "returning": 14, "lift": 0.27, "start": 0 },
+                    { "wales": 3, "first": 65, "courses": 7, "wander": -0.192, "returning": 14, "lift": -0.27, "start": 3.5 },
+                    { "wales": 3, "first": 73, "courses": 7, "wander": 0.192, "returning": 14, "lift": 0.27, "start": 0 },
+                    { "wales": 3, "first": 81, "courses": 7, "wander": -0.192, "returning": 14, "lift": -0.27, "start": 3.5 },
+                    { "wales": 3, "first": 89, "courses": 7, "wander": 0.192, "returning": 14, "lift": 0.27, "start": 0 },
+                    { "wales": 3, "first": 97, "courses": 7, "wander": -0.192, "returning": 14, "lift": -0.27, "start": 3.5 },
                     { "wales": 3, "first": 146, "courses": 20, "lift": 0.48 },
                     { "wales": 2, "first": 154, "courses": 10, "lift": -0.36 }
-                ]
+                ],
+                "hairs": { "strands": { "density": 0.82, "length": 0.00236, "width": 0.000128, "depth": 0.000084 }, "paling": 0.086, "lift": 0.00039, "fuzz": 0.46 }
             }
         ]
     },
