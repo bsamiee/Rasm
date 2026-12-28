@@ -129,7 +129,7 @@ auto planned(const imaging_defects& settings, const scheduling_request& request)
 // --- [ALIASING]
 
 auto planned(const Antialias& edges, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(within("threshold", edges.threshold, 0.0, greatest_finite), within("search", edges.search, 0U, edge_search_limit)).transform([&] {
+    return every(within_limits(edges, edges.threshold), within("search", edges.search, 0U, edge_search_limit)).transform([&] {
         Plan plan{request, imaging_antialiasing_role_smooth};
         const auto picture = plan.supplied(imaging_antialiasing_role_picture);
         const auto kept = plan.supplied(imaging_antialiasing_role_kept, plane(scheduling_format_any, 0U, 0U));

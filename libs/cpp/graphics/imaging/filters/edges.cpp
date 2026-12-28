@@ -60,7 +60,7 @@ struct Drawn {
 // --- [EDGES]
 
 auto planned(const imaging_edge_trace& trace, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(within_limits(trace, trace.deviation, trace.rounds), within("low", trace.low, 0.0, greatest_finite), within("high", trace.high, trace.low, greatest_finite)).transform([&] {
+    return every(within_limits(trace, trace.deviation, trace.rounds, trace.low), within("high", trace.high, trace.low, greatest_finite)).transform([&] {
         Plan plan{request, imaging_edge_trace_role_edges};
         const auto softened = scheduling::texels(3.0F * trace.deviation);
         const auto profiled = [&](Resource read, bool down, Reach reach) {
