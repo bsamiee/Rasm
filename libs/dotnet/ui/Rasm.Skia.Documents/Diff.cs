@@ -11,7 +11,7 @@ using Rasm.Traversals;
 using Rasm.Typography;
 using SuperLinq;
 
-namespace Rasm.Skia.Controls.SourceCode;
+namespace Rasm.Skia.Documents;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

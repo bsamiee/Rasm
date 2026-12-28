@@ -51,6 +51,7 @@
     </Folder>
     <Folder Name="/libs/dotnet/ui/">
         <Project Path="libs/dotnet/ui/Rasm.Eto/Rasm.Eto.csproj" />
+        <Project Path="libs/dotnet/ui/Rasm.Skia.Documents/Rasm.Skia.Documents.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.Skia.NodeGraphs/Rasm.Skia.NodeGraphs.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
     </Folder>
@@ -137,6 +138,7 @@
     </Folder>
     <Folder Name="/tests/libs/dotnet/ui/">
         <Project Path="tests/libs/dotnet/ui/Rasm.Eto/Rasm.Eto.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/ui/Rasm.Skia.Documents/Rasm.Skia.Documents.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia.NodeGraphs/Rasm.Skia.NodeGraphs.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia/Rasm.Skia.Tests.csproj" />
     </Folder>

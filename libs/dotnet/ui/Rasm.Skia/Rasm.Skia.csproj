@@ -11,15 +11,12 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
-        <PackageReference Include="AngleSharp" />
         <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
-        <PackageReference Include="DiffPlex" />
         <PackageReference Include="GraphShape" />
         <PackageReference Include="IconPacks.Lucide" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
-        <PackageReference Include="Markdig" />
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
         <PackageReference Include="Microsoft.Win32.SystemEvents" />

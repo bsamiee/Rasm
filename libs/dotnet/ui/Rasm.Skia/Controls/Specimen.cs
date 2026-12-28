@@ -15,7 +15,6 @@ using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Controls.Sequences;
-using Rasm.Skia.Controls.SourceCode;
 using Rasm.Skia.Controls.Timelines;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
@@ -101,7 +100,6 @@ public sealed record Specimen(
             new ComparisonMode.SideBySide(), new ComparisonMode.Wipe(Held(nameof(ComparisonMode.Wipe), Fraction.Half)),
             new ComparisonMode.Difference(), new ComparisonMode.Slices(),
         ];
-        CodeView code = new(lines);
         Waits waits = new();
 
         return [
@@ -181,11 +179,6 @@ public sealed record Specimen(
                 }], Named) { Chosen = chosen },
                 Timeline.ReadOnly(Scoped(nameof(Timeline<>)), nameof(Timeline<>), PlotPlane.Track.Unit(PhysicalAxis.Horizontal),
                     items, Named, item => new Cue.Point(samples[item].Position)) with { Chosen = chosen },
-            ]),
-            .. Section(nameof(SourceCode), [
-                code with { Chosen = Held<Selection>(nameof(CodeView), new Selection.One(lines.Head.Map(static _ => CodeView.LineKey(0)))) },
-                new Diff(code, code with { Lines = lines.Rev() }, [(System.Range.All, System.Range.All)]),
-                new DocumentView(string.Join('\n', lines.Map(static item => $"- {item}"))),
             ]),
         ];
 
