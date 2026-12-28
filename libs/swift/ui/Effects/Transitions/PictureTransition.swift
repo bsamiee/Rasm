@@ -24,7 +24,7 @@ public protocol PictureGeometry: Sendable {
 
 public protocol LayerGeometry: PictureGeometry { static var view: String { get } }
 
-internal protocol SheetGeometry: PictureGeometry, BitwiseCopyable { static var member: WritableKeyPath<effect_transition, Self> & Sendable { get } }
+internal protocol SheetGeometry: PictureGeometry { static var member: WritableKeyPath<effect_transition, Self> & Sendable { get } }
 
 public struct FlatGeometry: LayerGeometry {
     public static let code = effect_transition_geometry.flat
@@ -198,7 +198,7 @@ extension TransitionFieldGrid {
 
 // --- [SHEETS]
 
-extension SheetGeometry {
+extension SheetGeometry where Self: BitwiseCopyable {
     public var bytes: Data { RecordRows([self]).bytes }
 
     public init(of transition: effect_transition) { self = transition[keyPath: Self.member] }

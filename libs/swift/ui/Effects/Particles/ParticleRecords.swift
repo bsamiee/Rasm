@@ -19,13 +19,13 @@ public struct ParticleRow<Kind: RawRepresentable<UInt32>>: Equatable, Sendable {
     internal let type: UInt32
     internal var record: AuthoredRecord
 
-    public init<Record: ParticleRecord>(_ record: Record, _ members: FieldMember<Record>...) where Record.Kind == Kind { self.init(record, members) }
+    public init<Record: ParticleRecord & BitwiseCopyable>(_ record: Record, _ members: FieldMember<Record>...) where Record.Kind == Kind { self.init(record, members) }
 
-    internal init<Record: ParticleRecord>(_ record: Record, _ members: [FieldMember<Record>]) where Record.Kind == Kind {
+    internal init<Record: ParticleRecord & BitwiseCopyable>(_ record: Record, _ members: [FieldMember<Record>]) where Record.Kind == Kind {
         (type, self.record) = (Record.kind.rawValue, AuthoredRecord(record, members))
     }
 
-    internal func stated<Record: ParticleRecord>(as _: Record.Type) -> Record? {
+    internal func stated<Record: ParticleRecord & BitwiseCopyable>(as _: Record.Type) -> Record? {
         type == Record.kind.rawValue ? record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } : nil
     }
 }
@@ -42,11 +42,11 @@ public struct ParticleSource: Equatable, Sendable {
     internal var row: ParticleRow<simulation_particle_origin>
     private var place: (outline: Outline, region: CGRect)?
 
-    public init<Record: ParticleRecord>(_ source: Record, _ members: FieldMember<Record>...) where Record.Kind == simulation_particle_origin { row = ParticleRow(source, members) }
+    public init<Record: ParticleRecord & BitwiseCopyable>(_ source: Record, _ members: FieldMember<Record>...) where Record.Kind == simulation_particle_origin { row = ParticleRow(source, members) }
 
-    public init<Record: ShapedParticleSource>(from outline: Outline, in region: CGRect, _ source: Record, _ members: FieldMember<Record>...) { self.init(from: outline, in: region, source, members) }
+    public init<Record: ShapedParticleSource & BitwiseCopyable>(from outline: Outline, in region: CGRect, _ source: Record, _ members: FieldMember<Record>...) { self.init(from: outline, in: region, source, members) }
 
-    internal init<Record: ShapedParticleSource>(from outline: Outline, in region: CGRect, _ source: Record, _ members: [FieldMember<Record>]) {
+    internal init<Record: ShapedParticleSource & BitwiseCopyable>(from outline: Outline, in region: CGRect, _ source: Record, _ members: [FieldMember<Record>]) {
         (row, place) = (ParticleRow(source, members), (outline, region))
     }
 

@@ -6,7 +6,7 @@ internal import SwiftUI
 
 public protocol BackdropRecord: NativeRecord, Sendable { func shown(after cycles: Double, colors: Int) -> Self }
 
-@dynamicMemberLookup public struct Backdrop<Record: BackdropRecord>: BackgroundEffect {
+@dynamicMemberLookup public struct Backdrop<Record: BackdropRecord & BitwiseCopyable>: BackgroundEffect {
     public var record: Record
     public var colors: [EffectColor]
     public var cyclesPerSecond: Double
