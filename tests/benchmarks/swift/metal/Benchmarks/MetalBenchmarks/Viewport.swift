@@ -18,31 +18,6 @@ internal import simd
 
 private let ground = ModelPlane(origin: SIMD3(0, -1, -4), normal: SIMD3(0, 1, 0), across: SIMD3(1, 0, 0))
 private let ink = SIMD4<Float>(0.1, 0.1, 0.12, 1)
-private let side = 64
-
-private func boxes(on device: any MTLDevice) async throws(RenderingError) -> ModelScene {
-    let faces: [[UInt32]] = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
-    let ends: [Float] = [0, 0.5]
-    let corners = ends.flatMap { z in ends.flatMap { y in ends.map { x in SIMD3<Float>(0.25 + x, 0.25 + y, z) } } }
-    let mesh = try await SurfaceMesh(positions: .single(corners), triangles: faces.flatMap { face in [0, 1, 2, 0, 2, 3].map { corner in face[corner] } }, on: device)
-    let objects = (0..<(side * side)).map { index in
-        var place = matrix_identity_double4x4
-        place.columns.3 = SIMD4(Double(index % side), Double(index / side), 0, 1)
-        return ModelObject(id: index, mesh: mesh, transform: place, materials: [index % 12], cutMaterial: 12)
-    }
-    let materials = (0..<12).map { index in ModelMaterial(id: index, color: SIMD4(Float(index) / 11, 0.6, 1 - Float(index) / 11, 0.5)) }
-    return ModelScene(objects, materials: materials + [ModelMaterial(id: 12)])
-}
-
-private func tubes(_ count: Int) -> [SurfaceTube] {
-    var random = SeededGenerator(seed: UInt64(count))
-    return (0..<count).map { _ in
-        let start = SIMD4<Float>(.random(in: 4..<60, using: &random), .random(in: 4..<60, using: &random), 0, 0.3)
-        let way = SIMD4<Float>(SIMD3.random(in: -4..<4, using: &random), 0)
-        let bend = SIMD4<Float>(0, 2, 0, 0.1)
-        return SurfaceTube(start: start, startHandle: start + 0.33 * way + bend, endHandle: start + 0.66 * way - bend, end: start + way)
-    }
-}
 
 extension Stage {
     fileprivate func surface(_ distance: (SIMD2<Float>) -> Float = Stage.hills, _ normal: (SIMD2<Float>) -> SIMD3<Float> = Stage.normal) async throws(any Error) -> SurfacePicture {
@@ -60,63 +35,6 @@ extension Workload {
             let surface = try await stage.surface()
             return { step, graph throws(RenderingError) in try draw(surface, stage, step, &graph) }
         }.shows(light: 1e-4...3, detail: 1e-6...4, changed: 0.9...1)
-    }
-
-    private static func model(
-        _ regime: String, _ style: ModelStyle, of scene: @escaping @Sendable (Stage) async throws(any Error) -> ModelScene = { stage in try await boxes(on: stage.device) }
-    ) -> Self {
-        Self("ModelScene", regime) { stage in
-            let (scene, session) = (try await scene(stage), ComputeEffectSession(device: stage.device))
-            let poses = [32, 32.25].compactMap { across in CameraPose(eye: SIMD3(across, 32, 10), target: SIMD3(across, 32, 0), up: SIMD3(0, 1, 0), lens: .parallel(height: Double(side))) }
-            return { step, graph throws(RenderingError) in
-                let textures = EffectTextures(destination: stage.output, session: session)
-                try scene.encode(style, from: poses[step % 2], into: textures, in: EffectFrame(covering: stage.output), graph: &graph)
-            }
-        }.with { model in model.size = SIMD2(1_024, 1_024) }.shows(light: 0.01...2, detail: 0.01...2, changed: 0.2...1)
-    }
-
-    // --- [WORKLOADS]
-
-    @ListBuilder<Workload> static var models: [Self] {
-        let section = ModelSection([ModelPlane(origin: SIMD3(0, 0, 0.25), normal: SIMD3(0, 0, 1)), ModelPlane(origin: SIMD3(0, 48.75, 0), normal: SIMD3(0, 1, 0))].compactMap(\.self))
-        let suns = (0..<16).map { hour in SurfaceExposure.Sun(toward: SIMD3(0.5 - Double(hour) / 15, 0.4, 0.7), light: 0.375) }
-        model("4096-boxes", ModelStyle()).with { boxes in boxes.costs = [.timed, .instructions] }
-        model("4096-boxes-cut", ModelStyle(surface: .plain, section: section))
-        model("4096-boxes-as-xray", ModelStyle(layers: [.xray]))
-        model("4096-boxes-as-glass", ModelStyle(layers: [.glass]))
-        model("16-suns-over-boxes", ModelStyle(surface: .exposed(SurfaceExposure(.suns(suns)), ColorScale(0...6, colors: heat), pace: 16)))
-        model("8-sky-rays-over-boxes", ModelStyle(surface: .exposed(SurfaceExposure(.sky(rays: 8, contrast: 0.6)), ColorScale(0...1, colors: heat), pace: 16)))
-        model("512-tubes", ModelStyle()) { stage in ModelScene([ModelObject(id: 0, mesh: try await SurfaceMesh(tubes: tubes(512), on: stage.device))]) }
-        Self("ModelLines", "4096-segments-in-pencil") { stage in
-            var random = SeededGenerator(seed: 4_096)
-            let ends = (0..<4_096).flatMap { _ -> [SIMD3<Float>] in
-                let (place, way) = (SIMD3<Float>.random(in: -1..<1, using: &random), SIMD3<Float>.random(in: -1..<1, using: &random))
-                let start = SIMD3<Float>(0, 0, -4) + SIMD3<Float>(2, 1.5, 1) * place
-                return [start, start + 0.6 * way]
-            }
-            let mesh = try await SurfaceMesh(positions: .single(ends), triangles: [], lines: (0..<4_096).map { line in SIMD2(UInt32(2 * line), UInt32(2 * line + 1)) }, on: stage.device)
-            let (scene, session) = (ModelScene([ModelObject(id: 1, mesh: mesh)]), ComputeEffectSession(device: stage.device))
-            let surface = try await stage.surface()
-            var fading = vector_sketch.pencil
-            (fading.fading, fading.fading_reach) = (0.5, 4)
-            let pen = ModelPen(
-                .boundary, visible: ModelPen.Stroke(width: 2, ink: .color(SIMD4(0.95, 0.95, 0.98, 1)), sketch: .pencil),
-                hidden: ModelPen.Stroke(ink: .color(SIMD4(0.5, 0.5, 0.6, 0.5)), style: VectorStrokeStyle(dashes: [6, 4], space: .pixels), sketch: fading))
-            return { _, graph throws(RenderingError) in
-                try graph.encode(.render(into: stage.output, load: .clear))
-                try surface.encode(ModelLines([pen]), of: scene, into: stage.output, session: session, graph: &graph)
-            }
-        }.shows(light: 0.001...1.5, detail: 0.001...3, changed: 0.9...1)
-        Self("ModelCloud", "16384-splats-of-degree-3") { stage in
-            var random = SeededGenerator(seed: 16_384)
-            let splats = (0..<16_384).map { _ in
-                let place = SIMD3<Float>(1.8, 1.2, 1) * SIMD3<Float>.random(in: -1..<1, using: &random)
-                return SplatCloud.Splat(center: SIMD3<Float>(0, 0, -4.5) + place, opacity: 0.75, axes: simd_float3x3(diagonal: SIMD3(repeating: 0.08)))
-            }
-            let harmonics = (0..<(16 * splats.count)).map { index in SplatCloud.Harmonic(index % 16 == 0 ? SIMD3<Float>.random(in: 0.3..<0.9, using: &random) : SIMD3(0.05, -0.04, 0.03)) }
-            let (cloud, surface) = (ModelCloud(try SplatCloud(splats, harmonics: harmonics, degree: .cubic, on: stage.device)), try await stage.surface())
-            return { _, graph throws(RenderingError) in try graph.encode(surface.splatted(cloud, into: stage.output, graph: &graph)) }
-        }.shows(light: 0.005...2.5, detail: 0.001...3, changed: 0.9...1)
     }
 
     // --- [SURFACES]
