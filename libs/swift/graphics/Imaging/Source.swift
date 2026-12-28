@@ -1,5 +1,4 @@
 internal import AVFoundation
-internal import AsyncAlgorithms
 internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
@@ -296,8 +295,7 @@ public enum ImageSource: Hashable, Sendable {
         let asset = AVURLAsset(url: url)
         let failure: (NSError) -> RenderingError = { _ in Task.isCancelled ? .cancelled : .unreadableImage(url) }
         let sizes: [CGSize] = try await RenderingError.bridging(as: failure) {
-            let tracks = try await asset.loadTracks(withMediaType: .video)
-            let track = try await read(tracks.async.first { track in try await track.load(.isEnabled) })
+            let track = try await read(asset.shownVideoTrack())
             let descriptions = try await track.load(.formatDescriptions)
             return switch descriptions.isEmpty {
             case false: descriptions.map { $0.presentationDimensions() }
@@ -317,8 +315,7 @@ public enum ImageSource: Hashable, Sendable {
         generator.requestedTimeToleranceAfter = .zero
         generator.dynamicRangePolicy = layout == .rgba16Float ? .matchSource : .forceSDR
         generator.maximumSize = longestSide.map { side in CGSize(width: side, height: side) } ?? .zero
-        let moment = CMTime(seconds: time / .seconds(1), preferredTimescale: CMTimeScale(NSEC_PER_SEC))
-        let frame = try await RenderingError.bridging(as: failure) { try await generator.image(at: moment).image }
+        let frame = try await RenderingError.bridging(as: failure) { try await generator.image(at: CMTime(time)).image }
         try RenderingError.checkCancellation()
         try memory.admit(frame, as: layout)
         return frame
